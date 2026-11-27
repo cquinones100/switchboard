@@ -16,7 +16,7 @@
 //! they give; this only reaches the server for it. New with the phone's
 //! panel.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -27,7 +27,7 @@ use crate::mission::view_acts;
 use crate::mission::views::{View, ViewId};
 use crate::mission::{Finish, Notice, NoticeLook, Ran, with_check};
 use crate::mux::input::{Key, KeyCode, Mods};
-use crate::mux::server::{Answer, Event, Opened, Reply, Server};
+use crate::mux::server::{Answer, Opened, Reply, Server};
 use crate::settings;
 use crate::usage::serve::ViewKind;
 
@@ -84,7 +84,9 @@ impl Server {
         if !settings::is_on("phone_views") {
             return None;
         }
-        self.usage_keep_within(ViewKind::Usage, USAGE_EVERY);
+        self.with(|p: &mut crate::usage::Usage, ctx| {
+            p.keep_within(ctx, ViewKind::Usage, USAGE_EVERY)
+        });
         let look = NoticeLook::every(views::SCREENFUL);
         let all = self.mission_views(false, false, true, &look);
         Some(
@@ -154,7 +156,7 @@ impl Server {
     /// Pause or Resume first while autopilot works, as mission control's
     /// menu lists it, then what `view_acts` gives that the phone keeps.
     fn phone_view_options(&self, view: &View) -> Vec<(Offered, ViewOption)> {
-        let mode = &self.autopilot.mode;
+        let mode = &self.part::<crate::autopilot::Autopilot>().mode;
         let pilot =
             (view.id == ViewId::Autopilot && settings::is_on("autopilot") && mode.on).then(|| {
                 let pause = !mode.paused;
@@ -191,19 +193,13 @@ impl Server {
     /// marked as its first, its groups of items with their options, its
     /// own options, and its words for having none. `None` while Settings'
     /// `phone_views` is off.
-    pub(crate) fn phone_views(&mut self) -> Option<Value> {
-        if let Some((at, kept)) = &self.phone.views
-            && at.elapsed() < VIEWS_EVERY
-            && settings::is_on("phone_views")
-        {
-            return Some(kept.clone());
-        }
+    pub(crate) fn phone_views_now(&mut self) -> Option<Value> {
         let shown = self.phone_shown_views()?;
         // The run the Autopilot view's card shows (board 200).
         let run = shown
             .iter()
             .any(|v| v.id == ViewId::Autopilot)
-            .then(|| self.autopilot_board());
+            .then(|| self.with(|this: &mut crate::autopilot::Autopilot, ctx| this.board(ctx)));
         let pane_of = self.phone_pane_of();
         let now = crate::util::now_ms().div_euclid(1000);
         let out: Vec<Value> = shown
@@ -232,9 +228,7 @@ impl Server {
                 }
             })
             .collect();
-        let value = Value::Array(out);
-        self.phone.views = Some((Instant::now(), value.clone()));
-        Some(value)
+        Some(Value::Array(out))
     }
 
     /// `phone-item <view> <id> <label>` and `phone-view <view> <label>`:
@@ -330,7 +324,9 @@ impl Server {
                     return answer(reply, Reply::fail("The phone does that one itself."));
                 }
                 match act {
-                    ViewOption::Pause(pause) => self.autopilot_pause(pause).map(Ran::Said),
+                    ViewOption::Pause(pause) => self
+                        .with(|this: &mut crate::autopilot::Autopilot, ctx| this.pause(ctx, pause))
+                        .map(Ran::Said),
                     ViewOption::Whole(act) => self
                         .whole_run(act)
                         .map_err(|_| "The phone can't do that one.".to_string()),
@@ -379,7 +375,9 @@ impl Server {
                 } else {
                     crate::paths::home()
                 };
-                let tab = self.open_work_tab_in(&session, &dir, work, Opened::Background)?;
+                let tab = self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.open_work_tab_in(ctx, &session, &dir, work, Opened::Background)
+                })?;
                 Ok(Ran::Said(format!(
                     "Opened tab {} for it.",
                     self.tab_number(tab)
@@ -421,10 +419,9 @@ impl Server {
                 let tx = self.tx.clone();
                 tokio::task::spawn_blocking(move || {
                     let finish = work();
-                    let _ = tx.send(Event::Phone(PhoneEvent::Finished(Finished {
-                        finish,
-                        reply,
-                    })));
+                    let _ = tx.send(crate::mux::part::To::<super::serve::Phone>::event(
+                        PhoneEvent::Finished(Finished { finish, reply }),
+                    ));
                 });
             }
         }

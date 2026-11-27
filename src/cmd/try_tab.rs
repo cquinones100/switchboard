@@ -10,6 +10,7 @@
 //! only sealed (src/trust.rs).
 //! New with the Rust port; no tmux-version file.
 
+use crate::mux::part::Ctx;
 use std::path::{Path, PathBuf};
 
 use crate::mux::PaneId;

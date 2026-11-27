@@ -891,7 +891,9 @@ impl Server {
         t.notes_here = panes.len() > 1 && panes.iter().any(|p| marked(p, "@notes_pane"));
         t.notes_away = panes.iter().any(|p| marked(p, "@notes_placeholder"));
         if t.notes_away {
-            t.notes_owner = self.notes_owner(&s.name);
+            t.notes_owner = self
+                .part::<crate::notes::serve::Notes>()
+                .owner(self, &s.name);
         }
         // The Notes tab's own line names the note it shows, as the app
         // that owns the notes directory marks its pane; a tab Notes is
@@ -958,7 +960,7 @@ impl Server {
             .get(&id)
             .and_then(|shown| shown.repo_dir.clone());
         t.command = read_of(tab.active).and_then(|r| r.command.clone());
-        t.slot = self.slots.of_tab(&panes);
+        t.slot = self.part::<crate::slots::Board>().of_tab(&panes);
         t.panes = panes;
         t.active = Some(tab.active);
         t.claude_pane = claude_pane;
@@ -1110,7 +1112,7 @@ impl Server {
         } else {
             item.time.or_else(|| {
                 Self::notice_history_on()
-                    .then(|| self.sidebar.history.came(source, &item.id))
+                    .then(|| self.notice_history.came(source, &item.id))
                     .flatten()
             })
         };
@@ -1444,7 +1446,7 @@ impl Server {
         // Each plugin that asks for a list under the tabs (plugins.js's
         // `sidebar` count), from what its last run gave.
         let sections: Vec<render::Section> = self
-            .usage
+            .part::<crate::usage::Usage>()
             .plugins
             .iter()
             .filter(|p| p.sidebar > 0)
@@ -1461,7 +1463,7 @@ impl Server {
             top: side.filter(|x| x.focused).and_then(|x| x.top),
             keep: side.and_then(|x| x.keep),
             hover: self.sidebar.hover.get(&client),
-            awake: self.awake.holding(),
+            awake: self.part::<crate::awake::Awake>().holding(),
             repo: repo_name.as_deref(),
             folded: &folded,
             notices_folded: side.is_some_and(|x| x.notices_folded),
@@ -1475,7 +1477,7 @@ impl Server {
                 .clients
                 .get(&client)
                 .is_some_and(|c| crate::mux::graphics::round_ends(&c.term)),
-            coordinator: self.coordinator_row(),
+            coordinator: self.part::<crate::coordinator::Coordinator>().row(self),
         };
         let out = render::sidebar_lines(
             &tabs,
@@ -1628,8 +1630,6 @@ impl Server {
                     }
                 }
             }
-            SidebarEvent::HistoryRead(read) => self.notice_history_read(read),
-            SidebarEvent::HistoryWritten => self.sidebar.history_writing = false,
         }
     }
 
@@ -2428,7 +2428,9 @@ impl Server {
             KeyCode::Char(c @ ('d' | 'L')) if none => {
                 if let Some(t) = chosen.filter(|_| on_notice.is_none()) {
                     self.sidebar_go(session, t);
-                    self.tool_in_front(client, c == 'L');
+                    self.with(|p: &mut crate::diff::serve::Diff, ctx| {
+                        p.tool_in_front(ctx, client, c == 'L')
+                    });
                 }
             }
             // t: a new tab running Claude, as M-t opens one, from the chosen
@@ -3144,7 +3146,9 @@ impl Server {
                 Some(Owner::ScrollDown) => self.sidebar_scroll_click(client, &session, true),
                 // The filter's chip clears it; Other repos folds or unfolds.
                 Some(Owner::BuildRow) => self.build_steps_open(client),
-                Some(Owner::Coordinator) => self.coordinator_toggle(client),
+                Some(Owner::Coordinator) => {
+                    self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.toggle(ctx, client))
+                }
                 Some(Owner::RepoChip) => {
                     self.sidebar_set_repo(&session, None);
                     self.say(Some(client), "Sidebar: every repository");

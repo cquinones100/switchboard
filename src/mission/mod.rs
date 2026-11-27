@@ -97,7 +97,7 @@ pub mod render;
 pub mod reopen_board;
 pub mod reply_box;
 pub mod resources_board;
-mod serve;
+pub mod serve;
 pub mod settings_board;
 pub mod slack_board;
 pub mod summary;

@@ -29,7 +29,7 @@
 
 pub mod install;
 pub mod release;
-mod serve;
+pub mod serve;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};

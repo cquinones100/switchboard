@@ -5,9 +5,11 @@
 //! leaves no tab marked waiting. The sidebar, the cards and the Resources
 //! view read the board; nothing here reads a lock file.
 
-use super::{Hold, Kind, Use};
+use super::{Board, Hold, Kind, Use};
 use crate::mux::PaneId;
-use crate::mux::server::{Reply, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::Reply;
+use crate::mux::upgrade::Handover;
 use crate::util;
 
 /// What `slot-report` takes: `wait <kind> <pid> -- <command>`, `hold <kind>
@@ -80,29 +82,54 @@ fn alive(pid: u32) -> bool {
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-impl Server {
+impl Part for Board {
+    fn name(&self) -> &'static str {
+        "build slots"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    /// Who holds and waits for the slots, whose commands go on running.
+    fn hand_over(&self, handover: &mut Handover) {
+        handover.slots = self.clone();
+    }
+
+    fn take_up(&mut self, ctx: &mut dyn Ctx, handover: &Handover) {
+        *self = handover.slots.clone();
+        self.keep_panes(|p| ctx.pane(p).is_some());
+    }
+}
+
+impl Board {
     /// `slot-report`, from a stand-in in the calling pane.
-    pub fn cmd_slot_report(&mut self, rest: &[String], caller: Option<PaneId>) -> Reply {
-        let Some(pane) = caller.filter(|p| self.panes.contains_key(p)) else {
+    pub fn cmd_slot_report(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        rest: &[String],
+        caller: Option<PaneId>,
+    ) -> Reply {
+        let Some(pane) = caller.filter(|p| ctx.panes().contains_key(p)) else {
             return Reply::ok("");
         };
         match parse(rest, pane, util::now_ms()) {
             Ok(Report::Use(mut u)) => {
                 // A wait said again keeps its place in line.
-                if let Some(before) = self.slots.get(u.pid)
+                if let Some(before) = self.get(u.pid)
                     && before.hold == Hold::Waiting
                     && u.hold == Hold::Waiting
                 {
                     u.came = before.came;
                     u.since = before.since;
                 }
-                self.slots.report(u);
-                self.dirty_slots();
+                self.report(u);
+                self.dirty_slots(ctx);
                 Reply::ok("")
             }
             Ok(Report::Done(pid)) => {
-                if self.slots.end(pid) {
-                    self.dirty_slots();
+                if self.end(pid) {
+                    self.dirty_slots(ctx);
                 }
                 Reply::ok("")
             }
@@ -111,19 +138,17 @@ impl Server {
     }
 
     /// The tick's share: drops a report whose process has gone.
-    pub fn slots_tick(&mut self) {
-        if !self.slots.is_empty() && self.slots.retain(alive) {
-            self.dirty_slots();
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
+        if !self.is_empty() && self.retain(alive) {
+            self.dirty_slots(ctx);
         }
     }
 
     /// Every client drawn again: the waiting tab's row, the cards and the
     /// Resources view all show the slots.
-    fn dirty_slots(&mut self) {
-        self.usage_slots_changed();
-        for c in self.clients.values_mut() {
-            c.dirty = true;
-        }
+    fn dirty_slots(&mut self, ctx: &mut dyn Ctx) {
+        ctx.usage_slots_changed();
+        ctx.redraw_everywhere();
     }
 }
 

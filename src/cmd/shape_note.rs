@@ -37,10 +37,12 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::cmd::work::StartWork;
 use crate::cmd::{shape_batch, work, worktree_from_note};
 use crate::mission::ask::Ask;
 use crate::mux::TabId;
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt};
+use crate::mux::server::ClientId;
 use crate::tickets::Kept;
 use crate::ui::{PickItem, Picker};
 use crate::{paths, settings, util, worktree};
@@ -216,32 +218,32 @@ fn shape_box(kept: Option<Kept>, text: &str) -> Ask {
         .text_box("Shape it")
 }
 
-impl Server {
+impl StartWork {
     /// M-p's "Shape a note's checklist items" (`typed` false) and "Shape a
     /// new ticket" (`typed` true).
-    pub fn shape_note(&mut self, client: ClientId, typed: bool) {
+    pub fn shape_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, typed: bool) {
         if typed {
-            let kept = self
+            let kept = ctx
                 .current_pane(client)
-                .and_then(|p| self.pane_own_dir(p))
+                .and_then(|p| ctx.pane_own_dir(p))
                 .and_then(|dir| crate::tickets::kept_known(&dir));
-            self.ask_new_ticket(client, shape_box(kept, ""), false);
+            self.ask_new_ticket(ctx, client, shape_box(kept, ""), false);
             return;
         }
         if !settings::is_on("linear") {
-            self.service_off(client, "linear");
+            ctx.with(|v: &mut crate::views::Views, ctx| v.service_off(ctx, client, "linear"));
             return;
         }
         let notes = worktree_from_note::notes_dir();
         if !notes.is_dir() {
-            self.say(
+            ctx.say(
                 Some(client),
                 &format!("No notes directory at {}.", paths::tilde(&notes)),
             );
             return;
         }
         let dir = notes.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let names = notes_offered(&dir);
@@ -292,12 +294,18 @@ fn unticked(file: &std::path::Path) -> String {
         .join("\n")
 }
 
-impl Server {
+impl StartWork {
     /// The note's items read, then asked which to shape.
-    fn shape_items_of(&mut self, client: ClientId, notes: PathBuf, note: String) {
+    pub(crate) fn shape_items_of(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        notes: PathBuf,
+        note: String,
+    ) {
         let file = notes.join(&note);
         let name = note.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -321,8 +329,9 @@ impl Server {
 
     /// Which items to shape: the first row shapes those selected, any other
     /// selects or deselects its item and asks again, what was typed kept.
-    fn ask_which_items(
+    pub(crate) fn ask_which_items(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         title: String,
         items: Vec<Item>,
@@ -357,7 +366,7 @@ impl Server {
         .named("items")
         .prompt("shape> ")
         .query(&query);
-        self.pick(client, picker, move |server, client, picked| {
+        ctx.pick(client, picker, move |server, client, picked| {
             let Some(picked) = picked else {
                 return;
             };
@@ -369,7 +378,9 @@ impl Server {
                     .map(|(item, _)| item.line.clone())
                     .collect();
                 if !chosen.is_empty() {
-                    server.shape_in_repo(client, chosen);
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                        this.shape_in_repo(ctx, client, chosen)
+                    });
                 }
                 return;
             }
@@ -390,21 +401,27 @@ impl Server {
     /// `/shape` in a tab of its own in the repository at `dir` (the front
     /// pane's main clone), filed in that repository's ticket source; while
     /// none is set, what sets it is said instead, as `/shape` would stop.
-    pub fn shape_from_tickets(&mut self, client: ClientId, dir: PathBuf, source: Option<String>) {
+    pub fn shape_from_tickets(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        dir: PathBuf,
+        source: Option<String>,
+    ) {
         let Some(source) = source else {
             let name = crate::repos::name_known(&dir);
-            self.say(Some(client), &crate::repos::unset_words(&name));
+            ctx.say(Some(client), &crate::repos::unset_words(&name));
             return;
         };
         let ask = shape_box(Kept::parse(&source), "");
-        self.open(
+        ctx.open(
             client,
             Box::new(ask),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
+            Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
                 let crate::ui::Outcome::Picked(p) = outcome else {
                     return;
                 };
-                let Some(session) = server.clients.get(&client).map(|c| c.session.clone()) else {
+                let Some(session) = server.clients().get(&client).map(|c| c.session.clone()) else {
                     return;
                 };
                 let command = shape_tab(&p.value, Some(&source));
@@ -429,20 +446,24 @@ impl Server {
     /// repository asked for next. Esc in that question comes back to it,
     /// with what was typed (`Ask::kept`), however it was opened; one come
     /// back after a failure (`again`) takes the first one's place.
-    fn ask_new_ticket(&mut self, client: ClientId, ask: Ask, again: bool) {
+    fn ask_new_ticket(&mut self, ctx: &mut dyn Ctx, client: ClientId, ask: Ask, again: bool) {
         if again {
-            self.in_place_of_last(client);
+            ctx.in_place_of_last(client);
         }
-        self.reopens_with(
+        ctx.reopens_with(
             client,
-            std::sync::Arc::new(|s: &mut Server, c| s.shape_note(c, true)),
+            std::sync::Arc::new(|s: &mut dyn Ctx, c| {
+                s.with(|this: &mut crate::cmd::work::StartWork, ctx| this.shape_note(ctx, c, true))
+            }),
         );
-        self.open(
+        ctx.open(
             client,
             Box::new(ask),
-            Some(Box::new(|server: &mut Server, client, outcome| {
+            Some(Box::new(|server: &mut dyn Ctx, client, outcome| {
                 if let crate::ui::Outcome::Picked(p) = outcome {
-                    server.shape_typed(client, p.value);
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                        this.shape_typed(ctx, client, p.value)
+                    });
                 }
             })),
         );
@@ -452,18 +473,18 @@ impl Server {
     /// and opens a tab there running `shape`, an idea filed where the
     /// repository's `tickets` says, Linear ticket IDs alone a tab each;
     /// where it can't be, the box comes back with `text` and why.
-    fn shape_typed(&mut self, client: ClientId, text: String) {
-        let kept_here = self
+    fn shape_typed(&mut self, ctx: &mut dyn Ctx, client: ClientId, text: String) {
+        let kept_here = ctx
             .current_pane(client)
-            .and_then(|p| self.pane_own_dir(p))
+            .and_then(|p| ctx.pane_own_dir(p))
             .and_then(|dir| crate::tickets::kept_known(&dir));
         let back_text = text.clone();
-        self.pick_dir_or_back(
+        self.pick_dir_or_back(ctx,
             client,
             "The repo this ticket is for",
             move |server, client, dir| {
-                let again = |server: &mut Server, kept: Option<Kept>, why: String| {
-                    server.ask_new_ticket(client, shape_box(kept, &text).failed(why), true);
+                let again = |server: &mut dyn Ctx, kept: Option<Kept>, why: String| {
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_new_ticket(ctx, client, shape_box(kept, &text).failed(why), true));
                 };
                 let Some(repo) = work::main_clone(&dir) else {
                     let why = format!(
@@ -480,10 +501,7 @@ impl Server {
                 // a leading word shaped like an ID stays part of it.
                 let items = shape_batch::items_of(std::slice::from_ref(&text));
                 // As `items_from` splits them: every word an ID or a link.
-                let words: Vec<&str> = text
-                    .split(|c: char| c.is_whitespace() || c == ',')
-                    .filter(|w| !w.is_empty())
-                    .collect();
+                let words: Vec<&str> = text.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).collect();
                 let only_ids =
                     !words.is_empty() && words.iter().all(|w| worktree::looks_like_ticket(w));
                 let source = if only_ids {
@@ -533,7 +551,7 @@ impl Server {
                         n => format!("Opened {n}, then couldn't open a tab for the rest."),
                     };
                     let rest = if opened.is_empty() { text.clone() } else { left.join(" ") };
-                    server.ask_new_ticket(client, shape_box(kept, &rest).failed(why), true);
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_new_ticket(ctx, client, shape_box(kept, &rest).failed(why), true));
                     return;
                 }
                 let n = opened.len();
@@ -551,11 +569,9 @@ impl Server {
             // (`ask_new_ticket`).
             move |server, client, why| {
                 if let Some(why) = why {
-                    server.ask_new_ticket(
-                        client,
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_new_ticket(ctx, client,
                         shape_box(kept_here, &back_text).failed(why),
-                        true,
-                    );
+                        true,));
                 }
             },
         );
@@ -564,9 +580,9 @@ impl Server {
     /// Asks which repository the tickets are for, the pane's own first, and
     /// opens a tab for each item there, at the end and in the background,
     /// as shape-batch did.
-    fn shape_in_repo(&mut self, client: ClientId, items: Vec<String>) {
+    fn shape_in_repo(&mut self, ctx: &mut dyn Ctx, client: ClientId, items: Vec<String>) {
         let items = shape_batch::items_of(&items);
-        self.pick_dir_for(
+        self.pick_dir_for(ctx,
             client,
             "The repo these tickets are for",
             move |server, client, dir| {
@@ -580,7 +596,7 @@ impl Server {
                     );
                     return;
                 };
-                let Some(session) = server.clients.get(&client).map(|c| c.session.clone())
+                let Some(session) = server.clients().get(&client).map(|c| c.session.clone())
                 else {
                     return;
                 };

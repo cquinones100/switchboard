@@ -94,7 +94,7 @@ pub mod line;
 pub mod mode;
 pub mod pilot;
 pub mod place;
-mod serve;
+pub mod serve;
 pub mod settings_box;
 pub mod view;
 
@@ -103,7 +103,8 @@ pub use mode::Mode;
 pub use pilot::Pilot;
 pub use serve::{
     AUTOLAND, CLAIMED, FAILED, HANDS_FREE, ISSUE, ITEM, LAND, LANDED_AT, LEFT, MERGED, NOTE,
-    NUDGED, OPENED, PUSHED, REFUSED, START_LIMIT, YOURS, landed_at, said_by, target_refused,
+    NUDGED, OPENED, PUSHED, REFUSED, START_LIMIT, YOURS, landed_at, landed_something,
+    marked_merged, said_by, target_refused,
 };
 
 /// Whether the mode has its own view in mission control (the
@@ -180,7 +181,7 @@ impl Command {
 }
 
 /// What the work done off the server's task answers with
-/// (`Event::Autopilot`).
+/// (its `Event::Part`).
 #[derive(Debug)]
 pub enum AutopilotEvent {
     /// The item it would take next, read again for mission control's line,

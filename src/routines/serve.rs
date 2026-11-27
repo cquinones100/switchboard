@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
+use super::Routines;
 use super::routine::{self, Routine, Run};
 use super::schedule::{Schedule, clock_words};
 use super::{
@@ -20,7 +21,8 @@ use super::{
 };
 use crate::items::{Item, State as ItemState};
 use crate::mux::TabId;
-use crate::mux::server::{ClientId, Opened, Server};
+use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::server::{ClientId, Opened};
 use crate::ui::confirm::Confirm;
 use crate::{settings, util, worktree};
 
@@ -97,28 +99,63 @@ fn clock_at(at: i64) -> String {
     clock_words(z.hour() as u16 * 60 + z.minute() as u16)
 }
 
-impl Server {
+impl Part for Routines {
+    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
+    fn commands(&self) -> Vec<crate::mux::keys::Action> {
+        crate::routines::Command::ALL
+            .into_iter()
+            .map(crate::mux::keys::Action::Routines)
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: crate::mux::server::ClientId,
+        action: crate::mux::keys::Action,
+        _pane: Option<crate::mux::PaneId>,
+    ) {
+        if let crate::mux::keys::Action::Routines(command) = action {
+            self.command(ctx, client, command);
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "routines"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<RoutinesEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Routines {
     /// Reads the routines again when their folder changed (or on the
     /// first look), with each one's runs of the last days.
-    fn routines_read(&mut self) {
+    fn read(&mut self, ctx: &mut dyn Ctx) {
         let dir = routine::dir();
-        if !self.routines.read {
-            let was = self.before_starters();
+        if !self.read {
+            let was = self.before_starters(ctx);
             let home = crate::paths::home();
             super::starters::make_once(&dir, &was, &home, &util::local_now());
         }
         let seen = routine::stamp(&dir);
-        if self.routines.read && seen == self.routines.seen {
+        if self.read && seen == self.seen {
             return;
         }
-        self.routines.read = true;
-        self.routines.seen = seen;
-        let was = std::mem::replace(&mut self.routines.list, routine::load_all(&dir));
+        self.read = true;
+        self.seen = seen;
+        let was = std::mem::replace(&mut self.list, routine::load_all(&dir));
         // One moved to another directory by hand lets its session go, as
         // the box does, since `--resume` finds a session only where it was
         // made.
         let moved: Vec<Routine> = self
-            .routines
             .list
             .iter()
             .filter(|r| !r.session.is_empty())
@@ -127,13 +164,12 @@ impl Server {
             .collect();
         for mut r in moved {
             r.session.clear();
-            self.routine_save(&r);
+            self.save(ctx, &r);
         }
         // One whose schedule changed lets a run of the old one still
         // waiting on a busy tab go, as the box does; one under way, or
         // asked for by hand, stays.
         let rescheduled: Vec<String> = self
-            .routines
             .list
             .iter()
             .filter(|r| was.iter().any(|w| w.id == r.id && w.schedule != r.schedule))
@@ -141,28 +177,26 @@ impl Server {
             .collect();
         for id in rescheduled {
             if self
-                .routines
                 .live
                 .get(&id)
                 .is_some_and(|l| l.started == 0 && !l.by_hand)
             {
-                self.routines.live.remove(&id);
+                self.live.remove(&id);
             }
         }
         let since = util::now_secs() - super::KEEP_DAYS * 86_400;
-        self.routines.runs = self
-            .routines
+        self.runs = self
             .list
             .iter()
             .map(|r| (r.id.clone(), routine::read_runs(&dir, &r.id, since)))
             .collect();
-        self.mission_changed();
+        ctx.mission_changed();
     }
 
     /// What was on before the starter routines (`starters::Was`): the
     /// settings they replace, Fathom's connector, and the views' tabs the
     /// server kept.
-    fn before_starters(&mut self) -> super::starters::Was {
+    fn before_starters(&mut self, ctx: &mut dyn Ctx) -> super::starters::Was {
         let todo_hour = settings::cached("todo_note_time")
             .map(|v| util::js_string(&v))
             .and_then(|v| v.parse::<u8>().ok())
@@ -179,61 +213,60 @@ impl Server {
                     || crate::paths::state_dir().join("meetings.json").exists()),
             slack_tab: !settings::is_on("slack_background")
                 && settings::is_on("view_slack")
-                && !self.loop_tab_open("Slack"),
+                && !self.loop_tab_open(ctx, "Slack"),
             calendar_tab: settings::is_on("view_calendar")
-                && self.calendar_needs_tab()
-                && !self.loop_tab_open("Calendar"),
+                && ctx.calendar_needs_tab()
+                && !self.loop_tab_open(ctx, "Calendar"),
         }
     }
 
     /// Whether a tab the server opened before the starters to keep a view
     /// (`@loop_tab`, named `name`) still runs Claude: its loop goes on, so the
     /// starter replacing it is made paused rather than run beside it.
-    fn loop_tab_open(&self, name: &str) -> bool {
-        self.sidebar_all_tabs().iter().any(|t| {
-            self.tabs
-                .get(&t.id)
+    fn loop_tab_open(&self, ctx: &dyn Ctx, name: &str) -> bool {
+        ctx.sidebar_all_tabs().iter().any(|t| {
+            ctx.tab(t.id)
                 .is_some_and(|tab| tab.opts.get("@loop_tab").map(String::as_str) == Some("1"))
-                && self.tab_own_name(t.id).unwrap_or(&t.name) == name
-                && t.panes.iter().any(|p| self.runs_claude(*p))
+                && ctx.tab_own_name(t.id).unwrap_or(&t.name) == name
+                && t.panes.iter().any(|p| ctx.runs_claude(*p))
         })
     }
 
     /// A routine written, the folder's time taken as read.
-    fn routine_save(&mut self, r: &Routine) {
+    fn save(&mut self, ctx: &mut dyn Ctx, r: &Routine) {
         let dir = routine::dir();
         if let Err(e) = routine::save(&dir, r) {
             eprintln!("routines: couldn't save {}: {e}", r.id);
         }
-        match self.routines.list.iter_mut().find(|x| x.id == r.id) {
+        match self.list.iter_mut().find(|x| x.id == r.id) {
             Some(x) => *x = r.clone(),
-            None => self.routines.list.push(r.clone()),
+            None => self.list.push(r.clone()),
         }
-        self.routines.seen = routine::stamp(&dir);
-        if self.routines.said.contains_key(&r.id) {
-            self.routines_notices();
+        self.seen = routine::stamp(&dir);
+        if self.said.contains_key(&r.id) {
+            self.notices(ctx);
         }
-        self.mission_changed();
+        ctx.mission_changed();
     }
 
     /// The routines on the tick: read again when changed; each one due
     /// started, recorded as missed, or skipped while its last run goes.
-    pub fn routines_tick(&mut self) {
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
         // A run under way is seen to its end, routines turned off or not.
-        self.routines_watch();
+        self.watch(ctx);
         if !settings::is_on("routines") {
             return;
         }
-        self.routines_read();
-        self.routines_untab();
+        self.read(ctx);
+        self.untab(ctx);
         let now = util::now_secs();
         // Ticks with a gap between them: the computer slept.
-        if self.routines.ticked == 0 || now - self.routines.ticked > SLEPT_AFTER {
-            self.routines.awake_since = now;
+        if self.ticked == 0 || now - self.ticked > SLEPT_AFTER {
+            self.awake_since = now;
         }
-        self.routines.ticked = now;
+        self.ticked = now;
         let tz = jiff::tz::TimeZone::system();
-        let routines = self.routines.list.clone();
+        let routines = self.list.clone();
         for r in &routines {
             if r.paused {
                 continue;
@@ -246,8 +279,8 @@ impl Server {
             }
             // The todo note's starter waits for you, as the note it writes
             // gathers what is there when you are, and runs on your return.
-            if !self.routines.live.contains_key(&r.id)
-                && self.away()
+            if !self.live.contains_key(&r.id)
+                && ctx.away()
                 && super::starters::is_todo_note(&routine::dir(), r)
             {
                 continue;
@@ -256,9 +289,9 @@ impl Server {
             let latest = latest_due(r, due, now, &tz);
             let mut handled = r.clone();
             handled.handled = latest;
-            self.routine_save(&handled);
-            if self.routines.live.contains_key(&r.id) {
-                self.routine_record(&handled, not_run(latest, Outcome::Busy, STILL_RUNNING));
+            self.save(ctx, &handled);
+            if self.live.contains_key(&r.id) {
+                self.record(ctx, &handled, not_run(latest, Outcome::Busy, STILL_RUNNING));
                 continue;
             }
             if super::starters::done_today(&routine::dir(), r)
@@ -266,53 +299,53 @@ impl Server {
             {
                 continue;
             }
-            let missed = latest < self.routines.awake_since;
+            let missed = latest < self.awake_since;
             if !missed {
-                self.routine_start(&handled, latest, false, false);
+                self.start(ctx, &handled, latest, false, false);
             } else if r.when_missed == WhenMissed::OnWaking && now - latest <= LATE_BY {
-                self.routine_start(&handled, latest, true, false);
+                self.start(ctx, &handled, latest, true, false);
             } else {
                 let words = format!("asleep past {}, so skipped", clock_at(latest));
-                self.routine_record(&handled, not_run(latest, Outcome::Missed, words));
+                self.record(ctx, &handled, not_run(latest, Outcome::Missed, words));
             }
         }
         // A run not started whose routine went is let go; one started is
         // watched to its end, its answer finding no routine.
-        let list = &self.routines.list;
-        self.routines
-            .live
+        let list = &self.list;
+        self.live
             .retain(|id, l| l.started > 0 || list.iter().any(|r| r.id == *id));
     }
 
     /// Takes off any tab what a build before runs were headless put there
     /// for the sidebar's "routine · next", which nothing keeps now.
-    fn routines_untab(&mut self) {
-        let marked: Vec<TabId> = self
-            .tabs
+    fn untab(&mut self, ctx: &mut dyn Ctx) {
+        let marked: Vec<TabId> = ctx
+            .tabs()
             .iter()
             .filter(|(_, t)| t.opts.contains_key(TAB_NEXT))
             .map(|(id, _)| *id)
             .collect();
         for tab in marked {
-            self.set_tab_opt(tab, TAB_NEXT, None);
+            ctx.set_tab_opt(tab, TAB_NEXT, None);
         }
     }
 
     /// Starts a run of `r` due at `due`, once its directory is found not
     /// to hold someone else's PR: by its path here, and by the mark in its
     /// worktree config off the task (`trust::is_untrusted` runs git).
-    fn routine_start(&mut self, r: &Routine, due: i64, late: bool, by_hand: bool) {
+    fn start(&mut self, ctx: &mut dyn Ctx, r: &Routine, due: i64, late: bool, by_hand: bool) {
         let dir = PathBuf::from(&r.dir);
         let in_review = crate::trust::in_review_dir(&dir)
             || dir
                 .canonicalize()
                 .is_ok_and(|real| crate::trust::in_review_dir(&real));
         if in_review {
-            self.routine_record(r, not_run(due, Outcome::Refused, UNTRUSTED));
+            self.record(ctx, r, not_run(due, Outcome::Refused, UNTRUSTED));
             return;
         }
         if !dir.is_dir() {
-            self.routine_record(
+            self.record(
+                ctx,
                 r,
                 not_run(due, Outcome::Refused, format!("{} is gone", r.dir)),
             );
@@ -320,17 +353,17 @@ impl Server {
         }
         if tokio::runtime::Handle::try_current().is_err() {
             let untrusted = crate::trust::marked(&dir);
-            self.routine_checked(r, live(due, late, by_hand), untrusted);
+            self.checked(ctx, r, live(due, late, by_hand), untrusted);
             return;
         }
         let mut held = live(due, late, by_hand);
         held.checking = true;
-        self.routines.live.insert(r.id.clone(), held);
-        let tx = self.tx.clone();
+        self.live.insert(r.id.clone(), held);
+        let tx = ctx.queue();
         let id = r.id.clone();
         tokio::task::spawn_blocking(move || {
             let untrusted = crate::trust::marked(&dir);
-            let _ = tx.send(crate::mux::server::Event::Routines(
+            let _ = tx.send(crate::mux::server::Event::to::<Routines>(
                 RoutinesEvent::Checked {
                     id,
                     dir: dir.to_string_lossy().into_owned(),
@@ -341,60 +374,54 @@ impl Server {
     }
 
     /// What was found or answered off the task.
-    pub fn routines_event(&mut self, event: RoutinesEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: RoutinesEvent) {
         match event {
             RoutinesEvent::Checked { id, dir, untrusted } => {
-                let Some(run) = self.routines.live.remove(&id).filter(|l| l.checking) else {
+                let Some(run) = self.live.remove(&id).filter(|l| l.checking) else {
                     return;
                 };
                 // Turned off meanwhile: no routine runs.
                 if !settings::is_on("routines") {
                     return;
                 }
-                let Some(r) = self
-                    .routines
-                    .get(&id)
-                    .cloned()
-                    .filter(|r| !r.paused || run.by_hand)
-                else {
+                let Some(r) = self.get(&id).cloned().filter(|r| !r.paused || run.by_hand) else {
                     return;
                 };
                 // Moved meanwhile: the new directory is checked in its turn.
                 if r.dir != dir {
-                    self.routine_start(&r, run.due, run.late, run.by_hand);
+                    self.start(ctx, &r, run.due, run.late, run.by_hand);
                     return;
                 }
-                self.routine_checked(&r, run, untrusted);
+                self.checked(ctx, &r, run, untrusted);
             }
-            RoutinesEvent::Started { id, started, pid } => self.routine_started(&id, started, pid),
+            RoutinesEvent::Started { id, started, pid } => self.started(ctx, &id, started, pid),
             RoutinesEvent::Answered {
                 id,
                 started,
                 answer,
             } => {
                 let dir = self
-                    .routines
                     .live
                     .get(&id)
                     .map(|l| l.dir.clone())
                     .unwrap_or_default();
-                self.routine_ran(&id, started, &dir, answer);
+                self.ran(ctx, &id, started, &dir, answer);
             }
         }
     }
 
     /// A run started as a headless Claude off the task, or refused when
     /// its directory turned out to hold someone else's PR.
-    fn routine_checked(&mut self, r: &Routine, mut run: Live, untrusted: bool) {
+    fn checked(&mut self, ctx: &mut dyn Ctx, r: &Routine, mut run: Live, untrusted: bool) {
         if untrusted {
-            self.routine_record(r, not_run(run.due, Outcome::Refused, UNTRUSTED));
+            self.record(ctx, r, not_run(run.due, Outcome::Refused, UNTRUSTED));
             return;
         }
         let started = util::now_secs();
         run.checking = false;
         run.started = started;
         run.dir = r.dir.clone();
-        self.routines.live.insert(r.id.clone(), run);
+        self.live.insert(r.id.clone(), run);
         eprintln!("routines: {} runs in {}", r.id, r.dir);
         let (id, cwd, args, turn, name) = (
             r.id.clone(),
@@ -406,14 +433,14 @@ impl Server {
         let start = move || headless::start(&routine::dir(), &id, &cwd, &args, &turn, &name);
         if tokio::runtime::Handle::try_current().is_err() {
             let pid = start();
-            self.routine_started(&r.id, started, pid);
+            self.started(ctx, &r.id, started, pid);
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         let id = r.id.clone();
         tokio::task::spawn_blocking(move || {
             let pid = start();
-            let _ = tx.send(crate::mux::server::Event::Routines(
+            let _ = tx.send(crate::mux::server::Event::to::<Routines>(
                 RoutinesEvent::Started { id, started, pid },
             ));
         });
@@ -421,14 +448,9 @@ impl Server {
 
     /// A run's Claude started: its process kept, in memory and in its
     /// `.live` file, for the tick to watch; or the run failed.
-    fn routine_started(&mut self, id: &str, started: i64, pid: Result<u32, String>) {
-        let gone = self.routines.get(id).is_none();
-        let Some(run) = self
-            .routines
-            .live
-            .get_mut(id)
-            .filter(|l| l.started == started)
-        else {
+    fn started(&mut self, ctx: &mut dyn Ctx, id: &str, started: i64, pid: Result<u32, String>) {
+        let gone = self.get(id).is_none();
+        let Some(run) = self.live.get_mut(id).filter(|l| l.started == started) else {
             return;
         };
         // Its routine deleted meanwhile: ended, and watched until it has.
@@ -453,9 +475,9 @@ impl Server {
                 }
             }
             Err(why) => {
-                let run = self.routines.live.remove(id).expect("found above");
-                if let Some(r) = self.routines.get(id).cloned() {
-                    self.routine_record(&r, not_run(run.due, Outcome::Failed, why));
+                let run = self.live.remove(id).expect("found above");
+                if let Some(r) = self.get(id).cloned() {
+                    self.record(ctx, &r, not_run(run.due, Outcome::Failed, why));
                 }
             }
         }
@@ -465,13 +487,13 @@ impl Server {
     /// recorded from its files, one going past `RUN_LIMIT` ended and
     /// recorded as failed. A server started again (or an upgrade's) takes
     /// up the runs the one before left going, from their `.live` files.
-    fn routines_watch(&mut self) {
+    fn watch(&mut self, ctx: &mut dyn Ctx) {
         let dir = routine::dir();
-        if !self.routines.taken_up {
-            self.routines.taken_up = true;
+        if !self.taken_up {
+            self.taken_up = true;
             for (id, kept) in headless::left_going(&dir) {
                 eprintln!("routines: takes up the run of {id}, process {}", kept.pid);
-                self.routines.live.insert(
+                self.live.insert(
                     id,
                     Live {
                         due: kept.due,
@@ -490,7 +512,6 @@ impl Server {
         }
         let now = util::now_secs();
         let going: Vec<(String, Live)> = self
-            .routines
             .live
             .iter()
             .filter(|(_, l)| l.pid > 0 && !l.collecting)
@@ -514,17 +535,17 @@ impl Server {
                 };
                 if tokio::runtime::Handle::try_current().is_err() {
                     let answer = collect();
-                    self.routine_ran(&id, run.started, &run.dir, answer);
+                    self.ran(ctx, &id, run.started, &run.dir, answer);
                     continue;
                 }
-                if let Some(l) = self.routines.live.get_mut(&id) {
+                if let Some(l) = self.live.get_mut(&id) {
                     l.collecting = true;
                 }
-                let tx = self.tx.clone();
+                let tx = ctx.queue();
                 let (id, started) = (id.clone(), run.started);
                 tokio::task::spawn_blocking(move || {
                     let answer = collect();
-                    let _ = tx.send(crate::mux::server::Event::Routines(
+                    let _ = tx.send(crate::mux::server::Event::to::<Routines>(
                         RoutinesEvent::Answered {
                             id,
                             started,
@@ -539,7 +560,7 @@ impl Server {
                 }
             } else if now - run.started > headless::RUN_LIMIT {
                 headless::stop(run.pid, run.born, false);
-                if let Some(l) = self.routines.live.get_mut(&id) {
+                if let Some(l) = self.live.get_mut(&id) {
                     l.stopping = now;
                 }
             }
@@ -548,22 +569,18 @@ impl Server {
 
     /// A run's answer recorded: its reply, or a failure naming the tools it
     /// needed, or why Claude gave none; its session kept for the next run.
-    fn routine_ran(
+    fn ran(
         &mut self,
+        ctx: &mut dyn Ctx,
         id: &str,
         started: i64,
         dir: &str,
         answer: Result<headless::Reply, String>,
     ) {
-        if !self
-            .routines
-            .live
-            .get(id)
-            .is_some_and(|l| l.started == started)
-        {
+        if !self.live.get(id).is_some_and(|l| l.started == started) {
             return;
         }
-        let Some(run) = self.routines.live.remove(id) else {
+        let Some(run) = self.live.remove(id) else {
             return;
         };
         // Recorded below on this same turn of the server's, so a restart
@@ -618,14 +635,15 @@ impl Server {
             }
         };
         if r != was {
-            self.routine_save(&r);
+            self.save(ctx, &r);
         }
         let words = if run.late && outcome.ran() {
             format!("missed at {}, ran on waking · {words}", clock_at(run.due))
         } else {
             words
         };
-        self.routine_record(
+        self.record(
+            ctx,
             &r,
             Run {
                 due: run.due,
@@ -641,7 +659,7 @@ impl Server {
 
     /// A run written to its routine's runs; one that failed or was skipped
     /// said once and kept in the notifications until put away.
-    fn routine_record(&mut self, r: &Routine, run: Run) {
+    fn record(&mut self, ctx: &mut dyn Ctx, r: &Routine, run: Run) {
         eprintln!(
             "routines: {} {:?} (due {}): {}",
             r.id, run.outcome, run.due, run.words
@@ -656,46 +674,46 @@ impl Server {
             } else {
                 run.words.clone()
             };
-            let client = self.latest_client();
-            self.say(client, &format!("Routine {}: {detail}.", r.name));
+            let client = ctx.latest_client();
+            ctx.say(client, &format!("Routine {}: {detail}.", r.name));
             let mut item = Item::new(format!("routine:{}", r.id), format!("Routine {}", r.name));
             item.detail = detail;
             item.time = Some(run.at() * 1000);
             item.state = ItemState::Attention;
             item.data = json!({ "routine": r.id });
-            self.routines.said.insert(r.id.clone(), item);
-            self.routines_notices();
+            self.said.insert(r.id.clone(), item);
+            self.notices(ctx);
         }
         // Only the last `KEEP_DAYS` are kept, as a read keeps them.
         let since = util::now_secs() - super::KEEP_DAYS * 86_400;
-        let runs = self.routines.runs.entry(r.id.clone()).or_default();
+        let runs = self.runs.entry(r.id.clone()).or_default();
         runs.push(run);
         runs.retain(|run| run.at() >= since);
-        self.mission_changed();
+        ctx.mission_changed();
     }
 
     /// The notifications of runs that failed or were skipped.
     /// Each carries what the routine's item in the view does now (whether it
     /// is paused, its session, the tools it needs), so its menu is that
     /// item's.
-    fn routines_notices(&mut self) {
-        let mut items: Vec<Item> = self.routines.said.values().cloned().collect();
+    fn notices(&mut self, ctx: &mut dyn Ctx) {
+        let mut items: Vec<Item> = self.said.values().cloned().collect();
         for item in items.iter_mut() {
             let id = item.data["routine"].as_str().unwrap_or("").to_string();
-            let r = self.routines.get(&id);
+            let r = self.get(&id);
             item.data["paused"] = json!(r.is_some_and(|r| r.paused));
             item.data["session"] = json!(r.is_some_and(|r| !r.resumable().is_empty()));
             item.data["needs"] = json!(r.map(|r| r.needs.clone()).unwrap_or_default());
         }
         items.sort_by_key(|i| std::cmp::Reverse(i.time));
-        if self.notices.get(SOURCE).map(Vec::as_slice).unwrap_or(&[]) == items.as_slice() {
+        if ctx.notices().get(SOURCE).map(Vec::as_slice).unwrap_or(&[]) == items.as_slice() {
             return;
         }
-        self.set_notices(SOURCE, items);
+        ctx.set_notices(SOURCE, items);
     }
 
     /// A routine's notification put away.
-    pub fn routines_dismiss(&mut self, item: &Item) {
+    pub fn dismiss(&mut self, ctx: &mut dyn Ctx, item: &Item) {
         let id = item
             .data
             .get("routine")
@@ -703,56 +721,57 @@ impl Server {
             .map(str::to_string)
             .or_else(|| item.id.strip_prefix("routine:").map(str::to_string));
         if let Some(id) = id {
-            self.routines.said.remove(&id);
+            self.said.remove(&id);
         }
-        self.routines_notices();
+        self.notices(ctx);
     }
 
     // ── What you do with them ───────────────────────────────────────────────
 
     /// The palette's commands.
-    pub fn routines_command(&mut self, client: ClientId, command: Command) {
+    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, command: Command) {
         match command {
-            Command::New => self.routine_new(client),
+            Command::New => self.new_routine(ctx, client),
         }
     }
 
     /// Whether they are on, said when they aren't.
-    fn routines_on(&mut self, client: ClientId) -> bool {
+    fn on(&mut self, ctx: &mut dyn Ctx, client: ClientId) -> bool {
         if settings::is_on("routines") {
-            self.routines_read();
+            self.read(ctx);
             return true;
         }
-        self.say(Some(client), "Routines are off in Settings.");
+        ctx.say(Some(client), "Routines are off in Settings.");
         false
     }
 
     /// The box for a new routine, in the directory of the pane in front.
-    pub fn routine_new(&mut self, client: ClientId) {
-        if !self.routines_on(client) {
+    pub fn new_routine(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if !self.on(ctx, client) {
             return;
         }
-        let dir = self
+        let dir = ctx
             .current_pane(client)
-            .and_then(|p| self.pane_dir(p))
+            .and_then(|p| ctx.pane_dir(p))
             .map(|d| d.to_string_lossy().into_owned())
             .unwrap_or_default();
         let draft = super::form::Draft {
             dir,
             ..super::form::Draft::default()
         };
-        self.routine_form(client, None, draft, None);
+        self.form(ctx, client, None, draft, None);
     }
 
     /// The box for changing a routine.
-    pub fn routine_edit(&mut self, client: ClientId, id: &str) {
-        if !self.routines_on(client) {
+    pub fn edit(&mut self, ctx: &mut dyn Ctx, client: ClientId, id: &str) {
+        if !self.on(ctx, client) {
             return;
         }
-        let Some(r) = self.routines.get(id).cloned() else {
+        let Some(r) = self.get(id).cloned() else {
             return;
         };
-        self.routine_form(
+        self.form(
+            ctx,
             client,
             Some(r.id.clone()),
             super::form::Draft::of(&r),
@@ -760,32 +779,35 @@ impl Server {
         );
     }
 
-    fn routine_form(
+    fn form(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         id: Option<String>,
         draft: super::form::Draft,
         kept: Option<Schedule>,
     ) {
-        let places = self.routine_places();
+        let places = self.places(ctx);
         let boxed = super::form::RoutineForm::new(id.is_some(), draft, places, kept);
-        self.open(
+        ctx.open(
             client,
             Box::new(boxed),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
+            Some(Box::new(move |ctx: &mut dyn Ctx, client, outcome| {
                 let Some((index, draft)) = crate::ui::form::read::<super::form::Draft>(&outcome)
                 else {
                     return;
                 };
-                server.routine_saved(client, id.as_deref(), draft, index == 1);
+                ctx.with(|r: &mut Routines, ctx| {
+                    r.saved(ctx, client, id.as_deref(), draft, index == 1)
+                });
             })),
         );
     }
 
     /// The directories the box suggests: the tabs', in their order.
-    fn routine_places(&self) -> Vec<String> {
+    fn places(&self, ctx: &dyn Ctx) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for t in self.sidebar_all_tabs() {
+        for t in ctx.sidebar_all_tabs() {
             if let Some(d) = t.path.as_ref().map(|d| d.to_string_lossy().into_owned())
                 && !out.contains(&d)
             {
@@ -797,15 +819,16 @@ impl Server {
 
     /// What the box gave, saved as a routine (a new one, or `id` changed),
     /// and run now when asked.
-    fn routine_saved(
+    fn saved(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         id: Option<&str>,
         draft: super::form::Draft,
         run_now: bool,
     ) {
         let now = util::local_now();
-        let was = id.and_then(|id| self.routines.get(id).cloned());
+        let was = id.and_then(|id| self.get(id).cloned());
         // When left as it was keeps its schedule, rather than reading it
         // again against today.
         let kept = was
@@ -815,7 +838,7 @@ impl Server {
         let schedule = match kept.map_or_else(|| Schedule::parse(&draft.when, &now), Ok) {
             Ok(s) => s,
             Err(e) => {
-                self.say(Some(client), &e);
+                ctx.say(Some(client), &e);
                 return;
             }
         };
@@ -827,7 +850,7 @@ impl Server {
             _ => PathBuf::from(typed),
         };
         if !dir.is_absolute() {
-            self.say(
+            ctx.say(
                 Some(client),
                 "A routine's directory is its whole path, or one from ~.",
             );
@@ -837,7 +860,7 @@ impl Server {
             id: was
                 .as_ref()
                 .map(|w| w.id.clone())
-                .unwrap_or_else(|| routine::new_id(util::now_ms(), &self.routines.list)),
+                .unwrap_or_else(|| routine::new_id(util::now_ms(), &self.list)),
             name: draft.name.trim().to_string(),
             dir: dir.to_string_lossy().into_owned(),
             when: draft.when.trim().to_string(),
@@ -867,7 +890,7 @@ impl Server {
                 .map(|w| w.session_dir.clone())
                 .unwrap_or_default(),
         };
-        self.routine_save(&r);
+        self.save(ctx, &r);
         let tz = jiff::tz::TimeZone::system();
         let next = r
             .next(&tz)
@@ -875,25 +898,25 @@ impl Server {
             .unwrap_or_default();
         let verb = if was.is_some() { "changed" } else { "made" };
         if run_now {
-            if let Some(note) = self.routine_run_now(client, &r.id) {
-                self.mission_note(client, &note);
+            if let Some(note) = self.run_now(ctx, client, &r.id) {
+                ctx.mission_note(client, note.clone());
             }
         } else {
-            self.mission_note(client, format!("Routine {} {verb}.{next}", r.name));
+            ctx.mission_note(client, format!("Routine {} {verb}.{next}", r.name));
         }
     }
 
     /// r: a run now, whatever the schedule says, as the schedule's would.
     /// What it did, for mission control's footer.
-    pub fn routine_run_now(&mut self, client: ClientId, id: &str) -> Option<String> {
-        if !self.routines_on(client) {
+    pub fn run_now(&mut self, ctx: &mut dyn Ctx, client: ClientId, id: &str) -> Option<String> {
+        if !self.on(ctx, client) {
             return None;
         }
-        let r = self.routines.get(id).cloned()?;
-        if self.routines.live.contains_key(id) {
+        let r = self.get(id).cloned()?;
+        if self.live.contains_key(id) {
             return Some(format!("{} is running already.", r.name));
         }
-        self.routine_start(&r, util::now_secs(), false, true);
+        self.start(ctx, &r, util::now_secs(), false, true);
         Some(format!("Running {}.", r.name))
     }
 
@@ -901,14 +924,18 @@ impl Server {
     /// asking its routine to look. `None` when that starter was never made
     /// or is deleted; else whether a run started, none while routines are
     /// off, it is paused or a run of it is under way.
-    pub(crate) fn routine_run_starter(&mut self, kind: super::starters::Kind) -> Option<bool> {
-        self.routines_read();
+    pub(crate) fn run_starter(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        kind: super::starters::Kind,
+    ) -> Option<bool> {
+        self.read(ctx);
         let id = super::starters::id_of(&routine::dir(), kind)?;
-        let r = self.routines.get(&id).cloned()?;
-        if !settings::is_on("routines") || r.paused || self.routines.live.contains_key(&r.id) {
+        let r = self.get(&id).cloned()?;
+        if !settings::is_on("routines") || r.paused || self.live.contains_key(&r.id) {
             return Some(false);
         }
-        self.routine_start(&r, util::now_secs(), false, false);
+        self.start(ctx, &r, util::now_secs(), false, false);
         Some(true)
     }
 
@@ -917,8 +944,8 @@ impl Server {
     /// What it did, for mission control's footer.
     /// `to` pauses (`Some(true)`) or resumes it, as a menu chosen from
     /// says whatever it was meanwhile; `None` turns it over (p).
-    pub fn routine_pause(&mut self, id: &str, to: Option<bool>) -> Option<String> {
-        let mut r = self.routines.get(id).cloned()?;
+    pub fn pause(&mut self, ctx: &mut dyn Ctx, id: &str, to: Option<bool>) -> Option<String> {
+        let mut r = self.get(id).cloned()?;
         let paused = to.unwrap_or(!r.paused);
         if paused == r.paused {
             let words = if paused { "paused" } else { "running" };
@@ -928,28 +955,29 @@ impl Server {
         if !r.paused {
             r.handled = r.handled.max(util::now_secs());
         }
-        self.routine_save(&r);
+        self.save(ctx, &r);
         let words = if r.paused { "paused" } else { "resumed" };
         Some(format!("Routine {} {words}.", r.name))
     }
 
     /// x: taken away after asking, its sessions kept in Claude Code.
-    pub fn routine_delete(&mut self, client: ClientId, id: &str) {
-        let Some(r) = self.routines.get(id).cloned() else {
+    pub fn delete(&mut self, ctx: &mut dyn Ctx, client: ClientId, id: &str) {
+        let Some(r) = self.get(id).cloned() else {
             return;
         };
         let question = Confirm::new(format!("Delete the routine {}?", r.name));
         let id = id.to_string();
-        self.ask(client, question, move |server, client, yes| {
+        ctx.ask(client, question, move |ctx, client, yes| {
             if !yes {
                 return;
             }
             routine::remove(&routine::dir(), &id);
-            server.routines.list.retain(|r| r.id != id);
-            server.routines.runs.remove(&id);
+            let routines = ctx.part_mut::<Routines>();
+            routines.list.retain(|r| r.id != id);
+            routines.runs.remove(&id);
             // A run under way is ended, and watched until it has, so its
             // process is reaped and its files go; one not started goes.
-            match server.routines.live.get_mut(&id) {
+            match routines.live.get_mut(&id) {
                 Some(l) if l.started > 0 => {
                     if l.pid > 0 {
                         headless::stop(l.pid, l.born, false);
@@ -957,33 +985,33 @@ impl Server {
                     }
                 }
                 Some(_) => {
-                    server.routines.live.remove(&id);
+                    routines.live.remove(&id);
                 }
                 None => {}
             }
-            server.routines.said.remove(&id);
-            server.routines_notices();
-            server.routines.seen = routine::stamp(&routine::dir());
-            server.mission_changed();
-            server.say(Some(client), &format!("Routine {} deleted.", r.name));
+            routines.said.remove(&id);
+            routines.seen = routine::stamp(&routine::dir());
+            ctx.with(|routines: &mut Routines, ctx| routines.notices(ctx));
+            ctx.mission_changed();
+            ctx.say(Some(client), &format!("Routine {} deleted.", r.name));
         });
     }
 
     /// o: its last session opened in a new tab in its directory, `claude
     /// --resume`, to read the run or carry on from it.
-    pub fn routine_open_session(&mut self, client: ClientId, id: &str) {
-        let Some(r) = self.routines.get(id).cloned() else {
+    pub fn open_session(&mut self, ctx: &mut dyn Ctx, client: ClientId, id: &str) {
+        let Some(r) = self.get(id).cloned() else {
             return;
         };
         let session = r.resumable().to_string();
         if session.is_empty() {
-            self.say(
+            ctx.say(
                 Some(client),
                 &format!("{} has no session yet: its first run makes one.", r.name),
             );
             return;
         }
-        let Some(name) = self.clients.get(&client).map(|c| c.session.clone()) else {
+        let Some(name) = ctx.clients().get(&client).map(|c| c.session.clone()) else {
             return;
         };
         let command = worktree::tab_command(
@@ -991,15 +1019,15 @@ impl Server {
             "claude",
             &["--resume".to_string(), session],
         );
-        match self.new_tab(
+        match ctx.new_tab(
             &name,
             Some(PathBuf::from(&r.dir)),
             Some(command),
             Some(r.name.clone()),
             Opened::Front,
         ) {
-            Ok((tab, _)) => self.mission_go(client, tab),
-            Err(e) => self.say(Some(client), &format!("Couldn't open its session: {e}")),
+            Ok((tab, _)) => ctx.mission_go(client, tab),
+            Err(e) => ctx.say(Some(client), &format!("Couldn't open its session: {e}")),
         }
     }
 
@@ -1010,10 +1038,15 @@ impl Server {
     /// anyone's message could ask its Claude for a call, and writing with a
     /// whole tool (`headless::asks_before_allowing`); its answer said in
     /// the footer.
-    pub fn routine_allow_needed(&mut self, client: ClientId, id: &str) -> Option<String> {
-        let mut r = self.routines.get(id).cloned()?;
+    pub fn allow_needed(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        id: &str,
+    ) -> Option<String> {
+        let mut r = self.get(id).cloned()?;
         if r.needs.is_empty() {
-            return self.routine_run_now(client, id);
+            return self.run_now(ctx, client, id);
         }
         // A few at a time, as a run keeps them, the rest asked for once
         // these are allowed (a routine an older version saved kept more).
@@ -1038,21 +1071,23 @@ impl Server {
         let question = Confirm::new("Allow these for every run?").list(lines);
         let id = id.to_string();
         let shown = r.needs.clone();
-        self.ask(client, question, move |server, client, yes| {
+        ctx.ask(client, question, move |ctx, client, yes| {
             if !yes {
                 return;
             }
             // A run while it was asked may have needed something else,
             // which yes never saw.
-            let now = server.routines.get(&id).map(|r| r.needs.clone());
+            let now = ctx.part::<Routines>().get(&id).map(|r| r.needs.clone());
             if !now.is_some_and(|n| n.starts_with(&shown)) {
                 let note =
                     "Its last run needed something else meanwhile: open its menu again to see it.";
-                server.mission_note(client, note);
+                ctx.mission_note(client, note.into());
                 return;
             }
-            if let Some(note) = server.routine_allow_now(client, &id, &shown) {
-                server.mission_note(client, note);
+            if let Some(note) =
+                ctx.with(|r: &mut Routines, ctx| r.allow_now(ctx, client, &id, &shown))
+            {
+                ctx.mission_note(client, note);
             }
         });
         None
@@ -1060,23 +1095,24 @@ impl Server {
 
     /// `needs`, as the question showed them, added to its rules and taken
     /// from what it needs, and a run now.
-    fn routine_allow_now(
+    fn allow_now(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         id: &str,
         needs: &[String],
     ) -> Option<String> {
-        let mut r = self.routines.get(id).cloned()?;
+        let mut r = self.get(id).cloned()?;
         r.needs.retain(|n| !needs.contains(n));
         for tool in needs {
             if !r.tools.contains(tool) {
                 r.tools.push(tool.clone());
             }
         }
-        self.routine_save(&r);
-        self.routines.said.remove(id);
-        self.routines_notices();
-        let ran = self.routine_run_now(client, id);
+        self.save(ctx, &r);
+        self.said.remove(id);
+        self.notices(ctx);
+        let ran = self.run_now(ctx, client, id);
         Some(format!(
             "{} may use {} now. {}",
             r.name,
@@ -1090,14 +1126,14 @@ impl Server {
     }
 
     /// The Routines view's items, from what the server holds.
-    pub fn routines_items(&self) -> Vec<Item> {
+    pub fn items(&self) -> Vec<Item> {
         let now = util::local_now();
         let facts = super::view::Facts {
             now,
-            live: &self.routines.live,
-            runs: &self.routines.runs,
+            live: &self.live,
+            runs: &self.runs,
         };
-        super::view::items(&self.routines.list, &facts)
+        super::view::items(&self.list, &facts)
     }
 }
 

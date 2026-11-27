@@ -4,7 +4,7 @@
 //! `keepUp` (the Calendar and Slack tabs) are starter routines now
 //! (src/routines/starters.rs).
 //! Each lookup starts in a background task, at most one of a kind at a
-//! time, and answers with `Event::Day`; the views and notifications are
+//! time, and answers with its `Event::Part`; the views and notifications are
 //! worked out on the tick from what was last answered and from small files,
 //! and kept here for mission control and the sidebar to read.
 //!
@@ -36,7 +36,8 @@ use super::{
 };
 use crate::connector::Connection;
 use crate::items::{Item, ViewData};
-use crate::mux::server::{ClientId, Event, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::{ClientId, Event};
 use crate::{connector, settings, util};
 
 /// What the background tasks answer with.
@@ -218,6 +219,22 @@ fn due(last: Option<i64>, every: i64, started: i64, first: i64, now: i64) -> boo
     }
 }
 
+impl Part for Day {
+    fn name(&self) -> &'static str {
+        "your day"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<DayEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
 impl Day {
     /// Today's events, from the feed or /today, for the parts that want them
     /// (the next meeting, the notifications).
@@ -227,88 +244,88 @@ impl Day {
     }
 }
 
-impl Server {
+impl Day {
     /// The day's part of the tick: start what is due, then work out the
     /// views and notifications again.
-    pub fn day_tick(&mut self) {
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
         let now = util::local_now();
         let ms = now.timestamp().as_millisecond();
         let dirs = Dirs::here();
-        let started = *self.day.started.get_or_insert(ms);
-        let away = self.away();
-        if self.day.away && !away {
+        let started = *self.started.get_or_insert(ms);
+        let away = ctx.away();
+        if self.away && !away {
             log(&dirs.state, "back: catching up");
-            self.day.feed_asked = None;
-            self.day.slack_asked = None;
-            self.day.started = Some(ms - SLACK_FIRST_MS);
+            self.feed_asked = None;
+            self.slack_asked = None;
+            self.started = Some(ms - SLACK_FIRST_MS);
         }
-        self.day.away = away;
-        let started = self.day.started.unwrap_or(started);
+        self.away = away;
+        let started = self.started.unwrap_or(started);
         // The first look after starting goes out with no one there too, as
         // the daemon's first timeouts weren't held while you were away.
-        if (!away || self.day.feed_asked.is_none())
-            && !self.day.feed_busy
+        if (!away || self.feed_asked.is_none())
+            && !self.feed_busy
             && due(
-                self.day.feed_asked,
+                self.feed_asked,
                 calendar::FEED_POLL_MS,
                 started,
                 FEED_FIRST_MS,
                 ms,
             )
         {
-            self.read_feed();
+            self.read_feed(ctx);
         }
-        if (!away || self.day.slack_asked.is_none())
+        if (!away || self.slack_asked.is_none())
             && settings::is_on("slack_background")
             && settings::is_on("view_slack")
             && due(
-                self.day.slack_asked,
-                self.day.slack_pace.every(slack_look_every(&dirs)),
+                self.slack_asked,
+                self.slack_pace.every(slack_look_every(&dirs)),
                 started,
                 SLACK_FIRST_MS,
                 ms,
             )
         {
-            self.look_at_slack();
+            self.look_at_slack(ctx);
         }
         if !away
             && due(
-                self.day.reminders_asked,
+                self.reminders_asked,
                 slack_user::REMINDERS_MS,
                 started,
                 REMINDERS_FIRST_MS,
                 ms,
             )
         {
-            self.read_reminders();
+            self.read_reminders(ctx);
         }
         // A thread shown on the Slack board long enough is opened.
-        if let Some((message, since, marked)) = &mut self.day.slack_pane
+        if let Some((message, since, marked)) = &mut self.slack_pane
             && !*marked
             && ms - *since >= SLACK_PANE_READ_MS
         {
             *marked = true;
             let (channel, ts) = message.clone();
-            self.slack_mark_read(&channel, &ts);
+            self.slack_mark_read(ctx, &channel, &ts);
         }
-        self.connectors_tick(ms);
-        if due(self.day.minute, MINUTE_MS, started, 9_000, ms) {
-            self.day.minute = Some(ms);
+        self.connectors_tick(ctx, ms);
+        if due(self.minute, MINUTE_MS, started, 9_000, ms) {
+            self.minute = Some(ms);
             settings::turn_on_found();
-            self.day_minute(&dirs, &now);
+            self.minute(ctx, &dirs, &now);
         }
-        self.day_views(&dirs, &now);
+        self.views(ctx, &dirs, &now);
     }
 
     /// The day's events.
-    pub fn day_event(&mut self, event: DayEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: DayEvent) {
         let dirs = Dirs::here();
         match event {
             DayEvent::Feed(fetched) => {
-                self.day.feed_busy = false;
+                self.feed_busy = false;
                 // Your calendar read here is the Calendar used here.
                 if matches!(fetched, calendar::Fetched::Day(..)) {
                     settings::turn_on_where_it_works("view_calendar");
@@ -316,12 +333,12 @@ impl Server {
                 if let Fetched::Failed(why) = &fetched {
                     log(&dirs.state, why);
                 }
-                self.day.feed.take(fetched, util::now_ms());
+                self.feed.take(fetched, util::now_ms());
             }
             DayEvent::SlackLooked(result, slowed) => {
-                self.day.slack_busy = false;
+                self.slack_busy = false;
                 if let Some(until) = slowed {
-                    self.day.slack_pace.slow_down(until);
+                    self.slack_pace.slow_down(until);
                 }
                 let looked = result.is_ok();
                 match result {
@@ -329,11 +346,11 @@ impl Server {
                     Err(e) => log(&dirs.state, &format!("slack: {e}")),
                 }
                 if looked {
-                    self.read_wanted_threads();
+                    self.read_wanted_threads(ctx);
                 }
             }
             DayEvent::SlackThreadsRead(result) => {
-                self.day.slack_wanted_busy = false;
+                self.slack_wanted_busy = false;
                 match result {
                     Ok(read) => {
                         if read.read > 0 {
@@ -344,95 +361,92 @@ impl Server {
                         for (key, why) in read.failed {
                             log(&dirs.state, &format!("slack: thread {key}: {why}"));
                             // Choosing it waits as a look does.
-                            self.day.slack_reading.insert(key.clone(), at);
-                            self.day.slack_thread_failed.insert(key, (at, why));
+                            self.slack_reading.insert(key.clone(), at);
+                            self.slack_thread_failed.insert(key, (at, why));
                         }
                     }
                     Err(e) => log(&dirs.state, &format!("slack: threads not kept ({e})")),
                 }
             }
             DayEvent::SlackThread(key, result) => {
-                self.day.slack_thread_busy = false;
+                self.slack_thread_busy = false;
                 match result {
                     Ok(()) => {
                         // Marked asked as it ends, however long the read
                         // took, so a draw before the file it wrote is taken
                         // in (`slack_threads_changed`) doesn't read it
                         // again.
-                        self.day.slack_reading.insert(key.clone(), util::now_ms());
-                        self.day.slack_thread_failed.remove(&key);
+                        self.slack_reading.insert(key.clone(), util::now_ms());
+                        self.slack_thread_failed.remove(&key);
                     }
                     Err(e) => {
                         log(&dirs.state, &format!("slack: thread {key}: {e}"));
                         // Its wait starts as it fails.
-                        self.day.slack_reading.insert(key.clone(), util::now_ms());
-                        self.day
-                            .slack_thread_failed
-                            .insert(key, (util::now_ms(), e));
+                        self.slack_reading.insert(key.clone(), util::now_ms());
+                        self.slack_thread_failed.insert(key, (util::now_ms(), e));
                     }
                 }
             }
             DayEvent::SlackFile(id, result) => {
-                self.day.slack_file_busy = false;
+                self.slack_file_busy = false;
                 match result {
                     Ok(()) => {
-                        self.day.slack_fetching.remove(&id);
-                        self.day.slack_file_failed.remove(&id);
+                        self.slack_fetching.remove(&id);
+                        self.slack_file_failed.remove(&id);
                     }
                     Err(e) => {
                         log(&dirs.state, &format!("slack: file {id}: {e}"));
                         // Its wait starts as it fails, so the files after it
                         // get their turn first.
-                        self.day.slack_fetching.insert(id.clone(), util::now_ms());
-                        self.day.slack_file_failed.insert(id, e);
+                        self.slack_fetching.insert(id.clone(), util::now_ms());
+                        self.slack_file_failed.insert(id, e);
                     }
                 }
             }
             DayEvent::SlackThreads(at, threads) => {
-                self.day.slack_threads_loading = false;
-                self.day.slack_threads_at = at;
+                self.slack_threads_loading = false;
+                self.slack_threads_at = at;
                 // A thread read since it last failed has recovered.
-                self.day
-                    .slack_thread_failed
+                self.slack_thread_failed
                     .retain(|key, (at, _)| threads.get(key).is_none_or(|t| t.read < *at));
                 // A thread taken in fresh needs no wait to keep it from being
                 // read again; one that failed keeps its wait, and so does one
                 // whose snapshot is still from before its read. A wait that
                 // has run out holds nothing back, so it goes too.
                 let now = util::now_ms();
-                self.day.slack_reading.retain(|key, at| {
+                self.slack_reading.retain(|key, at| {
                     let fresh = threads
                         .get(key)
                         .is_some_and(|t| now - t.read < slack_thread::STALE_MS);
                     now - *at < SLACK_RETRY_MS
-                        && (!fresh || self.day.slack_thread_failed.contains_key(key))
+                        && (!fresh || self.slack_thread_failed.contains_key(key))
                 });
-                self.day.slack_threads = threads;
+                self.slack_threads = threads;
             }
             DayEvent::SlackPicture(id, img) => {
-                self.day.slack_decoding.remove(&id);
+                self.slack_decoding.remove(&id);
                 if img.is_none() {
-                    self.day.slack_undrawable.insert(id.clone(), util::now_ms());
+                    self.slack_undrawable.insert(id.clone(), util::now_ms());
                 }
                 if let Some(img) = img {
                     let content = crate::ui::images::picture_key(&img);
-                    self.day.slack_pictures.insert(
+                    self.slack_pictures.insert(
                         id.clone(),
                         crate::mission::diagrams::Ready {
                             image: Arc::new(img),
                             content,
                         },
                     );
-                    self.day.slack_picture_order.push_back(id);
-                    while self.day.slack_picture_order.len() > SLACK_PICTURES {
-                        if let Some(old) = self.day.slack_picture_order.pop_front() {
-                            self.day.slack_pictures.remove(&old);
+                    self.slack_picture_order.push_back(id);
+                    while self.slack_picture_order.len() > SLACK_PICTURES {
+                        if let Some(old) = self.slack_picture_order.pop_front() {
+                            self.slack_pictures.remove(&old);
                         }
                     }
                 }
             }
             DayEvent::SlackReminders(result) => {
-                self.day.reminders_busy = false;
+                self.reminders_busy = false;
                 match result {
                     Ok(line) => log(&dirs.state, &line),
                     Err(e) => log(&dirs.state, &format!("slack: reminders: {e}")),
@@ -448,16 +462,14 @@ impl Server {
                         log(&dirs.state, &format!("slack: marked {channel} read"));
                     }
                     let of_channel = format!("{channel}:");
-                    self.day
-                        .slack_mark_failed
+                    self.slack_mark_failed
                         .retain(|key, _| !key.starts_with(&of_channel));
                 }
                 Err(why) => {
                     log(&dirs.state, &format!("slack: marking {channel}: {why}"));
                     // Opening it again tries again.
-                    self.day.slack_marked.remove(&channel);
-                    self.day
-                        .slack_mark_failed
+                    self.slack_marked.remove(&channel);
+                    self.slack_mark_failed
                         .insert(format!("{channel}:{ts}"), why);
                 }
             },
@@ -468,7 +480,7 @@ impl Server {
                 client,
             } => {
                 if client.is_none() {
-                    self.day.connectors_busy = self.day.connectors_busy.saturating_sub(1);
+                    self.connectors_busy = self.connectors_busy.saturating_sub(1);
                 }
                 connector::took(&service, at, connection);
                 log(&dirs.state, &format!("connector: {service} {connection:?}"));
@@ -476,22 +488,22 @@ impl Server {
                     Connection::Connected => {
                         let words = format!("{service} is connected again.");
                         match client {
-                            Some(c) => self.mission_note(c, words),
-                            None => self.say(None, &words),
+                            Some(c) => ctx.mission_note(c, words),
+                            None => ctx.say(None, &words),
                         }
                         if service == "Slack" {
                             // The threads that failed for it are read
                             // again, rather than after their wait.
-                            self.day.slack_thread_failed.clear();
-                            self.day.slack_reading.clear();
-                            if settings::is_on("slack_background") && !self.away() {
-                                self.look_at_slack();
+                            self.slack_thread_failed.clear();
+                            self.slack_reading.clear();
+                            if settings::is_on("slack_background") && !ctx.away() {
+                                self.look_at_slack(ctx);
                             }
                         }
                     }
                     Connection::NotConnected => {
                         if let Some(c) = client {
-                            self.mission_note(
+                            ctx.mission_note(
                                 c,
                                 format!("{service} still isn't connected: run /mcp in Claude."),
                             );
@@ -499,7 +511,7 @@ impl Server {
                     }
                     Connection::Unknown => {
                         if let Some(c) = client {
-                            self.mission_note(
+                            ctx.mission_note(
                                 c,
                                 format!("Claude Code didn't say whether {service} is connected."),
                             );
@@ -508,38 +520,38 @@ impl Server {
                 }
             }
             DayEvent::Noted { job, log: lines } => {
-                self.day.busy.retain(|j| *j != job);
+                self.busy.retain(|j| *j != job);
                 for line in lines {
                     log(&dirs.state, &line);
                 }
             }
         }
-        self.day_views(&dirs, &util::local_now());
+        self.views(ctx, &dirs, &util::local_now());
     }
 
     // ── What mission control calls ──────────────────────────────────────────
 
     /// Going to the Calendar view reads the feed again, at most a minute
     /// apart.
-    pub fn calendar_opened(&mut self) {
+    pub fn calendar_opened(&mut self, ctx: &mut dyn Ctx) {
         let ms = util::now_ms();
-        if self.day.feed_asked.is_none_or(|at| ms - at > MINUTE_MS) {
-            self.read_feed();
+        if self.feed_asked.is_none_or(|at| ms - at > MINUTE_MS) {
+            self.read_feed(ctx);
         }
     }
 
     /// The Calendar view looked at whole (a key pressed with it in front,
     /// nothing over it): today as it is now is seen, so its changes leave
     /// the notifications.
-    pub fn calendar_looked_at(&mut self) {
+    pub fn calendar_looked_at(&mut self, ctx: &mut dyn Ctx) {
         // Read there, every change the day had.
-        let shown: Vec<String> = self
-            .notices
+        let shown: Vec<String> = ctx
+            .notices()
             .get("calendar")
             .map(|items| items.iter().map(|i| i.id.clone()).collect())
             .unwrap_or_default();
         for id in shown {
-            self.notice_history_mark(
+            ctx.notice_history_mark(
                 "calendar",
                 &id,
                 crate::sidebar::history::Sidebar::Read,
@@ -548,53 +560,52 @@ impl Server {
         }
         let dirs = Dirs::here();
         let now = util::local_now();
-        if let Some(day) = self.day.today(&dirs, &now) {
+        if let Some(day) = self.today(&dirs, &now) {
             changes::calendar_seen(&dirs.state, &day, now.time_zone());
         }
-        self.day_views(&dirs, &now);
+        self.views(ctx, &dirs, &now);
     }
 
     /// The calendar feed read again, after something changed it (an
     /// invitation answered from mission control's menu).
-    pub fn calendar_reread(&mut self) {
-        self.read_feed();
+    pub fn calendar_reread(&mut self, ctx: &mut dyn Ctx) {
+        self.read_feed(ctx);
     }
 
     /// Going to the Slack view asks for a look now, when the last is over a
     /// minute old: the server's own look, or, with slack_background off, the
     /// Slack routine run now (or its tab, open, asked to look between runs).
-    pub fn slack_opened(&mut self) {
+    pub fn slack_opened(&mut self, ctx: &mut dyn Ctx) {
         let dirs = Dirs::here();
         let ms = util::now_ms();
         if self
-            .day
             .reminders_asked
             .is_none_or(|at| ms - at >= SLACK_NOW_MS)
         {
-            self.read_reminders();
+            self.read_reminders(ctx);
         }
         if slack::read(&dirs.state).is_some_and(|d| ms - d.checked < SLACK_NOW_MS)
-            || self
-                .day
-                .slack_asked
-                .is_some_and(|at| ms - at < SLACK_NOW_MS)
+            || self.slack_asked.is_some_and(|at| ms - at < SLACK_NOW_MS)
         {
             return;
         }
         if settings::is_on("slack_background") {
-            self.look_at_slack();
+            self.look_at_slack(ctx);
             return;
         }
         // The Slack routine, which keeps its own pause and setting; else a
         // tab named Slack that is no routine's (one the server opened looping
         // /slack-updates before the starters, beside which the starter was
         // made paused) is asked as before.
-        if self.routine_run_starter(crate::routines::starters::Kind::Slack) == Some(true) {
-            self.day.slack_asked = Some(ms);
+        if ctx.with(|p: &mut crate::routines::Routines, ctx| {
+            p.run_starter(ctx, crate::routines::starters::Kind::Slack)
+        }) == Some(true)
+        {
+            self.slack_asked = Some(ms);
             log(&dirs.state, "slack: ran the Slack routine");
             return;
         }
-        if !self.day.slack_kept {
+        if !self.slack_kept {
             return;
         }
         // The Slack tab's Claude, idle between its ticks (or with only its
@@ -603,13 +614,12 @@ impl Server {
         // and send-keys Enter did, so Enter never reaches Claude Code before
         // it has taken the command in.
         use crate::sidebar::model::TabState;
-        let pane = self
+        let pane = ctx
             .sidebar_all_tabs()
             .into_iter()
-            .filter(|t| self.tab_own_name(t.id).unwrap_or(&t.name) == "Slack")
+            .filter(|t| ctx.tab_own_name(t.id).unwrap_or(&t.name) == "Slack")
             .filter(|t| {
-                self.tabs
-                    .get(&t.id)
+                ctx.tab(t.id)
                     .is_none_or(|tab| !tab.opts.contains_key(crate::routines::TAB_MARK))
             })
             .filter(|t| t.claude.is_some())
@@ -618,13 +628,13 @@ impl Server {
         let Some(pane) = pane else {
             return;
         };
-        self.day.slack_asked = Some(ms);
+        self.slack_asked = Some(ms);
         let enter = crate::mux::input::Key::new(
             crate::mux::input::KeyCode::Enter,
             crate::mux::input::Mods::NONE,
         );
         use crate::agent::screen::Press;
-        self.type_into_claude(
+        ctx.type_into_claude(
             pane,
             vec![
                 Press::Text("/slack-updates".into()),
@@ -637,15 +647,15 @@ impl Server {
 
     /// Leaving the Slack view: what its look brought is seen, or with
     /// `only`, those messages alone (the board showed no others).
-    pub fn slack_left(&mut self, only: Option<Vec<Item>>) {
-        self.day.slack_pane = None;
+    pub fn slack_left(&mut self, ctx: &mut dyn Ctx, only: Option<Vec<Item>>) {
+        self.slack_pane = None;
         let reminders_of = |items: &[Item]| -> Vec<String> {
             items
                 .iter()
                 .filter_map(|i| i.data.get("reminder")?.as_str().map(str::to_string))
                 .collect()
         };
-        let seen = reminders_of(only.as_deref().unwrap_or(&self.day.slack.items));
+        let seen = reminders_of(only.as_deref().unwrap_or(&self.slack.items));
         if !seen.is_empty() {
             let ids: Vec<&str> = seen.iter().map(String::as_str).collect();
             slack_user::mark_seen(&Dirs::here().state, &ids);
@@ -658,7 +668,7 @@ impl Server {
             let checked = slack::read(&dirs.state).map_or(now, |d| d.checked);
             for item in &items {
                 let (_, id) = crate::mission::choices::notice_of(item);
-                self.notice_history_mark(
+                ctx.notice_history_mark(
                     "slack",
                     &id,
                     crate::sidebar::history::Sidebar::Read,
@@ -672,31 +682,31 @@ impl Server {
                     slack::mark_thread_read(&dirs.state, thread, checked);
                 }
             }
-            self.day_views(&dirs, &util::local_now());
+            self.views(ctx, &dirs, &util::local_now());
             return;
         }
         // Read there, as the history says before their list lets them go.
-        let shown: Vec<String> = self
-            .notices
+        let shown: Vec<String> = ctx
+            .notices()
             .get("slack")
             .map(|items| items.iter().map(|i| i.id.clone()).collect())
             .unwrap_or_default();
         for id in shown {
-            self.notice_history_mark("slack", &id, crate::sidebar::history::Sidebar::Read, false);
+            ctx.notice_history_mark("slack", &id, crate::sidebar::history::Sidebar::Read, false);
         }
         let dirs = Dirs::here();
         slack::mark_seen(&dirs.state);
-        self.day_views(&dirs, &util::local_now());
+        self.views(ctx, &dirs, &util::local_now());
     }
 
     /// A Slack message acted on from its menu (an item of the Slack view or
     /// of the "slack" notifications): seen, on its own.
-    pub fn slack_item_acted(&mut self, item: &Item) {
+    pub fn slack_item_acted(&mut self, ctx: &mut dyn Ctx, item: &Item) {
         let dirs = Dirs::here();
         // A thread's row on the Slack board, every message it stands for.
         for item in crate::mission::slack_board::members(item) {
             let (_, id) = crate::mission::choices::notice_of(&item);
-            self.notice_history_mark("slack", &id, crate::sidebar::history::Sidebar::Read, false);
+            ctx.notice_history_mark("slack", &id, crate::sidebar::history::Sidebar::Read, false);
             if let Some(m) = item.data.get("message") {
                 let get = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("");
                 slack::mark_item_seen(&dirs.state, get("channel"), get("ts"), util::now_ms());
@@ -705,7 +715,7 @@ impl Server {
                 slack_user::mark_seen(&dirs.state, &[id]);
             }
         }
-        self.day_views(&dirs, &util::local_now());
+        self.views(ctx, &dirs, &util::local_now());
     }
 
     /// A message whose thread was opened in the Slack view (Enter on it, or
@@ -713,7 +723,7 @@ impl Server {
     /// it, off the task, while Settings' `slack_mark_read` is on and there
     /// is a sign-in. One marked that far from here within the last minute
     /// is left alone.
-    pub fn slack_mark_read(&mut self, channel: &str, ts: &str) {
+    pub fn slack_mark_read(&mut self, ctx: &mut dyn Ctx, channel: &str, ts: &str) {
         let Ok(at) = ts.parse::<f64>() else {
             return;
         };
@@ -722,7 +732,6 @@ impl Server {
             || channel.is_empty()
             || tokio::runtime::Handle::try_current().is_err()
             || self
-                .day
                 .slack_marked
                 .get(channel)
                 .is_some_and(|(to, when)| *to >= at && now - *when < SLACK_MARK_AGAIN_MS)
@@ -730,11 +739,11 @@ impl Server {
         {
             return;
         }
-        self.day.slack_marked.insert(channel.to_string(), (at, now));
-        let (channel, ts, tx) = (channel.to_string(), ts.to_string(), self.tx.clone());
+        self.slack_marked.insert(channel.to_string(), (at, now));
+        let (channel, ts, tx) = (channel.to_string(), ts.to_string(), ctx.queue());
         tokio::spawn(async move {
             let result = slack_user::mark_read(&channel, &ts).await;
-            let _ = tx.send(Event::Day(DayEvent::SlackMarked {
+            let _ = tx.send(Event::to::<Day>(DayEvent::SlackMarked {
                 channel,
                 ts,
                 result,
@@ -745,10 +754,10 @@ impl Server {
     /// The Slack view's item opened with Enter: its message marked read in
     /// Slack, as `slack_mark_read` says. A thread's row is its newest
     /// message.
-    pub fn slack_item_opened(&mut self, item: &Item) {
+    pub fn slack_item_opened(&mut self, ctx: &mut dyn Ctx, item: &Item) {
         if let Some(m) = item.data.get("message") {
             let get = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            self.slack_mark_read(&get("channel"), &get("ts"));
+            self.slack_mark_read(ctx, &get("channel"), &get("ts"));
         }
     }
 
@@ -761,24 +770,24 @@ impl Server {
             let get = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
             Some((get("channel")?, get("ts")?))
         });
-        match (message, &self.day.slack_pane) {
+        match (message, &self.slack_pane) {
             (Some(m), Some((shown, _, _))) if m == *shown => {}
-            (Some(m), _) => self.day.slack_pane = Some((m, util::now_ms(), false)),
-            (None, _) => self.day.slack_pane = None,
+            (Some(m), _) => self.slack_pane = Some((m, util::now_ms(), false)),
+            (None, _) => self.slack_pane = None,
         }
     }
 
     /// Your reminder `id` marked complete in Slack: off the view at once.
-    pub fn slack_reminder_done(&mut self, id: &str) {
+    pub fn slack_reminder_done(&mut self, ctx: &mut dyn Ctx, id: &str) {
         let dirs = Dirs::here();
         slack_user::drop_reminder(&dirs.state, id);
-        self.notice_history_mark(
+        ctx.notice_history_mark(
             "slack",
             &format!("reminder:{id}"),
             crate::sidebar::history::Sidebar::Read,
             true,
         );
-        self.day_views(&dirs, &util::local_now());
+        self.views(ctx, &dirs, &util::local_now());
     }
 
     /// A reply sent from the Slack view: what came before it in its
@@ -790,6 +799,7 @@ impl Server {
     /// too, a DM's included, whose reply goes in no thread.
     pub fn slack_replied(
         &mut self,
+        ctx: &mut dyn Ctx,
         channel: &str,
         thread: Option<&str>,
         ts: Option<&str>,
@@ -808,15 +818,15 @@ impl Server {
         for key in sent_in.iter().map(String::as_str).chain(shown) {
             slack::mark_thread_read(&dirs.state, key, at);
         }
-        self.day_views(&dirs, &util::local_now());
+        self.views(ctx, &dirs, &util::local_now());
         if settings::is_on("slack_background") {
-            self.look_at_slack();
+            self.look_at_slack(ctx);
         }
     }
 
     /// Dismisses Slack messages (items of the Slack view) until their
     /// threads get something newer: one, or every one shown.
-    pub fn slack_dismiss(&mut self, items: &[Item]) {
+    pub fn slack_dismiss(&mut self, ctx: &mut dyn Ctx, items: &[Item]) {
         let dirs = Dirs::here();
         let refs: Vec<slack::Ref> = items
             .iter()
@@ -829,12 +839,12 @@ impl Server {
         {
             slack_user::dismiss(&dirs.state, id);
         }
-        self.day_views(&dirs, &util::local_now());
+        self.views(ctx, &dirs, &util::local_now());
         // Dismissed in the history too, however seeing them on the way
         // and their list changing left them there.
         for item in items {
             let (_, id) = crate::mission::choices::notice_of(item);
-            self.notice_history_mark(
+            ctx.notice_history_mark(
                 "slack",
                 &id,
                 crate::sidebar::history::Sidebar::Dismissed,
@@ -847,7 +857,7 @@ impl Server {
     /// "slack", "calendar", "new-notes"): the next meeting until another,
     /// a Slack message until its thread gets more, the calendar's changes by
     /// taking the day as seen, a new note until another is written.
-    pub fn day_dismiss(&mut self, source: &str, item: &Item) {
+    pub fn dismiss(&mut self, ctx: &mut dyn Ctx, source: &str, item: &Item) {
         let dirs = Dirs::here();
         let now = util::local_now();
         match source {
@@ -874,8 +884,8 @@ impl Server {
             }
             "calendar" => {
                 // The whole day's changes go with it.
-                self.notices_dismissed("calendar", None);
-                if let Some(day) = self.day.today(&dirs, &now) {
+                ctx.notices_dismissed("calendar", None);
+                if let Some(day) = self.today(&dirs, &now) {
                     changes::calendar_seen(&dirs.state, &day, now.time_zone());
                 }
             }
@@ -886,57 +896,57 @@ impl Server {
             }
             _ => {}
         }
-        self.day_views(&dirs, &now);
+        self.views(ctx, &dirs, &now);
     }
 
     /// A new note's notification acted on: the note opened in Notes, and its
     /// notification let go, as daemon.js's `openNote` did.
-    pub fn new_note_open(&mut self, client: ClientId, rel: &str) {
+    pub fn new_note_open(&mut self, ctx: &mut dyn Ctx, client: ClientId, rel: &str) {
         // Read, from the sidebar or a menu alike.
-        self.notice_history_mark(
+        ctx.notice_history_mark(
             "new-notes",
             &format!("note:{rel}"),
             crate::sidebar::history::Sidebar::Read,
             false,
         );
-        self.open_note(client, rel);
+        ctx.open_note(client, rel);
         let dirs = Dirs::here();
         new_notes::dismiss_note(&dirs.state, rel);
-        self.day_views(&dirs, &util::local_now());
+        self.views(ctx, &dirs, &util::local_now());
     }
 
     // ── The lookups ─────────────────────────────────────────────────────────
 
-    fn read_feed(&mut self) {
-        if self.day.feed_busy || tokio::runtime::Handle::try_current().is_err() {
+    fn read_feed(&mut self, ctx: &mut dyn Ctx) {
+        if self.feed_busy || tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        self.day.feed_busy = true;
-        self.day.feed_asked = Some(util::now_ms());
-        let tx = self.tx.clone();
+        self.feed_busy = true;
+        self.feed_asked = Some(util::now_ms());
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let fetched = calendar::fetch_feed().await;
-            let _ = tx.send(Event::Day(DayEvent::Feed(fetched)));
+            let _ = tx.send(Event::to::<Day>(DayEvent::Feed(fetched)));
         });
     }
 
     /// Reads `slack-threads.json` again off the task once it has changed
     /// (the look, a thread read when chosen, or /slack-updates' save wrote
     /// it), which only a look at its modified time tells on the task.
-    fn slack_threads_changed(&mut self, dirs: &Dirs) {
+    fn slack_threads_changed(&mut self, ctx: &mut dyn Ctx, dirs: &Dirs) {
         let file = slack_thread::file(&dirs.state);
         let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-        if at == self.day.slack_threads_at
-            || self.day.slack_threads_loading
+        if at == self.slack_threads_at
+            || self.slack_threads_loading
             || tokio::runtime::Handle::try_current().is_err()
         {
             return;
         }
-        self.day.slack_threads_loading = true;
-        let (state, tx) = (dirs.state.clone(), self.tx.clone());
+        self.slack_threads_loading = true;
+        let (state, tx) = (dirs.state.clone(), ctx.queue());
         tokio::task::spawn_blocking(move || {
             let threads = slack_thread::read(&state);
-            let _ = tx.send(Event::Day(DayEvent::SlackThreads(at, threads)));
+            let _ = tx.send(Event::to::<Day>(DayEvent::SlackThreads(at, threads)));
         });
     }
 
@@ -945,7 +955,7 @@ impl Server {
     /// its thread couldn't be read, when it couldn't, and its files that couldn't. A
     /// thread not kept is read now, then each of its pictures and videos
     /// not kept, one at a time, and those kept are decoded off the task.
-    pub fn slack_extras(&mut self, item: Option<&Item>) -> SlackExtras {
+    pub fn slack_extras(&mut self, ctx: &mut dyn Ctx, item: Option<&Item>) -> SlackExtras {
         if !settings::is_on("slack_threads") {
             return Default::default();
         }
@@ -954,9 +964,8 @@ impl Server {
         };
         let get = |k: &str| item.data.get(k).and_then(Value::as_str).unwrap_or("");
         let key = get("thread").to_string();
-        let thread = self.day.slack_threads.get(&key).cloned();
+        let thread = self.slack_threads.get(&key).cloned();
         let failed = self
-            .day
             .slack_thread_failed
             .get(&key)
             .map(|(_, why)| why.clone());
@@ -964,20 +973,20 @@ impl Server {
         let due = |asked: Option<&i64>| asked.is_none_or(|at| now - at >= SLACK_RETRY_MS);
         // Reading pauses while you're away, as the looks do; what is kept
         // still draws.
-        let running = tokio::runtime::Handle::try_current().is_ok() && !self.away();
+        let running = tokio::runtime::Handle::try_current().is_ok() && !ctx.away();
         let stale = thread
             .as_ref()
             .is_none_or(|t| now - t.read >= slack_thread::STALE_MS);
         if stale
             && !key.is_empty()
             && running
-            && !self.day.slack_thread_busy
-            && due(self.day.slack_reading.get(&key))
+            && !self.slack_thread_busy
+            && due(self.slack_reading.get(&key))
             && let Some((channel, ts)) = key.split_once(':')
         {
-            self.day.slack_thread_busy = true;
-            self.day.slack_reading.insert(key.clone(), now);
-            let (channel, ts, tx) = (channel.to_string(), ts.to_string(), self.tx.clone());
+            self.slack_thread_busy = true;
+            self.slack_reading.insert(key.clone(), now);
+            let (channel, ts, tx) = (channel.to_string(), ts.to_string(), ctx.queue());
             tokio::spawn(async move {
                 let state = Dirs::here().state;
                 let token = slack_api::client(&state).await;
@@ -991,7 +1000,7 @@ impl Server {
                         },
                         Err(e) => Err(e.to_string()),
                     };
-                let _ = tx.send(Event::Day(DayEvent::SlackThread(key, result)));
+                let _ = tx.send(Event::to::<Day>(DayEvent::SlackThread(key, result)));
             });
         }
         let mut pictures = HashMap::new();
@@ -1013,10 +1022,10 @@ impl Server {
         for (n, f) in files.into_iter().enumerate() {
             let on_disk = slack_thread::kept(f).is_some();
             // A picture whose file has gone (kept a week) is read again.
-            if !on_disk && self.day.slack_pictures.remove(&f.id).is_some() {
-                self.day.slack_picture_order.retain(|id| *id != f.id);
+            if !on_disk && self.slack_pictures.remove(&f.id).is_some() {
+                self.slack_picture_order.retain(|id| *id != f.id);
             }
-            if let Some(ready) = self.day.slack_pictures.get(&f.id) {
+            if let Some(ready) = self.slack_pictures.get(&f.id) {
                 pictures.insert(f.id.clone(), ready.clone());
                 kept.insert(f.id.clone());
                 continue;
@@ -1029,19 +1038,19 @@ impl Server {
             }
             if on_disk {
                 if n < SLACK_PICTURES / 2
-                    && due(self.day.slack_undrawable.get(&f.id))
-                    && self.day.slack_decoding.insert(f.id.clone())
+                    && due(self.slack_undrawable.get(&f.id))
+                    && self.slack_decoding.insert(f.id.clone())
                 {
-                    let (f, tx) = (f.clone(), self.tx.clone());
+                    let (f, tx) = (f.clone(), ctx.queue());
                     tokio::task::spawn_blocking(move || {
                         let img = slack_thread::load(&f);
-                        let _ = tx.send(Event::Day(DayEvent::SlackPicture(f.id, img)));
+                        let _ = tx.send(Event::to::<Day>(DayEvent::SlackPicture(f.id, img)));
                     });
                 }
-            } else if !self.day.slack_file_busy && due(self.day.slack_fetching.get(&f.id)) {
-                self.day.slack_file_busy = true;
-                self.day.slack_fetching.insert(f.id.clone(), now);
-                let (f, tx) = (f.clone(), self.tx.clone());
+            } else if !self.slack_file_busy && due(self.slack_fetching.get(&f.id)) {
+                self.slack_file_busy = true;
+                self.slack_fetching.insert(f.id.clone(), now);
+                let (f, tx) = (f.clone(), ctx.queue());
                 tokio::spawn(async move {
                     let state = Dirs::here().state;
                     let token = slack_api::client(&state).await;
@@ -1049,7 +1058,7 @@ impl Server {
                         .await
                         .map(|_| ())
                         .map_err(|e| e.to_string());
-                    let _ = tx.send(Event::Day(DayEvent::SlackFile(f.id, result)));
+                    let _ = tx.send(Event::to::<Day>(DayEvent::SlackFile(f.id, result)));
                 });
             }
         }
@@ -1057,7 +1066,7 @@ impl Server {
             .iter()
             .flat_map(|t| t.files())
             .filter_map(|f| {
-                let why = self.day.slack_file_failed.get(&f.id)?;
+                let why = self.slack_file_failed.get(&f.id)?;
                 Some((f.id.clone(), why.clone()))
             })
             .collect();
@@ -1075,7 +1084,7 @@ impl Server {
     /// the view in front (`mission::view_text`).
     pub fn slack_thread_texts(&self, item: &Item) -> Vec<crate::mission::view_text::Text> {
         let get = |k: &str| item.data.get(k).and_then(Value::as_str).unwrap_or("");
-        let Some(thread) = self.day.slack_threads.get(get("thread")) else {
+        let Some(thread) = self.slack_threads.get(get("thread")) else {
             return Vec::new();
         };
         thread
@@ -1106,7 +1115,7 @@ impl Server {
         let (Some(key), Some(ts)) = (get("thread"), get("ts")) else {
             return Default::default();
         };
-        let Some(thread) = self.day.slack_threads.get(key) else {
+        let Some(thread) = self.slack_threads.get(key) else {
             return Default::default();
         };
         let mut own: Vec<&slack_thread::SlackFile> = thread
@@ -1139,20 +1148,19 @@ impl Server {
     /// pane and reply counts, read in a task of their own, one such read at
     /// a time; not while you're
     /// away (the next look on your return reads them).
-    fn read_wanted_threads(&mut self) {
+    fn read_wanted_threads(&mut self, ctx: &mut dyn Ctx) {
         if !settings::is_on("slack_threads")
-            || self.away()
-            || self.day.slack_wanted_busy
+            || ctx.away()
+            || self.slack_wanted_busy
             || tokio::runtime::Handle::try_current().is_err()
         {
             return;
         }
-        self.day.slack_wanted_busy = true;
-        let tx = self.tx.clone();
+        self.slack_wanted_busy = true;
+        let tx = ctx.queue();
         // Those that failed lately wait, as a chosen thread does.
         let now = util::now_ms();
         let waiting: HashSet<String> = self
-            .day
             .slack_thread_failed
             .iter()
             .filter(|(_, (at, _))| now - at < SLACK_RETRY_MS)
@@ -1164,75 +1172,73 @@ impl Server {
             let result = slack_thread::read_wanted(&state, &Claude, token, &waiting, now)
                 .await
                 .map_err(|e| e.to_string());
-            let _ = tx.send(Event::Day(DayEvent::SlackThreadsRead(result)));
+            let _ = tx.send(Event::to::<Day>(DayEvent::SlackThreadsRead(result)));
         });
     }
 
     /// A view showing `service`'s connector missing is in front, so while it
     /// stays it is asked about every `connector::SHOWN_CHECK_EVERY_MS`.
     pub fn connector_shown(&mut self, service: &str) {
-        self.day
-            .connector_shown
+        self.connector_shown
             .insert(service.to_string(), util::now_ms());
     }
 
     /// Asks Claude Code now whether `service` is connected, saying to
     /// `client` what it found.
-    pub fn connector_check_now(&mut self, client: ClientId, service: &str) {
+    pub fn connector_check_now(&mut self, ctx: &mut dyn Ctx, client: ClientId, service: &str) {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        self.ask_about_connector(service.to_string(), Some(client));
+        self.ask_about_connector(ctx, service.to_string(), Some(client));
     }
 
     // The connectors down asked about again when `connector::Watch` says
     // so, one ask at a time, off the task; not while you are away, a change
     // to Claude Code's config kept for your return.
-    fn connectors_tick(&mut self, now: i64) {
-        if self.day.connectors_busy > 0 {
+    fn connectors_tick(&mut self, ctx: &mut dyn Ctx, now: i64) {
+        if self.connectors_busy > 0 {
             return;
         }
         let config = std::fs::metadata(connector::claude_config())
             .and_then(|m| m.modified())
             .ok();
-        if self.away() {
-            self.day.connectors.first_sight(config);
+        if ctx.away() {
+            self.connectors.first_sight(config);
             return;
         }
-        self.day
-            .connector_shown
+        self.connector_shown
             .retain(|_, at| now - *at < SHOWN_FOR_MS);
-        let shown: Vec<&str> = self
-            .day
-            .connector_shown
-            .keys()
-            .map(String::as_str)
-            .collect();
+        let shown: Vec<&str> = self.connector_shown.keys().map(String::as_str).collect();
         // A service not used on this computer is asked nothing, not even
         // whether its connector is connected.
         let down: Vec<_> = connector::down()
             .into_iter()
             .filter(|(service, _)| settings::connector_used_here(service))
             .collect();
-        let services = self.day.connectors.due(&down, config, &shown, now);
+        let services = self.connectors.due(&down, config, &shown, now);
         if services.is_empty() {
             return;
         }
         // Each on its own, so one that stalls holds up none of the others.
-        self.day.connectors_busy = services.len();
+        self.connectors_busy = services.len();
         for service in services {
-            self.ask_about_connector(service, None);
+            self.ask_about_connector(ctx, service, None);
         }
     }
 
     // Asks Claude Code about one connector off the task, its answer kept on
     // the task as it comes (`DayEvent::Connector`).
-    fn ask_about_connector(&mut self, service: String, client: Option<ClientId>) {
-        let tx = self.tx.clone();
+    fn ask_about_connector(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        service: String,
+        client: Option<ClientId>,
+    ) {
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let at = util::now_ms();
             let connection = connector::check(&service).await;
-            let _ = tx.send(Event::Day(DayEvent::Connector {
+            let _ = tx.send(Event::to::<Day>(DayEvent::Connector {
                 service,
                 at,
                 connection,
@@ -1244,9 +1250,9 @@ impl Server {
     // Your Slack reminders read off the task, one read at a time, while
     // Settings' `slack_reminders` and the Slack view are on and there is a
     // sign-in (a small file, so no token is asked for on the task).
-    fn read_reminders(&mut self) {
-        self.day.reminders_asked = Some(util::now_ms());
-        if self.day.reminders_busy
+    fn read_reminders(&mut self, ctx: &mut dyn Ctx) {
+        self.reminders_asked = Some(util::now_ms());
+        if self.reminders_busy
             || !settings::is_on("slack_reminders")
             || !settings::is_on("view_slack")
             || tokio::runtime::Handle::try_current().is_err()
@@ -1254,11 +1260,11 @@ impl Server {
         {
             return;
         }
-        self.day.reminders_busy = true;
-        let tx = self.tx.clone();
+        self.reminders_busy = true;
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let result = slack_user::look(&Dirs::here().state, util::now_ms()).await;
-            let _ = tx.send(Event::Day(DayEvent::SlackReminders(result)));
+            let _ = tx.send(Event::to::<Day>(DayEvent::SlackReminders(result)));
         });
     }
 
@@ -1267,25 +1273,25 @@ impl Server {
     // whatever asked for it.
     /// The Slack view's "Check Slack again" while its connector is up:
     /// the server's own look now, within its pace.
-    pub fn slack_look_now(&mut self) {
-        self.look_at_slack();
+    pub fn slack_look_now(&mut self, ctx: &mut dyn Ctx) {
+        self.look_at_slack(ctx);
     }
 
-    fn look_at_slack(&mut self) {
+    fn look_at_slack(&mut self, ctx: &mut dyn Ctx) {
         let now = util::now_ms();
         let every = slack_look_every(&Dirs::here());
-        if !self.day.slack_pace.may_look(now, every) {
+        if !self.slack_pace.may_look(now, every) {
             return;
         }
         // Counted only once a look starts, so a tick that finds one still
         // running looks again on the next tick after it ends.
-        if self.day.slack_busy || tokio::runtime::Handle::try_current().is_err() {
+        if self.slack_busy || tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        self.day.slack_asked = Some(now);
-        self.day.slack_busy = true;
-        self.day.slack_pace.looked(now);
-        let tx = self.tx.clone();
+        self.slack_asked = Some(now);
+        self.slack_busy = true;
+        self.slack_pace.looked(now);
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let dirs = Dirs::here();
             let token = slack_api::client(&dirs.state).await;
@@ -1296,15 +1302,15 @@ impl Server {
             let slowed = by_token
                 .then(|| slack_api::look_slowed(&dirs.state))
                 .flatten();
-            let _ = tx.send(Event::Day(DayEvent::SlackLooked(result, slowed)));
+            let _ = tx.send(Event::to::<Day>(DayEvent::SlackLooked(result, slowed)));
         });
     }
 
     // The tabs' directories, each once.
-    fn day_tab_dirs(&self) -> Vec<PathBuf> {
+    fn tab_dirs(&self, ctx: &dyn Ctx) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = Vec::new();
-        for id in self.tabs.keys() {
-            if let Some(p) = self.tab_path(*id)
+        for id in ctx.tabs().keys() {
+            if let Some(p) = ctx.tab_path(*id)
                 && !dirs.iter().any(|d| d == p)
             {
                 dirs.push(p.to_path_buf());
@@ -1316,10 +1322,10 @@ impl Server {
     // Whether a tab keeps the Calendar or the Slack view (`name`): the tab
     // of that name with Claude in it, or any tab looping its skill
     // (calendar.js's `calendarLooping`, slack.js's `slackLooping`).
-    fn keeps(&self, name: &str) -> bool {
-        self.sidebar_all_tabs().iter().any(|t| {
-            let called = self.tab_own_name(t.id).unwrap_or(&t.name);
-            let claude = t.panes.iter().any(|p| self.runs_claude(*p));
+    fn keeps(&self, ctx: &dyn Ctx, name: &str) -> bool {
+        ctx.sidebar_all_tabs().iter().any(|t| {
+            let called = ctx.tab_own_name(t.id).unwrap_or(&t.name);
+            let claude = t.panes.iter().any(|p| ctx.runs_claude(*p));
             let looping = match &t.tab_loop {
                 Some(crate::sidebar::model::TabLoop::Scheduled(s)) => Some(s.prompt.as_str()),
                 _ => None,
@@ -1334,23 +1340,23 @@ impl Server {
 
     // Once a minute: the standup when due, and whether a tab keeps the
     // Calendar and Slack views.
-    fn day_minute(&mut self, dirs: &Dirs, now: &Zoned) {
+    fn minute(&mut self, ctx: &mut dyn Ctx, dirs: &Dirs, now: &Zoned) {
         let ms = now.timestamp().as_millisecond();
-        self.day.calendar_kept = self.keeps("Calendar");
-        self.day.slack_kept = self.keeps("Slack");
+        self.calendar_kept = self.keeps(ctx, "Calendar");
+        self.slack_kept = self.keeps(ctx, "Slack");
         // The standup, each weekday morning.
         if settings::is_on("standup_note")
-            && !self.day.busy.contains(&Job::Standup)
-            && standup::standup_due(&dirs.notes, now, self.day.standup_tried)
+            && !self.busy.contains(&Job::Standup)
+            && standup::standup_due(&dirs.notes, now, self.standup_tried)
         {
-            self.day.standup_tried = ms;
+            self.standup_tried = ms;
             let parts = standup::Parts {
                 github: settings::is_on("github"),
                 linear: settings::is_on("linear"),
                 summary: settings::is_on("standup_summary"),
             };
-            let tab_dirs = self.day_tab_dirs();
-            self.spawn_note(Job::Standup, async move {
+            let tab_dirs = self.tab_dirs(ctx);
+            self.spawn_note(ctx, Job::Standup, async move {
                 let (dirs, now) = (Dirs::here(), util::local_now());
                 match standup::write_standup(&dirs, &tab_dirs, parts, &now, &ClaudeAsk).await {
                     Ok(line) => vec![line],
@@ -1362,14 +1368,15 @@ impl Server {
 
     fn spawn_note(
         &mut self,
+        ctx: &mut dyn Ctx,
         job: Job,
         work: impl std::future::Future<Output = Vec<String>> + Send + 'static,
     ) {
-        self.day.busy.push(job);
-        let tx = self.tx.clone();
+        self.busy.push(job);
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let log = work.await;
-            let _ = tx.send(Event::Day(DayEvent::Noted { job, log }));
+            let _ = tx.send(Event::to::<Day>(DayEvent::Noted { job, log }));
         });
     }
 
@@ -1378,30 +1385,30 @@ impl Server {
     /// none) and a day /today saved.
     pub(crate) fn calendar_needs_tab(&mut self) -> bool {
         let dirs = Dirs::here();
-        self.day.feed.unconfigured() && self.day.saved.read(&dirs.state).is_some()
+        self.feed.unconfigured() && self.saved.read(&dirs.state).is_some()
     }
 
     // ── The views and notifications ─────────────────────────────────────────
 
     // Works out the Calendar and Slack views and the notifications again,
     // drawing every client when a view changed.
-    fn day_views(&mut self, dirs: &Dirs, now: &Zoned) {
+    fn views(&mut self, ctx: &mut dyn Ctx, dirs: &Dirs, now: &Zoned) {
         let today = util::ymd(now);
         let ms = now.timestamp().as_millisecond();
         let tz = now.time_zone().clone();
-        let saved = self.day.saved.read(&dirs.state).cloned();
+        let saved = self.saved.read(&dirs.state).cloned();
         // Where today's events started when first seen, for the view's
         // "moved" chip, while the view is on.
-        let moves = match calendar::read_day(&self.day.feed, saved.as_ref(), &today) {
+        let moves = match calendar::read_day(&self.feed, saved.as_ref(), &today) {
             Some(day) if settings::is_on("view_calendar") => {
                 changes::moves(&dirs.state, &day, &today, &tz)
             }
             _ => Default::default(),
         };
         let calendar = calendar::calendar_view(&calendar::Look {
-            feed: &self.day.feed,
+            feed: &self.feed,
             saved: saved.as_ref(),
-            looping: self.day.calendar_kept,
+            looping: self.calendar_kept,
             now,
             moves: &moves,
         });
@@ -1418,7 +1425,7 @@ impl Server {
             signed_in.is_none() && (reminders_on || settings::is_on("slack_mark_read"));
         // Why a read through your own token went to the connector instead.
         let by_token = signed_in.is_some() && settings::is_on("slack_token_reads");
-        let slowed_down = background && self.day.slack_pace.slowed();
+        let slowed_down = background && self.slack_pace.slowed();
         let token_note = by_token
             .then(|| {
                 let note = if slowed_down {
@@ -1441,7 +1448,7 @@ impl Server {
         // rate limit (left out of the note above), after any other reason,
         // which says what to do.
         let slowed = slowed_down
-            .then(|| slack_look::slowed_note(self.day.slack_pace.every(slack_look_every(dirs))));
+            .then(|| slack_look::slowed_note(self.slack_pace.every(slack_look_every(dirs))));
         let note = match (token_note, slowed) {
             (Some(said), Some(slowed)) => Some(format!("{said} · {slowed}")),
             (said, slowed) => said.or(slowed),
@@ -1450,32 +1457,32 @@ impl Server {
         let slack = slack::slack_view(&slack::Look {
             state: &dirs.state,
             background,
-            looping: self.day.slack_kept,
+            looping: self.slack_kept,
             down: (background && !reads_by_token)
                 .then(|| connector::connector_down("Slack"))
                 .flatten(),
             now: ms,
-            threads: &self.day.slack_threads,
+            threads: &self.slack_threads,
             yours: slack::Yours {
                 reminders: reminders.as_ref(),
                 later: later.as_deref(),
                 note: note.as_deref(),
-                mark_failed: Some(&self.day.slack_mark_failed),
+                mark_failed: Some(&self.slack_mark_failed),
             },
         });
         if settings::is_on("slack_threads") {
-            self.slack_threads_changed(dirs);
+            self.slack_threads_changed(ctx, dirs);
         }
-        let changed = calendar != self.day.calendar || slack != self.day.slack;
-        self.day.calendar = calendar;
-        self.day.slack = slack;
+        let changed = calendar != self.calendar || slack != self.slack;
+        self.calendar = calendar;
+        self.slack = slack;
         if changed {
-            for c in self.clients.values_mut() {
+            for c in ctx.clients_mut().values_mut() {
                 c.dirty = true;
             }
         }
         let on = settings::is_on("sidebar_notifications");
-        let day = calendar::read_day(&self.day.feed, saved.as_ref(), &today);
+        let day = calendar::read_day(&self.feed, saved.as_ref(), &today);
         // The meeting about to start, or just started, not one declined
         // (those aren't kept).
         let meeting = if on && settings::is_on("next_meeting") {
@@ -1486,10 +1493,9 @@ impl Server {
         } else {
             Vec::new()
         };
-        self.set_notices("meeting", meeting);
+        ctx.set_notices("meeting", meeting);
         let fresh = if on && settings::is_on("view_slack") {
-            self.day
-                .slack
+            self.slack
                 .items
                 .iter()
                 .filter(|i| i.data.get("old") == Some(&Value::Bool(false)))
@@ -1498,7 +1504,7 @@ impl Server {
         } else {
             Vec::new()
         };
-        self.set_notices("slack", fresh);
+        ctx.set_notices("slack", fresh);
         // Only with the Calendar view on, which is where they are looked at.
         let changed = match day.as_ref() {
             Some(day)
@@ -1510,12 +1516,12 @@ impl Server {
             }
             _ => Vec::new(),
         };
-        self.set_notices("calendar", changed);
+        ctx.set_notices("calendar", changed);
         let notes = if on && settings::is_on("new_notes") {
             new_notes::note_notices(&new_notes::new_notes(&dirs.state, &dirs.notes))
         } else {
             Vec::new()
         };
-        self.set_notices("new-notes", notes);
+        ctx.set_notices("new-notes", notes);
     }
 }

@@ -101,6 +101,7 @@
 //!                                        <line>` (src/notes/serve.rs)
 //! ```
 
+use crate::mux::part::Ctx;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -485,7 +486,10 @@ impl Server {
                 Ok(self.agent_hook(rest, caller, stdin))
             }
             "context" => Ok(self.agent_context(rest, caller)),
-            "slot-report" => Ok(self.cmd_slot_report(rest, caller)),
+            "slot-report" => {
+                Ok(self
+                    .with(|b: &mut crate::slots::Board, ctx| b.cmd_slot_report(ctx, rest, caller)))
+            }
             "new-tab" => self.cmd_new_tab(rest, cwd, caller),
             "split" => self.cmd_split(rest, cwd, caller),
             "respawn-pane" => self.cmd_respawn(rest, cwd, caller),
@@ -529,7 +533,9 @@ impl Server {
             "kill-tab" => Args::parse(rest, "ts").and_then(|a| match a.value('s') {
                 Some(from) => {
                     let pane = self.pane_from(&a, caller)?;
-                    self.remote_close(pane, from)
+                    self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                        this.close(ctx, pane, from)
+                    })
                 }
                 None => {
                     let tab = self.tab_from(&a, caller)?;
@@ -580,13 +586,17 @@ impl Server {
                 let tab = self.tab_from(&a, caller)?;
                 self.mark_seen(tab);
                 if let Some(from) = a.value('s') {
-                    self.remote_did(from, tab, "Marked seen");
+                    self.part::<crate::remote::serve::Remote>()
+                        .did(self, from, tab, "Marked seen");
                 }
                 Ok(Reply::ok(""))
             }),
             "prompt" => Args::parse(rest, "t")
                 .and_then(|a| self.pane_from(&a, caller))
-                .and_then(|pane| self.remote_prompt(pane)),
+                .and_then(|pane| {
+                    self.part::<crate::remote::serve::Remote>()
+                        .prompt(self, pane)
+                }),
             "answer" => Args::parse(rest, "tshg").and_then(|a| {
                 let pane = self.pane_from(&a, caller)?;
                 let reply = a.rest.join(" ");
@@ -597,11 +607,17 @@ impl Server {
                     dialog: a.has('d'),
                     after_draft: a.has('a'),
                 };
-                self.remote_answer(pane, &reply, a.has('m'), how)
+                self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                    this.answer(ctx, pane, &reply, a.has('m'), how)
+                })
             }),
             "clear-draft" => Args::parse(rest, "t")
                 .and_then(|a| self.pane_from(&a, caller))
-                .and_then(|pane| self.remote_clear_draft(pane)),
+                .and_then(|pane| {
+                    self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                        this.clear_draft(ctx, pane)
+                    })
+                }),
             "remind" => Args::parse(rest, "tsn").and_then(|a| {
                 let pane = self.pane_from(&a, caller)?;
                 let when = a.rest.join(" ");
@@ -611,20 +627,27 @@ impl Server {
                     (true, false) => return Err("remind takes -c or a time, not both".into()),
                     (false, true) => return Err("remind takes a time, or -c to clear it".into()),
                 };
-                self.remote_remind(
-                    pane,
-                    when.as_deref(),
-                    a.value('n').unwrap_or(""),
-                    a.value('s'),
-                )
+                self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                    this.remind(
+                        ctx,
+                        pane,
+                        when.as_deref(),
+                        a.value('n').unwrap_or(""),
+                        a.value('s'),
+                    )
+                })
             }),
             "pin" => Args::parse(rest, "ts").and_then(|a| {
                 let pane = self.pane_from(&a, caller)?;
-                self.remote_pin(pane, !a.has('u'), a.value('s'))
+                self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                    this.pin(ctx, pane, !a.has('u'), a.value('s'))
+                })
             }),
             "stop" => Args::parse(rest, "ts").and_then(|a| {
                 let pane = self.pane_from(&a, caller)?;
-                self.remote_stop(pane, a.value('s'), a.has('f'))
+                self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                    this.stop(ctx, pane, a.value('s'), a.has('f'))
+                })
             }),
             // Asked alone, it is answered by `Server::handle` keeping its
             // connection.
@@ -634,7 +657,7 @@ impl Server {
                 Err(format!("{name} is answered as it runs"))
             }
             "phone-pair" => match rest.first() {
-                Some(device) => self.phone_pair_ask(device),
+                Some(device) => crate::phone::serve::pair_ask(self, device),
                 None => Err("phone-pair takes the device asking".into()),
             },
             "ready" => Args::parse(rest, "t").and_then(|a| {
@@ -663,14 +686,20 @@ impl Server {
             }
             "autopilot-board" => Ok(Reply::ok(format!(
                 "{}\n",
-                crate::util::json_compact(&self.autopilot_board())
+                crate::util::json_compact(
+                    &self.with(|this: &mut crate::autopilot::Autopilot, ctx| this.board(ctx))
+                )
             ))),
-            "autopilot-pause" => match rest.first().map(String::as_str) {
-                Some("on") => self.autopilot_pause(true),
-                Some("off") => self.autopilot_pause(false),
-                _ => Err("autopilot-pause takes on or off".to_string()),
+            "autopilot-pause" => {
+                match rest.first().map(String::as_str) {
+                    Some("on") => self
+                        .with(|this: &mut crate::autopilot::Autopilot, ctx| this.pause(ctx, true)),
+                    Some("off") => self
+                        .with(|this: &mut crate::autopilot::Autopilot, ctx| this.pause(ctx, false)),
+                    _ => Err("autopilot-pause takes on or off".to_string()),
+                }
+                .map(|said| Reply::ok(format!("{said}\n")))
             }
-            .map(|said| Reply::ok(format!("{said}\n"))),
             "coordinator-ordered" => {
                 let (first, left) = match rest.iter().position(|a| a == "--left") {
                     Some(at) => (&rest[..at], &rest[at + 1..]),
@@ -684,8 +713,10 @@ impl Server {
                         "usage: switchboard coordinator-ordered <owner/repo#number: title>... [--left <owner/repo#number>...]",
                     );
                 }
-                self.autopilot_issues_queued(first.to_vec(), left)
-                    .map(|()| Reply::ok(""))
+                self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                    this.issues_queued(ctx, first.to_vec(), left)
+                })
+                .map(|()| Reply::ok(""))
             }
             "sidebar-repo" => self.cmd_sidebar_repo(rest, cwd, caller),
             "save" => super::persist::save_now(self)
@@ -765,7 +796,7 @@ impl Server {
     /// The tab a pane is in; the coordinator's is in none
     /// (src/coordinator), so a command it runs names its tab with `-t`.
     fn tab_of_pane(&self, pane: PaneId) -> Result<TabId, String> {
-        if self.is_coordinator(pane) {
+        if self.part::<crate::coordinator::Coordinator>().is(pane) {
             return Err("the coordinator is in no tab: name the tab with -t".into());
         }
         Ok(self.panes[&pane].tab)
@@ -863,8 +894,7 @@ impl Server {
                             "pr": self.tab_pr(*id),
                             // Every PR it follows, in the order opened
                             // (src/tabs/prs.rs).
-                            "prs": self
-                                .tab_prs(*id)
+                            "prs": self.tab_prs(*id)
                                 .iter()
                                 .map(crate::tabs::prs::TabPr::key)
                                 .collect::<Vec<_>>(),
@@ -918,9 +948,9 @@ impl Server {
             "idle_ms": idle_ms,
             "typed": self.typed,
             // Whether the computer is held awake, and what holds it (src/awake).
-            "awake": self.awake_json(),
+            "awake": self.part::<crate::awake::Awake>().json(),
             // The coordinator's pane, which no tab holds (src/coordinator).
-            "coordinator": self.coordinator_json(),
+            "coordinator": self.part::<crate::coordinator::Coordinator>().json(self),
         })
     }
 
@@ -1326,7 +1356,7 @@ impl Server {
                 }
                 // A landing may have moved main past the running build.
                 if name == crate::sidebar::model::LANDED && !unset {
-                    self.behind_check();
+                    self.with(|b: &mut super::behind::Behind, ctx| b.check(ctx));
                 }
                 // A plan, note or ticket set as a new tab opens may be what
                 // goes beside its pane.

@@ -24,7 +24,8 @@ use std::time::{Duration, Instant, SystemTime};
 use super::reviews::{self, Checkout};
 use super::{Ask, RESTING};
 use crate::integrations::github;
-use crate::mux::server::{Event, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::Event;
 use crate::{paths, settings, trust};
 
 /// The setting that turns the sweep on.
@@ -90,27 +91,39 @@ pub enum SweepEvent {
     },
 }
 
-impl Server {
+impl Part for Sweep {
+    fn name(&self) -> &'static str {
+        "worktree sweep"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<SweepEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Sweep {
     /// On every tick: once a minute, the main clones of the tabs'
     /// directories found; each not swept for `RESTING` swept, after a fetch.
-    pub fn sweep_tick(&mut self) {
-        self.reviews_tick();
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
+        self.reviews_tick(ctx);
         if !sweeps() {
             return;
         }
-        if self
-            .sweep
-            .looked
-            .is_none_or(|at| at.elapsed() >= LOOK_EVERY)
-        {
-            self.sweep.looked = Some(Instant::now());
-            let dirs: Vec<PathBuf> = self
-                .sessions
+        if self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+            self.looked = Some(Instant::now());
+            let dirs: Vec<PathBuf> = ctx
+                .sessions()
                 .iter()
                 .flat_map(|s| s.tabs.clone())
-                .filter_map(|t| self.tab_path(t).map(PathBuf::from))
+                .filter_map(|t| ctx.tab_path(t).map(PathBuf::from))
                 .collect();
-            let tx = self.tx.clone();
+            let tx = ctx.queue();
             tokio::task::spawn_blocking(move || {
                 let mut repos: Vec<PathBuf> = dirs
                     .iter()
@@ -118,34 +131,28 @@ impl Server {
                     .collect();
                 repos.sort();
                 repos.dedup();
-                let _ = tx.send(Event::Sweep(SweepEvent::Repos(repos)));
+                let _ = tx.send(Event::to::<Sweep>(SweepEvent::Repos(repos)));
             });
         }
         let due: Vec<PathBuf> = self
-            .sweep
             .repos
             .iter()
-            .filter(|r| {
-                self.sweep
-                    .swept
-                    .get(*r)
-                    .is_none_or(|at| at.elapsed() >= RESTING)
-            })
+            .filter(|r| self.swept.get(*r).is_none_or(|at| at.elapsed() >= RESTING))
             .cloned()
             .collect();
         for main in due {
-            self.sweep.swept.insert(main.clone(), Instant::now());
-            self.sweep_start(main, settings::is_on("github"));
+            self.swept.insert(main.clone(), Instant::now());
+            self.start(ctx, main, settings::is_on("github"));
         }
     }
 
     /// A tab closed in `dir`: its repository swept, with no fetch.
-    pub fn sweep_after_close(&mut self, dir: Option<PathBuf>) {
+    pub fn after_close(&mut self, ctx: &mut dyn Ctx, dir: Option<PathBuf>) {
         if let Some(closed) = dir.as_deref().filter(|d| trust::in_review_dir(d))
             && sweeps_reviews()
-            && !self.away()
+            && !ctx.away()
         {
-            self.reviews_start(Some(closed.to_path_buf()));
+            self.reviews_start(ctx, Some(closed.to_path_buf()));
         }
         if !sweeps() {
             return;
@@ -153,24 +160,24 @@ impl Server {
         let Some(main) = dir.as_deref().and_then(super::main_clone_of) else {
             return;
         };
-        self.sweep.repos.insert(main.clone());
-        self.sweep_start(main, false);
+        self.repos.insert(main.clone());
+        self.start(ctx, main, false);
     }
 
     /// A repository swept off the task, unless a sweep of it still runs:
     /// the default branch fetched first when `fetch`.
-    fn sweep_start(&mut self, main: PathBuf, fetch: bool) {
-        if !self.sweep.running.insert(main.clone()) {
+    fn start(&mut self, ctx: &mut dyn Ctx, main: PathBuf, fetch: bool) {
+        if !self.running.insert(main.clone()) {
             return;
         }
         if !fetch {
-            self.sweep_find(main);
+            self.find(ctx, main);
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             super::fetch(&main);
-            let _ = tx.send(Event::Sweep(SweepEvent::Fetched(main)));
+            let _ = tx.send(Event::to::<Sweep>(SweepEvent::Fetched(main)));
         });
     }
 
@@ -178,13 +185,13 @@ impl Server {
     /// where the program in front runs (a Claude whose Bash tool moved
     /// elsewhere still runs where it started), where the pane's own shell
     /// is under it, and its tab's `@tab_dir`.
-    pub(crate) fn sweep_open(&self) -> Vec<PathBuf> {
-        self.panes
+    pub(crate) fn open(&self, ctx: &dyn Ctx) -> Vec<PathBuf> {
+        ctx.panes()
             .iter()
             .flat_map(|(p, slot)| {
                 [
-                    self.pane_dir_as_said(*p),
-                    self.pane_own_dir_as_said(*p),
+                    ctx.pane_dir_as_said(*p),
+                    ctx.pane_own_dir_as_said(*p),
                     slot.pane.cwd(),
                     slot.pane.pid().and_then(crate::mux::procinfo::cwd_of),
                 ]
@@ -194,34 +201,34 @@ impl Server {
     }
 
     /// The repository's landed worktrees found off the task.
-    fn sweep_find(&mut self, main: PathBuf) {
+    fn find(&mut self, ctx: &mut dyn Ctx, main: PathBuf) {
         let ask = Ask {
             main: main.clone(),
-            open: self.sweep_open(),
+            open: self.open(ctx),
         };
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let trees = super::find(&ask);
-            let _ = tx.send(Event::Sweep(SweepEvent::Found { main, trees }));
+            let _ = tx.send(Event::to::<Sweep>(SweepEvent::Found { main, trees }));
         });
     }
 
-    pub fn sweep_event(&mut self, event: SweepEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: SweepEvent) {
         match event {
-            SweepEvent::Reviews(due) => self.reviews_next(due, Vec::new()),
-            SweepEvent::ReviewRemoved { left, removed } => self.reviews_next(left, removed),
-            SweepEvent::Repos(repos) => self.sweep.repos.extend(repos),
+            SweepEvent::Reviews(due) => self.reviews_next(ctx, due, Vec::new()),
+            SweepEvent::ReviewRemoved { left, removed } => self.reviews_next(ctx, left, removed),
+            SweepEvent::Repos(repos) => self.repos.extend(repos),
             // Turned off meanwhile: nothing more is done.
             SweepEvent::Fetched(main) | SweepEvent::Found { main, .. } if !sweeps() => {
-                self.sweep.running.remove(&main);
+                self.running.remove(&main);
             }
-            SweepEvent::Fetched(main) => self.sweep_find(main),
-            SweepEvent::Found { main, trees } => self.sweep_next(main, trees, Vec::new()),
+            SweepEvent::Fetched(main) => self.find(ctx, main),
+            SweepEvent::Found { main, trees } => self.next(ctx, main, trees, Vec::new()),
             SweepEvent::Removed {
                 main,
                 left,
                 removed,
-            } => self.sweep_next(main, left, removed),
+            } => self.next(ctx, main, left, removed),
         }
     }
 
@@ -230,18 +237,22 @@ impl Server {
     /// rule of `landed_worktrees`, since one may have been opened, changed
     /// and closed while git looked or removed another; once none is
     /// left (or the setting was turned off), what went is said.
-    fn sweep_next(&mut self, main: PathBuf, mut left: Vec<PathBuf>, removed: Vec<PathBuf>) {
-        let open = self.sweep_open();
+    fn next(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        main: PathBuf,
+        mut left: Vec<PathBuf>,
+        removed: Vec<PathBuf>,
+    ) {
+        let open = self.open(ctx);
         left.retain(|t| !super::is_open(t, &open));
         if left.is_empty() || !sweeps() {
-            self.sweep.running.remove(&main);
+            self.running.remove(&main);
             if removed.is_empty() {
                 return;
             }
-            self.say(None, &super::words(&removed));
-            self.mission.revived.retain(|r| r.tree.is_dir());
-            self.mission_worktrees(true);
-            self.mission_revived(true);
+            ctx.say(None, &super::words(&removed));
+            ctx.mission_worktrees_removed();
             return;
         }
         let tree = left.remove(0);
@@ -249,13 +260,13 @@ impl Server {
             main: main.clone(),
             open,
         };
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let mut removed = removed;
             if super::still_landed(&ask, &tree) {
                 removed.extend(super::remove(&main, std::slice::from_ref(&tree)));
             }
-            let _ = tx.send(Event::Sweep(SweepEvent::Removed {
+            let _ = tx.send(Event::to::<Sweep>(SweepEvent::Removed {
                 main,
                 left,
                 removed,
@@ -264,33 +275,32 @@ impl Server {
     }
 
     /// On every tick: the review checkouts swept when due.
-    fn reviews_tick(&mut self) {
-        if !sweeps_reviews() || self.away() {
+    fn reviews_tick(&mut self, ctx: &mut dyn Ctx) {
+        if !sweeps_reviews() || ctx.away() {
             return;
         }
         let due = *self
-            .sweep
             .reviews_due
             .get_or_insert_with(|| Instant::now() + LOOK_EVERY);
         if Instant::now() < due {
             return;
         }
-        self.sweep.reviews_due = Some(Instant::now() + RESTING);
-        self.reviews_start(None);
+        self.reviews_due = Some(Instant::now() + RESTING);
+        self.reviews_start(ctx, None);
     }
 
     /// The review checkouts to remove found off the task, unless a sweep of
     /// them still runs: the ones the panes have open (and `closed`, the one
     /// a tab just closed in) stamped as seen, then each PR asked about
     /// while Settings' GitHub is on.
-    fn reviews_start(&mut self, closed: Option<PathBuf>) {
-        if self.sweep.reviewing {
+    fn reviews_start(&mut self, ctx: &mut dyn Ctx, closed: Option<PathBuf>) {
+        if self.reviewing {
             return;
         }
-        self.sweep.reviewing = true;
-        let open = self.sweep_open();
+        self.reviewing = true;
+        let open = self.open(ctx);
         let ask_github = settings::is_on("github");
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let found = reviews::checkouts(&trust::review_dir());
             let mut seen_now = open.clone();
@@ -318,35 +328,41 @@ impl Server {
                     .map(|pr| pr.state)
             };
             let due = reviews::due(&found, &open, &seen, SystemTime::now(), &mut state);
-            let _ = tx.send(Event::Sweep(SweepEvent::Reviews(due)));
+            let _ = tx.send(Event::to::<Sweep>(SweepEvent::Reviews(due)));
         });
     }
 
     /// The next review checkout removed off the task, one at a time, each
     /// checked again just before against the panes as they are; once none
     /// is left (or the setting was turned off), what went is said.
-    fn reviews_next(&mut self, mut left: Vec<Checkout>, mut removed: Vec<(Checkout, u64)>) {
+    fn reviews_next(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        mut left: Vec<Checkout>,
+        mut removed: Vec<(Checkout, u64)>,
+    ) {
         if left.is_empty() || !sweeps_reviews() {
-            self.sweep.reviewing = false;
+            self.reviewing = false;
             if removed.is_empty() {
                 return;
             }
-            self.say(None, &reviews::words(&removed));
-            self.mission.revived.retain(|r| r.tree.is_dir());
-            self.mission_worktrees(true);
-            self.mission_revived(true);
+            ctx.say(None, &reviews::words(&removed));
+            ctx.mission_worktrees_removed();
             return;
         }
         let checkout = left.remove(0);
-        let open = self.sweep_open();
-        let tx = self.tx.clone();
+        let open = self.open(ctx);
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             if !reviews::kept(&checkout, &open)
                 && let Some(bytes) = reviews::remove(&checkout)
             {
                 removed.push((checkout, bytes));
             }
-            let _ = tx.send(Event::Sweep(SweepEvent::ReviewRemoved { left, removed }));
+            let _ = tx.send(Event::to::<Sweep>(SweepEvent::ReviewRemoved {
+                left,
+                removed,
+            }));
         });
     }
 }

@@ -23,7 +23,7 @@
 //! - `serve`: the server's side.
 
 mod naming;
-mod serve;
+pub mod serve;
 pub mod text;
 
 use std::sync::LazyLock;

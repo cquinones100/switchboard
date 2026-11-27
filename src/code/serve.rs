@@ -13,7 +13,8 @@
 use std::path::PathBuf;
 
 use super::find::{self, Found};
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::server::ClientId;
 use crate::mux::{PaneId, TabId};
 use crate::ui::{PickItem, Picker};
 use crate::{paths, settings};
@@ -40,25 +41,40 @@ struct Listed {
     cut: bool,
 }
 
-impl Server {
+/// The code viewer on the server: M-p's "Read a file of this tab's
+/// code", in a pane beside.
+#[derive(Default)]
+pub struct Code;
+
+impl Part for Code {
+    fn name(&self) -> &'static str {
+        "the code viewer"
+    }
+
+    fn stateless() -> Option<Self> {
+        Some(Code)
+    }
+}
+
+impl Code {
     /// M-p's "Open a file from this pane in the side panel": the files the
     /// pane names, newest first, then the repository's, found by typing.
-    pub(crate) fn open_code(&mut self, client: ClientId) {
+    pub(crate) fn open_code(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         if !settings::is_on("code_view") {
-            return self.say(
+            return ctx.say(
                 Some(client),
                 "Opening code files from a pane is off in Settings (code_view)",
             );
         }
-        let Some((pane, tab, dir)) = self.here(client) else {
+        let Some((pane, tab, dir)) = crate::views::Views::here(ctx, client) else {
             return;
         };
-        let Some(slot) = self.panes.get(&pane) else {
+        let Some(slot) = ctx.pane(pane) else {
             return;
         };
         let named = find::paths_in(&slot.pane.text(3000));
         let home = paths::home();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let files: Vec<(Found, PathBuf)> = named
@@ -78,12 +94,23 @@ impl Server {
                     cut,
                 }
             },
-            move |server, client, listed| server.pick_code(client, tab, pane, listed),
+            move |server, client, listed| {
+                server.with(|p: &mut crate::code::serve::Code, ctx| {
+                    p.pick_code(ctx, client, tab, pane, listed)
+                })
+            },
         );
     }
 
     /// The list `open_code` found, or why there is none.
-    fn pick_code(&mut self, client: ClientId, tab: TabId, pane: PaneId, listed: Listed) {
+    fn pick_code(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        tab: TabId,
+        pane: PaneId,
+        listed: Listed,
+    ) {
         let Listed {
             files,
             repo,
@@ -91,7 +118,7 @@ impl Server {
             cut,
         } = listed;
         if files.is_empty() && repo.is_empty() {
-            return self.say(Some(client), "No file in this pane");
+            return ctx.say(Some(client), "No file in this pane");
         }
         let on_screen = files.len();
         let mut items: Vec<PickItem> = files
@@ -122,10 +149,12 @@ impl Server {
                 LIST_WITHIN.as_secs()
             ));
         }
-        self.about_tab(client, tab, move |s| {
+        ctx.about_tab(client, tab, move |s| {
             s.pick(client, picker, move |server, client, picked| {
                 if let Some(picked) = picked {
-                    server.open_code_view(client, tab, pane, picked.value);
+                    server.with(|p: &mut crate::code::serve::Code, ctx| {
+                        p.open_code_view(ctx, client, tab, pane, picked.value)
+                    });
                 }
             })
         });
@@ -135,41 +164,45 @@ impl Server {
     /// there before.
     pub(crate) fn open_code_view(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         tab: TabId,
         pane: PaneId,
         arg: String,
     ) {
-        let pane = self.work_pane(tab, pane);
+        let pane = crate::views::Views::work_pane(ctx, tab, pane);
         let command = vec![crate::views::exe(), "code".into(), arg];
         // A file read before is replaced in its own pane, beside the pane or
         // in its place, so viewers never stack and the pane it stands in
         // for stays where it is.
-        if let Some(old) = self.marked_in(tab, CODE_VIEW) {
-            match self.replace_program(old, Some(command)) {
+        if let Some(old) = ctx
+            .part::<crate::views::Views>()
+            .marked_in(ctx, tab, CODE_VIEW)
+        {
+            match ctx.replace_program(old, Some(command)) {
                 Ok(()) => {
-                    if let Some(slot) = self.panes.get_mut(&old) {
+                    if let Some(slot) = ctx.pane_mut(old) {
                         slot.opts.insert(CODE_VIEW.into(), "1".into());
                     }
-                    self.focus_pane(old);
+                    ctx.focus_pane(old);
                 }
-                Err(e) => self.say(Some(client), &format!("Couldn't open the file: {e}")),
+                Err(e) => ctx.say(Some(client), &format!("Couldn't open the file: {e}")),
             }
             return;
         }
-        let opened = match self.clear_beside(tab) {
+        let opened = match ctx.clear_beside(tab) {
             Some((lone, width)) => {
-                self.open_in_place_keeping(lone, "code", command, None, Some(width))
+                ctx.open_in_place_keeping(lone, "code", command, None, Some(width))
             }
-            None => self.open_in_place(pane, "code", command, None),
+            None => ctx.open_in_place(pane, "code", command, None),
         };
         match opened {
             Ok(view) => {
-                if let Some(slot) = self.panes.get_mut(&view) {
+                if let Some(slot) = ctx.pane_mut(view) {
                     slot.opts.insert(CODE_VIEW.into(), "1".into());
                 }
             }
-            Err(e) => self.say(Some(client), &format!("Couldn't open the file: {e}")),
+            Err(e) => ctx.say(Some(client), &format!("Couldn't open the file: {e}")),
         }
     }
 }

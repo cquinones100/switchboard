@@ -108,7 +108,9 @@ use ratatui::layout::Rect;
 
 use super::compose::{Frame, Placed};
 use super::graphics::{self, Protocol};
-use super::server::{Event, Server};
+use super::part::{Ctx, Part};
+use super::server::Event;
+use super::upgrade::Handover;
 use super::{PaneId, TabId};
 use crate::ui::images::{Draw, Spot};
 use encode::Fitted;
@@ -510,7 +512,7 @@ impl Sixel {
 
     /// What a handover carries: each pane's images, those given inline
     /// while `HANDED_DATA` lasts, the newest first across every pane.
-    pub fn hand_over(&self) -> Vec<(PaneId, Vec<kitty::Handed>)> {
+    fn images_handed(&self) -> Vec<(PaneId, Vec<kitty::Handed>)> {
         let mut inline: Vec<(u64, usize, PaneId, u32)> = self
             .images
             .iter()
@@ -543,7 +545,11 @@ impl Sixel {
     }
 
     /// The images a handover carried, for the panes taken up.
-    pub fn take_up(&mut self, handed: Vec<(PaneId, Vec<kitty::Handed>)>, panes: &HashSet<PaneId>) {
+    fn take_up_images(
+        &mut self,
+        handed: Vec<(PaneId, Vec<kitty::Handed>)>,
+        panes: &HashSet<PaneId>,
+    ) {
         for (pane, images) in handed {
             if panes.contains(&pane) {
                 self.serial = self
@@ -556,22 +562,44 @@ impl Sixel {
     }
 }
 
-impl Server {
-    /// A cell's size in the pixels pictures are drawn in: the terminal's
-    /// answer when asked, else what its window's pixels make, else the
-    /// VT340's.
-    pub fn picture_cell(&self) -> (u16, u16) {
-        self.terminal
-            .asked_cell
-            .or(self.terminal.cell)
-            .unwrap_or(STAND_IN)
+impl Part for Sixel {
+    fn name(&self) -> &'static str {
+        "pictures as sixel"
     }
 
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<SixelEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+
+    /// The pictures each pane's program gave the terminal, given once.
+    fn hand_over(&self, handover: &mut Handover) {
+        handover.images = self.images_handed();
+    }
+
+    fn take_up(&mut self, ctx: &mut dyn Ctx, handover: &Handover) {
+        let panes: HashSet<PaneId> = ctx.panes().keys().copied().collect();
+        self.take_up_images(handover.images.clone(), &panes);
+    }
+}
+
+impl Sixel {
     /// Graphics commands from a pane allowed to send them: what they give
     /// kept, and the commands passed on to the terminals that take them
     /// (src/mux/graphics.rs), the server drawing the pictures itself as
     /// sixel for the rest.
-    pub(super) fn take_graphics(&mut self, pane: PaneId, tab: TabId, commands: Vec<Vec<u8>>) {
+    pub(super) fn take_graphics(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        pane: PaneId,
+        tab: TabId,
+        commands: Vec<Vec<u8>>,
+    ) {
         if commands.is_empty() {
             return;
         }
@@ -583,21 +611,21 @@ impl Server {
             let Some(c) = kitty::parse(command) else {
                 continue;
             };
-            self.sixel.serial += 1;
-            let serial = self.sixel.serial;
-            let images = self.sixel.images.entry(pane).or_default();
+            self.serial += 1;
+            let serial = self.serial;
+            let images = self.images.entry(pane).or_default();
             images.apply(&c, serial, inline);
             if images.is_empty() {
-                self.sixel.images.remove(&pane);
+                self.images.remove(&pane);
             }
         }
-        self.pass_graphics(tab, commands);
+        ctx.pass_graphics(tab, commands);
     }
 
     /// A pane's program may no longer give pictures, or has gone: what it
     /// gave is forgotten.
     pub(super) fn forget_images(&mut self, pane: PaneId) {
-        self.sixel.images.remove(&pane);
+        self.images.remove(&pane);
     }
 
     /// Once the panes are drawn (`panes`, each drawn and its area on the
@@ -607,13 +635,14 @@ impl Server {
     /// (`place::Drawn`).
     pub(super) fn pictures_drawn(
         &self,
+        ctx: &dyn Ctx,
         frame: &Frame,
         panes: &[(PaneId, Rect)],
         way: Protocol,
         ends: graphics::Ends,
     ) -> Option<place::Drawn> {
         let any_allowed = panes.iter().any(|(pane, _)| {
-            self.panes
+            ctx.panes()
                 .get(pane)
                 .is_some_and(|s| super::passthrough::graphics_allowed(&s.opts))
         });
@@ -622,7 +651,7 @@ impl Server {
         }
         type Panes = Vec<(PaneId, Rect)>;
         let (allowed, others): (Panes, Panes) = panes.iter().partition(|(pane, _)| {
-            self.panes
+            ctx.panes()
                 .get(pane)
                 .is_some_and(|s| super::passthrough::graphics_allowed(&s.opts))
         });
@@ -640,12 +669,13 @@ impl Server {
     /// either way.
     pub(super) fn fix_ends(
         &mut self,
+        ctx: &mut dyn Ctx,
         frame: &mut Frame,
         drawn: &place::Drawn,
         ends: graphics::Ends,
     ) {
         match ends {
-            graphics::Ends::Pictures => self.draw_ends(frame, drawn),
+            graphics::Ends::Pictures => self.draw_ends(ctx, frame, drawn),
             graphics::Ends::Spaces => {
                 let area = frame.buf.area;
                 for y in area.top()..area.bottom() {
@@ -672,7 +702,12 @@ impl Server {
     /// sixel are drawn here rather than sent) wherever its cells still
     /// show. One not ready yet is looked at or drawn off the task, or, one
     /// of the server's small enough, drawn now.
-    pub(super) fn place_pictures(&mut self, frame: &mut Frame, drawn: Option<place::Drawn>) {
+    pub(super) fn place_pictures(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        frame: &mut Frame,
+        drawn: Option<place::Drawn>,
+    ) {
         let Some(drawn) = drawn else {
             return;
         };
@@ -695,11 +730,11 @@ impl Server {
         if pieces.is_empty() {
             return;
         }
-        let cell = self.picture_cell();
+        let cell = ctx.picture_cell();
         for piece in pieces {
             let crop = (piece.col, piece.row, piece.area.width, piece.area.height);
             let (key, make, photo) = match piece.pane {
-                Some(pane) => match self.pane_fit(pane, piece.id, cell) {
+                Some(pane) => match self.pane_fit(ctx, pane, piece.id, cell) {
                     Some((fit, make)) => (Key { fit, crop }, make, true),
                     None => continue,
                 },
@@ -717,7 +752,7 @@ impl Server {
                     (Key { fit, crop }, Some(make), image.photo)
                 }
             };
-            if let Some(sixel) = self.sixel.encoded.get(&key) {
+            if let Some(sixel) = self.encoded.get(&key) {
                 frame.pictures.push(Placed {
                     area: piece.area,
                     key: key.number(),
@@ -727,10 +762,10 @@ impl Server {
             }
             match make {
                 Some(Make::Raster(raster)) if small(&key.fit) => {
-                    if self.sixel.failed.contains(&key.fit)
-                        || self.sixel.failed_pieces.contains(&key)
-                        || self.sixel.drawing.contains(&key)
-                        || self.sixel.fitting.contains(&key.fit)
+                    if self.failed.contains(&key.fit)
+                        || self.failed_pieces.contains(&key)
+                        || self.drawing.contains(&key)
+                        || self.fitting.contains(&key.fit)
                     {
                         continue;
                     }
@@ -739,16 +774,16 @@ impl Server {
                     // drawing found to have more colours than a palette
                     // holds, whose palette takes a while to learn, off the
                     // task, never rastered here first.
-                    let at_once = match self.sixel.fitted.get(&key.fit) {
+                    let at_once = match self.fitted.get(&key.fit) {
                         Some(fitted) => Some(draw(&key, Some(fitted), None)),
-                        None if photo || self.sixel.many_colours.contains(&key.fit) => None,
+                        None if photo || self.many_colours.contains(&key.fit) => None,
                         None => {
                             let drawn = draw_at_once(&key, &raster);
                             if drawn.is_none() {
-                                if self.sixel.many_colours.len() >= 256 {
-                                    self.sixel.many_colours.clear();
+                                if self.many_colours.len() >= 256 {
+                                    self.many_colours.clear();
                                 }
-                                self.sixel.many_colours.insert(key.fit.clone());
+                                self.many_colours.insert(key.fit.clone());
                             }
                             drawn
                         }
@@ -764,10 +799,10 @@ impl Server {
                             }
                             self.keep_drawn(key, made);
                         }
-                        None => self.draw_piece(key, Some(Make::Raster(raster))),
+                        None => self.draw_piece(ctx, key, Some(Make::Raster(raster))),
                     }
                 }
-                make => self.draw_piece(key, make),
+                make => self.draw_piece(ctx, key, make),
             }
         }
     }
@@ -781,12 +816,12 @@ impl Server {
     /// as sixel in its color, which, a few colors and a cell big, is drawn
     /// on the task and kept; one on the frame's last row, where a sixel
     /// would scroll the screen, a space of its color.
-    fn draw_ends(&mut self, frame: &mut Frame, drawn: &place::Drawn) {
+    fn draw_ends(&mut self, ctx: &mut dyn Ctx, frame: &mut Frame, drawn: &place::Drawn) {
         use crate::ui::kit::{CAP_LEFT, CAP_RIGHT};
-        let cell = self.picture_cell();
+        let cell = ctx.picture_cell();
         // The colors the panes' programs draw in: the terminal's own, with
         // the ones `terminal_colors` sets in their place.
-        let said = self.pane_colors();
+        let said = ctx.pane_colors();
         let area = frame.buf.area;
         let last = area.bottom().saturating_sub(1);
         for y in area.top()..area.bottom() {
@@ -813,16 +848,16 @@ impl Server {
                 // there would, cut to whole bands as a picture is.
                 let whole = y + 1 < last;
                 let at = (left, color, cell, whole);
-                let sixel = match self.sixel.ends.get(&at) {
+                let sixel = match self.ends.get(&at) {
                     Some(sixel) => sixel.clone(),
                     None => {
                         let Some(sixel) = end_sixel(left, color, cell, whole) else {
                             continue;
                         };
-                        if self.sixel.ends.len() >= 256 {
-                            self.sixel.ends.clear();
+                        if self.ends.len() >= 256 {
+                            self.ends.clear();
                         }
-                        self.sixel.ends.insert(at, sixel.clone());
+                        self.ends.insert(at, sixel.clone());
                         sixel
                     }
                 };
@@ -841,9 +876,14 @@ impl Server {
     /// inline, while its image is placed: one given by its file while that
     /// is known to be one, looked at when it hasn't been since it was
     /// given, and drawn meanwhile as its file was when last looked at.
-    fn pane_fit(&mut self, pane: PaneId, id: u32, cell: (u16, u16)) -> Option<(Fit, Option<Make>)> {
+    fn pane_fit(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        pane: PaneId,
+        id: u32,
+        cell: (u16, u16),
+    ) -> Option<(Fit, Option<Make>)> {
         let image = self
-            .sixel
             .images
             .get(&pane)
             .and_then(|m| m.get(id))
@@ -862,8 +902,8 @@ impl Server {
         let (serial, look) = (image.serial, image.look.clone());
         let look = match look {
             Look::Unknown => {
-                let before = self.sixel.looks.get(&path).cloned();
-                self.look_at(pane, id, serial, path.clone());
+                let before = self.looks.get(&path).cloned();
+                self.look_at(ctx, pane, id, serial, path.clone());
                 before.unwrap_or(Look::Unknown)
             }
             look => look,
@@ -884,13 +924,13 @@ impl Server {
 
     /// Looks at an image's file off the task: its time and length, or that
     /// it isn't a file.
-    fn look_at(&mut self, pane: PaneId, id: u32, serial: u64, path: PathBuf) {
+    fn look_at(&mut self, ctx: &mut dyn Ctx, pane: PaneId, id: u32, serial: u64, path: PathBuf) {
         if tokio::runtime::Handle::try_current().is_err()
-            || !self.sixel.looking.insert((pane, id, serial))
+            || !self.looking.insert((pane, id, serial))
         {
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let look = match std::fs::metadata(&path) {
                 Ok(m) if m.is_file() => Look::File {
@@ -903,7 +943,7 @@ impl Server {
                 },
                 _ => Look::Missing,
             };
-            let _ = tx.send(Event::Sixel(SixelEvent::Looked {
+            let _ = tx.send(Event::to::<Sixel>(SixelEvent::Looked {
                 pane,
                 id,
                 serial,
@@ -917,24 +957,24 @@ impl Server {
     /// failed, or as many as are drawn at once are under way; a picture
     /// being fitted for another piece is waited for, and fitted once.
     /// `make` makes a picture not given by its file.
-    fn draw_piece(&mut self, key: Key, make: Option<Make>) {
+    fn draw_piece(&mut self, ctx: &mut dyn Ctx, key: Key, make: Option<Make>) {
         if tokio::runtime::Handle::try_current().is_err()
-            || self.sixel.drawing.len() >= AT_ONCE
-            || self.sixel.drawing.contains(&key)
-            || self.sixel.failed.contains(&key.fit)
-            || self.sixel.failed_pieces.contains(&key)
+            || self.drawing.len() >= AT_ONCE
+            || self.drawing.contains(&key)
+            || self.failed.contains(&key.fit)
+            || self.failed_pieces.contains(&key)
         {
             return;
         }
-        let fitted = self.sixel.fitted.get(&key.fit);
-        if fitted.is_none() && !self.sixel.fitting.insert(key.fit.clone()) {
+        let fitted = self.fitted.get(&key.fit);
+        if fitted.is_none() && !self.fitting.insert(key.fit.clone()) {
             return;
         }
-        self.sixel.drawing.insert(key.clone());
-        let tx = self.tx.clone();
+        self.drawing.insert(key.clone());
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let made = draw(&key, fitted, make.as_ref());
-            let _ = tx.send(Event::Sixel(SixelEvent::Drawn { key, made }));
+            let _ = tx.send(Event::to::<Sixel>(SixelEvent::Drawn { key, made }));
         });
     }
 
@@ -943,28 +983,28 @@ impl Server {
         match made {
             Ok((sixel, fitted)) => {
                 let bytes = fitted.bytes();
-                self.sixel.fitted.insert(key.fit.clone(), fitted, bytes);
+                self.fitted.insert(key.fit.clone(), fitted, bytes);
                 let bytes = sixel.len();
-                self.sixel.encoded.insert(key, sixel, bytes);
+                self.encoded.insert(key, sixel, bytes);
             }
             Err(Failure::Picture(e)) => {
                 eprintln!("switchboard server: a picture couldn't be drawn as sixel: {e}");
-                if self.sixel.failed.len() >= 256 {
-                    self.sixel.failed.clear();
+                if self.failed.len() >= 256 {
+                    self.failed.clear();
                 }
-                self.sixel.failed.insert(key.fit);
+                self.failed.insert(key.fit);
             }
             Err(Failure::Piece(e)) => {
                 eprintln!("switchboard server: a picture couldn't be drawn as sixel: {e}");
-                if self.sixel.failed_pieces.len() >= 256 {
-                    self.sixel.failed_pieces.clear();
+                if self.failed_pieces.len() >= 256 {
+                    self.failed_pieces.clear();
                 }
-                self.sixel.failed_pieces.insert(key);
+                self.failed_pieces.insert(key);
             }
         }
     }
 
-    pub fn sixel_event(&mut self, event: SixelEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: SixelEvent) {
         match event {
             SixelEvent::Looked {
                 pane,
@@ -973,13 +1013,12 @@ impl Server {
                 path,
                 look,
             } => {
-                self.sixel.looking.remove(&(pane, id, serial));
-                if self.sixel.looks.len() >= 1024 {
-                    self.sixel.looks.clear();
+                self.looking.remove(&(pane, id, serial));
+                if self.looks.len() >= 1024 {
+                    self.looks.clear();
                 }
-                self.sixel.looks.insert(path, look.clone());
+                self.looks.insert(path, look.clone());
                 let Some(image) = self
-                    .sixel
                     .images
                     .get_mut(&pane)
                     .and_then(|m| m.get_mut(id))
@@ -990,12 +1029,12 @@ impl Server {
                 image.look = look;
             }
             SixelEvent::Drawn { key, made } => {
-                self.sixel.drawing.remove(&key);
-                self.sixel.fitting.remove(&key.fit);
+                self.drawing.remove(&key);
+                self.fitting.remove(&key.fit);
                 self.keep_drawn(key, made);
             }
         }
-        for c in self.clients.values_mut() {
+        for c in ctx.clients_mut().values_mut() {
             c.dirty = true;
         }
     }
@@ -1004,15 +1043,15 @@ impl Server {
     /// setting has changed, every screen drawn again whole (taking away
     /// the pictures of the protocol before) and, for sixel, each terminal
     /// that gets it asked for its cell.
-    pub(super) fn sixel_tick(&mut self) {
-        let panes = &self.panes;
-        self.sixel.images.retain(|pane, _| panes.contains_key(pane));
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
+        let panes = &ctx.panes();
+        self.images.retain(|pane, _| panes.contains_key(pane));
         let chosen = graphics::chosen();
-        if chosen == self.sixel.chosen {
+        if chosen == self.chosen {
             return;
         }
-        self.sixel.chosen = chosen;
-        for c in self.clients.values_mut() {
+        self.chosen = chosen;
+        for c in ctx.clients_mut().values_mut() {
             c.screen.invalidate();
             c.dirty = true;
             if graphics::for_panes(&c.term) == Protocol::Sixel {
@@ -1176,7 +1215,7 @@ mod tests {
         give(&mut sixel, 1, 10, 400 << 10, 1);
         give(&mut sixel, 1, 11, 400 << 10, 2);
         give(&mut sixel, 7, 70, 300 << 10, 3);
-        let handed = sixel.hand_over();
+        let handed = sixel.images_handed();
         let ids: Vec<(PaneId, Vec<u32>)> = handed
             .iter()
             .map(|(pane, images)| (*pane, images.iter().map(|h| h.id).collect()))

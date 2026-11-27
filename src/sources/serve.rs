@@ -559,7 +559,8 @@ impl Server {
                 // Today's calendar as the Calendar view holds it, from the
                 // feed or /today, for the todo note's routine.
                 let calendar = if settings::is_on("view_calendar") {
-                    serde_json::to_value(&self.day.calendar).unwrap_or(Value::Null)
+                    serde_json::to_value(&self.part_mut::<crate::day::Day>().calendar)
+                        .unwrap_or(Value::Null)
                 } else {
                     Value::Null
                 };
@@ -1020,7 +1021,7 @@ impl Server {
         }
         if facts != self.facts {
             // A tab's PR merged wakes the coordinator (src/coordinator).
-            self.coordinator_facts(&facts);
+            self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.facts(ctx, &facts));
             self.facts = facts;
             self.redraw_everywhere();
         }

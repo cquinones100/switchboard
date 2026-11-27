@@ -21,10 +21,12 @@
 //! note, as M-e puts it there, the cursor left in Claude's pane (the
 //! note_tab_beside setting).
 
+use crate::notes::serve::Notes;
 use std::path::Path;
 
 use super::{in_notes, shown};
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt};
+use crate::mux::server::ClientId;
 use crate::mux::{PaneId, TabId};
 use crate::notes::store;
 use crate::ui::{Confirm, PickItem, Picker};
@@ -80,19 +82,24 @@ fn name_of(note: &str) -> String {
         .unwrap_or_else(|| note.to_string())
 }
 
-impl Server {
+impl Notes {
     /// The note a command is about: the one named, else the one the Notes
     /// in the tab in front shows, else the one Notes shows; none when it is
     /// no file in the notes directory.
-    fn note_asked(&mut self, client: ClientId, note: Option<String>) -> Option<String> {
+    fn note_asked(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        note: Option<String>,
+    ) -> Option<String> {
         let dir = store::notes_dir();
         // The note of the Notes in the tab in front, of several apps.
-        let here = self
+        let here = ctx
             .current_pane(client)
-            .and_then(|p| self.panes.get(&p))
+            .and_then(|p| ctx.pane(p))
             .map(|s| s.tab)
-            .and_then(|tab| self.notes_in_tab(tab))
-            .and_then(|p| self.shown_in(p));
+            .and_then(|tab| self.in_tab(ctx, tab))
+            .and_then(|p| self.shown_in(ctx, p));
         note.filter(|n| !n.is_empty())
             .or(here)
             .or_else(shown)
@@ -102,37 +109,42 @@ impl Server {
     /// The open tabs a note can be a tab's, in the tab bar's order: all but
     /// Notes' own and the Notifications window, which is no tab
     /// (note-tab.sh's `choose`).
-    fn tabs_for_a_note(&self) -> Vec<TabId> {
-        self.sessions
+    fn tabs_for_a_note(&self, ctx: &dyn Ctx) -> Vec<TabId> {
+        ctx.sessions()
             .iter()
             .flat_map(|s| s.tabs.iter().copied())
             .filter(|t| {
-                self.tab_opt(*t, "@notes").as_deref() != Some("1") && !self.is_notices_tab(*t)
+                ctx.tab_opt(*t, "@notes").as_deref() != Some("1") && !ctx.is_notices_tab(*t)
             })
             .collect()
     }
 
     /// The note a tab has, as the picker and a note's tab set it.
-    fn note_of_tab(&self, tab: TabId) -> Option<String> {
-        self.tab_opt(tab, "@tab_note").filter(|n| !n.is_empty())
+    fn note_of_tab(&self, ctx: &dyn Ctx, tab: TabId) -> Option<String> {
+        ctx.tab_opt(tab, "@tab_note").filter(|n| !n.is_empty())
     }
 
     /// "Attach this note to a tab", for `note` (the one Notes shows when
     /// `None`): every open tab, each with the note it has now, the one the
     /// note is attached to marked. Picking one attaches the note and stays
     /// where it is.
-    pub(super) fn attach_note(&mut self, client: ClientId, note: Option<String>) {
-        let Some(note) = self.note_asked(client, note) else {
-            self.say(Some(client), "No note to attach to a tab");
+    pub(crate) fn attach_note(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        note: Option<String>,
+    ) {
+        let Some(note) = self.note_asked(ctx, client, note) else {
+            ctx.say(Some(client), "No note to attach to a tab");
             return;
         };
         let title = title_of(&note);
         let items: Vec<PickItem> = self
-            .tabs_for_a_note()
+            .tabs_for_a_note(ctx)
             .into_iter()
             .map(|tab| PickItem {
-                text: format!("{} {}", self.tab_number(tab), self.tab_label(tab)),
-                tags: match self.note_of_tab(tab) {
+                text: format!("{} {}", ctx.tab_number(tab), ctx.tab_label(tab)),
+                tags: match self.note_of_tab(ctx, tab) {
                     Some(has) if has == note => "attached".to_string(),
                     // Labeled, since the picker drops a tags column
                     // under six wide, as a short name alone would be.
@@ -144,51 +156,62 @@ impl Server {
             })
             .collect();
         if items.is_empty() {
-            self.say(Some(client), &format!("No tab to attach {title} to"));
+            ctx.say(Some(client), &format!("No tab to attach {title} to"));
             return;
         }
         let picker = Picker::new(format!("Attach {title} to which tab?"), items)
             .named("attach-note")
             .prompt("Tab: ");
-        self.pick(client, picker, move |server, client, picked| {
+        ctx.pick(client, picker, move |server, client, picked| {
             let tab = picked
                 .and_then(|p| p.value.parse::<TabId>().ok())
-                .filter(|t| server.tabs.contains_key(t));
+                .filter(|t| server.tabs().contains_key(t));
             if let Some(tab) = tab {
-                server.attach_note_to(client, tab, note, title);
+                server.with(|p: &mut crate::notes::serve::Notes, ctx| {
+                    p.attach_note_to(ctx, client, tab, note, title)
+                });
             }
         });
     }
 
     /// The note attached to the tab picked: at once when the tab has none,
     /// after a yes when it has another, and not at all when it has this one.
-    fn attach_note_to(&mut self, client: ClientId, tab: TabId, note: String, title: String) {
-        let number = self.tab_number(tab);
-        let Some(has) = self.note_of_tab(tab) else {
-            self.make_tabs_note(client, tab, &note, &title);
+    fn attach_note_to(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        tab: TabId,
+        note: String,
+        title: String,
+    ) {
+        let number = ctx.tab_number(tab);
+        let Some(has) = self.note_of_tab(ctx, tab) else {
+            self.make_tabs_note(ctx, client, tab, &note, &title);
             return;
         };
         if has == note {
-            self.say(
+            ctx.say(
                 Some(client),
                 &format!("{title} is already attached to tab {number}"),
             );
             return;
         }
         let leaves: Vec<String> = self
-            .tabs_for_a_note()
+            .tabs_for_a_note(ctx)
             .into_iter()
-            .filter(|t| *t != tab && self.note_of_tab(*t).as_deref() == Some(note.as_str()))
-            .map(|t| format!("{title} will no longer be tab {}'s", self.tab_number(t)))
+            .filter(|t| *t != tab && self.note_of_tab(ctx, *t).as_deref() == Some(note.as_str()))
+            .map(|t| format!("{title} will no longer be tab {}'s", ctx.tab_number(t)))
             .collect();
         let question = Confirm::new(format!(
             "Tab {number} has {}. Attach {title} to it in its place?",
             name_of(&has)
         ))
         .list(leaves);
-        self.ask(client, question, move |server, client, yes| {
+        ctx.ask(client, question, move |server, client, yes| {
             if yes {
-                server.make_tabs_note(client, tab, &note, &title);
+                server.with(|p: &mut crate::notes::serve::Notes, ctx| {
+                    p.make_tabs_note(ctx, client, tab, &note, &title)
+                });
             }
         });
     }
@@ -199,73 +222,80 @@ impl Server {
     /// a note that has moved. A Notes beside that tab that shows the note
     /// goes on showing it, so the tab is marked with it (`LEFT`), and
     /// Notes leaving doesn't keep it as the tab's last.
-    fn make_tabs_note(&mut self, client: ClientId, tab: TabId, note: &str, title: &str) {
-        if !self.tabs.contains_key(&tab) {
+    fn make_tabs_note(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        tab: TabId,
+        note: &str,
+        title: &str,
+    ) {
+        if !ctx.tabs().contains_key(&tab) {
             return;
         }
         let mut left = Vec::new();
-        for other in self.tabs_for_a_note() {
-            if other == tab || self.note_of_tab(other).as_deref() != Some(note) {
+        for other in self.tabs_for_a_note(ctx) {
+            if other == tab || self.note_of_tab(ctx, other).as_deref() != Some(note) {
                 continue;
             }
             for option in ["@tab_note", super::BY_YOU, "@tab_note_last"] {
-                if self.tab_opt(other, option).as_deref() == Some(note) {
-                    self.set_tab_opt(other, option, None);
+                if ctx.tab_opt(other, option).as_deref() == Some(note) {
+                    ctx.set_tab_opt(other, option, None);
                 }
             }
             // Only the note a Notes beside that tab shows now, so a mark
             // for the one it shows isn't lost to another note leaving.
             let shown_there = self
-                .notes_in_tab(other)
-                .and_then(|pane| self.shown_in(pane));
+                .in_tab(ctx, other)
+                .and_then(|pane| self.shown_in(ctx, pane));
             if shown_there.as_deref() == Some(note) {
-                self.set_tab_opt(other, super::LEFT, Some(note));
+                ctx.set_tab_opt(other, super::LEFT, Some(note));
             }
-            left.push(format!("tab {}'s", self.tab_number(other)));
+            left.push(format!("tab {}'s", ctx.tab_number(other)));
         }
-        self.set_tab_opt(tab, "@tab_note", Some(note));
-        self.set_tab_opt(tab, super::BY_YOU, Some(note));
+        ctx.set_tab_opt(tab, "@tab_note", Some(note));
+        ctx.set_tab_opt(tab, super::BY_YOU, Some(note));
         // Its own note back; a mark for another note stays while Notes may
         // still show that one.
-        if self.tab_opt(tab, super::LEFT).as_deref() == Some(note) {
-            self.set_tab_opt(tab, super::LEFT, None);
+        if ctx.tab_opt(tab, super::LEFT).as_deref() == Some(note) {
+            ctx.set_tab_opt(tab, super::LEFT, None);
         }
-        let mut said = format!("Attached {title} to tab {}", self.tab_number(tab));
+        let mut said = format!("Attached {title} to tab {}", ctx.tab_number(tab));
         if !left.is_empty() {
             said.push_str(&format!(", no longer {}", left.join(" or ")));
         }
-        self.say(Some(client), &said);
+        ctx.say(Some(client), &said);
     }
 
     /// The tab for `note` (the one Notes shows when `None`): the one linked
     /// to it, else a question which.
-    pub(super) fn note_tab(&mut self, client: ClientId, note: Option<String>) {
-        let Some(note) = self.note_asked(client, note) else {
-            self.say(Some(client), "No note to open a tab for");
+    pub(crate) fn note_tab(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: Option<String>) {
+        let Some(note) = self.note_asked(ctx, client, note) else {
+            ctx.say(Some(client), "No note to open a tab for");
             return;
         };
         // Its tab, if one is linked to it; never Notes' own.
-        let linked = self
-            .sessions
+        let linked = ctx
+            .sessions()
             .iter()
             .flat_map(|s| s.tabs.iter().copied())
             .find(|t| {
-                self.tab_opt(*t, "@tab_note").as_deref() == Some(note.as_str())
-                    && self.tab_opt(*t, "@notes").as_deref() != Some("1")
+                ctx.tab_opt(*t, "@tab_note").as_deref() == Some(note.as_str())
+                    && ctx.tab_opt(*t, "@notes").as_deref() != Some("1")
             });
         if let Some(tab) = linked {
             // Going to it from the note is linking it yourself.
-            self.set_tab_opt(tab, super::BY_YOU, Some(&note));
-            self.go_to_tab(client, tab);
-            self.note_tab_beside(tab, client);
+            ctx.set_tab_opt(tab, super::BY_YOU, Some(&note));
+            ctx.go_to_tab(client, tab);
+            self.note_tab_beside(ctx, tab, client);
             return;
         }
         let title = title_of(&note);
         // The open tabs, as the tab bar names them.
         let mut items = vec![PickItem::new("+ New tab, in a directory you pick", "new")];
-        for tab in self.tabs_for_a_note() {
+        for tab in self.tabs_for_a_note(ctx) {
             items.push(PickItem::new(
-                format!("{} {}", self.tab_number(tab), self.tab_label(tab)),
+                format!("{} {}", ctx.tab_number(tab), ctx.tab_label(tab)),
                 tab.to_string(),
             ));
         }
@@ -278,14 +308,16 @@ impl Server {
         )
         .named("note-tab")
         .prompt("Tab: ");
-        self.pick(client, picker, move |server, client, picked| {
+        ctx.pick(client, picker, move |server, client, picked| {
             let Some(picked) = picked else {
                 return;
             };
             if picked.value == "new" {
                 let asked = format!("A tab for {title}");
                 server.pick_dir_for(client, &asked, move |server, client, dir| {
-                    server.open_note_tab(client, &dir, &note, &title);
+                    server.with(|p: &mut crate::notes::serve::Notes, ctx| {
+                        p.open_note_tab(ctx, client, &dir, &note, &title)
+                    });
                 });
                 return;
             }
@@ -293,20 +325,29 @@ impl Server {
                 .value
                 .parse::<TabId>()
                 .ok()
-                .filter(|t| server.tabs.contains_key(t))
+                .filter(|t| server.tabs().contains_key(t))
             else {
                 return;
             };
             server.set_tab_opt(tab, "@tab_note", Some(&note));
             server.set_tab_opt(tab, super::BY_YOU, Some(&note));
             server.go_to_tab(client, tab);
-            server.note_tab_beside(tab, client);
+            server.with(|p: &mut crate::notes::serve::Notes, ctx| {
+                p.note_tab_beside(ctx, tab, client)
+            });
         });
     }
 
     /// A new tab in `dir` running Claude for `note`, linked to it and named
     /// after it, at the end of the tabs and in front.
-    fn open_note_tab(&mut self, client: ClientId, dir: &Path, note: &str, title: &str) {
+    fn open_note_tab(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        dir: &Path,
+        note: &str,
+        title: &str,
+    ) {
         let command = if settings::is_on("note_tab_prompt") {
             worktree::tab_command(
                 "claude \"$@\"",
@@ -319,10 +360,10 @@ impl Server {
         } else {
             worktree::tab_command("claude", "claude", &[])
         };
-        let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
+        let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) else {
             return;
         };
-        let tab = match self.new_tab(
+        let tab = match ctx.new_tab(
             &session,
             Some(dir.to_path_buf()),
             Some(command),
@@ -331,54 +372,53 @@ impl Server {
         ) {
             Ok((tab, _)) => tab,
             Err(e) => {
-                self.say(Some(client), &format!("Couldn't open a tab: {e}"));
+                ctx.say(Some(client), &format!("Couldn't open a tab: {e}"));
                 return;
             }
         };
-        self.tab_to_end(tab);
-        self.set_tab_opt(tab, "@tab_note", Some(note));
-        self.set_tab_opt(tab, super::BY_YOU, Some(note));
+        ctx.tab_to_end(tab);
+        ctx.set_tab_opt(tab, "@tab_note", Some(note));
+        ctx.set_tab_opt(tab, super::BY_YOU, Some(note));
         let name = if title.is_empty() {
             note.trim_end_matches(".md")
         } else {
             title
         };
-        self.set_tab_opt(tab, "@tab_name", Some(name));
-        self.name_tab(tab);
-        self.note_tab_beside(tab, client);
+        ctx.set_tab_opt(tab, "@tab_name", Some(name));
+        ctx.name_tab(tab);
+        self.note_tab_beside(ctx, tab, client);
     }
 
     /// Notes beside the tab's Claude, showing the tab's note; there
     /// already, it is only shown it. Either way the focus goes to Claude's
     /// pane, else to the tab's first that isn't Notes, as in a tab just
     /// opened, whose Claude is still starting.
-    pub(super) fn note_tab_beside(&mut self, tab: TabId, client: ClientId) {
+    pub(super) fn note_tab_beside(&mut self, ctx: &mut dyn Ctx, tab: TabId, client: ClientId) {
         if !settings::is_on("note_tab_beside") {
             return;
         }
-        let notes = self.notes_in_tab(tab);
-        let panes: Vec<PaneId> = self
-            .tabs
-            .get(&tab)
+        let notes = self.in_tab(ctx, tab);
+        let panes: Vec<PaneId> = ctx
+            .tab(tab)
             .map(|t| t.layout.panes())
             .unwrap_or_default()
             .into_iter()
-            .filter(|p| Some(*p) != notes && !self.pane_marked(*p, "@notes_pane"))
+            .filter(|p| Some(*p) != notes && !ctx.pane_marked(*p, "@notes_pane"))
             .collect();
         let Some(pane) = panes
             .iter()
             .copied()
-            .find(|p| self.runs_claude(*p))
+            .find(|p| ctx.runs_claude(*p))
             .or_else(|| panes.first().copied())
         else {
             return;
         };
         if notes.is_some() {
-            self.show_note(tab);
+            self.show_note(ctx, tab);
         } else {
-            self.notes_beside(Some(client), pane);
+            self.beside(ctx, Some(client), pane);
         }
-        self.focus_pane(pane);
+        ctx.focus_pane(pane);
     }
 }
 

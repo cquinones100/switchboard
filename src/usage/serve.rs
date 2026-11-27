@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use indexmap::IndexMap;
 use serde_json::Value;
 
+use super::Usage;
 use super::charts;
 use super::closed::{OpenTab, TabNow};
 use super::habits::{self, Count, Outcome};
@@ -29,7 +30,8 @@ use super::sessions::{self, ClaudeTab};
 use super::{UsageEvent, plugins};
 use crate::items::ViewData;
 use crate::mux::keys::Action;
-use crate::mux::server::{ClientId, Event, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::{ClientId, Event};
 use crate::mux::{PaneId, TabId};
 use crate::ui::palette::Entry;
 use crate::{agent, paths, settings, util};
@@ -129,61 +131,74 @@ fn setting_value(key: &str) -> Option<Value> {
     settings::cached(key)
 }
 
-impl Server {
+impl Part for Usage {
+    fn name(&self) -> &'static str {
+        "usage"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<UsageEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Usage {
     // ── The tick ────────────────────────────────────────────────────────────
 
     /// Everything this part does on the server's tick.
-    pub fn usage_tick(&mut self) {
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
         let now = Instant::now();
-        self.usage_survey(now);
+        self.survey(ctx, now);
         // Every tab is seen again as the survey answers (every
         // `SURVEY_EVERY`), each with its sidebar model, and once more as it
         // closes, rather than on every tick.
-        self.usage_habits(now);
-        self.usage_past_sessions(now);
+        self.habits(ctx, now);
+        self.past_sessions(ctx, now);
         for kind in [ViewKind::Usage, ViewKind::Reopen] {
-            if self.usage_wanted(kind, now)
+            if self.wanted(kind, now)
                 && self
-                    .usage
                     .asked
                     .get(&kind)
                     .is_none_or(|at| now.duration_since(*at) >= FILES_EVERY)
             {
-                self.usage_refresh(kind);
+                self.refresh(ctx, kind);
             }
         }
         // Resources keeps itself going while wanted (`Refresh`); this starts
         // it again after a pause.
-        if self.usage_wanted(ViewKind::Resources, now)
-            && !self.usage_in_flight(ViewKind::Resources)
-            && self.usage.asked.get(&ViewKind::Resources).is_none_or(|at| {
+        if self.wanted(ViewKind::Resources, now)
+            && !self.in_flight(ViewKind::Resources)
+            && self.asked.get(&ViewKind::Resources).is_none_or(|at| {
                 now.duration_since(*at) >= Duration::from_millis(resources::RESOURCES_MS) * 2
             })
         {
-            self.usage_refresh(ViewKind::Resources);
+            self.refresh(ctx, ViewKind::Resources);
         }
-        self.usage_run_plugins(now);
+        self.run_plugins(ctx, now);
         let keys_due = self
-            .usage
             .keys_asked
             .is_none_or(|at| now.duration_since(at) >= KEEP_EVERY);
         if keys_due
             && self
-                .usage
                 .keys_wanted
                 .is_some_and(|at| now.duration_since(at) < WANT_FOR)
         {
-            self.keys_refresh();
+            self.keys_refresh(ctx);
         }
     }
 
     /// What the work off the task answered.
-    pub fn usage_event(&mut self, event: UsageEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: UsageEvent) {
         match event {
             UsageEvent::Claudes(found) => {
-                self.usage.claudes = found;
-                self.usage.surveying = false;
-                self.usage_see_tabs();
+                self.claudes = found;
+                self.surveying = false;
+                self.see_tabs(ctx);
             }
             UsageEvent::Reading {
                 at,
@@ -192,15 +207,15 @@ impl Server {
                 system,
                 system_cpu,
             } => {
-                self.usage.reading = Some((at, list, system));
-                self.usage.system = system;
-                self.usage.system_cpu = system_cpu;
-                self.usage.in_flight.insert(ViewKind::Resources, false);
-                let tabs = self.usage_tab_panes();
+                self.reading = Some((at, list, system));
+                self.system = system;
+                self.system_cpu = system_cpu;
+                self.in_flight.insert(ViewKind::Resources, false);
+                let tabs = self.tab_panes(ctx);
                 let usage = resources::tab_usage(&tabs, &procs);
-                self.usage.history.add(at, &usage, system_cpu);
-                let panes: Vec<u32> = self
-                    .panes
+                self.history.add(at, &usage, system_cpu);
+                let panes: Vec<u32> = ctx
+                    .panes()
                     .values()
                     .filter_map(|slot| slot.pane.pid())
                     .collect();
@@ -214,70 +229,70 @@ impl Server {
                     own_cpu,
                     own_memory,
                 });
-                self.usage.procs = Some(procs);
+                self.procs = Some(procs);
                 let mut data = resources::view(
                     &tabs,
-                    self.usage.procs.as_deref(),
+                    self.procs.as_deref(),
                     Some(util::now_ms()),
-                    &self.usage.history,
+                    &self.history,
                     top.as_ref(),
                 );
-                self.usage_with_slots(&mut data);
-                self.usage_set_view(ViewKind::Resources, data);
-                if self.usage_wanted(ViewKind::Resources, Instant::now()) {
-                    self.send_later(
+                self.with_slots(ctx, &mut data);
+                self.set_view(ctx, ViewKind::Resources, data);
+                if self.wanted(ViewKind::Resources, Instant::now()) {
+                    ctx.send_later(
                         Duration::from_millis(resources::RESOURCES_MS),
-                        Event::Usage(UsageEvent::Refresh(ViewKind::Resources)),
+                        Event::to::<Usage>(UsageEvent::Refresh(ViewKind::Resources)),
                     );
                 }
             }
             UsageEvent::Sessions(rows) => {
-                self.usage.sessions_busy = false;
+                self.sessions_busy = false;
                 if let Some(rows) = rows {
-                    self.usage.sessions = rows;
-                    self.usage_refresh(ViewKind::Reopen);
+                    self.sessions = rows;
+                    self.refresh(ctx, ViewKind::Reopen);
                 }
             }
             UsageEvent::View(kind, data) => {
-                self.usage.in_flight.insert(kind, false);
-                self.usage_set_view(kind, data);
+                self.in_flight.insert(kind, false);
+                self.set_view(ctx, kind, data);
             }
             UsageEvent::Refresh(kind) => {
-                if self.usage_wanted(kind, Instant::now()) && !self.usage_in_flight(kind) {
-                    self.usage_refresh(kind);
+                if self.wanted(kind, Instant::now()) && !self.in_flight(kind) {
+                    self.refresh(ctx, kind);
                 }
             }
             UsageEvent::Plugin { name, result } => {
                 let now = Instant::now();
-                if let Some(p) = self.usage.plugins.iter_mut().find(|p| p.name == name) {
+                if let Some(p) = self.plugins.iter_mut().find(|p| p.name == name) {
                     if let Err(e) = &result {
                         eprintln!("plugin {name}: {e}");
                     }
                     p.answered(result, now, util::now_ms());
-                    self.usage_redraw();
+                    self.redraw(ctx);
                 }
             }
             UsageEvent::Suggested(list) => {
                 let items = list.iter().map(habits::Suggestion::item).collect();
-                self.usage.suggestions = list;
-                self.set_notices("habits", items);
+                self.suggestions = list;
+                ctx.set_notices("habits", items);
             }
             UsageEvent::Keys(counts) => {
-                if self.usage.week_keys != counts {
-                    self.usage.week_keys = counts;
-                    self.usage_redraw();
+                if self.week_keys != counts {
+                    self.week_keys = counts;
+                    self.redraw(ctx);
                 }
             }
             UsageEvent::Type { pane, text } => {
-                if let Some(slot) = self.panes.get_mut(&pane) {
+                if let Some(slot) = ctx.pane_mut(pane) {
                     let _ = slot.pane.write(text.as_bytes());
                 }
             }
         }
     }
 
-    fn usage_redraw(&mut self) {
-        for c in self.clients.values_mut() {
+    fn redraw(&mut self, ctx: &mut dyn Ctx) {
+        for c in ctx.clients_mut().values_mut() {
             c.dirty = true;
         }
     }
@@ -286,43 +301,42 @@ impl Server {
 
     /// Mission control shows a view: it is kept up to date while shown, and
     /// worked out now when it hasn't been yet.
-    pub fn want_view(&mut self, kind: ViewKind) {
+    pub fn want_view(&mut self, ctx: &mut dyn Ctx, kind: ViewKind) {
         let now = Instant::now();
-        let first = !self.usage_wanted(kind, now);
-        self.usage.wanted.insert(kind, now);
-        if first && !self.usage_in_flight(kind) {
-            self.usage_refresh(kind);
+        let first = !self.wanted(kind, now);
+        self.wanted.insert(kind, now);
+        if first && !self.in_flight(kind) {
+            self.refresh(ctx, kind);
         }
     }
 
     /// The Keys view is in front: the week's presses are read now when
     /// they haven't been within `KEEP_EVERY`, and kept up to date while it
     /// stays.
-    pub fn want_key_counts(&mut self) {
+    pub fn want_key_counts(&mut self, ctx: &mut dyn Ctx) {
         let now = Instant::now();
-        self.usage.keys_wanted = Some(now);
+        self.keys_wanted = Some(now);
         if self
-            .usage
             .keys_asked
             .is_none_or(|at| now.duration_since(at) >= KEEP_EVERY)
         {
-            self.keys_refresh();
+            self.keys_refresh(ctx);
         }
     }
 
     /// Reads the last seven days' presses off the task; with `habits` off,
     /// forgets them.
-    fn keys_refresh(&mut self) {
-        self.usage.keys_asked = Some(Instant::now());
+    fn keys_refresh(&mut self, ctx: &mut dyn Ctx) {
+        self.keys_asked = Some(Instant::now());
         if !settings::is_on("habits") {
-            self.usage.week_keys.clear();
+            self.week_keys.clear();
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         let job = move || {
             let tally = habits::tally(&paths::state_dir(), 7, util::now_ms());
             let counts = tally.of_kind("key").into_iter().collect();
-            let _ = tx.send(Event::Usage(UsageEvent::Keys(counts)));
+            let _ = tx.send(Event::to::<Usage>(UsageEvent::Keys(counts)));
         };
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::task::spawn_blocking(job);
@@ -335,8 +349,8 @@ impl Server {
         if !settings::is_on("habits") {
             return HashMap::new();
         }
-        let mut out = self.usage.week_keys.clone();
-        for ((kind, name), n) in &self.usage.pending {
+        let mut out = self.week_keys.clone();
+        for ((kind, name), n) in &self.pending {
             if kind == "key" {
                 *out.entry(name.clone()).or_insert(0) += n;
             }
@@ -345,74 +359,69 @@ impl Server {
     }
 
     /// A view as last worked out (empty before the first time).
-    pub fn usage_view(&self, kind: ViewKind) -> ViewData {
-        self.usage.views.get(&kind).cloned().unwrap_or_default()
+    pub fn view(&self, kind: ViewKind) -> ViewData {
+        self.views.get(&kind).cloned().unwrap_or_default()
     }
 
     /// The phone's panel lists a view: it is worked out again when it
     /// hasn't been within `every`, a slower pace than mission control
     /// showing it keeps, since the phone app follows the server whether or
     /// not a phone has it open.
-    pub(crate) fn usage_keep_within(&mut self, kind: ViewKind, every: Duration) {
-        if !settings::is_on(kind.setting()) || self.usage_in_flight(kind) {
+    pub(crate) fn keep_within(&mut self, ctx: &mut dyn Ctx, kind: ViewKind, every: Duration) {
+        if !settings::is_on(kind.setting()) || self.in_flight(kind) {
             return;
         }
-        let due = self
-            .usage
-            .asked
-            .get(&kind)
-            .is_none_or(|at| at.elapsed() >= every);
+        let due = self.asked.get(&kind).is_none_or(|at| at.elapsed() >= every);
         if due {
-            self.usage_refresh(kind);
+            self.refresh(ctx, kind);
         }
     }
 
-    fn usage_wanted(&self, kind: ViewKind, now: Instant) -> bool {
+    fn wanted(&self, kind: ViewKind, now: Instant) -> bool {
         // M-o's picker lists Reopen with the view turned off too.
         (kind == ViewKind::Reopen || settings::is_on(kind.setting()))
             && self
-                .usage
                 .wanted
                 .get(&kind)
                 .is_some_and(|at| now.duration_since(*at) < WANT_FOR)
     }
 
-    fn usage_in_flight(&self, kind: ViewKind) -> bool {
-        self.usage.in_flight.get(&kind).copied().unwrap_or(false)
+    fn in_flight(&self, kind: ViewKind) -> bool {
+        self.in_flight.get(&kind).copied().unwrap_or(false)
     }
 
     /// The queue for heavy work over the Resources view's data, from what
     /// the stand-ins told the server (src/slots).
-    fn usage_with_slots(&self, data: &mut ViewData) {
-        let kinds = self.slots.kinds(crate::slots::cap);
+    fn with_slots(&self, ctx: &dyn Ctx, data: &mut ViewData) {
+        let kinds = ctx.part::<crate::slots::Board>().kinds(crate::slots::cap);
         let tab_of = |pane| {
-            let tab = self.panes.get(&pane)?.tab;
-            Some((tab, self.tab_number(tab), self.tab_label(tab)))
+            let tab = ctx.pane(pane)?.tab;
+            Some((tab, ctx.tab_number(tab), ctx.tab_label(tab)))
         };
         resources::with_slots(data, &kinds, tab_of, util::now_secs());
     }
 
     /// The slots changed: the Resources view, once it has data, shows it
     /// at once rather than at its next reading.
-    pub fn usage_slots_changed(&mut self) {
-        let Some(mut data) = self.usage.views.get(&ViewKind::Resources).cloned() else {
+    pub fn slots_changed(&mut self, ctx: &mut dyn Ctx) {
+        let Some(mut data) = self.views.get(&ViewKind::Resources).cloned() else {
             return;
         };
-        self.usage_with_slots(&mut data);
-        self.usage_set_view(ViewKind::Resources, data);
+        self.with_slots(ctx, &mut data);
+        self.set_view(ctx, ViewKind::Resources, data);
     }
 
-    fn usage_set_view(&mut self, kind: ViewKind, data: ViewData) {
+    fn set_view(&mut self, ctx: &mut dyn Ctx, kind: ViewKind, data: ViewData) {
         // When it was worked out alone changes nothing drawn.
-        let changed = self.usage.views.get(&kind).is_none_or(|was| {
+        let changed = self.views.get(&kind).is_none_or(|was| {
             ViewData {
                 at: data.at,
                 ..was.clone()
             } != data
         });
-        self.usage.views.insert(kind, data);
+        self.views.insert(kind, data);
         if changed {
-            self.usage_redraw();
+            self.redraw(ctx);
         }
     }
 
@@ -420,25 +429,25 @@ impl Server {
     /// processes, here for Reopen, whose closings are kept in memory and
     /// whose past sessions were read in the background
     /// (`usage_past_sessions`).
-    fn usage_refresh(&mut self, kind: ViewKind) {
-        self.usage.asked.insert(kind, Instant::now());
+    fn refresh(&mut self, ctx: &mut dyn Ctx, kind: ViewKind) {
+        self.asked.insert(kind, Instant::now());
         if kind == ViewKind::Reopen {
-            let data = self.usage_reopen_view();
-            self.usage_set_view(kind, data);
+            let data = self.reopen_view(ctx);
+            self.set_view(ctx, kind, data);
             return;
         }
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        self.usage.in_flight.insert(kind, true);
-        let tx = self.tx.clone();
+        self.in_flight.insert(kind, true);
+        let tx = ctx.queue();
         let state = paths::state_dir();
         match kind {
             ViewKind::Resources => {
                 // A reading from before the view was last put away would
                 // average the CPU over the whole time between; the first
                 // look takes two readings of its own.
-                let before = self.usage.reading.clone().filter(|(at, _, _)| {
+                let before = self.reading.clone().filter(|(at, _, _)| {
                     at.elapsed() < Duration::from_millis(resources::RESOURCES_MS) * 3
                 });
                 tokio::task::spawn_blocking(move || {
@@ -460,7 +469,7 @@ impl Server {
                     let system_cpu = system
                         .zip(system_before)
                         .map(|(now, was)| now.cpu_since(&was));
-                    let _ = tx.send(Event::Usage(UsageEvent::Reading {
+                    let _ = tx.send(Event::to::<Usage>(UsageEvent::Reading {
                         at,
                         list,
                         procs,
@@ -471,8 +480,8 @@ impl Server {
             }
             ViewKind::Usage => {
                 let audit = settings::is_on("request_audit");
-                let open = self.usage_tabs_seen();
-                let tabs = self.usage_claude_tabs();
+                let open = self.tabs_seen(ctx);
+                let tabs = self.claude_tabs(ctx);
                 tokio::task::spawn_blocking(move || {
                     let now = util::now_ms();
                     let local = util::local_at_ms(now);
@@ -502,7 +511,7 @@ impl Server {
                         at: Some(now),
                         ..ViewData::default()
                     };
-                    let _ = tx.send(Event::Usage(UsageEvent::View(kind, data)));
+                    let _ = tx.send(Event::to::<Usage>(UsageEvent::View(kind, data)));
                 });
             }
             ViewKind::Reopen => {}
@@ -512,8 +521,8 @@ impl Server {
     /// Every open tab, with its number, name and color and the Claude
     /// session it runs (empty with none running), for the Usage board: a
     /// tab whose Claude has ended is still open for the sessions it ran.
-    fn usage_tabs_seen(&self) -> Vec<charts::TabSeen> {
-        self.sidebar_all_tabs()
+    fn tabs_seen(&self, ctx: &dyn Ctx) -> Vec<charts::TabSeen> {
+        ctx.sidebar_all_tabs()
             .into_iter()
             .map(|t| charts::TabSeen {
                 session: t
@@ -533,56 +542,56 @@ impl Server {
     /// Each tab's number in its session, its label and its panes' own
     /// processes, a pane parked behind the diff or lazygit among them, for
     /// Resources.
-    fn usage_tab_panes(&self) -> Vec<TabPanes> {
-        self.usage_tab_list()
+    fn tab_panes(&self, ctx: &dyn Ctx) -> Vec<TabPanes> {
+        self.tab_list(ctx)
             .into_iter()
             .map(|(tab, index)| TabPanes {
                 tab,
                 index,
-                name: self.tab_label(tab),
-                pids: self
+                name: ctx.tab_label(tab),
+                pids: ctx
                     .panes_with_parked(tab)
                     .iter()
-                    .filter_map(|p| self.panes.get(p)?.pane.pid())
+                    .filter_map(|p| ctx.panes().get(p)?.pane.pid())
                     .collect(),
             })
             .collect()
     }
 
     /// Every tab with its number, the sessions in order.
-    fn usage_tab_list(&self) -> Vec<(TabId, usize)> {
+    fn tab_list(&self, ctx: &dyn Ctx) -> Vec<(TabId, usize)> {
         // The Notifications window is no tab (src/sidebar/notices.rs).
-        self.sessions
+        ctx.sessions()
             .iter()
             .flat_map(|s| s.tabs.iter().copied())
-            .filter(|t| !self.is_notices_tab(*t))
-            .map(|t| (t, self.tab_number(t)))
+            .filter(|t| !ctx.is_notices_tab(*t))
+            .map(|t| (t, ctx.tab_number(t)))
             .collect()
     }
 
     /// The tabs running Claude, for Usage's Sessions, each quiet while the sidebar
     /// has it idle or finished (sessions.js read the tab's state), so one
     /// looping in the background or stopped on an API error isn't.
-    fn usage_claude_tabs(&self) -> Vec<ClaudeTab> {
+    fn claude_tabs(&self, ctx: &dyn Ctx) -> Vec<ClaudeTab> {
         use crate::sidebar::model::TabState;
-        let states: HashMap<TabId, TabState> = self
+        let states: HashMap<TabId, TabState> = ctx
             .sidebar_all_tabs()
             .into_iter()
             .map(|t| (t.id, t.state))
             .collect();
-        self.usage_tab_list()
+        self.tab_list(ctx)
             .into_iter()
             .filter_map(|(tab, index)| {
-                let panes = self.tabs.get(&tab)?.layout.panes();
-                let claude = panes.iter().find_map(|p| self.usage.claudes.get(p))?;
+                let panes = ctx.tab(tab)?.layout.panes();
+                let claude = panes.iter().find_map(|p| self.claudes.get(p))?;
                 let quiet = match states.get(&tab) {
                     Some(state) => matches!(state, TabState::Idle | TabState::Done),
-                    None => matches!(self.tab_agent(tab), None | Some(agent::State::Done)),
+                    None => matches!(ctx.tab_agent(tab), None | Some(agent::State::Done)),
                 };
                 Some(ClaudeTab {
                     tab,
                     index,
-                    name: self.tab_label(tab),
+                    name: ctx.tab_label(tab),
                     quiet,
                     claude: claude.clone(),
                 })
@@ -591,31 +600,33 @@ impl Server {
     }
 
     /// The Claude session running in a tab, as last read.
-    pub fn tab_claude_session(&self, tab: TabId) -> Option<&sessions::Claude> {
+    pub fn tab_claude_session(&self, ctx: &dyn Ctx, tab: TabId) -> Option<&sessions::Claude> {
         // A pane parked behind a tool (the diff in its place) included,
         // its Claude still running there.
-        let panes = self.panes_with_parked(tab);
-        panes.iter().find_map(|p| self.usage.claudes.get(p))
+        let panes = ctx.panes_with_parked(tab);
+        panes.iter().find_map(|p| self.claudes.get(p))
     }
 
     /// The Reopen view, from the log and the past sessions last read.
-    fn usage_reopen_view(&mut self) -> ViewData {
-        let tabs = self.usage_tab_list();
+    fn reopen_view(&mut self, ctx: &mut dyn Ctx) -> ViewData {
+        let tabs = self.tab_list(ctx);
         let open: Vec<OpenTab> = tabs
             .iter()
             .map(|(tab, _)| OpenTab {
-                path: self.tab_reopen_path(*tab),
-                session: self.tab_claude_session(*tab).map(|c| c.session_id.clone()),
+                path: self.tab_reopen_path(ctx, *tab),
+                session: self
+                    .tab_claude_session(ctx, *tab)
+                    .map(|c| c.session_id.clone()),
             })
             .collect();
         let running: std::collections::HashSet<String> =
             open.iter().filter_map(|t| t.session.clone()).collect();
         let state = paths::state_dir();
         let now = util::now_ms();
-        let closings = self.usage.closed.listed(&state, &open);
+        let closings = self.closed.listed(&state, &open);
         let items = super::reopen::items(
             &closings,
-            &self.usage.sessions,
+            &self.sessions,
             &running,
             &super::closed::removed(&state),
             now,
@@ -624,8 +635,7 @@ impl Server {
         ViewData {
             items,
             empty: Some(
-                "Nothing to reopen: a tab you close and a Claude session of the last two weeks with no tab are listed here."
-                    .into(),
+                "Nothing to reopen: a tab you close and a Claude session of the last two weeks with no tab are listed here.".into(),
             ),
             at: Some(now),
             ..ViewData::default()
@@ -634,15 +644,14 @@ impl Server {
 
     /// The Reopen view shows, or M-o's picker lists it: its past sessions
     /// are read while it does, at once the first time.
-    pub fn want_past_sessions(&mut self) {
+    pub fn want_past_sessions(&mut self, ctx: &mut dyn Ctx) {
         let now = Instant::now();
         let first = self
-            .usage
             .sessions_wanted
             .is_none_or(|at| now.duration_since(at) >= WANT_FOR);
-        self.usage.sessions_wanted = Some(now);
+        self.sessions_wanted = Some(now);
         if first {
-            self.usage_past_sessions(now);
+            self.past_sessions(ctx, now);
         }
     }
 
@@ -651,15 +660,13 @@ impl Server {
     /// while the Reopen view or M-o's picker was shown within `WANT_FOR`,
     /// at most every `SESSIONS_EVERY`; a look that fails keeps the rows the
     /// last one gave.
-    fn usage_past_sessions(&mut self, now: Instant) {
+    fn past_sessions(&mut self, ctx: &mut dyn Ctx, now: Instant) {
         let wanted = self
-            .usage
             .sessions_wanted
             .is_some_and(|at| now.duration_since(at) < WANT_FOR);
         if !wanted
-            || self.usage.sessions_busy
+            || self.sessions_busy
             || self
-                .usage
                 .sessions_at
                 .is_some_and(|at| now.duration_since(at) < SESSIONS_EVERY)
             || tokio::runtime::Handle::try_current().is_err()
@@ -669,9 +676,9 @@ impl Server {
         let Ok(exe) = util::exe() else {
             return;
         };
-        self.usage.sessions_busy = true;
-        self.usage.sessions_at = Some(now);
-        let tx = self.tx.clone();
+        self.sessions_busy = true;
+        self.sessions_at = Some(now);
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let mut cmd = tokio::process::Command::new(exe);
             cmd.args(["wt-revive", "--sessions", "--json"]);
@@ -686,38 +693,37 @@ impl Server {
                             .filter_map(|l| serde_json::from_str(l).ok())
                             .collect()
                     });
-            let _ = tx.send(Event::Usage(UsageEvent::Sessions(rows)));
+            let _ = tx.send(Event::to::<Usage>(UsageEvent::Sessions(rows)));
         });
     }
 
     // ── Which pane runs which Claude ────────────────────────────────────────
 
-    fn usage_survey(&mut self, now: Instant) {
-        if self.usage.surveying
+    fn survey(&mut self, ctx: &mut dyn Ctx, now: Instant) {
+        if self.surveying
             || self
-                .usage
                 .surveyed
                 .is_some_and(|at| now.duration_since(at) < SURVEY_EVERY)
             || tokio::runtime::Handle::try_current().is_err()
         {
             return;
         }
-        self.usage.surveying = true;
-        self.usage.surveyed = Some(now);
-        let panes: Vec<(PaneId, u32)> = self
-            .panes
+        self.surveying = true;
+        self.surveyed = Some(now);
+        let panes: Vec<(PaneId, u32)> = ctx
+            .panes()
             .iter()
             .filter_map(|(id, slot)| Some((*id, slot.pane.foreground_pgid()?)))
             .collect();
-        let tx = self.tx.clone();
-        let seen = settings::is_on("usage").then(|| self.usage_tabs_seen());
+        let tx = ctx.queue();
+        let seen = settings::is_on("usage").then(|| self.tabs_seen(ctx));
         let state = paths::state_dir();
         tokio::task::spawn_blocking(move || {
             if let Some(seen) = seen {
                 charts::keep_tabs(&state, util::now_ms(), &seen);
             }
             let found = sessions::claudes(&panes, &agent::sessions::sessions_dir());
-            let _ = tx.send(Event::Usage(UsageEvent::Claudes(found)));
+            let _ = tx.send(Event::to::<Usage>(UsageEvent::Claudes(found)));
         });
     }
 
@@ -725,15 +731,15 @@ impl Server {
 
     /// A tab as it is now, what its sidebar model says of it (`model`)
     /// giving its last prompt and what became of its work.
-    fn usage_tab_now(
+    fn tab_now(
         &self,
+        ctx: &dyn Ctx,
         tab: TabId,
         index: usize,
         model: Option<&crate::sidebar::model::TabModel>,
     ) -> TabNow {
         let opt = |key: &str| {
-            self.tabs
-                .get(&tab)
+            ctx.tab(tab)
                 .and_then(|t| t.opts.get(key))
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
@@ -744,10 +750,9 @@ impl Server {
                 .map(|t| crate::sidebar::text::plain(&t.prompt).replace('\n', " "))
                 .unwrap_or_default(),
             outcome: model.map(outcome_of).unwrap_or_default(),
-            panes: self.tabs.get(&tab).map_or(0, |t| t.layout.panes().len()),
-            opened: self
-                .tabs
-                .get(&tab)
+            panes: ctx.tab(tab).map_or(0, |t| t.layout.panes().len()),
+            opened: ctx
+                .tab(tab)
                 .and_then(|t| crate::tabs::opened(&t.opts))
                 .map(|secs| secs * 1000),
             sealed: opt(SEALED_REVIEW),
@@ -755,15 +760,16 @@ impl Server {
             note: opt("@tab_note").map(|n| n.to_string_lossy().into_owned()),
             tab,
             index,
-            name: self.tab_label(tab),
-            tab_name: self.tab_own_name(tab).map(str::to_string),
-            path: self.tab_reopen_path(tab),
-            tab_dir: self
-                .tabs
-                .get(&tab)
+            name: ctx.tab_label(tab),
+            tab_name: ctx.tab_own_name(tab).map(str::to_string),
+            path: self.tab_reopen_path(ctx, tab),
+            tab_dir: ctx
+                .tab(tab)
                 .and_then(|t| t.opts.get(crate::mux::server::TAB_DIR))
                 .map(PathBuf::from),
-            session: self.tab_claude_session(tab).map(|c| c.session_id.clone()),
+            session: self
+                .tab_claude_session(ctx, tab)
+                .map(|c| c.session_id.clone()),
         }
     }
 
@@ -772,29 +778,29 @@ impl Server {
     /// the review tab's PR worktree), whose main clone it is, where its
     /// Claude ran, never someone else's code. Read from git's files alone,
     /// so it is known as the tab closes, its panes already gone.
-    fn tab_reopen_path(&self, tab: TabId) -> Option<PathBuf> {
-        let t = self.tabs.get(&tab)?;
+    fn tab_reopen_path(&self, ctx: &dyn Ctx, tab: TabId) -> Option<PathBuf> {
+        let t = ctx.tab(tab)?;
         if let Some(dir) = t.opts.get(crate::mux::server::TAB_DIR) {
             return crate::cmd::work::main_clone(std::path::Path::new(dir));
         }
-        self.tab_path(tab).map(PathBuf::from)
+        ctx.tab_path(tab).map(PathBuf::from)
     }
 
     /// Keeps every tab as it is now, for when it closes.
-    fn usage_see_tabs(&mut self) {
+    fn see_tabs(&mut self, ctx: &mut dyn Ctx) {
         let now = util::now_ms();
-        let models: HashMap<TabId, crate::sidebar::model::TabModel> = self
+        let models: HashMap<TabId, crate::sidebar::model::TabModel> = ctx
             .sidebar_all_tabs()
             .into_iter()
             .map(|t| (t.id, t))
             .collect();
         let seen: Vec<TabNow> = self
-            .usage_tab_list()
+            .tab_list(ctx)
             .into_iter()
-            .map(|(tab, index)| self.usage_tab_now(tab, index, models.get(&tab)))
+            .map(|(tab, index)| self.tab_now(ctx, tab, index, models.get(&tab)))
             .collect();
         for t in seen {
-            self.usage.closed.seen(t, now);
+            self.closed.seen(t, now);
         }
     }
 
@@ -807,40 +813,39 @@ impl Server {
     pub fn keep_closing_screen(&mut self, tab: TabId, shot: Option<super::shots::Shot>) {
         let kept = settings::is_on("save_contents") && settings::is_on("view_reopen");
         if let Some(shot) = shot.filter(|_| kept) {
-            self.usage.closing_shots.insert(tab, shot);
+            self.closing_shots.insert(tab, shot);
         }
     }
 
     /// The pane whose screen a closing tab keeps: its Claude's, else its
     /// active one.
-    pub fn closing_screen_pane(&self, tab: TabId) -> Option<PaneId> {
-        let t = self.tabs.get(&tab)?;
+    pub fn closing_screen_pane(&self, ctx: &dyn Ctx, tab: TabId) -> Option<PaneId> {
+        let t = ctx.tab(tab)?;
         let panes = t.layout.panes();
         panes
             .iter()
             .copied()
-            .find(|p| self.sidebar.panes.get(p).is_some_and(|r| r.claude))
+            .find(|p| ctx.sidebar_row(*p).is_some_and(|r| r.claude))
             .or(Some(t.active))
     }
 
     /// A tab is being taken out (`remove_tab`, before it goes): it is seen
     /// once more and logged, with its last screen, for the Reopen view.
-    pub fn tab_closing(&mut self, tab: TabId) {
-        let shot = self.usage.closing_shots.remove(&tab);
+    pub fn tab_closing(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
+        let shot = self.closing_shots.remove(&tab);
         // The Notifications window is no tab to reopen.
-        if self.is_notices_tab(tab) {
+        if ctx.is_notices_tab(tab) {
             return;
         }
-        let index = self.tab_number(tab);
+        let index = ctx.tab_number(tab);
         let now = util::now_ms();
-        let model = self.sidebar_all_tabs().into_iter().find(|t| t.id == tab);
-        let seen = self.usage_tab_now(tab, index, model.as_ref());
-        self.usage.closed.seen(seen, now);
-        self.usage
-            .closed
+        let model = ctx.sidebar_all_tabs().into_iter().find(|t| t.id == tab);
+        let seen = self.tab_now(ctx, tab, index, model.as_ref());
+        self.closed.seen(seen, now);
+        self.closed
             .closed(&paths::state_dir(), tab, now, shot.as_ref());
-        if self.usage_wanted(ViewKind::Reopen, Instant::now()) {
-            self.usage_refresh(ViewKind::Reopen);
+        if self.wanted(ViewKind::Reopen, Instant::now()) {
+            self.refresh(ctx, ViewKind::Reopen);
         }
     }
 
@@ -851,18 +856,19 @@ impl Server {
     /// that couldn't start).
     pub fn reopen_closed(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         key: &str,
     ) -> Result<(TabId, Option<String>), String> {
         let state = paths::state_dir();
-        let Some(closing) = self.usage.closed.find(&state, key) else {
+        let Some(closing) = self.closed.find(&state, key) else {
             return Err("That tab isn't in the closed list any more.".into());
         };
-        let session = self
-            .clients
+        let session = ctx
+            .clients()
             .get(&client)
             .map(|c| c.session.clone())
-            .or_else(|| self.sessions.first().map(|s| s.name.clone()))
+            .or_else(|| ctx.sessions().first().map(|s| s.name.clone()))
             .ok_or("No session to open it in.")?;
         let dir = closing
             .path
@@ -875,7 +881,7 @@ impl Server {
         if crate::trust::in_review_dir(&dir) {
             return Err(crate::trust::refusal(&dir));
         }
-        let (tab, pane) = self
+        let (tab, pane) = ctx
             .new_tab(
                 &session,
                 Some(dir),
@@ -886,7 +892,7 @@ impl Server {
             .map_err(|e| format!("Couldn't open it: {e}"))?;
         // A sealed review stays one, so closing it again keeps its try.
         if let Some(sealed) = &closing.sealed
-            && let Some(t) = self.tabs.get_mut(&tab)
+            && let Some(t) = ctx.tab_mut(tab)
         {
             t.opts
                 .insert(SEALED_REVIEW.into(), sealed.to_string_lossy().into_owned());
@@ -896,22 +902,25 @@ impl Server {
         }
         // The review tab about its PR's worktree again, while that is there.
         if let Some(about) = closing.tab_dir.as_ref().filter(|d| d.is_dir())
-            && let Some(t) = self.tabs.get_mut(&tab)
+            && let Some(t) = ctx.tab_mut(tab)
         {
             t.opts.insert(
                 crate::mux::server::TAB_DIR.into(),
                 about.to_string_lossy().into_owned(),
             );
-            self.dirty_tab(tab);
-            self.name_tab(tab);
+            ctx.dirty_tab(tab);
+            ctx.name_tab(tab);
         }
         if let Some(text) = super::closed::resume_line(closing.session.as_deref()) {
-            self.send_later(TYPE_AFTER, Event::Usage(UsageEvent::Type { pane, text }));
+            ctx.send_later(
+                TYPE_AFTER,
+                Event::to::<Usage>(UsageEvent::Type { pane, text }),
+            );
         }
         let note = closing
             .sealed
             .as_ref()
-            .and_then(|worktree| self.reopen_sealed(pane, worktree, closing.sealed_fetch));
+            .and_then(|worktree| self.reopen_sealed(ctx, pane, worktree, closing.sealed_fetch));
         Ok((tab, note))
     }
 
@@ -923,6 +932,7 @@ impl Server {
     /// which it gives back to say.
     fn reopen_sealed(
         &mut self,
+        ctx: &mut dyn Ctx,
         pane: PaneId,
         worktree: &std::path::Path,
         fetch: bool,
@@ -936,14 +946,14 @@ impl Server {
                 paths::tilde(worktree)
             ));
         }
-        let Ok(beside) = self.split(pane, crate::mux::Direction::Right, None, None, None, true)
+        let Ok(beside) = ctx.split(pane, crate::mux::Direction::Right, None, None, None, true)
         else {
             return Some("Only the review's Claude was resumed: no room beside it.".into());
         };
         let quoted = format!("'{}'", worktree.to_string_lossy().replace('\'', "'\\''"));
-        self.send_later(
+        ctx.send_later(
             TYPE_AFTER,
-            Event::Usage(UsageEvent::Type {
+            Event::to::<Usage>(UsageEvent::Type {
                 pane: beside,
                 text: format!(
                     "switchboard try --sealed{} --detached {quoted}\r",
@@ -956,8 +966,13 @@ impl Server {
 
     /// Resumes a past Claude session in a new tab in the folder Claude finds
     /// it from (its project's), never in someone else's PR's worktree.
-    pub fn resume_session(&mut self, client: ClientId, id: &str) -> Result<TabId, String> {
-        let Some(row) = self.usage.sessions.iter().find(|s| s.id == id).cloned() else {
+    pub fn resume_session(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        id: &str,
+    ) -> Result<TabId, String> {
+        let Some(row) = self.sessions.iter().find(|s| s.id == id).cloned() else {
             return Err("That session isn't in the list any more.".into());
         };
         let Some(text) = super::closed::resume_line(Some(&row.id)) else {
@@ -971,13 +986,13 @@ impl Server {
         if crate::trust::in_review_dir(&dir) {
             return Err(crate::trust::refusal(&dir));
         }
-        let session = self
-            .clients
+        let session = ctx
+            .clients()
             .get(&client)
             .map(|c| c.session.clone())
-            .or_else(|| self.sessions.first().map(|s| s.name.clone()))
+            .or_else(|| ctx.sessions().first().map(|s| s.name.clone()))
             .ok_or("No session to open it in.")?;
-        let (tab, pane) = self
+        let (tab, pane) = ctx
             .new_tab(
                 &session,
                 Some(dir),
@@ -986,17 +1001,20 @@ impl Server {
                 crate::mux::server::Opened::Front,
             )
             .map_err(|e| format!("Couldn't open it: {e}"))?;
-        self.send_later(TYPE_AFTER, Event::Usage(UsageEvent::Type { pane, text }));
+        ctx.send_later(
+            TYPE_AFTER,
+            Event::to::<Usage>(UsageEvent::Type { pane, text }),
+        );
         Ok(tab)
     }
 
     /// M-T: reopens the newest closed tab of the Reopen view (one in a
     /// review worktree passed over, as `reopen_closed` refuses it) and takes
     /// it out of the list, so pressing again reopens the one closed before.
-    pub fn reopen_last(&mut self, client: ClientId) {
+    pub fn reopen_last(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         let state = paths::state_dir();
         let newest = self
-            .usage_reopen_view()
+            .reopen_view(ctx)
             .items
             .into_iter()
             .filter(|item| super::reopen::of(item).is_some() && !super::reopen::is_session(item))
@@ -1005,54 +1023,52 @@ impl Server {
                 _ => true,
             });
         let Some(item) = newest else {
-            self.say(Some(client), "No closed tab to reopen.");
+            ctx.say(Some(client), "No closed tab to reopen.");
             return;
         };
-        let closed_at = self.usage.closed.find(&state, &item.id).map(|c| c.at);
-        match self.reopen_closed(client, &item.id) {
+        let closed_at = self.closed.find(&state, &item.id).map(|c| c.at);
+        match self.reopen_closed(ctx, client, &item.id) {
             Ok((_, note)) => {
                 if let Some(at) = closed_at {
-                    self.usage.closed.remove(&state, &item.id, at);
+                    self.closed.remove(&state, &item.id, at);
                 }
-                if self.usage_wanted(ViewKind::Reopen, Instant::now()) {
-                    self.usage_refresh(ViewKind::Reopen);
+                if self.wanted(ViewKind::Reopen, Instant::now()) {
+                    self.refresh(ctx, ViewKind::Reopen);
                 }
                 if let Some(note) = note {
-                    self.say(Some(client), &note);
+                    ctx.say(Some(client), &note);
                 }
             }
-            Err(e) => self.say(Some(client), &e),
+            Err(e) => ctx.say(Some(client), &e),
         }
     }
 
     /// Removes a closed tab from the view, up to when it closed, or a past
     /// session, up to when it was last used.
-    pub fn remove_closed(&mut self, key: &str) {
+    pub fn remove_closed(&mut self, ctx: &mut dyn Ctx, key: &str) {
         let state = paths::state_dir();
         // Up to the newest of its closing and its session's last use, so a
         // conversation resumed elsewhere since it closed goes too.
-        let closed = self.usage.closed.find(&state, key).map(|c| c.at);
+        let closed = self.closed.find(&state, key).map(|c| c.at);
         let used = self
-            .usage
             .sessions
             .iter()
             .find(|s| s.id == key)
             .map(|s| s.when * 1000);
         let until = closed.max(used);
         if let Some(at) = until {
-            self.usage.closed.remove(&state, key, at);
+            self.closed.remove(&state, key, at);
         }
-        self.usage_refresh(ViewKind::Reopen);
+        self.refresh(ctx, ViewKind::Reopen);
     }
 
     // ── Habits ──────────────────────────────────────────────────────────────
 
-    fn usage_count(&mut self, kind: &str, name: &str) {
+    fn count(&mut self, kind: &str, name: &str) {
         if !settings::is_on("habits") || name.is_empty() {
             return;
         }
         *self
-            .usage
             .pending
             .entry((kind.to_string(), name.to_string()))
             .or_insert(0) += 1;
@@ -1060,7 +1076,7 @@ impl Server {
 
     /// A bound key was pressed: its notation, `M-b d` after the prefix.
     pub fn count_key(&mut self, notation: &str) {
-        self.usage_count("key", notation);
+        self.count("key", notation);
     }
 
     /// A command was picked in M-p: by its first key, which counts as
@@ -1069,16 +1085,16 @@ impl Server {
         match entry.keys.first() {
             Some(key) => {
                 let key = key.clone();
-                self.usage_count("palette", &key);
-                self.usage_count("key", &key);
+                self.count("palette", &key);
+                self.count("key", &key);
             }
-            None => self.usage_count("palette", &format!("@palette {}", entry.action.name())),
+            None => self.count("palette", &format!("@palette {}", entry.action.name())),
         }
     }
 
     /// A mission control view came to the front (not a scoped picker).
     pub fn count_view(&mut self, title: &str) {
-        self.usage_count("view", title);
+        self.count("view", title);
     }
 
     /// Once a minute: what was counted written to today's file, old days
@@ -1088,34 +1104,31 @@ impl Server {
     /// `SUGGEST_EVERY`, after that, the suggestions are worked out again.
     /// The files are read and written off the server's task; the
     /// suggestions come back as `UsageEvent::Suggested`.
-    fn usage_habits(&mut self, now: Instant) {
+    fn habits(&mut self, ctx: &mut dyn Ctx, now: Instant) {
         let on = settings::is_on("habits");
-        if self.usage.habits_were.is_some_and(|was| was != on) {
-            self.usage.pending.clear();
-            self.usage.suggested = None;
-            self.usage.kept = None;
+        if self.habits_were.is_some_and(|was| was != on) {
+            self.pending.clear();
+            self.suggested = None;
+            self.kept = None;
         }
-        self.usage.habits_were = Some(on);
+        self.habits_were = Some(on);
         let keep = self
-            .usage
             .kept
             .is_none_or(|at| now.duration_since(at) >= KEEP_EVERY);
         let suggest = self
-            .usage
             .suggested
             .is_none_or(|at| now.duration_since(at) >= SUGGEST_EVERY);
         if !keep && !suggest {
             return;
         }
         if keep {
-            self.usage.kept = Some(now);
+            self.kept = Some(now);
         }
         if suggest {
-            self.usage.suggested = Some(now);
+            self.suggested = Some(now);
         }
         let counts: Vec<Count> = if keep {
-            self.usage
-                .pending
+            self.pending
                 .drain()
                 .map(|((kind, name), n)| Count { kind, name, n })
                 .collect()
@@ -1125,10 +1138,10 @@ impl Server {
         // The keys written stay in the week's counts until the next read of
         // the files has them.
         for c in counts.iter().filter(|c| c.kind == "key") {
-            *self.usage.week_keys.entry(c.name.clone()).or_insert(0) += c.n;
+            *self.week_keys.entry(c.name.clone()).or_insert(0) += c.n;
         }
-        let notes = self.habit_key_notes();
-        let tx = self.tx.clone();
+        let notes = self.habit_key_notes(ctx);
+        let tx = ctx.queue();
         let job = move || {
             let state = paths::state_dir();
             let at = util::now_ms();
@@ -1144,7 +1157,7 @@ impl Server {
                 } else {
                     Vec::new()
                 };
-                let _ = tx.send(Event::Usage(UsageEvent::Suggested(list)));
+                let _ = tx.send(Event::to::<Usage>(UsageEvent::Suggested(list)));
             }
         };
         if tokio::runtime::Handle::try_current().is_ok() {
@@ -1157,9 +1170,9 @@ impl Server {
     /// The root keys' descriptions, for the suggestions: each bound key
     /// with what it does (M-2 to M-9 left out, as tmux.conf described only
     /// M-1).
-    pub fn habit_key_notes(&self) -> IndexMap<String, String> {
-        let mut keys: Vec<(String, String)> = self
-            .bindings
+    pub fn habit_key_notes(&self, ctx: &dyn Ctx) -> IndexMap<String, String> {
+        let mut keys: Vec<(String, String)> = ctx
+            .bindings()
             .root
             .iter()
             .filter(|(_, a)| !matches!(a, Action::SelectTab(n) if *n > 1))
@@ -1185,8 +1198,7 @@ impl Server {
 
     /// The menu for a suggestion, by its id.
     pub fn habit_choices(&self, id: &str) -> Vec<habits::Choice> {
-        self.usage
-            .suggestions
+        self.suggestions
             .iter()
             .find(|s| s.id == id)
             .map(habits::choices)
@@ -1194,13 +1206,17 @@ impl Server {
     }
 
     /// Does what a suggestion's menu picked; gives what to say, if anything.
-    pub fn habit_outcome(&mut self, id: &str, outcome: Outcome) -> Result<Option<String>, String> {
+    pub fn habit_outcome(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        id: &str,
+        outcome: Outcome,
+    ) -> Result<Option<String>, String> {
         let state = paths::state_dir();
         let now = util::now_ms();
         let said = match outcome {
             Outcome::Apply => {
                 let change = self
-                    .usage
                     .suggestions
                     .iter()
                     .find(|s| s.id == id)
@@ -1228,14 +1244,14 @@ impl Server {
                 None
             }
         };
-        self.usage.suggested = None;
-        self.usage_habits(Instant::now());
+        self.suggested = None;
+        self.habits(ctx, Instant::now());
         Ok(said)
     }
 
     /// M-p's "How you use Switchboard": the report's lines, read from a
     /// month of counts (a palette command, so it may read them now).
-    pub fn habits_report(&self) -> Vec<report::Line> {
+    pub fn habits_report(&self, ctx: &dyn Ctx) -> Vec<report::Line> {
         if !settings::is_on("habits") {
             return report::off_lines();
         }
@@ -1247,9 +1263,9 @@ impl Server {
             month: &month,
             week: &week,
             value: &setting_value,
-            notes: &self.habit_key_notes(),
+            notes: &self.habit_key_notes(ctx),
             palette_notes: &Self::usage_palette_notes(),
-            suggestions: &self.usage.suggestions,
+            suggestions: &self.suggestions,
         })
     }
 
@@ -1257,11 +1273,11 @@ impl Server {
 
     /// Loads the plugins again when sidebar.json changed, and runs each
     /// one due.
-    fn usage_run_plugins(&mut self, now: Instant) {
+    fn run_plugins(&mut self, ctx: &mut dyn Ctx, now: Instant) {
         let file = paths::config_dir().join("sidebar.json");
         let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-        if self.usage.plugins_seen != Some(modified) {
-            self.usage.plugins_seen = Some(modified);
+        if self.plugins_seen != Some(modified) {
+            self.plugins_seen = Some(modified);
             let config = util::read_json(&file).unwrap_or(Value::Null);
             let (mut loaded, problems) =
                 // The programs are this computer's own, never a pull's
@@ -1272,7 +1288,6 @@ impl Server {
             }
             // A plugin kept keeps what it had.
             let mut had: HashMap<String, plugins::Plugin> = self
-                .usage
                 .plugins
                 .drain(..)
                 .map(|p| (p.name.clone(), p))
@@ -1285,27 +1300,26 @@ impl Server {
                     *p = old;
                 }
             }
-            self.usage.plugins = loaded;
-            self.usage_redraw();
+            self.plugins = loaded;
+            self.redraw(ctx);
         }
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        for p in self.usage.plugins.iter_mut().filter(|p| p.due(now)) {
+        for p in self.plugins.iter_mut().filter(|p| p.due(now)) {
             p.fetching = true;
             let (name, source, options) = (p.name.clone(), p.source.clone(), p.options.clone());
-            let tx = self.tx.clone();
+            let tx = ctx.queue();
             tokio::spawn(async move {
                 let result = plugins::run(source, options).await;
-                let _ = tx.send(Event::Usage(UsageEvent::Plugin { name, result }));
+                let _ = tx.send(Event::to::<Usage>(UsageEvent::Plugin { name, result }));
             });
         }
     }
 
     /// Every plugin's view, in sidebar.json's order.
     pub fn plugin_views(&self) -> Vec<PluginView> {
-        self.usage
-            .plugins
+        self.plugins
             .iter()
             .map(|p| PluginView {
                 name: p.name.clone(),

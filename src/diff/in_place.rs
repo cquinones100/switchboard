@@ -278,7 +278,7 @@ impl Server {
                 .panes
                 .get(&pane)
                 .is_some_and(|s| s.opts.contains_key("@notes_pane"));
-            if !(notes && self.notes_close(pane)) {
+            if !(notes && self.with(|p: &mut crate::notes::serve::Notes, ctx| p.close(ctx, pane))) {
                 self.kill_pane(pane);
             }
             if notes {

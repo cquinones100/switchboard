@@ -36,11 +36,13 @@ use super::shown::{self, Shown};
 use super::{Command, ViewsEvent, page, seen};
 use crate::integrations::{github, linear};
 use crate::items::Item;
-use crate::mux::server::{ClientId, Event, Server};
+use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::server::{ClientId, Event};
 use crate::mux::{Direction, PaneId, TabId};
 use crate::net::{self, ErrorKind};
 use crate::tickets::{self, Kept, Ticket};
 use crate::ui::{Outcome, PickItem, Picker};
+use crate::views::Views;
 use crate::{links, paths, settings, util};
 
 /// The options marking the panes the views open.
@@ -104,84 +106,116 @@ fn rows(found: &[Shown]) -> Vec<PickItem> {
         .collect()
 }
 
-impl Server {
+impl Part for Views {
+    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
+    fn commands(&self) -> Vec<crate::mux::keys::Action> {
+        crate::views::Command::ALL
+            .into_iter()
+            .map(crate::mux::keys::Action::View)
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: crate::mux::server::ClientId,
+        action: crate::mux::keys::Action,
+        _pane: Option<crate::mux::PaneId>,
+    ) {
+        if let crate::mux::keys::Action::View(command) = action {
+            self.command(ctx, client, command);
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "the PR, ticket and link views"
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<ViewsEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Views {
     /// A view's command, from its key or the palette.
-    pub fn view_command(&mut self, client: ClientId, command: Command) {
+    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, command: Command) {
         if let Some(service) = crate::integrations::tagged_off(command.tags()) {
-            self.service_off(client, service);
+            self.service_off(ctx, client, service);
             return;
         }
         match command {
-            Command::PrView => self.toggle_pr_view(client),
-            Command::TicketView => self.toggle_ticket_view(client),
-            Command::OpenPr => self.open_on_github(client, false),
-            Command::OpenRepo => self.open_on_github(client, true),
-            Command::OpenTicket => self.open_ticket(client),
+            Command::PrView => self.toggle_pr_view(ctx, client),
+            Command::TicketView => self.toggle_ticket_view(ctx, client),
+            Command::OpenPr => self.open_on_github(ctx, client, false),
+            Command::OpenRepo => self.open_on_github(ctx, client, true),
+            Command::OpenTicket => self.open_ticket(ctx, client),
             Command::ChooseTicket => {
-                if let Some(tab) = self.here(client).map(|(_, tab, _)| tab) {
-                    self.choose_ticket(client, tab, false);
+                if let Some(tab) = Self::here(ctx, client).map(|(_, tab, _)| tab) {
+                    self.choose_ticket(ctx, client, tab, false);
                 }
             }
-            Command::FailingChecks => self.failing_checks(client),
+            Command::FailingChecks => self.failing_checks(ctx, client),
             Command::ResolveConflicts => {
-                if let Some(tab) = self.here(client).map(|(_, tab, _)| tab) {
-                    self.resolve_in_tab(client, tab);
+                if let Some(tab) = Self::here(ctx, client).map(|(_, tab, _)| tab) {
+                    self.resolve_in_tab(ctx, client, tab);
                 }
             }
-            Command::Search => self.search_everything(client, ""),
-            Command::SearchTabs => self.search_everything(client, Source::Tabs.prefix()),
-            Command::SearchNotes => self.search_everything(client, Source::Notes.prefix()),
-            Command::SearchLinear => self.search_everything(client, Source::Linear.prefix()),
-            Command::SearchGitHub => self.search_everything(client, Source::GitHub.prefix()),
-            Command::SearchSlack => self.search_everything(client, Source::Slack.prefix()),
-            Command::ReadLink => self.ask_link(client),
-            Command::OpenLinkRead => self.open_link_read(client),
-            Command::OpenLink => self.pick_link(client, false),
-            Command::CopyLink => self.pick_link(client, true),
-            Command::GoToMentionedTab => self.pick_mentioned_tab(client, false),
-            Command::CopyMentionedTab => self.pick_mentioned_tab(client, true),
-            Command::OpenMedia => self.open_media(client),
-            Command::OpenCode => self.open_code(client),
-            Command::OpenMergeQueue => self.open_merge_queue(client),
-            Command::OpenProject => self.open_project(client),
-            Command::CopyTicketId => self.copy_ticket(client, false),
-            Command::CopyTicketUrl => self.copy_ticket(client, true),
-            Command::CopyPrNumber => self.copy_pr(client, false),
-            Command::CopyPrUrl => self.copy_pr(client, true),
-            Command::ClearImageCache => self.clear_image_cache(client),
+            Command::Search => self.search_everything(ctx, client, ""),
+            Command::SearchTabs => self.search_everything(ctx, client, Source::Tabs.prefix()),
+            Command::SearchNotes => self.search_everything(ctx, client, Source::Notes.prefix()),
+            Command::SearchLinear => self.search_everything(ctx, client, Source::Linear.prefix()),
+            Command::SearchGitHub => self.search_everything(ctx, client, Source::GitHub.prefix()),
+            Command::SearchSlack => self.search_everything(ctx, client, Source::Slack.prefix()),
+            Command::ReadLink => self.ask_link(ctx, client),
+            Command::OpenLinkRead => self.open_link_read(ctx, client),
+            Command::OpenLink => self.pick_link(ctx, client, false),
+            Command::CopyLink => self.pick_link(ctx, client, true),
+            Command::GoToMentionedTab => self.pick_mentioned_tab(ctx, client, false),
+            Command::CopyMentionedTab => self.pick_mentioned_tab(ctx, client, true),
+            Command::OpenMedia => self.open_media(ctx, client),
+            Command::OpenCode => ctx.open_code(client),
+            Command::OpenMergeQueue => self.open_merge_queue(ctx, client),
+            Command::OpenProject => self.open_project(ctx, client),
+            Command::CopyTicketId => self.copy_ticket(ctx, client, false),
+            Command::CopyTicketUrl => self.copy_ticket(ctx, client, true),
+            Command::CopyPrNumber => self.copy_pr(ctx, client, false),
+            Command::CopyPrUrl => self.copy_pr(ctx, client, true),
+            Command::ClearImageCache => self.clear_image_cache(ctx, client),
         }
     }
 
     /// What the views' work off the task found.
-    pub fn views_event(&mut self, event: ViewsEvent) {
+    pub fn event(&mut self, ctx: &mut dyn Ctx, event: ViewsEvent) {
         match event {
-            ViewsEvent::Say { client, text } => self.say(Some(client), &text),
-            ViewsEvent::Open { client, url } => self.open_link(client, url),
+            ViewsEvent::Say { client, text } => ctx.say(Some(client), &text),
+            ViewsEvent::Open { client, url } => self.open_link(ctx, client, url),
             ViewsEvent::Opening { client, words } => {
                 // Never on another client, where nothing would close it.
-                if !self.clients.contains_key(&client) {
+                if !ctx.clients().contains_key(&client) {
                     return;
                 }
                 // Up until the open answers (`Opened`), however long handing
                 // the link over takes.
-                self.say_for(Some(client), &words, OPENING_UP_TO);
+                ctx.say_for(Some(client), &words, OPENING_UP_TO);
             }
             ViewsEvent::Opened {
                 client,
                 words,
                 shown,
-            } => self.link_opened(client, &words, shown),
-            ViewsEvent::Copy { client, text } => self.copy_said(client, &text),
+            } => self.link_opened(ctx, client, &words, shown),
+            ViewsEvent::Copy { client, text } => self.copy_said(ctx, client, &text),
             ViewsEvent::Ask {
                 client,
                 search,
                 query,
                 sources,
                 pane,
-            } => self.search_ask(client, search, query, sources, pane),
+            } => self.search_ask(ctx, client, search, query, sources, pane),
             ViewsEvent::Chips { off } => {
                 if let Err(e) = search::write_off(&off) {
-                    self.say(None, &format!("Couldn't keep the search's sources: {e}"));
+                    ctx.say(None, &format!("Couldn't keep the search's sources: {e}"));
                 }
             }
             ViewsEvent::Found {
@@ -189,30 +223,36 @@ impl Server {
                 search,
                 source,
                 rows,
-            } => self.search_found(client, search, source, rows),
+            } => self.search_found(ctx, client, search, source, rows),
         }
     }
 
     /// A key of a service turned off in Settings: its tip the first time,
     /// and nothing after, as the bindings settings.sh gave such keys did.
-    pub(crate) fn service_off(&mut self, client: ClientId, service: &str) {
-        self.tip(&format!("{service}_off"), Some(client));
+    pub(crate) fn service_off(&mut self, ctx: &mut dyn Ctx, client: ClientId, service: &str) {
+        ctx.tip(&format!("{service}_off"), Some(client));
     }
 
     /// The pane a key acts on, its tab, and its directory.
-    pub(crate) fn here(&self, client: ClientId) -> Option<(PaneId, TabId, PathBuf)> {
-        let pane = self.current_pane(client)?;
-        let slot = self.panes.get(&pane)?;
-        let dir = self.pane_dir(pane).unwrap_or_else(paths::home);
+    pub(crate) fn here(ctx: &dyn Ctx, client: ClientId) -> Option<(PaneId, TabId, PathBuf)> {
+        let pane = ctx.current_pane(client)?;
+        let slot = ctx.pane(pane)?;
+        let dir = ctx.pane_dir(pane).unwrap_or_else(paths::home);
         Some((pane, slot.tab, dir))
     }
 
     /// The directory a tab's work is in, for its ticket: `dir`, the
     /// focused pane's, unless that pane is Notes beside the work, which runs
     /// in your home; then another pane's of the tab.
-    pub(crate) fn work_dir(&self, tab: TabId, pane: PaneId, dir: PathBuf) -> PathBuf {
+    pub(crate) fn work_dir(
+        &self,
+        ctx: &dyn Ctx,
+        tab: TabId,
+        pane: PaneId,
+        dir: PathBuf,
+    ) -> PathBuf {
         let notes = |p: &PaneId| {
-            self.panes
+            ctx.panes()
                 .get(p)
                 .is_some_and(|s| s.opts.contains_key("@notes_pane"))
         };
@@ -220,29 +260,28 @@ impl Server {
             return dir;
         }
         // The directory the tab is named from, its work pane's.
-        if let Some(path) = self.tab_path(tab) {
+        if let Some(path) = ctx.tab_path(tab) {
             return path.to_path_buf();
         }
-        self.panes
+        ctx.panes()
             .iter()
             .filter(|(p, s)| s.tab == tab && !notes(p))
-            .find_map(|(p, _)| self.pane_dir(*p))
+            .find_map(|(p, _)| ctx.pane_dir(*p))
             .unwrap_or(dir)
     }
 
     /// The pane a view about the tab's work opens beside: `pane`, unless
     /// it is Notes beside the work, then the tab's first other pane.
-    pub(crate) fn work_pane(&self, tab: TabId, pane: PaneId) -> PaneId {
+    pub(crate) fn work_pane(ctx: &dyn Ctx, tab: TabId, pane: PaneId) -> PaneId {
         let notes = |p: &PaneId| {
-            self.panes
+            ctx.panes()
                 .get(p)
                 .is_some_and(|s| s.opts.contains_key("@notes_pane"))
         };
         if !notes(&pane) {
             return pane;
         }
-        self.tabs
-            .get(&tab)
+        ctx.tab(tab)
             .and_then(|t| t.layout.panes().into_iter().find(|p| !notes(p)))
             .unwrap_or(pane)
     }
@@ -250,25 +289,25 @@ impl Server {
     /// Closes a ticket view as M-w closes a pane: a shell in its place when
     /// it is the tab's last, and, in place of a pane no longer there,
     /// standing in for nothing, a shell rather than no tab.
-    fn close_ticket_view(&mut self, view: PaneId) {
-        if self.parked_of(view).is_none()
-            && let Some(slot) = self.panes.get_mut(&view)
+    fn close_ticket_view(&mut self, ctx: &mut dyn Ctx, view: PaneId) {
+        if ctx.parked_of(view).is_none()
+            && let Some(slot) = ctx.pane_mut(view)
         {
             slot.opts.remove(crate::diff::in_place::IN_PLACE);
         }
-        self.close_only_pane(view, true);
+        ctx.close_only_pane(view, true);
     }
 
     /// A ticket view read again in its own place, on `ticket`, or a shell
     /// with none: its program replaced, the tab not handed to other work.
-    fn read_view_again(&mut self, view: PaneId, ticket: Option<Ticket>) {
+    fn read_view_again(&mut self, ctx: &mut dyn Ctx, view: PaneId, ticket: Option<Ticket>) {
         let arg = ticket.as_ref().map(Ticket::arg);
         let command = arg
             .clone()
             .map(|arg| vec![exe(), "ticket-view".into(), "--ticket".into(), arg]);
-        if self.replace_program(view, command).is_ok()
+        if ctx.replace_program(view, command).is_ok()
             && let Some(arg) = arg
-            && let Some(slot) = self.panes.get_mut(&view)
+            && let Some(slot) = ctx.pane_mut(view)
         {
             slot.opts.insert(TICKET_ID.into(), arg);
             slot.opts.insert(TICKET_VIEW.into(), "1".into());
@@ -276,15 +315,15 @@ impl Server {
     }
 
     /// Every ticket view in a tab's layout, on screen.
-    pub(crate) fn ticket_views_shown(&self, tab: TabId) -> Vec<PaneId> {
-        let Some(t) = self.tabs.get(&tab) else {
+    pub(crate) fn ticket_views_shown(&self, ctx: &dyn Ctx, tab: TabId) -> Vec<PaneId> {
+        let Some(t) = ctx.tab(tab) else {
             return Vec::new();
         };
         t.layout
             .panes()
             .into_iter()
             .filter(|p| {
-                self.panes
+                ctx.panes()
                     .get(p)
                     .is_some_and(|s| s.opts.get(TICKET_VIEW).is_some_and(|v| v == "1"))
             })
@@ -292,9 +331,9 @@ impl Server {
     }
 
     /// The pane in a tab marked with `mark`.
-    pub fn marked_in(&self, tab: TabId, mark: &str) -> Option<PaneId> {
-        self.tabs.get(&tab)?.layout.panes().into_iter().find(|p| {
-            self.panes
+    pub fn marked_in(&self, ctx: &dyn Ctx, tab: TabId, mark: &str) -> Option<PaneId> {
+        ctx.tab(tab)?.layout.panes().into_iter().find(|p| {
+            ctx.panes()
                 .get(p)
                 .is_some_and(|s| s.opts.get(mark).is_some_and(|v| v == "1"))
         })
@@ -306,6 +345,7 @@ impl Server {
     /// Gives the new pane, or says why there is none.
     pub fn open_beside(
         &mut self,
+        ctx: &mut dyn Ctx,
         pane: PaneId,
         mark: &str,
         args: Vec<String>,
@@ -318,20 +358,20 @@ impl Server {
         // shows the diff (src/diff/in_place.rs), the key closing it giving
         // the place back; the header names what is shown.
         if mark == PR_VIEW || mark == TICKET_VIEW {
-            return match self.open_in_place(pane, &tool, command, None) {
+            return match ctx.open_in_place(pane, &tool, command, None) {
                 Ok(view) => {
-                    if let Some(slot) = self.panes.get_mut(&view) {
+                    if let Some(slot) = ctx.pane_mut(view) {
                         slot.opts.insert(mark.to_string(), "1".into());
                     }
                     Some(view)
                 }
                 Err(e) => {
-                    self.say(None, &format!("Couldn't open it in this pane's place: {e}"));
+                    ctx.say(None, &format!("Couldn't open it in this pane's place: {e}"));
                     None
                 }
             };
         }
-        match self.split(
+        match ctx.split(
             pane,
             Direction::Right,
             None,
@@ -340,13 +380,13 @@ impl Server {
             false,
         ) {
             Ok(view) => {
-                if let Some(slot) = self.panes.get_mut(&view) {
+                if let Some(slot) = ctx.pane_mut(view) {
                     slot.opts.insert(mark.to_string(), "1".into());
                 }
                 Some(view)
             }
             Err(e) => {
-                self.say(None, &format!("Couldn't open a pane beside this one: {e}"));
+                ctx.say(None, &format!("Couldn't open a pane beside this one: {e}"));
                 None
             }
         }
@@ -354,33 +394,34 @@ impl Server {
 
     /// Reads a link in the pane beside `pane`, in place of a link read
     /// there before (link-view.sh's `open`).
-    pub fn read_beside(&mut self, pane: PaneId, url: &str) {
-        let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
+    pub fn read_beside(&mut self, ctx: &mut dyn Ctx, pane: PaneId, url: &str) {
+        let Some(tab) = ctx.pane(pane).map(|s| s.tab) else {
             return;
         };
         let mut target = pane;
-        if let Some(old) = self.marked_in(tab, LINK_VIEW) {
-            self.kill_pane(old);
+        if let Some(old) = self.marked_in(ctx, tab, LINK_VIEW) {
+            ctx.kill_pane(old);
             if old == pane {
-                match self.tabs.get(&tab) {
+                match ctx.tab(tab) {
                     Some(t) => target = t.active,
                     None => return,
                 }
             }
         }
         if let Some(view) = self.open_beside(
+            ctx,
             target,
             LINK_VIEW,
             vec!["link-view".into(), url.into()],
             LINK_PERCENT,
-        ) && let Some(slot) = self.panes.get_mut(&view)
+        ) && let Some(slot) = ctx.pane_mut(view)
         {
             slot.opts.insert(LINK_URL.into(), url.to_string());
             // A Linear link is read by the ticket view, which follows its
             // ticket here as M-i's does.
             if let Ok(page::Kind::Ticket(id)) = page::kind_of(url, std::path::Path::new("")) {
                 slot.opts.insert(TICKET_ID.into(), id);
-                self.views_follow(None);
+                ctx.views_follow(None);
             }
         }
     }
@@ -389,24 +430,25 @@ impl Server {
     /// lone pane, it takes the place of whatever is beside the pane
     /// (`clear_beside`), the pane keeping its width; closed, it leaves the
     /// columns empty.
-    fn toggle_pr_view(&mut self, client: ClientId) {
-        let Some((pane, tab, dir)) = self.here(client) else {
+    fn toggle_pr_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        if let Some(open) = self.marked_in(tab, PR_VIEW) {
-            self.kill_pane(open);
+        if let Some(open) = self.marked_in(ctx, tab, PR_VIEW) {
+            ctx.kill_pane(open);
             return;
         }
         // The work's, never Notes' beside it, which runs in your home.
-        let dir = self.work_dir(tab, pane, dir);
-        let pane = self.work_pane(tab, pane);
-        self.open_pr_view(tab, pane, &dir);
+        let dir = self.work_dir(ctx, tab, pane, dir);
+        let pane = Self::work_pane(ctx, tab, pane);
+        self.open_pr_view(ctx, tab, pane, &dir);
     }
 
     /// The PR view beside `pane`, the work's pane of `tab` in `dir`, as M-v
     /// opens it; gives its pane.
     pub(crate) fn open_pr_view(
         &mut self,
+        ctx: &mut dyn Ctx,
         tab: TabId,
         pane: PaneId,
         dir: &std::path::Path,
@@ -415,34 +457,34 @@ impl Server {
         // A tab following several PRs opens on its current one, by its
         // number when it isn't its branch's (src/tabs/prs.rs).
         let mut command = vec!["pr-view".to_string()];
-        if self.tab_prs(tab).len() > 1 {
+        if ctx.tab_prs(tab).len() > 1 {
             command.push("--several".into());
         }
-        match self.tab_current_pr_elsewhere(tab) {
+        match ctx.tab_current_pr_elsewhere(tab) {
             Some(pr) => command.extend(["--pr".into(), pr.key()]),
             None => command.push(dir),
         }
-        let replaced = self.clear_beside(tab);
+        let replaced = ctx.clear_beside(tab);
         let opened = if let Some((lone, width)) = replaced {
             let mut full = vec![exe()];
             full.extend(command);
-            match self.open_in_place_keeping(lone, "pr-view", full, None, Some(width)) {
+            match ctx.open_in_place_keeping(lone, "pr-view", full, None, Some(width)) {
                 Ok(view) => {
-                    if let Some(slot) = self.panes.get_mut(&view) {
+                    if let Some(slot) = ctx.pane_mut(view) {
                         slot.opts.insert(PR_VIEW.into(), "1".into());
                     }
                     Some(view)
                 }
                 Err(e) => {
-                    self.say(None, &format!("Couldn't open it in the side panel: {e}"));
+                    ctx.say(None, &format!("Couldn't open it in the side panel: {e}"));
                     None
                 }
             }
         } else {
-            self.open_beside(pane, PR_VIEW, command, VIEW_PERCENT)
+            self.open_beside(ctx, pane, PR_VIEW, command, VIEW_PERCENT)
         };
         // What the lookups know now is where the view starts following.
-        self.views_follow(None);
+        ctx.views_follow(None);
         opened
     }
 
@@ -452,37 +494,43 @@ impl Server {
     /// set), else a ticket or project in a name you gave it, else one of
     /// the repository's kind in the label it shows. Reads
     /// git's and repos.json's files, so never on the drawing path.
-    pub(crate) fn tab_ticket_at(&self, tab: TabId, dir: &std::path::Path) -> Option<Ticket> {
+    pub(crate) fn tab_ticket_at(
+        &self,
+        ctx: &dyn Ctx,
+        tab: TabId,
+        dir: &std::path::Path,
+    ) -> Option<Ticket> {
         // One chosen of a service turned off since stands aside, so it never
         // keeps the branch's issue from opening, and comes last, so the keys
         // say its service is off rather than that there is none.
-        let chosen = self.chosen_ticket(tab);
+        let chosen = self.chosen_ticket(ctx, tab);
         if let Some(on) = chosen.clone().filter(|c| c.source().is_on()) {
             return Some(on);
         }
         let kept = tickets::kept_known(dir);
-        self.tab_ticket_by(tab, dir, kept).or(chosen)
+        self.tab_ticket_by(ctx, tab, dir, kept).or(chosen)
     }
 
     /// The ticket or project chosen for a tab, kept as `@tab_ticket`.
-    fn chosen_ticket(&self, tab: TabId) -> Option<Ticket> {
-        Ticket::parse(self.chosen_ticket_kept(tab)?)
+    fn chosen_ticket(&self, ctx: &dyn Ctx, tab: TabId) -> Option<Ticket> {
+        Ticket::parse(Self::chosen_ticket_kept(ctx, tab)?)
     }
 
     /// `@tab_ticket` as kept, read or not.
-    fn chosen_ticket_kept(&self, tab: TabId) -> Option<&String> {
-        self.tabs.get(&tab)?.opts.get(TAB_TICKET)
+    fn chosen_ticket_kept(ctx: &dyn Ctx, tab: TabId) -> Option<&String> {
+        ctx.tab(tab)?.opts.get(TAB_TICKET)
     }
 
     /// `tab_ticket_at` from the branch and names alone, by where the
     /// repository keeps its work.
     fn tab_ticket_by(
         &self,
+        ctx: &dyn Ctx,
         tab: TabId,
         dir: &std::path::Path,
         kept: Option<Kept>,
     ) -> Option<Ticket> {
-        let t = self.tabs.get(&tab)?;
+        let t = ctx.tab(tab)?;
         let mut found = tickets::of_dir_all(dir, kept);
         found.extend(
             t.opts
@@ -494,7 +542,7 @@ impl Server {
         // source, whose kind it names; a name you gave counts whatever it is.
         found.extend(
             kept.and_then(Kept::source)
-                .and_then(|s| s.in_name(&self.tab_label_without_pr_title(tab))),
+                .and_then(|s| s.in_name(&ctx.tab_label_without_pr_title(tab))),
         );
         tickets::first_on(found)
     }
@@ -504,21 +552,26 @@ impl Server {
     /// branch names, whatever repos.json's `tickets` says, so a branch
     /// started for an issue still gives it; else one chosen for the tab;
     /// else one its names or label give.
-    pub(crate) fn ticket_here(&self, tab: TabId, dir: &std::path::Path) -> Option<String> {
+    pub(crate) fn ticket_here(
+        &self,
+        ctx: &dyn Ctx,
+        tab: TabId,
+        dir: &std::path::Path,
+    ) -> Option<String> {
         let linear = |t: Ticket| match t {
             Ticket::Linear(id) => Some(id),
             _ => None,
         };
         let names = || {
-            let t = self.tabs.get(&tab)?;
+            let t = ctx.tab(tab)?;
             t.opts
                 .get("@tab_name")
                 .and_then(|n| tickets::linear::id_in_name(n))
                 .or_else(|| tickets::linear::id_in_name(&t.name))
-                .or_else(|| tickets::linear::id_in_name(&self.tab_label_without_pr_title(tab)))
+                .or_else(|| tickets::linear::id_in_name(&ctx.tab_label_without_pr_title(tab)))
         };
         tickets::linear::id_for_dir(dir)
-            .or_else(|| self.chosen_ticket(tab).and_then(linear))
+            .or_else(|| self.chosen_ticket(ctx, tab).and_then(linear))
             .or_else(names)
     }
 
@@ -526,23 +579,23 @@ impl Server {
     /// `tab_ticket_at` finds one, from what the server holds alone: the
     /// branch tab naming last read and the tab's options and names. For
     /// the drawing path, which reads no file.
-    pub(crate) fn ticket_known(&self, tab: TabId) -> bool {
-        self.ticket_known_short(tab).is_some()
+    pub(crate) fn ticket_known(&self, ctx: &dyn Ctx, tab: TabId) -> bool {
+        self.ticket_known_short(ctx, tab).is_some()
     }
 
     /// The ticket `ticket_known` finds, as a tab names it short (`#12`,
     /// `ENG-42`), from what the server holds alone.
-    pub(crate) fn ticket_known_short(&self, tab: TabId) -> Option<String> {
-        let t = self.tabs.get(&tab)?;
+    pub(crate) fn ticket_known_short(&self, ctx: &dyn Ctx, tab: TabId) -> Option<String> {
+        let t = ctx.tab(tab)?;
         // One chosen of a service turned off stands aside, as it does for M-i.
         if let Some(chosen) = t.opts.get(TAB_TICKET).and_then(|v| Ticket::parse(v))
             && chosen.source().is_on()
         {
             return Some(chosen.short());
         }
-        let branch = self
+        let branch = ctx
             .tab_path(tab)
-            .and_then(|d| self.tab_names.names.branch(d));
+            .and_then(|d| ctx.tab_names().names.branch(d));
         let on: Vec<tickets::Source> = tickets::Source::ALL
             .into_iter()
             .filter(|s| s.is_on())
@@ -558,7 +611,7 @@ impl Server {
                     .get("@tab_name")
                     .and_then(|n| s.in_name(n))
                     .or_else(|| s.in_name(&t.name))
-                    .or_else(|| s.in_name(&self.tab_label_without_pr_title(tab)))
+                    .or_else(|| s.in_name(&ctx.tab_label_without_pr_title(tab)))
                     .map(|found| found.short())
             })
         };
@@ -567,15 +620,15 @@ impl Server {
 
     /// M-i: the tab's ticket in Claude's place, or closed; with none
     /// found, yours to choose one from.
-    fn toggle_ticket_view(&mut self, client: ClientId) {
-        let Some((pane, tab, dir)) = self.here(client) else {
+    fn toggle_ticket_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = self.work_dir(tab, pane, dir);
+        let dir = self.work_dir(ctx, tab, pane, dir);
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
-        if let Some(open) = self.marked_in(tab, TICKET_VIEW) {
-            self.close_ticket_view(open);
+        if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
+            self.close_ticket_view(ctx, open);
             return;
         }
         // The picker lists the tickets of the repository's source
@@ -585,41 +638,47 @@ impl Server {
         let picker_on = settings::is_on("ticket_picker");
         let picks = source.is_on() && picker_on;
         let found = self
-            .tab_ticket_at(tab, &dir)
+            .tab_ticket_at(ctx, tab, &dir)
             .filter(|f| f.source().is_on() || !picks);
         let Some(found) = found else {
             if picks {
-                self.choose_ticket(client, tab, true);
+                self.choose_ticket(ctx, client, tab, true);
             } else if let Some(said) = source.off_said().filter(|_| picker_on) {
-                self.say(Some(client), said);
+                ctx.say(Some(client), said);
             } else {
                 let words = tickets::none_words(&dir, "No ticket or GitHub issue for this tab");
-                self.say(Some(client), &words);
+                ctx.say(Some(client), &words);
             }
             return;
         };
         if !found.source().is_on() {
-            self.service_off(client, found.source().key());
+            self.service_off(ctx, client, found.source().key());
             return;
         }
         // Beside the work, never in Notes' place.
-        let anchor = self.work_pane(tab, pane);
-        self.open_ticket_view(anchor, found);
+        let anchor = Self::work_pane(ctx, tab, pane);
+        self.open_ticket_view(ctx, anchor, found);
     }
 
     /// The ticket view for `found` beside `pane`; gives its pane.
-    pub(crate) fn open_ticket_view(&mut self, pane: PaneId, found: Ticket) -> Option<PaneId> {
+    pub(crate) fn open_ticket_view(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        pane: PaneId,
+        found: Ticket,
+    ) -> Option<PaneId> {
         let arg = found.arg();
         let view = self.open_beside(
+            ctx,
             pane,
             TICKET_VIEW,
             vec!["ticket-view".into(), "--ticket".into(), arg.clone()],
             VIEW_PERCENT,
         );
-        if let Some(slot) = view.and_then(|v| self.panes.get_mut(&v)) {
+        if let Some(slot) = view.and_then(|v| ctx.pane_mut(v)) {
             slot.opts.insert(TICKET_ID.into(), arg);
         }
-        self.views_follow(None);
+        ctx.views_follow(None);
         view
     }
 
@@ -629,26 +688,33 @@ impl Server {
     /// first, read off the task while it says so; the one chosen kept on the
     /// tab (`@tab_ticket`, saved with the layout), and with `open` its view
     /// opened. Esc changes nothing.
-    pub(crate) fn choose_ticket(&mut self, client: ClientId, tab: TabId, open: bool) {
-        if !self.tabs.contains_key(&tab) {
+    pub(crate) fn choose_ticket(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        tab: TabId,
+        open: bool,
+    ) {
+        if !ctx.tabs().contains_key(&tab) {
             return;
         }
         // The work the tab is on as it is asked, its work pane's directory
         // as it is now (the tab's name may not have caught up with a `cd`
         // yet): a tab handed to other work meanwhile (its directory changed)
         // takes no ticket chosen for the old.
-        let live = move |server: &Server| {
+        let live = move |server: &dyn Ctx| {
             server
-                .tabs
-                .get(&tab)
-                .and_then(|t| server.pane_dir(server.work_pane(tab, t.active)))
+                .tab(tab)
+                .and_then(|t| {
+                    server.pane_dir(crate::views::Views::work_pane(server, tab, t.active))
+                })
                 .or_else(|| server.tab_path(tab).map(std::path::Path::to_path_buf))
         };
-        let work = live(self);
+        let work = live(ctx);
         let source = tickets::picks_from(work.as_deref().and_then(tickets::kept_known));
         let words = source.choosing();
         let dir = work.clone();
-        let moved_on = move |server: &mut Server, client: ClientId| {
+        let moved_on = move |server: &mut dyn Ctx, client: ClientId| {
             let now = live(server);
             let moved = now != work;
             if moved {
@@ -665,15 +731,15 @@ impl Server {
         // before can be let go.
         let ask = source.is_on();
         if ask {
-            self.say(Some(client), words.getting);
-        } else if self.chosen_ticket_kept(tab).is_none() {
+            ctx.say(Some(client), words.getting);
+        } else if Self::chosen_ticket_kept(ctx, tab).is_none() {
             match source.off_said() {
-                Some(said) => self.say(Some(client), said),
-                None => self.service_off(client, source.key()),
+                Some(said) => ctx.say(Some(client), said),
+                None => self.service_off(ctx, client, source.key()),
             }
             return;
         }
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 if ask {
@@ -690,8 +756,7 @@ impl Server {
                 // One chosen before can be let go, the branch and the names
                 // deciding again, whatever Linear answered.
                 let chosen_before = server
-                    .tabs
-                    .get(&tab)
+                    .tab(tab)
                     .is_some_and(|t| t.opts.contains_key(TAB_TICKET));
                 let mut why_empty = None;
                 let rows = match found {
@@ -751,7 +816,9 @@ impl Server {
                         // Its service turned off while the picker was open
                         // takes nothing from it.
                         if let Some(c) = chosen.as_ref().filter(|c| !c.source().is_on()) {
-                            server.service_off(client, c.source().key());
+                            server.with(|this: &mut crate::views::Views, ctx| {
+                                this.service_off(ctx, client, c.source().key())
+                            });
                             return;
                         }
                         // A view showing the ticket before closes, so none shows
@@ -759,10 +826,12 @@ impl Server {
                         // again in place rather than closing the tab.
                         // A view parked under another tool counts too, so
                         // none comes back showing the old ticket.
-                        let shown = server.ticket_views_shown(tab);
+                        let shown = server
+                            .part::<crate::views::Views>()
+                            .ticket_views_shown(server, tab);
                         let was_open = shown.first().copied();
                         let parked: Vec<PaneId> = server
-                            .panes
+                            .panes()
                             .iter()
                             .filter(|(p, s)| {
                                 s.tab == tab
@@ -773,12 +842,16 @@ impl Server {
                             .collect();
                         for view in shown {
                             match &chosen {
-                                Some(c) => server.read_view_again(view, Some(c.clone())),
+                                Some(c) => server.with(|this: &mut crate::views::Views, ctx| {
+                                    this.read_view_again(ctx, view, Some(c.clone()))
+                                }),
                                 // Let go, the view closes as M-w closes a pane,
                                 // a shell in its place when it is the tab's last.
                                 None => {
-                                    server.close_ticket_view(view);
-                                    if let Some(slot) = server.panes.get_mut(&view) {
+                                    server.with(|this: &mut crate::views::Views, ctx| {
+                                        this.close_ticket_view(ctx, view)
+                                    });
+                                    if let Some(slot) = server.pane_mut(view) {
                                         slot.opts.remove(TICKET_VIEW);
                                     }
                                 }
@@ -787,7 +860,7 @@ impl Server {
                         if !parked.is_empty() {
                             let again = chosen.clone().or_else(|| {
                                 let dir = server.tab_path(tab)?.to_path_buf();
-                                let t = server.tabs.get_mut(&tab)?;
+                                let t = server.tab_mut(tab)?;
                                 t.opts.remove(TAB_TICKET);
                                 server
                                     .tab_ticket_at(tab, &dir)
@@ -797,12 +870,14 @@ impl Server {
                             // its tool, never a shell standing in its marks.
                             if again.is_some() {
                                 for view in parked {
-                                    server.read_view_again(view, again.clone());
+                                    server.with(|this: &mut crate::views::Views, ctx| {
+                                        this.read_view_again(ctx, view, again.clone())
+                                    });
                                 }
                             }
                         }
                         if automatic {
-                            if let Some(t) = server.tabs.get_mut(&tab) {
+                            if let Some(t) = server.tab_mut(tab) {
                                 t.opts.remove(TAB_TICKET);
                             }
                             server.dirty_tab(tab);
@@ -818,19 +893,20 @@ impl Server {
                         let Some(chosen) = chosen else {
                             return;
                         };
-                        let Some(t) = server.tabs.get_mut(&tab) else {
+                        let Some(t) = server.tab_mut(tab) else {
                             return;
                         };
                         t.opts.insert(TAB_TICKET.into(), chosen.arg());
                         server.dirty_tab(tab);
                         let pane = server
-                            .tabs
-                            .get(&tab)
-                            .map(|t| server.work_pane(tab, t.active));
-                        let replaced = was_open.is_some_and(|v| server.panes.contains_key(&v));
+                            .tab(tab)
+                            .map(|t| crate::views::Views::work_pane(server, tab, t.active));
+                        let replaced = was_open.is_some_and(|v| server.panes().contains_key(&v));
                         match pane {
                             Some(pane) if !replaced && (open || was_open.is_some()) => {
-                                server.open_ticket_view(pane, chosen);
+                                server.with(|this: &mut crate::views::Views, ctx| {
+                                    this.open_ticket_view(ctx, pane, chosen)
+                                });
                             }
                             _ => server.say(
                                 Some(client),
@@ -849,7 +925,7 @@ impl Server {
 
     /// Says something on `client` from off the task.
     fn say_later(tx: &tokio::sync::mpsc::UnboundedSender<Event>, client: ClientId, text: String) {
-        let _ = tx.send(Event::Views(ViewsEvent::Say { client, text }));
+        let _ = tx.send(Event::to::<Views>(ViewsEvent::Say { client, text }));
     }
 
     /// `open_link` from a task off the server's.
@@ -858,7 +934,7 @@ impl Server {
         client: ClientId,
         url: String,
     ) {
-        let _ = tx.send(Event::Views(ViewsEvent::Open { client, url }));
+        let _ = tx.send(Event::to::<Views>(ViewsEvent::Open { client, url }));
     }
 
     /// The one way the server opens a link (src/links.rs): where it is going
@@ -867,7 +943,7 @@ impl Server {
     /// to start; then the message closes, or says the browser hasn't shown
     /// it yet, or why it couldn't open. With link_opening_message off, it
     /// opens with nothing said. Off a runtime (a unit test), nothing opens.
-    pub(crate) fn open_link(&mut self, client: ClientId, url: String) {
+    pub(crate) fn open_link(&mut self, ctx: &mut dyn Ctx, client: ClientId, url: String) {
         if !links::says_it() {
             links::open_in_background(url);
             return;
@@ -875,15 +951,15 @@ impl Server {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         runtime.spawn_blocking(move || {
             let words = links::opening_words(&url);
-            let _ = tx.send(Event::Views(ViewsEvent::Opening {
+            let _ = tx.send(Event::to::<Views>(ViewsEvent::Opening {
                 client,
                 words: words.clone(),
             }));
             let shown = links::open_url_watched(&url).map_err(|e| e.to_string());
-            let _ = tx.send(Event::Views(ViewsEvent::Opened {
+            let _ = tx.send(Event::to::<Views>(ViewsEvent::Opened {
                 client,
                 words,
                 shown,
@@ -893,17 +969,23 @@ impl Server {
 
     /// A link has opened: its message closed while it is still the one
     /// shown, else left to what took its place.
-    fn link_opened(&mut self, client: ClientId, words: &str, shown: Result<bool, String>) {
-        if !self.clients.contains_key(&client) {
+    fn link_opened(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        words: &str,
+        shown: Result<bool, String>,
+    ) {
+        if !ctx.clients().contains_key(&client) {
             return;
         }
-        let shown_now = self.message_shown(client);
+        let shown_now = ctx.message_shown(client);
         // Its spaces run together, as a message shows them.
         let one_line = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
         let ours = shown_now.as_deref().map(one_line) == Some(one_line(words));
         let nothing_else = ours || shown_now.is_none();
         match shown {
-            Ok(true) if ours => self.unsay(client),
+            Ok(true) if ours => ctx.unsay(client),
             Ok(true) => {}
             Ok(false) if nothing_else => {
                 let browser = if words.contains(" in Chrome") {
@@ -911,25 +993,25 @@ impl Server {
                 } else {
                     "The browser"
                 };
-                self.say_for(
+                ctx.say_for(
                     Some(client),
                     &format!("{words}\n\n{browser} hasn't shown it yet."),
                     60,
                 );
             }
             Ok(false) => {}
-            Err(why) => self.say(Some(client), &format!("Couldn't open it.\n\n{why}")),
+            Err(why) => ctx.say(Some(client), &format!("Couldn't open it.\n\n{why}")),
         }
     }
 
     /// M-r: the branch's PR in the browser, else its repository when the
     /// branch has no PR yet; with `repo`, the repository (M-p's "Open the
     /// repository in the browser"). Why it can't, said.
-    fn open_on_github(&mut self, client: ClientId, repo: bool) {
-        let Some((_, _, dir)) = self.here(client) else {
+    fn open_on_github(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: bool) {
+        let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let what = if repo { "the repository" } else { "the PR" };
             let repo_url = |r: github::Repo| format!("https://github.com/{r}");
@@ -949,7 +1031,7 @@ impl Server {
                             .unwrap_or_else(|| "(none)".into());
                         let opened = github::repo_of(&dir).await.map(repo_url);
                         if opened.is_ok() {
-                            Server::say_later(
+                            Self::say_later(
                                 &tx,
                                 client,
                                 format!(
@@ -973,85 +1055,80 @@ impl Server {
                 }
             };
             match url {
-                Ok(url) => Server::open_link_later(&tx, client, url),
-                Err(why) => Server::say_later(&tx, client, format!("Can't open {what}.\n\n{why}")),
+                Ok(url) => Self::open_link_later(&tx, client, url),
+                Err(why) => Self::say_later(&tx, client, format!("Can't open {what}.\n\n{why}")),
             }
         });
     }
 
     /// M-l: the tab's ticket in the browser: its GitHub issue at once, its
     /// Linear ticket or project where Linear says it is.
-    fn open_ticket(&mut self, client: ClientId) {
-        let Some((pane, tab, dir)) = self.here(client) else {
+    fn open_ticket(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = self.work_dir(tab, pane, dir);
+        let dir = self.work_dir(ctx, tab, pane, dir);
         // The ticket a view shows, so M-l opens what is on the screen: the
         // focused pane's (a ticket view, or a link view reading a ticket),
         // else the tab's ticket view.
         let shown_in = |view: PaneId| {
-            let arg = self.panes.get(&view)?.opts.get(TICKET_ID)?;
+            let arg = ctx.pane(view)?.opts.get(TICKET_ID)?;
             Ticket::parse(arg).filter(|t| t.source().is_on())
         };
         // A link view reading a ticket opens the link it reads, in the
         // workspace it names.
-        let link_view = self
-            .panes
-            .get(&pane)
+        let link_view = ctx
+            .pane(pane)
             .is_some_and(|s| s.opts.get(LINK_VIEW).is_some_and(|v| v == "1"));
         if link_view
             && shown_in(pane).is_some()
-            && let Some(url) = self
-                .panes
-                .get(&pane)
-                .and_then(|s| s.opts.get(LINK_URL))
-                .cloned()
+            && let Some(url) = ctx.pane(pane).and_then(|s| s.opts.get(LINK_URL)).cloned()
         {
-            self.open_link(client, url);
+            self.open_link(ctx, client, url);
             return;
         }
         // The tab's ticket view counts only while it is on screen: a
         // zoomed tab shows its pane in front alone.
-        let zoomed = self.tabs.get(&tab).is_some_and(|t| t.zoomed);
+        let zoomed = ctx.tab(tab).is_some_and(|t| t.zoomed);
         let shown = shown_in(pane).or_else(|| {
-            self.ticket_views_shown(tab)
+            self.ticket_views_shown(ctx, tab)
                 .into_iter()
                 .filter(|_| !zoomed)
                 .find_map(shown_in)
         });
-        let Some(found) = shown.or_else(|| self.tab_ticket_at(tab, &dir)) else {
+        let Some(found) = shown.or_else(|| self.tab_ticket_at(ctx, tab, &dir)) else {
             let words = tickets::none_words(&dir, "No ticket or GitHub issue for this tab");
-            self.say(Some(client), &words);
+            ctx.say(Some(client), &words);
             return;
         };
         if !found.source().is_on() {
-            self.service_off(client, found.source().key());
+            self.service_off(ctx, client, found.source().key());
             return;
         }
-        self.open_ticket_link(client, found);
+        self.open_ticket_link(ctx, client, found);
     }
 
     /// A Linear ticket by its ID in the browser (M-p's "Open a Linear
     /// ticket in the browser by ID"), as M-l opens one.
-    pub(crate) fn open_ticket_id(&mut self, client: ClientId, id: String) {
-        self.open_ticket_link(client, Ticket::Linear(id));
+    pub(crate) fn open_ticket_id(&mut self, ctx: &mut dyn Ctx, client: ClientId, id: String) {
+        self.open_ticket_link(ctx, client, Ticket::Linear(id));
     }
 
     /// A ticket in the browser: at its link when it is known without
     /// asking (`Ticket::link_now`), else where its source says it is.
-    fn open_ticket_link(&mut self, client: ClientId, found: Ticket) {
+    fn open_ticket_link(&mut self, ctx: &mut dyn Ctx, client: ClientId, found: Ticket) {
         if let Some(url) = found.link_now() {
-            self.open_link(client, url);
+            self.open_link(ctx, client, url);
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::spawn(async move {
             match found.link("M-l open ticket").await {
-                Ok(Some(url)) => Server::open_link_later(&tx, client, url),
-                Ok(None) => Server::say_later(&tx, client, found.no_link_words()),
+                Ok(Some(url)) => Self::open_link_later(&tx, client, url),
+                Ok(None) => Self::say_later(&tx, client, found.no_link_words()),
                 Err(e) => {
                     let id = found.shown();
-                    Server::say_later(&tx, client, format!("Can't open {id}.\n\n{e}"))
+                    Self::say_later(&tx, client, format!("Can't open {id}.\n\n{e}"))
                 }
             }
         });
@@ -1059,80 +1136,80 @@ impl Server {
 
     /// Copies `text` to the client's clipboard and says so, as
     /// branch-copy.sh did.
-    fn copy_said(&mut self, client: ClientId, text: &str) {
-        self.to_clipboard(Some(client), text);
-        self.say(Some(client), &format!("Copied {text}"));
+    fn copy_said(&mut self, ctx: &mut dyn Ctx, client: ClientId, text: &str) {
+        ctx.to_clipboard(Some(client), text);
+        ctx.say(Some(client), &format!("Copied {text}"));
     }
 
     /// M-p's "Copy the branch's ticket ID" and, with `url`, its link: the
     /// tab's ticket as M-i finds it, a GitHub issue as `#12` and its link,
     /// a Linear ticket's link at the workspace written down, else where
     /// Linear says the ticket is.
-    fn copy_ticket(&mut self, client: ClientId, url: bool) {
-        let Some((_, tab, dir)) = self.here(client) else {
+    fn copy_ticket(&mut self, ctx: &mut dyn Ctx, client: ClientId, url: bool) {
+        let Some((_, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
         // A project, or none of the source's: the Linear ticket the branch
         // or the tab's names give, as before there were other sources.
-        let found = match self.tab_ticket_at(tab, &dir).filter(Ticket::copied) {
+        let found = match self.tab_ticket_at(ctx, tab, &dir).filter(Ticket::copied) {
             Some(found) => found,
-            None => match self.ticket_here(tab, &dir) {
+            None => match self.ticket_here(ctx, tab, &dir) {
                 Some(id) => Ticket::Linear(id),
                 None => {
-                    self.say(Some(client), "No ticket in this branch or tab name");
+                    ctx.say(Some(client), "No ticket in this branch or tab name");
                     return;
                 }
             },
         };
         if !url {
-            self.copy_said(client, &found.short());
+            self.copy_said(ctx, client, &found.short());
             return;
         }
         if let Some(link) = found.link_now() {
-            self.copy_said(client, &link);
+            self.copy_said(ctx, client, &link);
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let said = match found.link("copy the ticket's URL").await {
                 Ok(Some(text)) => {
-                    let _ = tx.send(Event::Views(ViewsEvent::Copy { client, text }));
+                    let _ = tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
                     return;
                 }
                 Ok(None) => found.no_link_words(),
                 Err(e) => format!("Can't copy {}'s URL.\n\n{e}", found.shown()),
             };
-            Server::say_later(&tx, client, said);
+            Self::say_later(&tx, client, said);
         });
     }
 
     /// M-p's "Copy the branch's PR number" and, with `url`, its link.
-    fn copy_pr(&mut self, client: ClientId, url: bool) {
-        let Some((_, _, dir)) = self.here(client) else {
+    fn copy_pr(&mut self, ctx: &mut dyn Ctx, client: ClientId, url: bool) {
+        let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let said = match github::pr_for_branch(&dir, "copy the PR").await {
                 Ok(Some(pr)) => {
                     let text = if url { pr.url } else { pr.number.to_string() };
-                    let _ = tx.send(Event::Views(ViewsEvent::Copy { client, text }));
+                    let _ = tx.send(Event::to::<Views>(ViewsEvent::Copy { client, text }));
                     return;
                 }
                 Ok(None) => "This branch has no pull request.".to_string(),
                 Err(e) => format!("Can't copy the PR.\n\n{e}"),
             };
-            Server::say_later(&tx, client, said);
+            Self::say_later(&tx, client, said);
         });
     }
 
     /// M-p's "Open the repository's merge queue in the browser": the queue
     /// of the branch's PR's base, else of the repository's default branch.
-    fn open_merge_queue(&mut self, client: ClientId) {
-        let Some((_, _, dir)) = self.here(client) else {
+    fn open_merge_queue(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((_, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let source = "open the merge queue";
             let queue = match github::pr_for_branch(&dir, source).await {
@@ -1152,9 +1229,9 @@ impl Server {
                 Err(e) => Err(e.to_string()),
             };
             match queue {
-                Ok(url) => Server::open_link_later(&tx, client, url),
+                Ok(url) => Self::open_link_later(&tx, client, url),
                 Err(why) => {
-                    Server::say_later(&tx, client, format!("Can't open the merge queue.\n\n{why}"))
+                    Self::say_later(&tx, client, format!("Can't open the merge queue.\n\n{why}"))
                 }
             }
         });
@@ -1162,26 +1239,26 @@ impl Server {
 
     /// M-p's "Open the branch's Linear project in the browser": the project
     /// Linear says the branch's ticket is in, and why not when it can't.
-    fn open_project(&mut self, client: ClientId) {
-        let Some((_, tab, dir)) = self.here(client) else {
+    fn open_project(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((_, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let Some(id) = self.ticket_here(tab, &dir) else {
-            self.say(
+        let Some(id) = self.ticket_here(ctx, tab, &dir) else {
+            ctx.say(
                 Some(client),
                 "No Linear ticket in this branch or tab name, so there's no project to open.",
             );
             return;
         };
-        self.say(
+        ctx.say(
             Some(client),
             &format!("Looking up the Linear project for {id}..."),
         );
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let said = match linear::project_url(&id, "open the ticket's project").await {
                 Ok(Some(url)) => {
-                    Server::open_link_later(&tx, client, url);
+                    Self::open_link_later(&tx, client, url);
                     return;
                 }
                 Ok(None) => format!("{id} isn't in a Linear project."),
@@ -1190,18 +1267,19 @@ impl Server {
                 }
                 Err(e) => format!("Can't look up the Linear project for {id}.\n\n{e}"),
             };
-            Server::say_later(&tx, client, said);
+            Self::say_later(&tx, client, said);
         });
     }
 
     /// The PR view's "See the failing checks": the branch's failing checks
     /// in a pane beside the view, as pr-ready.sh opened them.
-    fn failing_checks(&mut self, client: ClientId) {
-        let Some((pane, _, dir)) = self.here(client) else {
+    fn failing_checks(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((pane, _, dir)) = Self::here(ctx, client) else {
             return;
         };
         let dir = dir.to_string_lossy().into_owned();
         self.open_beside(
+            ctx,
             pane,
             CHECKS_VIEW,
             vec!["pr-view".into(), "--checks".into(), dir],
@@ -1212,16 +1290,15 @@ impl Server {
     /// `/resolve-conflicts` typed into the tab's Claude, the focus put
     /// there for you to press Enter, since whatever is in its prompt
     /// already can't be seen from here (pr-ready.sh's `resolve_in_tab`).
-    fn resolve_in_tab(&mut self, client: ClientId, tab: TabId) {
+    fn resolve_in_tab(&mut self, ctx: &mut dyn Ctx, client: ClientId, tab: TabId) {
         // A review tab's Claude works from the main clone, and the PR is
         // its author's to rebase: nothing here is the branch to resolve.
-        let reviewing = self
-            .tabs
-            .get(&tab)
+        let reviewing = ctx
+            .tab(tab)
             .and_then(|t| t.opts.get(crate::mux::server::TAB_DIR))
             .is_some_and(|d| crate::trust::in_review_dir(std::path::Path::new(d)));
         if reviewing {
-            self.say(
+            ctx.say(
                 Some(client),
                 "This tab reviews someone else's PR, whose branch is its author's: its conflicts are theirs to resolve, and its Claude works from your main clone.",
             );
@@ -1229,29 +1306,29 @@ impl Server {
         }
         // Claude parked behind the PR view (in its place) is
         // given its place back first, as M-c would.
-        let claude = self
+        let claude = ctx
             .panes_with_parked(tab)
             .into_iter()
-            .find(|p| self.runs_claude(*p));
+            .find(|p| ctx.runs_claude(*p));
         if let Some(pane) = claude {
-            for _ in 0..self.panes.len() {
-                match self.in_front_of(pane).filter(|_| self.parked(pane)) {
-                    Some(tool) => self.kill_pane(tool),
+            for _ in 0..ctx.panes().len() {
+                match ctx.in_front_of(pane).filter(|_| ctx.parked(pane)) {
+                    Some(tool) => ctx.kill_pane(tool),
                     None => break,
                 }
             }
         }
         match claude {
             Some(pane) => {
-                self.type_into_claude(
+                ctx.type_into_claude(
                     pane,
                     vec![crate::agent::screen::Press::Text(
                         "/resolve-conflicts".into(),
                     )],
                 );
-                self.focus_pane(pane);
+                ctx.focus_pane(pane);
             }
-            None => self.say(Some(client), "No Claude in this tab to resolve them."),
+            None => ctx.say(Some(client), "No Claude in this tab to resolve them."),
         }
     }
 
@@ -1261,22 +1338,22 @@ impl Server {
     /// started from, and Ctrl-O opens a web link in the browser instead,
     /// as search.sh's did. A tab chosen is gone to, Ctrl-O bringing up copy
     /// mode on its match.
-    fn search_everything(&mut self, client: ClientId, typed: &str) {
+    fn search_everything(&mut self, ctx: &mut dyn Ctx, client: ClientId, typed: &str) {
         if !settings::is_on("search_everything") {
-            self.say(
+            ctx.say(
                 Some(client),
                 "Search everything is off in Settings (Integrations).",
             );
             return;
         }
-        let pane = self.current_pane(client);
-        let caps = self
-            .clients
+        let pane = ctx.current_pane(client);
+        let caps = ctx
+            .clients()
             .get(&client)
             .is_some_and(|c| crate::mux::graphics::round_ends(&c.term));
         let search_box = SearchBox::new(
             client,
-            self.tx.clone(),
+            ctx.queue(),
             pane,
             search::available(),
             &search::read_off(),
@@ -1284,8 +1361,11 @@ impl Server {
             caps,
         )
         .with_arrows(settings::is_on("search_arrows"))
-        .with_preview(settings::is_on("search_preview"), self.side_resize_keys());
-        let then: crate::ui::Then = Box::new(move |server, client, outcome| {
+        .with_preview(
+            settings::is_on("search_preview"),
+            self.side_resize_keys(ctx),
+        );
+        let then: crate::mux::part::Then = Box::new(move |server, client, outcome| {
             let (picked, browser) = match outcome {
                 Outcome::Picked(p) => (p, false),
                 Outcome::PickedAlso(p) => (p, true),
@@ -1294,7 +1374,11 @@ impl Server {
             let typed = picked.query.trim().to_lowercase();
             if let Some(at) = search::tab_of(&picked.value) {
                 match (at.pane, at.said, browser) {
-                    (_, Some(said), false) => server.history_at(client, at.tab, said),
+                    (_, Some(said), false) => {
+                        server.with(|this: &mut crate::history::Histories, ctx| {
+                            this.at(ctx, client, at.tab, said)
+                        })
+                    }
                     (Some(pane), None, true) => {
                         server.mission_go_to_match(client, at.tab, pane, &typed)
                     }
@@ -1307,25 +1391,29 @@ impl Server {
             if (browser && web)
                 || page::kind_of(&picked.value, &page::notes_dir()) == Ok(page::Kind::Slack)
             {
-                server.open_link(client, picked.value);
+                server.with(|this: &mut crate::views::Views, ctx| {
+                    this.open_link(ctx, client, picked.value)
+                });
                 return;
             }
             let pane = pane
-                .filter(|p| server.panes.contains_key(p))
+                .filter(|p| server.panes().contains_key(p))
                 .or_else(|| server.current_pane(client));
             if let Some(pane) = pane {
-                server.read_beside(pane, &picked.value);
+                server.with(|this: &mut crate::views::Views, ctx| {
+                    this.read_beside(ctx, pane, &picked.value)
+                });
             }
         });
-        self.open(client, Box::new(search_box), Some(then));
+        ctx.open(client, Box::new(search_box), Some(then));
     }
 
     /// The keys bound to moving a pane's divider left or right, each with
     /// its columns (right positive), for a box with panes side by side.
-    fn side_resize_keys(&self) -> Vec<(crate::mux::input::Key, isize)> {
+    fn side_resize_keys(&self, ctx: &dyn Ctx) -> Vec<(crate::mux::input::Key, isize)> {
         use crate::mux::Direction;
         use crate::mux::keys::Action;
-        self.bindings
+        ctx.bindings()
             .root
             .iter()
             .filter_map(|(key, action)| match action {
@@ -1341,6 +1429,7 @@ impl Server {
     /// sent nothing, whatever the box asks.
     fn search_ask(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         id: u64,
         query: String,
@@ -1351,8 +1440,8 @@ impl Server {
         // The repositories the tabs are in, for GitHub's.
         let mut dirs: Vec<PathBuf> = Vec::new();
         if sources.contains(&Source::GitHub) {
-            for p in self.panes.keys() {
-                if let Some(dir) = self.pane_dir(*p)
+            for p in ctx.panes().keys() {
+                if let Some(dir) = ctx.pane_dir(*p)
                     && !dirs.contains(&dir)
                 {
                     dirs.push(dir);
@@ -1360,10 +1449,10 @@ impl Server {
             }
         }
         for source in sources.into_iter().filter(|s| on.contains(s)) {
-            let tx = self.tx.clone();
+            let tx = ctx.queue();
             let q = query.clone();
             let send = move |rows: Vec<Found>| {
-                let _ = tx.send(Event::Views(ViewsEvent::Found {
+                let _ = tx.send(Event::to::<Views>(ViewsEvent::Found {
                     client,
                     search: id,
                     source,
@@ -1383,7 +1472,7 @@ impl Server {
             };
             match source {
                 Source::Tabs => {
-                    let (open, copies) = self.tabs_to_search(pane);
+                    let (open, copies) = self.tabs_to_search(ctx, pane);
                     let text = q.trim().to_lowercase();
                     let files: Vec<PathBuf> = open
                         .iter()
@@ -1419,16 +1508,16 @@ impl Server {
 
     /// A tab's Claude pane and its session's transcript, as the hooks or
     /// the sidebar's last read named it, the tab's active pane first.
-    fn transcript_in(&self, tab: TabId) -> Option<(PaneId, PathBuf)> {
-        let active = self.tabs.get(&tab).map(|t| t.active);
-        self.tab_panes(tab)
+    fn transcript_in(&self, ctx: &dyn Ctx, tab: TabId) -> Option<(PaneId, PathBuf)> {
+        let active = ctx.tab(tab).map(|t| t.active);
+        ctx.tab_panes(tab)
             .into_iter()
             .filter_map(|p| {
-                let file = self
-                    .history
+                let file = ctx
+                    .part::<crate::history::Histories>()
                     .get(p)
                     .and_then(|r| r.transcript.clone())
-                    .or_else(|| self.sidebar.panes.get(&p)?.transcript.clone())?;
+                    .or_else(|| ctx.sidebar_row(p)?.transcript.clone())?;
                 Some((p, file))
             })
             .max_by_key(|(p, _)| Some(*p) == active)
@@ -1443,24 +1532,27 @@ impl Server {
     /// reads them.
     fn tabs_to_search(
         &self,
+        ctx: &dyn Ctx,
         from: Option<PaneId>,
     ) -> (
         Vec<search::OpenTab>,
         Vec<crate::mission::pane_search::Copied>,
     ) {
-        let here = from.and_then(|p| self.panes.get(&p)).map(|s| s.tab);
+        let here = from.and_then(|p| ctx.pane(p)).map(|s| s.tab);
         let conversations = settings::is_on("tab_search_conversation");
-        let open: Vec<search::OpenTab> = self
-            .sessions
+        let open: Vec<search::OpenTab> = ctx
+            .sessions()
             .iter()
             .flat_map(|s| s.tabs.iter().copied())
-            .filter(|t| self.tab_number(*t) != 0)
+            .filter(|t| ctx.tab_number(*t) != 0)
             .map(|tab| search::OpenTab {
                 tab,
-                number: self.tab_number(tab),
-                label: self.tab_label(tab),
+                number: ctx.tab_number(tab),
+                label: ctx.tab_label(tab),
                 here: Some(tab) == here,
-                claude: conversations.then(|| self.transcript_in(tab)).flatten(),
+                claude: conversations
+                    .then(|| self.transcript_in(ctx, tab))
+                    .flatten(),
             })
             .collect();
         if !settings::is_on("tab_search_panes") {
@@ -1469,8 +1561,9 @@ impl Server {
         let lines = crate::mission::pane_search::lines_setting(
             settings::cached("tab_search_lines").as_ref(),
         );
-        let copies = self
+        let copies = ctx
             .searchable_panes()
+            .into_iter()
             .filter(|(_, slot)| open.iter().any(|t| t.tab == slot.tab))
             .map(|(pane, slot)| crate::mission::pane_search::Copied {
                 tab: slot.tab,
@@ -1483,8 +1576,15 @@ impl Server {
         (open, copies)
     }
 
-    fn search_found(&mut self, client: ClientId, id: u64, source: Source, rows: Vec<Found>) {
-        if let Some(c) = self.clients.get_mut(&client)
+    fn search_found(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        id: u64,
+        source: Source,
+        rows: Vec<Found>,
+    ) {
+        if let Some(c) = ctx.client_mut(client)
             && let Some(b) = c.overlays.find_mut::<SearchBox>()
             && b.answered(id, source, rows)
         {
@@ -1502,15 +1602,15 @@ impl Server {
         }
         let text = |key: &str| payload.get(key).and_then(Value::as_str);
         match hook.event.as_str() {
-            "SessionStart" if hook.source != "compact" => self.views.given.forget(pane),
+            "SessionStart" if hook.source != "compact" => self.given.forget(pane),
             "UserPromptSubmit" if settings::is_on("prompt_links") => {
                 if let Some(prompt) = text("prompt") {
-                    self.views.given.took(pane, prompt, util::now_ms());
+                    self.given.took(pane, prompt, util::now_ms());
                 }
             }
             "Stop" => {
                 if let Some(reply) = text("last_assistant_message") {
-                    self.views.given.replied(pane, reply, util::now_ms());
+                    self.given.replied(pane, reply, util::now_ms());
                 }
             }
             _ => {}
@@ -1518,8 +1618,8 @@ impl Server {
     }
 
     /// Whether a pane is the notes app's (`@notes_pane`).
-    fn is_notes_pane(&self, pane: PaneId) -> bool {
-        self.panes.get(&pane).is_some_and(|slot| {
+    fn is_notes_pane(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
+        ctx.pane(pane).is_some_and(|slot| {
             slot.opts
                 .get("@notes_pane")
                 .is_some_and(|v| !v.is_empty() && v != "0")
@@ -1535,13 +1635,13 @@ impl Server {
 
     /// The tab's panes other than `pane` and the notes pane, while the
     /// pane commands read past their own pane.
-    fn other_panes(&self, pane: PaneId, tab: TabId) -> Vec<PaneId> {
+    fn other_panes(&self, ctx: &dyn Ctx, pane: PaneId, tab: TabId) -> Vec<PaneId> {
         if !self.reads_tab() {
             return Vec::new();
         }
-        self.tab_panes(tab)
+        ctx.tab_panes(tab)
             .into_iter()
-            .filter(|p| *p != pane && !self.is_notes_pane(*p))
+            .filter(|p| *p != pane && !self.is_notes_pane(ctx, *p))
             .collect()
     }
 
@@ -1550,16 +1650,16 @@ impl Server {
     /// that tab is the notes pane and the notes app shows a note; nothing
     /// from a note closed or open in another tab, nor, but in the notes
     /// pane itself, with Settings' `pane_commands_read_note` off.
-    fn tab_note_text(&self, pane: PaneId) -> Option<(String, String, PathBuf)> {
-        if !self.is_notes_pane(pane) && !self.reads_tab() {
+    fn tab_note_text(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<(String, String, PathBuf)> {
+        if !self.is_notes_pane(ctx, pane) && !self.reads_tab() {
             return None;
         }
-        let tab = self.panes.get(&pane)?.tab;
-        let notes = self
+        let tab = ctx.pane(pane)?.tab;
+        let notes = ctx
             .tab_panes(tab)
             .into_iter()
-            .find(|p| self.is_notes_pane(*p))?;
-        let rel = self.shown_in(notes)?;
+            .find(|p| self.is_notes_pane(ctx, *p))?;
+        let rel = ctx.shown_in(notes)?;
         let file = crate::notes::store::notes_dir().join(&rel);
         let text = util::read_text(&file)?;
         let folder = file.parent()?.to_path_buf();
@@ -1569,14 +1669,14 @@ impl Server {
     /// A pane's own links: its screen's and its scrollback's, newest
     /// first, then those in what you sent its Claude that it doesn't show
     /// (`prompt_links`).
-    fn screen_links(&self, pane: PaneId) -> Vec<Shown> {
-        let Some(slot) = self.panes.get(&pane) else {
+    fn screen_links(&self, ctx: &dyn Ctx, pane: PaneId) -> Vec<Shown> {
+        let Some(slot) = ctx.pane(pane) else {
             return Vec::new();
         };
         let (text, hyperlinks) = slot.pane.text_and_links(3000);
         let mut found = shown::links_in(&text, &hyperlinks);
         if settings::is_on("prompt_links") {
-            for given in self.views.given.of(pane) {
+            for given in self.given.of(pane) {
                 if !found.iter().any(|s| s.url == given.url) {
                     found.push(given);
                 }
@@ -1589,8 +1689,8 @@ impl Server {
     /// the pane's Claude (or, from the notes pane, the tab's other panes')
     /// last saw each and when the note open in the tab first held it; the
     /// untimed after them, in the order `listed_links` gives.
-    fn pane_links(&mut self, pane: PaneId) -> Result<Vec<Shown>, String> {
-        let note = self.tab_note_text(pane);
+    fn pane_links(&mut self, ctx: &mut dyn Ctx, pane: PaneId) -> Result<Vec<Shown>, String> {
+        let note = self.tab_note_text(ctx, pane);
         if let Some((name, text, _)) = &note {
             let file = crate::notes::store::notes_dir().join(format!("{name}.md"));
             let saved = std::fs::metadata(&file)
@@ -1599,25 +1699,25 @@ impl Server {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(i64::MAX, |d| d.as_millis() as i64)
                 .min(util::now_ms());
-            self.views.seen.note(name, &shown::note_links(text), saved);
+            self.seen.note(name, &shown::note_links(text), saved);
         }
-        let found = self.listed_links(pane, &note)?;
+        let found = self.listed_links(ctx, pane, &note)?;
         // The panes whose links the list holds: the notes pane lists the
         // tab's others, any other pane its own alone.
         let mut claudes = vec![pane];
-        if self.is_notes_pane(pane)
+        if self.is_notes_pane(ctx, pane)
             && note.is_some()
-            && let Some(slot) = self.panes.get(&pane)
+            && let Some(slot) = ctx.pane(pane)
         {
-            claudes.extend(self.other_panes(pane, slot.tab));
+            claudes.extend(self.other_panes(ctx, pane, slot.tab));
         }
         let at = |url: &str| {
             let in_note = note
                 .as_ref()
-                .and_then(|(name, _, _)| self.views.seen.at(name, url));
+                .and_then(|(name, _, _)| self.seen.at(name, url));
             claudes
                 .iter()
-                .filter_map(|p| self.views.given.at(*p, url))
+                .filter_map(|p| self.given.at(*p, url))
                 .chain(in_note)
                 .max()
         };
@@ -1631,10 +1731,11 @@ impl Server {
     /// when there are none.
     fn listed_links(
         &self,
+        ctx: &dyn Ctx,
         pane: PaneId,
         note: &Option<(String, String, PathBuf)>,
     ) -> Result<Vec<Shown>, String> {
-        let Some(slot) = self.panes.get(&pane) else {
+        let Some(slot) = ctx.pane(pane) else {
             return Err("No pane here".into());
         };
         let mut found = Vec::new();
@@ -1645,12 +1746,12 @@ impl Server {
                 }
             }
         };
-        if self.is_notes_pane(pane)
+        if self.is_notes_pane(ctx, pane)
             && let Some((name, text, _)) = &note
         {
             add(&mut found, shown::note_links(text));
-            for other in self.other_panes(pane, slot.tab) {
-                add(&mut found, self.screen_links(other));
+            for other in self.other_panes(ctx, pane, slot.tab) {
+                add(&mut found, self.screen_links(ctx, other));
             }
             if found.is_empty() {
                 return Err(if self.reads_tab() {
@@ -1661,7 +1762,7 @@ impl Server {
             }
             return Ok(found);
         }
-        add(&mut found, self.screen_links(pane));
+        add(&mut found, self.screen_links(ctx, pane));
         if let Some((_, text, _)) = &note {
             let marked = shown::note_links(text)
                 .into_iter()
@@ -1689,9 +1790,9 @@ impl Server {
     /// The mission control view in front of `client`, when one after the
     /// tabs is: what it shows as text (`mission::view_text`), its chosen
     /// row's Slack thread after the row, and its rows in that order.
-    fn view_in_front(&self, client: ClientId) -> Option<InFront> {
-        let m = self
-            .clients
+    fn in_front(&self, ctx: &dyn Ctx, client: ClientId) -> Option<InFront> {
+        let m = ctx
+            .clients()
             .get(&client)?
             .overlays
             .find::<crate::mission::Mission>()?;
@@ -1700,7 +1801,7 @@ impl Server {
         let beside = m
             .chosen_item()
             .filter(|_| view.id == crate::mission::views::ViewId::Slack)
-            .map(|item| self.slack_thread_texts(item))
+            .map(|item| ctx.part::<crate::day::Day>().slack_thread_texts(item))
             .unwrap_or_default();
         let mut rows: Vec<Item> = view.data.items.clone();
         if let Some(at) = chosen {
@@ -1720,8 +1821,13 @@ impl Server {
 
     /// The links in front of `client`: the mission control view's when one
     /// is in front, else the pane's (`pane_links`).
-    fn links_in_front(&mut self, client: ClientId, pane: PaneId) -> Result<Vec<Shown>, String> {
-        match self.view_in_front(client) {
+    fn links_in_front(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        pane: PaneId,
+    ) -> Result<Vec<Shown>, String> {
+        match self.in_front(ctx, client) {
             Some(front) => {
                 let found = crate::mission::view_text::links_of(&front.texts);
                 if found.is_empty() {
@@ -1729,13 +1835,13 @@ impl Server {
                 }
                 Ok(found)
             }
-            None => self.pane_links(pane),
+            None => self.pane_links(ctx, pane),
         }
     }
 
     /// Whether mission control shows `client` a view after the tabs.
-    pub(crate) fn view_shown_in_mission(&self, client: ClientId) -> bool {
-        self.clients
+    pub(crate) fn shown_in_mission(&self, ctx: &dyn Ctx, client: ClientId) -> bool {
+        ctx.clients()
             .get(&client)
             .and_then(|c| c.overlays.find::<crate::mission::Mission>())
             .is_some_and(|m| m.current().is_some())
@@ -1743,33 +1849,41 @@ impl Server {
 
     /// A box about the tab in front (`about_tab`), unless mission control
     /// shows a view, where it opens in the middle, about the view.
-    fn about_here(&mut self, client: ClientId, tab: TabId, open: impl FnOnce(&mut Server)) {
-        if self.view_shown_in_mission(client) {
-            open(self);
+    fn about_here(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        tab: TabId,
+        open: impl FnOnce(&mut dyn Ctx),
+    ) {
+        if self.shown_in_mission(ctx, client) {
+            open(ctx);
         } else {
-            self.about_tab(client, tab, open);
+            ctx.about_tab(client, tab, open);
         }
     }
 
     /// A link to read beside the pane: one typed, or one of those the pane
     /// shows (link-view.sh's `pick`); Ctrl-O opens it in the browser.
-    fn ask_link(&mut self, client: ClientId) {
-        let Some((pane, tab, _)) = self.here(client) else {
+    fn ask_link(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
-        let shown = self.links_in_front(client, pane).unwrap_or_default();
+        let shown = self.links_in_front(ctx, client, pane).unwrap_or_default();
         let picker = Picker::new("Read a link beside this pane", rows(&shown))
             .named("links")
             .prompt("Read: ")
             .exact()
             .free()
             .also("read it beside", "open in browser");
-        self.about_here(client, tab, move |s| {
+        self.about_here(ctx, client, tab, move |s| {
             s.pick_also(client, picker, move |server, client, picked| {
                 let Some((picked, other)) = picked else {
                     return;
                 };
-                server.link_picked(client, pane, picked.value.trim(), other);
+                server.with(|this: &mut crate::views::Views, ctx| {
+                    this.link_picked(ctx, client, pane, picked.value.trim(), other)
+                });
             })
         });
     }
@@ -1777,13 +1891,13 @@ impl Server {
     /// M-p's "Open a link from this pane in the browser" (`copy` false) and
     /// "Copy a link from this pane" (`copy`), each list's Ctrl-O doing what
     /// link-view.sh's did: reading it beside the pane, and opening it.
-    fn pick_link(&mut self, client: ClientId, copy: bool) {
-        let Some((pane, tab, _)) = self.here(client) else {
+    fn pick_link(&mut self, ctx: &mut dyn Ctx, client: ClientId, copy: bool) {
+        let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
-        let shown = match self.links_in_front(client, pane) {
+        let shown = match self.links_in_front(ctx, client, pane) {
             Ok(found) => found,
-            Err(why) => return self.say(Some(client), &why),
+            Err(why) => return ctx.say(Some(client), &why),
         };
         let (title, prompt, enter, other) = if copy {
             ("Copy a link", "Copy: ", "copy it", "open in browser")
@@ -1795,7 +1909,7 @@ impl Server {
             .prompt(prompt)
             .exact()
             .also(enter, other);
-        self.about_here(client, tab, move |s| {
+        self.about_here(ctx, client, tab, move |s| {
             s.pick_also(client, picker, move |server, client, picked| {
                 let Some((picked, other)) = picked else {
                     return;
@@ -1806,8 +1920,12 @@ impl Server {
                         server.to_clipboard(Some(client), &url);
                         server.say(Some(client), &format!("Copied {url}"));
                     }
-                    (true, true) => server.link_picked(client, pane, &url, true),
-                    (false, other) => server.link_picked(client, pane, &url, !other),
+                    (true, true) => server.with(|this: &mut crate::views::Views, ctx| {
+                        this.link_picked(ctx, client, pane, &url, true)
+                    }),
+                    (false, other) => server.with(|this: &mut crate::views::Views, ctx| {
+                        this.link_picked(ctx, client, pane, &url, !other)
+                    }),
                 }
             })
         });
@@ -1817,18 +1935,18 @@ impl Server {
     /// once, its own tab left out: the pane's screen and scrollback, then
     /// the note open in its tab; in the notes pane, the note first, then
     /// the tab's other panes'.
-    fn mentioned_tabs(&self, pane: PaneId) -> Vec<TabId> {
-        let Some(slot) = self.panes.get(&pane) else {
+    fn mentioned_tabs(&self, ctx: &dyn Ctx, pane: PaneId) -> Vec<TabId> {
+        let Some(slot) = ctx.pane(pane) else {
             return Vec::new();
         };
-        let note = self.tab_note_text(pane).map(|(_, text, _)| text);
+        let note = self.tab_note_text(ctx, pane).map(|(_, text, _)| text);
         let mut texts: Vec<String> = Vec::new();
-        if self.is_notes_pane(pane)
+        if self.is_notes_pane(ctx, pane)
             && let Some(note) = note
         {
             texts.push(note);
-            for other in self.other_panes(pane, slot.tab) {
-                if let Some(s) = self.panes.get(&other) {
+            for other in self.other_panes(ctx, pane, slot.tab) {
+                if let Some(s) = ctx.pane(other) {
                     texts.push(s.pane.text_and_links(3000).0);
                 }
             }
@@ -1836,17 +1954,17 @@ impl Server {
             texts.push(slot.pane.text_and_links(3000).0);
             texts.extend(note);
         }
-        self.tabs_named(&texts, Some(slot.tab))
+        self.tabs_named(ctx, &texts, Some(slot.tab))
     }
 
     /// The open tabs `texts` name by number, in their order, each once,
     /// `leave_out` left out.
-    fn tabs_named(&self, texts: &[String], leave_out: Option<TabId>) -> Vec<TabId> {
+    fn tabs_named(&self, ctx: &dyn Ctx, texts: &[String], leave_out: Option<TabId>) -> Vec<TabId> {
         let mut tabs: Vec<TabId> = Vec::new();
         for text in texts {
             for tab in shown::tabs_in(text)
                 .into_iter()
-                .filter_map(|n| self.tab_numbered(n))
+                .filter_map(|n| ctx.tab_numbered(n))
             {
                 if Some(tab) != leave_out && !tabs.contains(&tab) {
                     tabs.push(tab);
@@ -1859,41 +1977,41 @@ impl Server {
     /// M-p's "Go to a tab this pane mentions" (`copy` false) and "Copy the
     /// number of a tab this pane mentions" (`copy`), each list's Ctrl-O
     /// doing the other; with one tab named, going there needs no list.
-    fn pick_mentioned_tab(&mut self, client: ClientId, copy: bool) {
-        let Some((pane, tab, _)) = self.here(client) else {
+    fn pick_mentioned_tab(&mut self, ctx: &mut dyn Ctx, client: ClientId, copy: bool) {
+        let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
-        let (tabs, none) = match self.view_in_front(client) {
+        let (tabs, none) = match self.in_front(ctx, client) {
             Some(front) => {
                 let texts: Vec<String> = front.texts.into_iter().map(|t| t.text).collect();
                 let none = format!("No tabs named in the {} view", front.title);
-                (self.tabs_named(&texts, None), none)
+                (self.tabs_named(ctx, &texts, None), none)
             }
             None => (
-                self.mentioned_tabs(pane),
+                self.mentioned_tabs(ctx, pane),
                 "No tabs named in this pane".into(),
             ),
         };
         if tabs.is_empty() {
-            return self.say(Some(client), &none);
+            return ctx.say(Some(client), &none);
         }
         if let [tab] = tabs[..]
             && !copy
         {
-            let n = self.tab_number(tab);
-            if self.mission_open(client) {
-                self.mission_close(client);
+            let n = ctx.tab_number(tab);
+            if ctx.mission_open(client) {
+                ctx.mission_close(client);
             }
-            self.go_to_tab(client, tab);
-            let label = self.tab_label(tab);
-            return self.say(Some(client), &format!("Went to tab {n} {label}"));
+            ctx.go_to_tab(client, tab);
+            let label = ctx.tab_label(tab);
+            return ctx.say(Some(client), &format!("Went to tab {n} {label}"));
         }
         let items: Vec<PickItem> = tabs
             .iter()
             .map(|t| PickItem {
                 off: false,
-                text: format!("{} {}", self.tab_number(*t), self.tab_label(*t)),
-                tags: self.tab_agent(*t).map(|a| a.name()).unwrap_or("").into(),
+                text: format!("{} {}", ctx.tab_number(*t), ctx.tab_label(*t)),
+                tags: ctx.tab_agent(*t).map(|a| a.name()).unwrap_or("").into(),
                 key: String::new(),
                 // The tab itself, since a number freed while the list is
                 // open is given to the next tab opened.
@@ -1914,7 +2032,7 @@ impl Server {
             .named("mentioned-tabs")
             .prompt(prompt)
             .also(enter, other);
-        self.about_here(client, tab, move |s| {
+        self.about_here(ctx, client, tab, move |s| {
             s.pick_also(client, picker, move |server, client, picked| {
                 let Some((picked, other)) = picked else {
                     return;
@@ -1923,7 +2041,7 @@ impl Server {
                     .value
                     .parse::<TabId>()
                     .ok()
-                    .filter(|t| server.tabs.contains_key(t))
+                    .filter(|t| server.tabs().contains_key(t))
                 else {
                     return server.say(Some(client), "That tab has closed");
                 };
@@ -1943,31 +2061,38 @@ impl Server {
 
     /// A link picked from a list: opened in the browser (`browser`), else
     /// read beside the pane it was listed from.
-    fn link_picked(&mut self, client: ClientId, pane: PaneId, url: &str, browser: bool) {
+    fn link_picked(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        pane: PaneId,
+        url: &str,
+        browser: bool,
+    ) {
         if url.is_empty() {
             return;
         }
         if browser {
             if shown::safe(url) && links::host_of(url).is_some() {
-                self.open_link(client, url.to_string());
+                self.open_link(ctx, client, url.to_string());
             } else {
-                self.say(Some(client), "That isn't a link that can be opened here");
+                ctx.say(Some(client), "That isn't a link that can be opened here");
             }
             return;
         }
         if !is_readable(url) {
-            self.say(Some(client), "That isn't a link that can be read here");
+            ctx.say(Some(client), "That isn't a link that can be read here");
             return;
         }
         // Read beside the tab's pane, which mission control would cover.
-        if self.mission_open(client) {
-            self.mission_close(client);
+        if ctx.mission_open(client) {
+            ctx.mission_close(client);
         }
         let pane = Some(pane)
-            .filter(|p| self.panes.contains_key(p))
-            .or_else(|| self.current_pane(client));
+            .filter(|p| ctx.panes().contains_key(p))
+            .or_else(|| ctx.current_pane(client));
         if let Some(pane) = pane {
-            self.read_beside(pane, url);
+            self.read_beside(ctx, pane, url);
         }
     }
 
@@ -1978,29 +2103,29 @@ impl Server {
     /// After them, those the last turns of the tab's Claude named that the
     /// screen doesn't show, marked as the conversation's, from its
     /// transcript as the sidebar last found it, read off the server's task.
-    fn open_media(&mut self, client: ClientId) {
-        let Some((pane, tab, dir)) = self.here(client) else {
+    fn open_media(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        if let Some(front) = self.view_in_front(client) {
-            return self.view_media(client, tab, pane, front);
+        if let Some(front) = self.in_front(ctx, client) {
+            return self.media(ctx, client, tab, pane, front);
         }
-        let links = self.pane_links(pane).unwrap_or_default();
-        let Some(slot) = self.panes.get(&pane) else {
+        let links = self.pane_links(ctx, pane).unwrap_or_default();
+        let Some(slot) = ctx.pane(pane) else {
             return;
         };
         let home = paths::home();
-        let note = self.tab_note_text(pane);
+        let note = self.tab_note_text(ctx, pane);
         // Where the files are named, each with the folder a relative path
         // starts from: the pane, then the note open in its tab; from the
         // notes pane, the note's Markdown, then the tab's other panes.
         let mut sources = Vec::new();
         match &note {
-            Some((_, note, folder)) if self.is_notes_pane(pane) => {
+            Some((_, note, folder)) if self.is_notes_pane(ctx, pane) => {
                 sources.push((note.clone(), folder.clone()));
-                for other in self.other_panes(pane, slot.tab) {
-                    if let Some(s) = self.panes.get(&other) {
-                        let dir = self.pane_own_dir(other).unwrap_or_else(paths::home);
+                for other in self.other_panes(ctx, pane, slot.tab) {
+                    if let Some(s) = ctx.pane(other) {
+                        let dir = ctx.pane_own_dir(other).unwrap_or_else(paths::home);
                         sources.push((s.pane.text(3000), dir));
                     }
                 }
@@ -2026,20 +2151,20 @@ impl Server {
             "No image or video in this pane"
         };
         // The tab's Claude pane, whose directory its relative paths are from.
-        let claude = self
+        let claude = ctx
             .panes_with_parked(tab)
             .into_iter()
-            .find(|p| self.runs_claude(*p));
+            .find(|p| ctx.runs_claude(*p));
         let transcript = claude
-            .and_then(|p| self.sidebar.panes.get(&p))
+            .and_then(|p| ctx.sidebar_row(p))
             .and_then(|read| read.transcript.clone());
         let (true, Some(claude), Some(file)) =
             (settings::is_on("conversation_media"), claude, transcript)
         else {
-            return self.pick_media(client, tab, pane, found, none, Vec::new());
+            return self.pick_media(ctx, client, tab, pane, found, none, Vec::new());
         };
-        let dir = self.pane_own_dir(claude).unwrap_or_else(paths::home);
-        self.off_task(
+        let dir = ctx.pane_own_dir(claude).unwrap_or_else(paths::home);
+        ctx.off_task(
             client,
             move || {
                 let words = crate::sidebar::claude::last_words(&file).unwrap_or_default();
@@ -2055,7 +2180,9 @@ impl Server {
                         });
                     }
                 }
-                server.pick_media(client, tab, pane, found, none, Vec::new());
+                server.with(|this: &mut crate::views::Views, ctx| {
+                    this.pick_media(ctx, client, tab, pane, found, none, Vec::new())
+                });
             },
         );
     }
@@ -2065,7 +2192,14 @@ impl Server {
     /// pictures and videos of its rows' threads kept on this computer, the
     /// chosen row's first, each shown with Quick Look alone, as the view's
     /// own play shows them, since a message's sender chose its file.
-    fn view_media(&mut self, client: ClientId, tab: TabId, pane: PaneId, front: InFront) {
+    fn media(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        tab: TabId,
+        pane: PaneId,
+        front: InFront,
+    ) {
         let mut found: Vec<Shown> = crate::mission::view_text::links_of(&front.texts)
             .into_iter()
             .filter(|l| shown::is_media(&l.url))
@@ -2077,7 +2211,8 @@ impl Server {
                 // messages', not only the row's sender's.
                 let place = item.data.get("where").and_then(Value::as_str).unwrap_or("");
                 let from = crate::mission::view_text::slack_from(place, "");
-                for (_, name, file, _) in self.slack_playable(item, None).0 {
+                for (_, name, file, _) in ctx.part::<crate::day::Day>().slack_playable(item, None).0
+                {
                     let url = file.display().to_string();
                     if found.iter().any(|s| s.url == url) {
                         continue;
@@ -2092,14 +2227,16 @@ impl Server {
             }
         }
         let none = format!("No image or video in the {} view", front.title);
-        self.pick_media(client, tab, pane, found, &none, quick_look);
+        self.pick_media(ctx, client, tab, pane, found, &none, quick_look);
     }
 
     /// The media picker over what `open_media` found, or why it found
     /// nothing (`none`); the files in `quick_look` are shown with Quick
     /// Look rather than opened in their app.
+    #[allow(clippy::too_many_arguments)]
     fn pick_media(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         tab: TabId,
         pane: PaneId,
@@ -2108,27 +2245,29 @@ impl Server {
         quick_look: Vec<String>,
     ) {
         if found.is_empty() {
-            return self.say(Some(client), none);
+            return ctx.say(Some(client), none);
         }
         let picker = Picker::new("Images and videos", rows(&found))
             .named("media")
             .prompt("Open: ")
             .exact()
             .also("open it", "show in its folder");
-        self.about_here(client, tab, move |s| {
+        self.about_here(ctx, client, tab, move |s| {
             s.pick_also(client, picker, move |server, client, picked| {
                 let Some((picked, folder)) = picked else {
                     return;
                 };
                 let target = picked.value;
                 if target.contains("://") {
-                    return server.link_picked(client, pane, &target, true);
+                    return server.with(|this: &mut crate::views::Views, ctx| {
+                        this.link_picked(ctx, client, pane, &target, true)
+                    });
                 }
                 let file = PathBuf::from(&target);
                 if !file.is_file() {
                     return server.say(Some(client), &format!("{} is gone", paths::tilde(&file)));
                 }
-                let tx = server.tx.clone();
+                let tx = server.queue();
                 tokio::task::spawn_blocking(move || {
                     let opened = if folder {
                         crate::platform::reveal(&file)
@@ -2138,7 +2277,7 @@ impl Server {
                         crate::platform::open(&target)
                     };
                     if let Err(e) = opened {
-                        Server::say_later(&tx, client, format!("Couldn't open it: {e}"));
+                        Self::say_later(&tx, client, format!("Couldn't open it: {e}"));
                     }
                 });
             })
@@ -2146,18 +2285,18 @@ impl Server {
     }
 
     /// The link read beside this pane, in the browser.
-    fn open_link_read(&mut self, client: ClientId) {
-        let Some((_, tab, _)) = self.here(client) else {
+    fn open_link_read(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((_, tab, _)) = Self::here(ctx, client) else {
             return;
         };
         let url = self
-            .marked_in(tab, LINK_VIEW)
-            .and_then(|p| self.panes.get(&p))
+            .marked_in(ctx, tab, LINK_VIEW)
+            .and_then(|p| ctx.pane(p))
             .and_then(|s| s.opts.get(LINK_URL).cloned())
             .filter(|u| links::host_of(u).is_some());
         match url {
-            Some(url) => self.open_link(client, url),
-            None => self.say(Some(client), "No link is being read in this tab"),
+            Some(url) => self.open_link(ctx, client, url),
+            None => ctx.say(Some(client), "No link is being read in this tab"),
         }
     }
 }

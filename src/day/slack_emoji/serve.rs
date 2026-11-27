@@ -8,7 +8,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Custom, Store};
-use crate::mux::server::{Event, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::Event;
 use crate::util;
 
 /// How long after a failed load a name is asked for again.
@@ -40,12 +41,25 @@ pub enum SlackEmojisEvent {
     Failed(Vec<String>),
 }
 
-impl Server {
+impl Part for SlackEmojis {
+    fn name(&self) -> &'static str {
+        "Slack emoji"
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<SlackEmojisEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl SlackEmojis {
     /// What each of `names` is, of those loaded (a name whose load failed
     /// as `Unknown`), the rest loaded off the task; nothing while Settings'
     /// `slack_emoji` is off.
     pub fn slack_emoji(
         &mut self,
+        ctx: &mut dyn Ctx,
         names: impl IntoIterator<Item = String>,
     ) -> HashMap<String, Custom> {
         let mut out = HashMap::new();
@@ -53,21 +67,21 @@ impl Server {
             return out;
         }
         let now = util::now_ms();
-        if now - self.slack_emojis.team_read_at >= TEAM_EVERY_MS {
-            self.slack_emojis.team_read_at = now;
-            self.slack_emojis_from(super::signed_in_team().unwrap_or_default());
+        if now - self.team_read_at >= TEAM_EVERY_MS {
+            self.team_read_at = now;
+            self.team_from(super::signed_in_team().unwrap_or_default());
         }
         let mut wanted = Vec::new();
         for name in names {
             if out.contains_key(&name) || wanted.contains(&name) {
                 continue;
             }
-            let due = match self.slack_emojis.held.get(&name) {
+            let due = match self.held.get(&name) {
                 Some((custom, due)) => {
                     out.insert(name.clone(), custom.clone());
                     *due <= now
                 }
-                None => match self.slack_emojis.failed.get(&name) {
+                None => match self.failed.get(&name) {
                     // A name that couldn't be looked up (no sign-in, the
                     // scope missing, Slack out of reach) is drawn as its code
                     // until a retry finds it, never as a cut placeholder.
@@ -78,15 +92,15 @@ impl Server {
                     None => true,
                 },
             };
-            if due && !self.slack_emojis.loading.contains(&name) {
+            if due && !self.loading.contains(&name) {
                 wanted.push(name);
             }
         }
         if wanted.is_empty() || tokio::runtime::Handle::try_current().is_err() {
             return out;
         }
-        self.slack_emojis.loading.extend(wanted.iter().cloned());
-        let tx = self.tx.clone();
+        self.loading.extend(wanted.iter().cloned());
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let team = super::signed_in_team();
             let found = match &team {
@@ -97,29 +111,29 @@ impl Server {
                 Ok(found) => SlackEmojisEvent::Loaded(team.unwrap_or_default(), found, wanted),
                 Err(_) => SlackEmojisEvent::Failed(wanted),
             };
-            let _ = tx.send(Event::SlackEmojis(event));
+            let _ = tx.send(Event::to::<SlackEmojis>(event));
         });
         out
     }
 
     /// Lets go of what is held when it came from another workspace than
     /// `team`, the one signed in to now (empty with none).
-    fn slack_emojis_from(&mut self, team: String) {
-        if team != self.slack_emojis.team {
-            self.slack_emojis.held.clear();
-            self.slack_emojis.failed.clear();
-            self.slack_emojis.loading.clear();
-            self.slack_emojis.team = team;
+    fn team_from(&mut self, team: String) {
+        if team != self.team {
+            self.held.clear();
+            self.failed.clear();
+            self.loading.clear();
+            self.team = team;
         }
     }
 
-    pub(crate) fn slack_emojis_event(&mut self, event: SlackEmojisEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: SlackEmojisEvent) {
         let now = util::now_ms();
         let (found, asked) = match event {
             // A load from a workspace no longer signed in to is dropped.
-            SlackEmojisEvent::Loaded(team, _, asked) if team != self.slack_emojis.team => {
+            SlackEmojisEvent::Loaded(team, _, asked) if team != self.team => {
                 for name in &asked {
-                    self.slack_emojis.loading.remove(name);
+                    self.loading.remove(name);
                 }
                 return;
             }
@@ -127,12 +141,12 @@ impl Server {
             SlackEmojisEvent::Failed(asked) => (Vec::new(), asked),
         };
         for name in &asked {
-            self.slack_emojis.loading.remove(name);
+            self.loading.remove(name);
         }
         let mut changed = false;
         let found_names: HashSet<String> = found.iter().map(|(n, _)| n.clone()).collect();
         for (name, custom) in found {
-            self.slack_emojis.failed.remove(&name);
+            self.failed.remove(&name);
             // A name the workspace lacks is asked about again sooner, as
             // it may be a new emoji.
             let keep = match custom {
@@ -140,7 +154,7 @@ impl Server {
                 _ => super::KEEP,
             };
             let due = now + keep.as_millis() as i64;
-            self.slack_emojis.held.insert(name, (custom, due));
+            self.held.insert(name, (custom, due));
             changed = true;
         }
         // A failed name is now drawn as its code, so the board changes too.
@@ -148,16 +162,14 @@ impl Server {
             changed = true;
             // One held (its cache emptied underneath) waits as one never
             // loaded does.
-            if let Some((_, due)) = self.slack_emojis.held.get_mut(&name) {
+            if let Some((_, due)) = self.held.get_mut(&name) {
                 *due = now + RETRY_MS;
             }
-            self.slack_emojis.failed.insert(name, now);
+            self.failed.insert(name, now);
         }
         if changed {
-            self.mission_changed();
-            for c in self.clients.values_mut() {
-                c.dirty = true;
-            }
+            ctx.mission_changed();
+            ctx.redraw_everywhere();
         }
     }
 }

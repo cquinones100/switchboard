@@ -65,7 +65,7 @@ pub mod ready;
 pub mod search;
 pub mod search_box;
 pub mod seen;
-mod serve;
+pub mod serve;
 pub(crate) use serve::{LINK_URL, LINK_VIEW, PR_VIEW, TAB_TICKET, TICKET_ID, TICKET_VIEW, exe};
 pub mod shown;
 pub mod ticket;

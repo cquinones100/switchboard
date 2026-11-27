@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use super::super::SidebarEvent;
 use super::super::history::{self, Entry, Sidebar};
 use crate::mux::server::{Event, Server};
 use crate::{settings, util};
@@ -23,7 +22,9 @@ impl Server {
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let read = history::read(&history::dir());
-            let _ = tx.send(Event::Sidebar(SidebarEvent::HistoryRead(read)));
+            let _ = tx.send(Event::Run(Box::new(move |ctx| {
+                ctx.notice_history_read(read)
+            })));
         });
     }
 
@@ -35,7 +36,7 @@ impl Server {
     /// stands in for what was kept of the same notification, and a source
     /// yet to answer is recorded when it does.
     pub(crate) fn notice_history_read(&mut self, read: BTreeMap<String, Vec<Entry>>) {
-        let h = &mut self.sidebar.history;
+        let h = &mut self.notice_history;
         h.take_loaded(read);
         let sources = h.answered.clone();
         for source in sources {
@@ -67,7 +68,7 @@ impl Server {
             })
             .unwrap_or_default();
         for id in ids {
-            if let Some(at) = self.sidebar.history.came(source, &id) {
+            if let Some(at) = self.notice_history.came(source, &id) {
                 self.notice_came.insert((source.to_string(), id), at);
             }
         }
@@ -79,17 +80,16 @@ impl Server {
         // empty list may be one it gives before it has read anything (the
         // calendar before its feed answers).
         if self.notices.contains_key(source) {
-            self.sidebar.history.answered.insert(source.to_string());
+            self.notice_history.answered.insert(source.to_string());
         }
-        let answered = self.sidebar.history.answered.contains(source);
-        if !Self::notice_history_on() || !self.sidebar.history.loaded || !answered {
+        let answered = self.notice_history.answered.contains(source);
+        if !Self::notice_history_on() || !self.notice_history.loaded || !answered {
             return;
         }
         let items = self.notices.get(source).cloned().unwrap_or_default();
         let tz = jiff::tz::TimeZone::system();
         if self
-            .sidebar
-            .history
+            .notice_history
             .record(source, &items, util::now_ms(), &tz)
         {
             self.mission_changed();
@@ -99,7 +99,7 @@ impl Server {
     /// A notification put out of the sidebar by you: dismissed, or read.
     /// With `late`, read over dismissed too (`History::mark`).
     pub(crate) fn notice_history_mark(&mut self, source: &str, id: &str, how: Sidebar, late: bool) {
-        if Self::notice_history_on() && self.sidebar.history.mark(source, id, how, late) {
+        if Self::notice_history_on() && self.notice_history.mark(source, id, how, late) {
             self.mission_changed();
         }
     }
@@ -138,8 +138,7 @@ impl Server {
     pub(crate) fn led_to(&mut self, source: &str, id: &str, occurrence: Option<i64>, words: &str) {
         if Self::notice_history_on()
             && self
-                .sidebar
-                .history
+                .notice_history
                 .led_to(source, id, occurrence, words, util::now_ms())
         {
             self.mission_changed();
@@ -151,8 +150,8 @@ impl Server {
     /// way.
     pub(crate) fn notice_history_tick(&mut self) {
         // Off, nothing more is kept.
-        let h = &mut self.sidebar.history;
-        if !Self::notice_history_on() || !h.loaded || self.sidebar.history_writing {
+        let h = &mut self.notice_history;
+        if !Self::notice_history_on() || !h.loaded || self.notice_history_writing {
             return;
         }
         let today = history::day_of(util::now_ms(), &jiff::tz::TimeZone::system());
@@ -161,11 +160,11 @@ impl Server {
         if days.is_empty() && gone.is_empty() {
             return;
         }
-        self.sidebar.history_writing = true;
+        self.notice_history_writing = true;
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             history::write(&history::dir(), &days, &gone);
-            let _ = tx.send(Event::Sidebar(SidebarEvent::HistoryWritten));
+            let _ = tx.send(Event::Run(Box::new(|ctx| ctx.notice_history_written())));
         });
     }
 }

@@ -19,12 +19,14 @@
 //! (`@tab_note_asked`), so M-e doesn't ask again; Esc leaves it to ask next
 //! time.
 
+use crate::notes::serve::Notes;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use crate::mux::TabId;
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt};
+use crate::mux::server::ClientId;
 use crate::notes::store::{self, NoteEntry, Store};
 use crate::ui::when::{self, Said};
 use crate::ui::{PickItem, Picker};
@@ -197,23 +199,22 @@ fn picker(label: &str, listed: Listed, kit: Option<bool>) -> Picker {
         }))
 }
 
-impl Server {
+impl Notes {
     /// Asks on `client` which note is `tab`'s, the few likely ones first so
     /// Enter takes one, then every note newest first, keeping what is open
     /// last.
-    pub(super) fn ask_tab_note(&mut self, tab: TabId, client: Option<ClientId>) {
-        let Some(client) = client.filter(|c| self.clients.contains_key(c)) else {
+    pub(super) fn ask_tab_note(&mut self, ctx: &mut dyn Ctx, tab: TabId, client: Option<ClientId>) {
+        let Some(client) = client.filter(|c| ctx.clients().contains_key(c)) else {
             return;
         };
-        let label = self.tab_label(tab);
-        let last = self.tab_opt(tab, "@tab_note_last");
-        let dir = self
-            .tabs
-            .get(&tab)
-            .and_then(|t| self.dir_of(t.active))
-            .or_else(|| self.tab_path(tab).map(std::path::Path::to_path_buf));
+        let label = ctx.tab_label(tab);
+        let last = ctx.tab_opt(tab, "@tab_note_last");
+        let dir = ctx
+            .tab(tab)
+            .and_then(|t| ctx.dir_of(t.active))
+            .or_else(|| ctx.tab_path(tab).map(std::path::Path::to_path_buf));
         let named = label.clone();
-        self.notes_off_task(
+        ctx.in_background(
             move || {
                 let repo = dir
                     .as_deref()
@@ -229,12 +230,12 @@ impl Server {
                 )
             },
             move |server, listed| {
-                if !server.clients.contains_key(&client) || !server.tabs.contains_key(&tab) {
+                if !server.clients().contains_key(&client) || !server.tabs().contains_key(&tab) {
                     return;
                 }
                 let kit = Some(
                     server
-                        .clients
+                        .clients()
                         .get(&client)
                         .is_some_and(|c| crate::mux::graphics::round_ends(&c.term)),
                 );
@@ -250,7 +251,7 @@ impl Server {
                             server.set_tab_opt(tab, "@tab_note", Some(&picked.value));
                             server.set_tab_opt(tab, super::BY_YOU, Some(&picked.value));
                             // Notes beside the tab already shows it now.
-                            server.notes_show(tab);
+                            server.with(|p: &mut crate::notes::serve::Notes, ctx| p.show(ctx, tab));
                         }
                     })
                 });

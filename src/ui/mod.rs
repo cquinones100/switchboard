@@ -76,7 +76,7 @@ pub mod layout;
 pub mod palette;
 pub mod picture;
 pub mod pictures;
-mod serve;
+pub mod serve;
 pub mod tip;
 
 pub use switchboard_ui::{
@@ -108,7 +108,8 @@ pub(crate) struct Layer {
 }
 
 /// Opens a box again: its opener run once more.
-pub(crate) type Reopen = std::sync::Arc<dyn Fn(&mut Server, ClientId) + Send + Sync>;
+pub(crate) type Reopen =
+    std::sync::Arc<dyn Fn(&mut dyn crate::mux::part::Ctx, ClientId) + Send + Sync>;
 
 /// A box Esc goes back to: how to open it again, what it showed as it
 /// closed, and the box it goes back to in turn.

@@ -9,6 +9,7 @@
 //! only when a pane's state changes and a second after a focus, never on
 //! every tool call, since most tool calls change nothing.
 
+use crate::mux::part::CtxExt;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -105,8 +106,10 @@ impl Server {
             return Reply::ok("");
         };
         // The coordinator's session is no tab's (src/coordinator).
-        if self.is_coordinator(pane) {
-            return self.coordinator_hook(pane, event, &payload);
+        if self.part::<crate::coordinator::Coordinator>().is(pane) {
+            return self.with(|c: &mut crate::coordinator::Coordinator, ctx| {
+                c.hook(ctx, pane, event, &payload)
+            });
         }
         let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
             return Reply::ok("");
@@ -243,13 +246,17 @@ impl Server {
         {
             self.name_tab(tab);
         }
-        self.history_hook(pane, &hook, &payload);
-        self.links_hook(pane, &hook, &payload);
+        self.with(|h: &mut crate::history::Histories, ctx| h.hook(ctx, pane, &hook, &payload));
+        self.part_mut::<crate::views::Views>()
+            .links_hook(pane, &hook, &payload);
         if changed {
             // A tab finished or waiting on you wakes the coordinator, by
             // the state the hook gave it.
             if hook.agent.is_empty() {
-                self.coordinator_tab_state(tab, self.agents.state(pane));
+                let state = self.agents.state(pane);
+                self.with(|c: &mut crate::coordinator::Coordinator, ctx| {
+                    c.tab_state(ctx, tab, state)
+                });
             }
             // A pane that has gone back to a shell keeps no state, so a
             // session that died without SessionEnd leaves no mark behind.
@@ -345,7 +352,8 @@ impl Server {
                         .iter()
                         .map(|(q, c)| hands_free::decided_line(q, c))
                         .collect();
-                    self.autopilot_write_decided(&issue, lines);
+                    self.part_mut::<crate::autopilot::Autopilot>()
+                        .write_decided(&issue, lines);
                 }
                 Some(answer)
             }
@@ -400,7 +408,7 @@ impl Server {
             hands_free::Change::TakeBack(_) => None,
         };
         let item = place.item.clone();
-        self.notes_off_task(
+        self.in_background(
             move || hands_free::record(&place, &change),
             move |server, written| {
                 let why = match written {
@@ -824,7 +832,9 @@ impl Server {
     /// the walk); with the idle_walk setting off, the key reaches the pane.
     pub fn next_idle(&mut self, client: ClientId) {
         if !settings::is_on("idle_walk") {
-            self.key_back_to_pane(client, &crate::mux::keys::Action::NextIdle);
+            self.with(|p: &mut crate::extras::Extras, ctx| {
+                p.key_back_to_pane(ctx, client, &crate::mux::keys::Action::NextIdle)
+            });
             return;
         }
         self.sidebar_next_idle(client);
@@ -870,7 +880,9 @@ impl Server {
     /// key reaches the pane.
     pub fn copy_reply(&mut self, client: ClientId, tab: TabId) {
         if !settings::is_on("copy_reply") {
-            self.key_back_to_pane(client, &crate::mux::keys::Action::CopyReply);
+            self.with(|p: &mut crate::extras::Extras, ctx| {
+                p.key_back_to_pane(ctx, client, &crate::mux::keys::Action::CopyReply)
+            });
             return;
         }
         let Some(pane) = self

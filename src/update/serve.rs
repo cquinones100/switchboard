@@ -28,7 +28,8 @@ use ratatui::buffer::Buffer;
 
 use super::{Decision, Release, Version, Why};
 use crate::mux::input::{Key, Mouse};
-use crate::mux::server::{ClientId, Event, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::{ClientId, Event};
 use crate::ui::{Look, Menu, MenuOption, Outcome, Overlay, Step};
 use crate::{paths, settings, util};
 
@@ -169,94 +170,136 @@ const NOT_NOW: usize = 1;
 /// How long what a look found stands for a terminal attaching after it.
 const FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
-impl Server {
+impl Part for Updates {
+    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
+    fn commands(&self) -> Vec<crate::mux::keys::Action> {
+        Command::ALL
+            .into_iter()
+            .map(crate::mux::keys::Action::Update)
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: crate::mux::server::ClientId,
+        action: crate::mux::keys::Action,
+        _pane: Option<crate::mux::PaneId>,
+    ) {
+        if let crate::mux::keys::Action::Update(command) = action {
+            self.command(ctx, client, command);
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "updates"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<UpdateEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Updates {
     /// On the server's tick: the hourly look, once the hour since the last
     /// one is up.
-    pub fn update_tick(&mut self) {
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
         self.pull_rules(Why::Hourly);
-        if self.update.checking || !super::looks_by_itself() {
+        if self.checking || !super::looks_by_itself() {
             return;
         }
         if !super::allowed(Why::Hourly, &update_setting(false)) {
             return;
         }
         if super::hour_up(super::last_checked(), util::now_secs()) {
-            self.update_look(Why::Hourly, None);
+            self.look(ctx, Why::Hourly, None);
         }
     }
 
     /// A terminal attached: a look, offering anything newer on it, or
     /// what a look that finished within `FRESH` found.
-    pub fn update_attached(&mut self, client: ClientId) {
+    pub fn attached(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         self.pull_rules(Why::Attach);
         if !super::looks_by_itself() || !super::allowed(Why::Attach, &update_setting(true)) {
             return;
         }
         let fresh = self
-            .update
             .last
             .as_ref()
-            .filter(|(at, _)| !self.update.checking && at.elapsed() < FRESH)
+            .filter(|(at, _)| !self.checking && at.elapsed() < FRESH)
             .map(|(_, releases)| releases.clone());
         match fresh {
-            Some(releases) => self.update_event(UpdateEvent::Checked {
-                why: Why::Attach,
-                client: Some(client),
-                found: Ok(releases),
-            }),
-            None => self.update_look(Why::Attach, Some(client)),
+            Some(releases) => self.event(
+                ctx,
+                UpdateEvent::Checked {
+                    why: Why::Attach,
+                    client: Some(client),
+                    found: Ok(releases),
+                },
+            ),
+            None => self.look(ctx, Why::Attach, Some(client)),
         }
     }
 
     /// M-p's commands.
-    pub fn update_command(&mut self, client: ClientId, command: Command) {
+    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, command: Command) {
         match command {
             Command::UpdateNow => {
                 self.pull_rules(Why::Asked);
-                self.update_look(Why::Asked, Some(client));
+                self.look(ctx, Why::Asked, Some(client));
             }
-            Command::Setup => self.update_tab(client, &["update", "--setup", "--hold"]),
+            Command::Setup => tab(ctx, client, &["update", "--setup", "--hold"]),
         }
     }
 
     /// Looks for releases off the server's task. The time is recorded as it
     /// starts, as repo-update.sh did, so a look that fails waits its hour
     /// too rather than being tried on every tick.
-    fn update_look(&mut self, why: Why, client: Option<ClientId>) {
-        if self.update.checking {
+    fn look(&mut self, ctx: &mut dyn Ctx, why: Why, client: Option<ClientId>) {
+        if self.checking {
             if why == Why::Asked {
-                self.say(client, "Switchboard is already looking for updates.");
+                ctx.say(client, "Switchboard is already looking for updates.");
             }
             return;
         }
-        self.update.checking = true;
+        self.checking = true;
         super::mark_checked(util::now_secs());
         if why == Why::Asked {
-            self.say(client, "Looking for Switchboard updates…");
+            ctx.say(client, "Looking for Switchboard updates…");
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::spawn(async move {
             let found = super::release::list("Switchboard update check")
                 .await
                 .map_err(|e| e.to_string());
-            let _ = tx.send(Event::Update(UpdateEvent::Checked { why, client, found }));
+            let _ = tx.send(Event::to::<Updates>(UpdateEvent::Checked {
+                why,
+                client,
+                found,
+            }));
         });
     }
 
-    pub fn update_event(&mut self, event: UpdateEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: UpdateEvent) {
         let UpdateEvent::Checked { why, client, found } = event;
-        self.update.checking = false;
+        self.checking = false;
         let client = client
-            .filter(|c| self.clients.contains_key(c))
-            .or_else(|| self.latest_client());
+            .filter(|c| ctx.clients().contains_key(c))
+            .or_else(|| ctx.latest_client());
         let releases = match found {
             Ok(releases) => {
-                self.update.last = Some((Instant::now(), releases.clone()));
+                self.last = Some((Instant::now(), releases.clone()));
                 releases
             }
             Err(why_not) => {
                 if why == Why::Asked {
-                    self.say(
+                    ctx.say(
                         client,
                         &format!("Couldn't look for Switchboard updates: {why_not}"),
                     );
@@ -274,7 +317,7 @@ impl Server {
             offered.as_deref(),
         ) {
             Decision::Quiet => {}
-            Decision::UpToDate => self.say(
+            Decision::UpToDate => ctx.say(
                 client,
                 &format!(
                     "Switchboard {current} is up to date ({}).",
@@ -285,11 +328,11 @@ impl Server {
             // unless its looks were turned on (SWITCHBOARD_UPDATES=on): it
             // is told how to take it instead, as `switchboard update` says.
             Decision::Offer(newer) if !super::is_release_build() && !super::looks_by_itself() => {
-                self.say(client, &super::from_source_text(&newer[0].version));
+                ctx.say(client, &super::from_source_text(&newer[0].version));
             }
             Decision::Offer(newer) => {
                 if let Some(client) = client {
-                    self.offer(client, &newer, &current);
+                    self.offer(ctx, client, &newer, &current);
                 }
             }
         }
@@ -297,19 +340,19 @@ impl Server {
 
     /// The box, on `client`. One still up for the same release on the same
     /// client is left as it is; any other is closed first, unanswered.
-    fn offer(&mut self, client: ClientId, newer: &[Release], current: &Version) {
+    fn offer(&mut self, ctx: &mut dyn Ctx, client: ClientId, newer: &[Release], current: &Version) {
         let newest = &newer[0];
-        if let Some(open) = &self.update.prompt {
+        if let Some(open) = &self.prompt {
             if open.tag == newest.tag && open.client == client {
                 return;
             }
             let old = open.client;
-            self.update.prompt = None;
-            self.close_overlays(old, "update");
+            self.prompt = None;
+            ctx.close_overlays(old, "update");
         }
-        self.update.serial += 1;
-        let serial = self.update.serial;
-        self.update.prompt = Some(Prompt {
+        self.serial += 1;
+        let serial = self.serial;
+        self.prompt = Some(Prompt {
             client,
             tag: newest.tag.clone(),
             serial,
@@ -323,20 +366,21 @@ impl Server {
         )
         .body(super::offer_text(newer, current, util::now_secs()));
         let tag = newest.tag.clone();
-        let then = Box::new(move |s: &mut Server, c: ClientId, outcome: Outcome| {
+        let then = Box::new(move |ctx: &mut dyn Ctx, c: ClientId, outcome: Outcome| {
             // Closed by a newer look: no answer, so it asks again.
-            if s.update.prompt.as_ref().map(|p| p.serial) != Some(serial) {
+            let updates = ctx.part_mut::<Updates>();
+            if updates.prompt.as_ref().map(|p| p.serial) != Some(serial) {
                 return;
             }
-            s.update.prompt = None;
+            updates.prompt = None;
             super::mark_offered(&tag);
             if outcome == Outcome::Chose(UPDATE_NOW) {
                 // Offered to a build from source only when its looks were
                 // turned on, which is the asking `--force` stands for.
                 if super::is_release_build() {
-                    s.update_tab(c, &["update", "--tag", &tag, "--hold"]);
+                    tab(ctx, c, &["update", "--tag", &tag, "--hold"]);
                 } else {
-                    s.update_tab(c, &["update", "--tag", &tag, "--force", "--hold"]);
+                    tab(ctx, c, &["update", "--tag", &tag, "--force", "--hold"]);
                 }
             } else {
                 debug_assert!(matches!(
@@ -346,43 +390,13 @@ impl Server {
             }
             // How updates also arrive, once, whichever the answer
             // (tip.sh's `updates`, after any prompt answered).
-            s.tip("updates", Some(c));
+            ctx.tip("updates", Some(c));
         });
-        self.open(client, Box::new(UpdateBox(menu)), Some(then));
-    }
-
-    /// A tab in the client's session running this binary with `args`.
-    fn update_tab(&mut self, client: ClientId, args: &[&str]) {
-        let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
-            return;
-        };
-        let exe = match util::exe() {
-            Ok(exe) => exe,
-            Err(e) => {
-                self.say(Some(client), &format!("Couldn't find switchboard: {e}"));
-                return;
-            }
-        };
-        let mut command = vec![exe.to_string_lossy().into_owned()];
-        command.extend(args.iter().map(|a| a.to_string()));
-        let name = if args.contains(&"--setup") {
-            "Switchboard setup"
-        } else {
-            "Switchboard update"
-        };
-        if let Err(e) = self.new_tab(
-            &session,
-            Some(paths::home()),
-            Some(command),
-            Some(name.to_string()),
-            crate::mux::server::Opened::Front,
-        ) {
-            self.say(Some(client), &format!("Couldn't open a tab for it: {e}"));
-        }
+        ctx.open(client, Box::new(UpdateBox(menu)), Some(then));
     }
 }
 
-impl Server {
+impl Updates {
     /// Your CLAUDE.md's rules, when claude.json names the git repository
     /// they live in: pulled with each look the update_check setting allows,
     /// hourly, as a terminal attaches, or asked for, fast-forward only, by
@@ -402,25 +416,50 @@ impl Server {
             return;
         }
         let hour = Duration::from_secs(super::CHECK_EVERY as u64);
-        if why == Why::Hourly
-            && self
-                .update
-                .rules_pulled
-                .is_some_and(|at| at.elapsed() < hour)
-        {
+        if why == Why::Hourly && self.rules_pulled.is_some_and(|at| at.elapsed() < hour) {
             return;
         }
         if tokio::runtime::Handle::try_current().is_err()
-            || self.update.rules_pulling.swap(true, Ordering::SeqCst)
+            || self.rules_pulling.swap(true, Ordering::SeqCst)
         {
             return;
         }
-        self.update.rules_pulled = Some(Instant::now());
-        let pulling = self.update.rules_pulling.clone();
+        self.rules_pulled = Some(Instant::now());
+        let pulling = self.rules_pulling.clone();
         tokio::task::spawn_blocking(move || {
             pull_rules_now();
             pulling.store(false, Ordering::SeqCst);
         });
+    }
+}
+
+/// A tab in the client's session running this binary with `args`.
+fn tab(ctx: &mut dyn Ctx, client: ClientId, args: &[&str]) {
+    let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) else {
+        return;
+    };
+    let exe = match util::exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            ctx.say(Some(client), &format!("Couldn't find switchboard: {e}"));
+            return;
+        }
+    };
+    let mut command = vec![exe.to_string_lossy().into_owned()];
+    command.extend(args.iter().map(|a| a.to_string()));
+    let name = if args.contains(&"--setup") {
+        "Switchboard setup"
+    } else {
+        "Switchboard update"
+    };
+    if let Err(e) = ctx.new_tab(
+        &session,
+        Some(paths::home()),
+        Some(command),
+        Some(name.to_string()),
+        crate::mux::server::Opened::Front,
+    ) {
+        ctx.say(Some(client), &format!("Couldn't open a tab for it: {e}"));
     }
 }
 

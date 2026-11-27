@@ -3,31 +3,37 @@
 //! background as it attaches, and M-p's "Toggle light and dark theme"
 //! (settings.sh's `toggle-theme`).
 
-use std::sync::atomic::Ordering;
-
 use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::theme;
+use crate::mux::part::{Ctx, Part};
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{ClientId, Server};
 use crate::{settings, util};
 
-/// The minute the headers were last drawn again for their ages.
-static HEADER_MINUTE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// The headers' clock: the header's ages ("opened 1h12m") move by the
+/// minute, with nothing else to draw it again while the sidebar is hidden.
+#[derive(Default)]
+pub struct HeaderClock {
+    /// The minute the headers were last drawn again for their ages.
+    minute: i64,
+}
 
-impl Server {
-    /// On the server's tick: each minute every client drawn again for the
-    /// headers' ages.
-    pub fn status_tick(&mut self) {
-        // The header's ages ("opened 1h12m") move by the minute, with
-        // nothing else to draw it again while the sidebar is hidden.
-        let minute = util::now_secs() / 60;
-        if settings::is_on("tab_age") && HEADER_MINUTE.swap(minute, Ordering::Relaxed) != minute {
-            self.dirty_all();
-        }
+impl Part for HeaderClock {
+    fn name(&self) -> &'static str {
+        "header clock"
     }
 
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        let minute = util::now_secs() / 60;
+        if settings::is_on("tab_age") && std::mem::replace(&mut self.minute, minute) != minute {
+            ctx.redraw_everywhere();
+        }
+    }
+}
+
+impl Server {
     /// Every client draws again.
     fn dirty_all(&mut self) {
         for c in self.clients.values_mut() {

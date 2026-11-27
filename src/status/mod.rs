@@ -5,7 +5,9 @@
 //! - `serve`: the server's side: the tick, the terminal's answer about its
 //!   background, M-p's "Toggle light and dark theme".
 
-mod serve;
+pub mod serve;
+
+pub use serve::HeaderClock;
 
 pub use switchboard_ui::theme;
 pub use theme::Palette;

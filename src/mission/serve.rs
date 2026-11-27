@@ -27,6 +27,8 @@
 //! something (a browser, Linear, git) runs in a task of its own under the
 //! busy box and answers with `Event::Mission`.
 
+use crate::mux::part::Ctx as _;
+use crate::mux::part::CtxExt;
 use crate::sidebar::history::Sidebar;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -317,14 +319,14 @@ pub(crate) struct PickAfter {
 /// What a menu's option run with no client gives (`Server::mission_run`):
 /// its words at once, work off the task whose words come once it ends,
 /// or work off the task (`OffTask`) finished on the server, which says.
-pub(crate) enum Ran {
+pub enum Ran {
     Said(String),
     Later(std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>>),
     OffTask(Box<dyn FnOnce() -> Finish + Send>),
 }
 
 /// The server's part of an `OffTask`, once its work is done: what it says.
-pub(crate) type Finish = Box<dyn FnOnce(&mut Server) -> String + Send>;
+pub(crate) type Finish = Box<dyn FnOnce(&mut dyn crate::mux::part::Ctx) -> String + Send>;
 
 /// Whether a row of the Notifications view's history is a notification,
 /// not a day's heading or a fold.
@@ -529,8 +531,8 @@ impl Server {
             self.mission_revived(true);
         }
         if let Opening::Picker(Scope::Reopen) = how {
-            self.want_view(ViewKind::Reopen);
-            self.want_past_sessions();
+            self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Reopen));
+            self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
         }
         let Some(mut m) = self.take_mission(client) else {
             return;
@@ -675,7 +677,7 @@ impl Server {
         }
         self.close_overlays(client, "mission");
         if let Some(seen) = leaving_slack {
-            self.slack_left(seen);
+            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, seen));
         }
     }
 
@@ -927,7 +929,11 @@ impl Server {
         let _ = view;
         let today = util::ymd(&util::local_now());
         let date = m.calendar_day.clone().unwrap_or(today);
-        m.snap.calendar_next = crate::day::calendar::next_day(&self.day.feed, &date, &m.snap.tz);
+        m.snap.calendar_next = crate::day::calendar::next_day(
+            &self.part_mut::<crate::day::Day>().feed,
+            &date,
+            &m.snap.tz,
+        );
         let Some(item) = m.chosen_item().cloned() else {
             return;
         };
@@ -939,7 +945,9 @@ impl Server {
         // only with its own setting on.
         if settings::is_on("calendar_photos") {
             for who in super::calendar::people(&event) {
-                if let Some(photo) = self.photo(&who) {
+                if let Some(photo) =
+                    self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
+                {
                     m.snap.photos.insert(who, photo);
                 }
             }
@@ -1002,9 +1010,11 @@ impl Server {
             // The board isn't in front, so it shows no thread: a Slack
             // cell without the focus, among views shown at once, has no
             // message chosen.
-            self.slack_pane_shows(None);
+            self.part_mut::<crate::day::Day>().slack_pane_shows(None);
             m.alone.remove(&ViewId::Slack);
-            m.snap.slack_emoji = self.slack_emoji(emoji_names);
+            m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
+                e.slack_emoji(ctx, emoji_names)
+            });
             return;
         };
         // What the board shows has been shown, every message of a thread's
@@ -1021,14 +1031,16 @@ impl Server {
         let pane_shown = settings::is_on("slack_threads")
             && (super::slack_board::beside(m.laid().0 as usize)
                 || m.alone.contains(&ViewId::Slack));
-        self.slack_pane_shows(m.chosen_item().filter(|_| pane_shown));
-        let extras = self.slack_extras(m.chosen_item());
+        self.part_mut::<crate::day::Day>()
+            .slack_pane_shows(m.chosen_item().filter(|_| pane_shown));
+        let extras = self.with(|p: &mut crate::day::Day, ctx| p.slack_extras(ctx, m.chosen_item()));
         let (thread, pictures) = (extras.thread, extras.pictures);
         m.snap.slack_thread_failed = extras.failed;
         m.snap.slack_files_failed = extras.unread;
         m.snap.slack_files_kept = extras.kept;
         for who in super::slack_board::people(&view, thread.as_ref()) {
-            if let Some(photo) = self.photo(&who) {
+            if let Some(photo) = self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
+            {
                 m.snap.photos.insert(who, photo);
             }
         }
@@ -1043,7 +1055,9 @@ impl Server {
                 )
                 .flat_map(|text| crate::day::slack_emoji::custom_names(&text).collect::<Vec<_>>()),
         );
-        m.snap.slack_emoji = self.slack_emoji(emoji_names);
+        m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
+            e.slack_emoji(ctx, emoji_names)
+        });
         m.snap.slack_thread = thread;
         m.snap.slack_pictures = pictures;
     }
@@ -1166,7 +1180,8 @@ impl Server {
 
     fn inbox_photos(&mut self, m: &mut Mission, people: Vec<crate::photos::Who>) {
         for who in people {
-            if let Some(photo) = self.photo(&who) {
+            if let Some(photo) = self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
+            {
                 m.snap.photos.insert(who, photo);
             }
         }
@@ -1379,7 +1394,11 @@ impl Server {
         // The Calendar on another day than today, from the feed's days.
         if let Some(date) = m.calendar_day.clone() {
             let now_z = util::local_now();
-            match crate::day::calendar::other_day_view(&self.day.feed, &date, &now_z) {
+            match crate::day::calendar::other_day_view(
+                &self.part_mut::<crate::day::Day>().feed,
+                &date,
+                &now_z,
+            ) {
                 Ok(data) if date != util::ymd(&now_z) => {
                     if let Some(v) = all.iter_mut().find(|v| v.id == ViewId::Calendar) {
                         v.loaded = true;
@@ -1563,7 +1582,7 @@ impl Server {
             pilot: m
                 .scope
                 .is_none()
-                .then(|| self.autopilot_summary())
+                .then(|| self.part::<crate::autopilot::Autopilot>().summary(self))
                 .flatten(),
             caps: self
                 .clients
@@ -1579,7 +1598,7 @@ impl Server {
             notices_grouped: settings::is_on("notices_grouped"),
             notice_counts: Self::notice_history_on().then(|| {
                 super::history::counts(
-                    &self.sidebar.history.newest_first(),
+                    &self.notice_history.newest_first(),
                     util::local_now().date(),
                     &jiff::tz::TimeZone::system(),
                 )
@@ -1734,11 +1753,11 @@ impl Server {
         }
         self.put_mission(client, m);
         if slack_left {
-            self.slack_left(slack_seen);
+            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, slack_seen));
         }
         if came.as_deref() != Some(&title) {
             if !picker {
-                self.count_view(&title);
+                self.part_mut::<crate::usage::Usage>().count_view(&title);
             }
             if let Some((id, _)) = &now_view {
                 self.mission_came_to(id);
@@ -1753,14 +1772,14 @@ impl Server {
         // bar, its past sessions only while it shows (below) or M-o's
         // picker lists it.
         if settings::is_on("view_reopen") || picker {
-            self.want_view(ViewKind::Reopen);
+            self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Reopen));
         }
         if picker
             && now_view
                 .as_ref()
                 .is_some_and(|(id, _)| *id == ViewId::Reopen)
         {
-            self.want_past_sessions();
+            self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
             self.mission_worktrees(false);
             self.mission_revived(false);
         }
@@ -1773,16 +1792,21 @@ impl Server {
         }
         for id in shown_ids {
             match id {
-                ViewId::Resources => self.want_view(ViewKind::Resources),
-                ViewId::Usage => self.want_view(ViewKind::Usage),
-                ViewId::Keys => self.want_key_counts(),
+                ViewId::Resources => self
+                    .with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Resources)),
+                ViewId::Usage => {
+                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Usage))
+                }
+                ViewId::Keys => {
+                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_key_counts(ctx))
+                }
                 ViewId::Reopen => {
-                    self.want_past_sessions();
+                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
                     self.mission_worktrees(false);
                     self.mission_revived(false);
                 }
                 ViewId::Slack if settings::is_on("slack_background") => {
-                    self.connector_shown("Slack")
+                    self.part_mut::<crate::day::Day>().connector_shown("Slack")
                 }
                 ViewId::WorkMap => {
                     self.mission_worktrees(false);
@@ -1802,9 +1826,9 @@ impl Server {
             ViewId::Inbox => self.came_to_view(crate::sources::INBOX),
             ViewId::Ci => self.came_to_view(crate::sources::CI),
             ViewId::Landing => self.came_to_view(crate::sources::LANDING),
-            ViewId::Calendar => self.calendar_opened(),
+            ViewId::Calendar => self.with(|p: &mut crate::day::Day, ctx| p.calendar_opened(ctx)),
             ViewId::Settings => self.work_out_landing(),
-            ViewId::Slack => self.slack_opened(),
+            ViewId::Slack => self.with(|p: &mut crate::day::Day, ctx| p.slack_opened(ctx)),
             ViewId::WorkMap => {
                 self.mission_worktrees(true);
                 self.mission_revived(true);
@@ -1882,7 +1906,7 @@ impl Server {
             loaded,
         };
         if Self::notice_history_on() {
-            let entries = self.sidebar.history.newest_first();
+            let entries = self.notice_history.newest_first();
             let tz = jiff::tz::TimeZone::system();
             let today = util::local_now().date();
             let kind = crate::sidebar::history::Kind::of_key(look.kind);
@@ -1992,7 +2016,7 @@ impl Server {
         }
         if on("routines") {
             let data = ViewData {
-                items: self.routines_items(),
+                items: self.part::<crate::routines::Routines>().items(),
                 empty: Some(crate::routines::view::EMPTY.into()),
                 at: Some(1),
                 ..ViewData::default()
@@ -2000,7 +2024,7 @@ impl Server {
             out.push(view(ViewId::Routines, "Routines", data, true));
         }
         if on("view_calendar") {
-            let d = self.day.calendar.clone();
+            let d = self.part_mut::<crate::day::Day>().calendar.clone();
             let loaded = views::loaded(&d);
             out.push(view(ViewId::Calendar, "Calendar", d, loaded));
         }
@@ -2015,7 +2039,7 @@ impl Server {
             out.push(view(ViewId::Reminders, "Reminders", data, true));
         }
         if on("view_slack") {
-            let d = self.day.slack.clone();
+            let d = self.part_mut::<crate::day::Day>().slack.clone();
             let loaded = views::loaded(&d);
             out.push(view(ViewId::Slack, "Slack", d, loaded));
         }
@@ -2035,7 +2059,7 @@ impl Server {
         }
         // M-o's picker lists it with the view turned off too.
         if reopen {
-            let mut d = self.usage_view(ViewKind::Reopen);
+            let mut d = self.part::<crate::usage::Usage>().view(ViewKind::Reopen);
             d.items.extend(crate::usage::reopen::worktrees(
                 map.as_deref().unwrap_or(&[]),
             ));
@@ -2079,9 +2103,11 @@ impl Server {
                     out.push(view(id, title, d, true));
                 }
                 // Autopilot's own view, after Landing.
-                if let Some(items) =
-                    self.autopilot_view(keep_autopilot, landing_items.as_deref().unwrap_or(&[]))
-                {
+                if let Some(items) = self.part::<crate::autopilot::Autopilot>().view(
+                    self,
+                    keep_autopilot,
+                    landing_items.as_deref().unwrap_or(&[]),
+                ) {
                     let data = ViewData {
                         items,
                         at: Some(1),
@@ -2108,7 +2134,7 @@ impl Server {
             (ViewId::Usage, ViewKind::Usage),
         ] {
             if on(kind.setting()) {
-                let mut d = self.usage_view(kind);
+                let mut d = self.part::<crate::usage::Usage>().view(kind);
                 if kind == ViewKind::Usage {
                     d.empty = Some(
                         "No Claude session has reported its usage yet today: each one does as its statusline draws."
@@ -2126,7 +2152,7 @@ impl Server {
                 linear: on("linear"),
                 easy: on("easy_keys"),
             };
-            let counts = self.keys_week();
+            let counts = self.part::<crate::usage::Usage>().keys_week();
             let data = ViewData {
                 items: super::keymap::items(&self.bindings, shown, &counts),
                 head: super::keymap::head(&counts, on("habits")),
@@ -2142,7 +2168,7 @@ impl Server {
             ..ViewData::default()
         };
         out.push(view(ViewId::Settings, "Settings", data, true));
-        for p in self.plugin_views() {
+        for p in self.part::<crate::usage::Usage>().plugin_views() {
             out.push(view(ViewId::Plugin(p.name), &p.title, p.data, p.loaded));
         }
         out
@@ -2813,7 +2839,7 @@ impl Server {
             && settings::is_on("calendar_changes")
             && self.notices.contains_key("calendar");
         if looked {
-            self.calendar_looked_at();
+            self.with(|p: &mut crate::day::Day, ctx| p.calendar_looked_at(ctx));
         }
         let view = m.view;
         let only_moving = !looked && only_moves(&m, key);
@@ -2915,13 +2941,16 @@ impl Server {
             Some(crate::mux::keys::Action::Extra(crate::extras::Command::Notifications))
                 if k.mods.alt =>
             {
-                self.count_key(&key.notation());
+                self.part_mut::<crate::usage::Usage>()
+                    .count_key(&key.notation());
                 self.mission_close_from(client, m);
                 self.mission.after_key = Some(Box::new(move |server: &mut Server| {
                     let action =
                         crate::mux::keys::Action::Extra(crate::extras::Command::Notifications);
                     if !server.sidebar_before_action(client, &action).0 {
-                        server.go_to_notifications(client);
+                        server.with(|p: &mut crate::extras::Extras, ctx| {
+                            p.go_to_notifications(ctx, client)
+                        });
                     }
                 }));
                 return;
@@ -3281,7 +3310,9 @@ impl Server {
         let Some(item) = item.or_else(|| m.chosen_item().cloned()) else {
             return;
         };
-        let (files, clicked) = self.slack_playable(&item, clicked);
+        let (files, clicked) = self
+            .part::<crate::day::Day>()
+            .slack_playable(&item, clicked);
         if files.is_empty() {
             self.say(
                 Some(client),
@@ -3368,7 +3399,12 @@ impl Server {
 
     fn calendar_day_step(&mut self, client: ClientId, m: &mut Mission, by: i64) {
         let now = util::local_now();
-        match calendar_step(&self.day.feed, m.calendar_day.as_deref(), by, &now) {
+        match calendar_step(
+            &self.part_mut::<crate::day::Day>().feed,
+            m.calendar_day.as_deref(),
+            by,
+            &now,
+        ) {
             Ok(day) => {
                 m.calendar_day = day;
                 m.cursor = 0;
@@ -3481,13 +3517,12 @@ impl Server {
     /// The panes a search of what the tabs show reads (M-j's picker, M-F's
     /// Tabs): every open tab's, but one parked behind a tool in its place
     /// (M-d's diff), which can't be shown at its match.
-    pub(crate) fn searchable_panes(
-        &self,
-    ) -> impl Iterator<Item = (PaneId, &crate::mux::server::PaneSlot)> {
+    pub(crate) fn searchable_panes(&self) -> Vec<(PaneId, &crate::mux::server::PaneSlot)> {
         self.panes
             .iter()
             .filter(|(id, slot)| self.tabs.contains_key(&slot.tab) && !self.parked(**id))
             .map(|(id, slot)| (*id, slot))
+            .collect()
     }
 
     /// Closes mission control from inside a key's handling, where its state
@@ -3498,7 +3533,7 @@ impl Server {
         self.settle_view_left(client, m.walk_unsettled().then(|| m.view_shown()));
         // Shown among several views, it was looked at too.
         if m.came.as_deref() == Some("Slack") || m.grid_has("slack") {
-            self.slack_left(m.slack_seen());
+            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, m.slack_seen()));
         }
         self.mission_close(client);
     }
@@ -4114,7 +4149,7 @@ impl Server {
         let body = choices::item_body(view, &item);
         // Opened in the Slack view: read in Slack too, while that is on.
         if *view == ViewId::Slack {
-            self.slack_item_opened(&item);
+            self.with(|p: &mut crate::day::Day, ctx| p.slack_item_opened(ctx, &item));
         }
         // A Slack message acted on, whatever was picked, is seen.
         let seen = choices::is_slack_message(view, &item);
@@ -4152,10 +4187,15 @@ impl Server {
         };
         let tabs = self.sidebar_all_tabs();
         let suggestions: Vec<(String, Vec<crate::usage::habits::Choice>)> = self
-            .usage
+            .part::<crate::usage::Usage>()
             .suggestions
             .iter()
-            .map(|s| (s.id.clone(), self.habit_choices(&s.id)))
+            .map(|s| {
+                (
+                    s.id.clone(),
+                    self.part::<crate::usage::Usage>().habit_choices(&s.id),
+                )
+            })
             .collect();
         let habit = |id: &str| {
             suggestions
@@ -4204,7 +4244,12 @@ impl Server {
             _ => None,
         };
         let playable = message.filter(|m| {
-            settings::is_on("slack_threads") && !self.slack_playable(m, None).0.is_empty()
+            settings::is_on("slack_threads")
+                && !self
+                    .part::<crate::day::Day>()
+                    .slack_playable(m, None)
+                    .0
+                    .is_empty()
         });
         if let Some(message) = playable {
             let at = 1.min(list.len());
@@ -4299,7 +4344,7 @@ impl Server {
                 use crate::autopilot::Act;
                 add(autopilot_label(), ViewAct::Autopilot);
                 // What changes autopilot as a whole, kept off its cards' menus.
-                let mode = &self.autopilot.mode;
+                let mode = &self.part::<crate::autopilot::Autopilot>().mode;
                 if mode.on {
                     if mode.paused {
                         add(crate::autopilot::line::RESUME, ViewAct::Pilot(Act::Resume));
@@ -4437,15 +4482,17 @@ impl Server {
             }
             Whole::CheckSlack { down: true } => {
                 self.mission_note(client, "Asking Claude Code about Slack…");
-                self.connector_check_now(client, "Slack");
+                self.with(|p: &mut crate::day::Day, ctx| {
+                    p.connector_check_now(ctx, client, "Slack")
+                });
             }
             Whole::CheckSlack { down: false } => {
-                self.slack_look_now();
+                self.with(|p: &mut crate::day::Day, ctx| p.slack_look_now(ctx));
                 self.mission_note(client, "Looking at Slack again.");
             }
             Whole::SlackMarkRead(newest) => {
                 for (channel, ts) in &newest {
-                    self.slack_mark_read(channel, ts);
+                    self.with(|p: &mut crate::day::Day, ctx| p.slack_mark_read(ctx, channel, ts));
                 }
                 let n = newest.len();
                 self.mission_note(
@@ -4457,7 +4504,11 @@ impl Server {
                 );
             }
             Whole::RerunMain(runs) => self.rerun_main(client, runs),
-            Whole::Shape { dir, source } => self.shape_from_tickets(client, dir, source),
+            Whole::Shape { dir, source } => {
+                self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.shape_from_tickets(ctx, client, dir, source)
+                })
+            }
         }
     }
 
@@ -4553,7 +4604,10 @@ impl Server {
             ViewAct::Pilot(act) => return self.mission_do(client, Do::Autopilot(act), ""),
             ViewAct::EditFile(dir, file) => return self.edit_own_file(client, &dir, &file),
             ViewAct::RemindOn(day) => return self.remind_on_day(client, day),
-            ViewAct::NewRoutine => return self.routine_new(client),
+            ViewAct::NewRoutine => {
+                return self
+                    .with(|p: &mut crate::routines::Routines, ctx| p.new_routine(ctx, client));
+            }
             ViewAct::DismissGroup(group, opened_on) => {
                 let Some(Do::DismissAll(every_one)) =
                     choices::dismiss_all(&self.notice_group_shown(&group))
@@ -4618,7 +4672,12 @@ impl Server {
                 return;
             }
             ViewAct::AskAgain(name) => {
-                if let Some(p) = self.usage.plugins.iter_mut().find(|p| p.name == name) {
+                if let Some(p) = self
+                    .part_mut::<crate::usage::Usage>()
+                    .plugins
+                    .iter_mut()
+                    .find(|p| p.name == name)
+                {
                     p.fetched_at = None;
                 }
                 self.mission_note(client, "Asked it again.");
@@ -5074,7 +5133,7 @@ impl Server {
             }
         );
         if let Some(item) = seen.filter(|_| !playing) {
-            self.slack_item_acted(item);
+            self.with(|p: &mut crate::day::Day, ctx| p.slack_item_acted(ctx, item));
         }
         if let Some((source, item, _)) = notice {
             self.notice_led_to_by(source, item, c, label);
@@ -5119,15 +5178,23 @@ impl Server {
             "inbox" => self.inbox_dismiss(item),
             "ci" => self.main_ci_dismiss(item),
             "prs" => self.pr_notice_dismiss(item),
-            "autopilot" => self.autopilot_dismiss(),
-            "landed" => self.autopilot_dismiss_closed(Some(&item.id)),
-            "autolanded" => self.autopilot_dismiss_autolanded(Some(&item.id)),
-            "routines" => self.routines_dismiss(item),
+            "autopilot" => {
+                self.with(|this: &mut crate::autopilot::Autopilot, ctx| this.dismiss(ctx))
+            }
+            "landed" => self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                this.dismiss_closed(ctx, Some(&item.id))
+            }),
+            "autolanded" => self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                this.dismiss_autolanded(ctx, Some(&item.id))
+            }),
+            "routines" => self.with(|p: &mut crate::routines::Routines, ctx| p.dismiss(ctx, item)),
             crate::agent::READY_SOURCE => self.ready_dismiss(item),
 
             "habits" => {}
-            crate::mux::behind::SOURCE => self.behind_dismiss(item),
-            _ => self.day_dismiss(source, item),
+            crate::mux::behind::SOURCE => {
+                self.with(|b: &mut crate::mux::behind::Behind, ctx| b.dismiss(ctx, item))
+            }
+            _ => self.with(|p: &mut crate::day::Day, ctx| p.dismiss(ctx, source, item)),
         }
     }
 
@@ -5156,7 +5223,7 @@ impl Server {
             linear: on("linear"),
             easy: on("easy_keys"),
         };
-        let counts = self.keys_week();
+        let counts = self.part::<crate::usage::Usage>().keys_week();
         let lookup = super::find_key::Lookup {
             rows: super::keymap::items(&self.bindings, shown, &counts),
             bindings: self.bindings.clone(),
@@ -5297,8 +5364,12 @@ impl Server {
             }
             Do::TabTitle(tab) => self.show_tab_title(client, tab),
             Do::TabPrs(tab) => self.pick_from_tab_prs(client, tab),
-            Do::Diff(tab) => self.tool_in_tab(client, tab, false),
-            Do::Lazygit(tab) => self.tool_in_tab(client, tab, true),
+            Do::Diff(tab) => self.with(|p: &mut crate::diff::serve::Diff, ctx| {
+                p.tool_in_tab(ctx, client, tab, false)
+            }),
+            Do::Lazygit(tab) => self.with(|p: &mut crate::diff::serve::Diff, ctx| {
+                p.tool_in_tab(ctx, client, tab, true)
+            }),
             Do::ToolIn { dir, lazygit } => {
                 let command = if lazygit {
                     if util::which("lazygit").is_none() {
@@ -5311,7 +5382,7 @@ impl Server {
                         .map(|e| e.to_string_lossy().into_owned())
                         .unwrap_or_else(|_| "switchboard".into());
                     let mut command = vec![exe, "diff".into()];
-                    command.extend(self.diff_resize_flags());
+                    command.extend(self.part::<crate::diff::serve::Diff>().resize_flags(self));
                     command.push(dir.to_string_lossy().into_owned());
                     command
                 };
@@ -5319,7 +5390,8 @@ impl Server {
                 self.mission_new_tab(client, &dir, Some(command), None);
             }
             Do::Rename(tab) => self.rename_tab(client, tab),
-            Do::ChooseTicket(tab) => self.choose_ticket(client, tab, false),
+            Do::ChooseTicket(tab) => self
+                .with(|p: &mut crate::views::Views, ctx| p.choose_ticket(ctx, client, tab, false)),
             Do::Pin(tab) => self.toggle_pin(tab),
             Do::LandAlone(tab) => self.toggle_land(client, tab),
             Do::Remind(tab) => self.remind_tab(client, tab),
@@ -5379,7 +5451,7 @@ impl Server {
                         // its own process while it holds the slot, the
                         // stand-in while it waits.
                         let Some(target) = server
-                            .slots
+                            .part::<crate::slots::Board>()
                             .get(pid)
                             .filter(|u| u.command == command)
                             .map(|u| u.child.unwrap_or(u.pid))
@@ -5478,7 +5550,9 @@ impl Server {
             Do::ReadHere(url) => {
                 self.mission_close(client);
                 match self.current_pane(client) {
-                    Some(pane) => self.read_beside(pane, &url),
+                    Some(pane) => {
+                        self.with(|p: &mut crate::views::Views, ctx| p.read_beside(ctx, pane, &url))
+                    }
                     None => self.say(Some(client), "No pane to read it beside."),
                 }
             }
@@ -5556,7 +5630,9 @@ impl Server {
                 // left at when it exits, the tab at the end and in front, in
                 // a directory asked for as M-t asks, or a failing default
                 // branch's repository's main clone, read from git's files.
-                let open = move |server: &mut Server, client: ClientId, dir: PathBuf| {
+                let open = move |server: &mut dyn crate::mux::part::Ctx,
+                                 client: ClientId,
+                                 dir: PathBuf| {
                     // Never in a worktree of someone else's PR, a typed path
                     // included, as M-t refuses one (src/trust.rs).
                     if crate::trust::in_review_dir(&dir) {
@@ -5569,7 +5645,7 @@ impl Server {
                     if let Some(tab) =
                         server.tab_at_end(client, &dir, command, crate::mux::server::Opened::Front)
                     {
-                        if let Some(t) = server.tabs.get_mut(&tab) {
+                        if let Some(t) = server.tab_mut(tab) {
                             t.opts.insert("@tab_name".into(), h.name);
                         }
                         server.name_tab(tab);
@@ -5639,7 +5715,9 @@ impl Server {
                         );
                         return;
                     }
-                    server.paste_into_tab(client, tab, &h.text, sends_to_tab);
+                    server.with(|p: &mut crate::extras::Extras, ctx| {
+                        p.paste_into_tab(ctx, client, tab, &h.text, sends_to_tab)
+                    });
                 });
             }
             Do::SlackReply(reply) => self.slack_reply_box(client, *reply, ""),
@@ -5669,7 +5747,9 @@ impl Server {
                     self.mission_ran(client, label, ran);
                 }
             }
-            Do::Reopen(key) => match self.reopen_closed(client, &key) {
+            Do::Reopen(key) => match self
+                .with(|p: &mut crate::usage::Usage, ctx| p.reopen_closed(ctx, client, &key))
+            {
                 Ok((_, note)) => {
                     self.mission_close(client);
                     if let Some(note) = note {
@@ -5678,7 +5758,9 @@ impl Server {
                 }
                 Err(e) => self.mission_note(client, e),
             },
-            Do::ResumeSession(id) => match self.resume_session(client, &id) {
+            Do::ResumeSession(id) => match self
+                .with(|p: &mut crate::usage::Usage, ctx| p.resume_session(ctx, client, &id))
+            {
                 Ok(_) => self.mission_close(client),
                 Err(e) => self.mission_note(client, e),
             },
@@ -5695,14 +5777,18 @@ impl Server {
                     Confirm::new("Forget it? Its directory and session stay.").list(vec![name]),
                     move |server, _, yes| {
                         if yes {
-                            server.remove_closed(&key);
+                            server.with(|p: &mut crate::usage::Usage, ctx| {
+                                p.remove_closed(ctx, &key)
+                            });
                         }
                     },
                 );
             }
             Do::OpenTabNote(note) => {
                 self.mission_close(client);
-                self.open_note(client, &note);
+                self.with(|p: &mut crate::notes::serve::Notes, ctx| {
+                    p.open_note(ctx, client, &note)
+                });
             }
             Do::ShowMerged => {
                 let Some(mut m) = self.take_mission(client) else {
@@ -5753,7 +5839,9 @@ impl Server {
                     },
                 );
             }
-            Do::Habit { id, outcome } => match self.habit_outcome(&id, outcome) {
+            Do::Habit { id, outcome } => match self
+                .with(|p: &mut crate::usage::Usage, ctx| p.habit_outcome(ctx, &id, outcome))
+            {
                 Ok(Some(said)) => self.mission_note(client, said),
                 Ok(None) => {}
                 Err(e) => self.mission_note(client, e),
@@ -5763,7 +5851,9 @@ impl Server {
                     self.mission_ran(client, label, ran);
                 }
             }
-            Do::Autopilot(act) => self.autopilot_act(client, act),
+            Do::Autopilot(act) => self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                this.autopilot_act(ctx, client, act)
+            }),
             Do::ReadLog { job, name, line } => self.read_ci_log(client, &job, &name, line),
             Do::ReadOutput(file) => {
                 if !file.is_file() {
@@ -5774,7 +5864,7 @@ impl Server {
             }
             Do::OpenNote(rel) => {
                 self.mission_close(client);
-                self.new_note_open(client, &rel);
+                self.with(|p: &mut crate::day::Day, ctx| p.new_note_open(ctx, client, &rel));
             }
             Do::OpenView(slug) => self.open_mission(client, Opening::View(slug)),
             Do::ShowIn { view, id } => self.show_in_view(client, &view, &id),
@@ -5811,20 +5901,33 @@ impl Server {
             Do::Routine { id, act } => {
                 use crate::routines::Act;
                 let note = match act {
-                    Act::RunNow => self.routine_run_now(client, &id),
+                    Act::RunNow => self
+                        .with(|p: &mut crate::routines::Routines, ctx| p.run_now(ctx, client, &id)),
                     Act::OpenSession => {
-                        self.routine_open_session(client, &id);
+                        self.with(|p: &mut crate::routines::Routines, ctx| {
+                            p.open_session(ctx, client, &id)
+                        });
                         None
                     }
-                    Act::AllowNeeded => self.routine_allow_needed(client, &id),
+                    Act::AllowNeeded => self.with(|p: &mut crate::routines::Routines, ctx| {
+                        p.allow_needed(ctx, client, &id)
+                    }),
                     Act::Edit => {
-                        self.routine_edit(client, &id);
+                        self.with(|p: &mut crate::routines::Routines, ctx| {
+                            p.edit(ctx, client, &id)
+                        });
                         None
                     }
-                    Act::Pause => self.routine_pause(&id, Some(true)),
-                    Act::Resume => self.routine_pause(&id, Some(false)),
+                    Act::Pause => self.with(|p: &mut crate::routines::Routines, ctx| {
+                        p.pause(ctx, &id, Some(true))
+                    }),
+                    Act::Resume => self.with(|p: &mut crate::routines::Routines, ctx| {
+                        p.pause(ctx, &id, Some(false))
+                    }),
                     Act::Delete => {
-                        self.routine_delete(client, &id);
+                        self.with(|p: &mut crate::routines::Routines, ctx| {
+                            p.delete(ctx, client, &id)
+                        });
                         None
                     }
                 };
@@ -5920,7 +6023,7 @@ impl Server {
                 }))
             }
             Do::SlackDismiss(items) => {
-                self.slack_dismiss(&items);
+                self.with(|p: &mut crate::day::Day, ctx| p.slack_dismiss(ctx, &items));
                 Ran::Said("Dismissed.".into())
             }
             Do::Dismiss { source, item } => {
@@ -5943,7 +6046,9 @@ impl Server {
                 self.mission_changed();
                 Ran::Said(format!("Dismissed {} notifications.", notices.len()))
             }
-            Do::Autopilot(act) => self.autopilot_run(act).map_err(Do::Autopilot)?,
+            Do::Autopilot(act) => self
+                .with(|this: &mut crate::autopilot::Autopilot, ctx| this.run(ctx, act))
+                .map_err(Do::Autopilot)?,
             act => return Err(act),
         })
     }
@@ -5987,7 +6092,10 @@ impl Server {
             return;
         };
         let mut beside = pane;
-        if let Some(old) = self.marked_in(tab, mark) {
+        if let Some(old) = self
+            .part::<crate::views::Views>()
+            .marked_in(self, tab, mark)
+        {
             self.kill_pane(old);
             if old == pane {
                 match self.tabs.get(&tab) {
@@ -5999,7 +6107,7 @@ impl Server {
         let mut args = vec!["view".to_string(), "--log".into()];
         args.extend(line.map(|n| format!("+{n}")));
         args.push(file.to_string_lossy().into_owned());
-        self.open_beside(beside, mark, args, 50);
+        self.with(|p: &mut crate::views::Views, ctx| p.open_beside(ctx, beside, mark, args, 50));
     }
 
     /// Runs `work` in a task of its own under the busy box, which closes
@@ -6221,14 +6329,24 @@ impl Server {
                 self.mission_worktrees(true);
                 self.mission_revived(true);
             }
-            After::Calendar => self.calendar_reread(),
-            After::SlackReminderDone(id) => self.slack_reminder_done(&id),
+            After::Calendar => self.with(|p: &mut crate::day::Day, ctx| p.calendar_reread(ctx)),
+            After::SlackReminderDone(id) => {
+                self.with(|p: &mut crate::day::Day, ctx| p.slack_reminder_done(ctx, &id))
+            }
             After::SlackReplied {
                 channel,
                 thread,
                 ts,
                 shown,
-            } => self.slack_replied(&channel, thread.as_deref(), ts.as_deref(), shown.as_deref()),
+            } => self.with(|p: &mut crate::day::Day, ctx| {
+                p.slack_replied(
+                    ctx,
+                    &channel,
+                    thread.as_deref(),
+                    ts.as_deref(),
+                    shown.as_deref(),
+                )
+            }),
             After::SlackReplyAgain { reply, text, why } => {
                 self.slack_reply_box_with(client, *reply, &text, Some(why))
             }
@@ -6577,7 +6695,7 @@ impl Server {
             return false;
         };
         if k.code == KeyCode::Char('n') {
-            self.routine_new(client);
+            self.with(|p: &mut crate::routines::Routines, ctx| p.new_routine(ctx, client));
             return true;
         }
         let chosen = crate::routines::view::chosen(m, &view);
@@ -6591,18 +6709,24 @@ impl Server {
             m.cursor = i as isize;
         }
         let note = match k.code {
-            KeyCode::Char('r') => self.routine_run_now(client, &id),
+            KeyCode::Char('r') => {
+                self.with(|p: &mut crate::routines::Routines, ctx| p.run_now(ctx, client, &id))
+            }
             KeyCode::Char('e') => {
-                self.routine_edit(client, &id);
+                self.with(|p: &mut crate::routines::Routines, ctx| p.edit(ctx, client, &id));
                 None
             }
-            KeyCode::Char('p') => self.routine_pause(&id, None),
+            KeyCode::Char('p') => {
+                self.with(|p: &mut crate::routines::Routines, ctx| p.pause(ctx, &id, None))
+            }
             KeyCode::Char('o') => {
-                self.routine_open_session(client, &id);
+                self.with(|p: &mut crate::routines::Routines, ctx| {
+                    p.open_session(ctx, client, &id)
+                });
                 None
             }
             KeyCode::Char('x') => {
-                self.routine_delete(client, &id);
+                self.with(|p: &mut crate::routines::Routines, ctx| p.delete(ctx, client, &id));
                 None
             }
             _ => return false,
@@ -7131,7 +7255,9 @@ impl Server {
         let field = r["field"].as_str().unwrap_or("").to_string();
         let now = r["value"].clone();
         let save = move |server: &mut Server, client: ClientId, value: Value| {
-            let ask_first = server.autopilot_would_close_unasked(&repo, &field, &value);
+            let ask_first = server
+                .part::<crate::autopilot::Autopilot>()
+                .would_close_unasked(&repo, &field, &value);
             let write = move |server: &mut Server, client: ClientId| {
                 let said = match crate::repos::set_repo(&repo, &field, value) {
                     Ok(()) => format!(
@@ -7669,7 +7795,9 @@ impl Server {
                 }
                 // What the tabs left open use (a second tab M-t opened in the
                 // same worktree, still at work), which stays.
-                let open = server.sweep_open();
+                let open = server
+                    .part::<crate::worktree_sweep::serve::Sweep>()
+                    .open(server);
                 server.mission_busy(
                     client,
                     "Working on it",

@@ -29,7 +29,8 @@ use super::protocol::How;
 use crate::agent::screen::{self, Dialog, Prompt};
 use crate::mission::remind;
 use crate::mux::input::{Key, KeyCode, Mods};
-use crate::mux::server::{Answer, Event, Reply, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::{Answer, Event, Reply};
 use crate::mux::{PaneId, TabId};
 use crate::{settings, util};
 
@@ -98,11 +99,7 @@ pub fn prompt_json(found: &Prompt) -> Value {
     json!({
         "id": screen::hash_of(found),
         "question": found.question,
-        "options": found
-            .options
-            .iter()
-            .map(|o| json!({"n": o.n, "label": o.label, "checked": o.checked, "detail": o.detail}))
-            .collect::<Vec<_>>(),
+        "options": found.options.iter().map(|o| json!({"n": o.n, "label": o.label, "checked": o.checked, "detail": o.detail})).collect::<Vec<_>>(),
         "multi": found.multi,
         "free": found.free,
         "cursor": match found.cursor {
@@ -110,17 +107,9 @@ pub fn prompt_json(found: &Prompt) -> Value {
             Some(screen::Cursor::Submit) => json!("submit"),
             None => Value::Null,
         },
-        "steps": found
-            .steps
-            .iter()
-            .map(|s| json!({"name": s.name, "answered": s.answered, "submit": s.submit}))
-            .collect::<Vec<_>>(),
+        "steps": found.steps.iter().map(|s| json!({"name": s.name, "answered": s.answered, "submit": s.submit})).collect::<Vec<_>>(),
         "shown": found.shown,
-        "review": found
-            .review
-            .iter()
-            .map(|r| json!({"question": r.question, "answer": r.answer, "step": r.step}))
-            .collect::<Vec<_>>(),
+        "review": found.review.iter().map(|r| json!({"question": r.question, "answer": r.answer, "step": r.step})).collect::<Vec<_>>(),
     })
 }
 
@@ -134,14 +123,34 @@ fn short(text: &str) -> String {
     format!("{cut}…")
 }
 
-impl Server {
-    /// Whether a pane runs Claude, as the sidebar last read it.
-    fn remote_runs_claude(&self, pane: PaneId) -> bool {
-        self.sidebar.panes.get(&pane).is_some_and(|r| r.claude)
+/// The remote front-ends' commands on the server.
+#[derive(Default)]
+pub struct Remote;
+
+impl Part for Remote {
+    fn name(&self) -> &'static str {
+        "the remote front-ends' protocol"
     }
 
-    pub(crate) fn remote_claude_pane(&self, pane: PaneId) -> Result<(), String> {
-        if self.remote_runs_claude(pane) {
+    fn stateless() -> Option<Self> {
+        Some(Remote)
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<RemoteEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Remote {
+    /// Whether a pane runs Claude, as the sidebar last read it.
+    fn remote_runs_claude(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
+        ctx.sidebar_row(pane).is_some_and(|r| r.claude)
+    }
+
+    pub(crate) fn claude_pane(&self, ctx: &dyn Ctx, pane: PaneId) -> Result<(), String> {
+        if self.remote_runs_claude(ctx, pane) {
             Ok(())
         } else {
             Err(format!("pane {pane} isn't running Claude"))
@@ -149,8 +158,8 @@ impl Server {
     }
 
     /// The prompt a Claude pane shows, read off its screen.
-    pub(crate) fn remote_prompt_of(&self, pane: PaneId) -> Option<Prompt> {
-        let slot = self.panes.get(&pane)?;
+    pub(crate) fn prompt_of(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<Prompt> {
+        let slot = ctx.pane(pane)?;
         let mut found = screen::options_in(&slot.pane.text(60))?;
         if !found.steps.is_empty() {
             screen::read_shown(&mut found, &slot.pane.styled_lines());
@@ -161,35 +170,34 @@ impl Server {
     /// Whether a pane's Claude waits on you: marked waiting, or, in auto
     /// mode, asked a permission its Notification hook hasn't yet marked
     /// (`asked`), while the prompt is already on screen.
-    pub(crate) fn remote_asking(&self, pane: PaneId) -> bool {
-        self.agents.state(pane) == Some(crate::agent::State::Waiting)
-            || self.agents.get(pane).is_some_and(|a| a.asked.is_some())
+    pub(crate) fn asking(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
+        ctx.agents().state(pane) == Some(crate::agent::State::Waiting)
+            || ctx.agents().get(pane).is_some_and(|a| a.asked.is_some())
     }
 
     /// The dialog a Claude pane shows before its session starts.
-    fn remote_dialog(&self, pane: PaneId) -> Option<Dialog> {
-        screen::dialog_in(&self.panes.get(&pane)?.pane.text(0))
+    fn dialog(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<Dialog> {
+        screen::dialog_in(&ctx.pane(pane)?.pane.text(0))
     }
 
     /// Whether Claude's fullscreen view is scrolled back, so what it waits
     /// on is out of sight and a message's keys would reach it unseen.
-    fn remote_scrolled_back(&self, pane: PaneId) -> bool {
-        self.panes
-            .get(&pane)
+    fn scrolled_back(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
+        ctx.pane(pane)
             .is_some_and(|slot| screen::scrolled_back(&slot.pane.text(0)))
     }
 
     /// What is typed and unsent in a Claude pane's prompt box.
-    fn remote_draft(&self, pane: PaneId) -> Option<String> {
-        let slot = self.panes.get(&pane)?;
+    fn draft(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<String> {
+        let slot = ctx.pane(pane)?;
         screen::draft_in(&slot.pane.text(0), &slot.pane.typed_text(0))
     }
 
     /// `prompt`: the prompt the pane's Claude waits on as JSON, `null` with
     /// none.
-    pub(crate) fn remote_prompt(&self, pane: PaneId) -> Result<Reply, String> {
-        self.remote_claude_pane(pane)?;
-        let found = self.remote_prompt_of(pane);
+    pub(crate) fn prompt(&self, ctx: &dyn Ctx, pane: PaneId) -> Result<Reply, String> {
+        self.claude_pane(ctx, pane)?;
+        let found = self.prompt_of(ctx, pane);
         Ok(Reply::ok(format!(
             "{}\n",
             found.as_ref().map(prompt_json).unwrap_or(Value::Null)
@@ -209,8 +217,9 @@ impl Server {
     /// message goes after a draft in the prompt box, as one prompt: the
     /// relay asks you about both first. `how.from` names who asked, for the
     /// log.
-    pub(crate) fn remote_answer(
+    pub(crate) fn answer(
         &mut self,
+        ctx: &mut dyn Ctx,
         pane: PaneId,
         reply: &str,
         message: bool,
@@ -219,20 +228,19 @@ impl Server {
         if how.step.is_some() && (message || !reply.trim().is_empty()) {
             return Err("a step takes no reply or message".into());
         }
-        self.remote_claude_pane(pane)?;
-        let found = self.remote_prompt_of(pane);
+        self.claude_pane(ctx, pane)?;
+        let found = self.prompt_of(ctx, pane);
         // A numbered list in a finished reply reads as options too, so a
         // message waits on a prompt only while its Claude is waiting, as
         // the drawer shows one and the relay reads one.
-        let waiting = self.remote_asking(pane);
+        let waiting = self.asking(ctx, pane);
         let said = match (message, found) {
             (true, Some(_)) if waiting => {
                 return Err("its Claude is showing a prompt: answer that first".into());
             }
-            (true, None) if waiting && self.remote_scrolled_back(pane) => {
+            (true, None) if waiting && self.scrolled_back(ctx, pane) => {
                 return Err(
-                    "its Claude's view is scrolled up past what it waits on: scroll it down at the computer"
-                        .into(),
+                    "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
                 );
             }
             (true, _) if reply.trim().is_empty() => return Err("nothing to send".into()),
@@ -240,31 +248,30 @@ impl Server {
             // MCP server), which Enter would confirm unseen, and a draft in
             // its prompt box, which would go with the words, are left for
             // the computer, as mission control's answer box leaves them.
-            (true, _) if self.remote_dialog(pane).is_some() => {
+            (true, _) if self.dialog(ctx, pane).is_some() => {
                 return Err(
                     "its Claude is showing a dialog before it starts: answer it at the computer"
                         .into(),
                 );
             }
-            (true, _) if !how.after_draft && self.remote_draft(pane).is_some() => {
+            (true, _) if !how.after_draft && self.draft(ctx, pane).is_some() => {
                 return Err(
-                    "its Claude has a draft in its prompt box, which would go with this: send it or clear it at the computer"
-                        .into(),
+                    "its Claude has a draft in its prompt box, which would go with this: send it or clear it at the computer".into(),
                 );
             }
             (true, _) => {
-                self.type_into_claude(pane, screen::message_presses(reply));
+                ctx.type_into_claude(pane, screen::message_presses(reply));
                 format!("Sent \"{}\"", short(reply))
             }
             // A dialog asked for is answered over a numbered list still on
             // the screen above it, which reads as a prompt too.
-            (false, _) if let Some(dialog) = self.remote_dialog(pane).filter(|_| how.dialog) => {
+            (false, _) if let Some(dialog) = self.dialog(ctx, pane).filter(|_| how.dialog) => {
                 if how.expect.is_some_and(|id| id != dialog.hash()) {
                     return Err("its dialog changed since: look at it again".into());
                 }
                 let picked = screen::chosen_option(&dialog.options, reply)
                     .ok_or_else(|| format!("\"{reply}\" isn't one of its options"))?;
-                self.press(pane, dialog.presses(&picked));
+                ctx.press(pane, dialog.presses(&picked));
                 format!("Chose {}. {}", picked.n, picked.label)
             }
             (false, None) => return Err("its Claude isn't showing a prompt".into()),
@@ -273,20 +280,20 @@ impl Server {
             }
             (false, Some(found)) if let Some(step) = how.step => {
                 let (presses, said) = screen::step_presses(&found, &screen::StepTo::parse(step))?;
-                self.press(pane, presses);
+                ctx.press(pane, presses);
                 said
             }
             (false, Some(found)) => {
                 let a = screen::answer_for(&found, reply)
                     .ok_or_else(|| format!("\"{reply}\" isn't one of its options"))?;
-                self.press(pane, screen::presses(&found, &a));
+                ctx.press(pane, screen::presses(&found, &a));
                 screen::answer_said(&a)
             }
         };
         if let Some(from) = how.from
-            && let Some(tab) = self.panes.get(&pane).map(|slot| slot.tab)
+            && let Some(tab) = ctx.pane(pane).map(|slot| slot.tab)
         {
-            self.remote_did(from, tab, &short(&said));
+            self.did(ctx, from, tab, &short(&said));
         }
         Ok(Reply::ok(format!("{said}\n")))
     }
@@ -295,28 +302,32 @@ impl Server {
     /// `from` (the phone, which asks first), written in the server's log
     /// as answering and messaging are; refused for a pane not running
     /// Claude, as they are.
-    pub(crate) fn remote_close(&mut self, pane: PaneId, from: &str) -> Result<Reply, String> {
+    pub(crate) fn close(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        pane: PaneId,
+        from: &str,
+    ) -> Result<Reply, String> {
         if !crate::settings::is_on("phone_close_tabs") {
             return Err("closing tabs from the phone is off in Settings".into());
         }
-        self.remote_claude_pane(pane)?;
-        let tab = self.panes[&pane].tab;
-        let n = self.tab_number(tab);
-        let name = self
-            .tabs
-            .get(&tab)
+        self.claude_pane(ctx, pane)?;
+        let tab = ctx.panes()[&pane].tab;
+        let n = ctx.tab_number(tab);
+        let name = ctx
+            .tab(tab)
             .map(|t| t.display_name().to_string())
             .unwrap_or_default();
-        self.remote_did(from, tab, "closed it");
-        self.kill_tab(tab);
+        self.did(ctx, from, tab, "closed it");
+        ctx.kill_tab(tab);
         Ok(Reply::ok(format!("Closed tab {n} {name}\n")))
     }
 
     /// Whether Esc in a Claude pane would stop its turn, else why not: the
     /// one test `stop` refuses by and `watch` tells the phone (`stoppable`),
     /// so the phone offers ■ exactly when the server takes it.
-    pub(crate) fn remote_stoppable(&self, pane: PaneId) -> Result<(), String> {
-        if self.agents.state(pane) != Some(crate::agent::State::Working) {
+    pub(crate) fn stoppable(&self, ctx: &dyn Ctx, pane: PaneId) -> Result<(), String> {
+        if ctx.agents().state(pane) != Some(crate::agent::State::Working) {
             return Err("its Claude isn't working".into());
         }
         // A permission auto mode asks while still working, or a dialog,
@@ -324,13 +335,13 @@ impl Server {
         // prompt counts as `watch` sends the phone one, while the pane is
         // marked asked, so a numbered list in Claude's own words, with
         // nothing asked, leaves it allowed.
-        let prompt_shown = self.remote_asking(pane) && self.remote_prompt_of(pane).is_some();
-        if prompt_shown || self.remote_dialog(pane).is_some() {
+        let prompt_shown = self.asking(ctx, pane) && self.prompt_of(ctx, pane).is_some();
+        if prompt_shown || self.dialog(ctx, pane).is_some() {
             return Err("its Claude is asking something: answer it first".into());
         }
         // Scrolled back, Esc would scroll the view down, or reach a prompt
         // hidden below it, rather than stop the turn.
-        if self.remote_scrolled_back(pane) {
+        if self.scrolled_back(ctx, pane) {
             return Err(
                 "its Claude's view is scrolled back: scroll it down at the computer first".into(),
             );
@@ -344,33 +355,33 @@ impl Server {
     /// a dialog, which Esc would answer instead. With `force`, the relay's
     /// Escape, pressed whenever its Claude is working or waiting, where it
     /// answers no to what it asks. `from` names who asked, for the log.
-    pub(crate) fn remote_stop(
+    pub(crate) fn stop(
         &mut self,
+        ctx: &mut dyn Ctx,
         pane: PaneId,
         from: Option<&str>,
         force: bool,
     ) -> Result<Reply, String> {
-        self.remote_claude_pane(pane)?;
+        self.claude_pane(ctx, pane)?;
         if !force {
-            self.remote_stoppable(pane)?;
+            self.stoppable(ctx, pane)?;
         } else if !matches!(
-            self.agents.state(pane),
+            ctx.agents().state(pane),
             Some(crate::agent::State::Working | crate::agent::State::Waiting)
         ) {
             return Err("its Claude isn't in the middle of anything".into());
         }
-        let tab = self.panes[&pane].tab;
-        self.press(
+        let tab = ctx.panes()[&pane].tab;
+        ctx.press(
             pane,
             vec![screen::Press::Key(Key::new(KeyCode::Esc, Mods::NONE))],
         );
         if let Some(from) = from {
-            self.remote_did(from, tab, "Stopped");
+            self.did(ctx, from, tab, "Stopped");
         }
-        let n = self.tab_number(tab);
-        let name = self
-            .tabs
-            .get(&tab)
+        let n = ctx.tab_number(tab);
+        let name = ctx
+            .tab(tab)
             .map(|t| t.display_name().to_string())
             .unwrap_or_default();
         Ok(Reply::ok(format!("Stopped tab {n} {name}\n")))
@@ -378,11 +389,11 @@ impl Server {
 
     /// `clear-draft`: what is typed and unsent in a Claude pane's prompt box
     /// cleared, which the relay does before typing a message in its place.
-    pub(crate) fn remote_clear_draft(&mut self, pane: PaneId) -> Result<Reply, String> {
-        self.remote_claude_pane(pane)?;
-        if let Some(draft) = self.remote_draft(pane) {
-            let shown = self.panes[&pane].pane.text(0);
-            self.press(pane, screen::clearing(&shown, &draft));
+    pub(crate) fn clear_draft(&mut self, ctx: &mut dyn Ctx, pane: PaneId) -> Result<Reply, String> {
+        self.claude_pane(ctx, pane)?;
+        if let Some(draft) = self.draft(ctx, pane) {
+            let shown = ctx.panes()[&pane].pane.text(0);
+            ctx.press(pane, screen::clearing(&shown, &draft));
         }
         Ok(Reply::ok(""))
     }
@@ -393,8 +404,9 @@ impl Server {
     /// one; refused with Settings' "Reminders" off, for a pane not running
     /// Claude, and for a time that can't be read, in the box's words.
     /// `from` names who asked, for the log.
-    pub(crate) fn remote_remind(
+    pub(crate) fn remind(
         &mut self,
+        ctx: &mut dyn Ctx,
         pane: PaneId,
         when: Option<&str>,
         note: &str,
@@ -403,19 +415,18 @@ impl Server {
         if !settings::is_on("reminders") {
             return Err("reminders are off in Settings".into());
         }
-        self.remote_claude_pane(pane)?;
-        let tab = self.panes[&pane].tab;
+        self.claude_pane(ctx, pane)?;
+        let tab = ctx.panes()[&pane].tab;
         let name = format!(
             "tab {} {}",
-            self.tab_number(tab),
-            self.tabs
-                .get(&tab)
+            ctx.tab_number(tab),
+            ctx.tab(tab)
                 .map(|t| t.display_name().to_string())
                 .unwrap_or_default()
         );
         let (said, what) = match when {
             None => {
-                self.write_reminder(tab, None);
+                ctx.write_reminder(tab, None);
                 (
                     format!("Cleared the reminder for {name}"),
                     "Cleared its reminder".to_string(),
@@ -425,7 +436,7 @@ impl Server {
                 let text = text.trim();
                 let at = remind::when(text, &util::local_now())
                     .ok_or_else(|| format!("\"{text}\" {}", remind::NOT_A_TIME))?;
-                self.write_reminder(tab, Some((at, note.trim())));
+                ctx.write_reminder(tab, Some((at, note.trim())));
                 let at = remind::said(at);
                 (
                     format!("Reminder for {name} at {at}"),
@@ -434,7 +445,7 @@ impl Server {
             }
         };
         if let Some(from) = from {
-            self.remote_did(from, tab, &what);
+            self.did(ctx, from, tab, &what);
         }
         Ok(Reply::ok(format!("{said}\n")))
     }
@@ -442,27 +453,27 @@ impl Server {
     /// `pin`: the tab of a pane running Claude pinned, or with `pin` false
     /// unpinned, as M-f does; refused for a pane not running Claude.
     /// `from` names who asked, for the log.
-    pub(crate) fn remote_pin(
+    pub(crate) fn pin(
         &mut self,
+        ctx: &mut dyn Ctx,
         pane: PaneId,
         pin: bool,
         from: Option<&str>,
     ) -> Result<Reply, String> {
-        self.remote_claude_pane(pane)?;
-        let tab = self.panes[&pane].tab;
-        self.set_pin(tab, pin);
+        self.claude_pane(ctx, pane)?;
+        let tab = ctx.panes()[&pane].tab;
+        ctx.set_pin(tab, pin);
         let (did, what) = if pin {
             ("Pinned", "Pinned it")
         } else {
             ("Unpinned", "Unpinned it")
         };
         if let Some(from) = from {
-            self.remote_did(from, tab, what);
+            self.did(ctx, from, tab, what);
         }
-        let n = self.tab_number(tab);
-        let name = self
-            .tabs
-            .get(&tab)
+        let n = ctx.tab_number(tab);
+        let name = ctx
+            .tab(tab)
             .map(|t| t.display_name().to_string())
             .unwrap_or_default();
         Ok(Reply::ok(format!("{did} tab {n} {name}\n")))
@@ -476,8 +487,9 @@ impl Server {
     /// directory, as the relay takes it (`places::resolve_place`); a
     /// worktree checked out untrusted is refused either way, and anything
     /// from the phone while Settings' `phone_new_tab` is off.
-    pub(crate) fn remote_claude_tab_asked(
+    pub(crate) fn claude_tab_asked(
         &mut self,
+        ctx: &mut dyn Ctx,
         rest: &[String],
         reply: oneshot::Sender<Answer>,
     ) {
@@ -496,20 +508,20 @@ impl Server {
         }
         let known = Known {
             home: crate::paths::home(),
-            pane_dirs: self
-                .panes
+            pane_dirs: ctx
+                .panes()
                 .keys()
-                .filter_map(|p| self.pane_dir(*p))
+                .filter_map(|p| ctx.pane_dir(*p))
                 .collect(),
         };
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let found = if asked.anywhere {
                 places::resolve_place(&known, asked.place.trim())
             } else {
                 places::listed(&known, asked.place.trim())
             };
-            let _ = tx.send(Event::Remote(RemoteEvent::Placed {
+            let _ = tx.send(Event::to::<Remote>(RemoteEvent::Placed {
                 found,
                 prompt: asked.prompt,
                 from: asked.from,
@@ -518,7 +530,7 @@ impl Server {
         });
     }
 
-    pub(crate) fn remote_event(&mut self, event: RemoteEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: RemoteEvent) {
         match event {
             RemoteEvent::Placed {
                 found,
@@ -527,9 +539,9 @@ impl Server {
                 reply,
             } => {
                 let answer = found.and_then(|(dir, said)| {
-                    let (tab, pane) = self.remote_open_claude(&dir, &prompt)?;
+                    let (tab, pane) = self.open_claude(ctx, &dir, &prompt)?;
                     if let Ok(id) = tab.trim_start_matches('@').parse::<u32>() {
-                        self.remote_did(&from, TabId(id), &format!("opened it in {said}"));
+                        self.did(ctx, &from, TabId(id), &format!("opened it in {said}"));
                     }
                     Ok(Reply::ok(format!("{tab}\t{pane}\t{said}\n")))
                 });
@@ -541,8 +553,13 @@ impl Server {
     /// A tab opened in the background in `dir`, `claude <prompt>` typed
     /// into its shell, so the shell stays once Claude exits, and its pane
     /// marked as the tab's Claude, whatever is opened beside it later.
-    fn remote_open_claude(&mut self, dir: &Path, prompt: &str) -> Result<(String, String), String> {
-        let ask = |server: &mut Server, args: &[&str]| -> Result<String, String> {
+    fn open_claude(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        dir: &Path,
+        prompt: &str,
+    ) -> Result<(String, String), String> {
+        let ask = |server: &mut dyn Ctx, args: &[&str]| -> Result<String, String> {
             let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
             let r = server.command(&args, Path::new("/"), None, None, false);
             if r.code == 0 {
@@ -552,30 +569,29 @@ impl Server {
             }
         };
         let dir = dir.to_string_lossy();
-        let out = ask(self, &["new-tab", "-d", "-c", &dir])?;
+        let out = ask(ctx, &["new-tab", "-d", "-c", &dir])?;
         let mut ids = out.split_whitespace();
         let (Some(tab), Some(pane)) = (ids.next(), ids.next()) else {
             return Err("the tab didn't open".into());
         };
         let (tab, pane) = (tab.to_string(), pane.to_string());
         ask(
-            self,
+            ctx,
             &["set", "-t", &tab, super::protocol::CLAUDE_PANE, &pane],
         )?;
         let line = places::claude_line(prompt);
-        ask(self, &["send-keys", "-l", "-t", &pane, "--", &line])?;
-        ask(self, &["send-keys", "-t", &pane, "Enter"])?;
+        ask(ctx, &["send-keys", "-l", "-t", &pane, "--", &line])?;
+        ask(ctx, &["send-keys", "-t", &pane, "Enter"])?;
         Ok((tab, pane))
     }
 
     /// Something done from elsewhere (`from`, the phone), written in the
     /// server's log alone: no notification, since the tab shows what was
     /// done there.
-    pub(crate) fn remote_did(&self, from: &str, tab: TabId, what: &str) {
-        let n = self.tab_number(tab);
-        let name = self
-            .tabs
-            .get(&tab)
+    pub(crate) fn did(&self, ctx: &dyn Ctx, from: &str, tab: TabId, what: &str) {
+        let n = ctx.tab_number(tab);
+        let name = ctx
+            .tab(tab)
             .map(|t| t.display_name().to_string())
             .unwrap_or_default();
         eprintln!("switchboard server: from your {from}: tab {n} ({name}): {what}");

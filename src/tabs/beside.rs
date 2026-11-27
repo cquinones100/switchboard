@@ -22,6 +22,7 @@
 //! The choice reads what the server holds, the tab's ticket from its
 //! branch as M-i finds it, never on the drawing path.
 
+use crate::mux::part::CtxExt;
 use crate::mux::server::Server;
 use crate::mux::{PaneId, TabId};
 
@@ -97,7 +98,7 @@ impl Server {
         if let Some(t) = self.tabs.get_mut(&tab) {
             t.opts.insert(OPTION.into(), State::Nothing.value());
         }
-        self.on_task_soon(move |server| server.beside_check(tab));
+        self.soon(move |server| server.beside_check(tab));
     }
 
     /// A tab left as you set it: nothing more opens beside its pane.
@@ -169,7 +170,10 @@ impl Server {
         }
         let ticket = dir
             .as_deref()
-            .and_then(|d| self.tab_ticket_at(tab, d))
+            .and_then(|d| {
+                self.part::<crate::views::Views>()
+                    .tab_ticket_at(self, tab, d)
+            })
             .filter(|t| t.source().is_on());
         if ticket.is_some() {
             has.push(Kind::Ticket);
@@ -178,7 +182,10 @@ impl Server {
         // which checks again once it answers) comes before its other notes.
         let plan_pending = self.plans_looked_for.contains(&tab);
         let note = (crate::notes::serve::per_tab() && !plan_pending)
-            .then(|| self.note_for(tab))
+            .then(|| {
+                self.part::<crate::notes::serve::Notes>()
+                    .note_for(self, tab)
+            })
             .flatten();
         if note.is_some() {
             has.push(Kind::Note);
@@ -208,11 +215,20 @@ impl Server {
         // Claude's or the shell's, without bringing the tab to the front.
         self.opening_beside = true;
         let view = match kind {
-            Kind::Pr => {
-                self.open_pr_view(tab, pane, dir.as_deref().unwrap_or(&crate::paths::home()))
-            }
-            Kind::Ticket => ticket.and_then(|found| self.open_ticket_view(pane, found)),
-            Kind::Note => self.open_tab_notes(None, pane, tab),
+            Kind::Pr => self.with(|p: &mut crate::views::Views, ctx| {
+                p.open_pr_view(
+                    ctx,
+                    tab,
+                    pane,
+                    dir.as_deref().unwrap_or(&crate::paths::home()),
+                )
+            }),
+            Kind::Ticket => ticket.and_then(|found| {
+                self.with(|p: &mut crate::views::Views, ctx| p.open_ticket_view(ctx, pane, found))
+            }),
+            Kind::Note => self.with(|p: &mut crate::notes::serve::Notes, ctx| {
+                p.open_tab_notes(ctx, None, pane, tab)
+            }),
         };
         self.focus_pane(pane);
         self.opening_beside = false;
