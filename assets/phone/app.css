@@ -377,6 +377,23 @@ body { position: fixed; inset: 0; height: auto; }
 .md table { border-collapse: collapse; width: 100%; }
 .md th, .md td { padding: var(--s1) var(--s2); text-align: left; vertical-align: top; white-space: normal; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
 .md tr:last-child td { border-bottom: 0; }
+/* A mermaid block drawn (app.js's `diagram`): the picture the width of the view at most, a tap opening it whole. */
+.md .diagram { margin: 0 0 var(--s2); }
+.md .diagram pre { margin: 0; }
+.md .diagram-shot { display: block; padding: 0; border: 0; background: none; max-width: 100%; }
+.md .diagram-shot img { display: block; max-width: 100%; height: auto; }
+.md .diagram-failed { color: var(--dim); font-size: var(--fact); margin-top: var(--s1); }
+/* Where Mermaid measures a diagram, off the screen, in the font and size it draws with. */
+.diagram-measure {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  visibility: hidden;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 16px;
+  line-height: normal;
+}
+.full.diagram-whole { background: var(--bg); }
 .md th { background: var(--raised); font-weight: 700; }
 .md .center { text-align: center; }
 .md .right { text-align: right; }

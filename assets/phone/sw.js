@@ -33,6 +33,9 @@ const SHELL = [
   "/icon-192.png",
   "/icon-512.png",
 ];
+// The app's files kept only once the page has asked for one: Mermaid, which
+// a page loads as it first holds a diagram.
+const LAZY = ["/mermaid.min.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -55,7 +58,7 @@ self.addEventListener("activate", (event) =>
 );
 
 // Whether a request is one of the app's own files to keep a copy of.
-const isShell = (url) => url.origin === self.location.origin && SHELL.includes(url.pathname);
+const isShell = (url) => url.origin === self.location.origin && (SHELL.includes(url.pathname) || LAZY.includes(url.pathname));
 
 // The computer first, so a new build's files arrive as soon as it is
 // reached; the copy when it can't be.

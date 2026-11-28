@@ -59,6 +59,7 @@ const FILES: &[(&str, &str)] = &[
     ("index.html", "text/html; charset=utf-8"),
     ("app.js", "text/javascript; charset=utf-8"),
     ("markdown-it.min.js", "text/javascript; charset=utf-8"),
+    ("mermaid.min.js", "text/javascript; charset=utf-8"),
     ("app.css", "text/css; charset=utf-8"),
     ("manifest.webmanifest", "application/manifest+json"),
     ("icon.svg", "image/svg+xml"),
@@ -1230,6 +1231,15 @@ mod tests {
             assert!(names.contains(&name), "{name}");
         }
         assert!(!names.contains(&"sw.js"));
+    }
+
+    /// Mermaid, which app.js loads itself as a page first holds a diagram,
+    /// is served as the app's other files are.
+    #[test]
+    fn mermaid_is_served() {
+        assert!(FILES.contains(&("mermaid.min.js", "text/javascript; charset=utf-8")));
+        let app = include_str!("../../assets/phone/app.js");
+        assert!(app.contains("src: \"/mermaid.min.js\""));
     }
 
     #[test]

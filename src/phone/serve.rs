@@ -447,7 +447,7 @@ impl Server {
                 Some(tab)
             })
             .collect();
-        // Whether Close tab, New tab and Remind me are offered and the app buzzes, sent again as
+        // Whether Close tab, New tab and Remind me are offered, the app buzzes and draws Mermaid, sent again as
         // Settings changes them, and the reminder box's times with the
         // clock time each means now, as the box shows them.
         json!({
@@ -456,6 +456,7 @@ impl Server {
             "close": crate::settings::is_on("phone_close_tabs"),
             "new_tab": crate::settings::is_on("phone_new_tab"),
             "haptics": crate::settings::is_on("phone_haptics"),
+            "mermaid": crate::settings::is_on("phone_mermaid"),
             "reminders": r.reminders,
             "remind_times": remind_times(&util::local_now()),
         })

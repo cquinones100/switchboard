@@ -2234,6 +2234,13 @@
     "default": true
   },
   {
+    "key": "phone_mermaid",
+    "category": "Phone app",
+    "label": "Draw Mermaid diagrams on the phone",
+    "description": "In the phone app, each mermaid code block in a tab's PR, ticket and note views and in Claude's replies is drawn as a diagram the width of the view, opening full screen at a tap, where it pinches to zoom; Mermaid's script loads only once a page first holds such a block, and a block Mermaid can't read stays code with a line saying so. Off, every mermaid block stays code and the script is never loaded",
+    "default": true
+  },
+  {
     "key": "coordinator",
     "category": "Coordinator",
     "label": "Coordinator",
