@@ -1827,7 +1827,8 @@ console.log("long code folded=" + body("claude", "```\n" + "x\n".repeat(12) + "`
 /// loaded once, set to its strict security level with no HTML labels, the
 /// diagram an image from a `blob:` address sized by its viewBox, drawn once
 /// for every redraw after, and one it can't read left as code with a line
-/// saying so. Skipped without Node.
+/// saying so; a script that didn't load leaves the code with no such line,
+/// loaded again by the next try. Skipped without Node.
 #[test]
 fn mermaid_blocks_are_drawn_as_pictures_and_loaded_only_when_needed() {
     let script = r##"
@@ -1876,10 +1877,13 @@ const ctx = vm.createContext({
     const attrs = { viewBox: /viewBox="([^"]*)"/.exec(text)[1] };
     return { documentElement: { getAttribute: (k) => attrs[k] || null, setAttribute: (k, v) => { attrs[k] = v; }, style: { removeProperty() {} } }, attrs };
   } },
+  // A box retrying the script waits on nothing here.
+  setTimeout: () => 0,
   XMLSerializer: class { serializeToString(doc) { return "svg " + doc.attrs.width + "x" + doc.attrs.height; } },
   console,
 });
-head.append = (s) => { loaded.push(s.attrs.src); ctx.mermaid = mermaid; s.listeners.load(); };
+let unreachable = false;
+head.append = (s) => { loaded.push(s.attrs.src); if (unreachable) return s.listeners.error(); ctx.mermaid = mermaid; s.listeners.load(); };
 vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[1]), "markdown-it.min.js"), "utf8"), ctx);
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 const md = (text) => { ctx.text = text; return vm.runInContext("markdown(text)", ctx); };
@@ -1890,6 +1894,11 @@ const good = "```mermaid\nflowchart LR\n  A --> B\n```";
   vm.runInContext("state.mermaid = false", ctx);
   console.log("off " + html(md(good)) + " loaded=" + loaded.length);
   vm.runInContext("state.mermaid = true", ctx);
+  unreachable = true;
+  const unloaded = md(good);
+  await settle();
+  console.log("unloaded " + html(unloaded) + " loaded=" + loaded.length);
+  unreachable = false;
   const drawing = md(good);
   console.log("drawing " + html(drawing));
   await settle();
@@ -1901,6 +1910,7 @@ const good = "```mermaid\nflowchart LR\n  A --> B\n```";
   console.log("failed " + html(failed));
   const again = md(good);
   console.log("again " + html(again) + " rendered=" + rendered.length + " loaded=" + loaded.length);
+  process.exit(0);
 })();
 "##;
     let Some(stdout) = run_app_js(script) else {
@@ -1914,12 +1924,14 @@ const good = "```mermaid\nflowchart LR\n  A --> B\n```";
             r#"plain <div class="body md"><pre><code>fn main() {}</code></pre></div> loaded=0"#.to_string(),
             r#"off <div class="body md"><pre><code>flowchart LR"#.to_string(),
             r#"  A --&gt; B</code></pre></div> loaded=0"#.to_string(),
+            r#"unloaded <div class="body md"><div class="diagram"><pre><code>flowchart LR"#.to_string(),
+            r#"  A --&gt; B</code></pre></div></div> loaded=1"#.to_string(),
             r#"drawing <div class="body md"><div class="diagram"><pre><code>flowchart LR"#.to_string(),
             r#"  A --&gt; B</code></pre></div></div>"#.to_string(),
-            format!(r#"drawn <div class="body md">{shot}</div> loaded=/mermaid.min.js"#),
+            format!(r#"drawn <div class="body md">{shot}</div> loaded=/mermaid.min.js,/mermaid.min.js"#),
             "config strict,false,false,false,true".to_string(),
             r#"failed <div class="body md"><div class="diagram"><pre><code>nonsense</code></pre><div class="diagram-failed">The diagram couldn't be drawn.</div></div></div>"#.to_string(),
-            format!(r#"again <div class="body md">{shot}</div> rendered=2 loaded=1"#),
+            format!(r#"again <div class="body md">{shot}</div> rendered=2 loaded=2"#),
         ],
         "{stdout}"
     );

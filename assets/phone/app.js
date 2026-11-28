@@ -1775,6 +1775,8 @@ function markdown(text) {
 // the page's CSP, which allows no inline style, stays as it is. Each source is
 // drawn once, kept for the redraws after.
 const MERMAID_KEPT = 50; // diagrams kept drawn, the oldest let go past it
+const MERMAID_RETRY_MS = 15000; // how long a box whose script didn't load waits to try again
+const MERMAID_TRIES = 4; // the tries a box makes at loading the script
 const drawn = new Map(); // source → { url } or { failed: true }
 const pending = new Map(); // source → the drawing under way, which a redraw meanwhile waits on too
 let mermaidLoad = null; // the script loading, then loaded
@@ -1783,13 +1785,20 @@ let diagrams = 0; // for each drawing's own id
 
 function diagram(source) {
   const box = el("div", { class: "diagram" }, el("pre", {}, el("code", {}, source)));
-  const done = drawn.get(source);
-  if (done) showDiagram(box, done);
-  else {
-    if (!pending.has(source)) pending.set(source, drawMermaid(source).finally(() => pending.delete(source)));
-    pending.get(source).then((d) => showDiagram(box, d));
-  }
+  drawInto(box, source, 1);
   return box;
+}
+
+// A script that didn't load leaves the code as it is, with no line saying
+// the diagram can't be read, and the box tries again while it is shown.
+function drawInto(box, source, tries) {
+  const done = drawn.get(source);
+  if (done) return showDiagram(box, done);
+  if (!pending.has(source)) pending.set(source, drawMermaid(source).finally(() => pending.delete(source)));
+  pending.get(source).then((d) => {
+    if (!d.unloaded) return showDiagram(box, d);
+    if (tries < MERMAID_TRIES) setTimeout(() => { if (box.isConnected) drawInto(box, source, tries + 1); }, MERMAID_RETRY_MS);
+  });
 }
 
 // A list at its end when the picture arrives stays there once it has its
@@ -1799,7 +1808,7 @@ function showDiagram(box, d) {
     if (!box.querySelector(".diagram-failed")) box.append(el("div", { class: "diagram-failed" }, "The diagram couldn't be drawn."));
     return;
   }
-  const list = box.closest ? box.closest(".channel") : null;
+  const list = box.closest ? box.closest(".channel, .turn") : null;
   const atEnd = list && list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
   const img = el("img", { src: d.url, alt: "A diagram", onload: () => { if (atEnd) list.scrollTop = list.scrollHeight; } });
   box.replaceChildren(
@@ -1876,14 +1885,17 @@ function loadMermaid() {
           });
           resolve(mermaid);
         },
-        // Tried again by the next diagram, the computer perhaps reached by then.
         onerror: () => {
-          mermaidLoad = null;
           script.remove();
           reject(new Error("Mermaid didn't load"));
         },
       });
       document.head.append(script);
+    });
+    // Tried again by the next try, the computer perhaps reached by then.
+    const loading = mermaidLoad;
+    loading.catch(() => {
+      if (mermaidLoad === loading) mermaidLoad = null;
     });
   }
   return mermaidLoad;
@@ -1903,8 +1915,8 @@ function sized(svg) {
   return new XMLSerializer().serializeToString(doc);
 }
 
-// The diagram drawn, or failed; a script that didn't load isn't kept, so
-// the next redraw tries again.
+// The diagram drawn, or failed; a script that didn't load is `unloaded`,
+// not kept, so the next try loads it again.
 function drawMermaid(source) {
   const job = drawing.then(async () => {
     const mermaid = await loadMermaid();
@@ -1934,7 +1946,7 @@ function drawMermaid(source) {
       }
       return d;
     },
-    () => ({ failed: true }),
+    () => ({ unloaded: true }),
   );
 }
 
