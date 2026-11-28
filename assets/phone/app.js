@@ -1776,6 +1776,7 @@ function markdown(text) {
 // drawn once, kept for the redraws after.
 const MERMAID_KEPT = 50; // diagrams kept drawn, the oldest let go past it
 const drawn = new Map(); // source → { url } or { failed: true }
+const pending = new Map(); // source → the drawing under way, which a redraw meanwhile waits on too
 let mermaidLoad = null; // the script loading, then loaded
 let drawing = Promise.resolve(); // one diagram drawn at a time
 let diagrams = 0; // for each drawing's own id
@@ -1784,20 +1785,37 @@ function diagram(source) {
   const box = el("div", { class: "diagram" }, el("pre", {}, el("code", {}, source)));
   const done = drawn.get(source);
   if (done) showDiagram(box, done);
-  else drawMermaid(source).then((d) => showDiagram(box, d));
+  else {
+    if (!pending.has(source)) pending.set(source, drawMermaid(source).finally(() => pending.delete(source)));
+    pending.get(source).then((d) => showDiagram(box, d));
+  }
   return box;
 }
 
+// A list at its end when the picture arrives stays there once it has its
+// size, which the code shown before it didn't share.
 function showDiagram(box, d) {
   if (d.failed) {
     if (!box.querySelector(".diagram-failed")) box.append(el("div", { class: "diagram-failed" }, "The diagram couldn't be drawn."));
     return;
   }
+  const list = box.closest ? box.closest(".channel") : null;
+  const atEnd = list && list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+  const img = el("img", { src: d.url, alt: "A diagram", onload: () => { if (atEnd) list.scrollTop = list.scrollHeight; } });
   box.replaceChildren(
     el(
       "button",
-      { class: "diagram-shot", "aria-label": "Show the diagram whole", onclick: () => wholeDiagram(d.url) },
-      el("img", { src: d.url, alt: "A diagram" }),
+      {
+        class: "diagram-shot",
+        "aria-label": "Show the diagram whole",
+        // In a turn that is itself the button (the tab's sheet), a tap does
+        // what a tap on the rest of the turn does.
+        onclick: (e) => {
+          if (e.currentTarget.parentNode.closest('[role="button"]')) return;
+          wholeDiagram(d.url);
+        },
+      },
+      img,
     ),
   );
 }
@@ -1906,6 +1924,8 @@ function drawMermaid(source) {
   drawing = job.catch(() => {});
   return job.then(
     (d) => {
+      const was = drawn.get(source);
+      if (was && was.url && was.url !== d.url) URL.revokeObjectURL(was.url);
       drawn.set(source, d);
       while (drawn.size > MERMAID_KEPT) {
         const [oldest, kept] = drawn.entries().next().value;
