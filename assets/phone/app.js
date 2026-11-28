@@ -1807,6 +1807,8 @@ function drawInto(box, source) {
 // One above what is being read grows without moving it, as turns loaded
 // above don't.
 function showDiagram(box, d) {
+  // Turned off while it was drawing: it stays code.
+  if (!state.mermaid) return;
   const list = box.closest ? box.closest(".channel, .turn") : null;
   const atEnd = list && list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
   // Its height changing by `change`, the list kept at its end, or on what
@@ -1929,18 +1931,20 @@ function loadMermaid() {
   return mermaidLoad;
 }
 
-// The SVG Mermaid drew, sized by its viewBox, since one sized "100%" has
-// no size of its own as an image.
+// The SVG Mermaid drew, as XML, sized by its viewBox, since one sized
+// "100%" has no size of its own as an image. Mermaid writes it as HTML,
+// where an entity such as `&nbsp;` in a label is no XML, so it is read as
+// HTML and written out as XML.
 function sized(svg) {
-  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
-  const root = doc.documentElement;
+  const root = new DOMParser().parseFromString(svg, "text/html").body.querySelector("svg");
+  if (!root) throw new Error("Mermaid drew no SVG");
   const box = (root.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
   if (box.length === 4 && box[2] > 0 && box[3] > 0) {
     root.setAttribute("width", String(Math.ceil(box[2])));
     root.setAttribute("height", String(Math.ceil(box[3])));
     root.style.removeProperty("max-width");
   }
-  return new XMLSerializer().serializeToString(doc);
+  return new XMLSerializer().serializeToString(root);
 }
 
 // The diagram drawn, or failed; a script that didn't load is `unloaded`,
@@ -3759,7 +3763,10 @@ function listen() {
     state.close = data.close !== false;
     state.newTab = data.new_tab !== false;
     state.haptics = data.haptics !== false;
+    const mermaidWas = state.mermaid;
     state.mermaid = data.mermaid !== false;
+    // The channel's messages built again, their blocks drawn or code as it now says.
+    if (state.mermaid !== mermaidWas && shown) shown.drawn = null;
     state.reminders = data.reminders !== false;
     state.remindTimes = data.remind_times || state.remindTimes;
     state.views = data.views || null;

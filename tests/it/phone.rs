@@ -1875,11 +1875,12 @@ const ctx = vm.createContext({
   URL: { createObjectURL: (b) => "blob:" + b.type + "," + b.text, revokeObjectURL() {} },
   DOMParser: class { parseFromString(text) {
     const attrs = { viewBox: /viewBox="([^"]*)"/.exec(text)[1] };
-    return { documentElement: { getAttribute: (k) => attrs[k] || null, setAttribute: (k, v) => { attrs[k] = v; }, style: { removeProperty() {} } }, attrs };
+    const svg = { getAttribute: (k) => attrs[k] || null, setAttribute: (k, v) => { attrs[k] = v; }, style: { removeProperty() {} }, attrs };
+    return { body: { querySelector: (sel) => (sel === "svg" ? svg : null) } };
   } },
   // A box retrying the script waits on nothing here.
   setTimeout: () => 0,
-  XMLSerializer: class { serializeToString(doc) { return "svg " + doc.attrs.width + "x" + doc.attrs.height; } },
+  XMLSerializer: class { serializeToString(svg) { return "svg " + svg.attrs.width + "x" + svg.attrs.height; } },
   console,
 });
 let unreachable = false;
