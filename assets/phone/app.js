@@ -1812,7 +1812,9 @@ function showDiagram(box, d) {
   // Turned off while it was drawing: it stays code.
   if (!state.mermaid) return;
   const list = box.closest ? box.closest(".channel, .turn, .panel-list") : null;
-  const atEnd = list && list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+  // The channel and the sheet keep to their newest message; a tab's view is read from its top.
+  const followsEnd = list && !list.classList.contains("panel-list");
+  const atEnd = followsEnd && list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
   // Its height changing by `change`, the list kept at its end, or on what
   // it shows when the box starts above the list's top.
   const keep = (change) => {
