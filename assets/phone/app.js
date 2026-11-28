@@ -1595,6 +1595,8 @@ async function openTab(n) {
   // Gone to a tab, by the user or as one opened from the phone is listed:
   // nothing to go to after.
   state.opening = null;
+  // A diagram shown whole was the tab's before.
+  if (wholeShown) wholeShown.remove();
   state.tabsOpened++;
   if (state.menu) closeMenu();
   // A view open over it (a push tapped meanwhile) closes first, its step in
@@ -1798,7 +1800,7 @@ function drawInto(box, source) {
   if (!pending.has(source)) pending.set(source, drawMermaid(source).finally(() => pending.delete(source)));
   pending.get(source).then((d) => {
     if (!d.unloaded) return showDiagram(box, d);
-    if (mermaidMissed.count < MERMAID_TRIES) setTimeout(() => { if (box.isConnected) drawInto(box, source); }, MERMAID_RETRY_MS);
+    if (mermaidMissed.count < MERMAID_TRIES) setTimeout(() => { if (box.isConnected && state.mermaid) drawInto(box, source); }, MERMAID_RETRY_MS);
   });
 }
 
@@ -1809,7 +1811,7 @@ function drawInto(box, source) {
 function showDiagram(box, d) {
   // Turned off while it was drawing: it stays code.
   if (!state.mermaid) return;
-  const list = box.closest ? box.closest(".channel, .turn") : null;
+  const list = box.closest ? box.closest(".channel, .turn, .panel-list") : null;
   const atEnd = list && list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
   // Its height changing by `change`, the list kept at its end, or on what
   // it shows when the box starts above the list's top.
@@ -1984,10 +1986,12 @@ function drawMermaid(source) {
 
 // A diagram shown whole over everything, the channel or a tab's view, as
 // an image is, until its × or a tap at its fitted size.
+let wholeShown = null; // the diagram shown whole, put away as another tab opens
 function wholeDiagram(url) {
   const box = zoomable(url, "The diagram, whole", () => box.remove(), () => box.isConnected);
   box.classList.add("diagram-whole");
   document.body.append(box);
+  wholeShown = box;
 }
 
 // The messages as the channel draws them: each turn (what you said, or

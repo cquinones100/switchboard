@@ -78,7 +78,8 @@ self.addEventListener("fetch", (event) => {
       }
       try {
         const fresh = await fetch(request);
-        if (fresh.ok) await cache.put(url.pathname, fresh.clone());
+        // A copy that can't be kept never fails the answer itself.
+        if (fresh.ok) await cache.put(url.pathname, fresh.clone()).catch(() => {});
         return fresh;
       } catch (error) {
         const kept = await cache.match(url.pathname);
