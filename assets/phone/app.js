@@ -45,6 +45,7 @@ const state = {
   reminders: true, // whether Remind me is offered (Settings' reminders), from the stream
   remindTimes: [], // { label, clock }: the reminder box's times, with the clock time each means now, from the stream
   haptics: true, // whether the app buzzes (Settings' phone_haptics), from the stream
+  mermaid: true, // whether a `mermaid` block is drawn as a diagram (Settings' phone_mermaid), from the stream
   views: null, // mission control's views for the panel, from the stream; null while Settings' phone_views is off
   panel: null, // { view, shown }: the panel showing, on a view's items (its key, `tab:<kind>` for the tab's own) or the list (null), and the tab's view shown last
   tabView: null, // { key, data, error }: the tab's view read for the panel, its key the pane's number and its kind
@@ -1594,6 +1595,8 @@ async function openTab(n) {
   // Gone to a tab, by the user or as one opened from the phone is listed:
   // nothing to go to after.
   state.opening = null;
+  // A diagram shown whole was the tab's before.
+  if (wholeShown) wholeShown.remove();
   state.tabsOpened++;
   if (state.menu) closeMenu();
   // A view open over it (a push tapped meanwhile) closes first, its step in
@@ -1709,7 +1712,8 @@ if (md) md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
 // cells wrapping to the screen's width, and a link only for http and https, opening in the
 // browser and shown by its text; any other link is its text alone. Its
 // `lines` are the lines it shows (a paragraph, a heading, a list item, a
-// table row, a line of code), for the fold.
+// table row, a line of code), for the fold. A `mermaid` block is drawn as
+// a diagram (`diagram`) while Settings' phone_mermaid is on.
 function markdown(text) {
   const root = el("div", { class: "body md" });
   root.lines = 0;
@@ -1735,6 +1739,7 @@ function markdown(text) {
   };
   const leaf = (t) => {
     if (t.type === "code_inline") return el("code", {}, t.content);
+    if (t.type === "fence" && state.mermaid && /^mermaid$/i.test((t.info || "").trim().split(/\s+/)[0])) return diagram(t.content.replace(/\n$/, ""));
     if (t.type === "fence" || t.type === "code_block") return el("pre", {}, el("code", {}, t.content.replace(/\n$/, "")));
     if (t.type === "softbreak") return "\n";
     if (t.type === "hardbreak") return el("br");
@@ -1760,6 +1765,235 @@ function markdown(text) {
   };
   walk(md.parse(text, {}));
   return root;
+}
+
+// A `mermaid` block drawn as a diagram: its source shown as code until
+// Mermaid has drawn it, then the picture the width of the view at most,
+// opening full screen at a tap; code still, with a line saying so, where
+// Mermaid can't read it. Mermaid (assets/phone/mermaid.min.js) is loaded
+// only as a page first holds such a block, and draws with its strict
+// security level and no HTML labels into an SVG shown as an `<img>` from a
+// `blob:` address, so the diagram's own styles stay inside the picture and
+// the page's CSP, which allows no inline style, stays as it is. Each source is
+// drawn once, kept for the redraws after.
+const MERMAID_KEPT = 50; // diagrams kept drawn, the oldest let go past it
+const MERMAID_RETRY_MS = 15000; // how long after the script didn't load it is fetched again
+const MERMAID_TRIES = 4; // the fetches of the script tried before giving up until the page loads again
+const drawn = new Map(); // source → { url } or { failed: true }
+const pending = new Map(); // source → the drawing under way, which a redraw meanwhile waits on too
+let mermaidLoad = null; // the script loading, then loaded
+const mermaidMissed = { at: 0, count: 0 }; // when the script last didn't load, and how many times, for every box alike
+let drawing = Promise.resolve(); // one diagram drawn at a time
+let diagrams = 0; // for each drawing's own id
+
+function diagram(source) {
+  const box = el("div", { class: "diagram" }, el("pre", {}, el("code", {}, source)));
+  drawInto(box, source);
+  return box;
+}
+
+// A script that didn't load leaves the code as it is, with no line saying
+// the diagram can't be read, and the box tries again while it is shown.
+function drawInto(box, source) {
+  const done = drawn.get(source);
+  if (done) return showDiagram(box, done);
+  if (!pending.has(source)) pending.set(source, drawMermaid(source).finally(() => pending.delete(source)));
+  pending.get(source).then((d) => {
+    if (!d.unloaded) return showDiagram(box, d);
+    if (mermaidMissed.count < MERMAID_TRIES) setTimeout(() => { if (box.isConnected && state.mermaid) drawInto(box, source); }, MERMAID_RETRY_MS);
+  });
+}
+
+// A list at its end when the picture arrives stays there once it has its
+// size, which the code shown before it didn't share.
+// One above what is being read grows without moving it, as turns loaded
+// above don't.
+function showDiagram(box, d) {
+  // Turned off while it was drawing: it stays code.
+  if (!state.mermaid) return;
+  const list = box.closest ? box.closest(".channel, .turn, .panel-list") : null;
+  // The channel and the sheet keep to their newest message; a tab's view is read from its top.
+  const followsEnd = list && !list.classList.contains("panel-list");
+  const atEnd = followsEnd && list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+  // Its height changing by `change`, the list kept at its end, or on what
+  // it shows when the box starts above the list's top.
+  const keep = (change) => {
+    if (!list) return change();
+    const above = box.getBoundingClientRect().top < list.getBoundingClientRect().top;
+    const before = box.offsetHeight;
+    change();
+    if (atEnd) list.scrollTop = list.scrollHeight;
+    else if (above) list.scrollTop += box.offsetHeight - before;
+  };
+  if (d.failed) {
+    if (!box.querySelector(".diagram-failed")) keep(() => box.append(el("div", { class: "diagram-failed" }, "The diagram couldn't be drawn.")));
+    return;
+  }
+  let shownHeight = 0;
+  const img = el("img", {
+    src: d.url,
+    alt: "A diagram",
+    onload: () => {
+      if (!list) return;
+      const above = box.getBoundingClientRect().top < list.getBoundingClientRect().top;
+      if (atEnd) list.scrollTop = list.scrollHeight;
+      else if (above) list.scrollTop += box.offsetHeight - shownHeight;
+    },
+  });
+  keep(() => box.replaceChildren(
+    el(
+      "button",
+      {
+        class: "diagram-shot",
+        "aria-label": "Show the diagram whole",
+        // In a turn that is itself the button (the tab's sheet), a tap does
+        // what a tap on the rest of the turn does.
+        onclick: (e) => {
+          if (e.currentTarget.parentNode.closest('[role="button"]')) return;
+          wholeDiagram(d.url);
+        },
+      },
+      img,
+    ),
+  ));
+  shownHeight = box.offsetHeight;
+}
+
+// The app's colors, as a dark theme of Mermaid's.
+const MERMAID_FONT = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+const MERMAID_THEME = {
+  darkMode: true,
+  background: "#11121a",
+  fontFamily: MERMAID_FONT,
+  fontSize: "16px",
+  primaryColor: "#20243a",
+  primaryTextColor: "#c9cdd9",
+  primaryBorderColor: "#5fd7ff",
+  secondaryColor: "#262b40",
+  secondaryTextColor: "#c9cdd9",
+  secondaryBorderColor: "#3a3f52",
+  tertiaryColor: "#1b1e29",
+  tertiaryTextColor: "#c9cdd9",
+  tertiaryBorderColor: "#3a3f52",
+  lineColor: "#8d93a8",
+  textColor: "#c9cdd9",
+  mainBkg: "#20243a",
+  nodeBorder: "#5fd7ff",
+  clusterBkg: "#1b1e29",
+  clusterBorder: "#3a3f52",
+  edgeLabelBackground: "#1b1e29",
+  noteBkgColor: "#3a3220",
+  noteTextColor: "#f2c56b",
+  noteBorderColor: "#f2c56b",
+  actorBkg: "#20243a",
+  actorBorder: "#5fd7ff",
+  actorTextColor: "#c9cdd9",
+  signalColor: "#c9cdd9",
+  signalTextColor: "#c9cdd9",
+  labelBoxBkgColor: "#20243a",
+  labelTextColor: "#c9cdd9",
+};
+
+function loadMermaid() {
+  const missedLately = mermaidMissed.count >= MERMAID_TRIES || Date.now() - mermaidMissed.at < MERMAID_RETRY_MS;
+  if (!mermaidLoad && missedLately) return Promise.reject(new Error("Mermaid didn't load"));
+  if (!mermaidLoad) {
+    mermaidLoad = new Promise((resolve, reject) => {
+      const script = el("script", {
+        src: "/mermaid.min.js",
+        onload: () => {
+          const mermaid = globalThis.mermaid;
+          if (!mermaid) return reject(new Error("Mermaid didn't load"));
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            htmlLabels: false,
+            flowchart: { htmlLabels: false },
+            suppressErrorRendering: true,
+            theme: "base",
+            darkMode: true,
+            fontFamily: MERMAID_FONT,
+            themeVariables: MERMAID_THEME,
+          });
+          resolve(mermaid);
+        },
+        onerror: () => {
+          script.remove();
+          reject(new Error("Mermaid didn't load"));
+        },
+      });
+      document.head.append(script);
+    });
+    // Tried again by the next try, the computer perhaps reached by then.
+    const loading = mermaidLoad;
+    loading.catch(() => {
+      if (mermaidLoad === loading) mermaidLoad = null;
+      mermaidMissed.at = Date.now();
+      mermaidMissed.count += 1;
+    });
+  }
+  return mermaidLoad;
+}
+
+// The SVG Mermaid drew, as XML, sized by its viewBox, since one sized
+// "100%" has no size of its own as an image. Mermaid writes it as HTML,
+// where an entity such as `&nbsp;` in a label is no XML, so it is read as
+// HTML and written out as XML.
+function sized(svg) {
+  const root = new DOMParser().parseFromString(svg, "text/html").body.querySelector("svg");
+  if (!root) throw new Error("Mermaid drew no SVG");
+  const box = (root.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+  if (box.length === 4 && box[2] > 0 && box[3] > 0) {
+    root.setAttribute("width", String(Math.ceil(box[2])));
+    root.setAttribute("height", String(Math.ceil(box[3])));
+    root.style.removeProperty("max-width");
+  }
+  return new XMLSerializer().serializeToString(root);
+}
+
+// The diagram drawn, or failed; a script that didn't load is `unloaded`,
+// not kept, so the next try loads it again.
+function drawMermaid(source) {
+  const job = drawing.then(async () => {
+    const mermaid = await loadMermaid();
+    // Measured in a holder of its own, styled as the diagram is, since the
+    // CSP keeps Mermaid's own styles off the page.
+    const holder = el("div", { class: "diagram-measure", "aria-hidden": "true" });
+    document.body.append(holder);
+    try {
+      const { svg } = await mermaid.render("mermaid-" + ++diagrams, source, holder);
+      return { url: URL.createObjectURL(new Blob([sized(svg)], { type: "image/svg+xml" })) };
+    } catch (_) {
+      return { failed: true };
+    } finally {
+      holder.remove();
+    }
+  });
+  drawing = job.catch(() => {});
+  return job.then(
+    (d) => {
+      const was = drawn.get(source);
+      if (was && was.url && was.url !== d.url) URL.revokeObjectURL(was.url);
+      drawn.set(source, d);
+      while (drawn.size > MERMAID_KEPT) {
+        const [oldest, kept] = drawn.entries().next().value;
+        if (kept.url) URL.revokeObjectURL(kept.url);
+        drawn.delete(oldest);
+      }
+      return d;
+    },
+    () => ({ unloaded: true }),
+  );
+}
+
+// A diagram shown whole over everything, the channel or a tab's view, as
+// an image is, until its × or a tap at its fitted size.
+let wholeShown = null; // the diagram shown whole, put away as another tab opens
+function wholeDiagram(url) {
+  const box = zoomable(url, "The diagram, whole", () => box.remove(), () => box.isConnected);
+  box.classList.add("diagram-whole");
+  document.body.append(box);
+  wholeShown = box;
 }
 
 // The messages as the channel draws them: each turn (what you said, or
@@ -1946,12 +2180,20 @@ const TAP_SLOP = 10; // px a tap may move and still be a tap
 function full() {
   if (!state.full) return null;
   const name = state.full;
-  const close = () => {
-    if (tapped) clearTimeout(tapped.timer);
+  return zoomable(imageUrl(name), "The image, whole", () => {
     state.full = null;
     render();
+  }, () => state.full === name);
+}
+
+// The box an image (or a diagram) is shown whole in, from its address, with
+// what closes it and whether it is still the one shown.
+function zoomable(src, alt, closed, showing) {
+  const close = () => {
+    if (tapped) clearTimeout(tapped.timer);
+    closed();
   };
-  const img = el("img", { src: imageUrl(state.full), alt: "The image, whole", draggable: "false" });
+  const img = el("img", { src, alt, draggable: "false" });
   const box = el(
     "div",
     { class: "full" },
@@ -2077,7 +2319,7 @@ function full() {
     if (tapped) clearTimeout(tapped.timer);
     tapped = { x: e.clientX, y: e.clientY, at, timer: setTimeout(() => {
       tapped = null;
-      if (fitted() && state.full === name) close();
+      if (fitted() && showing()) close();
     }, DOUBLE_TAP) };
   });
   return box;
@@ -3527,6 +3769,10 @@ function listen() {
     state.close = data.close !== false;
     state.newTab = data.new_tab !== false;
     state.haptics = data.haptics !== false;
+    const mermaidWas = state.mermaid;
+    state.mermaid = data.mermaid !== false;
+    // The channel's messages built again, their blocks drawn or code as it now says.
+    if (state.mermaid !== mermaidWas && shown) shown.drawn = null;
     state.reminders = data.reminders !== false;
     state.remindTimes = data.remind_times || state.remindTimes;
     state.views = data.views || null;
@@ -3755,6 +4001,7 @@ async function start() {
   state.close = !r || r.close !== false;
   state.newTab = !r || r.new_tab !== false;
   state.haptics = !r || r.haptics !== false;
+  state.mermaid = !r || r.mermaid !== false;
   state.views = (r && r.views) || null;
   state.lastHeard = Date.now();
   const wanted = decodeURIComponent(location.hash.slice(1));

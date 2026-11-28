@@ -33,11 +33,16 @@ const SHELL = [
   "/icon-192.png",
   "/icon-512.png",
 ];
+// The app's files kept only once the page has asked for one: Mermaid, which
+// a page loads as it first holds a diagram.
+const LAZY = ["/mermaid.min.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE);
+      // A lazy file kept by the build before is fetched again from this one.
+      await Promise.all(LAZY.map((path) => cache.delete(path)));
       // One file that can't be fetched now is fetched as the app asks for it.
       await Promise.all(SHELL.map((path) => cache.add(path).catch(() => {})));
       await self.skipWaiting();
@@ -55,10 +60,11 @@ self.addEventListener("activate", (event) =>
 );
 
 // Whether a request is one of the app's own files to keep a copy of.
-const isShell = (url) => url.origin === self.location.origin && SHELL.includes(url.pathname);
+const isShell = (url) => url.origin === self.location.origin && (SHELL.includes(url.pathname) || LAZY.includes(url.pathname));
 
 // The computer first, so a new build's files arrive as soon as it is
-// reached; the copy when it can't be.
+// reached; the copy when it can't be. A lazy file is the copy first, since
+// it is large and only a new build (whose worker drops the copy) changes it.
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
@@ -66,9 +72,14 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE);
+      if (LAZY.includes(url.pathname)) {
+        const kept = await cache.match(url.pathname);
+        if (kept) return kept;
+      }
       try {
         const fresh = await fetch(request);
-        if (fresh.ok) await cache.put(url.pathname, fresh.clone());
+        // A copy that can't be kept never fails the answer itself.
+        if (fresh.ok) await cache.put(url.pathname, fresh.clone()).catch(() => {});
         return fresh;
       } catch (error) {
         const kept = await cache.match(url.pathname);

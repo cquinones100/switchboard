@@ -245,6 +245,7 @@ fn routes(app: Arc<App>) -> Router {
         .route("/", get(page))
         .route("/app.js", get(|| file("app.js")))
         .route("/markdown-it.min.js", get(|| file("markdown-it.min.js")))
+        .route("/mermaid.min.js", get(|| file("mermaid.min.js")))
         .route("/app.css", get(|| file("app.css")))
         .route("/sw.js", get(|| file("sw.js")))
         .route(
@@ -326,6 +327,7 @@ fn before_pairing(path: &str, method: &Method) -> bool {
         path,
         "/" | "/app.js"
             | "/markdown-it.min.js"
+            | "/mermaid.min.js"
             | "/app.css"
             | "/sw.js"
             | "/manifest.webmanifest"
@@ -507,6 +509,16 @@ async fn file(name: &'static str) -> Response {
             assets::text(
                 "phone/markdown-it.min.js",
                 include_str!("../../assets/phone/markdown-it.min.js"),
+            ),
+            "text/javascript; charset=utf-8",
+        ),
+        // Mermaid 12.4.0's browser build, as published, which app.js's
+        // `drawMermaid` loads once a page first holds a `mermaid` block
+        // (its license beside it).
+        "mermaid.min.js" => (
+            assets::text(
+                "phone/mermaid.min.js",
+                include_str!("../../assets/phone/mermaid.min.js"),
             ),
             "text/javascript; charset=utf-8",
         ),
@@ -1441,5 +1453,42 @@ mod tests {
         for path in shell.split('"').skip(1).step_by(2) {
             assert!(before_pairing(path, &Method::GET), "{path}");
         }
+        // Mermaid is kept once a page has loaded it, never on install.
+        assert!(!shell.contains("/mermaid.min.js"), "{shell}");
+        let lazy = &sw[sw.find("const LAZY = [").unwrap()..];
+        let lazy = &lazy[..lazy.find("];").unwrap()];
+        assert!(lazy.contains("\"/mermaid.min.js\""), "{lazy}");
+        for path in lazy.split('"').skip(1).step_by(2) {
+            assert!(before_pairing(path, &Method::GET), "{path}");
+        }
+    }
+
+    /// Mermaid's browser build is served as JavaScript, with the page's
+    /// CSP as every response carries it, unchanged: no inline style or
+    /// script, images from `data:` and `blob:` alone.
+    #[tokio::test]
+    async fn mermaid_is_served_with_the_csp_unchanged() {
+        use tower_service::Service;
+        let mut router = Router::new()
+            .route("/mermaid.min.js", get(|| file("mermaid.min.js")))
+            .layer(middleware::from_fn(headers));
+        let req = axum::http::Request::get("/mermaid.min.js")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = router.call(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()[header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            res.headers()[header::CONTENT_SECURITY_POLICY],
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        );
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(body.ends_with(b"globalThis[\"mermaid\"] = globalThis.__esbuild_esm_mermaid_nm[\"mermaid\"].default;\n"));
+        assert!(before_pairing("/mermaid.min.js", &Method::GET));
     }
 }

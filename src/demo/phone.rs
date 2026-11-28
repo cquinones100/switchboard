@@ -800,7 +800,7 @@ fn made_up_pr(pane: u32) -> Option<(crate::facts::PrFacts, Value)> {
     }
     let copy = json!({
         "number": number,
-        "body": format!("{title}, in batches, so a large table never holds a lock for long.\n\n## Before this PR\n\nThe table was copied in one statement.\n\nSee the [runbook](https://example.com/runbook)."),
+        "body": format!("{title}, in batches, so a large table never holds a lock for long.\n\n## Before this PR\n\nThe table was copied in one statement.\n\n```mermaid\nflowchart LR\n  A[Old table] -->|copy in batches| B[New table]\n  B --> C{{Counts match?}}\n  C -->|yes| D[Swap]\n  C -->|no| A\n```\n\nSee the [runbook](https://example.com/runbook)."),
         "last": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": checks } } } }] },
     });
     Some((facts, copy))

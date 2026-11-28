@@ -1821,6 +1821,125 @@ console.log("long code folded=" + body("claude", "```\n" + "x\n".repeat(12) + "`
     );
 }
 
+/// A `mermaid` block in Markdown (assets/phone/app.js's `diagram`), in Node
+/// with a stand-in for Mermaid: no script loaded for a page without one or
+/// with Settings' `phone_mermaid` off, where it stays code; on, Mermaid
+/// loaded once, set to its strict security level with no HTML labels, the
+/// diagram an image from a `blob:` address sized by its viewBox, drawn once
+/// for every redraw after, and one it can't read left as code with a line
+/// saying so; a script that didn't load leaves the code with no such line,
+/// loaded again by the next try. Skipped without Node.
+#[test]
+fn mermaid_blocks_are_drawn_as_pictures_and_loaded_only_when_needed() {
+    let script = r##"
+const vm = require("vm");
+const fs = require("fs");
+const path = require("path");
+class Node {
+  constructor(tag) { this.tagName = tag; this.children = []; this.attrs = {}; this.className = ""; this.text = ""; this.listeners = {};
+    const node = this;
+    this.classList = { add: (c) => { node.className = (node.className + " " + c).trim(); }, remove() {}, toggle() {} };
+  }
+  get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  addEventListener(k, f) { this.listeners[k] = f; }
+  append(...kids) { this.children.push(...kids); }
+  replaceChildren(...kids) { this.children = kids; }
+  remove() {}
+  all() { return this.children.flatMap((c) => [c, ...c.all()]); }
+  querySelector(sel) { return this.all().find((c) => c.className.split(" ").includes(sel.slice(1))) || null; }
+}
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const html = (n) => n.tagName === "#text" ? esc(n.text)
+  : "<" + n.tagName + (n.className ? ' class="' + n.className + '"' : "")
+    + Object.entries(n.attrs).map(([k, v]) => " " + k + '="' + v + '"').join("") + ">"
+    + n.children.map(html).join("") + "</" + n.tagName + ">";
+const loaded = [];
+const configs = [];
+const rendered = [];
+const head = new Node("head");
+const mermaid = {
+  initialize: (c) => configs.push(c),
+  render: async (id, source) => {
+    rendered.push(source);
+    if (source.includes("nonsense")) throw new Error("Parse error on line 1");
+    return { svg: '<svg viewBox="0 0 240.5 90" width="100%"></svg>' };
+  },
+};
+const ctx = vm.createContext({
+  Node,
+  document: { head, body: new Node("body"), getElementById: () => null, addEventListener: () => {}, createElement: (t) => new Node(t), createTextNode: (text) => Object.assign(new Node("#text"), { text }) },
+  window: { addEventListener: () => {} },
+  fetch: () => new Promise(() => {}),
+  Blob: class { constructor(parts, opts) { this.text = parts.join(""); this.type = opts.type; } },
+  URL: { createObjectURL: (b) => "blob:" + b.type + "," + b.text, revokeObjectURL() {} },
+  DOMParser: class { parseFromString(text) {
+    const attrs = { viewBox: /viewBox="([^"]*)"/.exec(text)[1] };
+    const svg = { getAttribute: (k) => attrs[k] || null, setAttribute: (k, v) => { attrs[k] = v; }, style: { removeProperty() {} }, attrs };
+    return { body: { querySelector: (sel) => (sel === "svg" ? svg : null) } };
+  } },
+  // A box retrying the script waits on nothing here.
+  setTimeout: () => 0,
+  XMLSerializer: class { serializeToString(svg) { return "svg " + svg.attrs.width + "x" + svg.attrs.height; } },
+  console,
+});
+let unreachable = false;
+head.append = (s) => { loaded.push(s.attrs.src); if (unreachable) return s.listeners.error(); ctx.mermaid = mermaid; s.listeners.load(); };
+vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[1]), "markdown-it.min.js"), "utf8"), ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+const md = (text) => { ctx.text = text; return vm.runInContext("markdown(text)", ctx); };
+const settle = () => new Promise((r) => setTimeout(r, 10));
+const good = "```mermaid\nflowchart LR\n  A --> B\n```";
+(async () => {
+  console.log("plain " + html(md("```rust\nfn main() {}\n```")) + " loaded=" + loaded.length);
+  vm.runInContext("state.mermaid = false", ctx);
+  console.log("off " + html(md(good)) + " loaded=" + loaded.length);
+  vm.runInContext("state.mermaid = true", ctx);
+  unreachable = true;
+  const unloaded = md(good);
+  await settle();
+  console.log("unloaded " + html(unloaded) + " loaded=" + loaded.length);
+  unreachable = false;
+  // Tried again once the wait after a missed load has passed.
+  vm.runInContext("mermaidMissed.at = 0", ctx);
+  const drawing = md(good);
+  console.log("drawing " + html(drawing));
+  await settle();
+  console.log("drawn " + html(drawing) + " loaded=" + loaded.join(","));
+  const c = configs[0];
+  console.log("config " + [c.securityLevel, c.htmlLabels, c.flowchart.htmlLabels, c.startOnLoad, c.themeVariables.darkMode].join(","));
+  const failed = md("```mermaid\nnonsense\n```");
+  await settle();
+  console.log("failed " + html(failed));
+  const again = md(good);
+  console.log("again " + html(again) + " rendered=" + rendered.length + " loaded=" + loaded.length);
+  process.exit(0);
+})();
+"##;
+    let Some(stdout) = run_app_js(script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    let shot = r#"<div class="diagram"><button class="diagram-shot" aria-label="Show the diagram whole"><img src="blob:image/svg+xml,svg 241x90" alt="A diagram"></img></button></div>"#;
+    assert_eq!(
+        lines,
+        [
+            r#"plain <div class="body md"><pre><code>fn main() {}</code></pre></div> loaded=0"#.to_string(),
+            r#"off <div class="body md"><pre><code>flowchart LR"#.to_string(),
+            r#"  A --&gt; B</code></pre></div> loaded=0"#.to_string(),
+            r#"unloaded <div class="body md"><div class="diagram"><pre><code>flowchart LR"#.to_string(),
+            r#"  A --&gt; B</code></pre></div></div> loaded=1"#.to_string(),
+            r#"drawing <div class="body md"><div class="diagram"><pre><code>flowchart LR"#.to_string(),
+            r#"  A --&gt; B</code></pre></div></div>"#.to_string(),
+            format!(r#"drawn <div class="body md">{shot}</div> loaded=/mermaid.min.js,/mermaid.min.js"#),
+            "config strict,false,false,false,true".to_string(),
+            r#"failed <div class="body md"><div class="diagram"><pre><code>nonsense</code></pre><div class="diagram-failed">The diagram couldn't be drawn.</div></div></div>"#.to_string(),
+            format!(r#"again <div class="body md">{shot}</div> rendered=2 loaded=2"#),
+        ],
+        "{stdout}"
+    );
+}
+
 /// A stand-in for the phone app in a tab of its own, marked as the phone
 /// app's or not: a process that writes the app's lock with its pid and the
 /// build given, then waits, run by a shell that goes on once it ends, as
@@ -3773,10 +3892,11 @@ console.log("whole=" + vm.runInContext("state.full", ctx));
     );
 }
 
-/// Settings' "Buzz the phone" (`phone_haptics`) reaches the phone with the
-/// drawer's snapshot, as `haptics`, on by default and false once turned off.
+/// Settings' "Buzz the phone" (`phone_haptics`) and "Draw Mermaid diagrams on
+/// the phone" (`phone_mermaid`) reach the phone with the drawer's snapshot,
+/// as `haptics` and `mermaid`, on by default and false once turned off.
 #[test]
-fn the_phone_reads_whether_to_buzz_with_the_tabs() {
+fn the_phone_reads_whether_to_buzz_and_draw_diagrams_with_the_tabs() {
     let server = TestServer::start();
     let mut client = server.attach(100, 30);
     client.wait_text("$");
@@ -3784,8 +3904,14 @@ fn the_phone_reads_whether_to_buzz_with_the_tabs() {
     let mut stream = watch(&server);
     let first = next_line(&mut stream, |v| v["tabs"].as_array().is_some());
     assert_eq!(first["haptics"], true, "{first}");
-    common::write_settings(&server.home, json!({ "phone_haptics": false }));
-    next_line(&mut stream, |v| v["haptics"] == false);
+    assert_eq!(first["mermaid"], true, "{first}");
+    common::write_settings(
+        &server.home,
+        json!({ "phone_haptics": false, "phone_mermaid": false }),
+    );
+    next_line(&mut stream, |v| {
+        v["haptics"] == false && v["mermaid"] == false
+    });
 }
 
 /// assets/phone/app.js's `buzz`, in Node over a stand-in for the page:
