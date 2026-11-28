@@ -1775,43 +1775,66 @@ function markdown(text) {
 // the page's CSP, which allows no inline style, stays as it is. Each source is
 // drawn once, kept for the redraws after.
 const MERMAID_KEPT = 50; // diagrams kept drawn, the oldest let go past it
-const MERMAID_RETRY_MS = 15000; // how long a box whose script didn't load waits to try again
-const MERMAID_TRIES = 4; // the tries a box makes at loading the script
+const MERMAID_RETRY_MS = 15000; // how long after the script didn't load it is fetched again
+const MERMAID_TRIES = 4; // the fetches of the script tried before giving up until the page loads again
 const drawn = new Map(); // source → { url } or { failed: true }
 const pending = new Map(); // source → the drawing under way, which a redraw meanwhile waits on too
 let mermaidLoad = null; // the script loading, then loaded
+const mermaidMissed = { at: 0, count: 0 }; // when the script last didn't load, and how many times, for every box alike
 let drawing = Promise.resolve(); // one diagram drawn at a time
 let diagrams = 0; // for each drawing's own id
 
 function diagram(source) {
   const box = el("div", { class: "diagram" }, el("pre", {}, el("code", {}, source)));
-  drawInto(box, source, 1);
+  drawInto(box, source);
   return box;
 }
 
 // A script that didn't load leaves the code as it is, with no line saying
 // the diagram can't be read, and the box tries again while it is shown.
-function drawInto(box, source, tries) {
+function drawInto(box, source) {
   const done = drawn.get(source);
   if (done) return showDiagram(box, done);
   if (!pending.has(source)) pending.set(source, drawMermaid(source).finally(() => pending.delete(source)));
   pending.get(source).then((d) => {
     if (!d.unloaded) return showDiagram(box, d);
-    if (tries < MERMAID_TRIES) setTimeout(() => { if (box.isConnected) drawInto(box, source, tries + 1); }, MERMAID_RETRY_MS);
+    if (mermaidMissed.count < MERMAID_TRIES) setTimeout(() => { if (box.isConnected) drawInto(box, source); }, MERMAID_RETRY_MS);
   });
 }
 
 // A list at its end when the picture arrives stays there once it has its
 // size, which the code shown before it didn't share.
+// One above what is being read grows without moving it, as turns loaded
+// above don't.
 function showDiagram(box, d) {
-  if (d.failed) {
-    if (!box.querySelector(".diagram-failed")) box.append(el("div", { class: "diagram-failed" }, "The diagram couldn't be drawn."));
-    return;
-  }
   const list = box.closest ? box.closest(".channel, .turn") : null;
   const atEnd = list && list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
-  const img = el("img", { src: d.url, alt: "A diagram", onload: () => { if (atEnd) list.scrollTop = list.scrollHeight; } });
-  box.replaceChildren(
+  // Its height changing by `change`, the list kept at its end, or on what
+  // it shows when the box starts above the list's top.
+  const keep = (change) => {
+    if (!list) return change();
+    const above = box.getBoundingClientRect().top < list.getBoundingClientRect().top;
+    const before = box.offsetHeight;
+    change();
+    if (atEnd) list.scrollTop = list.scrollHeight;
+    else if (above) list.scrollTop += box.offsetHeight - before;
+  };
+  if (d.failed) {
+    if (!box.querySelector(".diagram-failed")) keep(() => box.append(el("div", { class: "diagram-failed" }, "The diagram couldn't be drawn.")));
+    return;
+  }
+  let shownHeight = 0;
+  const img = el("img", {
+    src: d.url,
+    alt: "A diagram",
+    onload: () => {
+      if (!list) return;
+      const above = box.getBoundingClientRect().top < list.getBoundingClientRect().top;
+      if (atEnd) list.scrollTop = list.scrollHeight;
+      else if (above) list.scrollTop += box.offsetHeight - shownHeight;
+    },
+  });
+  keep(() => box.replaceChildren(
     el(
       "button",
       {
@@ -1826,7 +1849,8 @@ function showDiagram(box, d) {
       },
       img,
     ),
-  );
+  ));
+  shownHeight = box.offsetHeight;
 }
 
 // The app's colors, as a dark theme of Mermaid's.
@@ -1865,6 +1889,8 @@ const MERMAID_THEME = {
 };
 
 function loadMermaid() {
+  const missedLately = mermaidMissed.count >= MERMAID_TRIES || Date.now() - mermaidMissed.at < MERMAID_RETRY_MS;
+  if (!mermaidLoad && missedLately) return Promise.reject(new Error("Mermaid didn't load"));
   if (!mermaidLoad) {
     mermaidLoad = new Promise((resolve, reject) => {
       const script = el("script", {
@@ -1896,6 +1922,8 @@ function loadMermaid() {
     const loading = mermaidLoad;
     loading.catch(() => {
       if (mermaidLoad === loading) mermaidLoad = null;
+      mermaidMissed.at = Date.now();
+      mermaidMissed.count += 1;
     });
   }
   return mermaidLoad;

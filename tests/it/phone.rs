@@ -1899,6 +1899,8 @@ const good = "```mermaid\nflowchart LR\n  A --> B\n```";
   await settle();
   console.log("unloaded " + html(unloaded) + " loaded=" + loaded.length);
   unreachable = false;
+  // Tried again once the wait after a missed load has passed.
+  vm.runInContext("mermaidMissed.at = 0", ctx);
   const drawing = md(good);
   console.log("drawing " + html(drawing));
   await settle();
