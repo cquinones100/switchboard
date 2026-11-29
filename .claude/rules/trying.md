@@ -1,7 +1,13 @@
 ---
 paths:
-  - "src/**"
-  - "crates/**"
+  - "src/cmd/try_.rs"
+  - "src/cmd/try_sealed.rs"
+  - "src/cmd/try_tab.rs"
+  - "src/demo/**"
+  - "src/mux/**"
+  - "src/assets.rs"
+  - "src/setup/**"
+  - "src/paths.rs"
 ---
 
 # Trying a change, the demo and upgrades
