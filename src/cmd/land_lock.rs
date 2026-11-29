@@ -163,10 +163,9 @@ use crate::mux::socket;
 use crate::{util, worktree};
 
 /// How long a queue mutex left by a killed process stands before it is
-/// taken over.
-const STALE_MUTEX_MS: i64 = 10_000;
-/// How long a change to the queue waits on the mutex between tries, and how
-/// many tries it makes.
+/// taken over, how long a change waits on it between tries, and how many
+/// tries it makes.
+const STALE_MUTEX_MS: u128 = 10_000;
 const MUTEX_WAIT: Duration = Duration::from_millis(20);
 const MUTEX_TRIES: u32 = 500;
 /// `requeue`'s mark, in the worktree's own git directory.
@@ -665,6 +664,40 @@ fn tab_plan(item: &str) -> (Option<PathBuf>, usize) {
     )
 }
 
+/// Runs `change` holding the mutex directory `lock`, the one routine every
+/// landing queue is changed with (each target branch's, and the merge queue's
+/// `pr.queue`, src/merge_queue), so two changes made at once can't lose
+/// one; a mutex left by a killed process for over ten seconds is taken
+/// over. `what` names the queue when it stays locked.
+pub(crate) fn under_mutex<T>(
+    lock: &Path,
+    what: &str,
+    change: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    let mut tries = 0;
+    while let Err(e) = fs::create_dir(lock) {
+        if e.kind() != io::ErrorKind::AlreadyExists {
+            return Err(e);
+        }
+        let stale = fs::metadata(lock)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age.as_millis() > STALE_MUTEX_MS);
+        if stale {
+            let _ = fs::remove_dir_all(lock);
+        }
+        tries += 1;
+        if tries > MUTEX_TRIES {
+            return Err(io::Error::other(format!("{what} stayed locked")));
+        }
+        std::thread::sleep(MUTEX_WAIT);
+    }
+    let result = change();
+    let _ = fs::remove_dir_all(lock);
+    result
+}
+
 /// The lock and queue of one repository, from one of its worktrees.
 pub(crate) struct Lock {
     /// `<common git dir>/land.lock`, a directory, made to take the lock.
@@ -818,29 +851,7 @@ impl Lock {
         change: impl FnOnce(Vec<Value>) -> (Option<Vec<Value>>, T),
     ) -> io::Result<T> {
         let here = self.here.to_string_lossy().into_owned();
-        let mut tries = 0;
-        loop {
-            match fs::create_dir(&self.queue_mutex) {
-                Ok(()) => break,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    let stale = fs::metadata(&self.queue_mutex)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age.as_millis() as i64 > STALE_MUTEX_MS);
-                    if stale {
-                        let _ = fs::remove_dir_all(&self.queue_mutex);
-                    }
-                    tries += 1;
-                    if tries > MUTEX_TRIES {
-                        return Err(io::Error::other("the landing queue stayed locked"));
-                    }
-                    std::thread::sleep(MUTEX_WAIT);
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        let result = (|| {
+        under_mutex(&self.queue_mutex, "the landing queue", || {
             let read = util::read_json(&self.queue_file).unwrap_or(Value::Array(Vec::new()));
             let queue: Vec<Value> = read
                 .as_array()
@@ -874,9 +885,7 @@ impl Lock {
                 fs::rename(&temporary, &self.queue_file)?;
             }
             Ok(answer)
-        })();
-        let _ = fs::remove_dir_all(&self.queue_mutex);
-        result
+        })
     }
 
     /// Takes the lock when it is free (or its holder gone) and no live

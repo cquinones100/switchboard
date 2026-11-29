@@ -10,8 +10,9 @@
 //!
 //! The queue is a file in the main clone's git directory, `pr.queue`, shared
 //! by every worktree as `land-lock`'s landing queue is (src/cmd/land_lock.rs),
-//! and changed under a mutex directory beside it, `pr.mutex`, so a change
-//! made while the queue is read is never lost. It holds the PRs queued, in
+//! and changed under a mutex directory beside it, `pr.mutex`, through the
+//! one routine every landing queue is changed with (`land_lock::under_mutex`),
+//! so a change made while the queue is read is never lost. It holds the PRs queued, in
 //! order, each with the head it was queued at (the worktree's `HEAD`, the
 //! only commit of it a train tests) and the worktree, Claude session and
 //! pane that queued it
@@ -32,10 +33,8 @@
 pub mod serve;
 pub mod train;
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -46,12 +45,6 @@ pub const TRAIN_MAX: usize = 4;
 
 /// How many merged and dropped PRs the file remembers, for their tabs.
 const REMEMBERED: usize = 50;
-
-/// How long a mutex left by a killed process stands before it is taken over,
-/// how long a change waits between tries, and how many tries it makes.
-const STALE_MUTEX_MS: u128 = 10_000;
-const MUTEX_WAIT: Duration = Duration::from_millis(20);
-const MUTEX_TRIES: u32 = 500;
 
 /// The queue, as `pr.queue` keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,33 +308,10 @@ pub fn read(common: &Path) -> Queue {
         .unwrap_or_default()
 }
 
-/// Changes the queue under its mutex, writing it whole when it changed;
-/// one left behind by a killed process for over ten seconds is taken over.
+/// Changes the queue under its mutex, writing it whole when it changed,
+/// as `land-lock` changes every landing queue (`under_mutex`).
 pub fn change<T>(common: &Path, edit: impl FnOnce(&mut Queue) -> T) -> io::Result<T> {
-    let lock = mutex(common);
-    let mut tries = 0;
-    loop {
-        match fs::create_dir(&lock) {
-            Ok(()) => break,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                let stale = fs::metadata(&lock)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age.as_millis() > STALE_MUTEX_MS);
-                if stale {
-                    let _ = fs::remove_dir_all(&lock);
-                }
-                tries += 1;
-                if tries > MUTEX_TRIES {
-                    return Err(io::Error::other("the merge queue stayed locked"));
-                }
-                std::thread::sleep(MUTEX_WAIT);
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    let result = (|| {
+    crate::cmd::land_lock::under_mutex(&mutex(common), "the merge queue", || {
         let before = read(common);
         let mut queue = before.clone();
         let answer = edit(&mut queue);
@@ -349,9 +319,7 @@ pub fn change<T>(common: &Path, edit: impl FnOnce(&mut Queue) -> T) -> io::Resul
             util::write_atomic(file(common), util::json_compact(&queue))?;
         }
         Ok(answer)
-    })();
-    let _ = fs::remove_dir_all(&lock);
-    result
+    })
 }
 
 /// `land-lock queue-pr`, `dequeue-pr`, `move-pr`, `pr-status` and
@@ -535,6 +503,7 @@ pub fn move_pr(queue: &mut Queue, number: u64, way: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn pr(number: u64) -> Queued {
         Queued {
