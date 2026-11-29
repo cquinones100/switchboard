@@ -2407,7 +2407,13 @@ impl Autopilot {
         // then.
         let write = move |server: &mut dyn Ctx| {
             let issue = named;
-            if !server.part::<crate::autopilot::Autopilot>().writes_issues() {
+            // Run at once (landing without asking), autopilot runs now and
+            // was checked just above; answered later, it is checked again.
+            let writes = server
+                .parts()
+                .try_get::<Autopilot>()
+                .map(Autopilot::writes_issues);
+            if writes == Some(false) {
                 return;
             }
             if tokio::runtime::Handle::try_current().is_err() {
