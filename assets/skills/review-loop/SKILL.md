@@ -109,7 +109,7 @@ The round cap is 20 rounds in a tab of autopilot's hands-free mode (`@autopilot_
 
    With the setting off, in a tab that lands without asking, where `switchboard show @land` prints `1` (Settings' "Land without asking" as the tab opened, its menu, or autopilot's, which queue-and-clean reads), ask about none of them: fix a `medium` one you agree with as a `high` one is, and leave a `low` one as a `Known gap` line ("left by a landing without asking", with the impact), in a confirmation round too, so the landing never waits on a finding. Both go in the final report as usual.
 
-   A `rules` finding is a change that breaks one of the rules the reviewer was given (your CLAUDE.md and what it imports, and the repository's CLAUDE.md and AGENTS.md as the base has them). Triage it like any other: fix it, or dispute it when the rule doesn't apply to this change.
+   A `rules` finding is a change that breaks one of the rules the reviewer was given (your CLAUDE.md and what it imports, and the repository's CLAUDE.md, AGENTS.md and `.claude/rules/` files as the base has them). Triage it like any other: fix it, or dispute it when the rule doesn't apply to this change.
 
 4. Check for siblings before you commit a fix. When a finding points at one of several parallel paths, such as one call site of a shared helper, one handler among several that follow the same shape, or one of a pair like `query` and `cross_query`, grep for the others. Fix each sibling in the same round, or dispute each sibling by name in the notes file. A fix that lands on one path and leaves the others untouched is a new known gap, and the next round will report it as a broken commit claim.
 

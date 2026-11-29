@@ -2981,6 +2981,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "htmd",
+ "httparse",
  "hyper",
  "hyper-util",
  "image",

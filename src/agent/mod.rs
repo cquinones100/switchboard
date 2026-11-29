@@ -29,6 +29,7 @@
 
 pub mod hands_free;
 pub mod hook;
+pub mod http;
 pub mod prs;
 pub mod screen;
 mod serve;

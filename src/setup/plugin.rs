@@ -12,14 +12,14 @@
 //!   by build.rs), named `/switchboard:<name>`
 //!   by Claude Code, and `/<name>` too while no skill of a project's or of
 //!   yours has that name;
-//! - `hooks/hooks.json`: `assets/claude-settings.json`'s hooks as they are
-//!   (`switchboard hook <Event>`, how a tab knows its Claude's state), made
+//! - `hooks/hooks.json`: `assets/claude-settings.json`'s hooks but the tool
+//!   call's (`switchboard hook <Event>`, how a tab knows its Claude's state), made
 //!   from the asset here rather than kept twice, and a SessionStart hook
 //!   running `switchboard claude-context`, which gives the session
 //!   Switchboard's part of its instructions (src/cmd/claude_context.rs);
 //!   and, under `modules`, the plugin's hooks module, `hooks/switchboard.js`
 //!   (what Claude Code calls a mod, which it runs inside itself), which
-//!   registers the hooks of the two files below. Claude Code runs one hooks
+//!   registers the hooks of the three files below. Claude Code runs one hooks
 //!   module a plugin and refuses a second in the list, so this one imports
 //!   the others, each kept in a file of its own;
 //! - `hooks/statusline.js`: the statusline, whose `settings.read` hook puts
@@ -33,7 +33,13 @@
 //!   whose `tool.check` hook allows the few of the asset's `switchboard`
 //!   commands Switchboard's instructions run on any turn and refuses what
 //!   its deny rules name; the skills carry the rest of its rules in their
-//!   `allowed-tools`.
+//!   `allowed-tools`;
+//! - `hooks/agent.js`: the tool call's hooks (PreToolUse, PostToolUse,
+//!   PostToolUseFailure), sent from Claude Code's process to the server's
+//!   socket over HTTP (src/agent/http.rs) rather than a `switchboard hook`
+//!   process each call, with hands-free's deny and the landing push's ask
+//!   given back as Claude Code's verdict, and `switchboard hook` run as
+//!   before only when the server doesn't answer HTTP.
 //!
 //! A plugin's own settings can't hold a statusline or permission rules
 //! (Claude Code takes only `agent` from them), hence the modules; and the
@@ -83,8 +89,46 @@ const ENTRY_MODULE: &str = "switchboard.js";
 /// The statusline's file, beside the module that imports it.
 const STATUSLINE_MODULE: &str = "statusline.js";
 
+/// The tool call's hooks, sent from Claude Code's process rather than a
+/// command each (src/agent/http.rs), beside the module that imports it.
+const AGENT_MODULE: &str = "agent.js";
+
+/// `hooks/agent.js`'s source, its `MATCHERS` filled in by `agent_module`.
+const AGENT_SOURCE: &str = include_str!("agent.js");
+
+/// The line of `AGENT_SOURCE` that `agent_module` fills in.
+const AGENT_MATCHERS: &str = "const MATCHERS = {};";
+
+/// `hooks/agent.js`, with the matchers the asset gives each tool call's
+/// `switchboard hook`, so the module sends only what the asset hooks.
+pub fn agent_module() -> String {
+    let asset = super::claude_settings::ours();
+    let mut matchers = serde_json::Map::new();
+    for event in crate::agent::http::EVENTS {
+        let ours = format!("switchboard hook {event}");
+        let of_event: Vec<Value> = asset["hooks"][event]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|g| {
+                g["hooks"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|h| h["command"].as_str() == Some(&ours)))
+            })
+            .map(|g| json!(g["matcher"].as_str().unwrap_or("")))
+            .collect();
+        matchers.insert(event.to_string(), Value::Array(of_event));
+    }
+    AGENT_SOURCE.replacen(
+        AGENT_MATCHERS,
+        &format!("const MATCHERS = {};", Value::Object(matchers)),
+        1,
+    )
+}
+
 /// `hooks/switchboard.js`: the plugin's hooks module, which registers the
-/// statusline's hooks and the permissions', each imported from its file.
+/// statusline's hooks, the permissions' and the tool call's, each imported
+/// from its file.
 pub fn entry_module() -> String {
     format!(
         "// Switchboard's hooks module, written by `switchboard setup`
@@ -92,10 +136,12 @@ pub fn entry_module() -> String {
 // this one registers each of Switchboard's, kept in files of their own.
 import {{ register as statusline }} from './{STATUSLINE_MODULE}';
 import {{ register as permissions }} from './{}';
+import {{ register as agent }} from './{AGENT_MODULE}';
 
 export function register(on) {{
   statusline(on);
   permissions(on);
+  agent(on);
 }}
 ",
         super::permissions::MODULE
@@ -113,11 +159,13 @@ pub fn dir() -> PathBuf {
     paths::plugin_dir()
 }
 
-/// `hooks/hooks.json`: the asset's hooks, the instructions as a session
-/// starts, and the plugin's hooks module.
+/// `hooks/hooks.json`: the asset's hooks but the tool call's, which the
+/// plugin's hooks module sends (`AGENT_MODULE`), the instructions as a
+/// session starts, and the module.
 pub fn hooks() -> Value {
     let mut hooks = super::claude_settings::ours()["hooks"].clone();
     if let Some(events) = hooks.as_object_mut() {
+        drop_sent(events);
         let start = events
             .entry("SessionStart")
             .or_insert_with(|| Value::Array(Vec::new()));
@@ -126,6 +174,27 @@ pub fn hooks() -> Value {
         }
     }
     json!({ "hooks": hooks, "modules": [format!("./{ENTRY_MODULE}")] })
+}
+
+/// The tool call's events without Switchboard's own command for each,
+/// which the hooks module sends instead; anything else the asset hooks on
+/// them stays.
+fn drop_sent(events: &mut serde_json::Map<String, Value>) {
+    for event in crate::agent::http::EVENTS {
+        let ours = format!("switchboard hook {event}");
+        let Some(Value::Array(groups)) = events.get_mut(event) else {
+            continue;
+        };
+        for group in groups.iter_mut() {
+            if let Some(Value::Array(actions)) = group.get_mut("hooks") {
+                actions.retain(|a| a["command"].as_str() != Some(ours.as_str()));
+            }
+        }
+        groups.retain(|g| g["hooks"].as_array().is_some_and(|a| !a.is_empty()));
+        if groups.is_empty() {
+            events.shift_remove(event);
+        }
+    }
 }
 
 /// `.claude-plugin/plugin.json`.
@@ -185,18 +254,22 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
         .into_iter()
         .map(|(path, bytes)| (format!("skills/{path}"), bytes))
         .collect();
-    files.push((
-        "hooks/hooks.json".into(),
-        format!("{}\n", util::json_pretty(&hooks())).into_bytes(),
-    ));
-    files.push((format!("hooks/{ENTRY_MODULE}"), entry_module().into_bytes()));
+    // The modules first, then the entry that imports them and the hooks.json
+    // that drops the commands they replace, so a write that fails midway
+    // never leaves an entry naming a module that isn't there.
     files.push((
         format!("hooks/{STATUSLINE_MODULE}"),
         statusline_module().into_bytes(),
     ));
+    files.push((format!("hooks/{AGENT_MODULE}"), agent_module().into_bytes()));
     files.push((
         format!("hooks/{}", super::permissions::MODULE),
         super::permissions::module().into_bytes(),
+    ));
+    files.push((format!("hooks/{ENTRY_MODULE}"), entry_module().into_bytes()));
+    files.push((
+        "hooks/hooks.json".into(),
+        format!("{}\n", util::json_pretty(&hooks())).into_bytes(),
     ));
     files.push((
         ".claude-plugin/plugin.json".into(),
@@ -315,8 +388,17 @@ pub fn write_to(dir: &Path, r: &mut Report) -> Result<()> {
     let files = files();
     let mut failed = Vec::new();
     let mut written = 0;
+    // The hooks' files are in the order each relies on the ones before
+    // (`files`), so once one fails the rest of them stay as they were.
+    let mut hooks_failed = false;
     for (rel, bytes) in &files {
         let file = dir.join(rel);
+        if hooks_failed && rel.starts_with("hooks/") {
+            failed.push(format!(
+                "{rel} (left as it was, an earlier hook file failing)"
+            ));
+            continue;
+        }
         if fs::read(&file).is_ok_and(|now| now == *bytes) {
             continue;
         }
@@ -324,6 +406,7 @@ pub fn write_to(dir: &Path, r: &mut Report) -> Result<()> {
             && let Err(e) = util::write_atomic(&file, bytes)
         {
             failed.push(format!("{rel} ({e})"));
+            hooks_failed |= rel.starts_with("hooks/");
             continue;
         }
         written += 1;
@@ -533,11 +616,65 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_call_hook_of_the_asset_s_own_besides_switchboard_s_stays() {
+        let mut events = json!({
+            "PreToolUse": [
+                {"hooks": [{"type": "command", "command": "switchboard hook PreToolUse"}]},
+                {"matcher": "Bash", "hooks": [
+                    {"type": "command", "command": "switchboard hook PreToolUse"},
+                    {"type": "command", "command": "other"}
+                ]}
+            ],
+            "PostToolUse": [{"hooks": [{"type": "command", "command": "switchboard hook PostToolUse"}]}],
+            "Stop": [{"hooks": [{"type": "command", "command": "switchboard hook Stop"}]}]
+        });
+        drop_sent(events.as_object_mut().unwrap());
+        assert_eq!(
+            events,
+            json!({
+                "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "other"}]}],
+                "Stop": [{"hooks": [{"type": "command", "command": "switchboard hook Stop"}]}]
+            })
+        );
+    }
+
+    #[test]
+    fn the_hooks_module_sends_a_tool_call_only_where_the_asset_s_matchers_take_it() {
+        assert!(AGENT_SOURCE.contains(AGENT_MATCHERS));
+        let module = agent_module();
+        assert!(
+            !module.contains(AGENT_MATCHERS),
+            "the matchers are filled in"
+        );
+        let asset = super::super::claude_settings::ours();
+        for event in crate::agent::http::EVENTS {
+            let matcher = asset["hooks"][event][0]["matcher"].as_str().unwrap();
+            assert!(
+                module.contains(&format!("\"{event}\":[{}]", json!(matcher))),
+                "{event}'s matcher reaches the module"
+            );
+        }
+    }
+
+    #[test]
     fn its_hooks_are_the_asset_s_and_the_instructions_as_a_session_starts() {
         let asset = super::super::claude_settings::ours();
         let ours = hooks();
         let events = ours["hooks"].as_object().unwrap();
+        // A tool call's hooks start no process: the module sends them.
+        let sent = crate::agent::http::EVENTS;
+        for event in sent {
+            assert!(
+                asset["hooks"].get(event).is_some(),
+                "{event} is the asset's"
+            );
+            assert!(!events.contains_key(event), "{event} has no command");
+        }
+        assert!(entry_module().contains(&format!("from './{AGENT_MODULE}'")));
         for (event, groups) in asset["hooks"].as_object().unwrap() {
+            if sent.contains(&event.as_str()) {
+                continue;
+            }
             let mine = events[event].as_array().unwrap();
             for group in groups.as_array().unwrap() {
                 assert!(
@@ -552,6 +689,7 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .keys()
+                .filter(|e| !sent.contains(&e.as_str()))
                 .collect::<Vec<_>>(),
             "no event of its own"
         );
