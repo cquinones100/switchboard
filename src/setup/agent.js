@@ -40,6 +40,13 @@ function hooked(event, tool) {
 // The asks the server answered, by the call they are for, until its check.
 const asks = new Map();
 
+// The call an ask is kept under: its id, else its tool and input, so an
+// ask is never dropped for a call that comes without one.
+function callKey(e) {
+  if (e.tool_use_id) return `id:${e.tool_use_id}`;
+  return `call:${e.tool}:${JSON.stringify(toolInput(e))}`;
+}
+
 async function env($) {
   const [named, state, home, pane, helper] = await Promise.all([
     $.env.get('SWITCHBOARD'),
@@ -102,12 +109,17 @@ function parse(text) {
   }
 }
 
+// The tool's input as `tool.check` has it (`e.input`, as
+// src/setup/permissions.js reads it), else the call's own fields.
+function toolInput(e) {
+  const { tool, tool_use_id, agentId, requestMeta, consent, input, ...rest } = e;
+  return input && typeof input === 'object' ? input : rest;
+}
+
 // PreToolUse's JSON, as Claude Code gives a command hook.
 async function preToolUse($, e) {
-  // The tool's input as `tool.check` has it (`e.input`, as
-  // src/setup/permissions.js reads it), else the call's own fields.
-  const { tool, tool_use_id, agentId, requestMeta, consent, input: given, ...rest } = e;
-  const input = given && typeof given === 'object' ? given : rest;
+  const { tool, tool_use_id, agentId } = e;
+  const input = toolInput(e);
   const [session_id, cwd, info] = await Promise.all([
     $.session.id(),
     $.session.cwd(),
@@ -138,17 +150,23 @@ export function register(on) {
     }
     const reason = out?.permissionDecisionReason ?? '';
     if (out?.permissionDecision === 'deny') return { deny: reason };
-    if (out?.permissionDecision === 'ask' && e.tool_use_id) asks.set(e.tool_use_id, reason);
+    const key = callKey(e);
+    if (out?.permissionDecision === 'ask') asks.set(key, reason);
     try {
       return await next(e);
     } finally {
-      if (e.tool_use_id) asks.delete(e.tool_use_id);
+      asks.delete(key);
     }
   });
   on('tool.check', async ($, e, next) => {
     const verdict = await next(e);
-    if (!e.tool_use_id || !asks.has(e.tool_use_id) || verdict?.decision === 'deny') return verdict;
-    return { decision: 'ask', reason: asks.get(e.tool_use_id) };
+    const key = callKey(e);
+    if (!asks.has(key) || verdict?.decision === 'deny') return verdict;
+    // Marked as a hook's, as the command hook's ask was, so it is never the
+    // plain ask auto mode's classifier rules on (`plainAsk` in
+    // src/setup/permissions.js) and the user is asked whatever an allow
+    // rule says.
+    return { decision: 'ask', reason: asks.get(key), hook: 'switchboard:PreToolUse' };
   });
   on('classic.PostToolUse', async ($, e, next) => {
     if (hooked('PostToolUse', e.tool_name)) await send($, 'PostToolUse', e);
