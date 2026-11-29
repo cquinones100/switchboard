@@ -16,6 +16,7 @@
 //! they give; this only reaches the server for it. New with the phone's
 //! panel.
 
+use crate::mux::part::Ctx as _;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -156,7 +157,7 @@ impl Server {
     /// Pause or Resume first while autopilot works, as mission control's
     /// menu lists it, then what `view_acts` gives that the phone keeps.
     fn phone_view_options(&self, view: &View) -> Vec<(Offered, ViewOption)> {
-        let mode = &self.part::<crate::autopilot::Autopilot>().mode;
+        let mode = &self.autopilot_mode();
         let pilot =
             (view.id == ViewId::Autopilot && settings::is_on("autopilot") && mode.on).then(|| {
                 let pause = !mode.paused;

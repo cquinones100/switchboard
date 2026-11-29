@@ -282,6 +282,13 @@ impl Ctx for Server {
         &self.sources
     }
 
+    fn autopilot_mode(&self) -> crate::autopilot::Mode {
+        match self.parts.try_get::<crate::autopilot::Autopilot>() {
+            Some(autopilot) => autopilot.mode.clone(),
+            None => crate::autopilot::Mode::read(&crate::paths::state_dir()),
+        }
+    }
+
     fn autopilot(&self) -> &crate::autopilot::Autopilot {
         self.part::<crate::autopilot::Autopilot>()
     }

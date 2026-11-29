@@ -890,7 +890,7 @@ impl Notes {
     /// file is there.
     fn note_and_why(&self, ctx: &dyn Ctx, tab: TabId) -> Option<(String, Why)> {
         let dir = store::notes_dir();
-        let mode = &ctx.autopilot().mode;
+        let mode = ctx.autopilot_mode();
         let working = (settings::is_on("autopilot") && mode.on && !mode.note.is_empty())
             .then_some(mode.note.as_str());
         by_precedence(

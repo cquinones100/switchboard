@@ -159,6 +159,12 @@ impl Parts {
         self.slot_mut(id)?.part.as_deref_mut()
     }
 
+    /// A part by its type, `None` while it runs.
+    pub fn try_get<P: Part>(&self) -> Option<&P> {
+        let part: &dyn Any = self.get_dyn(TypeId::of::<P>())?;
+        part.downcast_ref::<P>()
+    }
+
     /// A part by its type. Panics when it isn't registered, or is the part
     /// running now, which reaches itself through `self` instead.
     pub fn get<P: Part>(&self) -> &P {
@@ -322,6 +328,9 @@ pub trait Ctx {
     fn plan_looked_for(&mut self, tab: TabId, looking: bool);
     /// Autopilot's state (src/autopilot).
     fn autopilot(&self) -> &crate::autopilot::Autopilot;
+    /// Autopilot's mode: as it holds it, else, while autopilot runs (a tab
+    /// it closes reaching Notes), as it last wrote it.
+    fn autopilot_mode(&self) -> crate::autopilot::Mode;
     /// What GitHub and Linear's lookups last said (src/sources).
     fn sources(&self) -> &crate::sources::Sources;
     /// What the tabs' names were last made from (src/tabs).

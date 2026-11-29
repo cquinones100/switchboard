@@ -2244,7 +2244,11 @@ impl Server {
 
     fn take_tab_out(&mut self, tab: TabId) {
         self.notify(move |p: &mut crate::usage::Usage, ctx| p.tab_closing(ctx, tab));
-        self.notify(move |this: &mut crate::autopilot::Autopilot, ctx| this.tab_closing(ctx, tab));
+        // Its options as it closes, since autopilot may be told once the
+        // tab is gone (a tab it closes itself).
+        if let Some(opts) = self.tabs.get(&tab).map(|t| t.opts.clone()) {
+            self.notify(move |this: &mut crate::autopilot::Autopilot, _| this.tab_closing(&opts));
+        }
         self.tabs.remove(&tab);
         if self.notices.contains_key(crate::agent::READY_SOURCE) {
             self.ready_notices();

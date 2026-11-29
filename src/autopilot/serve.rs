@@ -2506,15 +2506,12 @@ impl Autopilot {
     /// its claim there, saying so, unless autopilot's own landing pushed it,
     /// which keeps the claim until `switchboard item-done` closes the issue, so the landed
     /// work isn't taken again elsewhere while the issue stays open.
-    pub fn tab_closing(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
-        let Some(t) = ctx.tab(tab) else {
-            return;
-        };
-        let set = |k: &str| t.opts.get(k).is_some_and(|v| !v.trim().is_empty());
+    pub fn tab_closing(&mut self, opts: &std::collections::BTreeMap<String, String>) {
+        let set = |k: &str| opts.get(k).is_some_and(|v| !v.trim().is_empty());
         if !set(OPENED) {
             return;
         }
-        let Some(issue) = t.opts.get(ISSUE).filter(|v| !v.trim().is_empty()).cloned() else {
+        let Some(issue) = opts.get(ISSUE).filter(|v| !v.trim().is_empty()).cloned() else {
             return;
         };
         // Pushed by autopilot's landing: kept until item-done closes the

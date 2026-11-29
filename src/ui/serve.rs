@@ -8,6 +8,7 @@
 //! palette (palette.sh) and the list of keys, and the `say` and `tip`
 //! commands.
 
+use crate::mux::part::Ctx as _;
 use crate::mux::part::CtxExt;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -1427,11 +1428,9 @@ impl Server {
         let code = crate::mux::keys::Action::View(crate::views::Command::OpenCode);
         let code_view = on("code_view");
         entries.retain(|e| code_view || e.action != code);
-        if self.part::<crate::autopilot::Autopilot>().mode.on {
-            palette::autopilot_on(
-                &mut entries,
-                &self.part::<crate::autopilot::Autopilot>().mode.note,
-            );
+        let mode = self.autopilot_mode();
+        if mode.on {
+            palette::autopilot_on(&mut entries, &mode.note);
         }
         let recent = palette::read_recent();
         let entries = palette::recent_first(entries, &recent);
