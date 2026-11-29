@@ -1,6 +1,6 @@
 //! A workspace's emoji on the server: what was loaded of each name, and one
 //! load off the task for the names a draw wants that aren't held, so the
-//! Slack view asks `Server::slack_emoji` as it draws and gets each picture
+//! Slack view asks `SlackEmojis::slack_emoji` as it draws and gets each picture
 //! once it is there, every client drawn again as they arrive. A name held is
 //! loaded again once `KEEP` runs out; a load that failed is tried again
 //! after `RETRY_MS`, not on every draw.

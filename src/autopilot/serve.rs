@@ -17,7 +17,7 @@
 //! checks (`Pilot::check`). Reading the queue starts git, so it runs off the
 //! task and answers with its `Event::Part`; the tab for the item found is
 //! opened back on it, in the session used last, as the palette's "Start
-//! work on a note's checklist items" opens one (`Server::open_work_tab`).
+//! work on a note's checklist items" opens one (`StartWork::open_work_tab`).
 //!
 //! The note is followed by its stable ID (crates/notes/src/id.rs): each tick reads
 //! the ID at the note's path (its last bytes, again only once the file

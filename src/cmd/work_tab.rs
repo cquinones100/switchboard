@@ -5,7 +5,7 @@
 //! it gathers what new-tab.zsh, wt-open.zsh, wtb-open.zsh, wtpr-open.zsh
 //! and wtn-open.zsh each did for themselves.
 //!
-//! On the server, `Server::open_work_tab` opens every work tab, whoever
+//! On the server, `StartWork::open_work_tab` opens every work tab, whoever
 //! asks (the workspace's keys, mission control's menus, the Extras view,
 //! autopilot, and the phone app through `open_work_tab_in`), from a `Work`,
 //! whose `command` is also what `wt-batch` asks the server's `new-tab` to

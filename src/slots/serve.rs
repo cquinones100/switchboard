@@ -1,6 +1,6 @@
 //! The queue for heavy work on the server: `switchboard slot-report`, which
 //! the stand-ins in the panes send as a command starts waiting, takes its
-//! slot and lets it go, kept in `Server::slots`, and the tick's check that
+//! slot and lets it go, kept in the `slots::Board` part, and the tick's check that
 //! each reporting process still runs, so one killed before it said so
 //! leaves no tab marked waiting. The sidebar, the cards and the Resources
 //! view read the board; nothing here reads a lock file.

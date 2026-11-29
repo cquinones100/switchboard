@@ -305,7 +305,7 @@ pub struct Snapshot {
     /// The Slack files' pictures read and decoded, by file ID.
     pub slack_pictures: HashMap<String, diagrams::Ready>,
     /// What the Slack workspace's own emoji the Slack board shows are,
-    /// those loaded, by name (`Server::slack_emoji`).
+    /// those loaded, by name (`SlackEmojis::slack_emoji`).
     pub slack_emoji: HashMap<String, crate::day::slack_emoji::Custom>,
     /// Today's Calendar and the Tickets, unfiltered, for the Slack board's
     /// From your work.

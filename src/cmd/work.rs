@@ -25,9 +25,9 @@
 //! found from the files under `.git` alone, so the list starts no process.
 //!
 //! What has to read the disk, the clipboard or git is done off the server's
-//! task and comes back as `Event::Work`, so a slow clipboard or a large
+//! task and comes back as `Event::Run`, so a slow clipboard or a large
 //! cache never holds up drawing. Each work tab opens through
-//! `Server::open_work_tab` (src/cmd/work_tab.rs), where the scripts typed
+//! `StartWork::open_work_tab` (src/cmd/work_tab.rs), where the scripts typed
 //! the command into the new tab's shell; the tabs go at the end, in the
 //! order asked for, and the first is brought to the front.
 

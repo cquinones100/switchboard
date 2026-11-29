@@ -89,7 +89,7 @@ const IN_THE_NOTE: &str = "in the note";
 const CONVERSATION: &str = "from the conversation";
 
 /// The mission control view in front of a client, as the link, tab and
-/// media commands read it (`Server::view_in_front`).
+/// media commands read it (`Views::in_front`).
 struct InFront {
     title: String,
     slack: bool,
