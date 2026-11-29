@@ -367,8 +367,11 @@ impl Updates {
         .body(super::offer_text(newer, current, util::now_secs()));
         let tag = newest.tag.clone();
         let then = Box::new(move |ctx: &mut dyn Ctx, c: ClientId, outcome: Outcome| {
-            // Closed by a newer look: no answer, so it asks again.
-            let updates = ctx.part_mut::<Updates>();
+            // Closed by a newer look (`offer`, running now): no answer, so it
+            // asks again.
+            let Some(updates) = ctx.parts_mut().try_get_mut::<Updates>() else {
+                return;
+            };
             if updates.prompt.as_ref().map(|p| p.serial) != Some(serial) {
                 return;
             }

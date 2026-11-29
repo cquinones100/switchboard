@@ -147,7 +147,9 @@ impl Board {
     /// Every client drawn again: the waiting tab's row, the cards and the
     /// Resources view all show the slots.
     fn dirty_slots(&mut self, ctx: &mut dyn Ctx) {
-        ctx.usage_slots_changed();
+        // The Resources view reads the slots, which run now: told once they
+        // are back.
+        ctx.when_back::<Board>(|ctx| ctx.usage_slots_changed());
         ctx.redraw_everywhere();
     }
 }

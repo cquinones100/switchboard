@@ -165,6 +165,12 @@ impl Parts {
         part.downcast_ref::<P>()
     }
 
+    /// A part by its type to change, `None` while it runs.
+    pub fn try_get_mut<P: Part>(&mut self) -> Option<&mut P> {
+        let part: &mut dyn Any = self.get_dyn_mut(TypeId::of::<P>())?;
+        part.downcast_mut::<P>()
+    }
+
     /// A part by its type. Panics when it isn't registered, or is the part
     /// running now, which reaches itself through `self` instead.
     pub fn get<P: Part>(&self) -> &P {
