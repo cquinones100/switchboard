@@ -1,17 +1,12 @@
 ---
 paths:
+  - "src/**"
+  - "crates/**"
   - "assets/skills/**"
   - ".claude/skills/**"
-  - "src/assets.rs"
   - "tests/it/skill_path.rs"
   - "assets/claude-settings.json"
-  - "src/cmd/worktree_from_note.rs"
-  - "src/cmd/worktree_from_ticket.rs"
-  - "src/autopilot/issues.rs"
-  - "src/cmd/work.rs"
-  - "src/cmd/skill_path.rs"
   - "build.rs"
-  - "src/setup/**"
 ---
 
 # Skills

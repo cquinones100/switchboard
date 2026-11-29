@@ -1,8 +1,7 @@
 ---
 paths:
+  - "src/**"
   - "crates/**"
-  - "src/diff/**"
-  - "src/notes/**"
   - "Cargo.toml"
   - "assets/settings.json"
 ---
