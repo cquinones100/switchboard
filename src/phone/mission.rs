@@ -11,8 +11,8 @@
 //! refuses both. The Usage view goes as its board's numbers
 //! (`views::usage_json`), worked out again at most once a minute for it, and
 //! refuses both commands: nothing on it acts. The Autopilot view goes
-//! with its run (`Server::autopilot_board`) for its card (board 200), and
-//! its Pause and Resume run through `Server::autopilot_pause`. `phone::views` sorts what
+//! with its run (`Autopilot::board`) for its card (board 200), and
+//! its Pause and Resume run through `Autopilot::pause`. `phone::views` sorts what
 //! they give; this only reaches the server for it. New with the phone's
 //! panel.
 
@@ -67,7 +67,7 @@ struct Offered {
 
 /// What an option of a view's own menu does on the phone: one of
 /// mission control's `view_acts`, or the Autopilot view's Pause (`true`)
-/// or Resume, run through `Server::autopilot_pause` as mission control's
+/// or Resume, run through `Autopilot::pause` as mission control's
 /// and the Slack relay's are.
 enum ViewOption {
     Whole(view_acts::Whole),

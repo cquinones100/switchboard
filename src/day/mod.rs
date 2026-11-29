@@ -3,7 +3,7 @@
 //! notes written for you (the morning's standup), with the notifications
 //! each gives.
 //!
-//! The server keeps a `Day` and calls `Server::day_tick` on every tick:
+//! The server keeps a `Day` as a part the registry ticks (src/mux/part/):
 //! anything that reaches out (the calendar feed, Slack through Claude's
 //! connector, GitHub and Linear for the standup, `claude -p` for its
 //! summary, git for your commits) runs in a background task

@@ -670,7 +670,7 @@ impl Autopilot {
         }
     }
 
-    /// Notes' M-p, the repository picked (`Server::work_note`): mission
+    /// Notes' M-p, the repository picked (`Autopilot::work_note`): mission
     /// control's tabs, then the mode's settings box for `note`.
     pub fn work_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: &Path, note: String) {
         ctx.when_back::<Autopilot>(move |ctx| ctx.open_mission(client, super::opening()));

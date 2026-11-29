@@ -248,7 +248,7 @@ impl Action {
             "down" => Some(Direction::Down),
             _ => None,
         };
-        // A part's command, by its name (src/mux/part.rs).
+        // A part's command, by its name (src/mux/part/).
         if let Some((_, action)) = super::part::commands()
             .iter()
             .find(|(_, a)| a.name() == name)
@@ -913,8 +913,6 @@ impl Action {
         }
     }
 
-    /// The commands no key is bound to by default, which the palette lists
-    /// with none (tmux.conf's `palette` key table).
     /// The key a part's command is bound to by default: the views', the
     /// diff's, Notes' and the rest's own; autopilot's, routines', updates'
     /// and your files' commands are the palette's alone.
@@ -928,6 +926,8 @@ impl Action {
         }
     }
 
+    /// The commands no key is bound to by default, which the palette lists
+    /// with none (tmux.conf's `palette` key table).
     pub fn palette_only() -> Vec<Action> {
         [
             Action::ResetTips,
@@ -1036,7 +1036,7 @@ impl Default for Bindings {
         bind("M-j", FindTab);
         bind("M-o", ReviveWorktree);
         bind("M-T", ReopenLastTab);
-        // The parts' commands their keys bind by default (src/mux/part.rs).
+        // The parts' commands their keys bind by default (src/mux/part/).
         for (_, action) in super::part::commands() {
             if let Some(k) = action.default_key() {
                 bind(k, action.clone());

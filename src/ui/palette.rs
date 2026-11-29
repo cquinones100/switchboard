@@ -230,7 +230,7 @@ pub fn autopilot_on(entries: &mut [Entry], note: &str) {
 /// What a command listed only while Notes is in front does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotesPick {
-    /// Autopilot working the note, by its path (`Server::work_note`).
+    /// Autopilot working the note, by its path (`Autopilot::work_note`).
     WorkNote(String),
     /// One of the app's own palette commands, by its words, run in the app
     /// (`run` on its socket).

@@ -863,7 +863,7 @@ pub trait Ctx {
     /// The session a tab belongs to.
     fn session_of_tab(&self, tab: crate::mux::TabId) -> Option<&crate::mux::server::Session>;
 
-    /// Notes' M-p, the repository picked (`Server::work_note`): mission
+    /// Notes' M-p, the repository picked (`Autopilot::work_note`): mission
     /// control's tabs, then the mode's settings box for `note`.
     fn autopilot_work_note(
         &mut self,

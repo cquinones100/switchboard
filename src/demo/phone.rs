@@ -1315,7 +1315,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
     ]
 }
 
-/// Autopilot's run as `Server::autopilot_board` answers it, made up:
+/// Autopilot's run as `Autopilot::board` answers it, made up:
 /// three tabs at once, $4.10 of a $20 limit spent, done by about two
 /// hours from now; paused since now when `paused`.
 pub fn autopilot_run(now_ms: i64, paused: bool) -> Value {

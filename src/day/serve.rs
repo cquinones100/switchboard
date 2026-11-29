@@ -166,7 +166,7 @@ pub struct Day {
 pub type Playable = (String, String, std::path::PathBuf, bool);
 
 /// What the Slack board draws beyond its items for its chosen message
-/// (`Server::slack_extras`).
+/// (`Day::slack_extras`).
 #[derive(Default)]
 pub struct SlackExtras {
     /// Its thread, once read.

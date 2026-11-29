@@ -577,7 +577,7 @@ fn no_tab() -> Response {
     refused(NO_TAB.0, NO_TAB.1)
 }
 
-/// A made-up run at its spend limit, as `Server::autopilot_board` says it.
+/// A made-up run at its spend limit, as `Autopilot::board` says it.
 fn limit(run: &mut Value) {
     run["limited"] = json!(true);
     run["spent"] = run["limit"].clone();

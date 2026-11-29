@@ -970,7 +970,7 @@ impl Server {
     }
 
     /// What the Slack board in front draws beyond its items: the chosen
-    /// message's thread and its pictures (`Server::slack_extras`), and the
+    /// message's thread and its pictures (`Day::slack_extras`), and the
     /// photos of the people it shows.
     fn slack_board_extras(&mut self, m: &mut Mission) {
         // A Slack cell without the focus, among views shown at once, shows

@@ -1,6 +1,6 @@
 //! People's photos on the server: what was loaded of each, and a load off
 //! the task for one not yet asked for, so whatever draws an avatar asks
-//! `Server::photo` on every draw and gets the photo once it is there,
+//! `Photos::photo` on every draw and gets the photo once it is there,
 //! every client drawn again as one arrives. A photo held is loaded again
 //! once it is due, when its cache's `KEEP` runs out, `RETRY_MS`
 //! after an old one kept because fetching it again failed, the one held

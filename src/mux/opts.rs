@@ -1,7 +1,7 @@
 //! Tabs' and panes' options as the parts read and set them, moving a client
 //! to a pane or a tab in whichever session it is, and `press`, the server's
 //! command that types keys into a pane (src/notes/serve.rs until the parts
-//! moved onto Ctx, src/mux/part.rs).
+//! moved onto Ctx, src/mux/part/).
 
 use std::path::PathBuf;
 
