@@ -1,12 +1,9 @@
 ---
 paths:
+  - "src/**"
+  - "crates/**"
   - "assets/settings.json"
-  - "src/settings.rs"
-  - "src/usage/**"
-  - "src/files/**"
-  - "src/paths.rs"
   - "assets/switchboard.md"
-  - "src/links.rs"
   - "README.md"
   - "docs/guide.md"
 ---

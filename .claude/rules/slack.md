@@ -1,9 +1,7 @@
 ---
 paths:
-  - "src/relay/**"
-  - "src/day/**"
-  - "src/connector.rs"
-  - "src/remote/**"
+  - "src/**"
+  - "crates/**"
 ---
 
 # The Slack relay and Claude's connectors

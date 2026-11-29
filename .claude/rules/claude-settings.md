@@ -1,13 +1,10 @@
 ---
 paths:
+  - "src/**"
+  - "crates/**"
   - "assets/claude-settings.json"
   - "assets/switchboard.md"
-  - "src/setup/**"
-  - "src/agent/**"
-  - "src/cmd/claude_context.rs"
-  - "src/coordinator/**"
   - ".claude/settings.json"
-  - "src/mux/server.rs"
 ---
 
 # Claude's state and Claude Code's settings

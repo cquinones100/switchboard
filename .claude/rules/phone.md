@@ -1,11 +1,8 @@
 ---
 paths:
-  - "src/phone/**"
-  - "src/remote/**"
-  - "src/relay/**"
+  - "src/**"
+  - "crates/**"
   - "assets/phone/**"
-  - "src/demo/phone.rs"
-  - "src/platform/**"
 ---
 
 # The phone app and remote front-ends
