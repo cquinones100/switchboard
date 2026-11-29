@@ -82,6 +82,9 @@ aws-lc-rs = { version = "1", optional = true }
 webpki-roots = { version = "1", optional = true }
 base64 = { version = "0.22", optional = true }
 tower-service = { version = "0.3", optional = true }
+# Reading the hooks module's requests on the server's socket
+# (src/agent/http.rs).
+httparse = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # The multiplexer: each pane's PTY and terminal emulator, and the screens
 # drawn into a cell buffer that is sent to each client as what changed.
