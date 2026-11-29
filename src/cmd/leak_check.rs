@@ -12,8 +12,11 @@
 //!   lines and lines starting with # left out), as whole words, any case;
 //! - Linear-style ticket IDs (a team key, a dash, a number) and PR numbers
 //!   written as a # and three digits or more, except in tests, whose IDs are
-//!   made up (and ABC-…, XYZ-…, #123 and #12345 anywhere, the made-up ones
-//!   the docs use);
+//!   made up, and in a minified file (a name ending `.min.js` or
+//!   `.min.css`), a vendored one whose hex colors and short names only
+//!   look like them (and ABC-…, XYZ-…, #123 and #12345 anywhere, the
+//!   made-up ones the docs use); elsewhere a # and
+//!   digits is taken for a color only as a color property's value;
 //! - home directory paths (/Users/<name>), email addresses (but noreply and
 //!   example ones), and token shapes (GitHub's, OpenAI-style sk-, Slack's,
 //!   Linear's).
@@ -189,10 +192,38 @@ pub fn is_test(file: &str) -> bool {
     TEST_DIR.is_match(file) || TEST_FILE.is_match(file)
 }
 
+/// Whether a file is minified, whose colors and short names look like IDs.
+pub fn is_minified(file: &str) -> bool {
+    file.ends_with(".min.js") || file.ends_with(".min.css")
+}
+
+/// Whose lines a line is, which decides which IDs and addresses are made up.
+#[derive(Clone, Copy)]
+enum Lines {
+    /// A test's, whose IDs and addresses at the big hosts are made up.
+    Test,
+    /// A minified file's, whose IDs aren't any.
+    Minified,
+    /// Anything else's, a commit message's among them.
+    Other,
+}
+
+impl Lines {
+    fn of(file: &str) -> Lines {
+        if is_test(file) {
+            Lines::Test
+        } else if is_minified(file) {
+            Lines::Minified
+        } else {
+            Lines::Other
+        }
+    }
+}
+
 /// What one line holds, `test` whether it is in a test's file: each hit's
 /// kind and text.
 pub fn hits_in(text: &str, test: bool, words: &[String]) -> Vec<(&'static str, String)> {
-    found_in(text, test, words)
+    found_in(text, if test { Lines::Test } else { Lines::Other }, words)
         .into_iter()
         .map(|(kind, shown, _)| (kind, shown))
         .collect()
@@ -200,7 +231,8 @@ pub fn hits_in(text: &str, test: bool, words: &[String]) -> Vec<(&'static str, S
 
 /// Each hit's kind, the text shown and the whole match (a token's shown
 /// cut short).
-fn found_in(text: &str, test: bool, words: &[String]) -> Vec<(&'static str, String, String)> {
+fn found_in(text: &str, lines: Lines, words: &[String]) -> Vec<(&'static str, String, String)> {
+    let test = matches!(lines, Lines::Test);
     let mut hits = Vec::new();
     for w in words {
         let Ok(re) = Regex::new(&format!("(?i){}", regex::escape(w))) else {
@@ -213,7 +245,7 @@ fn found_in(text: &str, test: bool, words: &[String]) -> Vec<(&'static str, Stri
             hits.push(("listed word", m[0].to_string(), m[0].to_string()));
         }
     }
-    if !test {
+    if matches!(lines, Lines::Other) {
         let ticket = |b: Option<char>, a: Option<char>| {
             !b.is_some_and(|c| word(c) || c == '-') && !a.is_some_and(word)
         };
@@ -337,7 +369,7 @@ pub fn hits(diff: &str, log: &str, words: &[String]) -> Vec<Hit> {
         if file.is_empty() {
             continue;
         }
-        for (kind, text, whole) in found_in(added, is_test(&file), words) {
+        for (kind, text, whole) in found_in(added, Lines::of(&file), words) {
             found.push(Hit {
                 shown: format!("{file}:{line}: {kind}: {text}"),
                 file: Some(file.clone()),
@@ -358,7 +390,7 @@ pub fn hits(diff: &str, log: &str, words: &[String]) -> Vec<Hit> {
             .split('\n')
             .filter(|l| !CLAUDE_TRAILER.is_match(l))
             .collect();
-        for (kind, text, whole) in found_in(&message.join("\n"), false, words) {
+        for (kind, text, whole) in found_in(&message.join("\n"), Lines::Other, words) {
             found.push(Hit {
                 shown: format!("commit {hash}: {kind}: {text}"),
                 file: None,
@@ -390,7 +422,7 @@ pub fn leave_out(
         let had = on_base.entry(file.clone()).or_insert_with(|| {
             let copy = base_copy(file).unwrap_or_default();
             copy.lines()
-                .flat_map(|line| found_in(line, is_test(file), words))
+                .flat_map(|line| found_in(line, Lines::of(file), words))
                 .map(|(kind, _, whole)| same(kind, &whole))
                 .collect()
         });
@@ -478,7 +510,7 @@ pub fn look(dir: Option<&Path>, range: &str) -> Result<Looked, String> {
 pub fn file_hits(name: &str, text: &str, words: &[String]) -> Vec<Hit> {
     let mut found: Vec<Hit> = Vec::new();
     for (i, row) in text.lines().enumerate() {
-        for (kind, shown, whole) in found_in(row, false, words) {
+        for (kind, shown, whole) in found_in(row, Lines::Other, words) {
             found.push(Hit {
                 shown: format!("{name}:{}: {kind}: {shown}", i + 1),
                 file: Some(name.to_string()),

@@ -475,6 +475,44 @@ fn a_rewritten_line_whose_id_the_base_has_passes_and_a_new_id_does_not() {
     );
 }
 
+fn added_to(file: &str, line: &str, words: &[String]) -> Vec<String> {
+    let diff = format!(
+        "diff --git a/{file} b/{file}\n--- /dev/null\n+++ b/{file}\n@@ -0,0 +1 @@\n+{line}\n"
+    );
+    hits(&diff, "", words)
+        .into_iter()
+        .map(|h| h.shown)
+        .collect()
+}
+
+#[test]
+fn a_minified_files_colors_and_short_names_are_no_ids() {
+    let line = r##"var c=["#000000","#006400"],n=Z-20;"##;
+    assert!(added_to("vendor/x.min.js", line, &[]).is_empty());
+    assert!(added_to("vendor/x.min.css", "a{color:#006400}b{x:#123456}", &[]).is_empty());
+    assert_eq!(
+        added_to("src/x.js", line, &[]),
+        [
+            "src/x.js:1: ticket ID: Z-20",
+            "src/x.js:1: PR number: #000000",
+            "src/x.js:1: PR number: #006400",
+        ]
+    );
+}
+
+#[test]
+fn a_minified_file_still_reports_a_home_path_and_a_listed_word() {
+    let words = vec!["AcmeCorp".to_string()];
+    let line = format!(r#"var p="{}/x",o="AcmeCorp";"#, home_path());
+    assert_eq!(
+        added_to("vendor/x.min.js", &line, &words),
+        [
+            "vendor/x.min.js:1: listed word: AcmeCorp".to_string(),
+            format!("vendor/x.min.js:1: home path: {}", home_path()),
+        ]
+    );
+}
+
 #[test]
 fn a_new_token_beside_one_the_base_has_is_kept() {
     let old = format!("ghp_{}", "a1B2".repeat(8));
