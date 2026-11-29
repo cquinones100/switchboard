@@ -104,11 +104,18 @@ function parse(text) {
 
 // PreToolUse's JSON, as Claude Code gives a command hook.
 async function preToolUse($, e) {
-  const { tool, tool_use_id, agentId, requestMeta, consent, ...input } = e;
-  const [session_id, cwd, info] = await Promise.all([$.session.id(), $.session.cwd(), $.session.info()]);
+  // The tool's input as `tool.check` has it (`e.input`, as
+  // src/setup/permissions.js reads it), else the call's own fields.
+  const { tool, tool_use_id, agentId, requestMeta, consent, input: given, ...rest } = e;
+  const input = given && typeof given === 'object' ? given : rest;
+  const [session_id, cwd, info] = await Promise.all([
+    $.session.id(),
+    $.session.cwd(),
+    $.session.info().catch(() => ({})),
+  ]);
   const payload = {
     session_id,
-    transcript_path: info.transcriptPath,
+    transcript_path: info?.transcriptPath,
     cwd,
     hook_event_name: 'PreToolUse',
     tool_name: tool,
@@ -122,7 +129,13 @@ async function preToolUse($, e) {
 export function register(on) {
   on('tool.call', async ($, e, next) => {
     if (!hooked('PreToolUse', e.tool)) return next(e);
-    const out = (await send($, 'PreToolUse', await preToolUse($, e)))?.hookSpecificOutput;
+    // A hook that fails never stops the call, as `switchboard hook` exits 0.
+    let out;
+    try {
+      out = (await send($, 'PreToolUse', await preToolUse($, e)))?.hookSpecificOutput;
+    } catch {
+      out = undefined;
+    }
     const reason = out?.permissionDecisionReason ?? '';
     if (out?.permissionDecision === 'deny') return { deny: reason };
     if (out?.permissionDecision === 'ask' && e.tool_use_id) asks.set(e.tool_use_id, reason);
