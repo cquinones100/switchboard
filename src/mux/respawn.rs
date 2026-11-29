@@ -127,9 +127,7 @@ impl Server {
             }
         }
         // So does a ticket view beside it, showing the old work's ticket.
-        let views: Vec<PaneId> = self
-            .part::<crate::views::Views>()
-            .ticket_views_shown(self, tab)
+        let views: Vec<PaneId> = crate::views::Views::ticket_views_shown(self, tab)
             .into_iter()
             .filter(|_| handed_over)
             .filter(|v| *v != pane)

@@ -135,7 +135,7 @@ impl Extras {
             && key.mods == Mods::ALT
             && matches!(ctx.bindings().root.get(&key), Some(Action::SelectPane(_)))
             && (is_off("pane_arrows")
-                || self.pane_takes_keys(ctx, client, ctx.current_pane(client), false))
+                || Self::pane_takes_keys(ctx, client, ctx.current_pane(client), false))
         {
             return KeyFate::ToPane;
         }
@@ -154,7 +154,7 @@ impl Extras {
                 .clients()
                 .get(&client)
                 .is_some_and(|c| ctx.sidebar_focused(&c.session))
-            && self.takes_resize_key(
+            && Self::takes_resize_key(
                 ctx,
                 ctx.current_pane(client),
                 &key,
@@ -253,7 +253,7 @@ impl Extras {
         }
         match command {
             Command::RenameTab => {
-                if let Some(tab) = self.client_tab(ctx, client) {
+                if let Some(tab) = Self::client_tab(ctx, client) {
                     ctx.rename_tab(client, tab);
                 }
             }
@@ -324,9 +324,7 @@ impl Extras {
             }
             Command::MissionViews => ctx.sidebar_views_menu(client),
             Command::DefaultWidth => {
-                let tab = self
-                    .client_tab(ctx, client)
-                    .filter(|t| ctx.own_width(*t).is_some());
+                let tab = Self::client_tab(ctx, client).filter(|t| ctx.own_width(*t).is_some());
                 if let Some(tab) = tab {
                     ctx.set_own_width(tab, None);
                 }
@@ -377,14 +375,14 @@ impl Extras {
     }
 
     /// The tab in front in the client's session.
-    fn client_tab(&self, ctx: &dyn Ctx, client: ClientId) -> Option<TabId> {
+    fn client_tab(ctx: &dyn Ctx, client: ClientId) -> Option<TabId> {
         let session = &ctx.clients().get(&client)?.session;
         Some(ctx.session(session)?.current)
     }
 
     /// A pane's own directory (never its tab's `@tab_dir`, someone else's
     /// PR, since a tab may start in it), your home when it can't be read.
-    fn dir_or_home(&self, ctx: &dyn Ctx, pane: Option<PaneId>) -> PathBuf {
+    fn dir_or_home(ctx: &dyn Ctx, pane: Option<PaneId>) -> PathBuf {
         pane.and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home)
     }
@@ -431,13 +429,7 @@ impl Extras {
     /// Whether the pane in front takes `C-w` itself (Vim, the diff, Notes),
     /// or with `vim` false the M-arrows (the diff, Notes), with the sidebar
     /// not holding the focus.
-    fn pane_takes_keys(
-        &self,
-        ctx: &dyn Ctx,
-        client: ClientId,
-        pane: Option<PaneId>,
-        vim: bool,
-    ) -> bool {
+    fn pane_takes_keys(ctx: &dyn Ctx, client: ClientId, pane: Option<PaneId>, vim: bool) -> bool {
         let sidebar = ctx
             .clients()
             .get(&client)
@@ -468,7 +460,6 @@ impl Extras {
     /// form), which arrives without its Shift, so the diff couldn't tell it
     /// from a key of its own.
     fn takes_resize_key(
-        &self,
         ctx: &dyn Ctx,
         pane: Option<PaneId>,
         key: &Key,
@@ -539,7 +530,7 @@ impl Extras {
             .clients()
             .get(&client)
             .is_some_and(|c| ctx.sidebar_focused(&c.session));
-        let takes = self.pane_takes_keys(ctx, client, pane, true);
+        let takes = Self::pane_takes_keys(ctx, client, pane, true);
         if !sidebar && (takes || is_off("ctrl_w_panes")) {
             if let Some(pane) = pane {
                 self.key_to_pane(ctx, pane, ctrl_w());
@@ -599,7 +590,7 @@ impl Extras {
     /// beside a tool standing in its place) without Enter, as a bracketed paste so its line breaks stay in the text, and
     /// that tab brought to the front, to add to it before sending.
     fn send_reply(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        let Some(here) = self.client_tab(ctx, client) else {
+        let Some(here) = Self::client_tab(ctx, client) else {
             return;
         };
         let tabs = ctx.sidebar_all_tabs();
@@ -769,7 +760,7 @@ impl Extras {
     /// repository: said as it starts, since the fetch takes a while, and
     /// what it did in a box until a key.
     fn update_main(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
-        let dir = self.dir_or_home(ctx, pane);
+        let dir = Self::dir_or_home(ctx, pane);
         ctx.say_for(Some(client), "Updating main from origin…", 60);
         ctx.off_task(
             client,
@@ -792,7 +783,7 @@ impl Extras {
     /// (src/cmd/update_target.rs), or the one already running it brought to
     /// the front.
     fn update_target(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
-        let dir = self.dir_or_home(ctx, pane);
+        let dir = Self::dir_or_home(ctx, pane);
         let Some(place) = crate::tabs::git::locate(&dir) else {
             ctx.say(Some(client), "This pane isn't in a git repository.");
             return;
@@ -995,7 +986,7 @@ impl Extras {
     /// project its `upstream` remote names, else origin's. Then the browser,
     /// or a new tab working on it (`wtpr`).
     fn open_pr_number(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
-        let dir = self.dir_or_home(ctx, pane);
+        let dir = Self::dir_or_home(ctx, pane);
         ctx.off_task(
             client,
             || {
@@ -1100,16 +1091,14 @@ impl Extras {
     /// team key of the ticket the branch names. Then the browser, or a new
     /// tab working on it (`wt`) in the pane's repository.
     fn open_ticket_id_typed(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
-        let dir = self.dir_or_home(ctx, pane);
+        let dir = Self::dir_or_home(ctx, pane);
         // The tab's ticket from the directory its work is in (a review
         // tab's checkout, `@tab_dir`), the pane's own kept for starting work.
         let branch_ticket = pane.and_then(|p| {
             let tab = ctx.pane(p)?.tab;
             let here = ctx.pane_dir(p).unwrap_or_else(|| dir.clone());
             // Notes beside the work reads the work's, as M-i does.
-            let work_dir = ctx
-                .part::<crate::views::Views>()
-                .work_dir(ctx, tab, p, here);
+            let work_dir = crate::views::Views::work_dir(ctx, tab, p, here);
             ctx.part::<crate::views::Views>()
                 .ticket_here(ctx, tab, &work_dir)
         });

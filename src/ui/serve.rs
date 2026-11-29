@@ -795,8 +795,7 @@ impl Server {
             });
         // Shown in the tab's channel on the phone too, wherever they go here.
         let shown = files.iter().map(|(f, _)| f.clone()).collect();
-        self.part::<crate::phone::serve::Phone>()
-            .look(self, tab, shown, before_after);
+        crate::phone::serve::Phone::look(self, tab, shown, before_after);
         let pictures = files.iter().filter(|(_, k)| *k == Kind::Picture).count();
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
@@ -1507,7 +1506,7 @@ impl Server {
             // in the pane it was opened over, once it has closed; one that
             // reads the view in front keeps it while a view is.
             let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::View(c) if c.reads_view_in_front())
-                && server.part::<crate::views::Views>().shown_in_mission(server, client);
+                && crate::views::Views::shown_in_mission(server, client);
             if server.mission_open(client) && !entry.action.in_mission() && !reads_the_view {
                 server.mission_close(client);
             }

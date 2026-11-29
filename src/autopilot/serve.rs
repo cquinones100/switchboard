@@ -904,7 +904,7 @@ impl Autopilot {
         mut context: Context,
         focus: Part,
     ) {
-        let summary = self.pilot.summary(&self.mode, self.autopilot_away(ctx));
+        let summary = self.pilot.summary(&self.mode, Self::autopilot_away(ctx));
         context.busy = summary.busy;
         context.open = summary.open;
         let paused = context.paused;
@@ -1534,7 +1534,7 @@ impl Autopilot {
         (settings::is_on("autopilot") && mode.on && !super::has_view()).then(|| Summary {
             failing: ctx.sources().main_failing(),
             way: self.way(ctx),
-            ..self.pilot.summary(mode, self.autopilot_away(ctx))
+            ..self.pilot.summary(mode, Self::autopilot_away(ctx))
         })
     }
 
@@ -1693,7 +1693,7 @@ impl Autopilot {
         let summary = Summary {
             failing: ctx.sources().main_failing(),
             way: self.way(ctx),
-            ..self.pilot.summary(mode, self.autopilot_away(ctx))
+            ..self.pilot.summary(mode, Self::autopilot_away(ctx))
         };
         // Paused, away, past today's spend limit or at the weekly limit, it
         // opens nothing for now.
@@ -1825,7 +1825,7 @@ impl Autopilot {
     /// Whether autopilot holds off opening tabs: with no client attached,
     /// which a tab needs to open in, and while you're away
     /// (`Server::away_now`) only with the autopilot_while_away setting off.
-    fn autopilot_away(&self, ctx: &dyn Ctx) -> bool {
+    fn autopilot_away(ctx: &dyn Ctx) -> bool {
         ctx.clients().is_empty() || (ctx.away_now() && !settings::is_on("autopilot_while_away"))
     }
 
@@ -1863,7 +1863,7 @@ impl Autopilot {
         let here = (on && mode.on && !mode.note_id.is_empty() && mtime.is_some())
             .then(|| self.id_at(&notes.join(&mode.note)))
             .flatten();
-        let away = self.autopilot_away(ctx);
+        let away = Self::autopilot_away(ctx);
         let counts = self.pilot.counts;
         let close = settings::cached("autopilot_close")
             .and_then(|v| v.as_str().and_then(super::pilot::close_after));
@@ -2036,8 +2036,7 @@ impl Autopilot {
                 };
                 let model = models.get(id);
                 let panes = tab.layout.panes();
-                let state = self
-                    .parked_state(ctx, &panes)
+                let state = Self::parked_state(ctx, &panes)
                     .or(model.map(|m| holding_slot(m.state, m.background, m.monitors.len())))
                     .unwrap_or_default();
                 // Where it works: its Claude's directory, else its panes'
@@ -2120,7 +2119,7 @@ impl Autopilot {
     /// While a tool stands in for a tab's pane (M-d's diff), the state of
     /// the pane parked behind it, background work included, as the tab's
     /// own would be.
-    fn parked_state(&self, ctx: &dyn Ctx, panes: &[PaneId]) -> Option<TabState> {
+    fn parked_state(ctx: &dyn Ctx, panes: &[PaneId]) -> Option<TabState> {
         let parked: PaneId = panes
             .iter()
             .find_map(|p| ctx.panes().get(p)?.opts.get(PARKED_PANE)?.parse().ok())?;
@@ -2223,7 +2222,7 @@ impl Autopilot {
     /// The commit `tab` landed, short: the one its landing marked it with,
     /// else the main clone's as its Claude's pane (else any of its panes)
     /// finds it there.
-    fn hash_of(&self, ctx: &dyn Ctx, tab: TabId) -> String {
+    fn hash_of(ctx: &dyn Ctx, tab: TabId) -> String {
         // The commit its landing pushed (or its PR merged as), which
         // queue-and-clean marks it with, since a target branch other than the
         // main clone's moves no HEAD.
@@ -2255,7 +2254,7 @@ impl Autopilot {
             id: format!("{}@{}", m.tab.0, m.since),
             item: m.item.clone().unwrap_or_else(|| ctx.tab_label(m.tab)),
             note: m.note.clone().unwrap_or_else(|| self.mode.note_id.clone()),
-            hash: self.hash_of(ctx, m.tab),
+            hash: Self::hash_of(ctx, m.tab),
             // When its landing pushed, so closing the tab keeps the board's
             // timer where it stopped; now for a tab marked before there was
             // such a mark.
@@ -2545,7 +2544,7 @@ impl Autopilot {
     /// notifications: "Closed <item>: landed <short hash>", the hash the
     /// main clone's commit as its Claude's pane finds it there.
     fn closed_unseen(&mut self, ctx: &mut dyn Ctx, m: &Mine) {
-        let hash = self.hash_of(ctx, m.tab);
+        let hash = Self::hash_of(ctx, m.tab);
         let item = m.item.clone().unwrap_or_else(|| ctx.tab_label(m.tab));
         let id = format!("{}@{}", m.tab.0, m.since);
         let number = ctx
@@ -2931,7 +2930,7 @@ impl Autopilot {
     /// meanwhile: in the session used last, in the background, marked as
     /// the mode's.
     fn autopilot_open(&mut self, ctx: &mut dyn Ctx, mode: &Mode, item: Item) {
-        if !settings::is_on("autopilot") || !mode.on || mode.paused || self.autopilot_away(ctx) {
+        if !settings::is_on("autopilot") || !mode.on || mode.paused || Self::autopilot_away(ctx) {
             return;
         }
         let Some(client) = ctx.latest_client() else {

@@ -385,8 +385,7 @@ impl Ctx for Server {
     }
 
     fn ticket_known_short(&self, tab: TabId) -> Option<String> {
-        self.part::<crate::views::Views>()
-            .ticket_known_short(self, tab)
+        crate::views::Views::ticket_known_short(self, tab)
     }
 
     fn ticket_held(&self, id: &str) -> Option<&serde_json::Value> {

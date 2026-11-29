@@ -1307,7 +1307,7 @@ impl Day {
     }
 
     // The tabs' directories, each once.
-    fn tab_dirs(&self, ctx: &dyn Ctx) -> Vec<PathBuf> {
+    fn tab_dirs(ctx: &dyn Ctx) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = Vec::new();
         for id in ctx.tabs().keys() {
             if let Some(p) = ctx.tab_path(*id)
@@ -1322,7 +1322,7 @@ impl Day {
     // Whether a tab keeps the Calendar or the Slack view (`name`): the tab
     // of that name with Claude in it, or any tab looping its skill
     // (calendar.js's `calendarLooping`, slack.js's `slackLooping`).
-    fn keeps(&self, ctx: &dyn Ctx, name: &str) -> bool {
+    fn keeps(ctx: &dyn Ctx, name: &str) -> bool {
         ctx.sidebar_all_tabs().iter().any(|t| {
             let called = ctx.tab_own_name(t.id).unwrap_or(&t.name);
             let claude = t.panes.iter().any(|p| ctx.runs_claude(*p));
@@ -1342,8 +1342,8 @@ impl Day {
     // Calendar and Slack views.
     fn minute(&mut self, ctx: &mut dyn Ctx, dirs: &Dirs, now: &Zoned) {
         let ms = now.timestamp().as_millisecond();
-        self.calendar_kept = self.keeps(ctx, "Calendar");
-        self.slack_kept = self.keeps(ctx, "Slack");
+        self.calendar_kept = Self::keeps(ctx, "Calendar");
+        self.slack_kept = Self::keeps(ctx, "Slack");
         // The standup, each weekday morning.
         if settings::is_on("standup_note")
             && !self.busy.contains(&Job::Standup)
@@ -1355,7 +1355,7 @@ impl Day {
                 linear: settings::is_on("linear"),
                 summary: settings::is_on("standup_summary"),
             };
-            let tab_dirs = self.tab_dirs(ctx);
+            let tab_dirs = Self::tab_dirs(ctx);
             self.spawn_note(ctx, Job::Standup, async move {
                 let (dirs, now) = (Dirs::here(), util::local_now());
                 match standup::write_standup(&dirs, &tab_dirs, parts, &now, &ClaudeAsk).await {

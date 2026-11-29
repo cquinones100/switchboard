@@ -237,7 +237,7 @@ impl Usage {
                     &self.history,
                     top.as_ref(),
                 );
-                self.with_slots(ctx, &mut data);
+                Self::with_slots(ctx, &mut data);
                 self.set_view(ctx, ViewKind::Resources, data);
                 if self.wanted(ViewKind::Resources, Instant::now()) {
                     ctx.send_later(
@@ -392,7 +392,7 @@ impl Usage {
 
     /// The queue for heavy work over the Resources view's data, from what
     /// the stand-ins told the server (src/slots).
-    fn with_slots(&self, ctx: &dyn Ctx, data: &mut ViewData) {
+    fn with_slots(ctx: &dyn Ctx, data: &mut ViewData) {
         let kinds = ctx.part::<crate::slots::Board>().kinds(crate::slots::cap);
         let tab_of = |pane| {
             let tab = ctx.pane(pane)?.tab;
@@ -407,7 +407,7 @@ impl Usage {
         let Some(mut data) = self.views.get(&ViewKind::Resources).cloned() else {
             return;
         };
-        self.with_slots(ctx, &mut data);
+        Self::with_slots(ctx, &mut data);
         self.set_view(ctx, ViewKind::Resources, data);
     }
 
@@ -480,7 +480,7 @@ impl Usage {
             }
             ViewKind::Usage => {
                 let audit = settings::is_on("request_audit");
-                let open = self.tabs_seen(ctx);
+                let open = Self::tabs_seen(ctx);
                 let tabs = self.claude_tabs(ctx);
                 tokio::task::spawn_blocking(move || {
                     let now = util::now_ms();
@@ -521,7 +521,7 @@ impl Usage {
     /// Every open tab, with its number, name and color and the Claude
     /// session it runs (empty with none running), for the Usage board: a
     /// tab whose Claude has ended is still open for the sessions it ran.
-    fn tabs_seen(&self, ctx: &dyn Ctx) -> Vec<charts::TabSeen> {
+    fn tabs_seen(ctx: &dyn Ctx) -> Vec<charts::TabSeen> {
         ctx.sidebar_all_tabs()
             .into_iter()
             .map(|t| charts::TabSeen {
@@ -543,7 +543,7 @@ impl Usage {
     /// processes, a pane parked behind the diff or lazygit among them, for
     /// Resources.
     fn tab_panes(&self, ctx: &dyn Ctx) -> Vec<TabPanes> {
-        self.tab_list(ctx)
+        Self::tab_list(ctx)
             .into_iter()
             .map(|(tab, index)| TabPanes {
                 tab,
@@ -559,7 +559,7 @@ impl Usage {
     }
 
     /// Every tab with its number, the sessions in order.
-    fn tab_list(&self, ctx: &dyn Ctx) -> Vec<(TabId, usize)> {
+    fn tab_list(ctx: &dyn Ctx) -> Vec<(TabId, usize)> {
         // The Notifications window is no tab (src/sidebar/notices.rs).
         ctx.sessions()
             .iter()
@@ -579,7 +579,7 @@ impl Usage {
             .into_iter()
             .map(|t| (t.id, t.state))
             .collect();
-        self.tab_list(ctx)
+        Self::tab_list(ctx)
             .into_iter()
             .filter_map(|(tab, index)| {
                 let panes = ctx.tab(tab)?.layout.panes();
@@ -609,11 +609,11 @@ impl Usage {
 
     /// The Reopen view, from the log and the past sessions last read.
     fn reopen_view(&mut self, ctx: &mut dyn Ctx) -> ViewData {
-        let tabs = self.tab_list(ctx);
+        let tabs = Self::tab_list(ctx);
         let open: Vec<OpenTab> = tabs
             .iter()
             .map(|(tab, _)| OpenTab {
-                path: self.tab_reopen_path(ctx, *tab),
+                path: Self::tab_reopen_path(ctx, *tab),
                 session: self
                     .tab_claude_session(ctx, *tab)
                     .map(|c| c.session_id.clone()),
@@ -716,7 +716,7 @@ impl Usage {
             .filter_map(|(id, slot)| Some((*id, slot.pane.foreground_pgid()?)))
             .collect();
         let tx = ctx.queue();
-        let seen = settings::is_on("usage").then(|| self.tabs_seen(ctx));
+        let seen = settings::is_on("usage").then(|| Self::tabs_seen(ctx));
         let state = paths::state_dir();
         tokio::task::spawn_blocking(move || {
             if let Some(seen) = seen {
@@ -762,7 +762,7 @@ impl Usage {
             index,
             name: ctx.tab_label(tab),
             tab_name: ctx.tab_own_name(tab).map(str::to_string),
-            path: self.tab_reopen_path(ctx, tab),
+            path: Self::tab_reopen_path(ctx, tab),
             tab_dir: ctx
                 .tab(tab)
                 .and_then(|t| t.opts.get(crate::mux::server::TAB_DIR))
@@ -778,7 +778,7 @@ impl Usage {
     /// the review tab's PR worktree), whose main clone it is, where its
     /// Claude ran, never someone else's code. Read from git's files alone,
     /// so it is known as the tab closes, its panes already gone.
-    fn tab_reopen_path(&self, ctx: &dyn Ctx, tab: TabId) -> Option<PathBuf> {
+    fn tab_reopen_path(ctx: &dyn Ctx, tab: TabId) -> Option<PathBuf> {
         let t = ctx.tab(tab)?;
         if let Some(dir) = t.opts.get(crate::mux::server::TAB_DIR) {
             return crate::cmd::work::main_clone(std::path::Path::new(dir));
@@ -794,8 +794,7 @@ impl Usage {
             .into_iter()
             .map(|t| (t.id, t))
             .collect();
-        let seen: Vec<TabNow> = self
-            .tab_list(ctx)
+        let seen: Vec<TabNow> = Self::tab_list(ctx)
             .into_iter()
             .map(|(tab, index)| self.tab_now(ctx, tab, index, models.get(&tab)))
             .collect();

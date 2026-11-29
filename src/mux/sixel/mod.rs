@@ -634,7 +634,6 @@ impl Sixel {
     /// drawn by the panes allowed to send pictures, as they drew them
     /// (`place::Drawn`).
     pub(super) fn pictures_drawn(
-        &self,
         ctx: &dyn Ctx,
         frame: &Frame,
         panes: &[(PaneId, Rect)],

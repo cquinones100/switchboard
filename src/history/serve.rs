@@ -126,13 +126,13 @@ impl Histories {
                 None => self.forget(pane),
             }
         }
-        for pane in self.open_panes(ctx) {
+        for pane in Self::open_panes(ctx) {
             self.read(ctx, pane);
         }
     }
 
     /// The panes a client shows the history of.
-    fn open_panes(&self, ctx: &dyn Ctx) -> Vec<PaneId> {
+    fn open_panes(ctx: &dyn Ctx) -> Vec<PaneId> {
         let mut panes: Vec<PaneId> = ctx
             .clients()
             .values()

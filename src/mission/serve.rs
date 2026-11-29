@@ -7795,9 +7795,7 @@ impl Server {
                 }
                 // What the tabs left open use (a second tab M-t opened in the
                 // same worktree, still at work), which stays.
-                let open = server
-                    .part::<crate::worktree_sweep::serve::Sweep>()
-                    .open(server);
+                let open = crate::worktree_sweep::serve::Sweep::open(server);
                 server.mission_busy(
                     client,
                     "Working on it",

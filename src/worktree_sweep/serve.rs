@@ -185,7 +185,7 @@ impl Sweep {
     /// where the program in front runs (a Claude whose Bash tool moved
     /// elsewhere still runs where it started), where the pane's own shell
     /// is under it, and its tab's `@tab_dir`.
-    pub(crate) fn open(&self, ctx: &dyn Ctx) -> Vec<PathBuf> {
+    pub(crate) fn open(ctx: &dyn Ctx) -> Vec<PathBuf> {
         ctx.panes()
             .iter()
             .flat_map(|(p, slot)| {
@@ -204,7 +204,7 @@ impl Sweep {
     fn find(&mut self, ctx: &mut dyn Ctx, main: PathBuf) {
         let ask = Ask {
             main: main.clone(),
-            open: self.open(ctx),
+            open: Self::open(ctx),
         };
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
@@ -244,7 +244,7 @@ impl Sweep {
         mut left: Vec<PathBuf>,
         removed: Vec<PathBuf>,
     ) {
-        let open = self.open(ctx);
+        let open = Self::open(ctx);
         left.retain(|t| !super::is_open(t, &open));
         if left.is_empty() || !sweeps() {
             self.running.remove(&main);
@@ -298,7 +298,7 @@ impl Sweep {
             return;
         }
         self.reviewing = true;
-        let open = self.open(ctx);
+        let open = Self::open(ctx);
         let ask_github = settings::is_on("github");
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
@@ -351,7 +351,7 @@ impl Sweep {
             return;
         }
         let checkout = left.remove(0);
-        let open = self.open(ctx);
+        let open = Self::open(ctx);
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             if !reviews::kept(&checkout, &open)

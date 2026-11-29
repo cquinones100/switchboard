@@ -212,13 +212,7 @@ impl Phone {
     /// transcript, the pictures the phone can draw among `files` copied
     /// into its images folder off the server's task (none from a PR's
     /// untrusted worktree), and kept on the tab's Claude pane.
-    pub(crate) fn look(
-        &self,
-        ctx: &dyn Ctx,
-        tab: Option<TabId>,
-        files: Vec<PathBuf>,
-        before_after: bool,
-    ) {
+    pub(crate) fn look(ctx: &dyn Ctx, tab: Option<TabId>, files: Vec<PathBuf>, before_after: bool) {
         if !settings::is_on("phone") || !settings::is_on("phone_look_pictures") {
             return;
         }

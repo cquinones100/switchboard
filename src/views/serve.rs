@@ -244,13 +244,7 @@ impl Views {
     /// The directory a tab's work is in, for its ticket: `dir`, the
     /// focused pane's, unless that pane is Notes beside the work, which runs
     /// in your home; then another pane's of the tab.
-    pub(crate) fn work_dir(
-        &self,
-        ctx: &dyn Ctx,
-        tab: TabId,
-        pane: PaneId,
-        dir: PathBuf,
-    ) -> PathBuf {
+    pub(crate) fn work_dir(ctx: &dyn Ctx, tab: TabId, pane: PaneId, dir: PathBuf) -> PathBuf {
         let notes = |p: &PaneId| {
             ctx.panes()
                 .get(p)
@@ -315,7 +309,7 @@ impl Views {
     }
 
     /// Every ticket view in a tab's layout, on screen.
-    pub(crate) fn ticket_views_shown(&self, ctx: &dyn Ctx, tab: TabId) -> Vec<PaneId> {
+    pub(crate) fn ticket_views_shown(ctx: &dyn Ctx, tab: TabId) -> Vec<PaneId> {
         let Some(t) = ctx.tab(tab) else {
             return Vec::new();
         };
@@ -439,7 +433,7 @@ impl Views {
             return;
         }
         // The work's, never Notes' beside it, which runs in your home.
-        let dir = self.work_dir(ctx, tab, pane, dir);
+        let dir = Self::work_dir(ctx, tab, pane, dir);
         let pane = Self::work_pane(ctx, tab, pane);
         self.open_pr_view(ctx, tab, pane, &dir);
     }
@@ -503,16 +497,16 @@ impl Views {
         // One chosen of a service turned off since stands aside, so it never
         // keeps the branch's issue from opening, and comes last, so the keys
         // say its service is off rather than that there is none.
-        let chosen = self.chosen_ticket(ctx, tab);
+        let chosen = Self::chosen_ticket(ctx, tab);
         if let Some(on) = chosen.clone().filter(|c| c.source().is_on()) {
             return Some(on);
         }
         let kept = tickets::kept_known(dir);
-        self.tab_ticket_by(ctx, tab, dir, kept).or(chosen)
+        Self::tab_ticket_by(ctx, tab, dir, kept).or(chosen)
     }
 
     /// The ticket or project chosen for a tab, kept as `@tab_ticket`.
-    fn chosen_ticket(&self, ctx: &dyn Ctx, tab: TabId) -> Option<Ticket> {
+    fn chosen_ticket(ctx: &dyn Ctx, tab: TabId) -> Option<Ticket> {
         Ticket::parse(Self::chosen_ticket_kept(ctx, tab)?)
     }
 
@@ -524,7 +518,6 @@ impl Views {
     /// `tab_ticket_at` from the branch and names alone, by where the
     /// repository keeps its work.
     fn tab_ticket_by(
-        &self,
         ctx: &dyn Ctx,
         tab: TabId,
         dir: &std::path::Path,
@@ -571,7 +564,7 @@ impl Views {
                 .or_else(|| tickets::linear::id_in_name(&ctx.tab_label_without_pr_title(tab)))
         };
         tickets::linear::id_for_dir(dir)
-            .or_else(|| self.chosen_ticket(ctx, tab).and_then(linear))
+            .or_else(|| Self::chosen_ticket(ctx, tab).and_then(linear))
             .or_else(names)
     }
 
@@ -580,12 +573,12 @@ impl Views {
     /// branch tab naming last read and the tab's options and names. For
     /// the drawing path, which reads no file.
     pub(crate) fn ticket_known(&self, ctx: &dyn Ctx, tab: TabId) -> bool {
-        self.ticket_known_short(ctx, tab).is_some()
+        Self::ticket_known_short(ctx, tab).is_some()
     }
 
     /// The ticket `ticket_known` finds, as a tab names it short (`#12`,
     /// `ENG-42`), from what the server holds alone.
-    pub(crate) fn ticket_known_short(&self, ctx: &dyn Ctx, tab: TabId) -> Option<String> {
+    pub(crate) fn ticket_known_short(ctx: &dyn Ctx, tab: TabId) -> Option<String> {
         let t = ctx.tab(tab)?;
         // One chosen of a service turned off stands aside, as it does for M-i.
         if let Some(chosen) = t.opts.get(TAB_TICKET).and_then(|v| Ticket::parse(v))
@@ -624,7 +617,7 @@ impl Views {
         let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = self.work_dir(ctx, tab, pane, dir);
+        let dir = Self::work_dir(ctx, tab, pane, dir);
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
         if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
@@ -826,9 +819,7 @@ impl Views {
                         // again in place rather than closing the tab.
                         // A view parked under another tool counts too, so
                         // none comes back showing the old ticket.
-                        let shown = server
-                            .part::<crate::views::Views>()
-                            .ticket_views_shown(server, tab);
+                        let shown = crate::views::Views::ticket_views_shown(server, tab);
                         let was_open = shown.first().copied();
                         let parked: Vec<PaneId> = server
                             .panes()
@@ -1067,7 +1058,7 @@ impl Views {
         let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = self.work_dir(ctx, tab, pane, dir);
+        let dir = Self::work_dir(ctx, tab, pane, dir);
         // The ticket a view shows, so M-l opens what is on the screen: the
         // focused pane's (a ticket view, or a link view reading a ticket),
         // else the tab's ticket view.
@@ -1091,7 +1082,7 @@ impl Views {
         // zoomed tab shows its pane in front alone.
         let zoomed = ctx.tab(tab).is_some_and(|t| t.zoomed);
         let shown = shown_in(pane).or_else(|| {
-            self.ticket_views_shown(ctx, tab)
+            Self::ticket_views_shown(ctx, tab)
                 .into_iter()
                 .filter(|_| !zoomed)
                 .find_map(shown_in)
@@ -1363,7 +1354,7 @@ impl Views {
         .with_arrows(settings::is_on("search_arrows"))
         .with_preview(
             settings::is_on("search_preview"),
-            self.side_resize_keys(ctx),
+            Self::side_resize_keys(ctx),
         );
         let then: crate::mux::part::Then = Box::new(move |server, client, outcome| {
             let (picked, browser) = match outcome {
@@ -1410,7 +1401,7 @@ impl Views {
 
     /// The keys bound to moving a pane's divider left or right, each with
     /// its columns (right positive), for a box with panes side by side.
-    fn side_resize_keys(&self, ctx: &dyn Ctx) -> Vec<(crate::mux::input::Key, isize)> {
+    fn side_resize_keys(ctx: &dyn Ctx) -> Vec<(crate::mux::input::Key, isize)> {
         use crate::mux::Direction;
         use crate::mux::keys::Action;
         ctx.bindings()
@@ -1508,7 +1499,7 @@ impl Views {
 
     /// A tab's Claude pane and its session's transcript, as the hooks or
     /// the sidebar's last read named it, the tab's active pane first.
-    fn transcript_in(&self, ctx: &dyn Ctx, tab: TabId) -> Option<(PaneId, PathBuf)> {
+    fn transcript_in(ctx: &dyn Ctx, tab: TabId) -> Option<(PaneId, PathBuf)> {
         let active = ctx.tab(tab).map(|t| t.active);
         ctx.tab_panes(tab)
             .into_iter()
@@ -1551,7 +1542,7 @@ impl Views {
                 label: ctx.tab_label(tab),
                 here: Some(tab) == here,
                 claude: conversations
-                    .then(|| self.transcript_in(ctx, tab))
+                    .then(|| Self::transcript_in(ctx, tab))
                     .flatten(),
             })
             .collect();
@@ -1618,7 +1609,7 @@ impl Views {
     }
 
     /// Whether a pane is the notes app's (`@notes_pane`).
-    fn is_notes_pane(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
+    fn is_notes_pane(ctx: &dyn Ctx, pane: PaneId) -> bool {
         ctx.pane(pane).is_some_and(|slot| {
             slot.opts
                 .get("@notes_pane")
@@ -1641,7 +1632,7 @@ impl Views {
         }
         ctx.tab_panes(tab)
             .into_iter()
-            .filter(|p| *p != pane && !self.is_notes_pane(ctx, *p))
+            .filter(|p| *p != pane && !Self::is_notes_pane(ctx, *p))
             .collect()
     }
 
@@ -1651,14 +1642,14 @@ impl Views {
     /// from a note closed or open in another tab, nor, but in the notes
     /// pane itself, with Settings' `pane_commands_read_note` off.
     fn tab_note_text(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<(String, String, PathBuf)> {
-        if !self.is_notes_pane(ctx, pane) && !self.reads_tab() {
+        if !Self::is_notes_pane(ctx, pane) && !self.reads_tab() {
             return None;
         }
         let tab = ctx.pane(pane)?.tab;
         let notes = ctx
             .tab_panes(tab)
             .into_iter()
-            .find(|p| self.is_notes_pane(ctx, *p))?;
+            .find(|p| Self::is_notes_pane(ctx, *p))?;
         let rel = ctx.shown_in(notes)?;
         let file = crate::notes::store::notes_dir().join(&rel);
         let text = util::read_text(&file)?;
@@ -1705,7 +1696,7 @@ impl Views {
         // The panes whose links the list holds: the notes pane lists the
         // tab's others, any other pane its own alone.
         let mut claudes = vec![pane];
-        if self.is_notes_pane(ctx, pane)
+        if Self::is_notes_pane(ctx, pane)
             && note.is_some()
             && let Some(slot) = ctx.pane(pane)
         {
@@ -1746,7 +1737,7 @@ impl Views {
                 }
             }
         };
-        if self.is_notes_pane(ctx, pane)
+        if Self::is_notes_pane(ctx, pane)
             && let Some((name, text, _)) = &note
         {
             add(&mut found, shown::note_links(text));
@@ -1790,7 +1781,7 @@ impl Views {
     /// The mission control view in front of `client`, when one after the
     /// tabs is: what it shows as text (`mission::view_text`), its chosen
     /// row's Slack thread after the row, and its rows in that order.
-    fn in_front(&self, ctx: &dyn Ctx, client: ClientId) -> Option<InFront> {
+    fn in_front(ctx: &dyn Ctx, client: ClientId) -> Option<InFront> {
         let m = ctx
             .clients()
             .get(&client)?
@@ -1827,7 +1818,7 @@ impl Views {
         client: ClientId,
         pane: PaneId,
     ) -> Result<Vec<Shown>, String> {
-        match self.in_front(ctx, client) {
+        match Self::in_front(ctx, client) {
             Some(front) => {
                 let found = crate::mission::view_text::links_of(&front.texts);
                 if found.is_empty() {
@@ -1840,7 +1831,7 @@ impl Views {
     }
 
     /// Whether mission control shows `client` a view after the tabs.
-    pub(crate) fn shown_in_mission(&self, ctx: &dyn Ctx, client: ClientId) -> bool {
+    pub(crate) fn shown_in_mission(ctx: &dyn Ctx, client: ClientId) -> bool {
         ctx.clients()
             .get(&client)
             .and_then(|c| c.overlays.find::<crate::mission::Mission>())
@@ -1856,7 +1847,7 @@ impl Views {
         tab: TabId,
         open: impl FnOnce(&mut dyn Ctx),
     ) {
-        if self.shown_in_mission(ctx, client) {
+        if Self::shown_in_mission(ctx, client) {
             open(ctx);
         } else {
             ctx.about_tab(client, tab, open);
@@ -1941,7 +1932,7 @@ impl Views {
         };
         let note = self.tab_note_text(ctx, pane).map(|(_, text, _)| text);
         let mut texts: Vec<String> = Vec::new();
-        if self.is_notes_pane(ctx, pane)
+        if Self::is_notes_pane(ctx, pane)
             && let Some(note) = note
         {
             texts.push(note);
@@ -1954,12 +1945,12 @@ impl Views {
             texts.push(slot.pane.text_and_links(3000).0);
             texts.extend(note);
         }
-        self.tabs_named(ctx, &texts, Some(slot.tab))
+        Self::tabs_named(ctx, &texts, Some(slot.tab))
     }
 
     /// The open tabs `texts` name by number, in their order, each once,
     /// `leave_out` left out.
-    fn tabs_named(&self, ctx: &dyn Ctx, texts: &[String], leave_out: Option<TabId>) -> Vec<TabId> {
+    fn tabs_named(ctx: &dyn Ctx, texts: &[String], leave_out: Option<TabId>) -> Vec<TabId> {
         let mut tabs: Vec<TabId> = Vec::new();
         for text in texts {
             for tab in shown::tabs_in(text)
@@ -1981,11 +1972,11 @@ impl Views {
         let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
-        let (tabs, none) = match self.in_front(ctx, client) {
+        let (tabs, none) = match Self::in_front(ctx, client) {
             Some(front) => {
                 let texts: Vec<String> = front.texts.into_iter().map(|t| t.text).collect();
                 let none = format!("No tabs named in the {} view", front.title);
-                (self.tabs_named(ctx, &texts, None), none)
+                (Self::tabs_named(ctx, &texts, None), none)
             }
             None => (
                 self.mentioned_tabs(ctx, pane),
@@ -2107,7 +2098,7 @@ impl Views {
         let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        if let Some(front) = self.in_front(ctx, client) {
+        if let Some(front) = Self::in_front(ctx, client) {
             return self.media(ctx, client, tab, pane, front);
         }
         let links = self.pane_links(ctx, pane).unwrap_or_default();
@@ -2121,7 +2112,7 @@ impl Views {
         // notes pane, the note's Markdown, then the tab's other panes.
         let mut sources = Vec::new();
         match &note {
-            Some((_, note, folder)) if self.is_notes_pane(ctx, pane) => {
+            Some((_, note, folder)) if Self::is_notes_pane(ctx, pane) => {
                 sources.push((note.clone(), folder.clone()));
                 for other in self.other_panes(ctx, pane, slot.tab) {
                     if let Some(s) = ctx.pane(other) {

@@ -213,17 +213,17 @@ impl Routines {
                     || crate::paths::state_dir().join("meetings.json").exists()),
             slack_tab: !settings::is_on("slack_background")
                 && settings::is_on("view_slack")
-                && !self.loop_tab_open(ctx, "Slack"),
+                && !Self::loop_tab_open(ctx, "Slack"),
             calendar_tab: settings::is_on("view_calendar")
                 && ctx.calendar_needs_tab()
-                && !self.loop_tab_open(ctx, "Calendar"),
+                && !Self::loop_tab_open(ctx, "Calendar"),
         }
     }
 
     /// Whether a tab the server opened before the starters to keep a view
     /// (`@loop_tab`, named `name`) still runs Claude: its loop goes on, so the
     /// starter replacing it is made paused rather than run beside it.
-    fn loop_tab_open(&self, ctx: &dyn Ctx, name: &str) -> bool {
+    fn loop_tab_open(ctx: &dyn Ctx, name: &str) -> bool {
         ctx.sidebar_all_tabs().iter().any(|t| {
             ctx.tab(t.id)
                 .is_some_and(|tab| tab.opts.get("@loop_tab").map(String::as_str) == Some("1"))
@@ -787,7 +787,7 @@ impl Routines {
         draft: super::form::Draft,
         kept: Option<Schedule>,
     ) {
-        let places = self.places(ctx);
+        let places = Self::places(ctx);
         let boxed = super::form::RoutineForm::new(id.is_some(), draft, places, kept);
         ctx.open(
             client,
@@ -805,7 +805,7 @@ impl Routines {
     }
 
     /// The directories the box suggests: the tabs', in their order.
-    fn places(&self, ctx: &dyn Ctx) -> Vec<String> {
+    fn places(ctx: &dyn Ctx) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for t in ctx.sidebar_all_tabs() {
             if let Some(d) = t.path.as_ref().map(|d| d.to_string_lossy().into_owned())

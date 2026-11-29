@@ -4664,9 +4664,7 @@ impl Server {
         // Where a terminal needs them, the pictures' and the half circles'
         // cells as the panes drew them, before anything is drawn over them
         // (src/mux/sixel).
-        let pictures = self
-            .part::<super::sixel::Sixel>()
-            .pictures_drawn(self, &frame, &panes, way, ends);
+        let pictures = super::sixel::Sixel::pictures_drawn(self, &frame, &panes, way, ends);
         let beside = self.boxes_beside(&session);
         let c = self.clients.get_mut(&id).expect("checked above");
         frame.cover_links(|frame| c.overlays.draw(frame, beside));
