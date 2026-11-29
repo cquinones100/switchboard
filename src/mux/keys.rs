@@ -255,6 +255,11 @@ impl Action {
         {
             return Some(action.clone());
         }
+        // The names no list holds: a plugin's view (`mission-plugin:<name>`)
+        // and the views' former names, which keys.json may still bind.
+        if let Some(command) = crate::extras::Command::parse(name) {
+            return Some(Action::Extra(command));
+        }
         Some(match name {
             "prev-tab" => Action::PrevTab,
             "next-tab" => Action::NextTab,

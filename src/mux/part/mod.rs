@@ -1162,12 +1162,21 @@ pub fn commands() -> &'static [(TypeId, crate::mux::keys::Action)] {
     &COMMANDS
 }
 
-/// The part a command runs in, when it is a part's.
+/// The part a command runs in, when it is a part's: by its kind, since a
+/// command made at run time (a plugin's view) is in no list.
 pub fn owner(action: &crate::mux::keys::Action) -> Option<TypeId> {
-    commands()
-        .iter()
-        .find(|(_, a)| a == action)
-        .map(|(id, _)| *id)
+    use crate::mux::keys::Action;
+    Some(match action {
+        Action::View(_) => TypeId::of::<crate::views::Views>(),
+        Action::Diff(_) => TypeId::of::<crate::diff::serve::Diff>(),
+        Action::Update(_) => TypeId::of::<crate::update::Updates>(),
+        Action::Files(_) => TypeId::of::<crate::files::serve::Files>(),
+        Action::Notes(_) => TypeId::of::<crate::notes::serve::Notes>(),
+        Action::Extra(_) => TypeId::of::<crate::extras::Extras>(),
+        Action::Autopilot(_) => TypeId::of::<crate::autopilot::Autopilot>(),
+        Action::Routines(_) => TypeId::of::<crate::routines::Routines>(),
+        _ => return None,
+    })
 }
 
 /// The server's parts, in the order they tick.

@@ -1312,7 +1312,11 @@ impl Autopilot {
             Act::Cap => self.autopilot_box(ctx, client, None, None, Part::Cap),
             Act::SpendLimit => self.autopilot_box(ctx, client, None, None, Part::Limit),
             Act::WeeklyLimit => self.autopilot_box(ctx, client, None, None, Part::Weekly),
-            Act::ToTabs => ctx.open_mission(client, super::opening()),
+            // Mission control reads autopilot, which runs now: opened once
+            // it is back.
+            Act::ToTabs => {
+                ctx.when_back::<Autopilot>(move |ctx| ctx.open_mission(client, super::opening()))
+            }
             Act::Dismiss => {
                 self.dismiss(ctx);
                 ctx.mission_note(client, "Dismissed.".into());
