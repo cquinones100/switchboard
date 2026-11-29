@@ -3,14 +3,13 @@ paths:
   - "src/cmd/try_.rs"
   - "src/cmd/try_sealed.rs"
   - "src/cmd/try_tab.rs"
-  - "src/demo/**"
   - "src/mux/**"
   - "src/assets.rs"
   - "src/setup/**"
   - "src/paths.rs"
 ---
 
-# Trying a change, the demo and upgrades
+# Trying a change and upgrades
 
 To try a change by hand, use `switchboard try` (`src/cmd/try_.rs`), which builds the worktree with cargo and runs it under a home of its own, `/tmp/sb-<hash>`, with its own settings, state, server and socket, after the build's own `switchboard setup plugin claude claude-md skills` has laid out its plugin there (the hooks, skills, instructions, statusline and permissions its panes' Claude loads); its `~/.local/bin/switchboard` is the build, first on its PATH, so Claude Code's hooks in its panes reach the try's server. From the workspace, `M-p`'s "Try this tab's branch" (`src/cmd/try_tab.rs`) runs it for the tab's worktree in a new tab behind and attaches the try there once it's built. A Claude in the worktree uses `switchboard try --detached`, which starts the try's server with no client and prints the prefix that reaches it (`<prefix> send-keys`, `<prefix> capture-pane`, `<prefix> list`); `--print` prints the environment for a terminal of your own (`eval "$(switchboard try --print)"`, then `switchboard`); `switchboard try --clean` ends it and removes its home when done. It works because everything finds itself through `~`: a module that reaches for an absolute path of your real home breaks it, and a new state, config or cache location under `~` has to be sorted into what it links, copies or leaves fresh. Its settings turn off what would duplicate your real workspace (`TURNED_OFF`: the Slack look and view, the standup note, banners, the update check, restoring saved tabs, removing landed worktrees, the coordinator, with the todo note and meeting notes starter routines made paused). It isn't sealed off: it links your Keychain, dotfiles (`.ssh`, `.gitconfig`, shell history), the `~/.config` folders Switchboard doesn't configure (gh's sign-in among them), `~/.local/share`, Claude's plugins and sign-in, your own Claude hooks and skills, and the programs in `~/.local/bin` that aren't Switchboard's, so keys sent there act with your real credentials, and anything that would change one of those, push, or reach a service still waits for a go-ahead. It refuses a worktree holding someone else's code (a fork's PR, by `src/trust.rs`'s checks) until its path is in `trusted-dirs`, which is asked about first, and a PR `wtpr --untrusted` checked out always: that runs only with `--sealed` (`src/cmd/try_sealed.rs`), on macOS, under a sandbox that reaches none of what this paragraph says it links, in a home made from nothing. A build run with `SWITCHBOARD_STATE_DIR` set never brings its plugin, skills and settings into your home, as a new build's server starting otherwise does (`setup::refresh_now`) (`setup::state_of_its_own`).
 

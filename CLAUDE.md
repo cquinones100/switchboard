@@ -16,7 +16,7 @@ The rules that apply to one part of the code are in `.claude/rules/`, each file'
 - `phone.md`: the phone app, Tailscale, the one protocol for remote front-ends, and its preview.
 - `trust.md`: trusted directories and someone else's PR.
 - `skills.md`: the skills Switchboard ships and the repository's own.
-- `trying.md`: the demo, `switchboard try`, and what a new build and an upgrade take up.
+- `trying.md`: `switchboard try`, and what a new build and an upgrade take up.
 - `tests.md`: one copy of each helper, unit and integration tests and their test servers.
 - `release.md`: CI and releases.
 - `push-review.md`: the pre-push hook, the hooks that guard it and the review's record.

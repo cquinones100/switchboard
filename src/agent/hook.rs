@@ -4,8 +4,10 @@
 //! does only what agent-state.sh did outside tmux: tells the Slack relay,
 //! and follows a conversation moved into the background back to its tab.
 //!
-//! Claude Code waits on its hooks, runs this before and after every tool
-//! call, and adds some hooks' output to the conversation, so it prints
+//! Claude Code waits on its hooks, runs them before and after every tool
+//! call (the plugin sends those from its hooks module over HTTP instead,
+//! src/setup/agent.js and src/agent/http.rs, and runs this only when the
+//! server doesn't answer that way), and adds some hooks' output to the conversation, so it prints
 //! nothing, waits at most a second on a server that doesn't answer, and
 //! always exits 0: no server, a pane the server doesn't know, JSON that
 //! can't be read, even a panic, and Claude goes on as if nothing had run.
