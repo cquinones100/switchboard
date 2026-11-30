@@ -209,6 +209,7 @@ fn the_demos_sidebar_has_a_tab_in_every_group_and_its_agent_keeps_the_input_box_
             .to_string()
     };
     let wanted = [
+        ("Dark mode toggle", "needs"),
         ("API quickstart guide", "flagged"),
         ("Sessions in Redis", "working"),
         ("Password reset email queue", "review"),
