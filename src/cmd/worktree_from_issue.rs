@@ -199,6 +199,12 @@ pub fn run(
     {
         on = OnPr::New;
     }
+    // The PR's branch is fetched from, tracks and is pushed to `origin`,
+    // so where origin is another repository (a fork's clone, the issue the
+    // project's), a branch of its own starts, as before.
+    if matches!(on, OnPr::Continue(_)) && !origin_is(&root, &repo) {
+        on = OnPr::New;
+    }
     let slug = slug_of(&issue.title);
     let name = if slug.is_empty() {
         number.to_string()
@@ -324,7 +330,7 @@ pub fn run(
             // Someone else's commits on it refuse it before the claim and
             // before the local branch moves, as wt refuses any such branch,
             // unless --trusted.
-            if !trusted {
+            if !trusted && !(path.exists() && crate::trust::listed(&paths::home(), &path)) {
                 let others = crate::trust::others_on(&root, &fetched, None)?;
                 if !others.is_empty() {
                     refused_in_autopilot(&format!("{} holds someone else's commits", pr.head));
@@ -581,6 +587,20 @@ fn closing_prs_of(data: &serde_json::Value, repo: &github::Repo) -> (String, Vec
         })
         .collect();
     (me, prs)
+}
+
+/// Whether the clone's `origin` is `repo`: as `gh repo set-default` named
+/// it there, else by its URL.
+fn origin_is(root: &Path, repo: &github::Repo) -> bool {
+    let resolved =
+        worktree::git(root, &["config", "--get", "remote.origin.gh-resolved"]).unwrap_or_default();
+    if resolved == "base" || resolved.eq_ignore_ascii_case(&repo.to_string()) {
+        return true;
+    }
+    worktree::git(root, &["remote", "get-url", "origin"])
+        .ok()
+        .and_then(|url| github::parse_remote(&url))
+        .is_some_and(|origin| origin.same(repo))
 }
 
 /// Why a start fails whose issue's body changed after autopilot's search
