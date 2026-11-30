@@ -49,7 +49,7 @@ const LIST_LEAST: usize = 6;
 
 /// Whether the board draws the view: UX 2.0's, read, with rows.
 pub fn shown(view: &View) -> bool {
-    view.id == ViewId::Reopen
+    view.id == ViewId::REOPEN
         && view.loaded
         && view.data.setup.is_none()
         && !view.data.items.is_empty()
@@ -545,7 +545,7 @@ pub fn board(
     // Under PANE_AT, `i` shows the pane in the list's place, while a row
     // is chosen (a view beside it with the focus chooses none here).
     if !wide
-        && m.alone.contains(&ViewId::Reopen)
+        && m.alone.contains(&ViewId::REOPEN)
         && let Some((pane, picture)) = pane
     {
         hits.push(HitBox::in_place(lines.len()));

@@ -249,10 +249,12 @@ pub enum Do {
         dir: PathBuf,
         file: String,
     },
-    /// What a routine's menu does, by its id (src/routines).
-    Routine {
-        id: String,
-        act: crate::routines::Act,
+    /// What an option of an item's menu does in a view of its own
+    /// (`MissionView::act`): the item's id and the option's name.
+    View {
+        view: ViewId,
+        item: String,
+        act: &'static str,
     },
 }
 
@@ -1068,70 +1070,23 @@ fn target_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
     }
 }
 
-/// A routine's menu in the Routines view (board 76): allowing what its
-/// last run needed and running it again, first while there is something;
-/// its last session opened in a tab, once it has one; run it now, edit,
-/// pause or resume, delete.
-fn routine_choices(item: &Item) -> Vec<Choice> {
-    use crate::routines::Act;
-    let Some(id) = crate::routines::view::id_of(item).map(str::to_string) else {
-        return Vec::new();
-    };
-    let act = |act: Act| Do::Routine {
-        id: id.clone(),
-        act,
-    };
-    let needs: Vec<&str> = item
-        .data
-        .get("needs")
-        .and_then(Value::as_array)
-        .map(|n| n.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    // No letter keys (board 76): moved with ↑↓ or /, chosen with Enter or
-    // a click.
-    let plain = |label: &str, what: Act| choice(' ', label, act(what));
-    let mut out = Vec::new();
-    if !needs.is_empty() {
-        // A whole tool is said as one ("all of Bash"), never as a rule.
-        let allowing: Vec<String> = needs
-            .iter()
-            .map(|n| crate::routines::headless::allowing(n))
-            .collect();
-        // Asks first, with each rule whole.
-        let label = format!("Allow {} and run it again…", allowing.join(", "));
-        out.push(plain(&label, Act::AllowNeeded));
-    }
-    if item.data.get("session").and_then(Value::as_bool) == Some(true) {
-        out.push(plain("Open its last session in a tab", Act::OpenSession));
-    }
-    out.push(plain("Run it now", Act::RunNow));
-    out.push(plain("Edit it", Act::Edit));
-    let paused = item.data.get("paused").and_then(Value::as_bool) == Some(true);
-    out.push(if paused {
-        plain("Resume it", Act::Resume)
-    } else {
-        plain("Pause it", Act::Pause)
-    });
-    // Asks first; Claude Code keeps its sessions.
-    out.push(plain("Delete it…", Act::Delete));
-    out
-}
-
 /// An item's menu in a view after the tabs.
 pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice> {
     let mut out = Vec::new();
-    match view {
-        ViewId::Resources => return resource_choices(item, ctx),
-        ViewId::Prs | ViewId::Tickets => return board_choices(item, ctx),
-        ViewId::Routines => return routine_choices(item),
-        ViewId::Inbox => {
+    if let Some(own) = super::mission_view::of(*view) {
+        return own.item_choices(item);
+    }
+    match *view {
+        ViewId::RESOURCES => return resource_choices(item, ctx),
+        ViewId::PRS | ViewId::TICKETS => return board_choices(item, ctx),
+        ViewId::INBOX => {
             out = board_choices(item, ctx);
             let id = text(&item.data, "/notification");
             let id = if id.is_empty() { item.id.as_str() } else { id };
             out.push(choice('r', "Mark it read", Do::MarkRead(id.to_string())));
             add_hand_offs(&mut out, handoff("inbox", item, ctx), ctx);
         }
-        ViewId::Ci => {
+        ViewId::CI => {
             let ci = &item.data["ci"];
             let url = text(ci, "/url").to_string();
             let number = ci.get("number").and_then(Value::as_u64).unwrap_or(0);
@@ -1231,11 +1186,11 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
             }
             add_hand_offs(&mut out, handoff("ci", item, ctx), ctx);
         }
-        ViewId::Autopilot => {
+        ViewId::AUTOPILOT => {
             out = pilot_choices(item, ctx);
             add_hand_offs(&mut out, handoff("autopilot", item, ctx), ctx);
         }
-        ViewId::Landing if item.data.get("prqueue").is_some_and(Value::is_object) => {
+        ViewId::LANDING if item.data.get("prqueue").is_some_and(Value::is_object) => {
             // A PR in Switchboard's merge queue.
             let q = &item.data["prqueue"];
             let common = PathBuf::from(text(q, "/common"));
@@ -1288,7 +1243,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                 out.push(choice('y', "Copy its link", Do::Copy(url)));
             }
         }
-        ViewId::Landing if item.data.get("landing").is_some_and(Value::is_object) => {
+        ViewId::LANDING if item.data.get("landing").is_some_and(Value::is_object) => {
             // A worktree landing on its default branch, or waiting to.
             let l = &item.data["landing"];
             let root = PathBuf::from(text(l, "/root"));
@@ -1340,7 +1295,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                 Do::Copy(root.to_string_lossy().into_owned()),
             ));
         }
-        ViewId::Landing => {
+        ViewId::LANDING => {
             // A PR in GitHub's merge queue, or a merged one kept until it
             // is cleaned up, which has its tab and no URL.
             let q = item
@@ -1388,7 +1343,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         }
         // One of your reminders: completing it in Slack, asked first,
         // where Slack lists it, then dismissing it here.
-        ViewId::Slack if item.data.get("reminder").is_some() => {
+        ViewId::SLACK if item.data.get("reminder").is_some() => {
             let id = text(&item.data, "/reminder").to_string();
             out.push(choice(
                 'c',
@@ -1409,7 +1364,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         }
         // Opening it, replying (board 107), a tab for its thread, sending
         // it to a tab, its link, then dismissing.
-        ViewId::Slack => {
+        ViewId::SLACK => {
             if let Target::Url(url) = &item.target {
                 out.push(choice('o', "Open it in Slack", Do::Open(url.clone())));
             }
@@ -1440,7 +1395,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         // Board 54's order: joining first, so Enter twice
         // joins, then the answers its invitation takes, then the event in
         // Google Calendar and its call's link.
-        ViewId::Calendar => {
+        ViewId::CALENDAR => {
             let event: Option<CalEvent> = serde_json::from_value(item.data.clone()).ok();
             if let Some(e) = event {
                 let meet = e
@@ -1497,12 +1452,12 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         // session resumed in a new tab, a worktree no tab has open opened
         // in a tab, or the merged worktrees' fold line shown; then what
         // else each offers; what removes or forgets last, asking first.
-        ViewId::Reopen => out = reopen_choices(item),
+        ViewId::REOPEN => out = reopen_choices(item),
         // A row of the Work map: its tab, or a tab opened there resuming
         // its Claude, then its diff and lazygit (in the tab's pane's place,
         // or for work no tab is in, in a tab of their own there), removing
         // merged work, and copying its directory.
-        ViewId::WorkMap => {
+        ViewId::WORK_MAP => {
             let all = target_choices(item, ctx);
             let (copy, first): (Vec<Choice>, Vec<Choice>) =
                 all.into_iter().partition(|c| matches!(c.act, Do::Copy(_)));
@@ -1543,16 +1498,16 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
             }
             out.extend(copy);
         }
-        ViewId::Notifications => return notice_choices(item, shown, ctx),
+        ViewId::NOTIFICATIONS => return notice_choices(item, shown, ctx),
         // A workspace key pressed, as Enter did before its menu; an
         // app's own key has none (`mission_enter` says where it is).
-        ViewId::Keys => {
+        ViewId::KEYS => {
             if let Some(action) = super::keymap::press_of(item) {
                 out.push(choice('p', "Press it here", Do::Press(action)));
             }
         }
         // A setting's are the server's, which reads the settings file.
-        ViewId::Settings | ViewId::Relay => {}
+        ViewId::SETTINGS | ViewId::RELAY => {}
         _ => out = target_choices(item, ctx),
     }
     out
@@ -1823,7 +1778,7 @@ pub fn notice_choices(item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice>
                     format!("Show it in the {} view", view.title()),
                     Do::ShowIn {
                         id: notices::id_in_its_view(&source, &own.id),
-                        view: view.clone(),
+                        view,
                     },
                 )
             });
@@ -1871,9 +1826,9 @@ pub fn dismiss_all(shown: &[Item]) -> Option<Do> {
 /// be read in. So the Slack view, the Notifications view and the
 /// Notifications window draw one box for one item.
 pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
-    let body = match view {
-        ViewId::Slack => whole(item),
-        ViewId::Notifications => {
+    let body = match *view {
+        ViewId::SLACK => whole(item),
+        ViewId::NOTIFICATIONS => {
             let (source, id) = notice_of(item);
             let mut own = item.clone();
             own.id = id;
@@ -1884,8 +1839,13 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
                 // source's line in the sidebar may cut.
                 // A meeting's tickets alone: its lines say what its own
                 // Enter did in the sidebar, which isn't this menu's first.
-                Some(ViewId::Calendar) => Some(item.detail.clone()).filter(|b| !b.is_empty()),
-                Some(ViewId::Ci | ViewId::Routines | ViewId::Prs | ViewId::Inbox) => {
+                Some(ViewId::CALENDAR) => Some(item.detail.clone()).filter(|b| !b.is_empty()),
+                Some(ViewId::CI | ViewId::PRS | ViewId::INBOX) => {
+                    Some(whole(item)).filter(|b| !b.is_empty())
+                }
+                Some(view)
+                    if super::mission_view::of(view).is_some_and(|own| own.notice_whole()) =>
+                {
                     Some(whole(item)).filter(|b| !b.is_empty())
                 }
                 Some(view) => item_body(&view, &notices::as_its_view_has_it(&source, &own)),
@@ -1900,9 +1860,9 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
 /// The Slack message, or reminder, an item's menu marks seen whatever is
 /// picked in it: the Slack view's item, or its notification.
 pub fn is_slack_message(view: &ViewId, item: &Item) -> bool {
-    let from_slack = match view {
-        ViewId::Slack => true,
-        ViewId::Notifications => notices::view_of(&notice_of(item).0) == Some(ViewId::Slack),
+    let from_slack = match *view {
+        ViewId::SLACK => true,
+        ViewId::NOTIFICATIONS => notices::view_of(&notice_of(item).0) == Some(ViewId::SLACK),
         _ => false,
     };
     from_slack && (item.data.get("message").is_some() || item.data.get("reminder").is_some())
@@ -1963,18 +1923,11 @@ pub fn led_to_words(
             crate::util::local_now().strftime(crate::ui::when::CLOCK)
         ),
         Do::OpenView(_) | Do::ShowIn { .. } => "you opened its view".into(),
-        Do::Routine {
-            act: crate::routines::Act::RunNow,
-            ..
-        } => "you ran it again".into(),
-        Do::Routine {
-            act: crate::routines::Act::OpenSession,
-            ..
-        } => "you opened its session".into(),
-        Do::Routine {
-            act: crate::routines::Act::AllowNeeded,
-            ..
-        } => "you allowed what it needed and ran it again".into(),
+        Do::View { view, act, .. }
+            if let Some(said) = super::mission_view::of(*view).and_then(|own| own.said(act)) =>
+        {
+            said.into()
+        }
         _ => format!("you chose \"{label}\""),
     };
     Some(words)
@@ -2236,12 +2189,12 @@ mod tests {
         let event = Item::new("e1", "Standup").data(json!({ "title": "Standup" }));
         let pilot = Item::new("autopilot:next:0", "One").data(json!({ "next": "One" }));
         let shown = [
-            (ViewId::Slack, &message),
-            (ViewId::Inbox, &inbox),
-            (ViewId::Calendar, &event),
-            (ViewId::Autopilot, &pilot),
+            (ViewId::SLACK, &message),
+            (ViewId::INBOX, &inbox),
+            (ViewId::CALENDAR, &event),
+            (ViewId::AUTOPILOT, &pilot),
         ];
-        for (view, item) in shown.clone() {
+        for (view, item) in shown {
             assert_eq!(
                 handed(&item_choices(&view, item, &[], &c)).len(),
                 3,
@@ -2249,10 +2202,10 @@ mod tests {
             );
         }
         let main = main_failing();
-        assert_eq!(handed(&item_choices(&ViewId::Ci, &main, &[], &c)).len(), 3);
+        assert_eq!(handed(&item_choices(&ViewId::CI, &main, &[], &c)).len(), 3);
         // With `send_to_tab_submits` off, "Send it to a tab" pastes alone.
         c.to_tab_submits = false;
-        for (view, item) in shown.clone() {
+        for (view, item) in shown {
             let sends: Vec<Do> = item_choices(&view, item, &[], &c)
                 .into_iter()
                 .filter(|c| matches!(c.act, Do::ToTab(_) | Do::PasteToTab(_)))
@@ -2268,18 +2221,18 @@ mod tests {
         }
         c.to_tab_submits = true;
         c.to_tab = false;
-        for (view, item) in shown.clone() {
+        for (view, item) in shown {
             let choices = item_choices(&view, item, &[], &c);
             let left: Vec<(char, String)> = handed(&choices);
             // The Slack view's own tab for a thread stays, and its link.
-            if view == ViewId::Slack {
+            if view == ViewId::SLACK {
                 assert_eq!(left, [('t', "Open a tab for it".to_string())]);
                 assert!(choices.iter().any(|c| c.label == "Copy its link"));
             } else {
                 assert!(left.is_empty(), "{view:?}");
             }
         }
-        assert!(handed(&item_choices(&ViewId::Ci, &main, &[], &c)).is_empty());
+        assert!(handed(&item_choices(&ViewId::CI, &main, &[], &c)).is_empty());
         let note = Item::new("new-notes\tnote:/n/A.md", "A").data(json!({ "path": "/n/A.md" }));
         assert!(handed(&notice_choices(&note, &[], &c)).is_empty());
     }
@@ -2300,7 +2253,7 @@ mod tests {
                 { "item": "Its tab closed", "tab": "@9", "index": 9, "column": "Working", "plan": "Plans/Plan - Closed.md" },
             ],
         }));
-        let list = item_choices(&ViewId::Autopilot, &item, &[], &c);
+        let list = item_choices(&ViewId::AUTOPILOT, &item, &[], &c);
         let menu: Vec<(&str, &Do)> = list.iter().map(|c| (c.label.as_str(), &c.act)).collect();
         assert_eq!(
             menu[..5],
@@ -2339,7 +2292,7 @@ mod tests {
         // An item in line, not blocked, keeps its menu.
         let next = Item::new("next:One", "1. One")
             .data(json!({ "next": "One", "place": 1, "planFile": "Plans/Plan - One.md" }));
-        let labels: Vec<String> = item_choices(&ViewId::Autopilot, &next, &[], &c)
+        let labels: Vec<String> = item_choices(&ViewId::AUTOPILOT, &next, &[], &c)
             .into_iter()
             .map(|c| c.label)
             .collect();
@@ -2350,7 +2303,7 @@ mod tests {
     fn an_autopilot_cards_menu_keeps_to_its_item_and_leaves_the_mode_to_the_views_menu() {
         let repo = |_: &Path| Vec::new();
         let labels = |item: &Item| -> Vec<String> {
-            item_choices(&ViewId::Autopilot, item, &[], &ctx(&[], &repo))
+            item_choices(&ViewId::AUTOPILOT, item, &[], &ctx(&[], &repo))
                 .into_iter()
                 .map(|c| c.label)
                 .collect()
@@ -2385,7 +2338,7 @@ mod tests {
             let text = "acme/widgets#4: Fix it";
             let item = Item::new(format!("next:{text}"), text)
                 .data(json!({ "next": text, "place": 2, "priority": p }));
-            item_choices(&ViewId::Autopilot, &item, &[], &ctx(&[], &repo))
+            item_choices(&ViewId::AUTOPILOT, &item, &[], &ctx(&[], &repo))
                 .into_iter()
                 .filter_map(|c| match c.act {
                     Do::Autopilot(Act::Priority(_, to)) => Some((c.label, to)),
@@ -2495,7 +2448,7 @@ mod tests {
         let item = Item::new("u", "#12 the fix")
             .target(Target::Url("https://github.com/acme/app/pull/12".into()))
             .data(json!({ "pr": { "number": 12, "repo": "acme/app" }, "url": "https://github.com/acme/app/pull/12" }));
-        let choices = item_choices(&ViewId::Prs, &item, &[], &ctx(&tabs, &repo));
+        let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repo));
         assert_eq!(keys(&choices), "twvoy");
         assert_eq!(
             choices[2].act,
@@ -2527,7 +2480,7 @@ mod tests {
         let item = Item::new("u", "#41 the feature")
             .target(Target::Url(url.into()))
             .data(json!({ "pr": { "number": 41, "repo": "acme/app" }, "url": url }));
-        let choices = item_choices(&ViewId::Prs, &item, &[], &ctx(&tabs, &repos));
+        let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repos));
         assert_eq!(choices[0].act, Do::GoTo(TabId(2)));
         // A tab on the fork's own #41 (its origin's, by its lookup or by
         // default) is no tab of upstream's #41, though its clone is in both.
@@ -2535,7 +2488,7 @@ mod tests {
             let mut fork_s = open.clone();
             fork_s.pr_repo = own;
             let tabs = vec![fork_s];
-            let choices = item_choices(&ViewId::Prs, &item, &[], &ctx(&tabs, &repos));
+            let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repos));
             assert!(!choices.iter().any(|c| c.act == Do::GoTo(TabId(2))));
         }
     }
@@ -2583,7 +2536,7 @@ mod tests {
                 "check": { "name": "test", "url": "https://github.com/acme/app/actions/runs/1/job/77" },
             } }))
         };
-        let choices = item_choices(&ViewId::Ci, &ci(true), &[], &ctx(&tabs, &repo));
+        let choices = item_choices(&ViewId::CI, &ci(true), &[], &ctx(&tabs, &repo));
         assert_eq!(keys(&choices), "cglovpy");
         assert_eq!(
             choices[2].label,
@@ -2597,7 +2550,7 @@ mod tests {
                 line: None,
             }
         );
-        let choices = item_choices(&ViewId::Ci, &ci(false), &[], &ctx(&tabs, &repo));
+        let choices = item_choices(&ViewId::CI, &ci(false), &[], &ctx(&tabs, &repo));
         assert_eq!(keys(&choices), "cgovpy", "no log kept, nothing to read");
     }
 
@@ -2610,7 +2563,7 @@ mod tests {
             .target(Target::Url("https://app.slack.com/client/T1/later".into()))
             .data(json!({ "kind": "reminder", "reminder": "Rm1", "old": false }));
         reminder.lines = vec!["water".into(), "the plants".into()];
-        let choices = item_choices(&ViewId::Slack, &reminder, &[], &ctx);
+        let choices = item_choices(&ViewId::SLACK, &reminder, &[], &ctx);
         assert_eq!(
             choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
             ["Mark it complete", "Open it in Slack", "Dismiss it"]
@@ -2623,7 +2576,7 @@ mod tests {
             }
         );
         assert_eq!(choices[2].act, Do::SlackDismiss(vec![reminder.clone()]));
-        assert!(is_slack_message(&ViewId::Slack, &reminder));
+        assert!(is_slack_message(&ViewId::SLACK, &reminder));
         // Its notification: shown in the view first, never handed to a tab.
         let mut notice = reminder.clone();
         notice.id = "slack\treminder:Rm1".into();
@@ -2659,7 +2612,7 @@ mod tests {
                 "message": { "channel": "D1", "ts": "3.5" } }));
         let off = ctx(&tabs, &repo);
         for item in [&in_channel, &dm] {
-            let choices = item_choices(&ViewId::Slack, item, &[], &off);
+            let choices = item_choices(&ViewId::SLACK, item, &[], &off);
             assert!(
                 !choices.iter().any(|c| matches!(c.act, Do::SlackReply(_))),
                 "off by default"
@@ -2670,7 +2623,7 @@ mod tests {
             ..ctx(&tabs, &repo)
         };
         let labels = |item: &Item| {
-            item_choices(&ViewId::Slack, item, &[], &on)
+            item_choices(&ViewId::SLACK, item, &[], &on)
                 .into_iter()
                 .map(|c| c.label)
                 .collect::<Vec<_>>()
@@ -2684,7 +2637,7 @@ mod tests {
                 "Reply in #web-app"
             ]
         );
-        let choices = item_choices(&ViewId::Slack, &in_channel, &[], &on);
+        let choices = item_choices(&ViewId::SLACK, &in_channel, &[], &on);
         match &choices[1].act {
             Do::SlackReply(r) => {
                 assert_eq!(
@@ -2710,7 +2663,7 @@ mod tests {
         let item = Item::new("n1", "AB-3 Do it")
             .target(Target::Url("https://linear.app/x/issue/AB-3".into()))
             .data(json!({ "ticket": "AB-3", "notification": "n1", "url": "https://linear.app/x/issue/AB-3" }));
-        let choices = item_choices(&ViewId::Inbox, &item, &[], &ctx(&tabs, &repo));
+        let choices = item_choices(&ViewId::INBOX, &item, &[], &ctx(&tabs, &repo));
         assert_eq!(keys(&choices), "twsDvoyr");
         assert_eq!(choices[0].act, Do::GoTo(TabId(8)), "AB-3, not AB-30");
         assert_eq!(choices.last().unwrap().act, Do::MarkRead("n1".into()));
@@ -2752,7 +2705,7 @@ mod tests {
         assert_eq!(
             choices[0].act,
             Do::ShowIn {
-                view: ViewId::Calendar,
+                view: ViewId::CALENDAR,
                 id: "m1".into()
             }
         );
@@ -2788,7 +2741,7 @@ mod tests {
         assert_eq!(
             choices[0].act,
             Do::ShowIn {
-                view: ViewId::Slack,
+                view: ViewId::SLACK,
                 id: "D1:1.5".into()
             }
         );
@@ -2800,7 +2753,7 @@ mod tests {
         assert_eq!(keys(&notice_choices(&bare, &[], &c)), "ix");
         // With the Slack view off, nothing offers to show it there.
         let no_slack = Ctx {
-            shows: &|v| *v != ViewId::Slack,
+            shows: &|v| *v != ViewId::SLACK,
             ..ctx(&tabs, &repo)
         };
         assert_eq!(
@@ -2912,7 +2865,7 @@ mod tests {
                     format!("Show it in the {} view", view.title()),
                     Do::ShowIn {
                         id: notices::id_in_its_view(source, &own.id),
-                        view: view.clone(),
+                        view,
                     },
                 ),
             );
@@ -2949,31 +2902,31 @@ mod tests {
         let mut message = Item::new("D1:1.5", "DM Ada").detail("its first line");
         message.lines = vec!["its first line".into(), "its second".into()];
         let whole = Some("its first line\nits second".to_string());
-        assert_eq!(item_body(&ViewId::Slack, &message), whole);
+        assert_eq!(item_body(&ViewId::SLACK, &message), whole);
         let mut notice = message.clone();
         notice.id = "slack\tD1:1.5".into();
-        assert_eq!(item_body(&ViewId::Notifications, &notice), whole);
+        assert_eq!(item_body(&ViewId::NOTIFICATIONS, &notice), whole);
         // The Inbox shows nothing above an item's menu, but its
         // notification, whose words a source's line may cut, shows them.
         let inbox = Item::new("inbox\tn1", "AB-3 Do it").detail("Ada: a comment");
-        assert_eq!(item_body(&ViewId::Inbox, &inbox), None);
+        assert_eq!(item_body(&ViewId::INBOX, &inbox), None);
         assert_eq!(
-            item_body(&ViewId::Notifications, &inbox).as_deref(),
+            item_body(&ViewId::NOTIFICATIONS, &inbox).as_deref(),
             Some("Ada: a comment")
         );
         // One no view lists is read here alone.
         let mut closed = Item::new("landed\tabc", "Landed: Make the thing");
         closed.lines = vec!["Closed by autopilot once it landed".into()];
         assert_eq!(
-            item_body(&ViewId::Notifications, &closed).as_deref(),
+            item_body(&ViewId::NOTIFICATIONS, &closed).as_deref(),
             Some("Closed by autopilot once it landed")
         );
         assert!(is_slack_message(
-            &ViewId::Notifications,
+            &ViewId::NOTIFICATIONS,
             &Item::new("slack\tD1:1.5", "DM").data(json!({ "message": {} }))
         ));
         assert!(!is_slack_message(
-            &ViewId::Notifications,
+            &ViewId::NOTIFICATIONS,
             &Item::new("inbox\tn1", "AB-3").data(json!({ "message": {} }))
         ));
     }
@@ -2986,7 +2939,7 @@ mod tests {
         let event = Item::new("e1", "Standup").data(json!({
             "title": "Standup", "you": "yours",
             "join": "https://meet.google.com/abc", "link": "https://calendar.example/e" }));
-        let choices = item_choices(&ViewId::Calendar, &event, &[], &c);
+        let choices = item_choices(&ViewId::CALENDAR, &event, &[], &c);
         let labels: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -3009,14 +2962,14 @@ mod tests {
         let repo = |_: &Path| Vec::new();
         let c = ctx(&tabs, &repo);
         let open = Item::new("/r/wt/ab-1", "AB-1  Fix it").target(Target::Tab(TabId(3)));
-        let choices = item_choices(&ViewId::WorkMap, &open, &[], &c);
+        let choices = item_choices(&ViewId::WORK_MAP, &open, &[], &c);
         assert_eq!(keys(&choices), "gdL");
         assert_eq!(choices[1].act, Do::Diff(TabId(3)));
         let dir = PathBuf::from("/r/wt/ab-5");
         let merged = Item::new("/r/wt/ab-5", "AB-5  done")
             .target(Target::Dir(dir.clone()))
             .data(json!({ "merged": true }));
-        let choices = item_choices(&ViewId::WorkMap, &merged, &[], &c);
+        let choices = item_choices(&ViewId::WORK_MAP, &merged, &[], &c);
         assert_eq!(keys(&choices), "odLxy");
         assert_eq!(
             choices[2].act,
@@ -3034,7 +2987,7 @@ mod tests {
         let repo = |_: &Path| Vec::new();
         let c = ctx(&tabs, &repo);
         let labels = |item: &Item| -> Vec<String> {
-            item_choices(&ViewId::Reopen, item, &[], &c)
+            item_choices(&ViewId::REOPEN, item, &[], &c)
                 .into_iter()
                 .map(|c| c.label)
                 .collect()
@@ -3053,7 +3006,7 @@ mod tests {
                 "Remove the worktree…"
             ]
         );
-        let choices = item_choices(&ViewId::Reopen, &worktree, &[], &c);
+        let choices = item_choices(&ViewId::REOPEN, &worktree, &[], &c);
         assert_eq!(choices[0].act, Do::OpenHere(dir.clone()));
         assert_eq!(choices[4].act, Do::RemoveWorktree(dir.clone()));
         let session = Item::new("7c2e", "note-full-titles")
@@ -3076,7 +3029,7 @@ mod tests {
                 "Remove its worktree…"
             ]
         );
-        let choices = item_choices(&ViewId::Reopen, &session, &[], &c);
+        let choices = item_choices(&ViewId::REOPEN, &session, &[], &c);
         assert_eq!(
             choices[1].act,
             Do::ToolIn {
@@ -3108,7 +3061,7 @@ mod tests {
         } }));
         assert_eq!(labels(&fold), ["Show them", "Remove all 3…"]);
         assert_eq!(
-            item_choices(&ViewId::Reopen, &fold, &[], &c)[1].act,
+            item_choices(&ViewId::REOPEN, &fold, &[], &c)[1].act,
             Do::RemoveWorktrees(vec!["/w/a".into(), "/w/b".into(), "/w/c".into()])
         );
     }

@@ -87,6 +87,7 @@ pub mod history;
 pub mod inbox_board;
 pub mod keymap;
 pub mod keys_board;
+pub mod mission_view;
 pub mod nav;
 pub mod pane_search;
 pub mod relay_board;
@@ -773,7 +774,7 @@ impl Mission {
     /// it opens alone, else `kept`.
     pub fn first_row(&self, at: usize, kept: isize) -> isize {
         match at.checked_sub(1).and_then(|i| self.snap.views.get(i)) {
-            Some(v) if v.id == ViewId::Slack => slack_board::section_step(&v.data.items, kept, 0),
+            Some(v) if v.id == ViewId::SLACK => slack_board::section_step(&v.data.items, kept, 0),
             _ => kept,
         }
     }
@@ -889,7 +890,7 @@ impl Mission {
     /// says why, so it shows without scrolling.
     fn side_start(&self) -> usize {
         match (self.current(), self.chosen_item()) {
-            (Some(view), Some(item)) if view.id == ViewId::Ci => {
+            (Some(view), Some(item)) if view.id == ViewId::CI => {
                 render::ci_why_row(item, self.chosen_check().unwrap_or(0))
                     .map_or(0, |row| row.saturating_sub(render::CI_ABOVE_WHY))
             }
@@ -904,7 +905,7 @@ impl Mission {
         let (id, key) = self.ci_check.as_ref()?;
         let view = self.current()?;
         let item = self.chosen_item()?;
-        if view.id != ViewId::Ci || item.id != *id {
+        if view.id != ViewId::CI || item.id != *id {
             return None;
         }
         views::ci_checks(item)
@@ -1024,13 +1025,13 @@ impl Mission {
             return vec![Pane::List];
         }
         let panel = self.current().is_some_and(|v| {
-            v.id == ViewId::Settings && render::settings_board_shown(self)
+            v.id == ViewId::SETTINGS && render::settings_board_shown(self)
                 || render::slack_board_shown(v)
                     && slack_board::column(self.laid().0 as usize)
                     && !v.data.items.is_empty()
                     // Not while the thread is in the list's place, the
                     // sections hidden with it.
-                    && !(self.alone.contains(&ViewId::Slack)
+                    && !(self.alone.contains(&ViewId::SLACK)
                         && crate::settings::is_on("slack_threads")
                         && !slack_board::beside(self.laid().0 as usize))
         });
@@ -1067,11 +1068,11 @@ impl Mission {
         let cols = self.laid().0 as usize;
         view.columns().is_some()
             || render::pilot_board_shown(view, cols)
-            || view.id == ViewId::Settings && render::settings_board_shown(self)
+            || view.id == ViewId::SETTINGS && render::settings_board_shown(self)
             || render::slack_board_shown(view)
             || render::keys_board_shown(self, view, cols)
-            || view.id == ViewId::Routines
-            || view.id == ViewId::Reminders
+            || mission_view::of(view.id).is_some_and(|own| own.side_by_side())
+            || view.id == ViewId::REMINDERS
     }
 
     /// The first item of each group a board stands side by side (the Keys
@@ -1092,7 +1093,7 @@ impl Mission {
                 .iter()
                 .map(|g| g.rows[0])
                 .collect()
-        } else if view.id == ViewId::Reminders {
+        } else if view.id == ViewId::REMINDERS {
             // The month's reminders: `j` and `k` move a week there, never
             // between a day's reminders, so each is a stop.
             (0..items.len())
@@ -1146,7 +1147,7 @@ impl Mission {
             return Vec::new();
         }
         let kind = |item: &crate::items::Item| -> Option<String> {
-            if view.id == ViewId::Usage {
+            if view.id == ViewId::USAGE {
                 return item.id.split_once(':').map(|(kind, _)| kind.to_string());
             }
             if inbox_board::shown(view) {

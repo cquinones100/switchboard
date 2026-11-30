@@ -544,19 +544,19 @@ impl Extras {
 
     /// Mission control on one of its views; said when that view is off.
     fn mission_view(&mut self, ctx: &mut dyn Ctx, client: ClientId, view: ViewId) {
-        if view == ViewId::Settings {
+        if view == ViewId::SETTINGS {
             ctx.open_mission(client, Opening::Settings);
             return;
         }
         // A plugin's view goes by the title its plugin gives it now.
-        let slug = match &view {
-            ViewId::Plugin(name) => ctx
+        let slug = match view.plugin_name() {
+            Some(name) => ctx
                 .part::<crate::usage::Usage>()
                 .plugin_views()
                 .into_iter()
                 .find(|p| p.name == *name)
                 .map_or_else(|| view.slug(), |p| p.title.to_lowercase().replace(' ', "-")),
-            _ => view.slug(),
+            None => view.slug(),
         };
         ctx.open_mission(client, Opening::View(slug.clone()));
         let shown = ctx

@@ -126,7 +126,9 @@ impl Command {
             Command::RenameTab => "rename-tab".into(),
             Command::GoToTab => "go-to-tab".into(),
             Command::PaneNav => "pane-nav".into(),
-            Command::Mission(ViewId::Plugin(name)) => format!("mission-plugin:{name}"),
+            Command::Mission(view) if let Some(name) = view.plugin_name() => {
+                format!("mission-plugin:{name}")
+            }
             Command::Mission(view) => format!("mission-{}", view.slug()),
             Command::Notifications => "notifications".into(),
             Command::Habits => "habits-report".into(),
@@ -160,7 +162,7 @@ impl Command {
             name => name,
         };
         if let Some(plugin) = name.strip_prefix("mission-plugin:") {
-            return Some(Command::Mission(ViewId::Plugin(plugin.to_string())));
+            return Some(Command::Mission(ViewId::plugin(plugin)));
         }
         Command::all().into_iter().find(|c| c.name() == name)
     }
@@ -469,13 +471,13 @@ mod tests {
         for c in Command::all() {
             assert_eq!(Command::parse(&c.name()), Some(c.clone()), "{}", c.name());
         }
-        let plugin = Command::Mission(ViewId::Plugin("deploys".into()));
+        let plugin = Command::Mission(ViewId::plugin("deploys"));
         assert_eq!(plugin.name(), "mission-plugin:deploys");
         assert_eq!(Command::parse(&plugin.name()), Some(plugin));
-        assert_eq!(Command::Mission(ViewId::Landing).name(), "mission-landing");
+        assert_eq!(Command::Mission(ViewId::LANDING).name(), "mission-landing");
         assert_eq!(
             Command::parse("mission-merge-queues"),
-            Some(Command::Mission(ViewId::Landing)),
+            Some(Command::Mission(ViewId::LANDING)),
             "the Merge queues view's old name opens the Landing view"
         );
         let keyed: Vec<_> = Command::all().iter().filter_map(|c| c.key()).collect();
@@ -485,10 +487,10 @@ mod tests {
 
     #[test]
     fn views_are_named_as_mission_control_names_them() {
-        assert_eq!(ViewId::WorkMap.slug(), "work-map");
-        assert_eq!(ViewId::Prs.slug(), "prs");
-        assert!(Command::Mission(ViewId::Prs).tags().contains(&"github"));
-        assert!(Command::Mission(ViewId::Inbox).tags().contains(&"linear"));
+        assert_eq!(ViewId::WORK_MAP.slug(), "work-map");
+        assert_eq!(ViewId::PRS.slug(), "prs");
+        assert!(Command::Mission(ViewId::PRS).tags().contains(&"github"));
+        assert!(Command::Mission(ViewId::INBOX).tags().contains(&"linear"));
     }
 
     #[test]

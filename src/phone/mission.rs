@@ -116,7 +116,7 @@ impl Server {
     /// The item a menu is opened for: CI's on its first failed check, as
     /// mission control's opens on the one chosen.
     fn phone_menu_item(view: &View, item: &Item) -> Item {
-        if view.id == ViewId::Ci {
+        if view.id == ViewId::CI {
             with_check(item.clone(), 0)
         } else {
             item.clone()
@@ -146,7 +146,7 @@ impl Server {
     /// puts away: a notification's as mission control opens its row
     /// (`notice_row_menu`), none for a row it opens no menu for.
     fn phone_menu(&self, view: &View, item: &Item) -> (Vec<choices::Choice>, Notice) {
-        if view.id == ViewId::Notifications {
+        if view.id == ViewId::NOTIFICATIONS {
             return self.notice_row_menu(item).unwrap_or_default();
         }
         let menu = Self::phone_menu_item(view, item);
@@ -159,7 +159,7 @@ impl Server {
     fn phone_view_options(&self, view: &View) -> Vec<(Offered, ViewOption)> {
         let mode = &self.autopilot_mode();
         let pilot =
-            (view.id == ViewId::Autopilot && settings::is_on("autopilot") && mode.on).then(|| {
+            (view.id == ViewId::AUTOPILOT && settings::is_on("autopilot") && mode.on).then(|| {
                 let pause = !mode.paused;
                 let label = if pause { views::PAUSE } else { views::RESUME };
                 (
@@ -199,14 +199,14 @@ impl Server {
         // The run the Autopilot view's card shows (board 200).
         let run = shown
             .iter()
-            .any(|v| v.id == ViewId::Autopilot)
+            .any(|v| v.id == ViewId::AUTOPILOT)
             .then(|| self.with(|this: &mut crate::autopilot::Autopilot, ctx| this.board(ctx)));
         let pane_of = self.phone_pane_of();
         let now = crate::util::now_ms().div_euclid(1000);
         let out: Vec<Value> = shown
             .iter()
             .map(|v| {
-                if v.id == ViewId::Usage {
+                if v.id == ViewId::USAGE {
                     return views::usage_json(v, now, &pane_of);
                 }
                 let options = |item: &Item| {
@@ -222,7 +222,7 @@ impl Server {
                     .collect();
                 let made = views::view_json(v, &options, acts);
                 match &run {
-                    Some(run) if v.id == ViewId::Autopilot => {
+                    Some(run) if v.id == ViewId::AUTOPILOT => {
                         views::autopilot_json(made, run.clone())
                     }
                     _ => made,
@@ -274,7 +274,7 @@ impl Server {
             return answer(reply, Reply::fail(GONE));
         };
         // Usage only shows on the phone.
-        if view.id == ViewId::Usage {
+        if view.id == ViewId::USAGE {
             return answer(
                 reply,
                 Reply::fail("Nothing on the Usage view acts from the phone."),

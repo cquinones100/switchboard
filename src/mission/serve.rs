@@ -40,6 +40,7 @@ use super::ask::Ask;
 use super::busy::Busy;
 use super::choices::{self, Choice, Ctx, Do};
 use super::inbox_board;
+use super::mission_view;
 use super::remind;
 use super::views::{self, Scope, View, ViewId};
 use super::{After, Focus, Jump, Mission, MissionEvent, Pane, Snapshot, Spot};
@@ -223,8 +224,8 @@ enum ViewAct {
     /// A reminder for a tab on a day of the Reminders view, or its today.
     RemindOn(jiff::civil::Date),
     RemindToday,
-    /// The box for a new routine (src/routines).
-    NewRoutine,
+    /// One of a view's own options (`MissionView::view_acts`).
+    Own(ViewId, &'static str),
     /// Every notification the sidebar shows put away, as dismissing each
     /// alone would.
     DismissShown,
@@ -584,10 +585,10 @@ impl Server {
         };
         let to = match &how {
             Opening::Tabs => 0,
-            Opening::Settings => find(&m, &|v| v.id == ViewId::Settings),
+            Opening::Settings => find(&m, &|v| v.id == ViewId::SETTINGS),
             Opening::View(slug) => find(&m, &|v| v.slug() == *slug),
-            Opening::Picker(Scope::Reopen) => find(&m, &|v| v.id == ViewId::Reopen),
-            Opening::Picker(_) => find(&m, &|v| v.id == ViewId::WorkMap),
+            Opening::Picker(Scope::Reopen) => find(&m, &|v| v.id == ViewId::REOPEN),
+            Opening::Picker(_) => find(&m, &|v| v.id == ViewId::WORK_MAP),
         };
         // The view opened starts on its list.
         m.pane = None;
@@ -923,7 +924,7 @@ impl Server {
     /// event or what it names (read off the task, kept a few minutes per
     /// event), and the photos of who is going to it, those loaded.
     fn calendar_extras(&mut self, m: &mut Mission) {
-        let Some(view) = m.current().filter(|v| v.id == ViewId::Calendar) else {
+        let Some(view) = m.current().filter(|v| v.id == ViewId::CALENDAR) else {
             return;
         };
         let _ = view;
@@ -1011,7 +1012,7 @@ impl Server {
             // cell without the focus, among views shown at once, has no
             // message chosen.
             self.part_mut::<crate::day::Day>().slack_pane_shows(None);
-            m.alone.remove(&ViewId::Slack);
+            m.alone.remove(&ViewId::SLACK);
             m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
                 e.slack_emoji(ctx, emoji_names)
             });
@@ -1030,7 +1031,7 @@ impl Server {
         // shown a moment.
         let pane_shown = settings::is_on("slack_threads")
             && (super::slack_board::beside(m.laid().0 as usize)
-                || m.alone.contains(&ViewId::Slack));
+                || m.alone.contains(&ViewId::SLACK));
         self.part_mut::<crate::day::Day>()
             .slack_pane_shows(m.chosen_item().filter(|_| pane_shown));
         let extras = self.with(|p: &mut crate::day::Day, ctx| p.slack_extras(ctx, m.chosen_item()));
@@ -1067,7 +1068,7 @@ impl Server {
     fn reopen_extras(&mut self, m: &mut Mission) {
         let name = m
             .current()
-            .filter(|v| v.id == ViewId::Reopen)
+            .filter(|v| v.id == ViewId::REOPEN)
             .and_then(|_| m.chosen_item())
             .and_then(crate::usage::reopen::of)
             .and_then(|r| r["screen"].as_str())
@@ -1244,7 +1245,7 @@ impl Server {
     /// unread there; it leaves the view once Linear answers.
     fn inbox_enter(&mut self, client: ClientId, item: Item) {
         let mut list: Vec<Choice> = self
-            .item_choices(&ViewId::Inbox, &item, &[])
+            .item_choices(&ViewId::INBOX, &item, &[])
             .into_iter()
             .filter(|c| !matches!(c.act, Do::MarkRead(_)))
             .collect();
@@ -1330,7 +1331,7 @@ impl Server {
                 .into_owned()
         });
         // With several views at once the filter is the focused view's alone.
-        let focused_id = m.current().map(|v| v.id.clone());
+        let focused_id = m.current().map(|v| v.id);
         let gridded = m.grid.is_some();
         if !text.is_empty() && (!gridded || m.view == 0) {
             let words = views::Words::new(&text);
@@ -1351,10 +1352,10 @@ impl Server {
         // opening on it, so it doesn't vanish under you once the last
         // landing ends.
         let keep_landing = m.keep_landing
-            || m.current().is_some_and(|v| v.id == ViewId::Landing)
+            || m.current().is_some_and(|v| v.id == ViewId::LANDING)
             || m.grid_has("landing");
         let keep_autopilot = m.keep_autopilot
-            || m.current().is_some_and(|v| v.id == ViewId::Autopilot)
+            || m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT)
             || m.grid_has("autopilot");
         let look = NoticeLook {
             kind: m.notice_kind,
@@ -1368,8 +1369,8 @@ impl Server {
             // Only a filter that is this view's own: one typed in a view
             // shown beside it leaves its folds.
             whole: !text.is_empty()
-                && (m.grid.is_none() || m.current().is_some_and(|v| v.id == ViewId::Notifications)),
-            shown: m.current().is_some_and(|v| v.id == ViewId::Notifications)
+                && (m.grid.is_none() || m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)),
+            shown: m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
                 || m.grid_has("notifications"),
             text: text.clone(),
             most: usize::MAX,
@@ -1378,9 +1379,9 @@ impl Server {
         // What the Slack board's From your work reads: today's Calendar and
         // the Tickets as they are, whatever day the Calendar shows or the
         // filter leaves.
-        let slack_work: Vec<View> = if m.current().is_some_and(|v| v.id == ViewId::Slack) {
+        let slack_work: Vec<View> = if m.current().is_some_and(|v| v.id == ViewId::SLACK) {
             all.iter()
-                .filter(|v| matches!(v.id, ViewId::Calendar | ViewId::Tickets))
+                .filter(|v| matches!(v.id, ViewId::CALENDAR | ViewId::TICKETS))
                 .cloned()
                 .collect()
         } else {
@@ -1388,7 +1389,7 @@ impl Server {
         };
         // The Slack look whole, for what leaving the board marks seen,
         // kept while the view is turned off.
-        if let Some(v) = all.iter().find(|v| v.id == ViewId::Slack) {
+        if let Some(v) = all.iter().find(|v| v.id == ViewId::SLACK) {
             m.slack_all = v.data.items.iter().map(|i| i.id.clone()).collect();
         }
         // The Calendar on another day than today, from the feed's days.
@@ -1400,7 +1401,7 @@ impl Server {
                 &now_z,
             ) {
                 Ok(data) if date != util::ymd(&now_z) => {
-                    if let Some(v) = all.iter_mut().find(|v| v.id == ViewId::Calendar) {
+                    if let Some(v) = all.iter_mut().find(|v| v.id == ViewId::CALENDAR) {
                         v.loaded = true;
                         v.data = data;
                     }
@@ -1428,7 +1429,7 @@ impl Server {
         let views: Vec<View> = all
             .iter()
             .map(|v| {
-                if let Some(found) = panes_searched.as_ref().filter(|_| v.id == ViewId::WorkMap) {
+                if let Some(found) = panes_searched.as_ref().filter(|_| v.id == ViewId::WORK_MAP) {
                     let mut shown = views::shown(v, "", m.scope, &folds);
                     shown.data.items = super::pane_search::found_items(&v.data.items, &text, found);
                     return shown;
@@ -1439,13 +1440,13 @@ impl Server {
             .map(|mut v| {
                 // M-j's picker lists rows to pick, with no repository's
                 // heading for Enter to land on.
-                if m.picker && v.id == ViewId::WorkMap {
+                if m.picker && v.id == ViewId::WORK_MAP {
                     v.data.items.retain(|i| !views::is_repo_heading(i));
                 }
-                if v.id == ViewId::Resources {
+                if v.id == ViewId::RESOURCES {
                     m.resources_sort.sort(&mut v.data.items);
                 }
-                if v.id == ViewId::Reopen {
+                if v.id == ViewId::REOPEN {
                     // A filter shows the merged worktrees it matches, as
                     // the Work map unfolded its matches while filtering.
                     let merged = m.folds.merged_open.contains(REOPEN_MERGED) || !text.is_empty();
@@ -1459,7 +1460,7 @@ impl Server {
                 }
                 // The Slack board lists its messages by section, so each
                 // section's are together, oldest to newest.
-                if v.id == ViewId::Slack {
+                if v.id == ViewId::SLACK {
                     super::slack_board::in_order(
                         &mut v.data.items,
                         settings::is_on("slack_threads"),
@@ -1471,7 +1472,7 @@ impl Server {
         // A view turned on or off before the one in front (or coming and
         // going, as Landing does) leaves it in front, where it now is, and
         // Tab's focus on a view's name on that view.
-        let was = m.current().map(|v| v.id.clone());
+        let was = m.current().map(|v| v.id);
         // The Autopilot view orders its items by how far along they are, and
         // CI by whether their checks fail, run or pass, Resources by each
         // tab's CPU or memory, Usage its tabs by their spend, Reminders by
@@ -1483,22 +1484,22 @@ impl Server {
         // come and which shows only the chosen one's section.
         let typing_filter = m.filter.as_ref().is_some_and(|f| f.is_open());
         let follows = |id: &ViewId| {
-            matches!(
-                id,
-                ViewId::Autopilot
-                    | ViewId::Ci
-                    | ViewId::Resources
-                    | ViewId::Usage
-                    | ViewId::Reminders
-                    | ViewId::Routines
-                    | ViewId::Landing
-                    | ViewId::Reopen
-            ) || *id == ViewId::Slack
+            mission_view::of(*id).is_some_and(|own| own.follows_chosen())
+                || matches!(
+                *id,
+                ViewId::AUTOPILOT
+                    | ViewId::CI
+                    | ViewId::RESOURCES
+                    | ViewId::USAGE
+                    | ViewId::REMINDERS
+                    | ViewId::LANDING
+                    | ViewId::REOPEN
+            ) || *id == ViewId::SLACK
                 // By source, a new notification reorders the sources: the
                 // cursor stays on its heading or its notification.
                 // (Not while its filter is typed, each letter of which
                 // starts the list again from the first row it finds.)
-                || *id == ViewId::Notifications
+                || *id == ViewId::NOTIFICATIONS
                     && settings::is_on("notices_grouped")
                     && !typing_filter
         };
@@ -1508,14 +1509,14 @@ impl Server {
             && m.current()
                 .and_then(|v| super::reminders::chosen(&m, v))
                 .is_some_and(|i| i as isize == m.cursor);
-        let followed = m.current().map(|v| v.id.clone()).filter(follows);
+        let followed = m.current().map(|v| v.id).filter(follows);
         // With which occurrence it is, for a notification kept more than
         // once under one id (`history::occurrence_of`).
         // (None while the view starts again from its top, a kind or a
         // filter just changed: its newest is chosen in the new list.)
         let pilot_chosen = followed
             .as_ref()
-            .filter(|id| !(m.at_top && **id == ViewId::Notifications))
+            .filter(|id| !(m.at_top && **id == ViewId::NOTIFICATIONS))
             .and_then(|_| m.chosen_item())
             // (Not a heading of a filtered list, which the cursor only
             // stands on once the filter's Esc has put it back at the top.)
@@ -1531,14 +1532,14 @@ impl Server {
         // for it once a fold hides its row.
         let chosen_source = pilot_chosen
             .as_ref()
-            .filter(|_| followed == Some(ViewId::Notifications))
+            .filter(|_| followed == Some(ViewId::NOTIFICATIONS))
             .and_then(|_| m.chosen_item())
             // (Its heading's too, which goes with its last notification.)
             .filter(|i| !super::history::is_part(i))
             .and_then(|i| i.group.clone());
         // The Slack board's chosen row: its section, and whether it was
         // that section's newest.
-        let slack_before = m.current().filter(|v| v.id == ViewId::Slack).and_then(|v| {
+        let slack_before = m.current().filter(|v| v.id == ViewId::SLACK).and_then(|v| {
             let items = &v.data.items;
             super::slack_board::section_key_at(items, m.cursor)
                 .map(|key| (key, super::slack_board::on_newest(items, m.cursor)))
@@ -1550,7 +1551,7 @@ impl Server {
         }
         if let Some(Focus::View(at)) = m.focus
             && at > 0
-            && let Some(id) = m.snap.views.get(at - 1).map(|v| v.id.clone())
+            && let Some(id) = m.snap.views.get(at - 1).map(|v| v.id)
             && views.get(at - 1).map(|v| &v.id) != Some(&id)
         {
             m.focus = Some(Focus::View(
@@ -1625,8 +1626,8 @@ impl Server {
         if m.view > m.snap.views.len() {
             m.view = 0;
         }
-        m.keep_landing = m.current().is_some_and(|v| v.id == ViewId::Landing);
-        m.keep_autopilot = m.current().is_some_and(|v| v.id == ViewId::Autopilot);
+        m.keep_landing = m.current().is_some_and(|v| v.id == ViewId::LANDING);
+        m.keep_autopilot = m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT);
         // A view shown at once stays as the one in front does.
         m.keep_landing |= m.grid_has("landing");
         m.keep_autopilot |= m.grid_has("autopilot");
@@ -1683,7 +1684,7 @@ impl Server {
         // stays in its section, on its newest, or, with the section gone,
         // goes to the newest of the one now in its place. Rows arriving
         // where there were none open it too.
-        let slack_to = m.current().filter(|v| v.id == ViewId::Slack).and_then(|v| {
+        let slack_to = m.current().filter(|v| v.id == ViewId::SLACK).and_then(|v| {
             let items = &v.data.items;
             let opened = m.slack_fresh || !m.slack_was_shown;
             match &slack_before {
@@ -1706,7 +1707,7 @@ impl Server {
                 _ => None,
             }
         });
-        if m.current().is_some_and(|v| v.id == ViewId::Slack) {
+        if m.current().is_some_and(|v| v.id == ViewId::SLACK) {
             m.slack_fresh = false;
         }
         if let Some(to) = slack_to {
@@ -1724,7 +1725,7 @@ impl Server {
         self.search_panes(client, &mut m, &text);
         m.taken_at = Some(self.mission.changes);
         // The view brought to the front: counted, and its source told.
-        let now_view = m.current().map(|v| (v.id.clone(), base_title(v)));
+        let now_view = m.current().map(|v| (v.id, base_title(v)));
         let title = now_view
             .as_ref()
             .map_or("Tabs".to_string(), |(_, t)| t.clone());
@@ -1740,7 +1741,7 @@ impl Server {
             .grid_shown()
             .iter()
             .filter_map(|(_, at)| at.checked_sub(1).and_then(|i| m.snap.views.get(i)))
-            .map(|v| v.id.clone())
+            .map(|v| v.id)
             .collect();
         let picker = m.picker;
         // Slack is left once it shows neither in front nor beside it, the
@@ -1777,7 +1778,7 @@ impl Server {
         if picker
             && now_view
                 .as_ref()
-                .is_some_and(|(id, _)| *id == ViewId::Reopen)
+                .is_some_and(|(id, _)| *id == ViewId::REOPEN)
         {
             self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
             self.mission_worktrees(false);
@@ -1792,23 +1793,23 @@ impl Server {
         }
         for id in shown_ids {
             match id {
-                ViewId::Resources => self
+                ViewId::RESOURCES => self
                     .with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Resources)),
-                ViewId::Usage => {
+                ViewId::USAGE => {
                     self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Usage))
                 }
-                ViewId::Keys => {
+                ViewId::KEYS => {
                     self.with(|p: &mut crate::usage::Usage, ctx| p.want_key_counts(ctx))
                 }
-                ViewId::Reopen => {
+                ViewId::REOPEN => {
                     self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
                     self.mission_worktrees(false);
                     self.mission_revived(false);
                 }
-                ViewId::Slack if settings::is_on("slack_background") => {
+                ViewId::SLACK if settings::is_on("slack_background") => {
                     self.part_mut::<crate::day::Day>().connector_shown("Slack")
                 }
-                ViewId::WorkMap => {
+                ViewId::WORK_MAP => {
                     self.mission_worktrees(false);
                     self.mission_revived(false);
                 }
@@ -1822,19 +1823,19 @@ impl Server {
 
     /// Going to a view asks its source again, as the daemon's `cameTo` did.
     fn mission_came_to(&mut self, id: &ViewId) {
-        match id {
-            ViewId::Inbox => self.came_to_view(crate::sources::INBOX),
-            ViewId::Ci => self.came_to_view(crate::sources::CI),
-            ViewId::Landing => self.came_to_view(crate::sources::LANDING),
-            ViewId::Calendar => self.with(|p: &mut crate::day::Day, ctx| p.calendar_opened(ctx)),
-            ViewId::Settings => self.work_out_landing(),
-            ViewId::Slack => self.with(|p: &mut crate::day::Day, ctx| p.slack_opened(ctx)),
-            ViewId::WorkMap => {
+        match *id {
+            ViewId::INBOX => self.came_to_view(crate::sources::INBOX),
+            ViewId::CI => self.came_to_view(crate::sources::CI),
+            ViewId::LANDING => self.came_to_view(crate::sources::LANDING),
+            ViewId::CALENDAR => self.with(|p: &mut crate::day::Day, ctx| p.calendar_opened(ctx)),
+            ViewId::SETTINGS => self.work_out_landing(),
+            ViewId::SLACK => self.with(|p: &mut crate::day::Day, ctx| p.slack_opened(ctx)),
+            ViewId::WORK_MAP => {
                 self.mission_worktrees(true);
                 self.mission_revived(true);
                 self.work_out_landing();
             }
-            ViewId::Reopen => {
+            ViewId::REOPEN => {
                 self.mission_worktrees(true);
                 self.mission_revived(true);
             }
@@ -1862,7 +1863,7 @@ impl Server {
                 Some(v) => {
                     // Notifications by source: its sources' counts, a folded
                     // one's too.
-                    let rows = (v.id == ViewId::Notifications)
+                    let rows = (v.id == ViewId::NOTIFICATIONS)
                         .then(|| super::history::held(&v.data.items))
                         .flatten()
                         .unwrap_or_else(|| {
@@ -1958,7 +1959,7 @@ impl Server {
                 at: Some(1),
                 ..ViewData::default()
             };
-            out.push(view(ViewId::Notifications, "Notifications", data, true));
+            out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
         } else if on("sidebar_notifications") {
             // One by one, in the order of their kinds, as the sidebar and
             // the Notifications window have them.
@@ -1989,7 +1990,7 @@ impl Server {
                 at: Some(1),
                 ..ViewData::default()
             };
-            out.push(view(ViewId::Notifications, "Notifications", data, true));
+            out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
         }
         // The Work map's gathering: M-j's picker lists its open tabs, and
         // Reopen its worktrees no tab has open.
@@ -2012,21 +2013,17 @@ impl Server {
                 at: Some(1),
                 ..ViewData::default()
             };
-            out.push(view(ViewId::WorkMap, "Work map", data, true));
+            out.push(view(ViewId::WORK_MAP, "Work map", data, true));
         }
-        if on("routines") {
-            let data = ViewData {
-                items: self.part::<crate::routines::Routines>().items(),
-                empty: Some(crate::routines::view::EMPTY.into()),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::Routines, "Routines", data, true));
+        for own in mission_view::all() {
+            if let Some(data) = own.data(self) {
+                out.push(view(own.id(), own.title(), data, true));
+            }
         }
         if on("view_calendar") {
             let d = self.part_mut::<crate::day::Day>().calendar.clone();
             let loaded = views::loaded(&d);
-            out.push(view(ViewId::Calendar, "Calendar", d, loaded));
+            out.push(view(ViewId::CALENDAR, "Calendar", d, loaded));
         }
         if on("reminders") {
             let rules = crate::sidebar::model::Rules::now();
@@ -2036,12 +2033,12 @@ impl Server {
                 at: Some(1),
                 ..ViewData::default()
             };
-            out.push(view(ViewId::Reminders, "Reminders", data, true));
+            out.push(view(ViewId::REMINDERS, "Reminders", data, true));
         }
         if on("view_slack") {
             let d = self.part_mut::<crate::day::Day>().slack.clone();
             let loaded = views::loaded(&d);
-            out.push(view(ViewId::Slack, "Slack", d, loaded));
+            out.push(view(ViewId::SLACK, "Slack", d, loaded));
         }
         if on("view_relay") {
             let (sent, set_up) = self.mission_relay_sent();
@@ -2055,7 +2052,7 @@ impl Server {
                 at: Some(1),
                 ..ViewData::default()
             };
-            out.push(view(ViewId::Relay, "Slack relay", data, true));
+            out.push(view(ViewId::RELAY, "Slack relay", data, true));
         }
         // M-o's picker lists it with the view turned off too.
         if reopen {
@@ -2087,16 +2084,16 @@ impl Server {
                 .collect();
             let pr_of = |p: &Path| self.sources.untabbed_pr(p).map(|pr| pr.url.clone());
             crate::usage::reopen::mark_sessions(&mut d.items, &tabbed, &pr_of);
-            out.push(view(ViewId::Reopen, "Reopen", d, true));
+            out.push(view(ViewId::REOPEN, "Reopen", d, true));
         }
         for (id, name, title) in [
-            (ViewId::Prs, crate::sources::PRS, "PRs"),
-            (ViewId::Ci, crate::sources::CI, "CI"),
-            (ViewId::Landing, crate::sources::LANDING, "Landing"),
-            (ViewId::Tickets, crate::sources::TICKETS, "Tickets"),
-            (ViewId::Inbox, crate::sources::INBOX, "Inbox"),
+            (ViewId::PRS, crate::sources::PRS, "PRs"),
+            (ViewId::CI, crate::sources::CI, "CI"),
+            (ViewId::LANDING, crate::sources::LANDING, "Landing"),
+            (ViewId::TICKETS, crate::sources::TICKETS, "Tickets"),
+            (ViewId::INBOX, crate::sources::INBOX, "Inbox"),
         ] {
-            if id == ViewId::Landing {
+            if id == ViewId::LANDING {
                 let landing = self.landing_view(keep_landing);
                 let landing_items = landing.as_ref().map(|d| d.items.clone());
                 if let Some(d) = landing {
@@ -2113,16 +2110,16 @@ impl Server {
                         at: Some(1),
                         ..ViewData::default()
                     };
-                    out.push(view(ViewId::Autopilot, "Autopilot", data, true));
+                    out.push(view(ViewId::AUTOPILOT, "Autopilot", data, true));
                 }
                 continue;
             }
             if let Some(d) = self.sources.view(name) {
                 let mut d = d.clone();
-                if id == ViewId::Prs {
+                if id == ViewId::PRS {
                     d.items = self.landing_prs(d.items);
                 }
-                if id == ViewId::Ci {
+                if id == ViewId::CI {
                     d.items = views::ci_sections(&self.ci_with_landing(d.items));
                 }
                 let loaded = views::loaded(&d);
@@ -2130,8 +2127,8 @@ impl Server {
             }
         }
         for (id, kind) in [
-            (ViewId::Resources, ViewKind::Resources),
-            (ViewId::Usage, ViewKind::Usage),
+            (ViewId::RESOURCES, ViewKind::Resources),
+            (ViewId::USAGE, ViewKind::Usage),
         ] {
             if on(kind.setting()) {
                 let mut d = self.part::<crate::usage::Usage>().view(kind);
@@ -2159,7 +2156,7 @@ impl Server {
                 at: Some(1),
                 ..ViewData::default()
             };
-            out.push(view(ViewId::Keys, "Keys", data, true));
+            out.push(view(ViewId::KEYS, "Keys", data, true));
         }
         let own = self.mission_own();
         let data = ViewData {
@@ -2167,9 +2164,9 @@ impl Server {
             at: Some(1),
             ..ViewData::default()
         };
-        out.push(view(ViewId::Settings, "Settings", data, true));
+        out.push(view(ViewId::SETTINGS, "Settings", data, true));
         for p in self.part::<crate::usage::Usage>().plugin_views() {
-            out.push(view(ViewId::Plugin(p.name), &p.title, p.data, p.loaded));
+            out.push(view(ViewId::plugin(&p.name), &p.title, p.data, p.loaded));
         }
         out
     }
@@ -2335,7 +2332,7 @@ impl Server {
         else {
             return;
         };
-        let list = self.item_choices(&ViewId::Autopilot, &item, &[]);
+        let list = self.item_choices(&ViewId::AUTOPILOT, &item, &[]);
         match super::choices::blocker_act(&item, n, &list) {
             Some(c) => self.mission_do(client, c.act, &c.label),
             None => self.say(
@@ -2832,7 +2829,7 @@ impl Server {
         // today, is the calendar looked at: what it shows is seen.
         // Its cell among several views leaves events out, so isn't the
         // whole day looked at.
-        let looked = m.current().is_some_and(|v| v.id == ViewId::Calendar)
+        let looked = m.current().is_some_and(|v| v.id == ViewId::CALENDAR)
             && m.grid.is_none()
             && m.calendar_day.is_none()
             && m.filter.as_ref().is_none_or(|f| f.typed().is_empty())
@@ -3100,7 +3097,7 @@ impl Server {
         if k.code == KeyCode::Char(' ')
             && plain(&k)
             && m.current()
-                .is_some_and(|v| matches!(v.id, ViewId::Settings | ViewId::Relay))
+                .is_some_and(|v| matches!(v.id, ViewId::SETTINGS | ViewId::RELAY))
         {
             k = Key::new(KeyCode::Enter, Mods::NONE);
         }
@@ -3112,7 +3109,7 @@ impl Server {
         if alone_key(m, k) {
             return;
         }
-        if self.reminders_key(client, m, k) || self.routines_key(client, m, k) || ci_key(m, k) {
+        if self.reminders_key(client, m, k) || self.own_key(client, m, k) || ci_key(m, k) {
             return;
         }
         if keys_board_key(m, k) || self.inbox_key(client, m, k) {
@@ -3178,7 +3175,7 @@ impl Server {
                 // The Notifications view by source from its top again, on
                 // its first notification, as a filter's edit leaves it.
                 if m.snap.notices_grouped
-                    && m.current().is_some_and(|v| v.id == ViewId::Notifications)
+                    && m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
                 {
                     m.cursor = 0;
                     m.at_top = true;
@@ -3435,7 +3432,7 @@ impl Server {
         else {
             return;
         };
-        if m.current().is_none_or(|v| v.id != ViewId::Reopen) {
+        if m.current().is_none_or(|v| v.id != ViewId::REOPEN) {
             return;
         }
         let Some(tree) = m
@@ -3774,7 +3771,7 @@ impl Server {
             Then::Part(n) => {
                 let on_autopilot = self
                     .mission_mut(client)
-                    .is_some_and(|m| m.current().is_some_and(|v| v.id == ViewId::Autopilot));
+                    .is_some_and(|m| m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT));
                 if on_autopilot {
                     self.pilot_blocker(client, n);
                 } else {
@@ -4085,7 +4082,7 @@ impl Server {
             return;
         };
         // A reminder's menu is its tab's, as its card's is.
-        if m.current().is_some_and(|v| v.id == ViewId::Reminders)
+        if m.current().is_some_and(|v| v.id == ViewId::REMINDERS)
             && let Target::Tab(id) = item.target
             && let Some(tab) = self.sidebar_all_tabs().into_iter().find(|t| t.id == id)
         {
@@ -4093,27 +4090,27 @@ impl Server {
             return;
         }
         // Autopilot's view's heading opens its menu.
-        if view.id == ViewId::Autopilot && item.id == crate::autopilot::view::HEADING {
+        if view.id == ViewId::AUTOPILOT && item.id == crate::autopilot::view::HEADING {
             self.autopilot_menu(client);
             return;
         }
-        if view.id == ViewId::Notifications
+        if view.id == ViewId::NOTIFICATIONS
             && let Some(group) = super::history::group_heading(&item)
         {
             self.notice_group_menu(client, group, &item);
             return;
         }
         if views::is_header(&item)
-            || (view.id == ViewId::Notifications && super::history::is_part(&item))
+            || (view.id == ViewId::NOTIFICATIONS && super::history::is_part(&item))
         {
             return;
         }
         // An app's own key only says so: a workspace key's menu presses it.
-        if view.id == ViewId::Keys && super::keymap::press_of(&item).is_none() {
+        if view.id == ViewId::KEYS && super::keymap::press_of(&item).is_none() {
             self.say(Some(client), &super::keymap::only_there(&item));
             return;
         }
-        if view.id == ViewId::Usage
+        if view.id == ViewId::USAGE
             && item.data.get("tab_key").is_some()
             && !matches!(item.target, Target::Tab(t) if self.tabs.contains_key(&t))
         {
@@ -4122,7 +4119,7 @@ impl Server {
         }
         // The CI view's menu is for the failed check chosen under its PR.
         let item = match m.chosen_check() {
-            Some(n) if view.id == ViewId::Ci => with_check(item, n),
+            Some(n) if view.id == ViewId::CI => with_check(item, n),
             _ => item,
         };
         // The Slack board shows one section at a time, what its item's
@@ -4148,22 +4145,22 @@ impl Server {
         }
         let body = choices::item_body(view, &item);
         // Opened in the Slack view: read in Slack too, while that is on.
-        if *view == ViewId::Slack {
+        if *view == ViewId::SLACK {
             self.with(|p: &mut crate::day::Day, ctx| p.slack_item_opened(ctx, &item));
         }
         // A Slack message acted on, whatever was picked, is seen.
         let seen = choices::is_slack_message(view, &item);
         // A notification is dismissed after whatever is picked in its menu.
-        let notice = (*view == ViewId::Notifications)
+        let notice = (*view == ViewId::NOTIFICATIONS)
             .then(|| notice_for(&item, true))
             .flatten();
-        let title = if *view == ViewId::Notifications {
+        let title = if *view == ViewId::NOTIFICATIONS {
             menu_title(&item)
         } else {
             item.title.clone()
         };
         // A calendar event's choices keep their keys, unshown (board 54).
-        let keyed = *view == ViewId::Calendar;
+        let keyed = *view == ViewId::CALENDAR;
         self.mission_menu(
             client,
             title,
@@ -4215,16 +4212,16 @@ impl Server {
             slack_reply: settings::is_on("slack_reply"),
             shows: &shows,
         };
-        if *view == ViewId::Settings {
+        if *view == ViewId::SETTINGS {
             return self.setting_choices(item);
         }
-        if *view == ViewId::Relay {
+        if *view == ViewId::RELAY {
             return self.relay_choices(item);
         }
         // A notification's menu dismisses every one the sidebar shows, as
         // the view's own menu does, whatever the view lists beside it.
         let notices;
-        let shown = if *view == ViewId::Notifications {
+        let shown = if *view == ViewId::NOTIFICATIONS {
             notices = self.sidebar_notice_items();
             &notices[..]
         } else {
@@ -4233,9 +4230,9 @@ impl Server {
         let mut list = choices::item_choices(view, item, shown, &ctx);
         // A message with a picture or video in its thread plays it, in the
         // Slack view and in its notification's menu alike, after opening it.
-        let message = match view {
-            ViewId::Slack => Some(item.clone()),
-            ViewId::Notifications if choices::is_slack_message(view, item) => {
+        let message = match *view {
+            ViewId::SLACK => Some(item.clone()),
+            ViewId::NOTIFICATIONS if choices::is_slack_message(view, item) => {
                 let (source, id) = choices::notice_of(item);
                 let mut own = item.clone();
                 own.id = id;
@@ -4288,7 +4285,12 @@ impl Server {
         {
             add(&label, ViewAct::Whole(act));
         }
-        match view.as_ref().map(|v| &v.id) {
+        if let Some(own) = view.as_ref().and_then(|v| mission_view::of(v.id)) {
+            for (label, act) in own.view_acts(m) {
+                add(label, ViewAct::Own(own.id(), act));
+            }
+        }
+        match view.as_ref().map(|v| v.id) {
             None => {
                 if m.snap.pilot.is_some() {
                     add(autopilot_label(), ViewAct::Autopilot);
@@ -4297,7 +4299,7 @@ impl Server {
                     add("Every repository", ViewAct::EveryRepo);
                 }
             }
-            Some(ViewId::Notifications) => {
+            Some(ViewId::NOTIFICATIONS) => {
                 use crate::sidebar::history::Kind;
                 add("Dismiss every notification shown", ViewAct::DismissShown);
                 // The view lists only what the sidebar shows, or by source,
@@ -4317,7 +4319,7 @@ impl Server {
                     }
                 }
             }
-            Some(ViewId::Usage) => add(
+            Some(ViewId::USAGE) => add(
                 if m.usage_week {
                     "Show today"
                 } else {
@@ -4325,22 +4327,22 @@ impl Server {
                 },
                 ViewAct::UsageWeek,
             ),
-            Some(ViewId::Resources) => add(
+            Some(ViewId::RESOURCES) => add(
                 match m.resources_sort {
                     super::resources_board::Sort::Cpu => "Sort by memory",
                     super::resources_board::Sort::Memory => "Sort by CPU",
                 },
                 ViewAct::Sort,
             ),
-            Some(ViewId::Keys) => add("Find a key by pressing it", ViewAct::FindKey),
-            Some(ViewId::Settings) => {
+            Some(ViewId::KEYS) => add("Find a key by pressing it", ViewAct::FindKey),
+            Some(ViewId::SETTINGS) => {
                 let (dir, file) = settings_file_of(m.chosen_item());
                 add(
                     &format!("Open {file} in your editor"),
                     ViewAct::EditFile(dir, file),
                 );
             }
-            Some(ViewId::Autopilot) => {
+            Some(ViewId::AUTOPILOT) => {
                 use crate::autopilot::Act;
                 add(autopilot_label(), ViewAct::Autopilot);
                 // What changes autopilot as a whole, kept off its cards' menus.
@@ -4373,12 +4375,12 @@ impl Server {
                     add("Stop working the note", ViewAct::Pilot(Act::Stop));
                 }
             }
-            Some(ViewId::Calendar) if view.as_ref().is_some_and(|v| v.data.setup.is_none()) => {
+            Some(ViewId::CALENDAR) if view.as_ref().is_some_and(|v| v.data.setup.is_none()) => {
                 add("Go to today", ViewAct::Today);
                 add("The day before", ViewAct::Day(-1));
                 add("The day after", ViewAct::Day(1));
             }
-            Some(ViewId::Reminders) if on_reminders(m) => {
+            Some(ViewId::REMINDERS) if on_reminders(m) => {
                 let day = super::reminders::chosen_day(m);
                 add(
                     &format!(
@@ -4391,10 +4393,7 @@ impl Server {
                 );
                 add("Go to today", ViewAct::RemindToday);
             }
-            Some(ViewId::Routines) => {
-                add("New routine…", ViewAct::NewRoutine);
-            }
-            Some(ViewId::Reopen) => {
+            Some(ViewId::REOPEN) => {
                 use crate::usage::reopen::Kind;
                 for (label, kind) in [
                     ("Show only tabs", Kind::Tabs),
@@ -4406,7 +4405,9 @@ impl Server {
                     }
                 }
             }
-            Some(ViewId::Plugin(name)) => add("Ask it again", ViewAct::AskAgain(name.clone())),
+            Some(id) if let Some(name) = id.plugin_name() => {
+                add("Ask it again", ViewAct::AskAgain(name.to_string()));
+            }
             _ => {}
         }
         // What `i` does on a screen too narrow for the pane beside.
@@ -4415,7 +4416,7 @@ impl Server {
         }
         add("Several views at once…", ViewAct::ViewsAtOnce);
         let title = view.as_ref().map_or("Tabs", views::bar_title).to_string();
-        if view.as_ref().is_none_or(|v| v.id != ViewId::Settings) {
+        if view.as_ref().is_none_or(|v| v.id != ViewId::SETTINGS) {
             add("This view's settings", ViewAct::Settings(title.clone()));
         }
         let options: Vec<MenuOption> = list.iter().map(|(l, _)| MenuOption::new(l)).collect();
@@ -4604,9 +4605,11 @@ impl Server {
             ViewAct::Pilot(act) => return self.mission_do(client, Do::Autopilot(act), ""),
             ViewAct::EditFile(dir, file) => return self.edit_own_file(client, &dir, &file),
             ViewAct::RemindOn(day) => return self.remind_on_day(client, day),
-            ViewAct::NewRoutine => {
-                return self
-                    .with(|p: &mut crate::routines::Routines, ctx| p.new_routine(ctx, client));
+            ViewAct::Own(id, act) => {
+                if let Some(own) = mission_view::of(id) {
+                    own.view_act(self, client, act);
+                }
+                return;
             }
             ViewAct::DismissGroup(group, opened_on) => {
                 let Some(Do::DismissAll(every_one)) =
@@ -4773,7 +4776,7 @@ impl Server {
         if let Some(m) = self.mission_mut(client)
             && let Some(at) = m
                 .current()
-                .filter(|v| v.id == ViewId::Notifications)
+                .filter(|v| v.id == ViewId::NOTIFICATIONS)
                 .and_then(|v| {
                     v.data
                         .items
@@ -4808,7 +4811,7 @@ impl Server {
         if let Some(m) = self.mission_mut(client)
             && let Some(at) = m
                 .current()
-                .filter(|v| v.id == ViewId::Notifications)
+                .filter(|v| v.id == ViewId::NOTIFICATIONS)
                 .and_then(|v| {
                     v.data
                         .items
@@ -4844,7 +4847,7 @@ impl Server {
     /// window's Enter), as its row in the Notifications view opens it.
     /// `item.id` is `<source>\t<id>`, as that view gives it.
     pub(crate) fn notice_menu(&mut self, client: ClientId, item: Item) {
-        self.item_menu(client, &ViewId::Notifications, item, &[]);
+        self.item_menu(client, &ViewId::NOTIFICATIONS, item, &[]);
     }
 
     /// Enter in the Notifications view's history: on a fold, its day
@@ -4880,7 +4883,7 @@ impl Server {
     /// after what is picked.
     pub(crate) fn notice_row_menu(&self, item: &Item) -> Option<(Vec<Choice>, Notice)> {
         if !Self::notice_history_on() {
-            let list = self.item_choices(&ViewId::Notifications, item, &[]);
+            let list = self.item_choices(&ViewId::NOTIFICATIONS, item, &[]);
             return Some((list, notice_for(item, true)));
         }
         if !is_a_notice(item) {
@@ -4992,7 +4995,7 @@ impl Server {
     /// one the sidebar no longer shows is neither put away nor offered to
     /// be.
     fn notice_menu_choices(&self, item: &Item) -> Vec<Choice> {
-        let list = self.item_choices(&ViewId::Notifications, item, &[]);
+        let list = self.item_choices(&ViewId::NOTIFICATIONS, item, &[]);
         if super::history::shown(item) {
             return list;
         }
@@ -5027,8 +5030,8 @@ impl Server {
         if list.is_empty() {
             return;
         }
-        let body = choices::item_body(&ViewId::Notifications, &item);
-        let seen = choices::is_slack_message(&ViewId::Notifications, &item);
+        let body = choices::item_body(&ViewId::NOTIFICATIONS, &item);
+        let seen = choices::is_slack_message(&ViewId::NOTIFICATIONS, &item);
         let notice = kept_notice(&item);
         let title = menu_title(&item);
         self.mission_menu(
@@ -5128,7 +5131,7 @@ impl Server {
         let kept_in_its_view = matches!(
             c,
             Do::ShowIn {
-                view: ViewId::Slack | ViewId::Inbox,
+                view: ViewId::SLACK | ViewId::INBOX,
                 ..
             }
         );
@@ -5317,7 +5320,7 @@ impl Server {
                     .iter()
                     .filter_map(|slug| m.place_of(slug))
                     .filter_map(|at| at.checked_sub(1).and_then(|i| m.snap.views.get(i)))
-                    .map(|v| v.id.clone())
+                    .map(|v| v.id)
                     .collect();
                 m.grid = Some(super::grid::Grid::new(choice));
                 m.focus = None;
@@ -5326,7 +5329,7 @@ impl Server {
                 if let Some(at) = m.grid_shown().first().map(|(_, at)| *at) {
                     m.view = at;
                     m.cursor = 0;
-                    m.slack_fresh = m.current().is_some_and(|v| v.id == ViewId::Slack);
+                    m.slack_fresh = m.current().is_some_and(|v| v.id == ViewId::SLACK);
                 }
             }
             (Outcome::Yes, Some(choice)) if choice.views.len() == 1 => {
@@ -5898,40 +5901,10 @@ impl Server {
                 self.mission_close(client);
                 self.act(client, action);
             }
-            Do::Routine { id, act } => {
-                use crate::routines::Act;
-                let note = match act {
-                    Act::RunNow => self
-                        .with(|p: &mut crate::routines::Routines, ctx| p.run_now(ctx, client, &id)),
-                    Act::OpenSession => {
-                        self.with(|p: &mut crate::routines::Routines, ctx| {
-                            p.open_session(ctx, client, &id)
-                        });
-                        None
-                    }
-                    Act::AllowNeeded => self.with(|p: &mut crate::routines::Routines, ctx| {
-                        p.allow_needed(ctx, client, &id)
-                    }),
-                    Act::Edit => {
-                        self.with(|p: &mut crate::routines::Routines, ctx| {
-                            p.edit(ctx, client, &id)
-                        });
-                        None
-                    }
-                    Act::Pause => self.with(|p: &mut crate::routines::Routines, ctx| {
-                        p.pause(ctx, &id, Some(true))
-                    }),
-                    Act::Resume => self.with(|p: &mut crate::routines::Routines, ctx| {
-                        p.pause(ctx, &id, Some(false))
-                    }),
-                    Act::Delete => {
-                        self.with(|p: &mut crate::routines::Routines, ctx| {
-                            p.delete(ctx, client, &id)
-                        });
-                        None
-                    }
-                };
-                if let Some(note) = note {
+            Do::View { view, item, act } => {
+                if let Some(note) =
+                    mission_view::of(view).and_then(|own| own.act(self, client, &item, act))
+                {
                     self.mission_note(client, note);
                 }
             }
@@ -6681,60 +6654,10 @@ impl Server {
         }
     }
 
-    // ── Routines ────────────────────────────────────────────────────────────
-
-    /// The Routines view's keys: n a new routine; on the chosen one, r
-    /// runs it now, e changes it, p pauses or resumes it, o opens its
-    /// last session in a tab, x deletes it after asking; i the chosen one in the list's
-    /// place on a narrow screen, Esc back. True when it took the key.
-    fn routines_key(&mut self, client: ClientId, m: &mut Mission, k: Key) -> bool {
-        if !on_routines(m) || !plain(&k) {
-            return false;
-        }
-        let Some(view) = m.current().cloned() else {
-            return false;
-        };
-        if k.code == KeyCode::Char('n') {
-            self.with(|p: &mut crate::routines::Routines, ctx| p.new_routine(ctx, client));
-            return true;
-        }
-        let chosen = crate::routines::view::chosen(m, &view);
-        let Some(id) = chosen
-            .and_then(|i| crate::routines::view::id_of(&view.data.items[i]))
-            .map(str::to_string)
-        else {
-            return false;
-        };
-        if let Some(i) = chosen {
-            m.cursor = i as isize;
-        }
-        let note = match k.code {
-            KeyCode::Char('r') => {
-                self.with(|p: &mut crate::routines::Routines, ctx| p.run_now(ctx, client, &id))
-            }
-            KeyCode::Char('e') => {
-                self.with(|p: &mut crate::routines::Routines, ctx| p.edit(ctx, client, &id));
-                None
-            }
-            KeyCode::Char('p') => {
-                self.with(|p: &mut crate::routines::Routines, ctx| p.pause(ctx, &id, None))
-            }
-            KeyCode::Char('o') => {
-                self.with(|p: &mut crate::routines::Routines, ctx| {
-                    p.open_session(ctx, client, &id)
-                });
-                None
-            }
-            KeyCode::Char('x') => {
-                self.with(|p: &mut crate::routines::Routines, ctx| p.delete(ctx, client, &id));
-                None
-            }
-            _ => return false,
-        };
-        if note.is_some() {
-            m.note = note;
-        }
-        true
+    /// A key of the view in front's own (`MissionView::key`).
+    fn own_key(&mut self, client: ClientId, m: &mut Mission, k: Key) -> bool {
+        let own = m.current().and_then(|v| mission_view::of(v.id));
+        plain(&k) && own.is_some_and(|own| own.key(self, client, m, k))
     }
 
     // ── Reminders ───────────────────────────────────────────────────────────
@@ -6989,7 +6912,7 @@ impl Server {
             out.push(Choice {
                 key: 'v',
                 label: "Open the Slack relay view".into(),
-                act: Do::OpenView(ViewId::Relay.slug()),
+                act: Do::OpenView(ViewId::RELAY.slug()),
             });
         }
         let (dir, file) = settings_file_of(Some(item));
@@ -8391,7 +8314,7 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
 /// chosen section's, or with the thread in the list's place on a narrow
 /// screen, the chosen message alone.
 fn slack_shown(m: &Mission, view: &View) -> Vec<usize> {
-    let thread_alone = m.alone.contains(&ViewId::Slack)
+    let thread_alone = m.alone.contains(&ViewId::SLACK)
         && settings::is_on("slack_threads")
         && !super::slack_board::beside(m.laid().0 as usize);
     if thread_alone {
@@ -8486,11 +8409,6 @@ fn calendar_step(
 }
 
 /// Whether the Reminders view is in front, drawn as its month.
-/// Whether the Routines view is in front.
-fn on_routines(m: &Mission) -> bool {
-    m.current().is_some_and(|v| v.id == ViewId::Routines)
-}
-
 /// What the context-menu key (S-F10) presses in mission control, as a right
 /// click opens: Enter, the chosen item's menu, or with none chosen m, the
 /// view's. A filter or a view's name being typed ends first, as for the
@@ -8527,7 +8445,7 @@ fn context_menu_key(m: &mut Mission) -> Key {
 }
 
 fn on_reminders(m: &Mission) -> bool {
-    m.current().is_some_and(|v| v.id == ViewId::Reminders)
+    m.current().is_some_and(|v| v.id == ViewId::REMINDERS)
 }
 
 /// The Reminders view's chosen day moved to `day` (today's kept as
@@ -8624,7 +8542,7 @@ fn alone_key(m: &mut Mission, k: Key) -> bool {
     let i = k.code == KeyCode::Char('i') && plain(&k);
     let alone = m.current().is_some_and(|v| m.alone.contains(&v.id));
     // Esc goes back first, but past a kept filter on Slack, as it always has.
-    let slack = m.current().is_some_and(|v| v.id == ViewId::Slack);
+    let slack = m.current().is_some_and(|v| v.id == ViewId::SLACK);
     let back = alone && k.code == KeyCode::Esc && !(slack && m.filter.is_some());
     if (i && alone_label(m).is_some()) || back {
         toggle_alone(m);
@@ -8635,7 +8553,7 @@ fn alone_key(m: &mut Mission, k: Key) -> bool {
 
 /// The view in front's pane put in the list's place, or back beside it.
 fn toggle_alone(m: &mut Mission) {
-    let Some(id) = m.current().map(|v| v.id.clone()) else {
+    let Some(id) = m.current().map(|v| v.id) else {
         return;
     };
     if !m.alone.remove(&id) {
@@ -8650,7 +8568,7 @@ fn toggle_alone(m: &mut Mission) {
 fn alone_label(m: &Mission) -> Option<&'static str> {
     let v = m.current()?;
     if m.alone.contains(&v.id) {
-        let day = v.id == ViewId::Reminders;
+        let day = v.id == ViewId::REMINDERS;
         return Some(if day {
             "Back to the chosen day"
         } else {
@@ -8659,34 +8577,32 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
     }
     let cols = m.laid().0 as usize;
     let chosen = m.chosen_item();
+    if let Some(own) = mission_view::of(v.id) {
+        return own.alone_label(m, cols, chosen);
+    }
     match v.id {
-        ViewId::Inbox
+        ViewId::INBOX
             if inbox_board::shown(v) && !inbox_board::beside(cols) && chosen.is_some() =>
         {
             Some("Show its ticket")
         }
-        ViewId::Slack
+        ViewId::SLACK
             if super::render::slack_board_shown(v)
                 && !super::slack_board::beside(cols)
                 && settings::is_on("slack_threads") =>
         {
             Some("Show the chosen thread")
         }
-        ViewId::Reminders if on_reminders(m) && cols < super::reminders::BESIDE_AT => {
+        ViewId::REMINDERS if on_reminders(m) && cols < super::reminders::BESIDE_AT => {
             Some("Show this month and later")
         }
-        ViewId::Routines
-            if on_routines(m) && cols < crate::routines::view::BESIDE_AT && chosen.is_some() =>
-        {
-            Some("Show the chosen routine")
-        }
-        ViewId::Landing
+        ViewId::LANDING
             if cols < super::render::LANDING_OUTPUT_AT
                 && chosen.is_some_and(|i| i.data["landing"]["record"]["output"].is_object()) =>
         {
             Some("Show its last output")
         }
-        ViewId::Reopen
+        ViewId::REOPEN
             if cols < super::reopen_board::PANE_AT
                 && chosen.is_some_and(|i| crate::usage::reopen::of(i).is_some()) =>
         {
@@ -8703,7 +8619,7 @@ fn calendar_key(m: &Mission, k: Key) -> Option<i64> {
     // A day shown as a list (an empty one the feed failed since, today or
     // another) still moves a day, or there would be no way past it.
     m.current()
-        .filter(|v| v.id == ViewId::Calendar && v.data.setup.is_none())?;
+        .filter(|v| v.id == ViewId::CALENDAR && v.data.setup.is_none())?;
     if !plain(&k) {
         return None;
     }
@@ -8719,7 +8635,7 @@ fn calendar_key(m: &Mission, k: Key) -> Option<i64> {
 /// lines. What acts on the chosen check is in its menu, which Enter opens.
 /// True when it took the key.
 fn ci_key(m: &mut Mission, k: Key) -> bool {
-    let Some(view) = m.current().filter(|v| v.id == ViewId::Ci) else {
+    let Some(view) = m.current().filter(|v| v.id == ViewId::CI) else {
         return false;
     };
     let count = view.data.items.len() as isize;
@@ -8816,7 +8732,7 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     // takes its snapshot again.
     if on_reminders(m)
         || m.current()
-            .is_some_and(|v| v.id == ViewId::Calendar || super::render::slack_board_shown(v))
+            .is_some_and(|v| v.id == ViewId::CALENDAR || super::render::slack_board_shown(v))
     {
         return false;
     }
@@ -8937,7 +8853,7 @@ fn row_step(m: &Mission, by: isize) -> isize {
                 to += by;
             }
             if to < 0 || to as usize >= items.len() {
-                if view.id != ViewId::Notifications {
+                if view.id != ViewId::NOTIFICATIONS {
                     return m.cursor;
                 }
                 let rests = |i: &usize| !m.passes_over(&items[*i]);
@@ -9085,7 +9001,7 @@ fn pane_key(m: &mut Mission, k: Key) -> bool {
                 _ => return false,
             };
             if let Some(view) = m.current() {
-                m.cursor = if view.id == ViewId::Slack {
+                m.cursor = if view.id == ViewId::SLACK {
                     super::slack_board::section_step(&view.data.items, m.cursor, by)
                 } else {
                     super::settings_board::side_step(&view.data.items, m.cursor, by)
@@ -9117,7 +9033,7 @@ fn side_step(m: &Mission, by: isize) -> isize {
     let Some(view) = m.current() else {
         return m.cursor + by;
     };
-    if view.id == ViewId::Settings && super::render::settings_board_shown(m) {
+    if view.id == ViewId::SETTINGS && super::render::settings_board_shown(m) {
         return super::settings_board::side_step(&view.data.items, m.cursor, by);
     }
     if super::render::pilot_board_shown(view, m.laid().0 as usize) {
@@ -9155,7 +9071,7 @@ fn side_step(m: &Mission, by: isize) -> isize {
     // The PR and ticket boards draw their last group as a row
     // under the columns, where h and l go from card to card, h from its
     // first card to the columns.
-    let in_week_row = matches!(view.id, ViewId::Prs | ViewId::Tickets) && at == columns.len() - 1;
+    let in_week_row = matches!(view.id, ViewId::PRS | ViewId::TICKETS) && at == columns.len() - 1;
     if in_week_row {
         let next = row as isize + by;
         if next >= 0 && (next as usize) < counts[at] {
@@ -9420,7 +9336,7 @@ fn show_view(m: &mut Mission, to: usize) {
     m.cursor = 0;
     // The Slack board brought to the front opens at its newest row, even
     // picked again while in front.
-    m.slack_fresh = m.current().is_some_and(|v| v.id == ViewId::Slack);
+    m.slack_fresh = m.current().is_some_and(|v| v.id == ViewId::SLACK);
     // Its newest chosen once its rows are taken (`fit_cursor`), which a
     // view not shown before has only counted.
     m.at_top = true;
@@ -9437,7 +9353,7 @@ fn to_newest_notice(m: &mut Mission) {
     }
     let Some(items) = m
         .current()
-        .filter(|v| v.id == ViewId::Notifications)
+        .filter(|v| v.id == ViewId::NOTIFICATIONS)
         .map(|v| &v.data.items)
     else {
         return;
@@ -9522,7 +9438,7 @@ fn move_focus(m: &mut Mission, by: isize) {
             let item = v.data.items.get(i as usize);
             (views::grouped(&v.id)
                 && item.is_some_and(|it| views::is_header(it) && !views::is_summary(it)))
-                || ((v.id == ViewId::Usage || m.grid.is_some())
+                || ((v.id == ViewId::USAGE || m.grid.is_some())
                     && item.is_some_and(|i| m.passes_over(i)))
         })
     };
@@ -9537,7 +9453,7 @@ fn move_focus(m: &mut Mission, by: isize) {
         .as_ref()
         .is_some_and(|f| !f.typed().trim().is_empty());
     let panel_chooses = m.current().is_some_and(|v| {
-        v.id == ViewId::Settings && super::render::settings_board_shown(m) && !searching
+        v.id == ViewId::SETTINGS && super::render::settings_board_shown(m) && !searching
             || super::render::slack_board_shown(v)
     }) && (floor(m)..count as isize).contains(&m.cursor)
         && !heading(m.cursor);
@@ -9644,7 +9560,7 @@ fn notice_board(m: &Mission) -> bool {
 
 /// Whether the Notifications view in front shows the history, by day.
 fn notice_history_here(m: &Mission) -> bool {
-    m.snap.notice_counts.is_some() && m.current().is_some_and(|v| v.id == ViewId::Notifications)
+    m.snap.notice_counts.is_some() && m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
 }
 
 /// The Notifications view narrowed to a kind's notifications by its key
@@ -9834,7 +9750,7 @@ mod tests {
             Item::new(id, title).data(data)
         };
         let view = View {
-            id: ViewId::Calendar,
+            id: ViewId::CALENDAR,
             title: "Calendar".into(),
             data: ViewData {
                 items: vec![
@@ -9950,7 +9866,7 @@ mod tests {
 
     fn list(title: &str, n: usize) -> View {
         View {
-            id: ViewId::Reopen,
+            id: ViewId::REOPEN,
             title: title.into(),
             data: ViewData {
                 items: (0..n)
@@ -9977,7 +9893,7 @@ mod tests {
         let passing = Item::new("p", "#13 Docs").data(serde_json::json!({ "ci": {
             "number": 13, "repo": "acme/app", "state": "passing" } }));
         let view = View {
-            id: ViewId::Ci,
+            id: ViewId::CI,
             title: "CI".into(),
             data: ViewData {
                 items: views::ci_sections(&[failing, passing]),
@@ -10077,7 +9993,7 @@ mod tests {
         };
         let item = m.snap.views[0].data.items[1].clone();
         let acts = |item: Item| -> Vec<Do> {
-            choices::item_choices(&ViewId::Ci, &item, &[], &ctx)
+            choices::item_choices(&ViewId::CI, &item, &[], &ctx)
                 .into_iter()
                 .map(|c| c.act)
                 .collect()
@@ -10146,7 +10062,7 @@ mod tests {
     fn usage_sections() -> Mission {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let usage = View {
-            id: ViewId::Usage,
+            id: ViewId::USAGE,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![
@@ -10219,7 +10135,7 @@ mod tests {
             ]
         );
         let view = View {
-            id: ViewId::Notifications,
+            id: ViewId::NOTIFICATIONS,
             title: "Notifications".into(),
             data: ViewData {
                 items,
@@ -10249,7 +10165,7 @@ mod tests {
     #[test]
     fn tab_from_settings_categories_keeps_the_category_chosen_there() {
         let settings = View {
-            id: ViewId::Settings,
+            id: ViewId::SETTINGS,
             title: "Settings".into(),
             data: ViewData {
                 items: vec![
@@ -10296,7 +10212,7 @@ mod tests {
     fn tab_goes_column_to_column_on_a_board() {
         let item = |n: u32, column: &str| Item::new(n.to_string(), format!("#{n}")).group(column);
         let board = View {
-            id: ViewId::Prs,
+            id: ViewId::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![
@@ -10334,7 +10250,7 @@ mod tests {
             Item::new(n.to_string(), n.to_string()).data(serde_json::json!({ "section": section }))
         };
         let routines = View {
-            id: ViewId::Routines,
+            id: crate::routines::mission_view::ID,
             title: "Routines".into(),
             data: ViewData {
                 items: vec![routine(1, 0), routine(2, 0), routine(3, 1), routine(4, 2)],
@@ -10354,7 +10270,7 @@ mod tests {
 
     #[test]
     fn tab_goes_reminder_to_reminder_in_the_month() {
-        let mut m = mission(0, vec![view(ViewId::Reminders, "Reminders")]);
+        let mut m = mission(0, vec![view(ViewId::REMINDERS, "Reminders")]);
         m.snap.views[0].data.items = (0..3)
             .map(|i| Item::new(i.to_string(), format!("reminder {i}")))
             .collect();
@@ -10408,7 +10324,7 @@ mod tests {
 
     #[test]
     fn tab_stops_on_a_narrow_board_s_more_markers() {
-        let mut m = mission(1, vec![view(ViewId::Prs, "PRs")]);
+        let mut m = mission(1, vec![view(ViewId::PRS, "PRs")]);
         m.view = 1;
         m.cursor = 0;
         m.focus = Some(Focus::Item);
@@ -10427,7 +10343,7 @@ mod tests {
     fn shift_tab_passes_over_the_usage_rows_the_cursor_does() {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let usage = View {
-            id: ViewId::Usage,
+            id: ViewId::USAGE,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![
@@ -10468,12 +10384,12 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::Notifications, "Notifications"),
-                view(ViewId::WorkMap, "Work map"),
-                view(ViewId::Calendar, "Calendar"),
-                view(ViewId::Prs, "PRs"),
-                view(ViewId::Ci, "CI"),
-                view(ViewId::Settings, "Settings"),
+                view(ViewId::NOTIFICATIONS, "Notifications"),
+                view(ViewId::WORK_MAP, "Work map"),
+                view(ViewId::CALENDAR, "Calendar"),
+                view(ViewId::PRS, "PRs"),
+                view(ViewId::CI, "CI"),
+                view(ViewId::SETTINGS, "Settings"),
             ],
         );
         switch_view(&mut m, 1, true);
@@ -10512,9 +10428,9 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::WorkMap, "Work map"),
-                view(ViewId::Prs, "PRs"),
-                view(ViewId::Settings, "Settings"),
+                view(ViewId::WORK_MAP, "Work map"),
+                view(ViewId::PRS, "PRs"),
+                view(ViewId::SETTINGS, "Settings"),
             ],
         );
         let key = |c| Key::new(KeyCode::Char(c), Mods::NONE);
@@ -10554,9 +10470,9 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::WorkMap, "Work map"),
-                view(ViewId::Prs, "PRs"),
-                view(ViewId::Settings, "Settings"),
+                view(ViewId::WORK_MAP, "Work map"),
+                view(ViewId::PRS, "PRs"),
+                view(ViewId::SETTINGS, "Settings"),
             ],
         );
         m.snap.nav_follow = true;
@@ -10597,7 +10513,7 @@ mod tests {
 
     #[test]
     fn with_the_list_not_following_j_leaves_the_view_in_front() {
-        let mut m = mission(1, vec![view(ViewId::Prs, "PRs")]);
+        let mut m = mission(1, vec![view(ViewId::PRS, "PRs")]);
         m.focus = Some(Focus::View(0));
         nav_key(&mut m, Key::new(KeyCode::Char('j'), Mods::NONE));
         assert_eq!((m.view, m.focus), (0, Some(Focus::View(1))));
@@ -10618,9 +10534,9 @@ mod tests {
     #[test]
     fn v_in_a_grid_focuses_a_view_shown_and_leaves_it_for_another() {
         let views = vec![
-            view(ViewId::Reopen, "Reopen"),
-            view(ViewId::Landing, "Merge queues"),
-            view(ViewId::Inbox, "Inbox"),
+            view(ViewId::REOPEN, "Reopen"),
+            view(ViewId::LANDING, "Merge queues"),
+            view(ViewId::INBOX, "Inbox"),
         ];
         let mut m = mission(1, views);
         let choice = super::super::grid::Choice {
@@ -10710,7 +10626,7 @@ mod tests {
     fn h_and_l_on_a_board_go_to_the_next_column_with_items_at_the_same_row() {
         let item = |n: u32, column: &str| Item::new(n.to_string(), format!("#{n}")).group(column);
         let board = View {
-            id: ViewId::Prs,
+            id: ViewId::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![
@@ -10738,7 +10654,7 @@ mod tests {
         let columns = crate::sources::prboard::COLUMNS;
         let week = columns[columns.len() - 1];
         let board = View {
-            id: ViewId::Prs,
+            id: ViewId::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![item(1, "In review"), item(2, week), item(3, week)],
@@ -10763,7 +10679,7 @@ mod tests {
         let columns = crate::sources::prboard::COLUMNS;
         let week = columns[columns.len() - 1];
         let board = View {
-            id: ViewId::Prs,
+            id: ViewId::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![item(1, columns[0]), item(2, week)],
@@ -10771,7 +10687,7 @@ mod tests {
             },
             loaded: true,
         };
-        let mut m = mission(0, vec![board, view(ViewId::Inbox, "Inbox")]);
+        let mut m = mission(0, vec![board, view(ViewId::INBOX, "Inbox")]);
         let choice = super::super::grid::Choice {
             views: vec!["prs".into(), "inbox".into()],
             layout: super::super::grid::Layout::Side,
@@ -10795,7 +10711,7 @@ mod tests {
             }
         };
         let board = View {
-            id: ViewId::Autopilot,
+            id: ViewId::AUTOPILOT,
             title: "Autopilot".into(),
             data: ViewData {
                 items: vec![
@@ -10832,7 +10748,7 @@ mod tests {
             let mut m = mission(
                 0,
                 vec![View {
-                    id: ViewId::Autopilot,
+                    id: ViewId::AUTOPILOT,
                     title: "Autopilot".into(),
                     data: ViewData {
                         items,
@@ -10944,7 +10860,7 @@ mod tests {
             .group("Todo")
             .data(serde_json::json!({ "description": "Do it." }));
         let mut tickets = list("Tickets", 0);
-        tickets.id = ViewId::Tickets;
+        tickets.id = ViewId::TICKETS;
         tickets.data.items = vec![ticket];
         let mut m = mission(1, vec![tickets]);
         m.view = 1;
@@ -11056,7 +10972,7 @@ mod tests {
     fn a_click_chooses_a_view_or_a_row_and_a_second_click_takes_it() {
         // A plain list: the Reopen view's board needs its rows' kinds.
         let plain = View {
-            id: ViewId::WorkMap,
+            id: ViewId::WORK_MAP,
             ..list("Closed", 3)
         };
         let mut m = mission(2, vec![plain]);
@@ -11125,7 +11041,7 @@ mod tests {
         let head = |id: &str| Item::new(id, id).data(serde_json::json!({ "header": true }));
         let option = |id: &str| Item::new(id, id);
         let view = View {
-            id: ViewId::Settings,
+            id: ViewId::SETTINGS,
             title: "Settings".into(),
             data: ViewData {
                 items: vec![
@@ -11364,7 +11280,7 @@ mod tests {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let row = |id: &str| Item::new(id, id);
         let view = View {
-            id: ViewId::Usage,
+            id: ViewId::USAGE,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![
@@ -11426,7 +11342,7 @@ mod tests {
             i
         };
         let view = View {
-            id: ViewId::Reopen,
+            id: ViewId::REOPEN,
             title: "Reopen".into(),
             data: ViewData {
                 items: vec![
@@ -11442,7 +11358,7 @@ mod tests {
         m.view = 1;
         assert_eq!(m.sections(), vec![0, 2]);
         let view = View {
-            id: ViewId::Notifications,
+            id: ViewId::NOTIFICATIONS,
             title: "Notifications".into(),
             data: ViewData {
                 items: vec![
@@ -11461,7 +11377,7 @@ mod tests {
         // folded one, with nothing under it, is a section of its own, and
         // the line merged work folds under stays in its repository's.
         let view = View {
-            id: ViewId::WorkMap,
+            id: ViewId::WORK_MAP,
             title: "Work map".into(),
             data: ViewData {
                 items: vec![
@@ -11489,7 +11405,7 @@ mod tests {
             i
         };
         let view = View {
-            id: ViewId::Inbox,
+            id: ViewId::INBOX,
             title: "Inbox".into(),
             data: ViewData {
                 items: vec![

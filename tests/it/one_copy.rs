@@ -42,7 +42,7 @@ const MISSION_KEYS: &str = "hjklHLJKgGwWmqiv/?[] 0123456789";
 const MISSION_CTRL_KEYS: &str = "npcu";
 
 /// The functions whose keys act on a view's item today.
-const MISSION_ITEM_KEYS: &[(&str, &str, u32)] = &[("src/mission/serve.rs", "routines_key", 396)];
+const MISSION_ITEM_KEYS: &[(&str, &str, u32)] = &[("src/routines/mission_view.rs", "key", 396)];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
@@ -127,7 +127,8 @@ fn transcript_copies(files: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// Each `<file> <function>` in mission control whose `KeyCode::Char` is
+/// Each `<file> <function>` in mission control, or in a view's own module
+/// (`impl MissionView for`), whose `KeyCode::Char` is
 /// none of the keys every view shares.
 fn mission_item_keys(files: &[(String, String)]) -> Vec<String> {
     let char_key = Regex::new(r"KeyCode::Char\(\s*'([^']+)'((?:\s*\|\s*'[^']+')*)").unwrap();
@@ -135,7 +136,8 @@ fn mission_item_keys(files: &[(String, String)]) -> Vec<String> {
     let function = Regex::new(r"\bfn (\w+)").unwrap();
     let mut found = Vec::new();
     for (name, text) in files {
-        if !name.starts_with("src/mission/") || allowed(MISSION_BOXES.iter().copied(), name) {
+        let in_mission = name.starts_with("src/mission/") || text.contains("impl MissionView for");
+        if !in_mission || allowed(MISSION_BOXES.iter().copied(), name) {
             continue;
         }
         let mut current = String::new();
