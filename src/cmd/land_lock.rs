@@ -216,6 +216,7 @@ pub fn main(mut args: Vec<String>) -> ExitCode {
     };
     let here = PathBuf::from(here);
     // Switchboard's merge queue of PRs (src/merge_queue).
+    #[cfg(feature = "merge-queue")]
     if matches!(
         command,
         "queue-pr" | "dequeue-pr" | "move-pr" | "pr-status" | "pr-queue"

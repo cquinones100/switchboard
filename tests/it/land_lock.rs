@@ -1974,6 +1974,7 @@ fn squash_folds_the_branch_into_one_commit_and_moves_the_review_only_when_safe()
     );
 }
 
+#[cfg(feature = "merge-queue")]
 #[test]
 fn queue_pr_keeps_order_across_worktrees_and_refuses_a_pr_twice() {
     let tmp = TempDir::new("land-lock-prs");

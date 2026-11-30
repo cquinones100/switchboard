@@ -1225,6 +1225,7 @@ pub fn registry() -> Parts {
     parts.add(crate::routines::Routines::default());
     parts.add(crate::usage::Usage::default());
     parts.add(crate::worktree_sweep::serve::Sweep::default());
+    #[cfg(feature = "merge-queue")]
     parts.add(crate::merge_queue::serve::MergeQueue::default());
     #[cfg(feature = "phone")]
     parts.add(crate::phone::serve::Phone::default());
