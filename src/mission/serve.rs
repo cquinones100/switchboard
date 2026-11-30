@@ -195,8 +195,6 @@ enum ViewAct {
     Kind(usize),
     /// The Usage view between today and this week.
     UsageWeek,
-    /// The Resources view sorted by the other of CPU and memory.
-    Sort,
     FindKey,
     /// A file opened in your editor: the Settings view's.
     EditFile(PathBuf, String),
@@ -703,7 +701,7 @@ impl Server {
     }
 
     /// The client's mission control, to change it.
-    fn mission_mut(&mut self, client: ClientId) -> Option<&mut Mission> {
+    pub(crate) fn mission_mut(&mut self, client: ClientId) -> Option<&mut Mission> {
         self.clients
             .get_mut(&client)?
             .overlays
@@ -1443,8 +1441,8 @@ impl Server {
                 if m.picker && v.id == ViewId::WORK_MAP {
                     v.data.items.retain(|i| !views::is_repo_heading(i));
                 }
-                if v.id == ViewId::RESOURCES {
-                    m.resources_sort.sort(&mut v.data.items);
+                if let Some(own) = mission_view::of(v.id) {
+                    own.order(&m, &mut v.data.items);
                 }
                 if v.id == ViewId::REOPEN {
                     // A filter shows the merged worktrees it matches, as
@@ -1489,7 +1487,6 @@ impl Server {
                 *id,
                 ViewId::AUTOPILOT
                     | ViewId::CI
-                    | ViewId::RESOURCES
                     | ViewId::USAGE
                     | ViewId::REMINDERS
                     | ViewId::LANDING
@@ -1793,8 +1790,7 @@ impl Server {
         }
         for id in shown_ids {
             match id {
-                ViewId::RESOURCES => self
-                    .with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Resources)),
+                id if let Some(own) = mission_view::of(id) => own.while_shown(self),
                 ViewId::USAGE => {
                     self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Usage))
                 }
@@ -2017,7 +2013,8 @@ impl Server {
         }
         for own in mission_view::all() {
             if let Some(data) = own.data(self) {
-                out.push(view(own.id(), own.title(), data, true));
+                let loaded = views::loaded(&data);
+                out.push(view(own.id(), own.title(), data, loaded));
             }
         }
         if on("view_calendar") {
@@ -2126,21 +2123,14 @@ impl Server {
                 out.push(view(id, title, d, loaded));
             }
         }
-        for (id, kind) in [
-            (ViewId::RESOURCES, ViewKind::Resources),
-            (ViewId::USAGE, ViewKind::Usage),
-        ] {
-            if on(kind.setting()) {
-                let mut d = self.part::<crate::usage::Usage>().view(kind);
-                if kind == ViewKind::Usage {
-                    d.empty = Some(
-                        "No Claude session has reported its usage yet today: each one does as its statusline draws."
-                            .into(),
-                    );
-                }
-                let loaded = views::loaded(&d);
-                out.push(view(id, kind.title(), d, loaded));
-            }
+        if on(ViewKind::Usage.setting()) {
+            let mut d = self.part::<crate::usage::Usage>().view(ViewKind::Usage);
+            d.empty = Some(
+                "No Claude session has reported its usage yet today: each one does as its statusline draws."
+                    .into(),
+            );
+            let loaded = views::loaded(&d);
+            out.push(view(ViewId::USAGE, ViewKind::Usage.title(), d, loaded));
         }
         // Every key, from the bindings the server holds (M-/).
         if on("view_keys") {
@@ -4327,13 +4317,6 @@ impl Server {
                 },
                 ViewAct::UsageWeek,
             ),
-            Some(ViewId::RESOURCES) => add(
-                match m.resources_sort {
-                    super::resources_board::Sort::Cpu => "Sort by memory",
-                    super::resources_board::Sort::Memory => "Sort by CPU",
-                },
-                ViewAct::Sort,
-            ),
             Some(ViewId::KEYS) => add("Find a key by pressing it", ViewAct::FindKey),
             Some(ViewId::SETTINGS) => {
                 let (dir, file) = settings_file_of(m.chosen_item());
@@ -4609,6 +4592,8 @@ impl Server {
             ViewAct::Own(id, act) => {
                 if let Some(own) = mission_view::of(id) {
                     own.view_act(self, client, act);
+                    self.mission_prepare(client);
+                    self.mission_redraw();
                 }
                 return;
             }
@@ -4698,7 +4683,6 @@ impl Server {
                 m.usage_week = !m.usage_week;
                 settle(&mut m);
             }
-            ViewAct::Sort => m.resources_sort = m.resources_sort.next(),
             ViewAct::ReopenKind(kind) => {
                 m.reopen_kind = kind;
                 m.cursor = 0;

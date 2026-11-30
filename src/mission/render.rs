@@ -21,7 +21,7 @@
 //! - the Autopilot view as a board of cards (`pilot_board`),
 //!   each with a meter placed as an image over the lines (`Image`);
 //! - a table (Resources): its columns' names, its rows, and a totals row;
-//!   with room, the board `resources_board` draws instead;
+//!   with room, the Resources view's own board (`usage::resources_view`);
 //! - any other view, one row per item, a heading over each group, Settings'
 //!   rows as name, value and what the option does; with room,
 //!   Settings as the board `settings_board` draws.
@@ -2738,7 +2738,7 @@ fn notice_when(item: &Item, now: &jiff::Zoned, dated: bool) -> String {
 /// A list: an error or how to set it up, whole; else its rows (a table's
 /// with its columns' names over them and its totals under them), scrolled to
 /// keep the chosen row in sight.
-fn list(
+pub(crate) fn list(
     view: &View,
     cols: usize,
     rows: usize,
@@ -5597,12 +5597,6 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             "view actions: tabs or sessions only",
             filter,
         ),
-        ViewId::RESOURCES => with_acts(
-            &[("jk", "move")],
-            "actions: go to the tab, end a process",
-            VIEW,
-            filter,
-        ),
         ViewId::PRS | ViewId::TICKETS => {
             with_acts(&[("hl", "column"), ("jk", "move")], ACTS, VIEW, &[])
         }
@@ -6276,10 +6270,6 @@ pub(super) fn body(
             let settings_shown =
                 v.id == ViewId::SETTINGS && cols >= super::settings_board::BOARD_AT && v.loaded;
             let relay_shown = v.id == ViewId::RELAY && cols >= super::relay_board::BOARD_AT;
-            let resources_shown = v.id == ViewId::RESOURCES
-                && cols >= super::resources_board::BOARD_AT
-                && v.loaded
-                && !v.data.items.is_empty();
             if let Some(own) = super::mission_view::of(v.id) {
                 let canvas = super::mission_view::Canvas {
                     cols,
@@ -6295,8 +6285,6 @@ pub(super) fn body(
                 super::settings_board::board(v, m, cols, rows, lines, hits, meters);
             } else if relay_shown {
                 super::relay_board::board(v, m, cols, rows, lines, hits);
-            } else if resources_shown {
-                super::resources_board::board(v, cols, rows, m, lines, hits, meters);
             } else if ci_shown {
                 ci_rows(v, cols, rows, m, lines, hits);
             } else if let Some(columns) = v.columns() {
@@ -7620,7 +7608,7 @@ pub(crate) mod tests {
                 ViewId::NOTIFICATIONS,
                 ViewId::INBOX,
                 ViewId::LANDING,
-                ViewId::RESOURCES,
+                crate::usage::resources_view::ID,
                 ViewId::USAGE,
                 ViewId::WORK_MAP,
                 ViewId::CI,
@@ -9120,7 +9108,7 @@ pub(crate) mod tests {
     fn a_table_heads_its_columns_and_totals_them_at_the_bottom() {
         let mut row = Item::new("@1", "1 build").target(crate::items::Target::Tab(TabId(1)));
         row.cells = vec!["1 build".into(), "93.0".into(), "1.2G".into(), "14".into()];
-        let mut view = list_view(ViewId::RESOURCES, "Resources", vec![row]);
+        let mut view = list_view(crate::usage::resources_view::ID, "Resources", vec![row]);
         view.data.columns = crate::usage::resources::columns();
         view.data.footer = vec!["All tabs".into(), "93.0".into(), "1.2G".into(), "14".into()];
         let mut m = mission(Vec::new(), vec![view]);
@@ -9134,247 +9122,6 @@ pub(crate) mod tests {
         );
         assert!(text[4].contains("1 build") && text[4].contains("93.0"));
         assert!(text[10].contains("All tabs"), "{text:#?}");
-    }
-
-    #[test]
-    fn resources_lists_each_kind_of_slot_its_holders_free_slots_and_waiters() {
-        use crate::mux::PaneId;
-        use crate::slots::{Board, Hold, Kind, Use};
-        use crate::usage::resources::{self, History, Proc, TabPanes};
-        let now = rules().now_secs();
-        let tabs = [
-            TabPanes {
-                tab: TabId(7),
-                index: 7,
-                name: "rust notes".into(),
-                pids: vec![700],
-            },
-            TabPanes {
-                tab: TabId(3),
-                index: 3,
-                name: "uncommitted".into(),
-                pids: vec![300],
-            },
-        ];
-        let list = vec![
-            Proc {
-                pid: 700,
-                ppid: 1,
-                name: "zsh".into(),
-                cpu: 0.0,
-                memory: 1 << 20,
-            },
-            Proc {
-                pid: 300,
-                ppid: 1,
-                name: "zsh".into(),
-                cpu: 0.0,
-                memory: 1 << 20,
-            },
-        ];
-        let mut data = resources::view(&tabs, Some(&list), Some(1), &History::default(), None);
-        let mut board = Board::default();
-        let report = |pid, pane, kind, hold, command: &str| Use {
-            pid,
-            child: None,
-            pane: PaneId(pane),
-            kind,
-            hold,
-            since: now - 130,
-            came: pid as i64,
-            command: command.into(),
-        };
-        board.report(report(
-            1,
-            7,
-            Kind::Build,
-            Hold::Holding { index: 0, cap: 1 },
-            "cargo build",
-        ));
-        board.report(report(
-            2,
-            3,
-            Kind::Build,
-            Hold::Waiting,
-            "cargo check --all",
-        ));
-        let tab_of = |p: PaneId| Some((TabId(p.0), p.0 as usize, format!("tab {}", p.0)));
-        resources::with_slots(&mut data, &board.kinds(|_| 1), tab_of, now);
-        let view = View {
-            id: ViewId::RESOURCES,
-            title: "Resources".into(),
-            data,
-            loaded: true,
-        };
-        let mut m = mission(
-            vec![tab(7, "rust notes"), tab(3, "uncommitted")],
-            vec![view],
-        );
-        m.view = 1;
-        super::super::resources_board::Sort::Cpu.sort(&mut m.snap.views[0].data.items);
-        m.cursor = 1;
-        let (lines, hits, _, _) = drawn(&m, 160, 30);
-        let text = texts(&lines);
-        let all = text.join("\n");
-        let at = |has: &str| {
-            text.iter()
-                .position(|l| l.contains(has))
-                .unwrap_or_else(|| panic!("{has}: {all}"))
-        };
-        let head = at("BUILDS");
-        assert!(text[head].contains("1 of 1 held"), "{all}");
-        assert!(
-            text[head].contains("TEST RUNS") && text[head].contains("0 of 1 held"),
-            "{all}"
-        );
-        assert!(
-            text[head + 1].contains("7 tab 7") && text[head + 1].contains("cargo build"),
-            "{all}"
-        );
-        assert!(
-            text[head + 1].contains("· a free slot"),
-            "the test runs' free slot: {all}"
-        );
-        let waiter = at("◌ 3 tab 3");
-        assert!(
-            text[waiter].contains("1st") && text[waiter].contains("2m"),
-            "{all}"
-        );
-        assert!(all.contains("nothing waits"), "{all}");
-        // The waiter is the chosen row, and a click on it chooses it.
-        assert!(text[waiter].contains('▌'), "{all}");
-        assert!(
-            hits.iter()
-                .any(|h| h.y as usize == waiter && h.spot == Spot::Index(1))
-        );
-        // Its tab's row in the table says what it waits for.
-        assert!(
-            all.contains("cargo check, waiting for a build slot"),
-            "{all}"
-        );
-        assert!(
-            !all.contains("CPU …"),
-            "no reading of the computer yet: {all}"
-        );
-    }
-
-    #[test]
-    fn resources_is_a_board_of_the_computer_and_each_tab() {
-        use crate::usage::resources::{self, History, Proc, TabPanes, Top};
-        let proc = |pid, ppid, name: &str, cpu, memory| Proc {
-            pid,
-            ppid,
-            name: name.into(),
-            cpu,
-            memory,
-        };
-        let list = vec![
-            proc(100, 1, "zsh", 0.0, 2 << 20),
-            proc(101, 100, "node", 120.0, 900 << 20),
-            proc(102, 101, "sh", 0.0, 1 << 20),
-            proc(103, 101, "esbuild", 4.0, 300 << 20),
-            proc(104, 100, "git", 0.0, 10 << 20),
-            proc(105, 100, "cat", 0.0, 1 << 20),
-            proc(200, 1, "zsh", 0.5, 3 << 20),
-        ];
-        let tabs = [
-            TabPanes {
-                tab: TabId(1),
-                index: 1,
-                name: "calm".into(),
-                pids: vec![200],
-            },
-            TabPanes {
-                tab: TabId(3),
-                index: 3,
-                name: "build".into(),
-                pids: vec![100],
-            },
-        ];
-        let mut history = History::default();
-        let now = std::time::Instant::now();
-        history.add(now, &resources::tab_usage(&tabs, &list), Some(38.0));
-        let top = Top {
-            cpu: Some(38.0),
-            cores: 10,
-            memory_used: 21 << 30,
-            memory_total: 32 << 30,
-            own_cpu: 2.0,
-            own_memory: 84 << 20,
-        };
-        let data = resources::view(&tabs, Some(&list), Some(1), &history, Some(&top));
-        let view = View {
-            id: ViewId::RESOURCES,
-            title: "Resources".into(),
-            data,
-            loaded: true,
-        };
-        let mut m = mission(vec![tab(1, "calm"), tab(3, "build")], vec![view]);
-        m.view = 1;
-        // The snapshot's CPU order, as the server sorts it for the client.
-        super::super::resources_board::Sort::Cpu.sort(&mut m.snap.views[0].data.items);
-        m.cursor = 0;
-        let (lines, hits, images, _) = drawn(&m, 160, 30);
-        let menu = crate::mux::input::Key::parse("m").unwrap();
-        assert!(
-            hits.iter().any(|h| h.spot == Spot::Key(menu)),
-            "the footer's m takes a click"
-        );
-        let text = texts(&lines);
-        let all = text.join("\n");
-        assert!(all.contains("CPU 38% of 10 cores"), "{all}");
-        assert!(all.contains("Memory 21.0 GB of 32.0 GB"), "{all}");
-        assert!(all.contains("Switchboard itself: 2% CPU, 84 MB"), "{all}");
-        assert!(all.contains("CPU, LAST 2 MINUTES"), "{all}");
-        let build = text
-            .iter()
-            .position(|l| l.contains("3 build"))
-            .expect("build's row");
-        assert!(text[build].contains("124%"), "{}", text[build]);
-        assert!(text[build + 1].contains("node 120%"), "{}", text[build + 1]);
-        assert!(
-            text[build + 1].contains("✕ a core pegged"),
-            "{}",
-            text[build + 1]
-        );
-        // The chosen row's tree: its four heaviest, then the rest.
-        assert!(text[build + 2].contains("├ zsh"), "{all}");
-        assert!(text[build + 3].contains("  ├ node"), "{all}");
-        assert!(text[build + 6].contains("2 more: sh, cat"), "{all}");
-        let calm = text
-            .iter()
-            .position(|l| l.contains("1 calm"))
-            .expect("calm's row");
-        assert!(calm > build + 6);
-        assert!(all.contains("Memory is resident"), "{all}");
-        // One CPU and one memory sparkline a row, and the top's two.
-        let named = |n: &str| images.iter().filter(|i| i.name == n).count();
-        assert_eq!(named("resources/3/cpu"), 1);
-        assert_eq!(named("resources/3/memory"), 1);
-        assert_eq!(named("resources/1/cpu"), 1);
-        assert_eq!(named("resources/1/memory"), 1);
-        assert_eq!(named("resources/cpu"), 1);
-        assert_eq!(
-            images
-                .iter()
-                .find(|i| i.name == "resources/memory")
-                .and_then(|i| i.frac()),
-            Some(21.0 / 32.0)
-        );
-        // At any width the computer's memory meter ends at the right edge,
-        // its CPU sparkline stretching too.
-        for cols in [136, 160, 240] {
-            m.size = (cols as u16, 30);
-            let (_, _, images, _) = drawn(&m, cols, 30);
-            let image = |n: &str| images.iter().find(|i| i.name == n).unwrap();
-            let meter = image("resources/memory");
-            assert_eq!((meter.x + meter.width) as usize, cols - 1, "at {cols}");
-            assert!(image("resources/cpu").width >= 40, "at {cols}");
-        }
-        m.size = (160, 30);
-        // Narrower, the table.
-        let (lines, _) = screen(&m, 120, 30);
-        assert!(texts(&lines).iter().any(|l| l.contains("% CPU")));
     }
 
     fn pilot_summary() -> crate::autopilot::Summary {

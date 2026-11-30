@@ -14,7 +14,7 @@
 //! resident, so memory two processes share counts in both.
 //!
 //! New with the port, for mission control's Resources board
-//! (src/mission/resources_board.rs): the whole computer's CPU and memory
+//! (`resources_view`): the whole computer's CPU and memory
 //! (`procinfo::system`) and Switchboard's own (`own_usage`), each tab's
 //! processes kept as a tree, the last two minutes of readings kept
 //! (`History`), and the check that a process the menu ends is still the one
