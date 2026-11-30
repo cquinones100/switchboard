@@ -32,8 +32,8 @@ const needFfmpeg = () => {
 
 // The video's name: --name, else the Switchboard tab this runs in, as the tab
 // bar names it (@tab_label, asked of the server with `switchboard show`, as it
-// was of tmux), made a file name the Slack relay finds in a message
-// (files.js's MEDIA_PATH takes ASCII letters, digits, . _ - and no spaces):
+// was of tmux), made a plain file name (ASCII letters, digits, . _ - and no
+// spaces):
 // anything else dropped, each run of spaces a dash, and cut to 80
 // characters; "walkthrough" outside Switchboard or for a tab with no name.
 const fileName = (text) => text.replace(/[^A-Za-z0-9 ._-]/g, "").trim().replace(/\s+/g, "-").replace(/-{2,}/g, "-").slice(0, 80).replace(/^[.-]+|[.-]+$/g, "");

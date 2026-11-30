@@ -42,8 +42,9 @@ pub const MARK: &str = "@notices_window";
 /// for you, the Linear inbox, your PRs' news, a default branch whose CI fails, the landings its tabs made without asking,
 /// what autopilot has to say, the landed tabs it closed
 /// without your seeing them, the tabs whose diff finished loading while
-/// you were elsewhere, and suggestions. A source not named here goes
-/// after them.
+/// you were elsewhere, suggestions, and what `switchboard notify` sent
+/// with neither Slack nor the phone to take it. A source not named here
+/// goes after them.
 pub const ORDER: &[&str] = &[
     "meeting",
     "slack",
@@ -60,7 +61,14 @@ pub const ORDER: &[&str] = &[
     "routines",
     "habits",
     "behind",
+    NOTIFY,
 ];
+
+/// What `switchboard notify` adds (`Server::cmd_notice`).
+pub const NOTIFY: &str = "notify";
+
+/// How many of `NOTIFY`'s the list keeps, newest first.
+pub const NOTIFY_KEPT: usize = 20;
 
 /// The view a kind of notification is an item of, by its source: a Slack
 /// message is the Slack view's, an Inbox notification the Inbox's, the
@@ -90,8 +98,9 @@ pub fn view_of(source: &str) -> Option<ViewId> {
 /// you, what autopilot said and the landings it tells of (its view's rows
 /// are its tabs), a tab whose diff finished loading, which leads to the
 /// tab, a suggestion, and main ahead of the running build
-/// (src/mux/behind.rs), which leads to the restart.
-pub const NO_VIEW: [&str; 8] = [
+/// (src/mux/behind.rs), which leads to the restart, and what
+/// `switchboard notify` added, which leads nowhere.
+pub const NO_VIEW: [&str; 9] = [
     "calendar",
     "new-notes",
     "autolanded",
@@ -100,6 +109,7 @@ pub const NO_VIEW: [&str; 8] = [
     "ready",
     "habits",
     "behind",
+    NOTIFY,
 ];
 
 /// Where a kind of notification comes from, the heading it is listed under
@@ -120,7 +130,7 @@ pub fn group_of(source: &str) -> Option<&'static str> {
         "new-notes" => Some("Notes"),
         "autopilot" | "autolanded" | "landed" => Some("Autopilot"),
         "ready" => Some("Tabs"),
-        "habits" | "behind" => Some("Switchboard"),
+        "habits" | "behind" | NOTIFY => Some("Switchboard"),
         _ => None,
     }
 }

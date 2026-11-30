@@ -38,7 +38,6 @@ pub(crate) fn all_settings(extra: Value) -> Value {
         "linear": false,
         "view_calendar": false,
         "view_slack": false,
-        "view_relay": false,
         "view_reopen": false,
         "view_resources": false,
         "usage": false,
@@ -1191,7 +1190,6 @@ fn hook(server: &TestServer, pane: &str, event: &str, input: Value) {
         .env("SWITCHBOARD_STATE_DIR", &server.state)
         .env("SWITCHBOARD", server.socket())
         .env("SWITCHBOARD_PANE", pane)
-        .env_remove("SLACK_RELAY_HELPER")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -3630,107 +3628,6 @@ fn a_layout_saved_with_a_width_of_mission_controls_own_loads_and_fills_the_width
     client.wait_text("$");
     open(&mut client);
     client.wait_for("the view across the width", fills_the_width);
-}
-
-/// The settings file as written, once `pred` holds of it.
-fn wait_saved(server: &TestServer, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
-    let file = server.home.join(".config/switchboard/settings.json");
-    let deadline = common::deadline(Duration::from_secs(10));
-    loop {
-        let saved: Value =
-            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap_or_default();
-        if pred(&saved) {
-            return saved;
-        }
-        assert!(Instant::now() < deadline, "{what} not written: {saved}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-#[test]
-fn the_slack_relay_view_sets_what_reaches_you() {
-    let server = start(json!({ "view_relay": true }));
-    let mut client = server.attach(164, 40);
-    client.wait_text("$");
-    client.wait_text("M-c Claude");
-    client.type_text(&format!("{ALT}p"));
-    client.wait_text("Actions");
-    client.type_text("mission control: slack relay");
-    client.wait_text("› Mission control: Slack relay");
-    client.type_text("\r");
-    let screen = client.wait_text("WHAT REACHES YOU");
-    assert!(
-        screen.iter().any(|l| l.contains("Not set up")),
-        "{}",
-        screen.join("\n")
-    );
-    // Down past the presets and two kinds to Finished turns; Enter's menu
-    // offers its other choices.
-    client.type_text("jjjjjj");
-    client.wait_for("Finished turns chosen", |s| {
-        s.iter()
-            .filter_map(|l| l.split_once('│'))
-            .any(|(_, view)| view.starts_with("▌") && view.contains("Finished turns"))
-    });
-    client.type_text("\r");
-    pick(&mut client, "Don't send");
-    wait_saved(&server, "Finished turns off", |s| {
-        s["relay_send_finished"] == "off"
-    });
-    // Said in a box, which the next key closes and goes no further.
-    client.wait_text("Finished turns: Don't send");
-    client.type_text("\x1b");
-    client.wait_for("the box closed", |s| {
-        !s.iter().any(|l| l.contains("Finished turns: Don't send"))
-    });
-    client.wait_for("its changed chip", |s| {
-        s.iter()
-            .any(|l| l.contains("Finished turns") && l.contains("changed"))
-    });
-    // A preset applied writes its settings and lights.
-    client.type_text("kkkkk");
-    client.wait_for("the first preset chosen", |s| {
-        s.iter()
-            .any(|l| l.contains("what you must answer or fix notifies"))
-    });
-    client.type_text("\r");
-    pick(&mut client, "Use Only what needs me");
-    wait_saved(&server, "the preset", |s| {
-        s["relay_send_milestones"] == "off" && s["relay_send_autopilot"] == "landings"
-    });
-    client.wait_text("Only what needs me: ");
-    client.type_text("\x1b");
-    client.wait_for("the box closed", |s| {
-        !s.iter().any(|l| l.contains("Only what needs me: "))
-    });
-    // A click on a switch's part sets it at once.
-    let screen = client.wait_for("milestones off", |s| {
-        s.iter()
-            .any(|l| l.contains("Commits, pushes and pull requests") && l.contains("Off"))
-    });
-    let row = screen
-        .iter()
-        .position(|l| l.contains("Commits, pushes and pull requests"))
-        .unwrap();
-    let col = screen[row]
-        .chars()
-        .collect::<Vec<_>>()
-        .windows(6)
-        .position(|w| w.iter().collect::<String>() == "Notify")
-        .unwrap();
-    client.send(
-        format!(
-            "\x1b[<0;{};{}M\x1b[<0;{};{}m",
-            col + 2,
-            row + 1,
-            col + 2,
-            row + 1
-        )
-        .as_bytes(),
-    );
-    wait_saved(&server, "a click's choice", |s| {
-        s["relay_send_milestones"] == "notify"
-    });
 }
 
 #[test]

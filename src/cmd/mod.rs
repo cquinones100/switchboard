@@ -30,6 +30,7 @@ pub mod land_squash;
 pub mod land_test;
 pub mod landing;
 pub mod leak_check;
+pub mod notify;
 pub mod platform;
 pub mod pr_risk;
 pub mod respawn;
@@ -37,8 +38,6 @@ pub mod setting;
 pub mod shape;
 pub mod shape_batch;
 pub mod skill_path;
-#[cfg(feature = "relay")]
-pub mod slack_relay;
 pub mod slack_updates_save;
 pub mod slot;
 pub mod statusline;
@@ -212,11 +211,10 @@ pub const COMMANDS: &[Command] = &[
         run: skill_path::main,
         about: "The SKILL.md to follow for a skill here",
     },
-    #[cfg(feature = "relay")]
     Command {
-        name: "slack-relay",
-        run: slack_relay::main,
-        about: "The Slack relay",
+        name: "notify",
+        run: notify::main,
+        about: "Text sent to you: your Slack app's DM, else the phone, else Notifications",
     },
     #[cfg(feature = "phone")]
     Command {
@@ -322,7 +320,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "apply",
         run: apply_actions::apply_main,
-        about: "Put a change to Switchboard into effect: install (build the clone and put it in place) or relay (restart it)",
+        about: "Put a change to Switchboard into effect: install (build the clone and put it in place)",
     },
     Command {
         name: "wait-ci",
@@ -418,6 +416,7 @@ pub const COMMANDS: &[Command] = &[
 const OWN_HELP: &[&str] = &[
     #[cfg(feature = "phone")]
     "phone",
+    "notify",
     "demo",
     "diff-story",
     "respawn",
@@ -428,8 +427,6 @@ const OWN_HELP: &[&str] = &[
     "shape",
     "shape-batch",
     "skill-path",
-    #[cfg(feature = "relay")]
-    "slack-relay",
     "update-main",
     "item-done",
     "autopilot-duplicate",
@@ -488,13 +485,6 @@ pub const SUBCOMMANDS: &[(&str, &[&str])] = &[
             "pr-status",
             #[cfg(feature = "merge-queue")]
             "pr-queue",
-        ],
-    ),
-    #[cfg(feature = "relay")]
-    (
-        "slack-relay",
-        &[
-            "start", "stop", "status", "run", "relay", "notify", "sends", "help",
         ],
     ),
     #[cfg(feature = "phone")]
@@ -618,7 +608,6 @@ mod tests {
     fn every_subcommand_listed_is_in_its_programs_usage() {
         let usage_of = |name| match name {
             "land-lock" => include_str!("land_lock.rs"),
-            "slack-relay" => include_str!("../relay/cli.rs"),
             "phone" => include_str!("../phone/cli.rs"),
             other => panic!("{other} has no usage to check"),
         };

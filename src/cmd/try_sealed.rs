@@ -104,7 +104,6 @@ pub const SEALED_OFF: &[(crate::settings::Key, &str)] = &[
     (crate::settings::Key::CALENDAR_CHANGES, "false"),
     (crate::settings::Key::NEXT_MEETING, "false"),
     (crate::settings::Key::TAB_LOOKUPS, "false"),
-    (crate::settings::Key::HAIKU_SUMMARIES, "false"),
     (crate::settings::Key::UPDATE_CHECK, "\"off\""),
     (crate::settings::Key::AUTO_RESTORE, "false"),
 ];

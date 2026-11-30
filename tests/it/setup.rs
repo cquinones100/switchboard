@@ -627,7 +627,7 @@ fn the_guided_setup_writes_the_plugin_and_changes_nothing_the_second_time() {
         "{closed}"
     );
     assert!(
-        closed.contains("the Slack relay, for reaching your tabs from Slack"),
+        closed.contains("your Slack app's bot token, for Slack photos"),
         "{closed}"
     );
     assert!(!h.path(".claude").exists(), "nothing of yours: {closed}");
@@ -985,16 +985,6 @@ fn claude_context_gives_an_interactive_session_switchboard_s_instructions_and_a_
     assert!(
         allowed.contains(r#""Bash(switchboard diff-story)""#),
         "diff-story runs without asking"
-    );
-    // What reaches you from the Slack relay is changed without asking, as
-    // the instructions say to change it.
-    assert!(
-        allowed.contains(r#""Bash(switchboard setting relay_*)""#)
-            && allowed.contains(r#""Bash(switchboard slack-relay sends *)""#)
-    );
-    assert!(
-        part.contains("switchboard setting relay_send_<kind>")
-            && part.contains("switchboard slack-relay sends")
     );
     let start = r#"{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}"#;
 

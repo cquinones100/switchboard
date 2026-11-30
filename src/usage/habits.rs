@@ -265,8 +265,6 @@ const fn service_view(title: &'static str, key: Key, needs: Key) -> View {
 pub const VIEWS: &[View] = &[
     view("Calendar", Key::VIEW_CALENDAR),
     view("Slack", Key::VIEW_SLACK),
-    #[cfg(feature = "relay")]
-    view("Slack relay", Key::VIEW_RELAY),
     view("Reopen", Key::VIEW_REOPEN),
     #[cfg(feature = "routines")]
     view("Routines", Key::ROUTINES),

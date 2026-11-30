@@ -369,7 +369,6 @@ pub const COMPUTER: &[Key] = &[
     Key::MEETING_NOTES,
     Key::CHROME_PROFILES,
     Key::AUTOPILOT,
-    Key::VIEW_RELAY,
     Key::PHONE,
     Key::SLOT_QUEUE,
     Key::SLOTS_BUILD,
@@ -443,7 +442,6 @@ const DEFAULT_BEFORE: &[(Key, bool)] = &[
     (Key::MEETING_NOTES, true),
     (Key::CHROME_PROFILES, true),
     (Key::AUTOPILOT, true),
-    (Key::VIEW_RELAY, true),
 ];
 
 /// This computer's own settings file: `settings_file` unless your files
@@ -1196,10 +1194,7 @@ mod tests {
         let mut sorted: Vec<&str> = marked.iter().map(String::as_str).collect();
         sorted.sort();
         assert_eq!(sorted, listed);
-        for (key, _) in SERVICES
-            .iter()
-            .chain(&[(Key::AUTOPILOT, None), (Key::VIEW_RELAY, None)])
-        {
+        for (key, _) in SERVICES.iter().chain(&[(Key::AUTOPILOT, None)]) {
             let o = schema()
                 .into_iter()
                 .find(|o| o.key == key.as_str())

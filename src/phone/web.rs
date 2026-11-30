@@ -65,7 +65,7 @@ use super::push;
 use super::tailnet::{Peer, Status, peer_from};
 use super::turns;
 use super::{images, looks};
-use crate::remote::notify::{self, Front, Kind};
+use crate::remote::notify::{self, Kind};
 use crate::remote::places;
 use crate::remote::protocol::{self, How, Refused, Remote, Server};
 use crate::{assets, platform, settings, util};
@@ -1277,10 +1277,7 @@ async fn follow_once(
             for (tab, kind) in waiting.chain(due) {
                 // Read as each push goes, so turned off while it runs, it
                 // pushes nothing.
-                let hour = util::local_now().hour() as u32;
-                if notify::decide(Front::Phone, &settings::setting, kind, false, hour)
-                    != notify::Send::Notify
-                {
+                if !notify::pushes(&settings::setting, kind) {
                     continue;
                 }
                 let title = identity::push_title(

@@ -63,16 +63,13 @@ use crate::{paths, requests, util};
 pub use serve::{Day, DayEvent};
 
 /// Where the day's files are: the state directory, the notes directory
-/// (`NOTES_DIR`, else `~/Notes`), your own config, and the Slack relay's
-/// state (`SLACK_RELAY_STATE`, else `~/.local/state/slack-relay`), whose DM
-/// the Slack view leaves out. Passed rather than read where used, so the
-/// tests can give each its own.
+/// (`NOTES_DIR`, else `~/Notes`) and your own config. Passed rather than
+/// read where used, so the tests can give each its own.
 #[derive(Clone, Debug)]
 pub struct Dirs {
     pub state: PathBuf,
     pub notes: PathBuf,
     pub config: PathBuf,
-    pub relay: PathBuf,
 }
 
 impl Dirs {
@@ -89,8 +86,6 @@ impl Dirs {
             // slack-updates.json alone, which stays on this computer
             // (`files::LOCAL`): the slack-updates skill reads it there.
             config: paths::local_config_dir(),
-            relay: var("SLACK_RELAY_STATE")
-                .unwrap_or_else(|| paths::home_join(".local/state/slack-relay")),
         }
     }
 }

@@ -61,6 +61,9 @@ const RETIRED_RULES: &[&str] = &[
     "Bash(git diff *)",
     "Bash(codex-review *)",
     "Bash(slack-relay notify *)",
+    "Bash(switchboard slack-relay notify *)",
+    "Bash(switchboard slack-relay sends *)",
+    "Bash(switchboard setting relay_*)",
     "Bash(switchboard setting *)",
     "Bash(switchboard land-lock *)",
 ];

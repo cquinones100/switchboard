@@ -12,7 +12,7 @@ version.workspace = true
 license.workspace = true
 edition = "2024"
 rust-version = "1.99"
-description = "A terminal workspace for working with coding agents: its own multiplexer, with the sidebar, mission control, the diff, notes and the Slack relay built in, as one binary"
+description = "A terminal workspace for working with coding agents: its own multiplexer, with the sidebar, mission control, the diff and notes built in, as one binary"
 publish = false
 default-run = "switchboard"
 
@@ -109,8 +109,6 @@ syntect = { version = "5.3.0", default-features = false, features = ["default-fa
 # syntect's own leaves out (TypeScript, TSX, TOML, Dockerfile and more).
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
 similar = "3.2.1"
-# The Slack relay's tall screenshots, cut into slices: PNG's zlib, in Rust.
-miniz_oxide = "0.9"
 # Updates (src/update): a release's archive unpacked (flate2 on miniz_oxide,
 # Rust's own inflate) and checked against the SHA-256 published beside it.
 sha2 = "0.11"
@@ -152,17 +150,16 @@ emojis = "0.9.1"
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
 
 [features]
-default = ["net", "phone", "relay", "merge-queue", "routines"]
+default = ["net", "phone", "merge-queue", "routines"]
 # The plugins beyond agent management (ARCHITECTURE.md's "Plugins"): each is
 # a part the workspace loads when it is built in, and the workspace builds
 # and runs agent management with every one left out.
 phone = []
-relay = []
 merge-queue = []
 routines = []
 # HTTPS and WebSockets (GitHub, Linear, Slack, the calendar). Their TLS is the
 # only C the build compiles, so `cargo check --no-default-features --features
-# phone,relay,merge-queue,routines --target aarch64-apple-darwin` type-checks
+# phone,merge-queue,routines --target aarch64-apple-darwin` type-checks
 # every macOS path from Linux.
 net = [
     "dep:reqwest",

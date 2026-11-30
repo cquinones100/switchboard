@@ -6,10 +6,11 @@
 //! once and kept as a secret (`platform::set_secret`); the browsers'
 //! subscriptions are kept in `~/.local/state/switchboard/phone/push.json`.
 //!
-//! What is pushed names the tab alone (its number and name), never what
-//! Claude asks: a push passes through Apple's or Google's push service,
+//! What is pushed about a tab names the tab alone (its number and name),
+//! never what Claude asks: a push passes through Apple's or Google's push service,
 //! encrypted end to end, and shows on a locked phone. The question is read
-//! once the app is open. A subscription is sent to only when its endpoint
+//! once the app is open. `switchboard notify` pushes its own text, which
+//! you or a skill chose to send (src/cmd/notify.rs). A subscription is sent to only when its endpoint
 //! is one of the browsers' push services, since the address comes from the
 //! phone.
 

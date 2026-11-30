@@ -4,7 +4,7 @@
 //! and mark a conversation read in Slack once you open it here. New with
 //! the Rust version, with no tmux-version file behind it.
 //!
-//! The token is a user token (`xoxp-…`) of an app of yours, the relay's
+//! The token is a user token (`xoxp-…`) of an app of yours, the Slack app
 //! with the user scopes `SCOPES` names added, which `switchboard setup
 //! slack-user` walks through and stores as a secret (`TOKEN_SERVICE`: the
 //! Keychain, or Linux's keyring, and where that can't take it, the

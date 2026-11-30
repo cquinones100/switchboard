@@ -1926,6 +1926,32 @@ impl Server {
         Reply::ok("")
     }
 
+    /// `notice text...`: a notification of its own (`notices::NOTIFY`),
+    /// the newest `notices::NOTIFY_KEPT` kept in the list, which the
+    /// history keeps past a restart as it keeps every notification.
+    pub fn cmd_notice(&mut self, args: &[String]) -> Reply {
+        use crate::sidebar::notices::{NOTIFY, NOTIFY_KEPT};
+        let text = args.join(" ");
+        let text = text.trim();
+        if text.is_empty() {
+            return Reply::fail("Usage: switchboard notice <text>");
+        }
+        let now = crate::util::now_ms();
+        let mut items = self.notices.get(NOTIFY).cloned().unwrap_or_default();
+        let id = match items
+            .iter()
+            .filter(|i| i.id.starts_with(&now.to_string()))
+            .count()
+        {
+            0 => now.to_string(),
+            n => format!("{now}-{n}"),
+        };
+        items.insert(0, crate::items::Item::new(id, text).time(now));
+        items.truncate(NOTIFY_KEPT);
+        self.set_notices(NOTIFY, items);
+        Reply::ok("")
+    }
+
     /// `tip <name>` shows a tip (once), `tip seen <name>` marks it shown,
     /// `tip reset` shows every tip again.
     pub fn cmd_tip(&mut self, args: &[String], caller: Option<PaneId>) -> Reply {

@@ -1,5 +1,5 @@
 //! What acts on a whole view, in its `m` menu: the views whose items each
-//! have a menu (Tabs and the Work map, Slack, the Slack relay, PRs, CI,
+//! have a menu (Tabs and the Work map, Slack, PRs, CI,
 //! Landing, Tickets) offer here what applies to all they show, which no
 //! one item's menu could hold (every Slack message shown dismissed, every
 //! PR read again, main's failed jobs run again). A plain function of the
@@ -120,17 +120,6 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                     "Check Slack again",
                     Whole::CheckSlack { down: f.slack_down },
                 );
-            }
-        }
-        #[cfg(feature = "relay")]
-        Some(ViewId::RELAY) => {
-            use crate::relay::sending::Preset;
-            for (label, preset) in [
-                ("Send everything", Preset::Everything),
-                ("Send only what needs me", Preset::NeedsMe),
-                ("Quiet", Preset::Quiet),
-            ] {
-                add(label, Whole::Do(Do::RelayPreset(preset)));
             }
         }
         Some(ViewId::PRS) if f.github => {
@@ -326,11 +315,6 @@ mod tests {
                 "Mark every message shown read in Slack",
                 "Check Slack again"
             ]
-        );
-        #[cfg(feature = "relay")]
-        assert_eq!(
-            labels(&of(Some(&ViewId::RELAY), &[], &[], &f)),
-            ["Send everything", "Send only what needs me", "Quiet"]
         );
         assert_eq!(
             labels(&of(Some(&ViewId::PRS), &[], &[], &f)),

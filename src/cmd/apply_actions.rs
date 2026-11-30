@@ -16,9 +16,8 @@
 //! In your own clone of Switchboard (`dev::is_switchboard_clone`, at
 //! `~/switchboard` by its real path), its own list: a
 //! change to the code (`src/`, `assets/`, the build's files) is built and
-//! put in place of the running binary (`switchboard apply install`), then
-//! the Slack relay restarted while it runs (`switchboard apply relay`),
-//! and the workspace restarted, which is yours to do, since restarting the
+//! put in place of the running binary (`switchboard apply install`), and
+//! the workspace restarted, which is yours to do, since restarting the
 //! server ends the Claude asking. A release build is left out: it is kept
 //! current by releases, never by a clone. In any repository, the entry for
 //! its origin's `owner/name` in `~/.config/switchboard/repos.json` may give
@@ -29,21 +28,18 @@
 //! repository's own code, so it is offered only in a clone listed in
 //! `~/.config/switchboard/trusted-dirs`, and named for you to run elsewhere.
 //!
-//! `switchboard apply <install <repo> | relay>` does Switchboard's part, as
+//! `switchboard apply install <repo>` does Switchboard's part, as
 //! tmux/apply.sh did for the tmux version: `install` builds the clone with
 //! cargo, puts the build in place of the running binary as `switchboard
 //! update` puts a release (written beside it, run once, renamed over it)
 //! and runs its `setup --refresh`, so Claude sessions started from then on
-//! load its skills and hooks; `relay` stops the Slack relay, waits for it
-//! to end, and starts it again in its tab. The tmux version's daemon
+//! load its skills and hooks. The tmux version's daemon
 //! restart, tmux reload, sidebar panes, Neovim plugins, Ghostty config and
 //! lib's packages are gone with what they kept running: the one binary and
 //! its server hold all of it now.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-#[cfg(feature = "relay")]
-use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::Value;
@@ -81,8 +77,6 @@ pub struct Context {
     pub switchboard: bool,
     /// Whether the running binary is a release's.
     pub release: bool,
-    /// Whether the Slack relay runs.
-    pub relay: bool,
     /// Whether `trusted-dirs` lists the clone.
     pub trusted: bool,
     /// The repository's own `apply` list in repos.json, if it has one.
@@ -139,15 +133,6 @@ const BUILT_FROM: &[&str] = &[
     r"^Cargo\.(toml|lock)$",
     r"^rust-toolchain\.toml$",
 ];
-/// What the relay runs beyond its own part: the modules every part shares.
-const RELAY_RUNS: &[&str] = &[
-    r"^src/relay/",
-    r"^src/platform/",
-    r"^src/[^/]+\.rs$",
-    r"^crates/",
-    r"^Cargo\.(toml|lock)$",
-];
-
 fn switchboard(list: &mut List, cx: &Context) {
     // A release is kept current by releases, never by a clone's build.
     if cx.release {
@@ -163,14 +148,6 @@ fn switchboard(list: &mut List, cx: &Context) {
             quote(&cx.repo.to_string_lossy())
         ),
     );
-    if cx.relay && !built.is_empty() {
-        list.add(
-            "relay",
-            "Restart the Slack relay, which runs the build it started with",
-            &touching(&cx.changed, RELAY_RUNS),
-            "switchboard apply relay",
-        );
-    }
     list.add(
         "restart",
         "Restart the workspace yourself once the new build is in place, since the server, Notes, M-d's diff and the views run the build they started with: switchboard upgrade restarts the server on it keeping every tab and what runs in it, and Notes, the diff and the views take it when next opened",
@@ -480,10 +457,6 @@ pub fn for_range(repo: &Path, from: &str, to: &str) -> Result<Vec<Action>, Strin
     let cx = Context {
         switchboard: is_own_switchboard(&repo),
         release: update::is_release_build(),
-        #[cfg(feature = "relay")]
-        relay: crate::relay::cli::running(&crate::relay::Paths::current()),
-        #[cfg(not(feature = "relay"))]
-        relay: false,
         trusted: crate::trust::trusted(&paths::home(), &repo),
         own: repos::apply_of(&repo),
         repo,
@@ -495,7 +468,7 @@ pub fn for_range(repo: &Path, from: &str, to: &str) -> Result<Vec<Action>, Strin
 
 // ── Doing Switchboard's part ────────────────────────────────────────────────
 
-const APPLY_USAGE: &str = "usage: switchboard apply install <repo> | relay";
+const APPLY_USAGE: &str = "usage: switchboard apply install <repo>";
 
 /// `switchboard apply`.
 pub fn apply_main(args: Vec<String>) -> ExitCode {
@@ -506,8 +479,6 @@ pub fn apply_main(args: Vec<String>) -> ExitCode {
         .as_slice()
     {
         ["install", repo] => install(Path::new(repo)),
-        #[cfg(feature = "relay")]
-        ["relay"] => restart_relay(),
         _ => {
             eprintln!("{APPLY_USAGE}");
             return ExitCode::from(2);
@@ -622,30 +593,6 @@ fn install(repo: &Path) -> Result<String, String> {
     ))
 }
 
-/// How long the relay may take to stop: its shutdown may wait on Slack.
-#[cfg(feature = "relay")]
-const RELAY_STOP: Duration = Duration::from_secs(20);
-
-/// Stops the Slack relay, waits for it to end, and starts it again.
-#[cfg(feature = "relay")]
-fn restart_relay() -> Result<String, String> {
-    use crate::relay::{Paths, cli, lifecycle};
-    let relay = Paths::current();
-    let Some((pid, _)) = lifecycle::lock_holder(&relay) else {
-        return Err("the Slack relay isn't running".into());
-    };
-    cli::stop(&relay)?;
-    let started = Instant::now();
-    while util::is_alive(pid) {
-        if started.elapsed() > RELAY_STOP {
-            return Err("the Slack relay didn't stop within 20 seconds".into());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    cli::start(&crate::relay::mux::Server::current(), &relay)?;
-    Ok("Restarted the Slack relay.".into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -657,7 +604,6 @@ mod tests {
             added: Vec::new(),
             switchboard: true,
             release: false,
-            relay: false,
             trusted: false,
             own: None,
         }
@@ -681,22 +627,6 @@ mod tests {
         assert_eq!(
             list[1].command, "",
             "restarting the workspace is yours to do"
-        );
-
-        let mut relay = cx(&["src/relay/run.rs"]);
-        relay.relay = true;
-        assert_eq!(keys(&actions(&relay)), ["install", "relay", "restart"]);
-        // The workspace's other crates are built into the binary, and the
-        // relay runs what they hold.
-        let mut crates = cx(&["crates/diff/src/app.rs"]);
-        crates.relay = true;
-        assert_eq!(keys(&actions(&crates)), ["install", "relay", "restart"]);
-        let mut elsewhere = cx(&["src/diff/serve.rs"]);
-        elsewhere.relay = true;
-        assert_eq!(
-            keys(&actions(&elsewhere)),
-            ["install", "restart"],
-            "the relay's code didn't change"
         );
 
         assert!(actions(&cx(&["README.md", "docs/guide.md", "tests/mux.rs"])).is_empty());

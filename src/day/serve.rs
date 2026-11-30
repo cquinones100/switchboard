@@ -404,10 +404,6 @@ impl Day {
                 slack_live::Live::Down(why) => {
                     log(&dirs.state, &format!("slack: live messages down: {why}"));
                     self.slack_live_up = false;
-                    // Refused for good: nothing of it to catch up on.
-                    if why == slack_live::RELAY_APP {
-                        self.slack_catch_up = false;
-                    }
                     self.slack_live_down = Some(why);
                 }
                 slack_live::Live::Wait(until) => self.slack_pace.hold_until(until),
@@ -1371,8 +1367,7 @@ impl Day {
         // Closed while you're away, as the lookups pause; coming back opens
         // it and catches up.
         let wanted = slack_live::wanted(&dirs.state) && !ctx.away();
-        // One that ended (no app-level token could be read, or it is the
-        // relay's app's) stays ended, asking the Keychain no more, until the
+        // One that ended (no app-level token could be read) stays ended, asking the Keychain no more, until the
         // sign-in is stored again, the setting turned off and on, or you
         // come back from away.
         let signed = std::fs::metadata(slack_user::sign_in_file(&dirs.state))

@@ -81,7 +81,6 @@ pub const SETTINGS: &[(crate::settings::Key, &str)] = &[
     (crate::settings::Key::VIEW_CALENDAR, "true"),
     (crate::settings::Key::MEETING_NOTES, "true"),
     (crate::settings::Key::AUTOPILOT, "true"),
-    (crate::settings::Key::VIEW_RELAY, "true"),
     (crate::settings::Key::UPDATE_CHECK, "\"off\""),
     (crate::settings::Key::UPGRADE_AFTER_UPDATE, "false"),
     (crate::settings::Key::AUTO_RESTORE, "false"),
@@ -92,12 +91,10 @@ pub const SETTINGS: &[(crate::settings::Key, &str)] = &[
     (crate::settings::Key::SEARCH_SLACK, "false"),
     (crate::settings::Key::STANDUP_NOTE, "false"),
     (crate::settings::Key::STANDUP_SUMMARY, "false"),
-    (crate::settings::Key::HAIKU_SUMMARIES, "false"),
     (crate::settings::Key::TURN_SUMMARIES, "false"),
     (crate::settings::Key::DIFF_STORY, "false"),
     (crate::settings::Key::PHOTOS, "false"),
     (crate::settings::Key::IMAGE_CACHE, "false"),
-    (crate::settings::Key::RELAY_DRAFT_CHECK, "false"),
     (crate::settings::Key::BUILD_BEFORE_RESTART, "false"),
     // Its count fetches the clone the binary was built from from GitHub.
     (crate::settings::Key::BUILD_BEHIND_NOTICE, "false"),
@@ -502,12 +499,7 @@ fn day(home: &Path, meetings: jiff::Zoned, since: i64) -> Result<()> {
         crate::day::calendar::saved_file(&state),
         util::json_compact(&whole),
     )?;
-    crate::day::slack::save(
-        &state,
-        &home.join(".local/state/slack-relay"),
-        &fixtures::slack_updates(since),
-        util::now_ms(),
-    )?;
+    crate::day::slack::save(&state, &fixtures::slack_updates(since), util::now_ms())?;
     if let Some(threads) = fixtures::slack_threads(since).as_array() {
         crate::day::slack_thread::save_found(&state, threads, util::now_ms())?;
     }

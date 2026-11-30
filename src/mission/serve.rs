@@ -2043,21 +2043,6 @@ impl Server {
             let loaded = views::loaded(&d);
             out.push(view(ViewId::SLACK, "Slack", d, loaded));
         }
-        #[cfg(feature = "relay")]
-        if on(settings::Key::VIEW_RELAY) {
-            let (sent, set_up) = self.mission_relay_sent();
-            let running = self.relay_running();
-            let mut items = crate::relay::board::items(&sent, running.as_ref());
-            if !set_up && running.is_none() {
-                crate::relay::board::not_set_up(&mut items);
-            }
-            let data = ViewData {
-                items,
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::RELAY, "Slack relay", data, true));
-        }
         // M-o's picker lists it with the view turned off too.
         if reopen {
             let mut d = self.part::<crate::usage::Usage>().view(ViewKind::Reopen);
@@ -2952,8 +2937,7 @@ impl Server {
         // Space changes a setting, as Enter does.
         if k.code == KeyCode::Char(' ')
             && plain(&k)
-            && m.current()
-                .is_some_and(|v| matches!(v.id, ViewId::SETTINGS | ViewId::RELAY))
+            && m.current().is_some_and(|v| v.id == ViewId::SETTINGS)
         {
             k = Key::new(KeyCode::Enter, Mods::NONE);
         }
@@ -3623,17 +3607,13 @@ impl Server {
                 self.mission_dirty(client);
             }
             Then::SlackPlay => self.slack_play_now(client, None),
-            // A blocked card's after line on the Autopilot board, else a
-            // part of the Slack relay view's switch.
+            // A blocked card's after line on the Autopilot board.
             Then::Part(n) => {
                 let on_autopilot = self
                     .mission_mut(client)
                     .is_some_and(|m| m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT));
                 if on_autopilot {
                     self.pilot_blocker(client, n);
-                } else {
-                    #[cfg(feature = "relay")]
-                    self.relay_part(client, n);
                 }
             }
         }
@@ -4072,10 +4052,6 @@ impl Server {
         };
         if *view == ViewId::SETTINGS {
             return self.setting_choices(item);
-        }
-        #[cfg(feature = "relay")]
-        if *view == ViewId::RELAY {
-            return self.relay_choices(item);
         }
         // A notification's menu dismisses every one the sidebar shows, as
         // the view's own menu does, whatever the view lists beside it.
@@ -5029,7 +5005,7 @@ impl Server {
     /// meeting until another, a Slack message until its thread gets more,
     /// the calendar's changes by taking the day as seen, a new note, an
     /// Inbox item (here alone), what autopilot said, a tab ready by taking
-    /// its mark off.
+    /// its mark off, what `switchboard notify` added by taking it out.
     pub(crate) fn notice_dismiss(&mut self, source: &str, item: &Item) {
         self.notice_history_mark(source, &item.id, Sidebar::Dismissed, false);
         match source {
@@ -5050,6 +5026,12 @@ impl Server {
             crate::agent::READY_SOURCE => self.ready_dismiss(item),
 
             "habits" => {}
+            // Kept nowhere but its list, which it leaves.
+            crate::sidebar::notices::NOTIFY => {
+                let mut items = self.notices.get(source).cloned().unwrap_or_default();
+                items.retain(|i| i.id != item.id);
+                self.set_notices(source, items);
+            }
             crate::mux::behind::SOURCE => {
                 self.with(|b: &mut crate::mux::behind::Behind, ctx| b.dismiss(ctx, item))
             }
@@ -5739,10 +5721,6 @@ impl Server {
                 self.put_mission(client, m);
                 self.mission_redraw();
             }
-            #[cfg(feature = "relay")]
-            Do::RelaySet { key, value, label } => self.relay_set(client, &key, value, &label),
-            #[cfg(feature = "relay")]
-            Do::RelayPreset(preset) => self.relay_preset(client, preset),
             Do::Change(item) => {
                 let Some(mut m) = self.take_mission(client) else {
                     return;
@@ -6379,8 +6357,8 @@ impl Server {
     /// message into a tab's Claude goes through here (the PR view's
     /// /resolve-conflicts, the Slack tab's /slack-updates, a CI loop
     /// started from mission control, a message answering a tab, a reply
-    /// sent to another tab, and the phone's and the Slack relay's messages,
-    /// through the protocol's `answer -m`).
+    /// sent to another tab, and the phone's messages, through the
+    /// protocol's `answer -m`).
     pub(crate) fn type_into_claude(&mut self, pane: PaneId, presses: Vec<Press>) {
         let screen = self
             .panes
@@ -6759,19 +6737,6 @@ impl Server {
             }
         } else if item.data.get("own").is_some() || item.data.get("repo_setting").is_some() {
             out.push(change("Change it".into()));
-        }
-        // The relay's choices of what reaches you lead to its own view.
-        let relay_kind = item
-            .data
-            .get("setting")
-            .and_then(Value::as_str)
-            .is_some_and(|k| k.starts_with("relay_send_") || k.starts_with("relay_quiet"));
-        if cfg!(feature = "relay") && relay_kind && settings::is_on(settings::Key::VIEW_RELAY) {
-            out.push(Choice {
-                key: 'v',
-                label: "Open the Slack relay view".into(),
-                act: Do::OpenView(ViewId::RELAY.slug()),
-            });
         }
         let (dir, file) = settings_file_of(Some(item));
         out.push(Choice {

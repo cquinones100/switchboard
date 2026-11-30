@@ -200,9 +200,6 @@ pub enum Action {
     /// Routines (src/routines).
     #[cfg(feature = "routines")]
     Routines(crate::routines::Command),
-    /// The Slack relay (src/relay).
-    #[cfg(feature = "relay")]
-    Relay(crate::relay::serve::Command),
     /// The phone app (src/phone).
     #[cfg(feature = "phone")]
     Phone(crate::phone::Command),
@@ -410,8 +407,6 @@ impl Action {
             Action::Autopilot(command) => command.name().into(),
             #[cfg(feature = "routines")]
             Action::Routines(command) => command.name().into(),
-            #[cfg(feature = "relay")]
-            Action::Relay(command) => command.name().into(),
             #[cfg(feature = "phone")]
             Action::Phone(command) => command.name().into(),
         }
@@ -531,8 +526,6 @@ impl Action {
             Action::Autopilot(command) => command.about().into(),
             #[cfg(feature = "routines")]
             Action::Routines(command) => command.about().into(),
-            #[cfg(feature = "relay")]
-            Action::Relay(command) => command.about().into(),
             #[cfg(feature = "phone")]
             Action::Phone(command) => command.about().into(),
         }
@@ -728,8 +721,6 @@ impl Action {
             Action::Autopilot(command) => command.detail().into(),
             #[cfg(feature = "routines")]
             Action::Routines(command) => command.detail().into(),
-            #[cfg(feature = "relay")]
-            Action::Relay(command) => command.detail().into(),
             #[cfg(feature = "phone")]
             Action::Phone(command) => command.detail().into(),
         }
@@ -816,8 +807,6 @@ impl Action {
             Action::Autopilot(command) => command.tags(),
             #[cfg(feature = "routines")]
             Action::Routines(command) => command.tags(),
-            #[cfg(feature = "relay")]
-            Action::Relay(command) => command.tags(),
             #[cfg(feature = "phone")]
             Action::Phone(command) => command.tags(),
         }
@@ -910,8 +899,6 @@ impl Action {
             Action::Diff(c) => c.key(),
             Action::Notes(c) => c.key(),
             Action::Extra(c) => c.key(),
-            #[cfg(feature = "relay")]
-            Action::Relay(c) => c.key(),
             _ => None,
         }
     }

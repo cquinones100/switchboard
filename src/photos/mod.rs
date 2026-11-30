@@ -6,20 +6,20 @@
 //!
 //! Where each comes from:
 //!
-//! - Slack: `users.info` with the Slack relay's bot token, which needs the
-//!   `users:read` scope in the relay's app (docs/guide.md's manifest), its
-//!   `profile.image_192`. The relay's rules (`relay::slack::refuse`) pass
-//!   it, since it names no conversation; a profile that kept Slack's own
+//! - Slack: `users.info` with your Slack app's bot token, which needs the
+//!   `users:read` scope (docs/guide.md's manifest), its
+//!   `profile.image_192`. The bot's rules (`integrations::slack::refuse`)
+//!   pass it; a profile that kept Slack's own
 //!   picture (`is_custom_image` false) counts as no photo. Slack's
-//!   connector says nothing of a picture, so without the relay there is no
-//!   Slack photo.
+//!   connector says nothing of a picture, so without the bot token there is
+//!   no Slack photo.
 //! - Linear: the user's `avatarUrl` from its GraphQL API, with the key and
 //!   under the `linear` setting as every Linear request (src/integrations).
 //! - GitHub: the login's picture from `avatars.githubusercontent.com`,
 //!   which needs no token, under the `github` setting.
 //! - An address (a calendar's attendee): Linear's user with that email
 //!   while the `linear` setting is on, else (or when Linear has no one by
-//!   it) Slack's `users.lookupByEmail` with the relay's bot token, which
+//!   it) Slack's `users.lookupByEmail` with the bot token, which
 //!   needs the `users:read.email` scope; with neither, no photo. It is kept
 //!   under the address's SHA-256 in hex, since an address isn't a file's
 //!   name.
@@ -232,15 +232,6 @@ pub async fn load(store: &Store, who: &Who) -> Result<Loaded> {
     }
 }
 
-/// The Slack relay's bot token, which Slack's photos are read with: none
-/// without the relay.
-fn relay_bot_token() -> Option<String> {
-    #[cfg(feature = "relay")]
-    return crate::platform::users_secret(crate::relay::slack::BOT_TOKEN_SERVICE);
-    #[cfg(not(feature = "relay"))]
-    None
-}
-
 /// The photo's bytes from its service, `None` when they have none.
 pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
     if file_name(who).is_none() {
@@ -248,8 +239,8 @@ pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
     }
     match who.service {
         Service::Slack => {
-            let Some(token) = relay_bot_token() else {
-                bail!("The Slack relay isn't set up, so there are no Slack photos.");
+            let Some(token) = crate::integrations::slack::bot_token() else {
+                bail!("Your Slack app's bot token isn't stored, so there are no Slack photos.");
             };
             let Some(url) =
                 slack_photo_url(&crate::integrations::slack::api_base(), &token, &who.id).await?
@@ -286,7 +277,7 @@ pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
                     Err(e) => failed = Some(e),
                 }
             }
-            if let Some(token) = relay_bot_token() {
+            if let Some(token) = crate::integrations::slack::bot_token() {
                 return match slack_photo_by_address(
                     &crate::integrations::slack::api_base(),
                     &token,
@@ -308,9 +299,9 @@ pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
             match failed {
                 Some(e) => Err(e),
                 None if crate::settings::is_on(Key::LINEAR) => Ok(None),
-                None => bail!(
-                    "Neither Linear nor the Slack relay is set up to find a photo by address."
-                ),
+                None => {
+                    bail!("Neither Linear nor your Slack app is set up to find a photo by address.")
+                }
             }
         }
     }
@@ -363,7 +354,7 @@ pub async fn slack_photo_by_address(
     }
     if answer["error"].as_str() == Some("missing_scope") {
         bail!(
-            "Slack's users.lookupByEmail needs the users:read.email scope in the Slack relay's app, so attendees have no Slack photos."
+            "Slack's users.lookupByEmail needs the users:read.email scope in your Slack app, so attendees have no Slack photos."
         );
     }
     slack_photo_of(&answer)
@@ -395,11 +386,10 @@ pub async fn slack_photo_url(base: &str, token: &str, id: &str) -> Result<Option
 }
 
 /// A read of Slack's Web API at `base` with the bot's token, once the
-/// relay's rules pass it: Slack's answer, or its refusal as an answer of
+/// bot's rules pass it: Slack's answer, or its refusal as an answer of
 /// `ok: false` for the caller to read.
 async fn bot_get(base: &str, token: &str, method: &str, params: Value) -> Result<Value> {
-    #[cfg(feature = "relay")]
-    crate::relay::slack::refuse(method, &params, None, None)?;
+    integrations::slack::refuse(method, &params, None, None)?;
     let client = integrations::slack::Client::new(base.into(), token.into());
     match client.call(Send::Get, method, &params, SOURCE).await {
         Ok(answer) => Ok(answer),
@@ -417,7 +407,7 @@ fn slack_photo_of(answer: &Value) -> Result<Option<String>> {
         let why = answer["error"].as_str().unwrap_or("no reason given");
         if why == "missing_scope" {
             bail!(
-                "Slack's users.info needs the users:read scope in the Slack relay's app, so there are no Slack photos."
+                "Slack's users.info needs the users:read scope in your Slack app, so there are no Slack photos."
             );
         }
         bail!("Slack's users.info refused: {why}");

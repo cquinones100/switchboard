@@ -1,19 +1,29 @@
-//! Slack's Web API, the one client that calls it: the relay as its bot
-//! (`relay::http`, its files sent and fetched too), the Slack view as you
-//! (`day::slack_user`, `slack_api`) and the photos as the relay's bot
-//! (`photos`), each with the token it acts with. Every request goes through
-//! `crate::net`, so each is counted in the request audit, and only to
-//! `api_base`, which the tests point at a server of their own.
+//! Slack's Web API, the one client that calls it: the Slack app's bot
+//! (photos, the user lookup by address, `switchboard notify`'s DM) and the
+//! Slack view as you (`day::slack_user`, `slack_api`), each with the token
+//! it acts with. Every request goes through `crate::net`, so each is
+//! counted in the request audit, and only to `api_base`, which the tests
+//! point at a server of their own.
 //!
 //! A call goes out the way its caller asks (`Send`): a GET with its
 //! arguments in the query, a POST of them as JSON, or a POST of them as a
 //! form (objects and arrays as JSON), which every method accepts. Slack's
 //! refusal (`ok: false`) and its rate limit come back as an `Error` each
-//! caller words its own way. None of this decides what may be called: the
-//! relay's rules (`relay::slack::refuse`) are checked before a call gets
-//! here.
+//! caller words its own way.
+//!
+//! The Slack app is an app of your own workspace, whose bot token is kept
+//! as a secret (`BOT_TOKEN_SERVICE`, stored with `switchboard platform
+//! secret-set slack-relay-bot-token -a "$USER"`, its name kept from the
+//! Slack relay it once served, so a token stored then still works), and
+//! whose one person is the owner `slack-relay.json` names (`load_owner`),
+//! never a message. What the bot may call is `refuse`'s: reading a member
+//! (`users.info`, `users.lookupByEmail`), opening its DM with the owner and
+//! posting there, and nothing else.
 
+use std::sync::LazyLock;
 use std::time::Duration;
+
+use regex::Regex;
 
 use anyhow::bail;
 use serde_json::Value;
@@ -73,7 +83,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// Slack's Web API at `base` (ending in `/`), with `token`: the bot's
-/// (`xoxb-…`), yours (`xoxp-…`) or the relay app's (`xapp-…`), waiting
+/// (`xoxb-…`), yours (`xoxp-…`) or an app's (`xapp-…`), waiting
 /// out Slack's rate limit up to `waits_out` times a call, as long as it asks
 /// each time (a second when it doesn't say).
 #[derive(Clone)]
@@ -202,10 +212,150 @@ pub fn form_body(params: &Value) -> String {
     form.finish()
 }
 
+/// The keychain service the Slack app's bot token is kept under.
+pub const BOT_TOKEN_SERVICE: &str = "slack-relay-bot-token";
+
+/// The file in your config directory naming the Slack app's owner,
+/// `{ "owner": "U…" }`, outside any repository, since it names a person.
+pub const OWNER_FILE: &str = "slack-relay.json";
+
+/// A stored token, for this user's account, else stored for the service
+/// alone. It asks the Keychain, a process, so never on the server's task.
+pub fn token(service: &str) -> Option<String> {
+    crate::platform::users_secret(service)
+}
+
+/// The bot's token: `SWITCHBOARD_SLACK_BOT_TOKEN`, else the stored secret,
+/// as `day::slack_user` reads yours.
+pub fn bot_token() -> Option<String> {
+    std::env::var("SWITCHBOARD_SLACK_BOT_TOKEN")
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .or_else(|| token(BOT_TOKEN_SERVICE))
+}
+
+/// Whose Slack app this is: your Slack member ID, `slack-relay.json`'s
+/// `owner`. The bot opens a DM with that member alone.
+pub fn load_owner() -> Option<String> {
+    owner_in(&crate::files::file(OWNER_FILE))
+}
+
+fn owner_in(file: &std::path::Path) -> Option<String> {
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[UW][A-Z0-9]+$").expect("a regex"));
+    let config = crate::util::read_json(file)?;
+    let owner = config.get("owner")?.as_str()?;
+    ID.is_match(owner).then(|| owner.to_string())
+}
+
+/// The file in the state directory keeping the channel of the Slack app's
+/// DM with its owner, `{ "dm": "D…" }`, as the last post found it.
+pub const DM_FILE: &str = "slack-app.json";
+
+/// The DM's channel kept in `state`, when a post has found it.
+pub fn kept_dm(state: &std::path::Path) -> Option<String> {
+    crate::util::read_json(state.join(DM_FILE))?
+        .get("dm")?
+        .as_str()
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+}
+
+/// Why the bot may not make a call, or nothing: it reads a member
+/// (`users.info`, `users.lookupByEmail`), opens its DM with `owner`
+/// (`conversations.open`) and posts in that DM, `dm` (`chat.postMessage`),
+/// and makes no other call.
+pub fn refuse(
+    method: &str,
+    params: &Value,
+    dm: Option<&str>,
+    owner: Option<&str>,
+) -> anyhow::Result<()> {
+    let text = |k: &str| params.get(k).and_then(Value::as_str);
+    match method {
+        "users.info" | "users.lookupByEmail" => Ok(()),
+        "conversations.open" if owner.is_some() && text("users") == owner => Ok(()),
+        "conversations.open" => bail!("{method}: the Slack app only opens its DM with its owner"),
+        "chat.postMessage" if dm.is_some() && text("channel") == dm => Ok(()),
+        "chat.postMessage" => {
+            let named = text("channel").unwrap_or("no channel");
+            bail!("{method}: the Slack app only posts in its DM, not {named}")
+        }
+        _ => bail!("{method}: the Slack app doesn't make that call"),
+    }
+}
+
+/// `text` posted as the bot at `base` (Slack's Web API, its `/` at the end)
+/// in its DM with `owner`: the DM's channel and the message's ts. Each
+/// call passes `refuse` first.
+pub async fn post_to_owner(
+    base: &str,
+    bot_token: &str,
+    owner: &str,
+    text: &str,
+    source: &str,
+) -> anyhow::Result<(String, String)> {
+    let client = Client {
+        waits_out: 3,
+        ..Client::new(base.to_string(), bot_token.to_string())
+    };
+    let open = serde_json::json!({ "users": owner });
+    refuse("conversations.open", &open, None, Some(owner))?;
+    let opened = client
+        .call(Send::Form, "conversations.open", &open, source)
+        .await?;
+    let Some(dm) = opened.pointer("/channel/id").and_then(Value::as_str) else {
+        bail!("conversations.open: no DM");
+    };
+    let post = serde_json::json!({ "channel": dm, "text": text });
+    refuse("chat.postMessage", &post, Some(dm), Some(owner))?;
+    let posted = client
+        .call(Send::Form, "chat.postMessage", &post, source)
+        .await?;
+    let ts = posted.get("ts").and_then(Value::as_str).unwrap_or_default();
+    Ok((dm.to_string(), ts.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_bot_reads_members_and_writes_only_to_its_owners_dm() {
+        let (dm, owner) = (Some("D1"), Some("U1"));
+        let ok = |m: &str, p: Value| refuse(m, &p, dm, owner).is_ok();
+        assert!(ok("users.info", json!({ "user": "U9" })));
+        assert!(ok("users.lookupByEmail", json!({ "email": "a@b.c" })));
+        assert!(ok("conversations.open", json!({ "users": "U1" })));
+        assert!(!ok("conversations.open", json!({ "users": "U2" })));
+        assert!(!ok("conversations.open", json!({ "users": "U1,U2" })));
+        assert!(ok(
+            "chat.postMessage",
+            json!({ "channel": "D1", "text": "x" })
+        ));
+        assert!(!ok(
+            "chat.postMessage",
+            json!({ "channel": "C2", "text": "x" })
+        ));
+        assert!(!ok("chat.update", json!({ "channel": "D1" })));
+        assert!(!ok("conversations.history", json!({ "channel": "D1" })));
+        let no_dm = refuse("chat.postMessage", &json!({ "channel": "D1" }), None, owner);
+        assert!(no_dm.is_err());
+    }
+
+    #[test]
+    fn the_owner_is_a_member_id_from_its_file() {
+        let dir = std::env::temp_dir().join(format!("sb-slack-owner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(OWNER_FILE);
+        assert_eq!(owner_in(&file), None);
+        std::fs::write(&file, r#"{ "owner": "U0ABC" }"#).unwrap();
+        assert_eq!(owner_in(&file).as_deref(), Some("U0ABC"));
+        std::fs::write(&file, r#"{ "owner": "someone" }"#).unwrap();
+        assert_eq!(owner_in(&file), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn arguments_go_form_encoded_with_objects_as_json() {

@@ -1504,13 +1504,12 @@ fn a_merged_pr_s_tab_lands_and_takes_its_issue_s_claim_label_off() {
     assert!(wrote.is_empty(), "{wrote:?}");
 }
 
-/// The Slack relay's Autopilot form (board 52) starts it through
-/// `autopilot-start`, with the fields it sends checked and saved as the
+/// A script starts it through `autopilot-start`, with the fields it sends checked and saved as the
 /// settings box saves them; run by hand it is refused, since it turns on
 /// Hands-free and Land without asking with no question, and so is a second
 /// start while it is on.
 #[test]
-fn the_relays_commands_start_change_show_and_pause_it_and_a_start_by_hand_is_refused() {
+fn its_commands_start_change_show_and_pause_it_and_a_start_by_hand_is_refused() {
     let notes = TempDir::new("sbn");
     std::fs::write(
         notes.path().join("Work.md"),

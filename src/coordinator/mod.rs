@@ -369,10 +369,6 @@ pub fn permissions(note: &Path, posts: &Path) -> Value {
                 "Bash(switchboard apply-actions *)",
                 "Bash(switchboard new-note *)",
                 "Bash(switchboard autopilot-duplicate *)",
-                // Settings are yours to change: these are the ones
-                // Switchboard's instructions let a pane change unasked.
-                "Bash(switchboard setting relay_*)",
-                "Bash(switchboard slack-relay *)",
             ],
         },
     })

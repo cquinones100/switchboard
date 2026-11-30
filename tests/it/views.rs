@@ -1325,7 +1325,6 @@ fn hook(server: &TestServer, pane: &str, event: &str, input: Value) {
         .env("SWITCHBOARD", server.socket())
         .env("SWITCHBOARD_PANE", pane)
         .env_remove("SWITCHBOARD_SETTINGS")
-        .env_remove("SLACK_RELAY_HELPER")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
