@@ -3034,6 +3034,8 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         ("yours", closing(false, "me"), true),
         ("held", closing(false, "me"), true),
         ("others", closing(false, "me"), true),
+        // A repository landing straight on its default branch lands no PR.
+        ("direct", closing(false, "me"), false),
     ] {
         let answer = move |request: &http::Request| {
             if request.path() == "/graphql" {
@@ -3048,7 +3050,8 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         };
         let (w, _fake, clone) = issue_world_answering(
             &format!("wt-issue-pr-{case}"),
-            json!({ "tickets": "github", "issueLabel": "autopilot" }),
+            json!({ "tickets": "github", "issueLabel": "autopilot",
+                    "lands": if case == "direct" { "direct" } else { "auto-merge" } }),
             answer,
         );
         // The PR's branch, on origin alone, a commit beyond main.

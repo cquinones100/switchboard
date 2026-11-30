@@ -202,9 +202,10 @@ pub fn run(
     // project's), a branch of its own starts, as before.
     // A repository landing straight on its default branch lands no PR, so
     // /queue-and-clean couldn't land one continued there.
-    let lands_direct =
-        crate::repos::landing_for(&root).is_ok_and(|l| l.lands == crate::repos::Way::Direct);
-    let on = if origin_is(&root, &repo) && !lands_direct {
+    // One whose way can't be read starts a branch of its own too.
+    let lands_through_prs =
+        crate::repos::landing_carrying(&root).is_ok_and(|l| l.lands != crate::repos::Way::Direct);
+    let on = if origin_is(&root, &repo) && lands_through_prs {
         on_pr(prs, &me)
     } else {
         OnPr::New
@@ -362,6 +363,14 @@ pub fn run(
                 && !worktree::git(&path, &["status", "--porcelain"])
                     .unwrap_or_default()
                     .is_empty();
+            // One partway through a merge, rebase or cherry-pick can take no
+            // fast-forward either.
+            if path.exists()
+                && let Err(why) = crate::trust::midway_refusal(&path)
+            {
+                refused_in_autopilot(&why);
+                return Err(why);
+            }
             if behind_and_dirty {
                 let why = format!(
                     "{} holds {} behind the PR's head with changes not committed; commit or put them aside there, then start the issue again",
