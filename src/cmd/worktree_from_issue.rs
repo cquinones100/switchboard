@@ -205,7 +205,13 @@ pub fn run(
                 .is_some_and(|other| !other.eq_ignore_ascii_case(&issue.reference()))
                 || crate::tickets::github::issue_number_of_branch(&pr.head)
                     .is_some_and(|n| n != number);
-            !for_another
+            // Autopilot's claim names the branch in a comment read back by
+            // these characters alone, so one it can't name isn't continued.
+            let nameable = pr
+                .head
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'));
+            !for_another && nameable
         });
         on_pr(prs, &me)
     } else {
@@ -595,13 +601,27 @@ const CLOSING_PRS: &str = "query($owner: String!, $name: String!, $number: Int!)
 /// Who asks, and the open PRs that close issue `number` of `repo`.
 async fn closing_prs(repo: &github::Repo, number: u64) -> anyhow::Result<(String, Vec<ClosingPr>)> {
     // Partial, since a closing PR of a repository the token can't read is
-    // an error of its own beside the rest, which are still read.
-    let (data, _) = github::graphql_partial(
+    // an error of its own beside the rest, which are still read; an error
+    // anywhere else leaves nothing to go by, and fails.
+    let (data, errors) = github::graphql_partial(
         CLOSING_PRS,
         serde_json::json!({ "owner": repo.owner, "name": repo.name, "number": number }),
         "wt: the issue's PRs",
     )
     .await?;
+    let in_one_pr = |e: &serde_json::Value| {
+        e.get("path")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|p| p.iter().any(|step| step == "nodes"))
+    };
+    if let Some(e) = errors.iter().find(|e| !in_one_pr(e)) {
+        anyhow::bail!(
+            "GitHub couldn't list the PRs that close {repo}#{number}: {}",
+            e.get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("no message")
+        );
+    }
     Ok(closing_prs_of(&data, repo))
 }
 
