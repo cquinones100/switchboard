@@ -92,6 +92,13 @@ pub trait Provider: Sync {
     /// box that names it offers.
     fn names_tab_at(&self, dir: &Path) -> bool;
 
+    /// The ticket the branch checked out in `dir` was started for, when
+    /// the branch names the tab after it with nothing asked of the
+    /// service, as the box that names a tab takes it.
+    fn names_itself(&self, _dir: &Path) -> Option<Ticket> {
+        None
+    }
+
     /// The ticket a branch's name alone gives, as a tab names it short, for
     /// the drawing path, which reads no file.
     fn short_in_branch(&self, branch: &str) -> Option<String>;

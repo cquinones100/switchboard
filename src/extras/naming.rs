@@ -24,7 +24,7 @@ use crate::mission::ask::Ask;
 use crate::mux::TabId;
 use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::ClientId;
-use crate::tickets::{self, Source, Ticket};
+use crate::tickets::{self, Source};
 use crate::ui::{Menu, MenuOption, Outcome};
 use crate::util;
 
@@ -39,12 +39,12 @@ impl Extras {
     ) {
         let mut options = vec![MenuOption::new("Type a name").key('n')];
         // A tab is named after its ticket where a source on can name it
-        // (`Provider::names_tab_at`); an issue's branch names itself.
+        // (`Provider::names_tab_at`), a branch that names itself
+        // (`Provider::names_itself`) first; else Linear's, asked of it.
         let titled = Source::all().any(|s| s.names_tab_at(&dir));
-        let issue = tickets::of_branch_by(&dir, Source::GITHUB)
-            .into_iter()
-            .find(|t| matches!(t, Ticket::Issue { .. }))
-            .filter(|_| Source::GITHUB.is_on());
+        let issue = Source::all()
+            .filter(|s| s.is_on())
+            .find_map(|s| s.names_itself(&dir));
         if titled {
             options.push(MenuOption::new("Its ticket and the ticket's title").key('t'));
         }

@@ -200,6 +200,13 @@ impl super::Provider for GitHub {
         super::Source::GITHUB.is_on() && !super::of_branch_by(dir, super::Source::GITHUB).is_empty()
     }
 
+    /// An issue's branch names itself.
+    fn names_itself(&self, dir: &Path) -> Option<Ticket> {
+        super::of_branch_by(dir, super::Source::GITHUB)
+            .into_iter()
+            .find(|t| matches!(t, Ticket::Issue { .. }))
+    }
+
     fn short_in_branch(&self, branch: &str) -> Option<String> {
         issue_number_of_branch(branch).map(|n| format!("#{n}"))
     }
