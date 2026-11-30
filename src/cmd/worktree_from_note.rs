@@ -1104,7 +1104,7 @@ pub(crate) fn run(
     let target = target_of(given, &root)?;
     let start = start_point(&root, target)?;
     let making = worktree::Making::before(&root, &path, &branch);
-    make_worktree(&root, &path, &branch, "item", &start)?;
+    make_worktree(&root, &path, &branch, "item", &start, None)?;
     *made = true;
     let recorded = (|| {
         // Without it the item looks unclaimed, and would be offered again.

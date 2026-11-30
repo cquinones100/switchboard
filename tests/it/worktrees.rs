@@ -3016,6 +3016,95 @@ fn wt_takes_an_issue_by_its_number_where_the_repository_keeps_its_work_in_github
     );
 }
 
+/// `wt --issue` starts on the issue's open PR's branch, at the PR's head,
+/// when exactly one open PR of yours in the repository closes it; a fork's,
+/// someone else's or none cuts `issue/<number>-<slug>` from the default
+/// branch as before.
+#[test]
+fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
+    let closing = |from_fork: bool, author: &str| {
+        json!([{ "url": "https://github.com/o/r/pull/5", "state": "OPEN", "headRefName": "fix-widget",
+                 "isCrossRepository": from_fork, "author": { "login": author } }])
+    };
+    for (case, nodes, continues) in [
+        ("none", json!([]), false),
+        ("fork", closing(true, "me"), false),
+        ("theirs", closing(false, "them"), false),
+        ("yours", closing(false, "me"), true),
+    ] {
+        let answer = move |request: &http::Request| {
+            if request.path() == "/graphql" {
+                return Some(Reply::json(
+                    200,
+                    json!({ "data": { "viewer": { "login": "me" }, "repository": { "issue": {
+                        "labels": { "nodes": [] }, "comments": { "nodes": [] },
+                        "closedByPullRequestsReferences": { "nodes": nodes.clone() } } } } }),
+                ));
+            }
+            issue_answer(request)
+        };
+        let (w, _fake, clone) = issue_world_answering(
+            &format!("wt-issue-pr-{case}"),
+            json!({ "tickets": "github", "issueLabel": "autopilot" }),
+            answer,
+        );
+        // The PR's branch, on origin alone, a commit beyond main.
+        w.git(&clone, &["switch", "-q", "-c", "fix-widget"]);
+        w.git(
+            &clone,
+            &["commit", "-q", "--allow-empty", "-m", "half done"],
+        );
+        w.git(&clone, &["push", "-q", "origin", "fix-widget"]);
+        let head = w.git(&clone, &["rev-parse", "HEAD"]);
+        w.git(&clone, &["switch", "-q", "main"]);
+        w.git(&clone, &["branch", "-q", "-D", "fix-widget"]);
+        let main = w.git(&clone, &["rev-parse", "main"]);
+
+        let cd = w.path("cd");
+        w.ok(
+            &clone,
+            &[
+                "worktree-from-ticket",
+                "--no-claude",
+                "--cd-file",
+                cd.to_str().unwrap(),
+                "--issue",
+                "12",
+            ],
+        );
+        let text = read(&cd);
+        let (worktree, prompt) = text.trim_end().split_once('\n').unwrap();
+        let worktree = PathBuf::from(worktree);
+        let branch = w.git(&worktree, &["branch", "--show-current"]);
+        let at = w.git(&worktree, &["rev-parse", "HEAD"]);
+        let names_pr = prompt.contains(
+            "This worktree is on fix-widget, the branch of https://github.com/o/r/pull/5, your open PR",
+        );
+        if continues {
+            assert_eq!(branch, "fix-widget", "{case}");
+            assert_eq!(at, head, "{case}: at the PR's head");
+            assert!(names_pr, "{case}: {prompt}");
+            assert_eq!(
+                w.git(&clone, &["config", "branch.fix-widget.wtnIssue"]),
+                "o/r#12"
+            );
+            assert!(
+                !w.git(&clone, &["config", "branch.fix-widget.wtnStarted"])
+                    .is_empty(),
+                "{case}: its start recorded"
+            );
+            assert_eq!(
+                w.git(&worktree, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+                "origin/fix-widget"
+            );
+        } else {
+            assert_eq!(branch, "issue/12-make-the-widget-blue", "{case}");
+            assert_eq!(at, main, "{case}: cut from the default branch");
+            assert!(!prompt.contains("/pull/5"), "{case}: {prompt}");
+        }
+    }
+}
+
 /// A tab working on an issue `wt --issue` started is named
 /// `<number>: <title>` from its branch, the title's kind left out, and a
 /// name given by hand wins over it.
