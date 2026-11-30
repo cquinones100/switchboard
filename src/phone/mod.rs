@@ -8,6 +8,7 @@ pub mod cli;
 pub mod config;
 pub mod drawer;
 pub mod guard;
+pub mod identity;
 pub mod images;
 pub mod log;
 pub mod looks;

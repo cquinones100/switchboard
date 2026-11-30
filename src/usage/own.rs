@@ -217,6 +217,12 @@ pub const OWN_FILES: &[OwnFile] = &[
                 1,
                 "The port the phone app serves on, on your tailnet addresses alone (8443 when not set)",
             ),
+            row(
+                "name",
+                "Computer's name",
+                Kind::Text,
+                "The computer's name in the phone app, on its home-screen icon, header and pushes, which also picks its color (the host name when not set)",
+            ),
             Row {
                 key: None,
                 label: "Paired phones",

@@ -435,6 +435,7 @@ fn routes(preview: Arc<Preview>) -> Router {
         .route("/api/places", get(places_list).post(open_place))
         .route("/api/views/{view}/item", post(view_item))
         .route("/api/views/{view}/act", post(view_act))
+        .route("/api/disconnect", post(disconnect))
         .fallback(|| async { (StatusCode::NOT_FOUND, "Not here") })
         .layer(middleware::from_fn_with_state(
             preview.clone(),
@@ -699,9 +700,19 @@ async fn me(State(preview): State<Arc<Preview>>, headers: HeaderMap) -> Response
         "revoked": false,
         "device": "preview",
         "computer": "preview",
+        "color": super::identity::color("preview"),
         "build": preview.build(),
     }))
     .into_response()
+}
+
+/// Disconnect this phone, answered with the device's own name alone and
+/// refused for another's, as the real route is; the preview stays paired.
+async fn disconnect(axum::Json(body): axum::Json<Value>) -> Response {
+    if body["device"] != "preview" {
+        return refused(StatusCode::FORBIDDEN, "a phone can disconnect only itself");
+    }
+    said("Disconnected from preview (the preview stays paired)")
 }
 
 async fn tabs(State(preview): State<Arc<Preview>>) -> Response {

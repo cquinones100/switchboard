@@ -8,7 +8,7 @@
 //! code, rather than answering a yes or no, means a stray Enter in the
 //! workspace can't pair anything.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -41,8 +41,8 @@ fn pending_file() -> PathBuf {
     config::state_dir().join("pending.json")
 }
 
-fn devices_file() -> PathBuf {
-    config::state_dir().join("devices.json")
+fn devices_file_in(dir: &Path) -> PathBuf {
+    dir.join("devices.json")
 }
 
 /// The code as typed, its digits alone: "482 917" and "482917" are one.
@@ -149,14 +149,23 @@ pub fn token_hash(token: &str) -> String {
 }
 
 pub fn devices() -> Vec<Device> {
-    util::read_text(devices_file())
+    devices_in(&config::state_dir())
+}
+
+/// The phones paired, as kept in `dir`.
+pub fn devices_in(dir: &Path) -> Vec<Device> {
+    util::read_text(devices_file_in(dir))
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
 }
 
 fn write_devices(devices: &[Device]) -> std::io::Result<()> {
+    write_devices_in(&config::state_dir(), devices)
+}
+
+fn write_devices_in(dir: &Path, devices: &[Device]) -> std::io::Result<()> {
     write_private(
-        devices_file(),
+        devices_file_in(dir),
         &serde_json::to_string_pretty(devices).unwrap_or_default(),
     )
 }
@@ -176,14 +185,19 @@ pub fn add(device: &str, token: &str, now: i64) -> std::io::Result<()> {
 /// `device`'s pairing taken away, and its push subscriptions with it;
 /// whether it had one.
 pub fn revoke(device: &str) -> std::io::Result<bool> {
-    let mut all = devices();
+    revoke_in(&config::state_dir(), device)
+}
+
+/// `revoke` in the state kept in `dir`.
+pub fn revoke_in(dir: &Path, device: &str) -> std::io::Result<bool> {
+    let mut all = devices_in(dir);
     let before = all.len();
     all.retain(|d| !d.device.eq_ignore_ascii_case(device));
     if all.len() == before {
         return Ok(false);
     }
-    write_devices(&all)?;
-    let pushes = config::state_dir().join("push.json");
+    write_devices_in(dir, &all)?;
+    let pushes = dir.join("push.json");
     if let Some(serde_json::Value::Array(mut subs)) = util::read_json(&pushes) {
         subs.retain(|s| {
             !s["device"]
@@ -197,6 +211,17 @@ pub fn revoke(device: &str) -> std::io::Result<bool> {
         )?;
     }
     Ok(true)
+}
+
+/// The phone asking (`asking`, the device it passed the guard as)
+/// unpaired at its own request, its push subscriptions with it, as
+/// `revoke` does; refused for any device `named` but that one, so a
+/// paired phone can unpair only itself. Whether it was paired.
+pub fn disconnect_in(dir: &Path, asking: &str, named: &str) -> Result<bool, String> {
+    if asking.is_empty() || !asking.eq_ignore_ascii_case(named.trim()) {
+        return Err("a phone can disconnect only itself".into());
+    }
+    revoke_in(dir, asking).map_err(|e| e.to_string())
 }
 
 /// Whether `token` is the one `device` was paired with.
@@ -214,7 +239,10 @@ pub fn token_matches(devices: &[Device], device: &str, token: &str) -> bool {
 }
 
 fn write_private(file: PathBuf, text: &str) -> std::io::Result<()> {
-    util::make_dirs(config::state_dir())?;
+    util::make_dirs(
+        file.parent()
+            .map_or_else(config::state_dir, Path::to_path_buf),
+    )?;
     let tmp = file.with_extension("tmp");
     util::write_private(&tmp, text, false)?;
     std::fs::rename(tmp, file)

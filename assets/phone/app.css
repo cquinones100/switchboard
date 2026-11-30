@@ -244,6 +244,11 @@ body { position: fixed; inset: 0; height: auto; }
 .head.whole { align-items: flex-start; }
 .head .title.whole { white-space: normal; overflow-wrap: anywhere; padding: 10px 0; }
 .head .where { color: var(--dim); font-weight: 400; }
+/* The computer's name in its own color (src/phone/identity.rs), and the
+   header it names ruled in that color, so two computers' apps differ. */
+.head .where.computer { color: var(--computer, var(--dim)); }
+.head:has(> .computer, > .title > .computer) { border-bottom: 2px solid var(--computer, var(--line)); }
+.head > .computer { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fact); font-weight: 700; }
 .offline-line { color: var(--dim); padding: var(--s1) var(--edge) 0; font-size: var(--fact); }
 .build-line { color: var(--faint); padding: var(--s3) var(--edge) 0; font-size: var(--fact); }
 .build-line.behind { color: var(--dim); }
