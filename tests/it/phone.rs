@@ -2589,7 +2589,7 @@ fn hook(server: &TestServer, pane: &str, input: Value) {
 }
 
 /// `pin`, which the phone's route asks: it pins a Claude tab as M-f does,
-/// which the sidebar shows at the top of Needs you and the phone's tabs
+/// which the sidebar files under Flagged and the phone's tabs
 /// say, `-u` unpins it, and a tab pinned with M-f reads as pinned too; a
 /// pane not running Claude is refused; each pin and unpin is logged.
 #[test]
@@ -2920,8 +2920,8 @@ const out = [];
 /// Pin it in the drawer's menu (assets/phone/app.js), run in Node over a
 /// page made of plain objects: Pin it on a tab not pinned, Unpin it on one
 /// that is, each posting whether to pin without asking first; a pinned tab
-/// leads Needs you with the flag in place of its mark, beside a reminder
-/// come due in the server's order, as the sidebar ranks them; skipped
+/// is under Flagged, after Needs you, with the flag in place of its mark,
+/// in the server's order, as the sidebar ranks them; skipped
 /// without Node.
 #[test]
 fn pin_it_in_a_tabs_menu_pins_and_unpins_it() {
@@ -2939,9 +2939,9 @@ vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 vm.runInContext(`
   state.me = { paired: true, computer: "studio" };
   state.tabs = [
-    { index: 3, pane: "%3", name: "M-d uncommitted", state: "idle", needs: true, pinned: true, stage: "needs", group: "Needs you", mark: "⚑", tone: "needs", words: "idle for 2h" },
     { index: 6, pane: "%6", name: "deploy", state: "waiting", needs: true, pinned: false, remind: { at: 1, note: "", due: true }, stage: "needs", group: "Needs you", mark: "◷", tone: "needs", words: "waiting on you" },
     { index: 4, pane: "%4", name: "full titles", state: "waiting", needs: true, pinned: false, stage: "needs", group: "Needs you", mark: "●", tone: "needs", words: "waiting on you" },
+    { index: 3, pane: "%3", name: "M-d uncommitted", state: "idle", needs: true, pinned: true, stage: "flagged", group: "Flagged", mark: "⚑", tone: "needs", words: "idle for 2h" },
     { index: 5, pane: "%5", name: "five", state: "working", needs: false, pinned: false, stage: "working", group: "Working", spins: true, tone: "working", words: "working" },
   ];
   render();
@@ -2989,7 +2989,7 @@ const out = [];
     assert_eq!(
         lines,
         [
-            r#"groups=[["Needs you",[3,6,4]],["Working",[5]]]"#,
+            r#"groups=[["Needs you",[6,4]],["Flagged",[3]],["Working",[5]]]"#,
             "rows=⚑3M-d uncommittedidle for 2h | ●4full titleswaiting on you",
             "pinned=Unpin it,Remind me,Close tab",
             r#"unpin=/api/tabs/3/pin {"pin":false} menu=null"#,
