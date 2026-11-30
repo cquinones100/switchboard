@@ -4,15 +4,24 @@
 //! ticket's link. Linear's API is `integrations::linear`, behind the
 //! `linear` setting.
 
-use std::path::Path;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::process::ExitCode;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::{Lists, Ticket, Yours};
+use super::{Choosing, Lists, Ticket, Yours};
+use crate::cmd::work::StartWork;
+use crate::cmd::worktree_from_ticket;
 use crate::integrations::linear;
+use crate::items::{Item, Target};
+use crate::mux::part::Ctx;
+use crate::mux::server::ClientId;
 use crate::util;
+use crate::worktree::Given;
 
 static ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9]*-[0-9]+$").unwrap());
@@ -358,6 +367,142 @@ fn assigned_of(data: &Value) -> Vec<(String, String)> {
         .into_iter()
         .map(|(_, id, title)| (id, title))
         .collect()
+}
+
+/// Linear, as the source it is.
+pub struct Linear;
+
+impl super::Provider for Linear {
+    fn key(&self) -> &'static str {
+        "linear"
+    }
+
+    fn name(&self) -> &'static str {
+        "Linear"
+    }
+
+    fn offered_rank(&self) -> u8 {
+        0
+    }
+
+    fn offered_words(&self) -> &'static str {
+        "A Linear ticket assigned to you"
+    }
+
+    fn kept_label(&self) -> &'static str {
+        "Linear"
+    }
+
+    fn kept_words(&self) -> &'static str {
+        "Its work is kept in Linear: /shape files a ticket, wt <ticket> starts one, M-i opens the branch's; autopilot can't take it"
+    }
+
+    fn shape_label(&self) -> &'static str {
+        "Shape a new ticket in Linear…"
+    }
+
+    fn shape_title(&self) -> &'static str {
+        "Shape a new Linear ticket"
+    }
+
+    fn choosing(&self) -> Choosing {
+        Choosing {
+            getting: "Getting your tickets…",
+            none: "Linear has no tickets or projects of yours.",
+            list: "your tickets",
+            one: "ticket or project",
+        }
+    }
+
+    fn of_branch(&self, _dir: &Path, _common_dir: &Path, branch: &str) -> Vec<Ticket> {
+        in_branch(branch).into_iter().collect()
+    }
+
+    /// Projects name no tab.
+    fn titled_by_branch(&self, _dir: &Path, _common_dir: &Path, branch: &str) -> Option<Ticket> {
+        id_in_branch(branch).map(Ticket::Linear)
+    }
+
+    fn names_tab_at(&self, _dir: &Path) -> bool {
+        super::Source::LINEAR.is_on()
+    }
+
+    fn short_in_branch(&self, branch: &str) -> Option<String> {
+        in_branch(branch).map(|t| t.short())
+    }
+
+    fn leading_in_branch(&self, branch: &str) -> Option<String> {
+        leading_in_branch(branch)
+    }
+
+    fn in_name(&self, name: &str) -> Option<Ticket> {
+        in_name(name)
+    }
+
+    fn none_in_branch_words(&self) -> &'static str {
+        "No Linear ticket in this branch or tab name."
+    }
+
+    fn yours<'a>(
+        &'a self,
+        _dir: Option<&'a Path>,
+    ) -> Pin<Box<dyn Future<Output = Result<Lists, String>> + Send + 'a>> {
+        Box::pin(yours())
+    }
+
+    /// Your inbox, at the workspace an item's link names.
+    fn tickets_link(&self, items: &[Item], _repo: Option<&str>) -> Option<(String, String)> {
+        items.iter().find_map(|i| {
+            let Target::Url(url) = &i.target else {
+                return None;
+            };
+            let workspace = url.strip_prefix("https://linear.app/")?.split('/').next()?;
+            (!workspace.is_empty()).then(|| {
+                (
+                    "Open your Linear inbox".to_string(),
+                    format!("https://linear.app/{workspace}/inbox"),
+                )
+            })
+        })
+    }
+
+    fn ask_work(&self, this: &mut StartWork, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
+        this.ask_linear(ctx, client, repo)
+    }
+
+    fn wt_pick(
+        &self,
+        given: &Given,
+        _root: &Path,
+        trusted: bool,
+        _made: &mut bool,
+    ) -> Result<ExitCode, String> {
+        match worktree_from_ticket::pick_ticket()? {
+            Some(ticket) => worktree_from_ticket::linear_ticket(given, &ticket, trusted),
+            None => Ok(ExitCode::from(1)),
+        }
+    }
+
+    /// A number of linear.json's `linearTeam`.
+    fn wt_number(
+        &self,
+        given: &Given,
+        name: &str,
+        n: u64,
+        trusted: bool,
+        _made: &mut bool,
+    ) -> Result<ExitCode, String> {
+        let team = util::read_json(crate::files::file("linear.json"))
+            .and_then(|v| Some(v.get("linearTeam")?.as_str()?.trim().to_string()))
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "{name} keeps its work in Linear, and a number alone needs its team: set linearTeam in {}, or give the ticket's ID (ABC-{n})",
+                    crate::files::shown("linear.json")
+                )
+            })?;
+        worktree_from_ticket::linear_ticket(given, &format!("{team}-{n}"), trusted)
+    }
 }
 
 #[cfg(test)]

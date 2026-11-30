@@ -496,21 +496,7 @@ fn by_provider(
 ) -> Result<ExitCode, String> {
     let name = name_of(root);
     match tickets::kept_at(root)? {
-        Some(Kept::In(Source::Github)) => {
-            super::worktree_from_issue::run(rest, &n.to_string(), trusted, made)
-        }
-        Some(Kept::In(Source::Linear)) => {
-            let team = util::read_json(crate::files::file("linear.json"))
-                .and_then(|v| Some(v.get("linearTeam")?.as_str()?.trim().to_string()))
-                .filter(|t| !t.is_empty())
-                .ok_or_else(|| {
-                    format!(
-                        "{name} keeps its work in Linear, and a number alone needs its team: set linearTeam in {}, or give the ticket's ID (ABC-{n})",
-                        crate::files::shown("linear.json")
-                    )
-                })?;
-            linear_ticket(rest, &format!("{team}-{n}"), trusted)
-        }
+        Some(Kept::In(source)) => source.wt_number(rest, &name, n, trusted, made),
         Some(Kept::Notes) => Err(format!(
             "{name} keeps its work in a note's checklist, which has no numbers: run wt alone to pick an item, or give a GitHub issue as #{n}"
         )),
@@ -571,7 +557,7 @@ fn pick_repository(linear_first: bool) -> Result<PathBuf, String> {
 /// set: each source its setting turns on that the repository can use
 /// (`Source::offered_at`), and the notes when there is a notes directory.
 pub fn sources_offered(root: &Path) -> Vec<Kept> {
-    let mut out: Vec<Kept> = Source::OFFERED
+    let mut out: Vec<Kept> = Source::offered()
         .into_iter()
         .filter(|s| s.is_on() && s.offered_at(root))
         .map(Kept::In)
@@ -627,14 +613,7 @@ fn picked(rest: &Given, root: &Path, trusted: bool, made: &mut bool) -> Result<E
         }
     };
     match kept {
-        Kept::In(Source::Linear) => match pick_ticket()? {
-            Some(ticket) => linear_ticket(rest, &ticket, trusted),
-            None => Ok(ExitCode::from(1)),
-        },
-        Kept::In(Source::Github) => match pick_issue(root)? {
-            Some(issue) => super::worktree_from_issue::run(rest, &issue, trusted, made),
-            None => Ok(ExitCode::from(1)),
-        },
+        Kept::In(source) => source.wt_pick(rest, root, trusted, made),
         Kept::Notes => {
             let Some(note_name) = pick_note()? else {
                 return Ok(ExitCode::from(1));
@@ -648,7 +627,7 @@ fn picked(rest: &Given, root: &Path, trusted: bool, made: &mut bool) -> Result<E
 }
 
 /// Which Linear ticket, from those assigned to you, or one typed in.
-fn pick_ticket() -> Result<Option<String>, String> {
+pub(crate) fn pick_ticket() -> Result<Option<String>, String> {
     let tickets = util::block_on(crate::tickets::linear::assigned("wt: your tickets"))
         .map_err(|e| e.to_string())?;
     let items = tickets
@@ -743,7 +722,7 @@ pub(crate) fn pick_numbered(
 /// Which GitHub issue, from the repository's open ones, those assigned to
 /// you first, as M-p's "Start work on a GitHub issue" lists them, or one
 /// typed in, as `<owner>/<repo>#<number>`.
-fn pick_issue(root: &Path) -> Result<Option<String>, String> {
+pub(crate) fn pick_issue(root: &Path) -> Result<Option<String>, String> {
     let (repo, issues) = util::block_on(async {
         let repo = github::repo_of(root).await?;
         let issues = github::open_issues(&repo, "wt: your issues").await?;
@@ -837,7 +816,11 @@ fn pick_item(root: &Path, note_name: &str) -> Result<Option<usize>, String> {
 
 /// A Linear ticket's worktree, in the repository here, else, once the
 /// ticket is found, in one picked, those whose `tickets` is `linear` first.
-fn linear_ticket(given: &Given, ticket: &str, trusted: bool) -> Result<ExitCode, String> {
+pub(crate) fn linear_ticket(
+    given: &Given,
+    ticket: &str,
+    trusted: bool,
+) -> Result<ExitCode, String> {
     if given.last("--target").is_some() {
         return Err("--target takes a note's item or a GitHub issue, not a Linear ticket".into());
     }

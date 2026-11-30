@@ -589,10 +589,7 @@ impl Views {
         let branch = ctx
             .tab_path(tab)
             .and_then(|d| ctx.tab_names().names.branch(d));
-        let on: Vec<tickets::Source> = tickets::Source::ALL
-            .into_iter()
-            .filter(|s| s.is_on())
-            .collect();
+        let on: Vec<tickets::Source> = tickets::Source::all().filter(|s| s.is_on()).collect();
         // The branch first, by each source on, then the names.
         let in_branch = || {
             on.iter()

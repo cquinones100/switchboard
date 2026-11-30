@@ -36,7 +36,7 @@
 //! once wrote an empty one as an object) is none, as is a `closed` or
 //! `landed` that isn't.
 
-use crate::tickets::{Kept, Source};
+use crate::tickets::Kept;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -114,9 +114,10 @@ impl Sources {
     ) -> Result<Sources, String> {
         match (tickets, label) {
             (Some(Kept::Notes), _) => Ok(Sources::Note),
-            (Some(Kept::In(Source::Github)), Some(_)) => Ok(Sources::Issues),
-            (Some(Kept::In(Source::Github)), None) => Err(format!(
-                "{name} keeps its work in GitHub issues, and its issue label isn't set: set it in Settings' Issue label row, or \"issueLabel\" for it in {}",
+            (Some(Kept::In(source)), Some(_)) if source.autopilot_by_label() => Ok(Sources::Issues),
+            (Some(Kept::In(source)), None) if source.autopilot_by_label() => Err(format!(
+                "{name} keeps its work in {}, and its issue label isn't set: set it in Settings' Issue label row, or \"issueLabel\" for it in {}",
+                source.kept_label(),
                 crate::files::shown("repos.json")
             )),
             (Some(Kept::In(source)), _) => Err(format!(

@@ -587,7 +587,7 @@ pub fn ticket_view_main(args: Vec<String>) -> ExitCode {
         && flag == "--ticket"
     {
         return match crate::tickets::Ticket::parse(arg) {
-            Some(found) => ticket_of(found),
+            Some(found) => crate::tickets::Ticket::view(found),
             None => ticket::main(None),
         };
     }
@@ -597,20 +597,11 @@ pub fn ticket_view_main(args: Vec<String>) -> ExitCode {
     let dir = dir_arg(args.first());
     let kept = crate::tickets::kept_known(&dir);
     match given.or_else(|| crate::tickets::of_dir(&dir, kept)) {
-        Some(found) => ticket_of(found),
+        Some(found) => crate::tickets::Ticket::view(found),
         None => ticket::none(crate::tickets::none_words(
             &dir,
             crate::tickets::none_in_branch_words(kept),
         )),
-    }
-}
-
-/// The view of a ticket of each kind its sources keep.
-fn ticket_of(found: crate::tickets::Ticket) -> ExitCode {
-    match found {
-        crate::tickets::Ticket::Issue { repo, number } => issue::main(repo, number),
-        crate::tickets::Ticket::Project(id) => project::main(id),
-        crate::tickets::Ticket::Linear(id) => ticket::main(Some(id)),
     }
 }
 

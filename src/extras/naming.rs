@@ -38,13 +38,13 @@ impl Extras {
         dir: PathBuf,
     ) {
         let mut options = vec![MenuOption::new("Type a name").key('n')];
-        // An issue's branch names itself with GitHub on, as a ticket's does
-        // with Linear on.
-        let issue = tickets::of_branch_by(&dir, Source::Github)
+        // A tab is named after its ticket where a source on can name it
+        // (`Provider::names_tab_at`); an issue's branch names itself.
+        let titled = Source::all().any(|s| s.names_tab_at(&dir));
+        let issue = tickets::of_branch_by(&dir, Source::GITHUB)
             .into_iter()
             .find(|t| matches!(t, Ticket::Issue { .. }))
-            .filter(|_| Source::Github.is_on());
-        let titled = issue.is_some() || Source::Linear.is_on();
+            .filter(|_| Source::GITHUB.is_on());
         if titled {
             options.push(MenuOption::new("Its ticket and the ticket's title").key('t'));
         }

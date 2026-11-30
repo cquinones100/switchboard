@@ -2337,8 +2337,7 @@ impl Autopilot {
         }
         let mut entry = crate::repos::entry_of(&crate::repos::read_safely(), repo);
         entry.insert(field.to_string(), value.clone());
-        crate::tickets::kept_of(&entry)
-            == Some(crate::tickets::Kept::In(crate::tickets::Source::Github))
+        crate::tickets::Kept::by_label(crate::tickets::kept_of(&entry))
             && crate::repos::issue_label_of(&entry).is_some()
     }
 

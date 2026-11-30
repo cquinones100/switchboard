@@ -173,6 +173,7 @@ impl Server {
         let facts = view_acts::Facts {
             github: settings::is_on("github"),
             linear: settings::is_on("linear"),
+            sources: crate::tickets::Set::of(|s| s.is_on()),
             ..view_acts::Facts::default()
         };
         let items = &view.data.items;
