@@ -19,7 +19,9 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{Value, json};
 
+#[cfg(feature = "routines")]
 use crate::routines::routine::{self, Routine, WhenMissed};
+#[cfg(feature = "routines")]
 use crate::routines::schedule::Schedule;
 use crate::usage::closed::Closing;
 use crate::util;
@@ -29,6 +31,7 @@ const HOUR_MS: i64 = 3_600_000;
 /// Lays out what the views read, `now_ms` being when the demo is laid out.
 pub fn lay_out(home: &Path, now_ms: i64) -> Result<()> {
     let state = home.join(".local/state/switchboard");
+    #[cfg(feature = "routines")]
     routines(home, &state.join("routines"), now_ms)?;
     closed_tabs(home, &state, now_ms)?;
     past_session(home, now_ms)?;
@@ -37,6 +40,7 @@ pub fn lay_out(home: &Path, now_ms: i64) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "routines")]
 fn routines(home: &Path, dir: &Path, now_ms: i64) -> Result<()> {
     fs::create_dir_all(dir)?;
     let now = util::local_at_ms(now_ms);

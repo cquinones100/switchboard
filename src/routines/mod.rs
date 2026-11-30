@@ -34,14 +34,6 @@ use std::time::SystemTime;
 use crate::items::Item;
 pub use routine::{Outcome, Routine, Run, WhenMissed};
 
-/// The tab option a build before runs were headless marked a routine's tab
-/// with, saved with the layout: such a tab, brought back, is still taken
-/// for a tab kept for a routine (the relay and the Slack view pass it over).
-pub const TAB_MARK: &str = "@routine";
-/// The tab option such a build kept when its routine runs next, for the
-/// sidebar's "routine · next 2:30", taken off any tab still carrying it.
-pub const TAB_NEXT: &str = "@routine_next";
-
 /// A gap this long between two ticks (seconds) is the computer having
 /// slept: a run due before the ticks went on again was missed, as one due
 /// before the server started was.

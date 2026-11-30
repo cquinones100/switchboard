@@ -1199,6 +1199,7 @@ pub fn owner(action: &crate::mux::keys::Action) -> Option<TypeId> {
         Action::Notes(_) => TypeId::of::<crate::notes::serve::Notes>(),
         Action::Extra(_) => TypeId::of::<crate::extras::Extras>(),
         Action::Autopilot(_) => TypeId::of::<crate::autopilot::Autopilot>(),
+        #[cfg(feature = "routines")]
         Action::Routines(_) => TypeId::of::<crate::routines::Routines>(),
         #[cfg(feature = "relay")]
         Action::Relay(_) => TypeId::of::<crate::relay::serve::Relay>(),
@@ -1222,6 +1223,7 @@ pub fn registry() -> Parts {
     parts.add(crate::slots::Board::default());
     parts.add(crate::history::Histories::default());
     parts.add(crate::update::Updates::default());
+    #[cfg(feature = "routines")]
     parts.add(crate::routines::Routines::default());
     parts.add(crate::usage::Usage::default());
     parts.add(crate::worktree_sweep::serve::Sweep::default());

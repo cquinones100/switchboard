@@ -1259,6 +1259,7 @@ pub fn state_only(tab: &TabModel, r: &Rules) -> String {
             };
             // A routine's tab says when it runs next in place of how long
             // it has been idle.
+            #[cfg(feature = "routines")]
             if let Some(at) = tab.routine_next {
                 let next =
                     crate::routines::view::when_words(at, &crate::util::local_at_ms(r.now_ms));
@@ -2075,6 +2076,7 @@ pub(crate) mod tests {
         assert_eq!(stage_of(&pinned, &r), Stage::Other);
     }
 
+    #[cfg(feature = "routines")]
     #[test]
     fn a_routines_idle_tab_says_when_it_runs_next() {
         let r = rules();

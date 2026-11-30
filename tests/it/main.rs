@@ -41,6 +41,7 @@ mod persist;
 #[cfg(feature = "phone")]
 mod phone;
 mod pr_risk;
+#[cfg(feature = "routines")]
 mod routines;
 mod setup;
 mod sidebar;

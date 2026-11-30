@@ -141,6 +141,7 @@ pub trait MissionView: Sync {
 /// Every view with a module of its own.
 pub fn all() -> &'static [&'static dyn MissionView] {
     &[
+        #[cfg(feature = "routines")]
         &crate::routines::mission_view::RoutinesView,
         &crate::usage::resources_view::ResourcesView,
     ]

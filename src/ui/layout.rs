@@ -31,6 +31,7 @@ const fn most(list: &[usize]) -> usize {
 const VIEWS_BESIDE: usize = most(&[
     crate::mission::reminders::BESIDE_AT,
     crate::mission::slack_board::BESIDE_AT,
+    #[cfg(feature = "routines")]
     crate::routines::view::BESIDE_AT,
     crate::mission::render::SIDE_AT,
     crate::mission::render::PILOT_SIDE_AT,
@@ -63,6 +64,7 @@ mod tests {
         );
         assert!(mission >= crate::mission::reminders::BESIDE_AT);
         assert!(mission >= crate::mission::slack_board::BESIDE_AT);
+        #[cfg(feature = "routines")]
         assert!(mission >= crate::routines::view::BESIDE_AT);
         assert!(mission >= crate::mission::render::SIDE_AT);
         assert!(mission >= crate::mission::render::PILOT_SIDE_AT);

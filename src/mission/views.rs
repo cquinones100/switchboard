@@ -176,17 +176,19 @@ pub fn slug_title(slug: &str) -> String {
 /// Work map is M-j's picker alone, so it is in none.
 impl ViewId {
     /// Every view but the plugins', in mission control's order.
-    pub const BUILT_IN: [ViewId; 17] = [
+    pub const BUILT_IN: &[ViewId] = &[
         ViewId::NOTIFICATIONS,
         ViewId::CALENDAR,
         ViewId::REMINDERS,
         ViewId::SLACK,
+        #[cfg(feature = "relay")]
         ViewId::RELAY,
         ViewId::REOPEN,
         ViewId::PRS,
         ViewId::CI,
         ViewId::LANDING,
         ViewId::AUTOPILOT,
+        #[cfg(feature = "routines")]
         crate::routines::mission_view::ID,
         ViewId::TICKETS,
         ViewId::INBOX,

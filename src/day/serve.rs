@@ -598,6 +598,7 @@ impl Day {
         // tab named Slack that is no routine's (one the server opened looping
         // /slack-updates before the starters, beside which the starter was
         // made paused) is asked as before.
+        #[cfg(feature = "routines")]
         if ctx.with(|p: &mut crate::routines::Routines, ctx| {
             p.run_starter(ctx, crate::routines::starters::Kind::Slack)
         }) == Some(true)
@@ -621,7 +622,7 @@ impl Day {
             .filter(|t| ctx.tab_own_name(t.id).unwrap_or(&t.name) == "Slack")
             .filter(|t| {
                 ctx.tab(t.id)
-                    .is_none_or(|tab| !tab.opts.contains_key(crate::routines::TAB_MARK))
+                    .is_none_or(|tab| !tab.opts.contains_key(crate::tabs::ROUTINE_MARK))
             })
             .filter(|t| t.claude.is_some())
             .filter(|t| matches!(t.state, TabState::Idle | TabState::Background))

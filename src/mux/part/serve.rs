@@ -447,11 +447,15 @@ impl Ctx for Server {
     }
 
     fn routines_running(&self) -> usize {
-        self.part::<crate::routines::Routines>()
+        #[cfg(feature = "routines")]
+        return self
+            .part::<crate::routines::Routines>()
             .live
             .values()
             .filter(|l| l.started > 0)
-            .count()
+            .count();
+        #[cfg(not(feature = "routines"))]
+        0
     }
 
     fn autopilot_open_tabs(&self) -> usize {

@@ -5045,6 +5045,7 @@ impl Server {
             "autolanded" => self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
                 this.dismiss_autolanded(ctx, Some(&item.id))
             }),
+            #[cfg(feature = "routines")]
             "routines" => self.with(|p: &mut crate::routines::Routines, ctx| p.dismiss(ctx, item)),
             crate::agent::READY_SOURCE => self.ready_dismiss(item),
 
@@ -10108,6 +10109,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "routines")]
     #[test]
     fn tab_goes_through_the_routines_board_s_sections() {
         let routine = |n: u32, section: u8| {

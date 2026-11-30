@@ -8112,6 +8112,7 @@ pub(crate) mod tests {
         vec![
             list_view(ViewId::LANDING, "Landing", vec![]),
             list_view(ViewId::AUTOPILOT, "Autopilot", vec![]),
+            #[cfg(feature = "routines")]
             list_view(crate::routines::mission_view::ID, "Routines", vec![]),
             list_view(ViewId::WORK_MAP, "Work map", vec![]),
             list_view(ViewId::REOPEN, "Reopen", vec![]),

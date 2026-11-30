@@ -198,6 +198,7 @@ pub enum Action {
     /// Autopilot (src/autopilot).
     Autopilot(crate::autopilot::Command),
     /// Routines (src/routines).
+    #[cfg(feature = "routines")]
     Routines(crate::routines::Command),
     /// The Slack relay (src/relay).
     #[cfg(feature = "relay")]
@@ -407,6 +408,7 @@ impl Action {
             Action::Notes(command) => command.name().into(),
             Action::Extra(command) => command.name(),
             Action::Autopilot(command) => command.name().into(),
+            #[cfg(feature = "routines")]
             Action::Routines(command) => command.name().into(),
             #[cfg(feature = "relay")]
             Action::Relay(command) => command.name().into(),
@@ -527,6 +529,7 @@ impl Action {
             Action::Notes(command) => command.about().into(),
             Action::Extra(command) => command.about(),
             Action::Autopilot(command) => command.about().into(),
+            #[cfg(feature = "routines")]
             Action::Routines(command) => command.about().into(),
             #[cfg(feature = "relay")]
             Action::Relay(command) => command.about().into(),
@@ -723,6 +726,7 @@ impl Action {
             Action::Notes(command) => command.detail().into(),
             Action::Extra(command) => command.detail().into(),
             Action::Autopilot(command) => command.detail().into(),
+            #[cfg(feature = "routines")]
             Action::Routines(command) => command.detail().into(),
             #[cfg(feature = "relay")]
             Action::Relay(command) => command.detail().into(),
@@ -810,6 +814,7 @@ impl Action {
             Action::Notes(command) => command.tags(),
             Action::Extra(command) => command.tags(),
             Action::Autopilot(command) => command.tags(),
+            #[cfg(feature = "routines")]
             Action::Routines(command) => command.tags(),
             #[cfg(feature = "relay")]
             Action::Relay(command) => command.tags(),
@@ -1228,6 +1233,7 @@ mod tests {
                 crate::mission::ViewId::LANDING,
             )),
             Action::Autopilot(crate::autopilot::Command::WorkNote),
+            #[cfg(feature = "routines")]
             Action::Routines(crate::routines::Command::New),
         ] {
             assert_eq!(Action::parse(&a.name()), Some(a));

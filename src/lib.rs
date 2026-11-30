@@ -145,6 +145,7 @@ pub mod relay;
 pub mod remote;
 pub mod repos;
 pub mod requests;
+#[cfg(feature = "routines")]
 pub mod routines;
 pub mod settings;
 pub mod setup;

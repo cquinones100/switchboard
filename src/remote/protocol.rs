@@ -741,7 +741,7 @@ pub fn windows_of(list: &Value) -> Vec<Window> {
                 focused: shown && tab.get("current") == Some(&Value::Bool(true)),
                 relay: opt("@slack_relay").as_deref() == Some("1"),
                 loop_tab: opt("@loop_tab").as_deref() == Some("1")
-                    || opt(crate::routines::TAB_MARK).is_some_and(|id| !id.is_empty()),
+                    || opt(crate::tabs::ROUTINE_MARK).is_some_and(|id| !id.is_empty()),
                 autopilot: opt("@autopilot")
                     .and_then(|v| v.trim().parse::<f64>().ok())
                     .is_some_and(|n| n != 0.0)
