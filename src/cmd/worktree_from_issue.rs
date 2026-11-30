@@ -30,7 +30,8 @@
 //!
 //! An issue already being worked on elsewhere has an open PR that closes it,
 //! which GitHub lists among the issue's closing references: asked as the
-//! start reads the issue, exactly one open PR of yours in the clone's own
+//! start reads the issue, in a repository landing through PRs, exactly one
+//! open PR of yours in the clone's own
 //! repository has the worktree made on its head branch (named after it, as
 //! `wtb`'s are, or the worktree already holding it), fetched from
 //! `origin` and tracking it, in place of a new one, recording the issue and
@@ -199,33 +200,45 @@ pub fn run(
     // A PR's branch is fetched from, tracks and is pushed to `origin`, so
     // where origin is another repository (a fork's clone, the issue the
     // project's), a branch of its own starts, as before.
-    let on = if origin_is(&root, &repo) {
+    // A repository landing straight on its default branch lands no PR, so
+    // /queue-and-clean couldn't land one continued there.
+    let lands_direct =
+        crate::repos::landing_for(&root).is_ok_and(|l| l.lands == crate::repos::Way::Direct);
+    let on = if origin_is(&root, &repo) && !lands_direct {
         on_pr(prs, &me)
     } else {
         OnPr::New
     };
-    // Several to choose from are offered only where none holds someone
-    // else's commits, since Claude switches to the chosen one itself, past
-    // the checks a continued PR gets below; --trusted offers them all.
-    let on = match on {
-        OnPr::Ask(prs) if !trusted => {
-            let mut clean = Vec::new();
-            for pr in prs {
-                if !worktree::fetch_branch(&root, "origin", &pr.head, "wt: fetch the PR's branch") {
-                    return Err(format!(
-                        "couldn't fetch origin's {}, the branch of {}, an open PR that closes {repo}#{number}",
-                        pr.head, pr.url
-                    ));
-                }
-                let fetched = format!("refs/remotes/origin/{}", pr.head);
-                if crate::trust::others_on(&root, &fetched, None)?.is_empty() {
-                    clean.push(pr);
-                }
+    // Several to choose from are offered only when none holds someone else's
+    // commits, since Claude switches to the chosen one itself, past the
+    // checks a continued PR gets below: one that does refuses the start, as
+    // a single PR's does, unless --trusted.
+    if let OnPr::Ask(prs) = &on
+        && !trusted
+    {
+        let mut others_on = Vec::new();
+        for pr in prs {
+            if !worktree::fetch_branch(&root, "origin", &pr.head, "wt: fetch the PR's branch") {
+                return Err(format!(
+                    "couldn't fetch origin's {}, the branch of {}, an open PR that closes {repo}#{number}",
+                    pr.head, pr.url
+                ));
             }
-            on_pr(clean, &me)
+            let fetched = format!("refs/remotes/origin/{}", pr.head);
+            let others = crate::trust::others_on(&root, &fetched, None)?;
+            if !others.is_empty() {
+                others_on.push(format!("{} ({})", pr.url, others.join(", ")));
+            }
         }
-        on => on,
-    };
+        if !others_on.is_empty() {
+            refused_in_autopilot("an open PR closing it holds someone else's commits");
+            return Err(format!(
+                "open PRs of yours close {repo}#{number}, and some have commits beyond the default branch by someone else: {}, whose CLAUDE.md, settings and hooks Claude would load.\n\
+                 Read them, then run it again with --trusted to choose among them as your own.",
+                others_on.join("; ")
+            ));
+        }
+    }
     let slug = slug_of(&issue.title);
     let name = if slug.is_empty() {
         number.to_string()
