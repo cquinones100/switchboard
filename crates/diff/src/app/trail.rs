@@ -115,9 +115,6 @@ impl App {
     /// After a key or a click: a jump keeps where it left, and nothing
     /// forward any more.
     pub(super) fn after(&mut self, before: Option<(Where, Spot)>) {
-        // A gd or gr held while a box or a filter had the keys, which the
-        // key or click may have closed.
-        self.answer_held();
         let kept = std::mem::take(&mut self.jumped);
         let Some((was, spot)) = before else {
             return;

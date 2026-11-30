@@ -1892,6 +1892,9 @@ impl App {
     /// git, which a key or the wheel moving the view does here, as moving
     /// to a file always read the shown one.
     fn read_view(&mut self) {
+        // A gd or gr held while a box or a filter had the keys, which what
+        // just happened (a key, a click, the files read) may have closed.
+        self.answer_held();
         if self.order.is_empty() {
             return;
         }
@@ -4174,6 +4177,10 @@ impl App {
         // Where the mouse is on the screen, header and all, for the
         // pointer's shape (`shape_at`).
         self.mouse_at = Some((m.column, m.row));
+        // A click anywhere closes Vim's search line, as Esc does.
+        if matches!(m.kind, MouseEventKind::Down(_)) {
+            self.prompt = None;
+        }
         // The header's row, alone, takes no click, and the row of buttons
         // under it its own; the rest is the diff's, counted from under
         // them.

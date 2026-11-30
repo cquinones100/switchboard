@@ -215,8 +215,6 @@ impl App {
         // Answered only while nothing else has the keys: a box, the list's
         // filter or the search line opened while the files were read keeps them.
         self.answer_held();
-        // Kept on the trail already, outside any key's.
-        self.jumped = false;
     }
 
     /// What gd or gr asked answered, once the files are read and nothing
@@ -232,6 +230,8 @@ impl App {
             && let Some(ask) = self.asked.take()
         {
             self.answer(ask);
+            // Kept on the trail already, after the key or click's own.
+            self.jumped = false;
         }
     }
 
