@@ -214,14 +214,6 @@ pub fn main(args: Vec<String>) -> ExitCode {
         }
     }
     let lands = answer.lands;
-    // A build without the merge queue has nothing to land a PR through it
-    // with: refused here, so a landing stops before it pushes.
-    if !cfg!(feature = "merge-queue") && lands == repos::Way::SwitchboardQueue {
-        eprintln!(
-            "landing: this build leaves out Switchboard's merge queue: build it with the merge-queue feature, or choose another way in Settings' Repositories"
-        );
-        return ExitCode::from(1);
-    }
     let mut map = serde_json::Map::new();
     map.insert(
         "direct".into(),

@@ -224,6 +224,14 @@ pub fn main(mut args: Vec<String>) -> ExitCode {
     {
         return ExitCode::from(code);
     }
+    #[cfg(not(feature = "merge-queue"))]
+    if matches!(
+        command,
+        "queue-pr" | "dequeue-pr" | "move-pr" | "pr-status" | "pr-queue"
+    ) {
+        eprintln!("land-lock {command}: this build leaves out Switchboard's merge queue");
+        return ExitCode::from(1);
+    }
     let target = given_target.or_else(|| recorded_target(&here));
     let push_target = target.clone();
     let lock_here = here.clone();
