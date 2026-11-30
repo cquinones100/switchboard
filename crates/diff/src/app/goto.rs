@@ -41,6 +41,10 @@ pub(super) struct Spot {
     line: usize,
     col: usize,
     text: String,
+    /// In the Story view's column, which use of the name on its line the
+    /// cursor is on, counted from the line's end (a row side by side shows
+    /// the old side before the new), the byte being unknown there.
+    from_end: Option<usize>,
 }
 
 /// A file to read: its key, path, commit and side, and its text if
@@ -90,6 +94,24 @@ fn words_in(line: &str, name: &str) -> Vec<usize> {
         })
         .map(|(i, _)| i)
         .collect()
+}
+
+/// Whether a use found (`s`) is the one under the cursor (`h`): the same
+/// place on the same side, or in the Story view's column the same use of
+/// the name counted from the line's end.
+fn is_here(h: &Spot, s: &Spot, name: &str) -> bool {
+    if h.path != s.path || h.new_side != s.new_side || h.line != s.line {
+        return false;
+    }
+    match h.from_end {
+        None => h.col == s.col,
+        Some(n) => {
+            let uses = words_in(&s.text, name);
+            uses.len()
+                .checked_sub(n + 1)
+                .is_some_and(|i| uses[i] == s.col)
+        }
+    }
 }
 
 /// The byte of `line` at display column `col`, its end past it.
@@ -192,15 +214,24 @@ impl App {
         }
         // Answered only while nothing else has the keys: a box, the list's
         // filter or the search line opened while the files were read keeps them.
+        self.answer_held();
+        // Kept on the trail already, outside any key's.
+        self.jumped = false;
+    }
+
+    /// What gd or gr asked answered, once the files are read and nothing
+    /// else has the keys; held until then, through the keys typed meanwhile.
+    pub(super) fn answer_held(&mut self) {
         let free = self.prompt.is_none()
             && !self.filtering
             && self.menu.is_none()
             && self.settings.is_none()
             && self.history.is_none();
-        if let Some(ask) = self.asked.take().filter(|_| free) {
+        if free
+            && self.sources.is_some()
+            && let Some(ask) = self.asked.take()
+        {
             self.answer(ask);
-            // Kept on the trail already, outside any key's.
-            self.jumped = false;
         }
     }
 
@@ -221,6 +252,7 @@ impl App {
             line,
             col,
             text: s.lines.get(line).cloned().unwrap_or_default(),
+            from_end: None,
         };
         match ask {
             Ask::Definition(name) => {
@@ -249,14 +281,7 @@ impl App {
                         })
                     })
                     .map(|(s, i, c)| spot(s, i, c))
-                    .filter(|s| {
-                        here.as_ref().is_none_or(|h| {
-                            !(h.path == s.path
-                                && h.new_side == s.new_side
-                                && h.line == s.line
-                                && (h.col == s.col || h.col == usize::MAX))
-                        })
-                    })
+                    .filter(|s| here.as_ref().is_none_or(|h| !is_here(h, s, &name)))
                     .collect();
                 if found.is_empty() {
                     self.say(format!("No other uses of {name} in this diff"));
@@ -295,7 +320,9 @@ impl App {
         if self.on_story() {
             let row = self.row_at_cur()?;
             let text = self.column_text(self.reader.cur);
-            let (name, _) = name_at(&text, byte_at(&text, self.reader.col))?;
+            let (name, start) = name_at(&text, byte_at(&text, self.reader.col))?;
+            let uses = words_in(&text, &name);
+            let from_end = uses.iter().rev().position(|&b| b == start);
             let here = match row.does {
                 Does::Change { path, new, old, .. } => {
                     let (line, new_side) = match (new, old) {
@@ -308,8 +335,9 @@ impl App {
                         path,
                         new_side,
                         line: line.saturating_sub(1),
-                        col: usize::MAX,
+                        col: 0,
                         text: String::new(),
+                        from_end,
                     })
                 }
                 _ => None,
@@ -345,6 +373,7 @@ impl App {
             line: *line,
             col: start,
             text: String::new(),
+            from_end: None,
         };
         Some((name, Some(here)))
     }
@@ -429,7 +458,7 @@ impl App {
         let name_col = name_at(&spot.text, spot.col)
             .and_then(|(name, _)| words_in(&text, &name).first().copied());
         self.reader.col = name_col.map_or(0, |b| width(&text[..b]));
-        self.keep_reading();
+        self.follow_column();
         true
     }
 }

@@ -87,7 +87,17 @@ impl App {
     /// Where the reader is before a key that may jump.
     pub(super) fn before_key(&mut self, key: &KeyEvent) -> Option<(Where, Spot)> {
         // In the talk the arrows and h and l turn slides, a jump each.
-        let jumps = !Self::steps(key) || self.on_talk();
+        // Vim's keys in the Story view's column only step down it, and so
+        // does what is typed on its search line; ] [ and a pair are jumps.
+        let column_vim = self.on_story()
+            && self.focus != Focus::List
+            && self.pending.is_none()
+            && (self.prompt.is_some()
+                || !matches!(
+                    key.code,
+                    KeyCode::Char(']' | '[' | 'g' | 'o' | ' ') | KeyCode::Enter
+                ));
+        let jumps = (!Self::steps(key) && !column_vim) || self.on_talk();
         (jumps && self.change.is_some()).then(|| (self.where_now(), self.trail_spot()))
     }
 
