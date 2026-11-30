@@ -187,14 +187,14 @@ const MOST_ACROSS: usize = 4;
 const SHELF_NAME: usize = 26;
 
 /// The group of cards a stage's tabs are drawn in (board 3): Needs you
-/// (a finished tab's too), and Working, which the stages of work under way
+/// (a finished tab's and a flagged one's too, after the rest), and Working, which the stages of work under way
 /// without you (a monitor, a review loop, a CI loop, queue-and-clean) are
 /// part of here; `None` for a stage whose tabs are lines on the shelf
 /// under the cards.
 fn card_group(stage: model::Stage) -> Option<model::Stage> {
     use model::Stage;
     match stage {
-        Stage::Needs => Some(Stage::Needs),
+        Stage::Needs | Stage::Flagged => Some(Stage::Needs),
         Stage::Working | Stage::Monitoring | Stage::Review | Stage::Ci | Stage::Queue => {
             Some(Stage::Working)
         }

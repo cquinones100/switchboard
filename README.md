@@ -10,7 +10,7 @@ It is opinionated: the defaults are how it is meant to be used, and Settings (`M
 
 ## What's in it
 
-- **The sidebar** lists every tab grouped by what its Claude is doing (Needs you, Working, Review, CI, Landing, Idle and more), and `M-a` goes to the next tab that needs you. Notifications collect what happened while you looked elsewhere.
+- **The sidebar** lists every tab grouped by what its Claude is doing (Needs you, Flagged, Working, Review, CI, Landing, Idle and more), and `M-a` goes to the next tab that needs you. Notifications collect what happened while you looked elsewhere.
 - **Mission control** (`M-Space`) holds every view of your work and your day, in groups: Work (Tabs, Landing, Autopilot, Routines, Reopen), Code (PRs, tickets, CI), Day (Calendar, Reminders, Slack, the Linear Inbox, Notifications) and System (Usage, Resources, Settings, Keys).
 - **From idea to merged change:** Notes is a Markdown notes app with Vim's editing; `/shape` turns an idea into a checklist item and a plan, a GitHub issue or a Linear ticket, wherever the repository keeps its work; `/wt` hands a tab the item, issue or ticket to build in a worktree of its own; the review loop has Codex or Claude review it until two rounds come back clean; and landing puts it on the default branch one change at a time.
 - **Autopilot** works through a note's checklist on its own, several items at once: each tab builds its item, reviews it, tests it and lands it.
@@ -114,7 +114,7 @@ A Claude session outside Switchboard runs none of its hooks, so the Slack relay 
 | `M-Left` `M-Down` `M-Up` `M-Right` | To the pane on that side |
 | `M-H` `M-J` `M-K` `M-L` | Split the pane to that side |
 | `M-w` | Close the pane, asking first when something runs in it; from the tab's Claude pane, its one pane or its sidebar row, close the tab |
-| `M-f` | Pin the tab to the top of Needs you |
+| `M-f` | Flag the tab, filing it under Flagged below Needs you |
 | `M-Space` | Mission control |
 | `M-p` | Find any command by what it does |
 | `M-b d` | Detach, leaving everything running; `switchboard` attaches again |

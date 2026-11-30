@@ -83,7 +83,7 @@ pub enum Action {
     /// The tab's history: a timeline of its Claude session under its
     /// screen as it was at the moment chosen (M-h, src/history).
     History,
-    /// Pin the tab, keeping it at the top of what needs you, or unpin it.
+    /// Flag the tab, filing it under Flagged, or unflag it.
     TogglePin,
     /// The palette: every command, to find and run one (M-p).
     Palette,
@@ -487,7 +487,7 @@ impl Action {
                 "Show this tab's history: its Claude session on a timeline, and the screen as it was"
                     .into()
             }
-            Action::TogglePin => "Pin or unpin this tab, keeping it at the top of Needs you".into(),
+            Action::TogglePin => "Flag or unflag this tab, filing it under Flagged".into(),
             Action::Palette => "Find a command and run it (the palette)".into(),
             Action::ResetTips => "Show the tips again, each once more".into(),
             Action::ChoosePicture => "Choose a picture shown beside the pane".into(),
@@ -617,7 +617,7 @@ impl Action {
                 "Every key bound now, yours from keys.json included, in a box j and k scroll. M-/ shows them with every part's keys in mission control.".into()
             }
             Action::NextNeedsYou => {
-                "Pinned tabs and reminders come due go first, then those waiting on you, then the finished, then the Build failing tabs (Settings' walk_build_failing), then a filtered sidebar's Reminders elsewhere, then the notifications. Pressed again, it walks on, coming round.".into()
+                "Reminders come due go first, then the tabs waiting on you, then the finished, then the flagged ones, then the Build failing tabs (Settings' walk_build_failing), then a filtered sidebar's Reminders elsewhere, then the notifications. Pressed again, it walks on, coming round.".into()
             }
             Action::NextIdle => {
                 "Pressed again, it walks on through the idle tabs of every session, coming round. A tab with no Claude isn't on the list.".into()
@@ -632,7 +632,7 @@ impl Action {
                 "A timeline under the screen of the session's state, your turns, commits, review rounds and context; h/l move through time and the screen shows the pane as it was, [ ] go by turns, c to a commit, w to a wait, Esc back to now.".into()
             }
             Action::TogglePin => {
-                "A pinned tab stays at the top of Needs you whatever its Claude is doing, until unpinned; going to it doesn't clear it.".into()
+                "A flagged tab stays under Flagged, below Needs you, whatever its Claude is doing, until unflagged; going to it doesn't clear it.".into()
             }
             Action::Palette => {
                 "Type to narrow by what a command does or its tags; Enter runs it in the pane you were in.".into()
