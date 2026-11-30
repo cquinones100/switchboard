@@ -252,6 +252,7 @@ impl App {
                     .filter(|s| {
                         here.as_ref().is_none_or(|h| {
                             !(h.path == s.path
+                                && h.new_side == s.new_side
                                 && h.line == s.line
                                 && (h.col == s.col || h.col == usize::MAX))
                         })

@@ -2794,7 +2794,7 @@ impl App {
         }
         // The Story view has the keys while it is on the screen.
         if self.on_story()
-            && let Some(act) = self.story_key(key, count)
+            && let Some(act) = self.story_key(key, count, counted)
         {
             self.read_if_reading();
             return act;

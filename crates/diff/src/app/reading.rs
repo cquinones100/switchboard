@@ -2725,7 +2725,8 @@ impl App {
     /// A key in the Story view; `None` for one the diff takes anywhere
     /// (closing, the first key of a pair, reading the change again, the
     /// commits, C-w).
-    pub(super) fn story_key(&mut self, key: KeyEvent, count: usize) -> Option<Act> {
+    /// `counted`: the count was typed, not the 1 a key takes without one.
+    pub(super) fn story_key(&mut self, key: KeyEvent, count: usize, counted: bool) -> Option<Act> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let outline = self.focus == Focus::List;
         let page = self.column_rect().height.max(1) as isize;
@@ -2809,7 +2810,7 @@ impl App {
             KeyCode::End if !outline => return Some(self.story_vim_keys(&[super::ch('G')], None)),
             // The rest of the column's keys are the shared Vim's.
             _ if !outline && let Some(k) = Key::of_crossterm(&key) => {
-                return Some(self.story_vim_keys(&[k], (count > 1).then_some(count as usize)));
+                return Some(self.story_vim_keys(&[k], counted.then_some(count as usize)));
             }
             _ if let Some(by) = super::nav(&key).and_then(|m| m.along(count)) => {
                 self.move_reading(by)
