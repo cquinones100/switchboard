@@ -247,12 +247,11 @@ fn test_push() -> Result<String, String> {
         return Err("no phone has turned on notifications: open the app from its home screen icon and allow them".into());
     }
     let key = push::key().map_err(|e| format!("no push key: {e:#}"))?;
-    let sent = util::block_on(push::send(
-        &key,
-        "Test notification from Switchboard",
-        "",
-        "",
-    ));
+    let name = config::read()
+        .map(|c| c.name)
+        .unwrap_or_else(|_| crate::platform::host_name());
+    let title = super::identity::test_title(&name);
+    let sent = util::block_on(push::send(&key, &title, "", ""));
     let words: Vec<String> = sent
         .iter()
         .map(|(device, outcome)| format!("{device}: {}", outcome.words()))

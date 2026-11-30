@@ -5200,6 +5200,7 @@ fn the_manifest_names_the_computer_in_its_own_color() {
         identity::push_title("work", &json!(3), "Fix the build"),
         "work · Tab 3 · Fix the build"
     );
+    assert!(identity::test_title("work").starts_with("work · "));
 }
 
 /// Disconnect this phone (src/phone/pairing.rs's `disconnect_in`): the

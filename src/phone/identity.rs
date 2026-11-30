@@ -145,6 +145,11 @@ pub fn push_title(name: &str, index: &Value, tab_name: &str) -> String {
     format!("{name} · Tab {index} · {tab_name}")
 }
 
+/// The test notification's title, named for the computer as a tab's is.
+pub fn test_title(name: &str) -> String {
+    format!("{name} · Test notification from Switchboard")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
