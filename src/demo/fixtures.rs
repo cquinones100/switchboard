@@ -655,6 +655,21 @@ pub fn github(request: &Request) -> Option<Reply> {
         }
         return Some(data(out));
     }
+    if query.contains("pullRequests(states: OPEN") {
+        // The repository's open PRs, the most recently updated first, as
+        // `wtpr` alone and M-p's "Review a contributor's PR" ask.
+        let repo = repo_of_vars();
+        let mut open: Vec<&Pr> = PRS
+            .iter()
+            .filter(|p| format!("acme/{}", p.repo) == repo && p.state == "OPEN")
+            .collect();
+        open.sort_by_key(|p| p.hours_ago);
+        let nodes: Vec<Value> = open.into_iter().map(pr_json).collect();
+        return Some(data(json!({
+            "viewer": { "login": LOGIN },
+            "repository": { "pullRequests": { "nodes": nodes } },
+        })));
+    }
     if query.contains("pullRequest(number") {
         let number = vars["number"].as_u64().unwrap_or(0);
         let pr = find_pr(&repo_of_vars(), number).map(pr_json);
