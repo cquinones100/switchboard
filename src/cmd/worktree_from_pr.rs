@@ -456,8 +456,14 @@ fn pick_pr() -> Result<Option<String>, String> {
                 .collect(),
         })
         .collect();
-    Ok(pick_numbered(&PRS, rows)?
-        .map(|typed| typed.strip_prefix('#').map(str::to_string).unwrap_or(typed)))
+    let Some(typed) = pick_numbered(&PRS, rows)? else {
+        return Ok(None);
+    };
+    let pr = typed.strip_prefix('#').unwrap_or(&typed);
+    if !worktree::looks_like_pr(pr) {
+        return Err(format!("not a PR number or URL: {typed}"));
+    }
+    Ok(Some(pr.to_string()))
 }
 
 /// Whether the PR was asked for as trusted or not: by default a fork's, or

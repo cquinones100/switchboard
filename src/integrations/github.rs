@@ -1224,8 +1224,8 @@ pub struct OpenPr {
     pub fork: bool,
 }
 
-/// The repository's open PRs, the most recently updated first (the newest
-/// hundred PRs looked through): `wtpr` alone lists them all, M-p's "Review
+/// The repository's open PRs, the most recently updated first (the hundred
+/// most recently updated looked through): `wtpr` alone lists them all, M-p's "Review
 /// a contributor's PR" the forks'.
 pub async fn open_prs(repo: &Repo, source: &str) -> Result<Vec<OpenPr>> {
     let data = graphql(
