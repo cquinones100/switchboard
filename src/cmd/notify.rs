@@ -116,7 +116,8 @@ fn push(text: &str, source: &str) -> Result<bool, String> {
         .map(|c| c.name)
         .unwrap_or_else(|_| crate::platform::host_name());
     let title = format!("{name} · {source}");
-    let sent = crate::util::block_on(push::send(&key, &title, text, ""));
+    let body = push_body(text);
+    let sent = crate::util::block_on(push::send(&key, &title, &body, ""));
     if sent
         .iter()
         .any(|(_, o)| matches!(o, push::Outcome::Sent(_)))
@@ -128,6 +129,20 @@ fn push(text: &str, source: &str) -> Result<bool, String> {
         .map(|(device, outcome)| format!("{device}: {}", outcome.words()))
         .collect();
     Err(words.join("; "))
+}
+
+/// A push is one record of 4 KB, which the push services cap too, so its
+/// body is the text's first `PUSH_CHARS` characters, ended with `…` when
+/// cut; the Slack post and the notice keep it whole.
+#[cfg(feature = "net")]
+const PUSH_CHARS: usize = 1_000;
+
+#[cfg(feature = "net")]
+fn push_body(text: &str) -> String {
+    match text.char_indices().nth(PUSH_CHARS) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
 }
 
 #[cfg(not(feature = "net"))]
@@ -205,6 +220,16 @@ mod tests {
         assert!(!source_fits("on`call`"));
         assert!(!source_fits(&"a".repeat(41)));
         assert!(!source_fits("  "));
+    }
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn a_long_notice_is_cut_for_a_push() {
+        assert_eq!(push_body("short"), "short");
+        let long = "é".repeat(PUSH_CHARS + 5);
+        let body = push_body(&long);
+        assert_eq!(body.chars().count(), PUSH_CHARS + 1);
+        assert!(body.ends_with('…'));
     }
 
     #[test]
