@@ -754,13 +754,14 @@ pub fn by_hand_of(value: &str) -> Option<(Stage, Stage)> {
     Some((Stage::from_key(chosen)?, Stage::from_key(read)?))
 }
 
-/// The stage a tab is in by what it is doing: Flagged for one you flagged,
-/// whatever Claude does there, then Needs you, then its PR's place, then the loop it is running, then its state, so a
+/// The stage a tab is in by what it is doing: Needs you for a reminder
+/// come due, then Flagged for one you flagged, whatever Claude does there,
+/// then Needs you, then its PR's place, then the loop it is running, then its state, so a
 /// queue-and-clean watching a queued PR shows the PR's place. A merged
 /// tab is Merged only while it does nothing: at work again, or watching
 /// something, it is filed as any tab doing that is.
 pub fn own_stage(tab: &TabModel, r: &Rules) -> Stage {
-    if tab.pinned {
+    if tab.pinned && !reminder_due(tab, r) {
         return Stage::Flagged;
     }
     if needs_tab(tab, r) {
@@ -2052,6 +2053,10 @@ pub(crate) mod tests {
         let mut unflagged = tabs[1].clone();
         unflagged.pinned = false;
         assert_eq!(stage_of(&unflagged, &r), Stage::Needs);
+        // A reminder come due on a flagged tab takes it to Needs you.
+        let mut due = pinned.clone();
+        due.remind_at = Some(r.now_secs() - 5);
+        assert_eq!(stage_of(&due, &r), Stage::Needs);
         for state in [TabState::Waiting, TabState::Done, TabState::Working] {
             let t = TabModel {
                 state,

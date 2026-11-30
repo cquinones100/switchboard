@@ -954,8 +954,8 @@ impl Server {
     }
 
     /// M-f: pins the tab, or unpins it. A pin of its own, not Claude's
-    /// "done": visiting the tab doesn't clear it, and pinned tabs lead M-a's
-    /// walk (and the sidebar's Needs you). The first pin brings its tip.
+    /// "done": visiting the tab doesn't clear it, and the sidebar files it
+    /// under Flagged, which M-a walks after Needs you. The first pin brings its tip.
     pub fn toggle_pin(&mut self, tab: TabId) {
         let pinning = !self
             .tabs

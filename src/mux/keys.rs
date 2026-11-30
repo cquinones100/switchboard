@@ -72,7 +72,7 @@ pub enum Action {
     SendPrefix,
     /// Every binding, in a list.
     ListKeys,
-    /// The next tab that needs you: pinned, then waiting, then done.
+    /// The next tab that needs you: waiting, then done, then flagged.
     NextNeedsYou,
     /// The next idle tab, in the sidebar's Idle order (M-A).
     NextIdle,

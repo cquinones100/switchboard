@@ -3404,10 +3404,10 @@ impl Server {
             .iter()
             .map(|t| Stop {
                 place: Place::Tab(t.id),
-                why: if t.pinned {
-                    Why::Flagged
-                } else if model::reminder_due(t, &r) {
+                why: if model::reminder_due(t, &r) {
                     Why::Reminder
+                } else if t.pinned {
+                    Why::Flagged
                 } else if t.state == TabState::Waiting {
                     Why::Waiting
                 } else {

@@ -1,6 +1,6 @@
 //! M-a's walk through what needs you, in the sidebar's order: the tabs under
-//! Needs you (pinned and reminders come due first, then waiting, then done),
-//! then those under Build failing (`walk_build_failing` setting), then
+//! Needs you (reminders come due first, then waiting, then done), then
+//! those under Flagged, then those under Build failing (`walk_build_failing` setting), then
 //! those under Reminders elsewhere (a filtered sidebar's), then the
 //! notifications while there are any (`needs_notices` setting);
 //! and M-A's through the tabs under Idle (`next_idle`).
@@ -15,9 +15,9 @@
 //! after a visit until you answer it, so "the most urgent tab" would keep
 //! coming back to the same one. A done tab leaves the list once seen, so
 //! pressed again from it, the walk carries on with the stops that were after
-//! it (`rest`). From a tab that only finished or whose build fails, or one
-//! not in the list, a tab
-//! pinned or waiting on you comes first, before the next finished one; the
+//! it (`rest`). From a tab that only finished, is flagged or whose build
+//! fails, or one not in the list, a reminder come due or a tab waiting on
+//! you comes first, before the next finished one; the
 //! next press from there picks up where the finished ones were left
 //! (`after`), so the walk still reaches every one. Needs you is finished
 //! before Build failing and the notifications: a tab that finished since the
