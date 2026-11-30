@@ -323,6 +323,21 @@ impl App {
             let (name, start) = name_at(&text, byte_at(&text, self.reader.col))?;
             let uses = words_in(&text, &name);
             let from_end = uses.iter().rev().position(|&b| b == start);
+            // A line too long for the column goes on over several rows,
+            // where the cursor's use can't be told from the others.
+            let cols = self.column_cols();
+            let wrapped = {
+                let cur = self.reader.cur;
+                let rows = self.column(cols);
+                let same = |i: Option<usize>| {
+                    i.and_then(|i| rows.get(i))
+                        .is_some_and(|r| r.does == row.does)
+                };
+                same(cur.checked_sub(1)) || same(Some(cur + 1))
+            };
+            if wrapped {
+                return Some((name, None));
+            }
             let here = match row.does {
                 Does::Change { path, new, old, .. } => {
                     let (line, new_side) = match (new, old) {

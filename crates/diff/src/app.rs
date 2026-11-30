@@ -2633,7 +2633,8 @@ impl App {
         // A commit of the history has the keys, but C-c, which closes the
         // whole diff.
         if let Some(h) = &mut self.history {
-            if ctrl && key.code == KeyCode::Char('c') {
+            // But for closing the search line open in it.
+            if ctrl && key.code == KeyCode::Char('c') && h.app.prompt.is_none() {
                 return Act::Quit;
             }
             let act = h.app.key(key);
