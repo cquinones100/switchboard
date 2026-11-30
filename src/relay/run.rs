@@ -443,8 +443,8 @@ pub fn relay() -> ExitCode {
         );
     };
     let (Some(bot), Some(app)) = (
-        slack::token(BOT_TOKEN_SERVICE),
-        slack::token(APP_TOKEN_SERVICE),
+        crate::platform::users_secret(BOT_TOKEN_SERVICE),
+        crate::platform::users_secret(APP_TOKEN_SERVICE),
     ) else {
         let _ = std::fs::remove_file(paths.lock_file());
         return fail(
@@ -810,7 +810,7 @@ pub async fn say_down(paths: &Paths, why: &str) {
     let Some(dm) = state.dm.clone().filter(|d| d.app) else {
         return;
     };
-    let Some(bot) = slack::token(BOT_TOKEN_SERVICE) else {
+    let Some(bot) = crate::platform::users_secret(BOT_TOKEN_SERVICE) else {
         return;
     };
     let https = super::http::as_bot(crate::integrations::slack::api_base(), bot);

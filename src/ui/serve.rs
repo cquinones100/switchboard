@@ -795,8 +795,13 @@ impl Server {
                 Some(self.session(&c.session)?.current)
             });
         // Shown in the tab's channel on the phone too, wherever they go here.
-        let shown = files.iter().map(|(f, _)| f.clone()).collect();
-        crate::phone::serve::Phone::look(self, tab, shown, before_after);
+        #[cfg(feature = "phone")]
+        crate::phone::serve::Phone::look(
+            self,
+            tab,
+            files.iter().map(|(f, _)| f.clone()).collect(),
+            before_after,
+        );
         let pictures = files.iter().filter(|(_, k)| *k == Kind::Picture).count();
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.

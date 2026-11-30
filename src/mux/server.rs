@@ -1301,13 +1301,12 @@ impl Server {
         ) {
             self.mission_changed();
         }
-        // The phone's watchers are sent what changed after anything but a
-        // key, and their own sending.
-        if !matches!(event, Event::Input(..) | Event::FlushInput(_))
-            && !matches!(event, Event::Part(id, _) if id == std::any::TypeId::of::<crate::phone::serve::Phone>()
-            )
-        {
-            self.with(|p: &mut crate::phone::serve::Phone, ctx| p.changed(ctx));
+        // The parts hear that something changed after anything but a key,
+        // and their own events (the phone's watchers, sent what changed).
+        match &event {
+            Event::Input(..) | Event::FlushInput(_) => {}
+            Event::Part(id, _) => self.parts_changed(Some(*id)),
+            _ => self.parts_changed(None),
         }
         match event {
             Event::Attach {
@@ -1345,36 +1344,11 @@ impl Server {
                     self.upgrade_asked(Some(reply), None, None);
                     return;
                 }
-                // Never answered: its connection is kept for what changes
-                // (src/phone).
-                if args.first().is_some_and(|a| a == "watch") && args.len() == 1 {
-                    self.with(|p: &mut crate::phone::serve::Phone, ctx| p.watch(ctx, reply));
+                // The phone's own, answered as they run (src/phone).
+                #[cfg(feature = "phone")]
+                let Some(reply) = self.phone_asked(&args, pane.as_deref(), by_hand, reply) else {
                     return;
-                }
-                // Answered once the option the phone sent has run, which
-                // may take work off this task (src/phone/mission.rs).
-                if args
-                    .first()
-                    .is_some_and(|a| a == "phone-item" || a == "phone-view")
-                {
-                    self.phone_option_asked(&args, by_hand, reply);
-                    return;
-                }
-                // Answered once the tab's view is read, off this task
-                // (src/phone).
-                if args.first().is_some_and(|a| a == "phone-tab")
-                    && !matches!(args.get(1).map(String::as_str), Some("--help" | "-h"))
-                {
-                    match self.phone_tab_args(&args[1..], pane.as_deref()) {
-                        Ok((kind, pane)) => {
-                            crate::phone::serve::Phone::tab_asked(self, &kind, pane, reply)
-                        }
-                        Err(why) => {
-                            let _ = reply.send(Answer::Reply(Reply::fail(why)));
-                        }
-                    }
-                    return;
-                }
+                };
                 // Answered once its place is found, off this task
                 // (src/remote/serve.rs).
                 if args.first().is_some_and(|a| a == "claude-tab")
@@ -1530,7 +1504,7 @@ impl Server {
         // The phone's drawer offers Close tab as phone_close_tabs says, and
         // the app buzzes as phone_haptics does and draws Mermaid as
         // phone_mermaid does.
-        self.with(|p: &mut crate::phone::serve::Phone, ctx| p.changed(ctx));
+        self.parts_changed(None);
         // The tabs opened for work follow "Land without asking" as it
         // changes, a tab's own menu deciding for it meanwhile.
         let land = crate::settings::is_on(settings::Key::LAND_WITHOUT_ASKING);
@@ -3827,24 +3801,6 @@ impl Server {
             Action::ReopenLastTab => {
                 self.with(|p: &mut crate::usage::Usage, ctx| p.reopen_last(ctx, id))
             }
-            // A part's command, run in its part (src/mux/part.rs).
-            Action::View(_)
-            | Action::Diff(_)
-            | Action::Update(_)
-            | Action::Files(_)
-            | Action::Notes(_)
-            | Action::Extra(_)
-            | Action::Autopilot(_)
-            | Action::Routines(_) => {
-                if let Some(part) = super::part::owner(&action) {
-                    self.run_part_command(part, id, action, pane);
-                }
-            }
-            Action::SlackRelay => crate::relay::serve::slack_relay(true),
-            Action::StopSlackRelay => crate::relay::serve::slack_relay(false),
-            Action::PhoneApp => crate::phone::serve::app("start"),
-            Action::StopPhoneApp => crate::phone::serve::app("stop"),
-            Action::TestPhonePush => crate::phone::serve::app("test"),
             Action::Upgrade => self.latest_asked(id),
             Action::HideBuildRow => self.build_steps_hide(id),
             Action::RestoreLayout => {
@@ -3866,6 +3822,12 @@ impl Server {
             Action::FocusSidebar | Action::ToggleSidebar => {}
             Action::Coordinator => {
                 self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.toggle(ctx, id))
+            }
+            // A part's command, run in its part (src/mux/part.rs).
+            action => {
+                if let Some(part) = super::part::owner(&action) {
+                    self.run_part_command(part, id, action, pane);
+                }
             }
         }
         self.sidebar_after_action(id, side_focused, &after);

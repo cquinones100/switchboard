@@ -6270,7 +6270,10 @@ pub(super) fn body(
                 && !v.data.items.is_empty();
             let settings_shown =
                 v.id == ViewId::SETTINGS && cols >= super::settings_board::BOARD_AT && v.loaded;
-            let relay_shown = v.id == ViewId::RELAY && cols >= super::relay_board::BOARD_AT;
+            #[cfg(feature = "relay")]
+            let relay_shown = v.id == ViewId::RELAY && cols >= crate::relay::board::BOARD_AT;
+            #[cfg(not(feature = "relay"))]
+            let relay_shown = false;
             if let Some(own) = super::mission_view::of(v.id) {
                 let canvas = super::mission_view::Canvas {
                     cols,
@@ -6285,7 +6288,8 @@ pub(super) fn body(
             } else if settings_shown {
                 super::settings_board::board(v, m, cols, rows, lines, hits, meters);
             } else if relay_shown {
-                super::relay_board::board(v, m, cols, rows, lines, hits);
+                #[cfg(feature = "relay")]
+                crate::relay::board::board(v, m, cols, rows, lines, hits);
             } else if ci_shown {
                 ci_rows(v, cols, rows, m, lines, hits);
             } else if let Some(columns) = v.columns() {
@@ -8164,9 +8168,10 @@ pub(crate) mod tests {
         assert!(filter.x1 < 48, "{filter:?}");
     }
 
+    #[cfg(feature = "relay")]
     #[test]
     fn the_slack_relay_views_plain_list_shows_its_labels_and_whole_counts() {
-        let items = super::super::relay_board::items(&[], None);
+        let items = crate::relay::board::items(&[], None);
         let mut m = mission(
             Vec::new(),
             vec![list_view(ViewId::RELAY, "Slack relay", items)],

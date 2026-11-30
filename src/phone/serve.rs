@@ -205,6 +205,35 @@ impl Part for Phone {
     fn pane_closed(&mut self, pane: PaneId) {
         self.looks.remove(&pane);
     }
+
+    /// Something happened: while anyone watches, what they see is worked
+    /// out again once things settle.
+    fn changed(&mut self, ctx: &mut dyn Ctx) {
+        if self.watchers.is_empty() || self.due {
+            return;
+        }
+        self.due = true;
+        ctx.send_later(SETTLE, To::<Phone>::event(PhoneEvent::Publish));
+    }
+
+    fn commands(&self) -> Vec<crate::mux::keys::Action> {
+        super::Command::ALL
+            .into_iter()
+            .map(crate::mux::keys::Action::Phone)
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        _ctx: &mut dyn Ctx,
+        _client: crate::mux::server::ClientId,
+        action: crate::mux::keys::Action,
+        _pane: Option<PaneId>,
+    ) {
+        if let crate::mux::keys::Action::Phone(command) = action {
+            command.run();
+        }
+    }
 }
 
 impl Phone {
@@ -264,16 +293,6 @@ impl Phone {
                 }
             }
         });
-    }
-
-    /// Something happened: while anyone watches, what they see is worked
-    /// out again once things settle.
-    pub(crate) fn changed(&mut self, ctx: &mut dyn Ctx) {
-        if self.watchers.is_empty() || self.due {
-            return;
-        }
-        self.due = true;
-        ctx.send_later(SETTLE, To::<Phone>::event(PhoneEvent::Publish));
     }
 
     /// The views the phone's stream carries, worked out again at most

@@ -39,6 +39,7 @@ pub enum Kind {
     Rules,
     /// The phones paired with the phone app (src/phone), each unpaired from
     /// a menu.
+    #[cfg(feature = "phone")]
     Phones,
 }
 
@@ -52,6 +53,7 @@ impl Kind {
             Kind::Profile => "profile",
             Kind::File => "file",
             Kind::Rules => "rules",
+            #[cfg(feature = "phone")]
             Kind::Phones => "phones",
         }
     }
@@ -195,6 +197,7 @@ pub const OWN_FILES: &[OwnFile] = &[
             "Your Slack member ID, the one person the relay takes messages from; read when the relay starts",
         )],
     },
+    #[cfg(feature = "phone")]
     OwnFile {
         file: "phone.json",
         category: "Phone app (phone.json)",
@@ -648,6 +651,27 @@ fn short_of(
 
 /// The category Settings lists each repository under, its way first
 /// (board 191).
+/// The paired phones' row: its detail, its value, the devices and whether
+/// any is paired.
+#[cfg(feature = "phone")]
+fn phones_row(about: &str) -> (String, String, String, bool) {
+    let paired: Vec<String> = crate::phone::pairing::devices()
+        .into_iter()
+        .map(|d| d.device)
+        .collect();
+    let short = match paired.len() {
+        0 => "none".to_string(),
+        n => format!("{n} paired"),
+    };
+    let words = paired.join(", ");
+    let detail = if words.is_empty() {
+        about.to_string()
+    } else {
+        format!("{about}: {words}")
+    };
+    (detail, short, words, !paired.is_empty())
+}
+
 pub const REPOSITORIES: &str = "Repositories";
 
 /// Settings' rows for `~/.config/switchboard/repos.json` (src/repos.rs), as
@@ -952,23 +976,7 @@ fn items_with(dir: &Path, profiles: &Option<Vec<Profile>>) -> Vec<Item> {
                     short_of(r.kind, value, exists, profiles)
                 };
                 let active = !typed.is_empty() || (r.kind == Kind::File && exists);
-                let (detail, short, typed, active) = if r.kind == Kind::Phones {
-                    let paired: Vec<String> = crate::phone::pairing::devices()
-                        .into_iter()
-                        .map(|d| d.device)
-                        .collect();
-                    let short = match paired.len() {
-                        0 => "none".to_string(),
-                        n => format!("{n} paired"),
-                    };
-                    let words = paired.join(", ");
-                    let detail = if words.is_empty() {
-                        r.detail.to_string()
-                    } else {
-                        format!("{}: {words}", r.detail)
-                    };
-                    (detail, short, words, !paired.is_empty())
-                } else if r.kind == Kind::Rules && broken.is_none() {
+                let (detail, short, typed, active) = if r.kind == Kind::Rules && broken.is_none() {
                     let (kind, words) = rules_source(dir, &data);
                     (
                         format!("{}: {words}", r.detail),
@@ -976,6 +984,12 @@ fn items_with(dir: &Path, profiles: &Option<Vec<Profile>>) -> Vec<Item> {
                         words,
                         true,
                     )
+                } else {
+                    (detail, short, typed, active)
+                };
+                #[cfg(feature = "phone")]
+                let (detail, short, typed, active) = if r.kind == Kind::Phones {
+                    phones_row(r.detail)
                 } else {
                     (detail, short, typed, active)
                 };

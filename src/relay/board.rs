@@ -20,19 +20,26 @@
 //! seconds while the view is built, and the relay's state is the tab the
 //! server holds marked `@slack_relay`, never a process.
 
+use std::time::Instant;
+
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use serde_json::{Value, json};
 
-use super::views::{self, View};
-use super::{HitBox, Mission, Spot};
 use crate::items::{Item, State};
+use crate::mission::choices::{Choice, Do};
+use crate::mission::serve::OWN_EVERY;
+use crate::mission::views::{self, View};
+use crate::mission::{HitBox, Mission, Spot};
+use crate::mux::TabId;
+use crate::mux::server::{ClientId, Server};
 use crate::relay::sending::{self, Kind, Preset, Sent};
 use crate::settings;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{cut, width, wrap};
 use crate::ui::Theme;
 use crate::ui::kit::{self, Col, Tone};
+use crate::util;
 
 /// How wide the screen must be for the board; narrower, the plain list.
 pub const BOARD_AT: usize = 80;
@@ -816,6 +823,159 @@ pub fn board(
             spans: kit::fit(line.spans, cols, Style::new()),
             fill: None,
         });
+    }
+}
+
+/// The view's side of the server: what it reads, and its rows' menus.
+impl Server {
+    /// What the Slack relay sent today (src/relay/sending.rs), read again at
+    /// most every `OWN_EVERY`: a small file, a line a message.
+    pub(crate) fn mission_relay_sent(&mut self) -> (Vec<crate::relay::sending::Sent>, bool) {
+        if let Some((at, sent, set_up)) = &self.mission.relay_sent
+            && at.elapsed() < OWN_EVERY
+        {
+            return (sent.clone(), *set_up);
+        }
+        let paths = crate::relay::Paths::current();
+        let day = util::ymd(&util::local_now());
+        let text =
+            std::fs::read_to_string(crate::relay::sending::sent_file(&paths.state_dir, &day))
+                .unwrap_or_default();
+        let sent = crate::relay::sending::read_sent(&text);
+        let set_up = crate::relay::slack::load_owner(&paths).is_some();
+        self.mission.relay_sent = Some((Instant::now(), sent.clone(), set_up));
+        (sent, set_up)
+    }
+
+    /// The Slack relay's tab, as the server holds it (marked
+    /// `@slack_relay`), with its number and how long it has been open.
+    pub(crate) fn relay_running(&self) -> Option<Running> {
+        let (id, tab) = self
+            .tabs
+            .iter()
+            .find(|(_, t)| t.opts.get("@slack_relay").map(String::as_str) == Some("1"))?;
+        Some(Running {
+            tab: self.tab_number(*id),
+            age: crate::tabs::age(&tab.opts, util::now_secs()),
+        })
+    }
+
+    /// The relay's tab, for its row's menu.
+    pub(crate) fn relay_tab(&self) -> Option<TabId> {
+        self.tabs
+            .iter()
+            .find(|(_, t)| t.opts.get("@slack_relay").map(String::as_str) == Some("1"))
+            .map(|(id, _)| *id)
+    }
+
+    /// A Slack relay view row's menu: a setting's other values, a preset
+    /// applied, or the relay started, stopped or gone to.
+    pub(crate) fn relay_choices(&self, item: &Item) -> Vec<Choice> {
+        let mut out = Vec::new();
+        if item.id == STATUS {
+            match self.relay_tab() {
+                Some(tab) => {
+                    out.push(Choice {
+                        key: 'g',
+                        label: "Go to its tab".into(),
+                        act: Do::GoTo(tab),
+                    });
+                    out.push(Choice {
+                        key: 's',
+                        label: "Stop the relay".into(),
+                        act: Do::Press(crate::mux::keys::Action::Relay(
+                            super::serve::Command::Stop,
+                        )),
+                    });
+                }
+                None => out.push(Choice {
+                    key: 's',
+                    label: "Start the relay".into(),
+                    act: Do::Press(crate::mux::keys::Action::Relay(
+                        super::serve::Command::Start,
+                    )),
+                }),
+            }
+            return out;
+        }
+        if let Some(preset) = preset_of(item) {
+            out.push(Choice {
+                key: 'a',
+                label: format!("Use {}", preset.label()),
+                act: Do::RelayPreset(preset),
+            });
+            return out;
+        }
+        let Some(key) = setting_of(item) else {
+            return out;
+        };
+        let keys = "123456789abcdefghijklmnopqrstuvwxyz";
+        for (n, (value, label, _)) in parts(item).into_iter().enumerate() {
+            if value == item.data["raw"] {
+                continue;
+            }
+            out.push(Choice {
+                key: keys.chars().nth(n).unwrap_or(' '),
+                label: label.clone(),
+                act: Do::RelaySet {
+                    key: key.to_string(),
+                    value,
+                    label,
+                },
+            });
+        }
+        out
+    }
+
+    /// A Slack relay setting written, taken up at once and said.
+    pub(crate) fn relay_set(&mut self, client: ClientId, key: &str, value: Value, label: &str) {
+        if let Err(e) = settings::Key::named(key)
+            .ok_or_else(|| anyhow::anyhow!("no setting named {key}"))
+            .and_then(|key| settings::write_setting(key, value))
+        {
+            self.say(Some(client), &format!("Couldn't save it: {e}"));
+            return;
+        }
+        let name = settings::reload_settings()
+            .into_iter()
+            .find(|o| o.key == key)
+            .map_or_else(|| key.to_string(), |o| o.label);
+        self.mission.relay_sent = None;
+        self.mission_prepare(client);
+        self.mission_redraw();
+        self.say(Some(client), &format!("{name}: {label}"));
+    }
+
+    /// A preset's settings written, and which it changed said.
+    pub(crate) fn relay_preset(&mut self, client: ClientId, preset: crate::relay::sending::Preset) {
+        let said = match crate::relay::sending::apply(preset) {
+            Ok(changed) if changed.is_empty() => format!("{}: nothing to change", preset.label()),
+            Ok(changed) => format!(
+                "{}: {}",
+                preset.label(),
+                changed
+                    .iter()
+                    .map(|(label, words)| format!("{label} {words}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Err(e) => format!("Couldn't save it: {e}"),
+        };
+        settings::reload_settings();
+        self.mission_prepare(client);
+        self.mission_redraw();
+        self.say(Some(client), &said);
+    }
+
+    /// A click on part `n` of the chosen row's switch: set at once.
+    pub(crate) fn relay_part(&mut self, client: ClientId, n: usize) {
+        let part = self
+            .mission_mut(client)
+            .and_then(|m| m.chosen_item().cloned())
+            .and_then(|item| part_value(&item, n));
+        if let Some((key, value, label)) = part {
+            self.relay_set(client, &key, value, &label);
+        }
     }
 }
 

@@ -135,10 +135,12 @@ pub mod mux;
 pub mod net;
 pub mod notes;
 pub mod paths;
+#[cfg(feature = "phone")]
 pub mod phone;
 pub mod photos;
 pub mod platform;
 pub mod presence;
+#[cfg(feature = "relay")]
 pub mod relay;
 pub mod remote;
 pub mod repos;

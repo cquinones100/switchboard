@@ -169,16 +169,6 @@ pub enum Action {
     /// What the diff does: M-d, and the palette's commands for a tool in a
     /// pane's place and for the diff open in it (src/diff).
     Diff(crate::diff::Command),
-    /// The Slack relay in a tab of its own, or its tab (M-S; src/relay).
-    SlackRelay,
-    /// Stop the Slack relay.
-    StopSlackRelay,
-    /// The phone app in a tab of its own, or its tab (src/phone).
-    PhoneApp,
-    /// Stop the phone app.
-    StopPhoneApp,
-    /// A test notification pushed to each phone (src/phone).
-    TestPhonePush,
     /// M-p's "Update Switchboard" and "Run Switchboard's setup" (src/update).
     Update(crate::update::Command),
     /// M-p's "Sync your Switchboard files now" (src/files).
@@ -209,6 +199,12 @@ pub enum Action {
     Autopilot(crate::autopilot::Command),
     /// Routines (src/routines).
     Routines(crate::routines::Command),
+    /// The Slack relay (src/relay).
+    #[cfg(feature = "relay")]
+    Relay(crate::relay::serve::Command),
+    /// The phone app (src/phone).
+    #[cfg(feature = "phone")]
+    Phone(crate::phone::Command),
 }
 
 impl Action {
@@ -287,11 +283,6 @@ impl Action {
             "reset-tips" => Action::ResetTips,
             "choose-picture" => Action::ChoosePicture,
             "toggle-theme" => Action::ToggleTheme,
-            "slack-relay" => Action::SlackRelay,
-            "stop-slack-relay" => Action::StopSlackRelay,
-            "phone-app" => Action::PhoneApp,
-            "stop-phone-app" => Action::StopPhoneApp,
-            "test-phone-push" => Action::TestPhonePush,
             "focus-sidebar" => Action::FocusSidebar,
             "toggle-sidebar" => Action::ToggleSidebar,
             "coordinator" => Action::Coordinator,
@@ -406,11 +397,6 @@ impl Action {
             Action::ReopenLastTab => "reopen-last-tab".into(),
             Action::View(command) => command.name().into(),
             Action::Diff(command) => command.name().into(),
-            Action::SlackRelay => "slack-relay".into(),
-            Action::StopSlackRelay => "stop-slack-relay".into(),
-            Action::PhoneApp => "phone-app".into(),
-            Action::StopPhoneApp => "stop-phone-app".into(),
-            Action::TestPhonePush => "test-phone-push".into(),
             Action::Update(command) => command.name().into(),
             Action::Files(command) => command.name().into(),
             Action::Upgrade => "upgrade".into(),
@@ -422,6 +408,10 @@ impl Action {
             Action::Extra(command) => command.name(),
             Action::Autopilot(command) => command.name().into(),
             Action::Routines(command) => command.name().into(),
+            #[cfg(feature = "relay")]
+            Action::Relay(command) => command.name().into(),
+            #[cfg(feature = "phone")]
+            Action::Phone(command) => command.name().into(),
         }
     }
 
@@ -523,11 +513,6 @@ impl Action {
             Action::ReopenLastTab => "Reopen the most recently closed tab".into(),
             Action::View(command) => command.about().into(),
             Action::Diff(command) => command.about().into(),
-            Action::SlackRelay => "Open the Slack relay in its own tab".into(),
-            Action::StopSlackRelay => "Stop the Slack relay".into(),
-            Action::PhoneApp => "Open the phone app in its own tab".into(),
-            Action::StopPhoneApp => "Stop the phone app".into(),
-            Action::TestPhonePush => "Send a test notification to my phone".into(),
             Action::Update(command) => command.about().into(),
             Action::Files(command) => command.about().into(),
             Action::Upgrade => "Restart Switchboard on the latest main".into(),
@@ -543,6 +528,10 @@ impl Action {
             Action::Extra(command) => command.about(),
             Action::Autopilot(command) => command.about().into(),
             Action::Routines(command) => command.about().into(),
+            #[cfg(feature = "relay")]
+            Action::Relay(command) => command.about().into(),
+            #[cfg(feature = "phone")]
+            Action::Phone(command) => command.about().into(),
         }
     }
 
@@ -714,21 +703,6 @@ impl Action {
             }
             Action::View(command) => command.detail().into(),
             Action::Diff(command) => command.detail().into(),
-            Action::SlackRelay => {
-                "Each Claude tab gets a thread in the Slack app's DM: what you reply there is typed into the tab, and the relay posts back when it finishes or waits on you.".into()
-            }
-            Action::StopSlackRelay => {
-                "Runs switchboard slack-relay stop, which says when it has stopped; Slack hears nothing more from the tabs until it starts again.".into()
-            }
-            Action::PhoneApp => {
-                "Serves the phone app on your tailnet alone, for answering, messaging, reminding you of, pinning, stopping, closing and opening your Claude tabs from the phones phone.json lists; needs Tailscale and Settings' Phone app on.".into()
-            }
-            Action::StopPhoneApp => {
-                "Runs switchboard phone stop: your phone reaches nothing until it starts again.".into()
-            }
-            Action::TestPhonePush => {
-                "Runs switchboard phone test: one push to each phone that turned notifications on in the app, and says what each push service answered, as phone.log keeps it.".into()
-            }
             Action::Update(command) => command.detail().into(),
             Action::Files(command) => command.detail().into(),
             Action::Upgrade => {
@@ -750,6 +724,10 @@ impl Action {
             Action::Extra(command) => command.detail().into(),
             Action::Autopilot(command) => command.detail().into(),
             Action::Routines(command) => command.detail().into(),
+            #[cfg(feature = "relay")]
+            Action::Relay(command) => command.detail().into(),
+            #[cfg(feature = "phone")]
+            Action::Phone(command) => command.detail().into(),
         }
     }
 
@@ -814,9 +792,6 @@ impl Action {
             Action::ReopenLastTab => &["tabs", "reopen", "closed"],
             Action::View(command) => command.tags(),
             Action::Diff(command) => command.tags(),
-            Action::SlackRelay | Action::StopSlackRelay => &["slack", "relay", "remote"],
-            Action::PhoneApp | Action::StopPhoneApp => &["phone", "remote", "tailscale"],
-            Action::TestPhonePush => &["phone", "remote", "notifications", "push"],
             Action::Update(command) => command.tags(),
             Action::Files(command) => command.tags(),
             // "build" and "disk" from its old name, "on the latest build on disk".
@@ -836,6 +811,10 @@ impl Action {
             Action::Extra(command) => command.tags(),
             Action::Autopilot(command) => command.tags(),
             Action::Routines(command) => command.tags(),
+            #[cfg(feature = "relay")]
+            Action::Relay(command) => command.tags(),
+            #[cfg(feature = "phone")]
+            Action::Phone(command) => command.tags(),
         }
     }
 
@@ -926,6 +905,8 @@ impl Action {
             Action::Diff(c) => c.key(),
             Action::Notes(c) => c.key(),
             Action::Extra(c) => c.key(),
+            #[cfg(feature = "relay")]
+            Action::Relay(c) => c.key(),
             _ => None,
         }
     }
@@ -953,10 +934,6 @@ impl Action {
             Action::TabStatus,
             Action::TabTitle,
             Action::TabPrs,
-            Action::StopSlackRelay,
-            Action::PhoneApp,
-            Action::StopPhoneApp,
-            Action::TestPhonePush,
             Action::Upgrade,
             Action::HideBuildRow,
             Action::RestoreLayout,
@@ -1036,7 +1013,6 @@ impl Default for Bindings {
         bind("M-p", Palette);
         bind("M-s", FocusSidebar);
         bind("M-Space", MissionControl);
-        bind("M-S", SlackRelay);
         bind("M-j", FindTab);
         bind("M-o", ReviveWorktree);
         bind("M-T", ReopenLastTab);

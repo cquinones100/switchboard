@@ -48,6 +48,7 @@
 
 pub mod agent;
 pub mod fixtures;
+#[cfg(feature = "phone")]
 pub mod phone;
 pub mod services;
 pub mod stand_in;

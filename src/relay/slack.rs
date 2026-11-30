@@ -39,14 +39,6 @@ use super::config::Paths;
 pub const BOT_TOKEN_SERVICE: &str = "slack-relay-bot-token";
 pub const APP_TOKEN_SERVICE: &str = "slack-relay-app-token";
 
-/// A stored token, for this user's account, else stored for the service
-/// alone (the Keychain's generic password the Node relay read with
-/// `security find-generic-password -a $USER -s <service>`).
-pub fn token(service: &str) -> Option<String> {
-    let user = std::env::var("USER").unwrap_or_default();
-    crate::platform::secret_for(service, &user).or_else(|| crate::platform::secret(service))
-}
-
 /// Whose relay this is: your Slack member ID, `{ "owner": "U…" }` in
 /// `slack-relay.json`. Only what that member sends, in the app's DM with
 /// them, is ever acted on.

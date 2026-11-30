@@ -37,6 +37,7 @@ pub mod setting;
 pub mod shape;
 pub mod shape_batch;
 pub mod skill_path;
+#[cfg(feature = "relay")]
 pub mod slack_relay;
 pub mod slack_updates_save;
 pub mod slot;
@@ -211,11 +212,13 @@ pub const COMMANDS: &[Command] = &[
         run: skill_path::main,
         about: "The SKILL.md to follow for a skill here",
     },
+    #[cfg(feature = "relay")]
     Command {
         name: "slack-relay",
         run: slack_relay::main,
         about: "The Slack relay",
     },
+    #[cfg(feature = "phone")]
     Command {
         name: "phone",
         run: crate::phone::cli::main,

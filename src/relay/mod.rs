@@ -60,6 +60,7 @@
 pub mod alerts;
 pub mod autopilot;
 pub mod autopilot_home;
+pub mod board;
 pub mod buttons;
 pub mod cleanup;
 pub mod cli;

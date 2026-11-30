@@ -238,12 +238,14 @@ pub enum Do {
     TypeSetting(String),
     /// A Slack relay setting set to one of its values (the Slack relay
     /// view), with the value's words for what is said.
+    #[cfg(feature = "relay")]
     RelaySet {
         key: String,
         value: serde_json::Value,
         label: String,
     },
     /// One of the Slack relay view's presets applied.
+    #[cfg(feature = "relay")]
     RelayPreset(crate::relay::sending::Preset),
     /// A file opened in your editor in a tab of its own.
     EditFile {

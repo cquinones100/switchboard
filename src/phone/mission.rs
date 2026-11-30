@@ -234,6 +234,40 @@ impl Server {
         Some(Value::Array(out))
     }
 
+    /// The phone's commands over the socket, which aren't answered at
+    /// once: `watch`, `phone-item`, `phone-view` and `phone-tab`. The
+    /// reply given back when it is none of them.
+    pub(crate) fn phone_asked(
+        &mut self,
+        args: &[String],
+        pane: Option<&str>,
+        by_hand: bool,
+        reply: oneshot::Sender<Answer>,
+    ) -> Option<oneshot::Sender<Answer>> {
+        match args.first().map(String::as_str) {
+            // Never answered: its connection is kept for what changes.
+            Some("watch") if args.len() == 1 => {
+                self.with(|p: &mut super::serve::Phone, ctx| p.watch(ctx, reply));
+            }
+            // Answered once the option the phone sent has run, which may
+            // take work off this task.
+            Some("phone-item" | "phone-view") => self.phone_option_asked(args, by_hand, reply),
+            // Answered once the tab's view is read, off this task.
+            Some("phone-tab")
+                if !matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) =>
+            {
+                match self.phone_tab_args(&args[1..], pane) {
+                    Ok((kind, pane)) => super::serve::Phone::tab_asked(self, &kind, pane, reply),
+                    Err(why) => {
+                        let _ = reply.send(Answer::Reply(Reply::fail(why)));
+                    }
+                }
+            }
+            _ => return Some(reply),
+        }
+        None
+    }
+
     /// `phone-item <view> <id> <label>` and `phone-view <view> <label>`:
     /// a tap on an option of an item's menu or of a view's own, from the
     /// phone, run on the computer and answered with what it says once it

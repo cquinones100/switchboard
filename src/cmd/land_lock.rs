@@ -628,8 +628,10 @@ pub(crate) fn say_autolanded(
     } else {
         &landing.item
     };
+    #[cfg_attr(not(feature = "relay"), allow(unused_variables))]
     let words = onto.map(|onto| format!("Landed {hash} on {onto} without asking: {item}"));
     landed::add(&state, landing)?;
+    #[cfg(feature = "relay")]
     if let Some(words) = words
         && crate::settings::is_on(Key::AUTOPILOT_LANDING_NOTICES)
     {

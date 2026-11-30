@@ -243,6 +243,7 @@ impl ViewId {
             ViewId::REMINDERS => on(Key::REMINDERS),
             ViewId::AUTOPILOT => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
             ViewId::SETTINGS => true,
+            ViewId::RELAY if !cfg!(feature = "relay") => false,
             id if id.plugin_name().is_some() => true,
             built_in => crate::usage::habits::VIEWS
                 .iter()
@@ -2299,7 +2300,7 @@ mod tests {
 
     #[test]
     fn the_slack_relay_view_goes_with_its_setting() {
-        assert!(ViewId::RELAY.shows_with(|_| true));
+        assert_eq!(ViewId::RELAY.shows_with(|_| true), cfg!(feature = "relay"));
         assert!(!ViewId::RELAY.shows_with(|k| k != Key::VIEW_RELAY));
         assert_eq!(ViewId::RELAY.slug(), "slack-relay");
     }
