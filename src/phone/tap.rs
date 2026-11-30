@@ -53,13 +53,14 @@ pub fn line(device: &str, header: &str) -> Option<String> {
     ))
 }
 
-/// The line for `device`'s tap kept in the phone log in `dir`; false when
-/// `header` names no outcome.
+/// The line for `device`'s tap said and kept in the phone log in `dir`
+/// (`/api/me`'s, the state directory's); false when `header` names no
+/// outcome.
 pub fn log_in(dir: &Path, device: &str, header: &str) -> bool {
     let Some(text) = line(device, header) else {
         return false;
     };
-    super::log::line_in(dir, &text);
+    super::log::said_in(dir, &text);
     true
 }
 

@@ -139,6 +139,18 @@ function standInWorker() {
   const sw = frame.contentWindow.navigator.serviceWorker;
   if (!sw) return;
   Object.defineProperty(sw, "controller", { configurable: true, get: () => worker });
+  // Asked for a new worker as the app updates itself, it takes over at once,
+  // answering the computer's build from then on.
+  const registration = {
+    installing: null,
+    waiting: null,
+    active: worker,
+    async update() {
+      this.installing = {};
+      setTimeout(() => sw.dispatchEvent(new Event("controllerchange")), 0);
+    },
+  };
+  Object.defineProperty(sw, "getRegistration", { configurable: true, value: async () => registration });
   sw.dispatchEvent(new Event("controllerchange"));
 }
 

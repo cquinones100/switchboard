@@ -563,9 +563,8 @@ async fn me(
     if let Some(tap) = headers
         .get(super::tap::HEADER)
         .and_then(|h| h.to_str().ok())
-        .and_then(|h| super::tap::line(&device, h))
     {
-        super::log::line(&tap);
+        super::tap::log_in(&super::config::state_dir(), &device, tap);
     }
     axum::Json(json!({
         "paired": paired,
