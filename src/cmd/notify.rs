@@ -132,17 +132,21 @@ fn push(text: &str, source: &str) -> Result<bool, String> {
 }
 
 /// A push is one record of 4 KB, which the push services cap too, so its
-/// body is the text's first `PUSH_CHARS` characters, ended with `…` when
-/// cut; the Slack post and the notice keep it whole.
+/// body is the text's first `PUSH_BYTES` bytes, at a character's edge and
+/// ended with `…` when cut; the Slack post and the notice keep it whole.
 #[cfg(feature = "net")]
-const PUSH_CHARS: usize = 1_000;
+const PUSH_BYTES: usize = 1_000;
 
 #[cfg(feature = "net")]
 fn push_body(text: &str) -> String {
-    match text.char_indices().nth(PUSH_CHARS) {
-        Some((at, _)) => format!("{}…", &text[..at]),
-        None => text.to_string(),
+    if text.len() <= PUSH_BYTES {
+        return text.to_string();
     }
+    let at = (0..=PUSH_BYTES)
+        .rev()
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(0);
+    format!("{}…", &text[..at])
 }
 
 #[cfg(not(feature = "net"))]
@@ -162,24 +166,22 @@ fn source_fits(source: &str) -> bool {
 }
 
 pub fn main(args: Vec<String>) -> ExitCode {
+    if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    // `--from <source>` wherever it is, as the relay's notify took it.
+    let mut rest = args.clone();
     let mut from = None;
-    let mut rest = args.as_slice();
-    match rest.first().map(String::as_str) {
-        Some("-h" | "--help") => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        Some("--from") => match rest.get(1).filter(|s| source_fits(s)) {
-            Some(name) => {
-                from = Some(name.clone());
-                rest = &rest[2..];
-            }
+    if let Some(at) = rest.iter().position(|a| a == "--from") {
+        match rest.get(at + 1).filter(|s| source_fits(s)) {
+            Some(name) => from = Some(name.clone()),
             None => {
                 eprintln!("{USAGE}");
                 return ExitCode::from(2);
             }
-        },
-        _ => {}
+        }
+        rest.drain(at..at + 2);
     }
     // The words from stdin when none are given, so a notice holding
     // another's text (an alert's) never passes through a shell's command.
@@ -226,10 +228,10 @@ mod tests {
     #[test]
     fn a_long_notice_is_cut_for_a_push() {
         assert_eq!(push_body("short"), "short");
-        let long = "é".repeat(PUSH_CHARS + 5);
+        let long = "é".repeat(PUSH_BYTES);
         let body = push_body(&long);
-        assert_eq!(body.chars().count(), PUSH_CHARS + 1);
-        assert!(body.ends_with('…'));
+        assert!(body.len() <= PUSH_BYTES + '…'.len_utf8(), "{}", body.len());
+        assert!(body.ends_with('…') && body.starts_with('é'));
     }
 
     #[test]

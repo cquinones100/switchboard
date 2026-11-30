@@ -21,7 +21,7 @@
 //! `send-keys`, `new-window`, `kill-window`, `set-option`).
 //!
 //! What tmux's format strings gave is read from `list`'s JSON: a tab's
-//! label (`@tab_label`), its options (`@slack_relay`, `@loop_tab`,
+//! label (`@tab_label`), its options (`@loop_tab`,
 //! `@claude_pane`), each pane's process, Claude's state on it, and the
 //! Claude session the server found in front on it with its transcript.
 

@@ -2988,7 +2988,6 @@ dependencies = [
  "indexmap",
  "jiff",
  "libc",
- "miniz_oxide 0.9.1",
  "notify",
  "nucleo-matcher",
  "portable-pty",

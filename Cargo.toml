@@ -12,7 +12,7 @@ version.workspace = true
 license.workspace = true
 edition = "2024"
 rust-version = "1.99"
-description = "A terminal workspace for working with coding agents: its own multiplexer, with the sidebar, mission control, the diff, notes and the Slack relay built in, as one binary"
+description = "A terminal workspace for working with coding agents: its own multiplexer, with the sidebar, mission control, the diff and notes built in, as one binary"
 publish = false
 default-run = "switchboard"
 
@@ -109,8 +109,6 @@ syntect = { version = "5.3.0", default-features = false, features = ["default-fa
 # syntect's own leaves out (TypeScript, TSX, TOML, Dockerfile and more).
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
 similar = "3.2.1"
-# The Slack relay's tall screenshots, cut into slices: PNG's zlib, in Rust.
-miniz_oxide = "0.9"
 # Updates (src/update): a release's archive unpacked (flate2 on miniz_oxide,
 # Rust's own inflate) and checked against the SHA-256 published beside it.
 sha2 = "0.11"

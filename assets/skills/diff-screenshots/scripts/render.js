@@ -25,8 +25,7 @@ const VIEWPORT_WIDTH = 1900;
 // captures at most 16,384 device pixels in one go (taller, the end of the
 // page goes missing), so a taller page is captured in slices and stitched.
 // At 2x, that limit is about 465 lines of diff; a file longer than that is
-// taken at 1x, which keeps the image light enough to scroll and under the
-// relay's 20 MB for an image.
+// taken at 1x, which keeps the image light enough to scroll.
 const SCALE = 2;
 const TALL_SCALE = 1;
 const MAX_CAPTURE = 16000; // device px, a little under Chrome's 16,384
