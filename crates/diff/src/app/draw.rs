@@ -190,18 +190,19 @@ impl App {
             );
         }
         self.read_spots(buf);
+        let story_cursor = self.reader.cursor_at.take();
+        if self.on_story() {
+            cursor = story_cursor;
+        }
+        if self.focus == Focus::List {
+            cursor = None;
+        }
         if self.draw_message(buf) {
             cursor = None;
         }
         if self.menu.is_some() {
             self.draw_menu(buf);
             cursor = None;
-        }
-        let story_cursor = self.reader.cursor_at.take();
-        if self.focus == Focus::List {
-            cursor = None;
-        } else if self.on_story() {
-            cursor = story_cursor;
         }
         if self.menu.is_none()
             && let Some(at) = self.draw_prompt(buf)

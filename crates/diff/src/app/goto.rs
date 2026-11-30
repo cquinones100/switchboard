@@ -190,8 +190,16 @@ impl App {
         {
             self.message = None;
         }
-        if let Some(ask) = self.asked.take() {
+        // Answered only while nothing else has the keys: a box or the
+        // search line opened while the files were read keeps them.
+        let free = self.prompt.is_none()
+            && self.menu.is_none()
+            && self.settings.is_none()
+            && self.history.is_none();
+        if let Some(ask) = self.asked.take().filter(|_| free) {
             self.answer(ask);
+            // Kept on the trail already, outside any key's.
+            self.jumped = false;
         }
     }
 

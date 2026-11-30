@@ -2636,16 +2636,10 @@ impl App {
             let act = h.app.key(key);
             return self.after_history(act);
         }
-        // Vim's search line has every key while it is open, Ctrl-C closing it.
-        if self.prompt.is_some() {
-            return self.prompt_key(&key);
-        }
-        if ctrl && key.code == KeyCode::Char('c') {
-            return Act::Quit;
-        }
         // C-\ C-n, which the palette's commands press first: back to the
-        // diff's own keys from wherever typing is.
+        // diff's own keys from wherever typing is, Vim's search line too.
         if ctrl && matches!(key.code, KeyCode::Char('\\') | KeyCode::Char('4')) {
+            self.prompt = None;
             self.pending = None;
             self.message = None;
             self.filtering = false;
@@ -2653,6 +2647,14 @@ impl App {
             self.vim = switchboard_vim::Editor::reader(switchboard_vim::Text::default());
             self.story_vim = switchboard_vim::Editor::reader(switchboard_vim::Text::default());
             return Act::Redraw;
+        }
+        // Vim's search line has every other key while it is open, Ctrl-C
+        // closing it.
+        if self.prompt.is_some() {
+            return self.prompt_key(&key);
+        }
+        if ctrl && key.code == KeyCode::Char('c') {
+            return Act::Quit;
         }
         if ctrl && key.code == KeyCode::Char('n') {
             return Act::Same;
