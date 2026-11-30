@@ -71,43 +71,43 @@ use crate::worktree::{git_command, git_text};
 
 /// The settings the demo starts with: every view on, and what would reach
 /// a service or a model it hasn't got off.
-pub const SETTINGS: &[(&str, &str)] = &[
+pub const SETTINGS: &[(crate::settings::Key, &str)] = &[
     // This computer's own, which start off where a service hasn't worked:
     // the demo's services and views stand in on it.
-    ("github", "true"),
-    ("linear", "true"),
-    ("view_slack", "true"),
-    ("view_calendar", "true"),
-    ("meeting_notes", "true"),
-    ("autopilot", "true"),
-    ("view_relay", "true"),
-    ("update_check", "\"off\""),
-    ("upgrade_after_update", "false"),
-    ("auto_restore", "false"),
-    ("keep_awake", "false"),
-    ("slack_background", "false"),
+    (crate::settings::Key::GITHUB, "true"),
+    (crate::settings::Key::LINEAR, "true"),
+    (crate::settings::Key::VIEW_SLACK, "true"),
+    (crate::settings::Key::VIEW_CALENDAR, "true"),
+    (crate::settings::Key::MEETING_NOTES, "true"),
+    (crate::settings::Key::AUTOPILOT, "true"),
+    (crate::settings::Key::VIEW_RELAY, "true"),
+    (crate::settings::Key::UPDATE_CHECK, "\"off\""),
+    (crate::settings::Key::UPGRADE_AFTER_UPDATE, "false"),
+    (crate::settings::Key::AUTO_RESTORE, "false"),
+    (crate::settings::Key::KEEP_AWAKE, "false"),
+    (crate::settings::Key::SLACK_BACKGROUND, "false"),
     // Your own Slack sign-in, which the demo has none of.
-    ("slack_reminders", "false"),
-    ("search_slack", "false"),
-    ("standup_note", "false"),
-    ("standup_summary", "false"),
-    ("haiku_summaries", "false"),
-    ("turn_summaries", "false"),
-    ("diff_story", "false"),
-    ("photos", "false"),
-    ("image_cache", "false"),
-    ("relay_draft_check", "false"),
-    ("build_before_restart", "false"),
+    (crate::settings::Key::SLACK_REMINDERS, "false"),
+    (crate::settings::Key::SEARCH_SLACK, "false"),
+    (crate::settings::Key::STANDUP_NOTE, "false"),
+    (crate::settings::Key::STANDUP_SUMMARY, "false"),
+    (crate::settings::Key::HAIKU_SUMMARIES, "false"),
+    (crate::settings::Key::TURN_SUMMARIES, "false"),
+    (crate::settings::Key::DIFF_STORY, "false"),
+    (crate::settings::Key::PHOTOS, "false"),
+    (crate::settings::Key::IMAGE_CACHE, "false"),
+    (crate::settings::Key::RELAY_DRAFT_CHECK, "false"),
+    (crate::settings::Key::BUILD_BEFORE_RESTART, "false"),
     // Its count fetches the clone the binary was built from from GitHub.
-    ("build_behind_notice", "false"),
-    ("chrome_profiles", "false"),
-    ("tips", "false"),
+    (crate::settings::Key::BUILD_BEHIND_NOTICE, "false"),
+    (crate::settings::Key::CHROME_PROFILES, "false"),
+    (crate::settings::Key::TIPS, "false"),
     // Its services are on this computer, so its lookups cost nothing:
     // asked often, and not paused with no terminal attached, so a
     // detached demo (a tour, a headless client) shows a tab opened after
     // the first look with its PR.
-    ("pause_when_away", "false"),
-    ("poll_fast", "true"),
+    (crate::settings::Key::PAUSE_WHEN_AWAY, "false"),
+    (crate::settings::Key::POLL_FAST, "true"),
 ];
 
 /// How often the services' process writes the day's data again: inside
