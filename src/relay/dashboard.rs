@@ -17,8 +17,8 @@
 //!
 //! It reads as the sidebar does (UX 2.0 board 50): a Next button first,
 //! for the tab M-a would go to (the first under Needs you, where the
-//! sidebar puts pinned tabs, then reminders come due, then each tab
-//! waiting on you); today's spend and the 5-hour and weekly limits in the
+//! sidebar puts reminders come due, then each tab waiting on you, else
+//! the first under Flagged); today's spend and the 5-hour and weekly limits in the
 //! check-in line, from the statusline's files; and each state in the
 //! desktop's color (🟡 waiting, 🔵 working, 🟣 landing, ⚪ idle, ⏰ a
 //! reminder), its group's header wearing its mark.
@@ -70,6 +70,7 @@ fn row_words(tab: &Tab) -> String {
 fn group_mark(key_or_title: &str) -> &'static str {
     match key_or_title {
         "needs" | "Needs you" => "🟡 ",
+        "flagged" => "🚩 ",
         "working" | "Working" => "🔵 ",
         "landing" => "🟣 ",
         "idle" | "Idle" => "⚪ ",
@@ -79,10 +80,11 @@ fn group_mark(key_or_title: &str) -> &'static str {
 }
 
 /// The tab M-a would go to from the phone, where no tab is current, among
-/// the Claude tabs the Home lists (a pinned tab with no Claude, which M-a
-/// also walks, has no screen here to open): the first under Needs you, in the sidebar's order (pinned tabs, reminders
-/// come due, then each tab waiting on you or finished), or, from a server
-/// too old to say, the first of the Home's own Needs you.
+/// the Claude tabs the Home lists (a flagged tab with no Claude, which M-a
+/// also walks, has no screen here to open): the first under Needs you, in
+/// the sidebar's order (reminders come due, then each tab waiting on you
+/// or finished), else the first under Flagged, or, from a server too old
+/// to say, the first of the Home's own Needs you.
 pub fn next_tab(rows: &[Row]) -> Option<&Row> {
     if rows.iter().any(|r| r.tab.stage.is_none()) {
         return grouped_by_state(rows)
@@ -90,9 +92,11 @@ pub fn next_tab(rows: &[Row]) -> Option<&Row> {
             .find(|(title, _)| title == "Needs you")
             .and_then(|(_, members)| members.first().copied());
     }
-    rows.iter()
-        .filter(|r| r.tab.stage.as_ref().is_some_and(|s| s.key == "needs"))
-        .min_by_key(|r| r.tab.stage.as_ref().map(|s| s.place))
+    ["needs", "flagged"].into_iter().find_map(|key| {
+        rows.iter()
+            .filter(|r| r.tab.stage.as_ref().is_some_and(|s| s.key == key))
+            .min_by_key(|r| r.tab.stage.as_ref().map(|s| s.place))
+    })
 }
 
 /// Today's spend and the 5-hour and weekly limits, as the Usage view reads
@@ -330,7 +334,7 @@ pub fn dashboard_view(cx: &Cx, rows: &[Row], reminded: usize, stopped_at: Option
     }
     let mut explain = Vec::new();
     if next.is_some() {
-        explain.push("Next goes where M-a goes among these Claude tabs: pinned tabs, reminders come due, then each tab waiting on you.");
+        explain.push("Next goes where M-a goes among these Claude tabs: reminders come due, then each tab waiting on you, then the flagged ones.");
     }
     explain.push("A tab's name or Thread › goes to its thread; Screen messages it, answers it, shows its progress, and renames, stops or closes it.");
     blocks.push(json!({ "type": "context", "elements": explain.iter().map(|t| json!({ "type": "mrkdwn", "text": t })).collect::<Vec<_>>() }));
