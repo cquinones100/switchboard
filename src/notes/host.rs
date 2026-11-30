@@ -23,7 +23,7 @@
 use std::sync::Arc;
 
 use serde_json::json;
-use switchboard_plugin_api::{Action, Answer, Host};
+use switchboard_plugin_api::{Action, Answer, Host, ask};
 
 use crate::mux::graphics;
 use crate::{links, platform, settings};
@@ -65,7 +65,7 @@ fn queued(state: &std::path::Path) -> Option<serde_json::Value> {
 impl Host for Core {
     fn ask(&self, action: Action) -> Answer {
         match action {
-            Action::Settings { keys } => {
+            Action::Settings(ask::Settings::Values { keys }) => {
                 let all = settings::read_settings();
                 Answer::Values {
                     values: keys
@@ -74,18 +74,18 @@ impl Host for Core {
                         .collect(),
                 }
             }
-            Action::Paste => match platform::paste() {
+            Action::Desktop(ask::Desktop::Paste) => match platform::paste() {
                 Some(text) => Answer::Text { text },
                 None => Answer::None,
             },
-            Action::PasteImage { file } => Answer::Flag {
+            Action::Desktop(ask::Desktop::PasteImage { file }) => Answer::Flag {
                 on: platform::paste_image(&file),
             },
-            Action::Preview { file } => match platform::preview(&file) {
+            Action::Desktop(ask::Desktop::Preview { file }) => match platform::preview(&file) {
                 Ok(()) => Answer::Done,
                 Err(_) => Answer::None,
             },
-            Action::LinkWords { url } => {
+            Action::Desktop(ask::Desktop::LinkWords { url }) => {
                 if links::says_it() {
                     Answer::Text {
                         text: links::opening_words(&url),
@@ -94,7 +94,7 @@ impl Host for Core {
                     Answer::None
                 }
             }
-            Action::OpenLink { url, watched } => {
+            Action::Desktop(ask::Desktop::OpenLink { url, watched }) => {
                 let opened = if watched {
                     links::open_url_watched(&url)
                 } else {
@@ -107,29 +107,31 @@ impl Host for Core {
                     },
                 }
             }
-            Action::Draws => Answer::Text { text: draws() },
-            Action::Picture {
+            Action::Terminal(ask::Terminal::Draws) => Answer::Text { text: draws() },
+            Action::Terminal(ask::Terminal::Picture {
                 id,
                 cols,
                 rows,
                 png,
-            } => Answer::Text {
+            }) => Answer::Text {
                 text: graphics::by_path(id, cols, rows, &png),
             },
-            Action::PictureGone { id } => Answer::Text {
+            Action::Terminal(ask::Terminal::PictureGone { id }) => Answer::Text {
                 text: graphics::take_back(id),
             },
-            Action::ItemClaim { dir } => match crate::tabs::title::wt_claim_at(&dir) {
-                Some((note, item)) => Answer::Value {
-                    value: json!({"note": note, "item": item}),
-                },
-                None => Answer::None,
-            },
-            Action::Queued => match queued(&crate::paths::state_dir()) {
+            Action::Work(ask::Work::ItemClaim { dir }) => {
+                match crate::tabs::title::wt_claim_at(&dir) {
+                    Some((note, item)) => Answer::Value {
+                        value: json!({"note": note, "item": item}),
+                    },
+                    None => Answer::None,
+                }
+            }
+            Action::Work(ask::Work::Queued) => match queued(&crate::paths::state_dir()) {
                 Some(value) => Answer::Value { value },
                 None => Answer::None,
             },
-            Action::Item { text, line } => {
+            Action::Work(ask::Work::Item { text, line }) => {
                 match crate::cmd::worktree_from_note::item_at(&text, line) {
                     Ok(_) => Answer::Done,
                     Err(why) => Answer::Text { text: why.into() },

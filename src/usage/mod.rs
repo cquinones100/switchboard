@@ -62,7 +62,7 @@ pub enum UsageEvent {
     /// A plugin's run ended.
     Plugin {
         name: String,
-        result: Result<plugins::Output, String>,
+        result: Result<switchboard_plugin_api::feed::Feed, String>,
     },
     /// The keys pressed in the last seven days, by their notation.
     Keys(HashMap<String, u64>),

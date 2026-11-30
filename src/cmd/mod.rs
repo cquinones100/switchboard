@@ -577,6 +577,27 @@ fn help() {
 mod tests {
     use super::*;
 
+    /// The apps the workspace loads as plugins bring the commands and keys
+    /// their manifests say, in the same words.
+    #[test]
+    fn each_app_s_manifest_names_its_commands_and_keys() {
+        for plugin in [crate::diff::plugin(), crate::notes::plugin()] {
+            let manifest = plugin.manifest();
+            assert!(!manifest.commands.is_empty(), "{}", manifest.name);
+            for command in &manifest.commands {
+                let listed = COMMANDS.iter().find(|c| c.name == command.name);
+                assert_eq!(listed.map(|c| c.about), Some(command.about.as_str()));
+            }
+            for key in &manifest.keys {
+                let bound = crate::mux::part::commands()
+                    .iter()
+                    .find(|(_, a)| a.default_key() == Some(key.key.as_str()))
+                    .map(|(_, a)| a.about());
+                assert_eq!(bound.as_deref(), Some(key.about.as_str()), "{}", key.key);
+            }
+        }
+    }
+
     #[test]
     fn every_program_with_its_own_help_is_one_of_the_commands() {
         for name in OWN_HELP {

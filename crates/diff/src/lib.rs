@@ -39,7 +39,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use serde_json::json;
-use switchboard_plugin_api::{Event, Host, Manifest, PROTOCOL_VERSION, Plugin, Scope, Setting};
+use switchboard_plugin_api::{Event, Host, Manifest, Plugin, Scope, Setting};
 
 pub mod ahead;
 pub mod app;
@@ -76,11 +76,16 @@ pub const UPDATE_CHECK: &str = "diff_update_check";
 /// workspace has a use for (a pane beside) is left out of that view, and
 /// the one that is the diff alone's is in no list of the workspace's.
 pub fn manifest() -> Manifest {
-    Manifest {
-        protocol: PROTOCOL_VERSION,
-        name: "diff".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
-        settings: vec![
+    Manifest::new("diff", env!("CARGO_PKG_VERSION"))
+        .command(
+            "diff",
+            "The branch's changes against its PR's base, told as a story (M-d runs it in a pane's place)",
+        )
+        .key(
+            "M-d",
+            "Open the branch's diff against its PR's base in place of this pane, or close it",
+        )
+        .settings(vec![
             Setting::new("diff_order", true)
                 .said(
                     "Files in reading order",
@@ -164,8 +169,7 @@ pub fn manifest() -> Manifest {
                     "Once a day, switchboard-diff run alone asks GitHub for its newest release and says when one is out; nothing of yours is sent. Off, nothing is asked, as with Switchboard's own update check off",
                 )
                 .only(Scope::Alone),
-        ],
-    }
+        ])
 }
 
 impl Plugin for Diff {

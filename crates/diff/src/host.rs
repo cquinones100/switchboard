@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 use switchboard_plugin_api::sdk::{self, AloneHost, home_join};
-use switchboard_plugin_api::{Action, Answer, Folders, Host};
+use switchboard_plugin_api::{Action, Answer, Folders, Host, ask};
 
 static HOST: OnceLock<Arc<dyn Host>> = OnceLock::new();
 
@@ -212,9 +212,10 @@ impl AloneHost for Alone {
     // Alone, GitHub is never asked, so a base kept as a branch's with no PR
     // is not asked for again in case one has come.
     fn exception(&self, action: &Action) -> Option<Answer> {
-        matches!(action, Action::Setting { key } if key == "github").then_some(Answer::Value {
-            value: Value::Bool(false),
-        })
+        matches!(action, Action::Settings(ask::Settings::Value { key }) if key == "github")
+            .then_some(Answer::Value {
+                value: Value::Bool(false),
+            })
     }
 }
 

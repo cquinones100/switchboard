@@ -1,4 +1,4 @@
-//! The built-in `github` plugin: your open pull requests and the ones
+//! The built-in `github` feed, a plugin as any other (`Plugin::feed`): your open pull requests and the ones
 //! waiting on your review, as a view of their own and, at its top, three in
 //! the sidebar. It asks GitHub's GraphQL API directly, with the token
 //! `integrations::github` finds.
@@ -10,13 +10,38 @@
 //! Options: `{ "query": "<extra search terms>" }`, added to both searches,
 //! such as `org:my-company`.
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
+use switchboard_plugin_api::feed::{Feed, Item, State};
+use switchboard_plugin_api::{Manifest, Plugin};
 
 use crate::integrations::github;
-use crate::items::{Item, State, Target};
 
 pub const TITLE: &str = "Pull requests";
+
+/// The feed, as the plugin it is.
+pub struct GitHub;
+
+impl Plugin for GitHub {
+    /// Its one view, its first three items in the sidebar.
+    fn manifest(&self) -> Manifest {
+        Manifest::new("github", env!("CARGO_PKG_VERSION")).view("github", TITLE, 3)
+    }
+
+    fn feed(&self, _view: &str, options: &Value) -> Result<Feed, String> {
+        let timeout = super::plugins::TIMEOUT;
+        crate::util::block_on(async {
+            tokio::time::timeout(timeout, fetch(options))
+                .await
+                .map_err(|_| anyhow!("it took over {}s", timeout.as_secs()))?
+        })
+        .map(|items| Feed {
+            items,
+            ..Feed::default()
+        })
+        .map_err(|e| format!("{e:#}"))
+    }
+}
 
 const FIELDS: &str = "
   ... on PullRequest {
@@ -69,19 +94,19 @@ pub fn item(pr: &Value, reviewing: bool) -> Option<Item> {
         .unwrap_or("");
     let number = pr.get("number").and_then(Value::as_u64).unwrap_or(0);
     let title = pr.get("title").and_then(Value::as_str).unwrap_or("");
-    let mut item = Item::new(url, format!("#{number} {title}"))
-        .detail(format!("{repo} · {why}"))
-        .state(state)
-        .target(Target::Url(url.to_string()))
-        .data(json!({ "number": number, "repository": repo }));
-    if let Some(t) = pr
-        .get("updatedAt")
-        .and_then(Value::as_str)
-        .and_then(|t| t.parse::<jiff::Timestamp>().ok())
-    {
-        item.time = Some(t.as_millisecond());
-    }
-    Some(item)
+    Some(Item {
+        id: url.to_string(),
+        title: format!("#{number} {title}"),
+        detail: format!("{repo} · {why}"),
+        state,
+        url: Some(url.to_string()),
+        time: pr
+            .get("updatedAt")
+            .and_then(Value::as_str)
+            .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+            .map(|t| t.as_millisecond()),
+        data: json!({ "number": number, "repository": repo }),
+    })
 }
 
 fn rank(state: State) -> u8 {

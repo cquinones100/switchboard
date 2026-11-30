@@ -1,21 +1,32 @@
 //! Switchboard's plugin API: everything a plugin and the workspace say to
-//! each other, as plain serde types with a version.
+//! each other, as plain serde types with a version. A plugin, in
+//! Switchboard, is anything that speaks it.
 //!
-//! A plugin is a program built without the workspace: it depends on this
-//! crate (and on `switchboard-ui` to draw), never on `switchboard`, so the
-//! compiler holds the boundary. The diff (`switchboard-diff`) is the first
-//! and the notes app (`switchboard-notes`) the second: each runs in a pane,
-//! where `switchboard` loads it in its own process through `Plugin`, and
-//! alone in any terminal with no server, where it answers for the
-//! workspace itself.
+//! A plugin is built without the workspace: it depends on this crate (and
+//! on `switchboard-ui` to draw), never on `switchboard`, so the compiler
+//! holds the boundary. There are two kinds, by what they bring:
+//!
+//! - An app, which runs in a pane: the diff (`switchboard-diff`) and the
+//!   notes app (`switchboard-notes`), which `switchboard` loads in its own
+//!   process through `Plugin`, and which also run alone in any terminal
+//!   with no server, answering for the workspace themselves.
+//! - A feed, which brings in items from outside for a view of mission
+//!   control and a block of the sidebar (`feed`): the built-in `github`
+//!   feed, and an executable of yours in `~/.config/switchboard/
+//!   sidebar-plugins/`, in any language, run in a process of its own.
+//!
+//! What crosses:
 //!
 //! - `Manifest`: what a plugin says of itself: its name, the protocol it
-//!   was built for, and each setting it reads with its default.
+//!   was built for, and what it brings: its commands, its keys, its views,
+//!   its blocks in the sidebar and each setting it reads with its default.
 //! - `Event`: what the workspace tells a plugin has happened.
-//! - `Action` and `Answer`: what a plugin asks of the workspace, and what
-//!   comes back. `Host` is whoever answers: the workspace, or the plugin's
-//!   own stand-in when it runs alone.
+//! - `Action` and `Answer`: what a plugin asks of the workspace, grouped by
+//!   capability (`ask`), and what comes back. `Host` is whoever answers:
+//!   the workspace, or the plugin's own stand-in when it runs alone
+//!   (`sdk::AloneHost`).
 //! - `Plugin`: a plugin loaded in the workspace's own process.
+//! - `feed::Feed`: what a feed gives.
 //! - `Folders`: where a plugin keeps its state and its cache.
 //! - `release`: a release of Switchboard or of an app that ships apart
 //!   from it, checked and put in place (the `release` feature).
@@ -23,16 +34,17 @@
 //!   a file written whole, a command's output).
 //!
 //! Every type reads and writes as JSON, so a plugin in a process of its own
-//! says the same things over a socket that one in process says by a call. A
-//! message between two programs is wrapped with the protocol's version
-//! (`Message`): each side refuses one from a newer protocol than its own
-//! rather than misreading it (`Refused::Newer`), and a workspace refuses to
-//! load a plugin built for a newer protocol (`Manifest::check`).
+//! says the same things over a pipe or a socket that one in process says by
+//! a call. A message between two programs is wrapped with the protocol's
+//! version (`Message`): each side refuses one from a newer protocol than its
+//! own rather than misreading it (`Refused::Newer`), and a workspace refuses
+//! to load a plugin built for a newer protocol (`Manifest::check`).
 //!
 //! The rule a plugin keeps: a plugin that runs an existing app (git, an
 //! editor, a pager) gives it its settings as it starts it, by flags or
 //! environment, and never edits that app's own config files.
 
+pub mod feed;
 #[cfg(feature = "release")]
 pub mod release;
 pub mod sdk;
@@ -47,7 +59,7 @@ use serde_json::Value;
 
 /// The protocol these types are. Bumped when a type changes in a way an
 /// older reader would misread; a field added with a default is not one.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Why something from the other side wasn't taken.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,7 +184,9 @@ impl Setting {
     }
 }
 
-/// What a plugin says of itself.
+/// What a plugin says of itself: its name and protocol, and everything it
+/// brings to the workspace. Each list reads as empty from a manifest
+/// written without it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     /// The protocol it was built for.
@@ -180,12 +194,114 @@ pub struct Manifest {
     /// Its name, which its folders are named after.
     pub name: String,
     pub version: String,
+    /// The `switchboard <command>`s it is run by.
+    #[serde(default)]
+    pub commands: Vec<Command>,
+    /// The keys of the workspace's that open it.
+    #[serde(default)]
+    pub keys: Vec<Key>,
+    /// The views of mission control it fills.
+    #[serde(default)]
+    pub views: Vec<View>,
+    /// What of its views the sidebar shows.
+    #[serde(default)]
+    pub sidebar: Vec<Block>,
     /// Every setting of its own it reads.
     #[serde(default)]
     pub settings: Vec<Setting>,
 }
 
+/// A `switchboard <name>` command a plugin is run by, and what it does, as
+/// `switchboard help` says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    pub name: String,
+    pub about: String,
+}
+
+/// A key the workspace binds by default to open a plugin, by its notation
+/// (`M-d`), and what it does, as the palette says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Key {
+    pub key: String,
+    pub about: String,
+}
+
+/// A view of mission control a plugin fills: its ID, which its items are
+/// asked for by, its title, and how often its items are asked for while
+/// nothing else says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct View {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub interval_seconds: Option<u64>,
+}
+
+/// A block of the sidebar under the tabs: the first `rows` items of the
+/// view `view`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Block {
+    pub view: String,
+    pub rows: usize,
+}
+
 impl Manifest {
+    /// A plugin's manifest of this protocol, bringing nothing yet.
+    pub fn new(name: &str, version: &str) -> Manifest {
+        Manifest {
+            protocol: PROTOCOL_VERSION,
+            name: name.into(),
+            version: version.into(),
+            commands: Vec::new(),
+            keys: Vec::new(),
+            views: Vec::new(),
+            sidebar: Vec::new(),
+            settings: Vec::new(),
+        }
+    }
+
+    /// With a command it is run by.
+    pub fn command(mut self, name: &str, about: &str) -> Manifest {
+        self.commands.push(Command {
+            name: name.into(),
+            about: about.into(),
+        });
+        self
+    }
+
+    /// With a key that opens it.
+    pub fn key(mut self, key: &str, about: &str) -> Manifest {
+        self.keys.push(Key {
+            key: key.into(),
+            about: about.into(),
+        });
+        self
+    }
+
+    /// With a view it fills, and the first `rows` of it in the sidebar
+    /// (none with 0).
+    pub fn view(mut self, id: &str, title: &str, rows: usize) -> Manifest {
+        self.views.push(View {
+            id: id.into(),
+            title: title.into(),
+            interval_seconds: None,
+        });
+        if rows > 0 {
+            self.sidebar.push(Block {
+                view: id.into(),
+                rows,
+            });
+        }
+        self
+    }
+
+    /// With the settings it reads.
+    pub fn settings(mut self, settings: Vec<Setting>) -> Manifest {
+        self.settings = settings;
+        self
+    }
+
     /// Whether this build can load the plugin: not one built for a newer
     /// protocol.
     pub fn check(&self) -> Result<(), Refused> {
@@ -205,6 +321,14 @@ impl Manifest {
             .find(|s| s.key == key)
             .map(|s| s.default.clone())
     }
+
+    /// How many of `view`'s items the sidebar shows.
+    pub fn sidebar_rows(&self, view: &str) -> usize {
+        self.sidebar
+            .iter()
+            .find(|b| b.view == view)
+            .map_or(0, |b| b.rows)
+    }
 }
 
 /// What the workspace tells a plugin has happened.
@@ -217,119 +341,189 @@ pub enum Event {
     Commit { dir: PathBuf, plan: String },
 }
 
-/// What a plugin asks of the workspace.
+/// What a plugin asks of the workspace, grouped by the capability it
+/// needs (`ask`): the settings it reads, what it has the workspace do, the
+/// terminal it draws in, the desktop, the code in a directory, the request
+/// audit, the Claude it starts and the work the workspace keeps.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "ask", rename_all = "snake_case")]
+#[serde(tag = "capability", rename_all = "snake_case")]
 pub enum Action {
-    /// One setting's value now. `Answer::Value`.
-    Setting { key: String },
-    /// Where the plugin keeps its state and its cache. `Answer::Folders`.
-    Folders,
-    /// Whether the plugin runs in a pane of a running workspace.
-    /// `Answer::Flag`.
-    InPane,
-    /// A command of the workspace's server (`say`, `split`, `select-pane`,
-    /// `show`), from the plugin's pane. `Answer::Ran`, or `Answer::None`
-    /// with no workspace to ask.
-    Command { args: Vec<String> },
-    /// Text put on the desktop's clipboard. `Answer::Done`.
-    Copy { text: String },
-    /// The pull request the branch in `dir` has on GitHub. `Answer::Pr`,
-    /// or `Answer::None` with no PR, or none known.
-    Pr { dir: PathBuf },
-    /// The number of the pull request the worktree at `dir` was opened to
-    /// review, which its folder carries. `Answer::Number`, or
-    /// `Answer::None` for any other directory.
-    ReviewedPr { dir: PathBuf },
-    /// Whether `dir` holds code someone else wrote that you haven't
-    /// trusted, where nothing of its own may run or be loaded.
-    /// `Answer::Flag`.
-    Untrusted { dir: PathBuf },
-    /// A request the plugin makes of a service outside the computer,
-    /// counted in the workspace's request audit. `Answer::Done`.
-    Request {
-        service: String,
-        protocol: String,
-        source: String,
-    },
-    /// A fetch from a git remote of the repository at `dir`, counted in the
-    /// audit under the remote's host. `Answer::Done`.
-    Fetch {
-        dir: PathBuf,
-        remote: String,
-        source: String,
-    },
-    /// The environment of a Claude the plugin starts for itself
-    /// (`claude -p`), so the workspace's own hooks and instructions don't
-    /// ride along. `Answer::Env`.
-    HeadlessClaude,
-    /// The tab's plan note as context for what the plugin sends Claude,
-    /// while you have turned that on: `plan` a path in the notes
-    /// directory, or `None` for the note of the tab the plugin runs in.
-    /// `Answer::Text`, or `Answer::None`.
-    Plan { plan: Option<String> },
-    /// Each of these settings' values as the settings are now, in their
-    /// order, for a plugin that runs long enough to see one change.
-    /// `Answer::Values`.
-    Settings { keys: Vec<String> },
-    /// The text on the desktop's clipboard. `Answer::Text`, or
-    /// `Answer::None` with none, or no way to read it.
-    Paste,
-    /// The picture on the desktop's clipboard written to `file` as a PNG.
-    /// `Answer::Flag`, on when it was.
-    PasteImage { file: PathBuf },
-    /// A file shown in the desktop's viewer (Quick Look). `Answer::Done`,
-    /// or `Answer::None` when it couldn't be.
-    Preview { file: PathBuf },
-    /// The words that say where a link is going while its browser comes
-    /// to the front, for the plugin to show. `Answer::Text`, or
-    /// `Answer::None` while you have turned them off.
-    LinkWords { url: String },
-    /// A link opened in the browser the workspace gives its site, waited
-    /// on until the browser is in front with `watched`. `Answer::Flag`, on
-    /// when the browser was seen to come to the front; `Answer::Text`, why
-    /// it couldn't be opened; `Answer::None` with nothing to open links.
-    OpenLink { url: String, watched: bool },
-    /// What the terminal the plugin draws in is given, as words:
-    /// `pictures` when a picture the plugin places is drawn, `round` when
-    /// the rounded ends of a chip are. `Answer::Text`, or `Answer::None`
-    /// with nobody to say, when neither is drawn.
-    Draws,
-    /// What the plugin writes to its terminal to place the PNG at `png`,
-    /// `cols` by `rows` cells, where its placeholder cells of `id` are.
-    /// `Answer::Text`.
-    Picture {
-        id: u32,
-        cols: u16,
-        rows: u16,
-        png: PathBuf,
-    },
-    /// What takes a picture placed by `Picture` back. `Answer::Text`.
-    PictureGone { id: u32 },
-    /// The checklist item the branch in `dir` was started for.
-    /// `Answer::Value`, `{"note": <the note's ID, or null>, "item": <its
-    /// first line>}`, or `Answer::None`.
-    ItemClaim { dir: PathBuf },
-    /// The items the workspace works next by itself. `Answer::Value`,
-    /// `{"note": <the note's ID>, "items": [<first line>...]}`, or
-    /// `Answer::None` while it works none.
-    Queued,
-    /// Whether work can be started on the item at `line` (from 1) of a
-    /// note's `text`. `Answer::Done`, or `Answer::Text`, why not, to say
-    /// after "that line ".
-    Item { text: String, line: usize },
-    /// The mouse pointer's shape over the plugin's pane, by its CSS cursor
-    /// name (`pointer` the hand, `default` the arrow, `text` the beam,
-    /// `ew-resize`, `ns-resize`), which the workspace shows there in the
-    /// beam's place while the mouse is over the pane; `None` gives the pane
-    /// its beam back. `Answer::Done`, or `Answer::None` with no workspace
-    /// to show it, when the plugin sets its terminal's pointer itself.
-    Pointer { shape: Option<String> },
-    /// What the plugin's pane was loading is ready, `what` naming it
-    /// ("Diff"): the workspace marks the pane's tab as needing you, and
-    /// says so in a notification, while that tab isn't in front.
-    /// `Answer::Done`, or `Answer::None` with no workspace to tell.
-    Ready { what: String },
+    Settings(ask::Settings),
+    Workspace(ask::Workspace),
+    Terminal(ask::Terminal),
+    Desktop(ask::Desktop),
+    Code(ask::Code),
+    Audit(ask::Audit),
+    Claude(ask::Claude),
+    Work(ask::Work),
+}
+
+/// Each capability's asks, as `Action` groups them.
+pub mod ask {
+    use std::path::PathBuf;
+
+    use serde::{Deserialize, Serialize};
+
+    /// The settings the plugin reads.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum Settings {
+        /// One setting's value now. `Answer::Value`.
+        Value { key: String },
+        /// Each of these settings' values as the settings are now, in their
+        /// order, for a plugin that runs long enough to see one change.
+        /// `Answer::Values`.
+        Values { keys: Vec<String> },
+    }
+
+    /// The workspace the plugin runs in, and its pane there.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum Workspace {
+        /// Where the plugin keeps its state and its cache.
+        /// `Answer::Folders`.
+        Folders,
+        /// Whether the plugin runs in a pane of a running workspace.
+        /// `Answer::Flag`.
+        InPane,
+        /// A command of the workspace's server (`say`, `split`,
+        /// `select-pane`, `show`), from the plugin's pane. `Answer::Ran`,
+        /// or `Answer::None` with no workspace to ask.
+        Command { args: Vec<String> },
+        /// What the plugin's pane was loading is ready, `what` naming it
+        /// ("Diff"): the workspace marks the pane's tab as needing you, and
+        /// says so in a notification, while that tab isn't in front.
+        /// `Answer::Done`, or `Answer::None` with no workspace to tell.
+        Ready { what: String },
+    }
+
+    /// The terminal the plugin draws in.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum Terminal {
+        /// What the terminal is given, as words: `pictures` when a picture
+        /// the plugin places is drawn, `round` when the rounded ends of a
+        /// chip are. `Answer::Text`, or `Answer::None` with nobody to say,
+        /// when neither is drawn.
+        Draws,
+        /// What the plugin writes to its terminal to place the PNG at
+        /// `png`, `cols` by `rows` cells, where its placeholder cells of
+        /// `id` are. `Answer::Text`.
+        Picture {
+            id: u32,
+            cols: u16,
+            rows: u16,
+            png: PathBuf,
+        },
+        /// What takes a picture placed by `Picture` back. `Answer::Text`.
+        PictureGone { id: u32 },
+        /// The mouse pointer's shape over the plugin's pane, by its CSS
+        /// cursor name (`pointer` the hand, `default` the arrow, `text` the
+        /// beam, `ew-resize`, `ns-resize`), which the workspace shows there
+        /// in the beam's place while the mouse is over the pane; `None`
+        /// gives the pane its beam back. `Answer::Done`, or `Answer::None`
+        /// with no workspace to show it, when the plugin sets its
+        /// terminal's pointer itself.
+        Pointer { shape: Option<String> },
+    }
+
+    /// The desktop: its clipboard, its viewer and its browser.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum Desktop {
+        /// Text put on the desktop's clipboard. `Answer::Done`.
+        Copy { text: String },
+        /// The text on the desktop's clipboard. `Answer::Text`, or
+        /// `Answer::None` with none, or no way to read it.
+        Paste,
+        /// The picture on the desktop's clipboard written to `file` as a
+        /// PNG. `Answer::Flag`, on when it was.
+        PasteImage { file: PathBuf },
+        /// A file shown in the desktop's viewer (Quick Look).
+        /// `Answer::Done`, or `Answer::None` when it couldn't be.
+        Preview { file: PathBuf },
+        /// The words that say where a link is going while its browser comes
+        /// to the front, for the plugin to show. `Answer::Text`, or
+        /// `Answer::None` while you have turned them off.
+        LinkWords { url: String },
+        /// A link opened in the browser the workspace gives its site,
+        /// waited on until the browser is in front with `watched`.
+        /// `Answer::Flag`, on when the browser was seen to come to the
+        /// front; `Answer::Text`, why it couldn't be opened; `Answer::None`
+        /// with nothing to open links.
+        OpenLink { url: String, watched: bool },
+    }
+
+    /// The code in a directory: its pull request and whose it is.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum Code {
+        /// The pull request the branch in `dir` has on GitHub.
+        /// `Answer::Pr`, or `Answer::None` with no PR, or none known.
+        Pr { dir: PathBuf },
+        /// The number of the pull request the worktree at `dir` was opened
+        /// to review, which its folder carries. `Answer::Number`, or
+        /// `Answer::None` for any other directory.
+        ReviewedPr { dir: PathBuf },
+        /// Whether `dir` holds code someone else wrote that you haven't
+        /// trusted, where nothing of its own may run or be loaded.
+        /// `Answer::Flag`.
+        Untrusted { dir: PathBuf },
+    }
+
+    /// The workspace's request audit.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum Audit {
+        /// A request the plugin makes of a service outside the computer.
+        /// `Answer::Done`.
+        Request {
+            service: String,
+            protocol: String,
+            source: String,
+        },
+        /// A fetch from a git remote of the repository at `dir`, counted
+        /// under the remote's host. `Answer::Done`.
+        Fetch {
+            dir: PathBuf,
+            remote: String,
+            source: String,
+        },
+    }
+
+    /// A Claude the plugin starts for itself.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum Claude {
+        /// The environment of a Claude the plugin starts for itself
+        /// (`claude -p`), so the workspace's own hooks and instructions
+        /// don't ride along. `Answer::Env`.
+        Headless,
+        /// The tab's plan note as context for what the plugin sends
+        /// Claude, while you have turned that on: `plan` a path in the
+        /// notes directory, or `None` for the note of the tab the plugin
+        /// runs in. `Answer::Text`, or `Answer::None`.
+        Plan { plan: Option<String> },
+    }
+
+    /// The work the workspace keeps: notes' checklist items and the
+    /// branches started for them.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "ask", rename_all = "snake_case")]
+    pub enum Work {
+        /// The checklist item the branch in `dir` was started for.
+        /// `Answer::Value`, `{"note": <the note's ID, or null>, "item":
+        /// <its first line>}`, or `Answer::None`.
+        ItemClaim { dir: PathBuf },
+        /// The items the workspace works next by itself. `Answer::Value`,
+        /// `{"note": <the note's ID>, "items": [<first line>...]}`, or
+        /// `Answer::None` while it works none.
+        Queued,
+        /// Whether work can be started on the item at `line` (from 1) of a
+        /// note's `text`. `Answer::Done`, or `Answer::Text`, why not, to
+        /// say after "that line ".
+        Item { text: String, line: usize },
+    }
 }
 
 /// Where a plugin keeps what it writes.
@@ -418,7 +612,7 @@ pub trait Host: Send + Sync {
 
     /// One setting's value now.
     fn setting(&self, key: &str) -> Option<Value> {
-        match self.ask(Action::Setting { key: key.into() }) {
+        match self.ask(Action::Settings(ask::Settings::Value { key: key.into() })) {
             Answer::Value { value } => Some(value),
             _ => None,
         }
@@ -430,39 +624,39 @@ pub trait Host: Send + Sync {
     }
 
     fn folders(&self) -> Option<Folders> {
-        match self.ask(Action::Folders) {
+        match self.ask(Action::Workspace(ask::Workspace::Folders)) {
             Answer::Folders { folders } => Some(folders),
             _ => None,
         }
     }
 
     fn in_pane(&self) -> bool {
-        self.ask(Action::InPane) == Answer::Flag { on: true }
+        self.ask(Action::Workspace(ask::Workspace::InPane)) == Answer::Flag { on: true }
     }
 
     /// Runs a server command: its code, what it printed, what it said went
     /// wrong; `None` with no workspace.
     fn command(&self, args: &[&str]) -> Option<(i32, String, String)> {
         let args = args.iter().map(|a| a.to_string()).collect();
-        match self.ask(Action::Command { args }) {
+        match self.ask(Action::Workspace(ask::Workspace::Command { args })) {
             Answer::Ran { code, out, err } => Some((code, out, err)),
             _ => None,
         }
     }
 
     fn copy(&self, text: &str) {
-        self.ask(Action::Copy { text: text.into() });
+        self.ask(Action::Desktop(ask::Desktop::Copy { text: text.into() }));
     }
 
     fn pr(&self, dir: &Path) -> Option<Pr> {
-        match self.ask(Action::Pr { dir: dir.into() }) {
+        match self.ask(Action::Code(ask::Code::Pr { dir: dir.into() })) {
             Answer::Pr { pr } => Some(pr),
             _ => None,
         }
     }
 
     fn reviewed_pr(&self, dir: &Path) -> Option<u64> {
-        match self.ask(Action::ReviewedPr { dir: dir.into() }) {
+        match self.ask(Action::Code(ask::Code::ReviewedPr { dir: dir.into() })) {
             Answer::Number { number } => Some(number),
             _ => None,
         }
@@ -471,27 +665,28 @@ pub trait Host: Send + Sync {
     /// Whether `dir` holds someone else's code. A host that doesn't say
     /// is taken to say it does.
     fn untrusted(&self, dir: &Path) -> bool {
-        self.ask(Action::Untrusted { dir: dir.into() }) != Answer::Flag { on: false }
+        self.ask(Action::Code(ask::Code::Untrusted { dir: dir.into() }))
+            != Answer::Flag { on: false }
     }
 
     fn count_request(&self, service: &str, protocol: &str, source: &str) {
-        self.ask(Action::Request {
+        self.ask(Action::Audit(ask::Audit::Request {
             service: service.into(),
             protocol: protocol.into(),
             source: source.into(),
-        });
+        }));
     }
 
     fn count_fetch(&self, dir: &Path, remote: &str, source: &str) {
-        self.ask(Action::Fetch {
+        self.ask(Action::Audit(ask::Audit::Fetch {
             dir: dir.into(),
             remote: remote.into(),
             source: source.into(),
-        });
+        }));
     }
 
     fn headless_claude(&self) -> Env {
-        match self.ask(Action::HeadlessClaude) {
+        match self.ask(Action::Claude(ask::Claude::Headless)) {
             Answer::Env { env } => env,
             _ => Env::default(),
         }
@@ -500,7 +695,7 @@ pub trait Host: Send + Sync {
     /// The plan note's text as context, "" for none.
     fn plan(&self, plan: Option<&str>) -> String {
         let plan = plan.map(str::to_string);
-        match self.ask(Action::Plan { plan }) {
+        match self.ask(Action::Claude(ask::Claude::Plan { plan })) {
             Answer::Text { text } => text,
             _ => String::new(),
         }
@@ -509,7 +704,7 @@ pub trait Host: Send + Sync {
     /// Each of these settings as they are now, in their order.
     fn settings(&self, keys: &[&str]) -> Vec<Option<Value>> {
         let asked = keys.iter().map(|k| k.to_string()).collect();
-        match self.ask(Action::Settings { keys: asked }) {
+        match self.ask(Action::Settings(ask::Settings::Values { keys: asked })) {
             Answer::Values { values } if values.len() == keys.len() => values,
             _ => keys.iter().map(|key| self.setting(key)).collect(),
         }
@@ -519,31 +714,35 @@ pub trait Host: Send + Sync {
     /// again); whether a workspace took it.
     fn pointer(&self, shape: Option<&str>) -> bool {
         let shape = shape.map(str::to_string);
-        self.ask(Action::Pointer { shape }) == Answer::Done
+        self.ask(Action::Terminal(ask::Terminal::Pointer { shape })) == Answer::Done
     }
 
     /// Says what the plugin's pane was loading (`what`) is ready.
     fn ready(&self, what: &str) {
-        self.ask(Action::Ready { what: what.into() });
+        self.ask(Action::Workspace(ask::Workspace::Ready {
+            what: what.into(),
+        }));
     }
 
     fn paste(&self) -> Option<String> {
-        match self.ask(Action::Paste) {
+        match self.ask(Action::Desktop(ask::Desktop::Paste)) {
             Answer::Text { text } => Some(text),
             _ => None,
         }
     }
 
     fn paste_image(&self, file: &Path) -> bool {
-        self.ask(Action::PasteImage { file: file.into() }) == Answer::Flag { on: true }
+        self.ask(Action::Desktop(ask::Desktop::PasteImage {
+            file: file.into(),
+        })) == Answer::Flag { on: true }
     }
 
     fn preview(&self, file: &Path) -> bool {
-        self.ask(Action::Preview { file: file.into() }) == Answer::Done
+        self.ask(Action::Desktop(ask::Desktop::Preview { file: file.into() })) == Answer::Done
     }
 
     fn link_words(&self, url: &str) -> Option<String> {
-        match self.ask(Action::LinkWords { url: url.into() }) {
+        match self.ask(Action::Desktop(ask::Desktop::LinkWords { url: url.into() })) {
             Answer::Text { text } => Some(text),
             _ => None,
         }
@@ -553,7 +752,7 @@ pub trait Host: Send + Sync {
     /// or why it couldn't be opened.
     fn open_link(&self, url: &str, watched: bool) -> Result<bool, String> {
         let url = url.to_string();
-        match self.ask(Action::OpenLink { url, watched }) {
+        match self.ask(Action::Desktop(ask::Desktop::OpenLink { url, watched })) {
             Answer::Flag { on } => Ok(on),
             Answer::Text { text } => Err(text),
             _ => Err("nothing here opens a link".into()),
@@ -562,7 +761,7 @@ pub trait Host: Send + Sync {
 
     /// Whether the terminal is given `what` (`pictures`, `round`).
     fn draws(&self, what: &str) -> bool {
-        match self.ask(Action::Draws) {
+        match self.ask(Action::Terminal(ask::Terminal::Draws)) {
             Answer::Text { text } => text.split_whitespace().any(|w| w == what),
             _ => false,
         }
@@ -571,19 +770,19 @@ pub trait Host: Send + Sync {
     /// What places a PNG by its path, "" with nobody to say.
     fn picture(&self, id: u32, cols: u16, rows: u16, png: &Path) -> String {
         let png = png.to_path_buf();
-        match self.ask(Action::Picture {
+        match self.ask(Action::Terminal(ask::Terminal::Picture {
             id,
             cols,
             rows,
             png,
-        }) {
+        })) {
             Answer::Text { text } => text,
             _ => String::new(),
         }
     }
 
     fn picture_gone(&self, id: u32) -> String {
-        match self.ask(Action::PictureGone { id }) {
+        match self.ask(Action::Terminal(ask::Terminal::PictureGone { id })) {
             Answer::Text { text } => text,
             _ => String::new(),
         }
@@ -592,7 +791,7 @@ pub trait Host: Send + Sync {
     /// The note's ID (when the claim has one) and the item the branch in
     /// `dir` was started for.
     fn item_claim(&self, dir: &Path) -> Option<(Option<String>, String)> {
-        match self.ask(Action::ItemClaim { dir: dir.into() }) {
+        match self.ask(Action::Work(ask::Work::ItemClaim { dir: dir.into() })) {
             Answer::Value { value } => Some((
                 value["note"].as_str().map(str::to_string),
                 value["item"].as_str()?.to_string(),
@@ -603,7 +802,7 @@ pub trait Host: Send + Sync {
 
     /// The note's ID and the items worked next, none while none are.
     fn queued(&self) -> Option<(String, Vec<String>)> {
-        match self.ask(Action::Queued) {
+        match self.ask(Action::Work(ask::Work::Queued)) {
             Answer::Value { value } => Some((
                 value["note"].as_str()?.to_string(),
                 value["items"]
@@ -620,7 +819,7 @@ pub trait Host: Send + Sync {
     /// host that doesn't say starts none.
     fn item_refused(&self, text: &str, line: usize) -> Option<String> {
         let text = text.to_string();
-        match self.ask(Action::Item { text, line }) {
+        match self.ask(Action::Work(ask::Work::Item { text, line })) {
             Answer::Done => None,
             Answer::Text { text } => Some(text),
             _ => Some("can't be started here".into()),
@@ -628,17 +827,33 @@ pub trait Host: Send + Sync {
     }
 }
 
-/// A plugin loaded in the workspace's own process.
+/// A plugin as the workspace holds it: one loaded in the workspace's own
+/// process, or the workspace's stand-in for one that runs in a process of
+/// its own. Each does what its manifest says it brings: an app runs its
+/// program (`run`) and takes events (`on`), a feed gives its views' items
+/// (`feed`); what it doesn't bring keeps its default.
 pub trait Plugin: Send + Sync {
     fn manifest(&self) -> Manifest;
 
     /// Runs its program on this terminal, as `program` with `args`, until
     /// it ends.
-    fn run(&self, program: &str, args: Vec<String>, host: Arc<dyn Host>) -> ExitCode;
+    fn run(&self, program: &str, _args: Vec<String>, _host: Arc<dyn Host>) -> ExitCode {
+        eprintln!("{program}: {} has no program to run", self.manifest().name);
+        ExitCode::FAILURE
+    }
 
     /// Takes an event. `Err` says why what it does about the event
     /// couldn't be done, for the workspace to try again later.
-    fn on(&self, event: Event, host: Arc<dyn Host>) -> Result<(), String>;
+    fn on(&self, _event: Event, _host: Arc<dyn Host>) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The items of its view `view`, given the options you set for it.
+    /// Blocks until they are read, so off the workspace's task. `Err` says
+    /// why they couldn't be.
+    fn feed(&self, view: &str, _options: &Value) -> Result<feed::Feed, String> {
+        Err(format!("{} has no view {view}", self.manifest().name))
+    }
 }
 
 #[cfg(test)]
@@ -655,88 +870,89 @@ mod tests {
 
     #[test]
     fn every_type_goes_round_as_json() {
-        round(Manifest {
-            protocol: PROTOCOL_VERSION,
-            name: "diff".into(),
-            version: "0.1.0".into(),
-            settings: vec![
-                Setting::new("diff_story", true),
-                Setting::new("share", "75"),
-            ],
-        });
+        round(
+            Manifest::new("diff", "0.1.0")
+                .command("diff", "The branch's changes")
+                .key("M-d", "Show the branch's changes")
+                .view("github", "Pull requests", 3)
+                .settings(vec![
+                    Setting::new("diff_story", true),
+                    Setting::new("share", "75"),
+                ]),
+        );
         round(Event::Commit {
             dir: "/repo".into(),
             plan: "Plans/Plan - x.md".into(),
         });
         for action in [
-            Action::Setting {
+            Action::Settings(ask::Settings::Value {
                 key: "diff_order".into(),
-            },
-            Action::Folders,
-            Action::InPane,
-            Action::Command {
+            }),
+            Action::Workspace(ask::Workspace::Folders),
+            Action::Workspace(ask::Workspace::InPane),
+            Action::Workspace(ask::Workspace::Command {
                 args: vec!["say".into(), "--".into(), "hello".into()],
-            },
-            Action::Copy {
+            }),
+            Action::Desktop(ask::Desktop::Copy {
                 text: "a\nb".into(),
-            },
-            Action::Pr {
+            }),
+            Action::Code(ask::Code::Pr {
                 dir: "/repo".into(),
-            },
-            Action::ReviewedPr {
+            }),
+            Action::Code(ask::Code::ReviewedPr {
                 dir: "/repo".into(),
-            },
-            Action::Untrusted {
+            }),
+            Action::Code(ask::Code::Untrusted {
                 dir: "/repo".into(),
-            },
-            Action::Request {
+            }),
+            Action::Audit(ask::Audit::Request {
                 service: "Anthropic".into(),
                 protocol: "claude -p".into(),
                 source: "diff story".into(),
-            },
-            Action::Fetch {
+            }),
+            Action::Audit(ask::Audit::Fetch {
                 dir: "/repo".into(),
                 remote: "origin".into(),
                 source: "fetch base".into(),
-            },
-            Action::HeadlessClaude,
-            Action::Plan { plan: None },
-            Action::Plan {
+            }),
+            Action::Claude(ask::Claude::Headless),
+            Action::Claude(ask::Claude::Plan { plan: None }),
+            Action::Claude(ask::Claude::Plan {
                 plan: Some("Plans/Plan - x.md".into()),
-            },
-            Action::Settings {
+            }),
+            Action::Settings(ask::Settings::Values {
                 keys: vec!["notes_images".into()],
-            },
-            Action::Paste,
-            Action::PasteImage {
+            }),
+            Action::Desktop(ask::Desktop::Paste),
+            Action::Desktop(ask::Desktop::PasteImage {
                 file: "/n/a.png".into(),
-            },
-            Action::Preview {
+            }),
+            Action::Desktop(ask::Desktop::Preview {
                 file: "/n/a.png".into(),
-            },
-            Action::LinkWords {
+            }),
+            Action::Desktop(ask::Desktop::LinkWords {
                 url: "https://rfc.example/1".into(),
-            },
-            Action::OpenLink {
+            }),
+            Action::Desktop(ask::Desktop::OpenLink {
                 url: "https://rfc.example/1".into(),
                 watched: true,
-            },
-            Action::Draws,
-            Action::Picture {
+            }),
+            Action::Terminal(ask::Terminal::Draws),
+            Action::Terminal(ask::Terminal::Picture {
                 id: 7,
                 cols: 10,
                 rows: 3,
                 png: "/n/a.png".into(),
-            },
-            Action::PictureGone { id: 7 },
-            Action::ItemClaim {
+            }),
+            Action::Terminal(ask::Terminal::PictureGone { id: 7 }),
+            Action::Work(ask::Work::ItemClaim {
                 dir: "/repo".into(),
-            },
-            Action::Queued,
-            Action::Item {
+            }),
+            Action::Work(ask::Work::Queued),
+            Action::Work(ask::Work::Item {
                 text: "- [ ] one".into(),
                 line: 1,
-            },
+            }),
         ] {
             round(action);
         }
@@ -781,11 +997,11 @@ mod tests {
     #[test]
     fn what_is_said_reads_as_the_json_it_is_documented_as() {
         assert_eq!(
-            serde_json::to_value(Message::new(Action::Setting {
+            serde_json::to_value(Message::new(Action::Settings(ask::Settings::Value {
                 key: "theme".into()
-            }))
+            })))
             .unwrap(),
-            json!({"protocol": 1, "body": {"ask": "setting", "key": "theme"}})
+            json!({"protocol": 2, "body": {"capability": "settings", "ask": "value", "key": "theme"}})
         );
         assert_eq!(
             serde_json::to_value(Answer::Flag { on: false }).unwrap(),
@@ -814,19 +1030,24 @@ mod tests {
                 ours: PROTOCOL_VERSION
             })
         );
-        // This build's own, and an older one's, are read.
+        // This build's own is read, and an older one's of the same shape.
         assert_eq!(
-            Message::<Action>::read(r#"{"protocol":1,"body":{"ask":"folders"}}"#),
-            Ok(Action::Folders)
+            Message::<Action>::read(
+                r#"{"protocol":2,"body":{"capability":"workspace","ask":"folders"}}"#
+            ),
+            Ok(Action::Workspace(ask::Workspace::Folders))
         );
         assert_eq!(
-            Message::<Action>::read(r#"{"protocol":0,"body":{"ask":"in_pane"}}"#),
-            Ok(Action::InPane)
+            Message::<Action>::read(
+                r#"{"protocol":0,"body":{"capability":"workspace","ask":"in_pane"}}"#
+            ),
+            Ok(Action::Workspace(ask::Workspace::InPane))
         );
         for unreadable in [
             "not json",
-            r#"{"body":{"ask":"folders"}}"#,
-            r#"{"protocol":1,"body":{"ask":"nope"}}"#,
+            r#"{"body":{"capability":"workspace","ask":"folders"}}"#,
+            r#"{"protocol":2,"body":{"capability":"workspace","ask":"nope"}}"#,
+            r#"{"protocol":1,"body":{"ask":"folders"}}"#,
         ] {
             assert!(
                 matches!(
@@ -837,12 +1058,7 @@ mod tests {
             );
         }
 
-        let mut manifest = Manifest {
-            protocol: PROTOCOL_VERSION,
-            name: "diff".into(),
-            version: "0.1.0".into(),
-            settings: Vec::new(),
-        };
+        let mut manifest = Manifest::new("diff", "0.1.0");
         assert_eq!(manifest.check(), Ok(()));
         manifest.protocol = newer;
         assert_eq!(
@@ -852,10 +1068,10 @@ mod tests {
                 ours: PROTOCOL_VERSION
             })
         );
-        // A manifest written before `settings` was listed still reads.
+        // A manifest written before its lists were still reads.
         let old: Manifest =
             serde_json::from_str(r#"{"protocol":1,"name":"x","version":"1"}"#).unwrap();
-        assert!(old.settings.is_empty());
+        assert!(old.settings.is_empty() && old.commands.is_empty() && old.sidebar.is_empty());
     }
 
     #[test]
