@@ -5297,6 +5297,7 @@ const out = [];
   button(body, "Disconnect").fire("click");
   await new Promise((r) => setImmediate(r));
   out.push("sent=" + sent.join(","));
+  out.push("screen=" + app.text);
   console.log(out.join("\n"));
 })();
 "#;
@@ -5312,6 +5313,7 @@ const out = [];
             "answers=No,Disconnect*",
             "no=0 menu=null",
             r#"sent=/api/disconnect {"device":"my-phone"}"#,
+            "screen=This phone was disconnectedIt is no longer paired with work. Pair it again to carry on.Pair again",
         ],
         "{out}"
     );

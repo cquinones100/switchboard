@@ -1278,7 +1278,7 @@ function phoneMenu() {
 
 // The question Disconnect this phone asks first, as Close tab's does: No at
 // the left, Disconnect lit at the right; only Disconnect unpairs it, and the
-// pairing screen follows.
+// pairing screen follows, its Pair again waiting for a tap.
 function askDisconnect() {
   state.menu = { pane: null, asking: true };
   const computer = state.me.computer;
@@ -1303,7 +1303,25 @@ async function disconnect() {
   } catch (e) {
     return toast(String(e.message || e), true);
   }
-  await start();
+  // Unpaired, the stream ends and nothing draws over the pairing screen,
+  // which waits for a tap: pairing by itself would open a box on the
+  // computer nobody asked for.
+  state.me.paired = false;
+  state.open = null;
+  if (source) source.close();
+  app.replaceChildren(
+    el(
+      "div",
+      { class: "screen" },
+      el(
+        "div",
+        { class: "center" },
+        el("h1", {}, "This phone was disconnected"),
+        el("p", {}, "It is no longer paired with " + state.me.computer + ". Pair it again to carry on."),
+        el("button", { class: "big", onclick: () => pair() }, "Pair again"),
+      ),
+    ),
+  );
 }
 
 // The question the composer's ■ asks first, as Close tab's does: No at the
