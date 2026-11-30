@@ -128,9 +128,8 @@ function serverBuildIs(build) {
 // finding the server's build differs (as it comes back, or from the
 // stream), it asks the browser for the new worker, which takes over as it
 // installs (sw.js), and then reloads on the tab it had open, its panel or
-// view closed. With no worker controlling the page (the preview serves
-// none), or its worker already the server's build, it reloads without
-// one. The reload waits while something would be lost (`busy`). The build
+// view closed. With no worker controlling the page, or its worker already
+// the server's build, it reloads without one. The reload waits while something would be lost (`busy`). The build
 // it reloaded for is kept for the page's session, so a reload that brought
 // the old page back says the app is behind rather than reloading again.
 const RELOADED = "switchboard-reloaded-for";
@@ -250,7 +249,11 @@ function reloadWhenFree() {
 
 // Asked as the page redraws, as the composer changes and as the app comes
 // back, so the reload comes as soon as nothing holds it. The page's history
-// step is put back to the tab alone, so it opens with no view over it.
+// step is put back to the tab alone, so it opens with no view over it: the
+// tab it had open, or a tapped push's it hasn't opened yet, whose address
+// (the one the service worker sent the page to) is never written over, and
+// whose tap is carried through the reload for the page to open once it has
+// read the tabs.
 function reloadIfFree() {
   if (!reloadWanted || busy()) return;
   reloadWanted = false;
@@ -258,7 +261,9 @@ function reloadIfFree() {
   // The builds it ran told the computer first, so phone.log can say it
   // updated itself; kept alive, it goes as the page unloads.
   fetch("/api/me", { credentials: "same-origin", headers: buildHeader(), keepalive: true }).catch(() => {});
-  history.replaceState(null, "", "#" + (state.open || ""));
+  const tap = addressTap() || (pendingTap && pendingTap.posted) || null;
+  carryTap(tap);
+  setAddress(tap ? tap.tab : state.open || "");
   location.reload();
 }
 
@@ -266,6 +271,7 @@ function reloadIfFree() {
 // page has asked the computer anything.
 if (typeof navigator !== "undefined" && navigator.serviceWorker) {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
+    tellWorkerTook();
     workerTookOver();
     askWorkerBuild().catch(() => {});
     readServerBuild();
@@ -1617,7 +1623,7 @@ async function openTab(n) {
   while (state.chosen.length) drop(0);
   state.full = null;
   state.whole = false;
-  history.replaceState(null, "", "#" + n);
+  setAddress(n);
   slide(false, () => render());
   await loadTurns();
   const tab = current();
@@ -2714,7 +2720,7 @@ function toDrawer() {
   const overAView = history.state && history.state.view;
   if (overAView) return closePanel(() => toDrawer());
   state.open = null;
-  history.replaceState(null, "", "#");
+  setAddress("");
   render();
 }
 
@@ -3839,6 +3845,7 @@ async function reconnect(posted) {
 // closed shows the drawer.
 const TAPPED_MS = 60000;
 let tookTapped = 0; // when the tapped push the page opened last was tapped
+let tookTab = { tab: null, when: 0 }; // that push's tab, and when the page took it
 let tabsFresh = false; // the tabs were read since the page started or came back
 let pendingTap = null; // { posted }: a tapped push's tab to ask for once they are
 
@@ -3874,24 +3881,112 @@ function askWorker(worker, message) {
 async function openTapped(posted) {
   const worker = navigator.serviceWorker && navigator.serviceWorker.controller;
   const kept = worker ? await askWorker(worker, { tapped: true }).catch(() => ({})) : {};
-  // The tap a message named when the worker kept none (it couldn't, or an
-  // older worker doesn't answer).
+  // The tap a message, the address or a reload named when the worker kept
+  // none (it couldn't, its answer was lost, or an older worker doesn't
+  // answer).
   const tapped = kept.tab ? kept : posted || {};
   if (!tapped.tab) return;
-  // Taken off what the worker keeps only now, so an answer that came too late
-  // leaves it for the next ask.
-  if (worker) worker.postMessage({ took: tapped.at });
-  const isFresh = Date.now() - tapped.at <= TAPPED_MS;
-  const isOpenedAlready = tapped.at === tookTapped;
-  if (!isFresh || isOpenedAlready) return;
-  tookTapped = tapped.at;
   const tab = String(tapped.tab);
+  // Taken off what the worker keeps only now, so an answer that came too late
+  // leaves it for the next ask: that tap, or one for the same tab from
+  // before it, which the page's own record of a tap stands for; told once a
+  // worker controls the page when none does yet.
+  tookUntold = { took: tapped.at, tab };
+  tellWorkerTook();
+  const isFresh = Date.now() - tapped.at <= TAPPED_MS;
+  // The page's own record of a tap (its address, or one carried through a
+  // reload) has a time of its own, so a tap for the tab the page took one
+  // for, from before it took it, is that one again.
+  const isTheTapTakenAgain = tab === tookTab.tab && tapped.at <= tookTab.when;
+  const isOpenedAlready = tapped.at === tookTapped || isTheTapTakenAgain;
+  // A tap that opens nothing leaves no address of the worker's behind to
+  // open later, as the app comes back or reloads.
+  const leaveAddress = () => {
+    if (addressOf(location.hash) === tab && state.open !== tab) setAddress(state.open || "");
+  };
+  if (isOpenedAlready) return leaveAddress();
+  tookTapped = tapped.at;
+  tookTab = { tab, when: Date.now() };
+  if (!isFresh) {
+    leaveAddress();
+    return reportTap(tab, !!kept.tab, "old");
+  }
   if (state.tabs.some((t) => number(t) === tab)) {
     // A window opened for the push opened it from its address already.
     if (state.open !== tab) openTab(tab);
+    reportTap(tab, !!kept.tab, "opened");
   } else {
     toDrawer();
+    reportTap(tab, !!kept.tab, "drawer");
   }
+}
+
+// The address the page put there itself (the one it opened at, then each
+// it wrote), and its history step put back to it with no view over it,
+// marked as the page's own, so going back to it is never a tap.
+const addressOf = (hash) => decodeURIComponent((hash || "").replace(/^#/, ""));
+let ownAddress = typeof location === "undefined" ? "" : addressOf(location.hash);
+let addressSeen = null; // { tab, at }: a tap's address, from when it was first seen
+function setAddress(tab) {
+  ownAddress = String(tab);
+  addressSeen = null;
+  history.replaceState({ own: true }, "", "#" + ownAddress);
+}
+
+// The tap the page took that the worker controlling it hasn't been told of.
+let tookUntold = null; // { took, tab }
+function tellWorkerTook() {
+  const worker = navigator.serviceWorker && navigator.serviceWorker.controller;
+  if (!worker || !tookUntold) return;
+  worker.postMessage(tookUntold);
+  tookUntold = null;
+}
+
+// The tab the address names when something other than the page put it
+// there, which is the service worker sending it to a tapped push's tab, on
+// a history step of its own (a step the page wrote, gone back to, is the
+// page's). The time it was first seen stands for the tap's.
+function addressTap() {
+  const tab = addressOf(location.hash);
+  const isPagesOwnStep = !!history.state && (!!history.state.own || !!history.state.view);
+  if (!tab || isPagesOwnStep || tab === ownAddress || tab === (state.open || "")) return null;
+  if (!addressSeen || addressSeen.tab !== tab) addressSeen = { tab, at: Date.now() };
+  return addressSeen;
+}
+
+// A tap carried through a reload for a new build, in the page's session.
+const CARRIED_TAP = "switchboard-carried-tap";
+// With the tab open before it (`was`), which the page starts on, the tap
+// opened only once its age is known.
+function carryTap(tap) {
+  try {
+    if (tap) sessionStorage.setItem(CARRIED_TAP, JSON.stringify({ tab: String(tap.tab), at: tap.at, was: state.open || "" }));
+  } catch (_) {
+    // Without it, the address alone opens the tab.
+  }
+}
+
+function takeCarriedTap() {
+  try {
+    const carried = JSON.parse(sessionStorage.getItem(CARRIED_TAP) || "null");
+    sessionStorage.removeItem(CARRIED_TAP);
+    if (!carried || !carried.tab) return null;
+    return { tab: String(carried.tab), at: Number(carried.at) || Date.now(), was: String(carried.was || "") };
+  } catch (_) {
+    return null;
+  }
+}
+
+// What a tapped push led to, told to the computer once for phone.log, as
+// the page tells it the builds it runs: the tab, whether the worker kept
+// the tap, the worker's build, and what the page did (opened the tab,
+// showed the drawer since it isn't listed, left a tap over a minute old, or
+// found no tab to open).
+function reportTap(tab, kept, did) {
+  const said = [["tab", tab], ["kept", kept ? "yes" : "no"], ["worker", workerBuild || "unknown"], ["did", did]]
+    .map(([k, v]) => k + "=" + encodeURIComponent(v))
+    .join("&");
+  fetch("/api/me", { credentials: "same-origin", headers: { ...buildHeader(), "X-Switchboard-Tap": said }, keepalive: true }).catch(() => {});
 }
 
 // Back to the app: reconnected when paired, else started again when it
@@ -3903,11 +3998,18 @@ function cameBack() {
   // old page back, which would only loop.
   if (failedFor !== reloadFailedFor) failedFor = null;
   reloadIfFree();
-  if (state.me && state.me.paired) reconnect();
+  // The tab the service worker sent the page to, for when its answer is lost.
+  if (state.me && state.me.paired) reconnect(addressTap() || undefined);
   else if (state.unreached) reach();
 }
 
 document.addEventListener("visibilitychange", cameBack);
+// The service worker sending a page that is showing to a tapped push's tab:
+// the tabs read again first, as for its message.
+window.addEventListener("hashchange", () => {
+  const tap = addressTap();
+  if (tap && document.visibilityState !== "hidden" && state.me && state.me.paired) reconnect(tap);
+});
 window.addEventListener("pageshow", (event) => {
   // A page shown the first time is the one start() is opening.
   if (event.persisted) cameBack();
@@ -3924,6 +4026,8 @@ async function offerPush() {
     // an older worker's message has none.
     const data = event.data || {};
     if (data.open) reconnect({ tab: String(data.open), at: data.at || Date.now() });
+    // A push naming no tab opens the app as it was.
+    else if (data.at) reportTap("", false, "nothing");
   });
   if (Notification.permission === "denied") return;
   const subscribe = async () => {
@@ -4004,7 +4108,8 @@ async function start() {
   state.mermaid = !r || r.mermaid !== false;
   state.views = (r && r.views) || null;
   state.lastHeard = Date.now();
-  const wanted = decodeURIComponent(location.hash.slice(1));
+  const carried = takeCarriedTap();
+  const wanted = carried ? carried.was : decodeURIComponent(location.hash.slice(1));
   if (wanted && state.tabs.some((t) => number(t) === wanted)) openTab(wanted);
   else render();
   listen();
@@ -4012,8 +4117,8 @@ async function start() {
   hintPanel();
   offerPush().catch(() => {});
   // Then a tapped push's tab, since a window opened for one may start at "/",
-  // once the tabs are read.
-  wantTapped();
+  // once the tabs are read: the worker's, else one carried through a reload.
+  wantTapped(carried || undefined);
   if (hasTabs) tabsRead();
   catchUp();
 }

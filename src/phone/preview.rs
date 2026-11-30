@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Request, State};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -108,6 +108,12 @@ struct Data {
     /// The two-question tab's step shown and the option chosen for each
     /// question so far (`made_up::theme_prompt`).
     theme: (usize, [Option<u64>; 2]),
+    /// How many new builds the frame's tap with one made wait: the build
+    /// the app is told of and stamped with is the clone's with `+new<n>`
+    /// after it, a newer one each time.
+    newer: u32,
+    /// What each tapped push led to, as the page reported it (`tap::line`).
+    taps: Vec<String>,
 }
 
 impl Data {
@@ -122,6 +128,8 @@ impl Data {
             made: 0,
             resets: 0,
             theme: (0, [None, None]),
+            newer: 0,
+            taps: Vec::new(),
         }
     }
 
@@ -285,6 +293,15 @@ impl Preview {
         self.data.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The build the app is told of: the clone's, or a newer one waiting.
+    fn build(&self) -> String {
+        let build = build_of(&self.dir);
+        match self.data().newer {
+            0 => build,
+            n => format!("{build}+new{n}"),
+        }
+    }
+
     /// `change` made to the data, and the stream sent what it is now.
     fn change<T>(&self, change: impl FnOnce(&mut Data) -> T) -> T {
         let mut data = self.data();
@@ -391,6 +408,7 @@ fn routes(preview: Arc<Preview>) -> Router {
         .route("/preview/frame.js", get(|| frame("frame.js")))
         .route("/preview/frame.css", get(|| frame("frame.css")))
         .route("/preview/reload", get(reloads))
+        .route("/preview/taps", get(taps))
         .route("/preview/{what}", post(control))
         .route("/api/me", get(me))
         .route("/api/tabs", get(tabs))
@@ -507,7 +525,7 @@ async fn app_file(State(preview): State<Arc<Preview>>, name: &'static str) -> Re
         // Stamped with the preview's own build, as the phone server stamps it.
         Ok(bytes) if name == "app.js" => (
             [(header::CONTENT_TYPE, kind)],
-            super::build::stamped(&String::from_utf8_lossy(&bytes), &build_of(&preview.dir)),
+            super::build::stamped(&String::from_utf8_lossy(&bytes), &preview.build()),
         )
             .into_response(),
         Ok(bytes) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
@@ -533,6 +551,11 @@ async fn frame(name: &'static str) -> Response {
         _ => (include_str!("preview/frame.css"), "text/css; charset=utf-8"),
     };
     ([(header::CONTENT_TYPE, kind)], text).into_response()
+}
+
+/// What each tapped push led to so far, for the frame to say.
+async fn taps(State(preview): State<Arc<Preview>>) -> Response {
+    axum::Json(json!({"taps": preview.data().taps})).into_response()
 }
 
 /// The name of each file saved, as server-sent events.
@@ -585,8 +608,8 @@ fn limit(run: &mut Value) {
 }
 
 /// The frame's buttons: a tab starts waiting, a reply arrives, the server
-/// goes offline and comes back, autopilot reaches its spend limit, the data
-/// starts again.
+/// goes offline and comes back, autopilot reaches its spend limit, a new
+/// build waits (for the frame's tap on a push), the data starts again.
 async fn control(State(preview): State<Arc<Preview>>, UrlPath(what): UrlPath<String>) -> Response {
     match what.as_str() {
         "wait" => preview.change(|d| {
@@ -641,23 +664,42 @@ async fn control(State(preview): State<Arc<Preview>>, UrlPath(what): UrlPath<Str
             v["acts"] = json!([]);
             said("Autopilot reached its spend limit")
         }),
+        // Not sent on the stream, as a page iOS froze hears nothing: the
+        // app learns of it as it comes back (or at the stream's next look).
+        "newer" => {
+            preview.data().newer += 1;
+            said("A new build is waiting")
+        }
         "reset" => preview.change(|d| {
-            let resets = d.resets + 1;
+            // The build stays as it is, so the app isn't sent back to an
+            // older one.
+            let (resets, newer) = (d.resets + 1, d.newer);
             *d = Data::new();
             d.resets = resets;
+            d.newer = newer;
             said("The made-up tabs are as they started")
         }),
         _ => (StatusCode::NOT_FOUND, "Not here").into_response(),
     }
 }
 
-async fn me(State(preview): State<Arc<Preview>>) -> Response {
+async fn me(State(preview): State<Arc<Preview>>, headers: HeaderMap) -> Response {
+    // What a tapped push led to, said where the real server's phone.log
+    // would, and kept for the frame to show.
+    if let Some(tap) = headers
+        .get(super::tap::HEADER)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| super::tap::line("preview", h))
+    {
+        eprintln!("phone preview: {tap}");
+        preview.data().taps.push(tap);
+    }
     axum::Json(json!({
         "paired": true,
         "revoked": false,
         "device": "preview",
         "computer": "preview",
-        "build": build_of(&preview.dir),
+        "build": preview.build(),
     }))
     .into_response()
 }
@@ -671,8 +713,8 @@ async fn events(State(preview): State<Arc<Preview>>) -> Response {
     let rx = preview.tabs.subscribe();
     // With the preview's build, as the real stream sends the server's, so
     // a commit in the clone updates the app in the frame.
-    let dir = preview.dir.clone();
-    let build_now = move || build_of(&dir);
+    let from = preview.clone();
+    let build_now = move || from.build();
     let stream = futures_util::stream::unfold((rx, None::<String>), move |(mut rx, sent)| {
         let build_now = build_now.clone();
         async move {

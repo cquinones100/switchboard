@@ -3235,15 +3235,11 @@ run(`tap(300, 100); openTab(number(state.tabs[1])); button = title(state.tabs[1]
     );
 }
 
-/// A tapped push (assets/phone/sw.js's `notificationclick`) and the page
-/// asking for its tab as it starts, comes back or is told (assets/phone/app.js's
-/// `start`, `cameBack` and `offerPush`),
-/// the worker and the page each run in Node with the browser stood in for;
-/// skipped without Node.
-#[test]
-fn a_tapped_pushs_tab_opens_once_as_the_page_comes_back() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/phone");
-    let script = r#"
+/// assets/phone/sw.js run in Node with its caches and clients stood in for,
+/// for the scripts that tap a push: `tap(tab)` taps one, `windows` are the
+/// open pages it finds, `opened` the windows it opened, `listeners` its
+/// events.
+const TAP_WORKER: &str = r#"
 const vm = require("vm");
 const fs = require("fs");
 const path = require("path");
@@ -3280,13 +3276,22 @@ const worker = vm.createContext({
   Response,
   console,
 });
-vm.runInContext(fs.readFileSync(path.join(process.argv[1], "sw.js"), "utf8"), worker);
+vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[1]), "sw.js"), "utf8"), worker);
 const tap = async (tab) => {
   const waits = [];
   listeners.notificationclick({ notification: { close() {}, data: { tab } }, waitUntil: (p) => waits.push(p) });
   await Promise.all(waits);
 };
+"#;
 
+/// A tapped push (assets/phone/sw.js's `notificationclick`) and the page
+/// asking for its tab as it starts, comes back or is told (assets/phone/app.js's
+/// `start`, `cameBack` and `offerPush`),
+/// the worker and the page each run in Node with the browser stood in for;
+/// skipped without Node.
+#[test]
+fn a_tapped_pushs_tab_opens_once_as_the_page_comes_back() {
+    let script = [TAP_WORKER, r#"
 // The page, its worker the one above.
 let now = Date.now();
 let tabsFail = false;
@@ -3320,7 +3325,7 @@ const page = vm.createContext({
   clearTimeout,
   console,
 });
-vm.runInContext(fs.readFileSync(path.join(process.argv[1], "app.js"), "utf8"), page);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), page);
 vm.runInContext(`render = () => {}; listen = () => {}; loadTurns = async () => {};`, page);
 vm.runInContext(`Date.now = () => globalThis.now();`, page);
 page.now = () => now;
@@ -3376,24 +3381,11 @@ const backOn = (open) => openIn(open, () => page.cameBack());
   await tap("5");
   console.log("closed=" + (await backOn("9")));
 })();
-"#;
-    let out = match std::process::Command::new("node")
-        .arg("-e")
-        .arg(script)
-        .arg(&dir)
-        .output()
-    {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return eprintln!("skipped: no node");
-        }
-        result => result.unwrap(),
+"#]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
     };
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{stdout}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(
         lines,
@@ -3413,6 +3405,233 @@ const backOn = (open) => openIn(open, () => page.cameBack());
             "closed=null",
         ],
         "{stdout}"
+    );
+}
+
+/// Pages of assets/phone/app.js in Node for the scripts that tap a push,
+/// after TAP_WORKER: `newPage()` starts one at the shared `location`, which
+/// `history.replaceState` changes and whose `reload()` ends that page (its
+/// requests answer nothing more) and records the address it reloaded at;
+/// the session's storage outlives a reload; `reports` holds each tapped
+/// push's outcome a page sent the computer; `pageListeners` the last page's
+/// worker messages; `ahead` moves the pages' clock on; `controller` is the worker, put back on `serviceWorker`
+/// as a test likes.
+const TAP_PAGES: &str = r##"
+let ahead = 0; // how far the pages' clock is ahead of the worker's
+const reports = [];
+const reloads = [];
+const session = new Map();
+const location = { hash: "", reload: () => reloads.push(location.hash) };
+const controller = {
+  postMessage: (data, ports) => listeners.message({ data, ports: ports || [], waitUntil: () => {} }),
+};
+const pageListeners = {};
+const serviceWorker = {
+  controller,
+  register: async () => ({}),
+  addEventListener: (type, fn) => (pageListeners[type] = fn),
+};
+const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+function newPage() {
+  const self = { ended: false };
+  const fetch = (url, options) => {
+    if (self.ended) return new Promise(() => {});
+    const tap = options && options.headers && options.headers["X-Switchboard-Tap"];
+    if (tap) reports.push(tap);
+    if (url === "/api/me") return answer({ paired: true, build: "dev" });
+    if (url === "/api/tabs") return answer({ live: true, tabs: [{ pane: "%7" }, { pane: "%9" }] });
+    return new Promise(() => {});
+  };
+  const page = vm.createContext({
+    document: { getElementById: () => null, addEventListener: () => {}, visibilityState: "visible" },
+    window: { addEventListener: () => {}, PushManager: {} },
+    location: {
+      get hash() { return location.hash; },
+      reload: () => { self.ended = true; location.reload(); },
+    },
+    history: { replaceState: (_, __, url) => { if (!self.ended) location.hash = url === "#" ? "" : url; } },
+    navigator: { serviceWorker },
+    Notification: { permission: "denied" },
+    sessionStorage: {
+      getItem: (k) => (session.has(k) ? session.get(k) : null),
+      setItem: (k, v) => session.set(k, String(v)),
+      removeItem: (k) => session.delete(k),
+    },
+    fetch,
+    MessageChannel,
+    setTimeout: later,
+    clearTimeout,
+    console,
+  });
+  vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), page);
+  vm.runInContext(`render = () => {}; listen = () => {}; loadTurns = async () => {}; busy = () => false; redrawBuildLine = () => {};`, page);
+  vm.runInContext(`Date.now = () => globalThis.now();`, page);
+  page.now = () => Date.now() + ahead;
+  return page;
+}
+const openNow = (page) => String(vm.runInContext("state.open", page));
+// The open page, sent to the tab by a tap: its message lost, as a frozen
+// page's is, and its address changed.
+const backgrounded = [{ focus: async () => {}, postMessage: () => {}, navigate: async (url) => (location.hash = url.slice(1)) }];
+"##;
+
+/// A push tapped with the app in the background (assets/phone/sw.js's
+/// `notificationclick`, then the page coming back, assets/phone/app.js's
+/// `cameBack`): with a new build waiting, the reload keeps the address the
+/// worker sent the page to and carries the tap, so the page after it opens
+/// the tab even when the worker's answer is lost; without one, the page
+/// opens it from what the worker kept. Each tap's outcome is told to the
+/// computer once and written to phone.log (src/phone/tap.rs), a tap for a
+/// tab since closed showing the drawer, one over a minute old changing
+/// nothing, and the address a tab closed under the page left no tap;
+/// skipped without Node.
+#[test]
+fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged() {
+    let script = [
+        TAP_WORKER,
+        TAP_PAGES,
+        r##"
+(async () => {
+  windows = backgrounded;
+  location.hash = "#9";
+  let page = newPage();
+  await settle();
+  console.log("start=" + openNow(page));
+
+  // A new build waiting: the reload keeps the worker's address and the tap.
+  await tap("7");
+  vm.runInContext("reloadWanted = true", page);
+  page.cameBack();
+  console.log("reloaded at=" + reloads.join(","));
+  // The page after it, its worker's answer lost as a new worker takes over.
+  serviceWorker.controller = null;
+  page = newPage();
+  await settle();
+  console.log("after reload=" + openNow(page));
+  serviceWorker.controller = controller;
+  pageListeners.controllerchange();
+  await settle();
+  // The worker, asked again later, has the same tap, which opens nothing again.
+  vm.runInContext(`openTab("9")`, page);
+  page.cameBack();
+  await settle();
+  console.log("again=" + openNow(page));
+  // Told once a worker controlled the page, the worker kept nothing, so the
+  // page after another reload opens nothing again.
+  page = newPage();
+  await settle();
+  console.log("next page=" + openNow(page));
+
+  // No new build: the worker's kept tap.
+  await tap("7");
+  page.cameBack();
+  await settle();
+  console.log("no build=" + openNow(page));
+
+  // A tab since closed, and a tap over a minute old.
+  await tap("5");
+  page.cameBack();
+  await settle();
+  console.log("closed=" + openNow(page));
+  // The tab open closing under the page leaves its address, which is no tap.
+  vm.runInContext(`openTab("7"); state.open = null;`, page);
+  page.cameBack();
+  await settle();
+  console.log("closed under it=" + openNow(page));
+  // Going back to a step the page wrote itself is no tap either.
+  vm.runInContext(`openTab("9")`, page);
+  page.history.state = { own: true };
+  location.hash = "#7";
+  page.cameBack();
+  await settle();
+  page.history.state = null;
+  location.hash = "#9";
+  console.log("back a step=" + openNow(page));
+  vm.runInContext(`openTab("9")`, page);
+  await tap("7");
+  ahead = 61000;
+  page.cameBack();
+  await settle();
+  console.log("old=" + openNow(page) + " at " + location.hash);
+  // Coming back again opens nothing from the address it left.
+  page.cameBack();
+  await settle();
+  console.log("old again=" + openNow(page));
+  // Over a minute old with a new build waiting: the page after the reload
+  // stays on the tab it had open.
+  await tap("7");
+  vm.runInContext("reloadWanted = true", page);
+  page.cameBack();
+  page = newPage();
+  await settle();
+  console.log("old reload=" + openNow(page));
+  for (const report of reports) console.log("report " + report);
+})();
+"##,
+    ]
+    .concat();
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let (reports, lines): (Vec<&str>, Vec<&str>) =
+        stdout.lines().partition(|l| l.starts_with("report "));
+    assert_eq!(
+        lines,
+        [
+            "start=9",
+            "reloaded at=#7",
+            "after reload=7",
+            "again=9",
+            "next page=9",
+            "no build=7",
+            "closed=null",
+            "closed under it=null",
+            "back a step=9",
+            "old=9 at #9",
+            "old again=9",
+            "old reload=9",
+        ],
+        "{stdout}"
+    );
+    let reports: Vec<&str> = reports
+        .iter()
+        .map(|r| r.trim_start_matches("report "))
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            "tab=7&kept=no&worker=none&did=opened",
+            "tab=7&kept=yes&worker=dev&did=opened",
+            "tab=5&kept=yes&worker=dev&did=drawer",
+            "tab=7&kept=yes&worker=dev&did=old",
+            "tab=7&kept=yes&worker=dev&did=old",
+        ],
+        "{stdout}"
+    );
+
+    // Each as the server writes it.
+    let dir = std::env::temp_dir().join(format!("sb-phone-taps-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for report in &reports {
+        assert!(switchboard::phone::tap::log_in(&dir, "phone", report));
+    }
+    let log = std::fs::read_to_string(dir.join("phone.log")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let said: Vec<&str> = log
+        .lines()
+        .map(|l| l.splitn(3, ' ').nth(2).unwrap())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "phone tapped a push for tab 7: the page opened the tab; its service worker (none) kept nothing",
+            "phone tapped a push for tab 7: the page opened the tab; its service worker (dev) kept the tap",
+            "phone tapped a push for tab 5: the page showed the drawer, since the tab isn't open any more; its service worker (dev) kept the tap",
+            "phone tapped a push for tab 7: the page left it, since it was tapped over a minute before; its service worker (dev) kept the tap",
+            "phone tapped a push for tab 7: the page left it, since it was tapped over a minute before; its service worker (dev) kept the tap",
+        ],
+        "{log}"
     );
 }
 
@@ -3449,12 +3668,23 @@ mod preview_server {
         path: &str,
         body: Option<Value>,
     ) -> (u16, String) {
+        http_with(at, method, path, body, "")
+    }
+
+    /// `http` with `headers`, each line ending in `\r\n`, sent too.
+    fn http_with(
+        at: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        headers: &str,
+    ) -> (u16, String) {
         use std::io::Read;
         let mut stream = std::net::TcpStream::connect(at).unwrap();
         let body = body.map(|b| b.to_string()).unwrap_or_default();
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: {at}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: {at}\r\n{headers}Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -3595,6 +3825,42 @@ mod preview_server {
         assert!(
             stamp.ends_with(me["build"].as_str().unwrap().split('+').next().unwrap()),
             "{me}"
+        );
+    }
+
+    /// The frame's tap with a new build waiting has the app told of a newer
+    /// build (and stamped with it), and what a tapped push led to, as the
+    /// page reports it, is kept for the frame to say.
+    #[test]
+    fn the_preview_waits_a_new_build_and_keeps_what_a_tap_led_to() {
+        let at = preview(&assets());
+        let before = json_of(at, "/api/me")["build"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(http(at, "POST", "/preview/newer", None).0, 200);
+        let newer = format!("{before}+new1");
+        assert_eq!(json_of(at, "/api/me")["build"], newer.as_str());
+        let (_, app) = http(at, "GET", "/app.js", None);
+        assert!(app.contains(&format!("const BUILD = \"{newer}\";")));
+        // Again, a newer one still.
+        assert_eq!(http(at, "POST", "/preview/newer", None).0, 200);
+        assert_eq!(json_of(at, "/api/me")["build"], format!("{before}+new2"));
+
+        assert_eq!(json_of(at, "/preview/taps")["taps"], json!([]));
+        let (status, _) = http_with(
+            at,
+            "GET",
+            "/api/me",
+            None,
+            "X-Switchboard-Tap: tab=7&kept=no&worker=none&did=opened\r\n",
+        );
+        assert_eq!(status, 200);
+        assert_eq!(
+            json_of(at, "/preview/taps")["taps"],
+            json!([
+                "preview tapped a push for tab 7: the page opened the tab; its service worker (none) kept nothing"
+            ])
         );
     }
 

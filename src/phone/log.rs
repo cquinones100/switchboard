@@ -24,8 +24,13 @@ fn file_in(dir: &Path) -> PathBuf {
 
 /// `text` said on stderr and kept in the log.
 pub fn line(text: &str) {
+    said_in(&config::state_dir(), text);
+}
+
+/// `text` said on stderr and kept in the log in `dir`.
+pub fn said_in(dir: &Path, text: &str) {
     eprintln!("phone: {text}");
-    line_in(&config::state_dir(), text);
+    line_in(dir, text);
 }
 
 /// `text` kept in the log in `dir`, with the time.
