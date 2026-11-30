@@ -3535,11 +3535,22 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
   console.log("closed under it=" + openNow(page));
   vm.runInContext(`openTab("9")`, page);
   await tap("7");
-  location.hash = "#9";
   ahead = 61000;
   page.cameBack();
   await settle();
-  console.log("old=" + openNow(page));
+  console.log("old=" + openNow(page) + " at " + location.hash);
+  // Coming back again opens nothing from the address it left.
+  page.cameBack();
+  await settle();
+  console.log("old again=" + openNow(page));
+  // Over a minute old with a new build waiting: the page after the reload
+  // stays on the tab it had open.
+  await tap("7");
+  vm.runInContext("reloadWanted = true", page);
+  page.cameBack();
+  page = newPage();
+  await settle();
+  console.log("old reload=" + openNow(page));
   for (const report of reports) console.log("report " + report);
 })();
 "##,
@@ -3560,7 +3571,9 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
             "no build=7",
             "closed=null",
             "closed under it=null",
-            "old=9",
+            "old=9 at #9",
+            "old again=9",
+            "old reload=9",
         ],
         "{stdout}"
     );
@@ -3574,6 +3587,7 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
             "tab=7&kept=no&worker=none&did=opened",
             "tab=7&kept=yes&worker=dev&did=opened",
             "tab=5&kept=yes&worker=dev&did=drawer",
+            "tab=7&kept=yes&worker=dev&did=old",
             "tab=7&kept=yes&worker=dev&did=old",
         ],
         "{stdout}"
@@ -3598,6 +3612,7 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
             "phone tapped a push for tab 7: the page opened the tab; its service worker (none) kept nothing",
             "phone tapped a push for tab 7: the page opened the tab; its service worker (dev) kept the tap",
             "phone tapped a push for tab 5: the page showed the drawer, since the tab isn't open any more; its service worker (dev) kept the tap",
+            "phone tapped a push for tab 7: the page left it, since it was tapped over a minute before; its service worker (dev) kept the tap",
             "phone tapped a push for tab 7: the page left it, since it was tapped over a minute before; its service worker (dev) kept the tap",
         ],
         "{log}"

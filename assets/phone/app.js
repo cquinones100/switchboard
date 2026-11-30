@@ -3896,10 +3896,18 @@ async function openTapped(posted) {
   // for, from before it took it, is that one again.
   const isTheTapTakenAgain = tab === tookTab.tab && tapped.at <= tookTab.when;
   const isOpenedAlready = tapped.at === tookTapped || isTheTapTakenAgain;
-  if (isOpenedAlready) return;
+  // A tap that opens nothing leaves no address of the worker's behind to
+  // open later, as the app comes back or reloads.
+  const leaveAddress = () => {
+    if (addressOf(location.hash) === tab && state.open !== tab) setAddress(state.open || "");
+  };
+  if (isOpenedAlready) return leaveAddress();
   tookTapped = tapped.at;
-  if (!isFresh) return reportTap(tab, !!kept.tab, "old");
   tookTab = { tab, when: Date.now() };
+  if (!isFresh) {
+    leaveAddress();
+    return reportTap(tab, !!kept.tab, "old");
+  }
   if (state.tabs.some((t) => number(t) === tab)) {
     // A window opened for the push opened it from its address already.
     if (state.open !== tab) openTab(tab);
@@ -3933,9 +3941,11 @@ function addressTap() {
 
 // A tap carried through a reload for a new build, in the page's session.
 const CARRIED_TAP = "switchboard-carried-tap";
+// With the tab open before it (`was`), which the page starts on, the tap
+// opened only once its age is known.
 function carryTap(tap) {
   try {
-    if (tap) sessionStorage.setItem(CARRIED_TAP, JSON.stringify({ tab: String(tap.tab), at: tap.at }));
+    if (tap) sessionStorage.setItem(CARRIED_TAP, JSON.stringify({ tab: String(tap.tab), at: tap.at, was: state.open || "" }));
   } catch (_) {
     // Without it, the address alone opens the tab.
   }
@@ -3945,7 +3955,8 @@ function takeCarriedTap() {
   try {
     const carried = JSON.parse(sessionStorage.getItem(CARRIED_TAP) || "null");
     sessionStorage.removeItem(CARRIED_TAP);
-    return carried && carried.tab ? { tab: String(carried.tab), at: Number(carried.at) || Date.now() } : null;
+    if (!carried || !carried.tab) return null;
+    return { tab: String(carried.tab), at: Number(carried.at) || Date.now(), was: String(carried.was || "") };
   } catch (_) {
     return null;
   }
@@ -4083,7 +4094,7 @@ async function start() {
   state.views = (r && r.views) || null;
   state.lastHeard = Date.now();
   const carried = takeCarriedTap();
-  const wanted = decodeURIComponent(location.hash.slice(1));
+  const wanted = carried ? carried.was : decodeURIComponent(location.hash.slice(1));
   if (wanted && state.tabs.some((t) => number(t) === wanted)) openTab(wanted);
   else render();
   listen();
