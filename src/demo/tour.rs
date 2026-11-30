@@ -96,7 +96,7 @@ pub const STEPS: &[Step] = &[
     Step {
         name: "next-needing-you",
         keys: &["M-a"],
-        wait: "Add a Python",
+        wait: "Push the fix to the PR",
         leave: &["M-2"],
     },
     Step {
