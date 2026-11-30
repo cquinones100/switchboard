@@ -4674,7 +4674,7 @@ impl App {
             // A line of the column with nothing to do takes the cursor,
             // and the page it is in is read, as a line that does does.
             if self.focus != Focus::List && y >= column.y && y < column.bottom() {
-                self.click_reading_row((y - column.y) as usize);
+                self.click_reading_row((y - column.y) as usize, x);
             }
             // The outline taking the keys ends the column's selection.
             self.read_if_reading();

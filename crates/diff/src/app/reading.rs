@@ -2947,12 +2947,13 @@ impl App {
         Act::Redraw
     }
 
-    /// A click on the column's row `row` from its top: the cursor there,
-    /// and the page it is in read.
-    pub(super) fn click_reading_row(&mut self, row: usize) {
+    /// A click on the column's row `row` from its top, at screen column
+    /// `x`: the cursor there, and the page it is in read.
+    pub(super) fn click_reading_row(&mut self, row: usize, x: u16) {
         let n = self.column(self.column_cols()).len();
         let at = (self.reader.top + row).min(n.saturating_sub(1));
         self.reader.cur = at;
+        self.reader.col = usize::from(x.saturating_sub(self.column_rect().x + 1));
         self.follow();
     }
 
