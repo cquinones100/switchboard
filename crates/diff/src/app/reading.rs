@@ -45,6 +45,7 @@ use crate::story::{self, Story};
 use crate::{order, paths, tell, util};
 use switchboard_ui::Theme;
 use switchboard_ui::draw::{cut, put_line, width, wrap};
+use switchboard_ui::input::Key;
 use switchboard_ui::kit::{self, Surface, Tone};
 
 /// The ways the diff shows a story told in chapters.
@@ -181,6 +182,13 @@ pub(super) struct Row {
     bg: Option<ratatui::style::Color>,
 }
 
+impl Row {
+    /// What the row shows, as text.
+    pub(super) fn text(&self) -> String {
+        self.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+}
+
 /// The Story view's own state: the outline's chosen entry, the column's
 /// cursor line and first line, What runs (its chosen step), the
 /// files of tests unfolded, the line a
@@ -190,6 +198,8 @@ pub(super) struct Row {
 pub(super) struct Reader {
     pub(super) item: usize,
     pub(super) cur: usize,
+    /// The cursor's display column on its line, which Vim's motions move.
+    pub(super) col: usize,
     pub(super) top: usize,
     pub(super) run: Option<usize>,
     /// What runs' first step shown, moved sideways by Shift and the
@@ -205,6 +215,8 @@ pub(super) struct Reader {
     outline_top: usize,
     unfolded: HashSet<(usize, String)>,
     pub(super) target: Option<Does>,
+    /// Where the column's cursor was drawn, while the column has the keys.
+    pub(super) cursor_at: Option<(u16, u16)>,
     /// Where a selection of the column's lines started (`v`).
     pub(super) visual: Option<usize>,
     /// The last key was ] or [ alone, so a p or c after it adds nothing.
@@ -1252,6 +1264,23 @@ impl App {
         old_line: (usize, usize),
         changed_only: bool,
     ) -> bool {
+        self.at_rows(new_line, old_line, changed_only, true)
+    }
+
+    /// The cursor on a line of the shown file, changed or not, on the side
+    /// that has it, its fold opened: where gd and gr go. Whether it was
+    /// found.
+    pub(super) fn at_line(&mut self, new_line: (usize, usize), old_line: (usize, usize)) -> bool {
+        self.at_rows(new_line, old_line, false, false)
+    }
+
+    fn at_rows(
+        &mut self,
+        new_line: (usize, usize),
+        old_line: (usize, usize),
+        changed_only: bool,
+        hunk: bool,
+    ) -> bool {
         let Some((changed, rows)) =
             self.current()
                 .and_then(|e| self.files.get(&e.key()))
@@ -1296,7 +1325,7 @@ impl App {
         let Some(i) = found.or_else(|| lines.iter().position(inside)) else {
             return false;
         };
-        if found.is_none() {
+        if found.is_none() && hunk {
             self.say("Its change shows no difference here (only spacing): shown at its lines.");
         }
         if let Line::Pair { old, new, .. } = &lines[i] {
@@ -1579,6 +1608,25 @@ impl App {
     pub(super) fn row_at_cur(&mut self) -> Option<Row> {
         let (cols, cur) = (self.column_cols(), self.reader.cur);
         self.column(cols).get(cur).cloned()
+    }
+
+    /// The column's lines as Vim reads them: each row's words.
+    pub(super) fn column_lines(&mut self) -> Vec<String> {
+        let cols = self.column_cols();
+        self.column(cols).iter().map(Row::text).collect()
+    }
+
+    /// The words of the column's row `i`.
+    pub(super) fn column_text(&mut self, i: usize) -> String {
+        let cols = self.column_cols();
+        self.column(cols).get(i).map(Row::text).unwrap_or_default()
+    }
+
+    /// The outline's entry for where the column is, after Vim moved the
+    /// cursor there.
+    pub(super) fn follow_column(&mut self) {
+        self.keep_reading();
+        self.follow();
     }
 
     /// The outline's entry for where the column is, the section read.
@@ -1904,7 +1952,7 @@ impl App {
     }
 
     /// The cursor kept on a line and in sight.
-    fn keep_reading(&mut self) {
+    pub(super) fn keep_reading(&mut self) {
         let cols = self.column_cols();
         let n = self.column(cols).len();
         let h = self.column_rect().height as usize;
@@ -2677,7 +2725,8 @@ impl App {
     /// A key in the Story view; `None` for one the diff takes anywhere
     /// (closing, the first key of a pair, reading the change again, the
     /// commits, C-w).
-    pub(super) fn story_key(&mut self, key: KeyEvent, count: usize) -> Option<Act> {
+    /// `counted`: the count was typed, not the 1 a key takes without one.
+    pub(super) fn story_key(&mut self, key: KeyEvent, count: usize, counted: bool) -> Option<Act> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let outline = self.focus == Focus::List;
         let page = self.column_rect().height.max(1) as isize;
@@ -2716,7 +2765,9 @@ impl App {
             KeyCode::Char('q' | 'y' | 'g' | 'R' | 'c' | 'E') if !ctrl => return None,
             KeyCode::Char('w') if ctrl => return None,
             KeyCode::F(10) if key.modifiers == KeyModifiers::SHIFT => return None,
-            KeyCode::Char('m') if key.modifiers.is_empty() => self.open_menu(None),
+            // In the column m sets Vim's mark; the outline's opens the menu,
+            // as the file list's does.
+            KeyCode::Char('m') if key.modifiers.is_empty() && outline => self.open_menu(None),
             KeyCode::Esc if outline => return Some(Act::Quit),
             KeyCode::Esc | KeyCode::Tab | KeyCode::BackTab if !outline => self.focus = Focus::List,
             KeyCode::Tab | KeyCode::BackTab => self.focus = Focus::New,
@@ -2731,7 +2782,7 @@ impl App {
                     .map_or(0, |s| s.runs.len().saturating_sub(1));
                 self.go_to_run(self.reader.run.map_or(0, |r| (r + 1).min(last)));
             }
-            KeyCode::Char('h') | KeyCode::Left if !outline && !ctrl => self.focus = Focus::List,
+            KeyCode::Left if !outline && !ctrl => self.focus = Focus::List,
             KeyCode::Char('l') | KeyCode::Right if outline && !ctrl => self.focus = Focus::New,
             // J and K scroll the column from anywhere in the Story view,
             // What runs shown or not, as they scroll the file from the file
@@ -2749,6 +2800,18 @@ impl App {
             KeyCode::Enter | KeyCode::Char('o' | ' ') if outline && !ctrl => {
                 self.read_from_here();
             }
+            KeyCode::Enter | KeyCode::Char('o' | ' ') if !outline && !ctrl => {
+                self.act_on_line(None)
+            }
+            // Home and End the column's first and last line, as in a file.
+            KeyCode::Home if !outline => {
+                return Some(self.story_vim_keys(&[super::ch('g'), super::ch('g')], None));
+            }
+            KeyCode::End if !outline => return Some(self.story_vim_keys(&[super::ch('G')], None)),
+            // The rest of the column's keys are the shared Vim's.
+            _ if !outline && let Some(k) = Key::of_crossterm(&key) => {
+                return Some(self.story_vim_keys(&[k], counted.then_some(count as usize)));
+            }
             _ if let Some(by) = super::nav(&key).and_then(|m| m.along(count)) => {
                 self.move_reading(by)
             }
@@ -2758,7 +2821,6 @@ impl App {
             KeyCode::Char('b') if ctrl => self.move_reading(-page),
             KeyCode::PageDown => self.move_reading(page),
             KeyCode::PageUp => self.move_reading(-page),
-            KeyCode::Enter | KeyCode::Char('o' | ' ') if !ctrl => self.act_on_line(None),
             _ => return Some(Act::Same),
         }
         Some(Act::Redraw)
@@ -2771,7 +2833,12 @@ impl App {
             ('g', 'm') => self.open_map_view(),
             ('g', 'f') => self.show_files(false),
             ('g', 'g') if self.focus == Focus::List => self.choose_item(0),
-            ('g', 'g') => self.move_reading(isize::MIN / 2),
+            ('g', 'g') => {
+                let count = self.count.take();
+                self.story_vim_keys(&[super::ch('g'), super::ch('g')], count);
+            }
+            ('g', 'd') if self.focus != Focus::List => self.go_to_name(true),
+            ('g', 'r') if self.focus != Focus::List => self.go_to_name(false),
             ('y', 'S') => self.copy_story(),
             ('y', 'l') => self.say(
                 "A link to a line is the files' to copy: Enter on the change, Show it in the files, then yl.",
@@ -2862,6 +2929,9 @@ impl App {
             }
             Hit::Line(l) => {
                 self.focus = Focus::New;
+                // The column's Vim cursor where the click is on the line.
+                let x0 = self.column_rect().x + 1;
+                self.reader.col = usize::from(self.up_at.0.saturating_sub(x0));
                 if l == self.reader.cur {
                     self.open_on_up = Some(hit);
                 } else {
@@ -2877,12 +2947,13 @@ impl App {
         Act::Redraw
     }
 
-    /// A click on the column's row `row` from its top: the cursor there,
-    /// and the page it is in read.
-    pub(super) fn click_reading_row(&mut self, row: usize) {
+    /// A click on the column's row `row` from its top, at screen column
+    /// `x`: the cursor there, and the page it is in read.
+    pub(super) fn click_reading_row(&mut self, row: usize, x: u16) {
         let n = self.column(self.column_cols()).len();
         let at = (self.reader.top + row).min(n.saturating_sub(1));
         self.reader.cur = at;
+        self.reader.col = usize::from(x.saturating_sub(self.column_rect().x + 1));
         self.follow();
     }
 
@@ -3110,6 +3181,10 @@ impl App {
                 .reader
                 .visual
                 .is_some_and(|v| (v.min(cur)..=v.max(cur)).contains(&i));
+            if i == cur && self.focus != Focus::List {
+                let col = (self.reader.col as u16).min((cols as u16).saturating_sub(1));
+                self.reader.cursor_at = Some((x0 + col, y));
+            }
             if i == cur || selected {
                 buf.set_style(line, Style::new().bg(Surface::Chosen.color(theme)));
             } else if self.lit == Some(Hit::Line(i)) {

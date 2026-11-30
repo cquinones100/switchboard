@@ -76,6 +76,8 @@ pub(super) enum Choice {
     CopyPlace,
     /// The workspace's picker of the tab's PRs (`press tab-prs`).
     TabPrs,
+    /// A place gd's or gr's picker lists, by its place in `App::picks`.
+    Go(usize),
 }
 
 /// The diff's menu, and what each of its options does.
@@ -839,6 +841,17 @@ impl App {
         });
     }
 
+    /// A box of choices (gd's and gr's pickers), in the middle.
+    pub(super) fn open_box(&mut self, menu: Menu, choices: Vec<Choice>) {
+        let mut look = switchboard_ui::Look::read();
+        look.theme = self.theme();
+        self.menu = Some(Open {
+            menu,
+            choices,
+            look,
+        });
+    }
+
     pub(super) fn draw_menu(&mut self, buf: &mut Buffer) {
         if let Some(Open { menu, look, .. }) = &mut self.menu {
             menu.draw(buf, look);
@@ -905,6 +918,7 @@ impl App {
             Some(Choice::TellAgain) => self.tell_again(),
             Some(Choice::InFiles) => self.show_target(),
             Some(Choice::CopyPlace) => self.copy_target(),
+            Some(Choice::Go(i)) => self.go_to_pick(i),
             Some(Choice::WorkspaceSettings) => {
                 // Mission control's Settings, where the Diff category holds
                 // them; with no server to ask, where they are is said.

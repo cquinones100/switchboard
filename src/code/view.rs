@@ -35,7 +35,7 @@ use switchboard_ui::input::{
     ESC_TIMEOUT, Input, Key, KeyCode, Mouse, MouseButton, MouseKind, Parser,
 };
 use switchboard_ui::screen::Screen;
-use switchboard_vim::{Editor, Effect, Mode, Text};
+use switchboard_vim::{Editor, Effect, Mode, Prompt, Text, Typed};
 use unicode_width::UnicodeWidthChar;
 
 /// The columns a tab takes, to the next stop.
@@ -69,7 +69,7 @@ pub struct Viewer {
     /// The text the colors are for, counted up as it is read again.
     generation: u64,
     /// `/`, `?` or `:` and what is typed after it.
-    prompt: Option<(char, String)>,
+    prompt: Option<Prompt>,
     message: Option<String>,
     /// The first line shown.
     top: usize,
@@ -301,7 +301,7 @@ impl Viewer {
                     });
                 }
                 Effect::Message(text) => self.message = Some(text),
-                Effect::Prompt(c) => self.prompt = Some((c, String::new())),
+                Effect::Prompt(c) => self.prompt = Some(Prompt::new(c)),
                 Effect::Quit | Effect::SaveQuit => self.quit = true,
                 Effect::Jump { from } => {
                     self.jumps.truncate(self.jump_at);
@@ -344,30 +344,18 @@ impl Viewer {
     }
 
     fn prompt_key(&mut self, key: Key) {
-        let Some((kind, typed)) = self.prompt.as_mut() else {
+        let Some(prompt) = self.prompt.as_mut() else {
             return;
         };
-        let kind = *kind;
-        match key.code {
-            KeyCode::Esc => self.prompt = None,
-            KeyCode::Char('c') if key.mods.ctrl => self.prompt = None,
-            KeyCode::Backspace if typed.is_empty() => self.prompt = None,
-            KeyCode::Backspace => {
-                typed.pop();
-            }
-            KeyCode::Char('u') if key.mods.ctrl => typed.clear(),
-            KeyCode::Char(c) if !key.mods.ctrl && !key.mods.alt => typed.push(c),
-            KeyCode::Enter => {
-                let typed = std::mem::take(typed);
-                self.prompt = None;
-                match kind {
-                    ':' => self.editor.ex(&typed),
-                    _ => self.editor.search_for(&typed, kind == '/'),
+        match prompt.key(key) {
+            Typed::Open => {}
+            Typed::Closed => self.prompt = None,
+            Typed::Run => {
+                if let Some(prompt) = self.prompt.take() {
+                    prompt.run(&mut self.editor);
                 }
-                self.editor.prompt_done();
                 self.after_key();
             }
-            _ => {}
         }
     }
 
@@ -681,8 +669,8 @@ impl Viewer {
             y += 1;
         }
         let status = match (&self.prompt, &self.message, self.editor.mode) {
-            (Some((c, typed)), _, _) => {
-                let text = format!("{c}{typed}");
+            (Some(prompt), _, _) => {
+                let text = prompt.line();
                 buf.set_stringn(0, bottom, &text, usize::from(area.width), Style::default());
                 return Some(((text.chars().count() as u16).min(area.width - 1), bottom));
             }

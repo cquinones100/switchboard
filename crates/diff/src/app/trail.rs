@@ -4,6 +4,9 @@
 //! and the bar's ← go back to it and `L` and → forward again. Stepping
 //! (`j` and `k`, scrolling, the wheel, Tab between panes) is no jump, so
 //! moving down a list or a column leaves nothing to go back through.
+//! `gd` and a pick from `gr`'s picker are jumps too, within a file as
+//! well (goto.rs), and Ctrl-O goes back along the trail as `H` does, as
+//! Vim's jump list does; Ctrl-I, which a terminal sends as Tab, stays Tab.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
@@ -20,7 +23,7 @@ const KEPT: usize = 100;
 pub(super) struct Spot {
     mode: Mode,
     files: Place_,
-    reader: (usize, usize, usize),
+    reader: (usize, usize, usize, usize),
     mapper: Mapper,
     talker: Talker,
     focus: Focus,
@@ -54,7 +57,12 @@ impl App {
         Spot {
             mode: self.mode,
             files: self.place(),
-            reader: (self.reader.item, self.reader.cur, self.reader.top),
+            reader: (
+                self.reader.item,
+                self.reader.cur,
+                self.reader.top,
+                self.reader.col,
+            ),
             mapper: self.mapper.clone(),
             talker: self.talker.clone(),
             focus: self.focus,
@@ -84,7 +92,20 @@ impl App {
     /// Where the reader is before a key that may jump.
     pub(super) fn before_key(&mut self, key: &KeyEvent) -> Option<(Where, Spot)> {
         // In the talk the arrows and h and l turn slides, a jump each.
-        let jumps = !Self::steps(key) || self.on_talk();
+        // Vim's keys in the Story view's column only step down it, and so
+        // does what is typed on its search line; ] [ and a pair are jumps.
+        let column_vim = self.on_story()
+            && self.focus != Focus::List
+            && self.pending.is_none()
+            && self.menu.is_none()
+            && self.settings.is_none()
+            && self.history.is_none()
+            && (self.prompt.is_some()
+                || !matches!(
+                    key.code,
+                    KeyCode::Char(']' | '[' | 'g' | 'o' | ' ') | KeyCode::Enter
+                ));
+        let jumps = (!Self::steps(key) && !column_vim) || self.on_talk();
         (jumps && self.change.is_some()).then(|| (self.where_now(), self.trail_spot()))
     }
 
@@ -97,9 +118,13 @@ impl App {
     /// After a key or a click: a jump keeps where it left, and nothing
     /// forward any more.
     pub(super) fn after(&mut self, before: Option<(Where, Spot)>) {
+        let kept = std::mem::take(&mut self.jumped);
         let Some((was, spot)) = before else {
             return;
         };
+        if kept {
+            return;
+        }
         if was != self.where_now() {
             self.back.push(spot);
             if self.back.len() > KEPT {
@@ -109,7 +134,23 @@ impl App {
         }
     }
 
-    /// `H` and `L` on the diff itself, not typed into a box or a filter.
+    /// Where the reader is kept on the trail before a jump the key makes
+    /// itself (gd, gr), which needn't leave the file.
+    pub(super) fn trail_jump(&mut self) {
+        if self.change.is_none() {
+            return;
+        }
+        let spot = self.trail_spot();
+        self.back.push(spot);
+        if self.back.len() > KEPT {
+            self.back.remove(0);
+        }
+        self.ahead.clear();
+        self.jumped = true;
+    }
+
+    /// `H` and `L` on the diff itself, not typed into a box or a filter,
+    /// and Ctrl-O, back as `H`.
     pub(super) fn trail_key(&self, key: &KeyEvent) -> Option<bool> {
         let plain = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
         let free = self.menu.is_none()
@@ -117,8 +158,11 @@ impl App {
             && self.history.is_none()
             && !self.filtering
             && self.pending.is_none()
+            && self.prompt.is_none()
             && !self.vim_waiting();
+        let ctrl_o = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('o');
         match key.code {
+            _ if ctrl_o && free => Some(false),
             KeyCode::Char('H') if plain && free => Some(false),
             KeyCode::Char('L') if plain && free => Some(true),
             _ => None,
@@ -172,10 +216,11 @@ impl App {
                     self.open_story_view();
                 }
                 if self.mode == Mode::Story {
-                    let (item, cur, top) = spot.reader;
+                    let (item, cur, top, col) = spot.reader;
                     self.reader.item = item;
                     self.reader.cur = cur;
                     self.reader.top = top;
+                    self.reader.col = col;
                     self.focus = spot.focus;
                 }
             }

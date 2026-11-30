@@ -5,7 +5,8 @@
 //! (crates/notes/src/editor.rs), which keeps what a note adds on top (Enter
 //! ticking a box, the Format menu, the leader keys, folds, tables, the
 //! plan) and plugs its folds and its own state into the editor through
-//! `Note`.
+//! `Note`. Its prompt (`prompt`) is the line a search or an Ex command
+//! is typed on, which each app draws on its message line.
 //!
 //! It depends on `switchboard-ui` alone, for its keys, never on
 //! `switchboard`, as the plugin boundary in CLAUDE.md asks.
@@ -14,8 +15,10 @@ pub mod doc;
 pub mod editor;
 pub mod marks;
 pub mod places;
+pub mod prompt;
 pub mod text;
 
 pub use doc::{Block, Doc, Folding, Insert, Note, Selection};
 pub use editor::{Editor, Effect, Mode, Register};
+pub use prompt::{Prompt, Typed};
 pub use text::Text;
