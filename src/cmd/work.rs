@@ -1854,7 +1854,7 @@ impl StartWork {
     }
 
     /// `branch` checked as the branch an item lands on in `repo`, as
-    /// "Land on:" checks it (`autopilot_pick_target`): the default branch
+    /// "Land on:" checks it (`Autopilot::pick_target`): the default branch
     /// (empty, or typed by name) always, another only where the repository
     /// lands straight on a branch; kept as the one last picked, and `then`
     /// given it (empty for the default branch). Why not, said otherwise.

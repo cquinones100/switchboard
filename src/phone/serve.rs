@@ -580,7 +580,7 @@ impl Phone {
         }
     }
 
-    /// What `phone_tab_asked` reads off the task, worked out on it.
+    /// What `tab_asked` reads off the task, worked out on it.
     #[allow(clippy::type_complexity)]
     fn tab_read(
         ctx: &dyn Ctx,

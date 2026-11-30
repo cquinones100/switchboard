@@ -1230,7 +1230,7 @@ impl Autopilot {
         });
     }
 
-    /// What `autopilot_start_asked` found, written and answered.
+    /// What `start_asked` found, written and answered.
     fn started(
         &mut self,
         ctx: &mut dyn Ctx,
@@ -2596,7 +2596,7 @@ impl Autopilot {
 
     /// A landed tab closed: with Notes moved beside it (M-e), only its own
     /// panes, so Notes, left alone, goes back to its tab and the tab closes
-    /// (`notes_orphan`); else the tab.
+    /// (`Notes::orphan`); else the tab.
     fn close_tab(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
         let Some(t) = ctx.tab(tab) else {
             return;

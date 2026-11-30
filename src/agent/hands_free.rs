@@ -23,7 +23,7 @@
 //!   and a question marked `[plan]` (`PLAN`), one about what the issue
 //!   says should be built (its steps, its options or its scope), has its
 //!   choice written to the issue by the server too (`plan_choices`,
-//!   src/autopilot/serve.rs's `autopilot_write_decided`); the rest, how
+//!   src/autopilot/serve.rs's `Autopilot::write_decided`); the rest, how
 //!   to run a test or which file to read first, writes nothing to GitHub.
 //! - Stop, on a turn whose last message asks something without saying
 //!   `[always ask]` (what Claude says of a question a rule or skill says

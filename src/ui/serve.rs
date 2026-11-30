@@ -723,7 +723,7 @@ impl Server {
     /// whose pane would have the columns in front, they wait there, hidden
     /// until the tab is in front with nothing over it. In a tab running
     /// Claude, the pictures go to its channel on the phone too
-    /// (`phone_look`), wherever they show here.
+    /// (`Phone::look`), wherever they show here.
     pub fn cmd_look(
         &mut self,
         args: &[String],
@@ -1731,7 +1731,7 @@ impl Server {
             return;
         };
         // Notes brought beside it doesn't count: left alone, it would go
-        // home and take the tab with it (notes_orphan).
+        // home and take the tab with it (Notes::orphan).
         let is_tabs_last_pane = self.tabs.get(&slot.tab).is_some_and(|t| {
             let notes_beside = t.opts.get("@notes_beside").map(String::as_str) == Some("1")
                 && t.opts.get("@notes").map(String::as_str) != Some("1");
