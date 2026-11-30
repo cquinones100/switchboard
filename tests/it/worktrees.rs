@@ -3024,7 +3024,8 @@ fn wt_takes_an_issue_by_its_number_where_the_repository_keeps_its_work_in_github
 fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
     let closing = |from_fork: bool, author: &str| {
         json!([{ "url": "https://github.com/o/r/pull/5", "state": "OPEN", "headRefName": "fix-widget",
-                 "isCrossRepository": from_fork, "author": { "login": author } }])
+                 "isCrossRepository": from_fork, "author": { "login": author },
+                 "repository": { "nameWithOwner": "o/r" } }])
     };
     for (case, nodes, continues) in [
         ("none", json!([]), false),

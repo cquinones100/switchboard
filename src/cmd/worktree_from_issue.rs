@@ -31,7 +31,8 @@
 //! An issue already being worked on elsewhere has an open PR that closes it,
 //! which GitHub lists among the issue's closing references: asked as the
 //! start reads the issue, exactly one open PR of yours in the clone's own
-//! repository has the worktree made on its head branch, fetched from
+//! repository has the worktree made on its head branch (named after it, as
+//! `wtb`'s are, or the worktree already holding it), fetched from
 //! `origin` and tracking it, in place of a new one, recording the issue and
 //! its start on it as on a new branch, `trust::branch_yours_or_listed`
 //! checking its commits, and the prompt naming the PR for /queue-and-clean
@@ -208,7 +209,12 @@ pub fn run(
         OnPr::Continue(pr) => pr.head.clone(),
         _ => format!("issue/{name}"),
     };
-    let mut path = worktree::normalize(&root.join(under).join(format!("issue-{name}")));
+    // A PR's worktree is named after its branch, as `wtb`'s are, so an
+    // earlier worktree of the issue's own branch is never taken for it.
+    let mut path = worktree::normalize(&root.join(under).join(match &on {
+        OnPr::Continue(pr) => pr.head.replace('/', "-"),
+        _ => format!("issue-{name}"),
+    }));
     // The PR's branch checked out already (a worktree `wtb` made, or one an
     // earlier title named) is that worktree's work, reused rather than
     // refused by git once the issue is claimed; in the main clone it is
@@ -224,6 +230,17 @@ pub fn run(
                 pr.url,
                 paths::tilde(&root)
             ));
+        }
+        // One a Claude works in is that Claude's, refused before the claim.
+        if !worktree::live_sessions_in(&held).is_empty() {
+            let why = format!(
+                "Claude is already working in {}, which holds {}, the branch of {}",
+                held.display(),
+                pr.head,
+                pr.url
+            );
+            refused_in_autopilot(&why);
+            return Err(why);
         }
         path = held;
     }
@@ -503,7 +520,10 @@ const CLOSING_PRS: &str = "query($owner: String!, $name: String!, $number: Int!)
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
       closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
-        nodes { url state headRefName isCrossRepository author { login } }
+        nodes {
+          url state headRefName isCrossRepository author { login }
+          repository { nameWithOwner }
+        }
       }
     }
   }
@@ -517,11 +537,12 @@ async fn closing_prs(repo: &github::Repo, number: u64) -> anyhow::Result<(String
         "wt: the issue's PRs",
     )
     .await?;
-    Ok(closing_prs_of(&data))
+    Ok(closing_prs_of(&data, repo))
 }
 
-/// `closing_prs`' answer read: the open ones, with a head branch.
-fn closing_prs_of(data: &serde_json::Value) -> (String, Vec<ClosingPr>) {
+/// `closing_prs`' answer read: the open ones of `repo` itself, with a
+/// head branch (a PR of another repository may close the issue too).
+fn closing_prs_of(data: &serde_json::Value, repo: &github::Repo) -> (String, Vec<ClosingPr>) {
     let text = |v: &serde_json::Value, key: &str| {
         v.get(key)
             .and_then(serde_json::Value::as_str)
@@ -539,7 +560,13 @@ fn closing_prs_of(data: &serde_json::Value) -> (String, Vec<ClosingPr>) {
         .unwrap_or_default();
     let prs = nodes
         .iter()
-        .filter(|n| text(n, "state") == "OPEN" && !text(n, "headRefName").is_empty())
+        .filter(|n| {
+            text(n, "state") == "OPEN"
+                && !text(n, "headRefName").is_empty()
+                && n.get("repository")
+                    .map(|r| text(r, "nameWithOwner"))
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&repo.to_string()))
+        })
         .map(|n| ClosingPr {
             url: text(n, "url"),
             head: text(n, "headRefName"),
@@ -730,21 +757,26 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_keeps_the_open_prs_with_a_head_branch() {
+    fn the_answer_keeps_the_open_prs_of_the_repository_with_a_head_branch() {
+        let repo = github::Repo {
+            owner: "o".into(),
+            name: "r".into(),
+        };
         let data = serde_json::json!({ "viewer": { "login": "me" }, "repository": { "issue": {
             "closedByPullRequestsReferences": { "nodes": [
-                { "url": "u5", "state": "OPEN", "headRefName": "fix-it", "isCrossRepository": false, "author": { "login": "me" } },
-                { "url": "u6", "state": "MERGED", "headRefName": "old", "isCrossRepository": false, "author": { "login": "me" } },
-                { "url": "u7", "state": "OPEN", "headRefName": "f", "isCrossRepository": true, "author": null }
+                { "url": "u5", "state": "OPEN", "headRefName": "fix-it", "isCrossRepository": false, "author": { "login": "me" }, "repository": { "nameWithOwner": "O/R" } },
+                { "url": "u6", "state": "MERGED", "headRefName": "old", "isCrossRepository": false, "author": { "login": "me" }, "repository": { "nameWithOwner": "o/r" } },
+                { "url": "u8", "state": "OPEN", "headRefName": "x", "isCrossRepository": false, "author": { "login": "me" }, "repository": { "nameWithOwner": "o/other" } },
+                { "url": "u7", "state": "OPEN", "headRefName": "f", "isCrossRepository": true, "author": null, "repository": { "nameWithOwner": "o/r" } }
             ] } } } });
-        let (me, prs) = closing_prs_of(&data);
+        let (me, prs) = closing_prs_of(&data, &repo);
         assert_eq!(me, "me");
         assert_eq!(
             prs,
             vec![pr("u5", "fix-it", false, "me"), pr("u7", "f", true, "")]
         );
         assert_eq!(
-            closing_prs_of(&serde_json::json!({})),
+            closing_prs_of(&serde_json::json!({}), &repo),
             (String::new(), vec![])
         );
     }
