@@ -46,95 +46,37 @@ impl Transport for Client {
 
 // ── Socket Mode ─────────────────────────────────────────────────────────────
 
-/// Socket Mode: Slack sends each event down the socket in an envelope,
-/// acknowledged before anything else (see `slack::envelope`). Slack also
-/// asks the app to reconnect now and then (a "disconnect"), and a dropped
-/// connection is opened again, waiting longer after each failure in a row.
-/// Every (re)connection catches up on what was sent while the socket was
-/// down. Runs until the relay stops.
+/// The relay's Socket Mode: every (re)connection catches up on what was
+/// sent while the socket was down. Runs until the relay stops.
 #[cfg(feature = "net")]
 pub async fn socket_mode(cx: super::Cx, app_token: String) {
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite::Message as Ws;
+    use crate::integrations::slack_socket::{Envelope, Socket, socket_loop};
 
-    use super::slack::{Envelope, RECONNECT_DELAYS_MS, envelope};
-
-    let mut failures = 0usize;
-    loop {
-        if cx.life.borrow().stopping {
-            return;
-        }
-        let why = match open_socket(&app_token).await {
-            Err(e) => e.to_string(),
-            Ok(url) => match tokio_tungstenite::connect_async(url.as_str()).await {
-                Err(e) => format!("couldn't connect: {e}"),
-                Ok((mut socket, _)) => {
-                    crate::requests::count("Slack", "WebSocket", "relay: Socket Mode");
-                    while let Some(message) = socket.next().await {
-                        if cx.life.borrow().stopping {
-                            let _ = socket.close(None).await;
-                            return;
-                        }
-                        let text = match message {
-                            Ok(Ws::Text(t)) => t.to_string(),
-                            Ok(Ws::Close(_)) | Err(_) => break,
-                            Ok(_) => continue,
-                        };
-                        let Some((ack, what)) = envelope(&text) else {
-                            continue;
-                        };
-                        if let Some(ack) = ack
-                            && socket.send(Ws::text(ack)).await.is_err()
-                        {
-                            break;
-                        }
-                        match what {
-                            Envelope::Hello => {
-                                failures = 0;
-                                cx.log("Slack: connected");
-                                super::run::on_connect(&cx);
-                            }
-                            Envelope::Disconnect => break,
-                            Envelope::Event { event, team, app } => {
-                                super::run::on_event(&cx, event, team, app)
-                            }
-                            Envelope::Interactive(payload) => {
-                                super::run::on_interactive(&cx, payload)
-                            }
-                            Envelope::Other => {}
-                        }
-                    }
-                    "connection closed".to_string()
-                }
-            },
-        };
-        if cx.life.borrow().stopping {
-            return;
-        }
-        let delay = RECONNECT_DELAYS_MS[failures.min(RECONNECT_DELAYS_MS.len() - 1)];
-        failures += 1;
-        cx.log(&format!("Slack: {why}; reconnecting in {}s", delay / 1000));
-        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-    }
-}
-
-/// The socket's address, from `apps.connections.open` with the app-level
-/// token.
-#[cfg(feature = "net")]
-async fn open_socket(app_token: &str) -> Result<String> {
-    let reply = Client::new(crate::integrations::slack::api_base(), app_token.into())
-        .call(
-            Send::Form,
-            "apps.connections.open",
-            &Value::Null,
-            "relay: apps.connections.open",
-        )
-        .await?;
-    reply
-        .get("url")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| anyhow::anyhow!("apps.connections.open: no address"))
+    let stopping = || cx.life.borrow().stopping;
+    socket_loop(
+        &app_token,
+        "relay",
+        stopping,
+        |_| false,
+        |news| match news {
+            Socket::Envelope(Envelope::Hello) => {
+                cx.log("Slack: connected");
+                super::run::on_connect(&cx);
+            }
+            Socket::Envelope(Envelope::Event {
+                event, team, app, ..
+            }) => super::run::on_event(&cx, event, team, app),
+            Socket::Envelope(Envelope::Interactive(payload)) => {
+                super::run::on_interactive(&cx, payload)
+            }
+            Socket::Envelope(Envelope::Disconnect | Envelope::Other) => {}
+            Socket::Dropped { why, retry_in_ms } => cx.log(&format!(
+                "Slack: {why}; reconnecting in {}s",
+                retry_in_ms / 1000
+            )),
+        },
+    )
+    .await;
 }
 
 #[cfg(not(feature = "net"))]
