@@ -62,8 +62,14 @@ use crate::integrations::github;
 use crate::paths;
 use crate::worktree::{self, Given};
 
+/// `trusted` (`--trusted`) starts on a branch with someone else's commits.
 /// `made` is set once the issue's worktree is made, which claims it.
-pub fn run(given: &Given, number: &str, made: &mut bool) -> Result<ExitCode, String> {
+pub fn run(
+    given: &Given,
+    number: &str,
+    trusted: bool,
+    made: &mut bool,
+) -> Result<ExitCode, String> {
     // A number, or `<owner>/<repo>#<number>` (what autopilot passes), whose
     // repository must be the clone's, so an issue read for one repository
     // never starts in another.
@@ -182,10 +188,13 @@ pub fn run(given: &Given, number: &str, made: &mut bool) -> Result<ExitCode, Str
         .map(|(me, prs)| on_pr(prs, &me))
         .map_err(|e| e.to_string())?;
     // A PR closing several issues is the work of the one its branch was
-    // started for: another of them starts a branch of its own, as before.
+    // started for, as this clone recorded it or its `issue/<number>-` name
+    // says: another of them starts a branch of its own, as before.
     if let OnPr::Continue(pr) = &on
-        && issue_of_branch(&root, &pr.head)
+        && (issue_of_branch(&root, &pr.head)
             .is_some_and(|other| !other.eq_ignore_ascii_case(&issue.reference()))
+            || crate::tickets::github::issue_number_of_branch(&pr.head)
+                .is_some_and(|n| n != number))
     {
         on = OnPr::New;
     }
@@ -279,6 +288,22 @@ pub fn run(given: &Given, number: &str, made: &mut bool) -> Result<ExitCode, Str
                     "{} here has diverged from origin's, the branch of {}; reset it to origin/{} or push it, then start the issue again",
                     pr.head, pr.url, pr.head
                 ));
+            }
+            // Someone else's commits on it refuse it before the claim and
+            // before the local branch moves, as wt refuses any such branch,
+            // unless --trusted.
+            if !trusted {
+                let others = crate::trust::others_on(&root, &fetched, None)?;
+                if !others.is_empty() {
+                    refused_in_autopilot(&format!("{} holds someone else's commits", pr.head));
+                    return Err(format!(
+                        "{}, the branch of {}, has commits beyond the default branch by someone else ({}), whose CLAUDE.md, settings and hooks Claude would load, so Claude isn't started there.\n\
+                         Read them, then run it again with --trusted to open it as your own.",
+                        pr.head,
+                        pr.url,
+                        others.join(", ")
+                    ));
+                }
             }
             fetched
         }
@@ -389,6 +414,7 @@ pub fn run(given: &Given, number: &str, made: &mut bool) -> Result<ExitCode, Str
         // else's commits, would have Claude load what they put there; one
         // cut now from the default branch has only what its start has.
         if (reused || on_its_pr)
+            && !trusted
             && let Err(why) = crate::trust::branch_yours_or_listed(&paths::home(), &path)
         {
             refused_in_autopilot(&format!("{branch} holds someone else's commits"));

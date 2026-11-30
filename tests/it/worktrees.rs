@@ -3032,6 +3032,7 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         ("theirs", closing(false, "them"), false),
         ("yours", closing(false, "me"), true),
         ("held", closing(false, "me"), true),
+        ("others", closing(false, "me"), true),
     ] {
         let answer = move |request: &http::Request| {
             if request.path() == "/graphql" {
@@ -3051,10 +3052,16 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         );
         // The PR's branch, on origin alone, a commit beyond main.
         w.git(&clone, &["switch", "-q", "-c", "fix-widget"]);
-        w.git(
-            &clone,
-            &["commit", "-q", "--allow-empty", "-m", "half done"],
-        );
+        // Others: a collaborator's commit on your PR, refused but with
+        // --trusted.
+        if case == "others" {
+            commit_as_them(&w, &clone);
+        } else {
+            w.git(
+                &clone,
+                &["commit", "-q", "--allow-empty", "-m", "half done"],
+            );
+        }
         w.git(&clone, &["push", "-q", "origin", "fix-widget"]);
         let head = w.git(&clone, &["rev-parse", "HEAD"]);
         w.git(&clone, &["switch", "-q", "main"]);
@@ -3079,17 +3086,33 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         }
 
         let cd = w.path("cd");
-        w.ok(
-            &clone,
-            &[
-                "worktree-from-ticket",
-                "--no-claude",
-                "--cd-file",
-                cd.to_str().unwrap(),
-                "--issue",
-                "12",
-            ],
-        );
+        let mut args = vec![
+            "worktree-from-ticket",
+            "--no-claude",
+            "--cd-file",
+            cd.to_str().unwrap(),
+            "--issue",
+            "12",
+        ];
+        if case == "others" {
+            let refused = w.run(&clone, &args);
+            assert_eq!(refused.status.code(), Some(1), "{case}");
+            assert!(
+                stderr(&refused)
+                    .contains("has commits beyond the default branch by someone else (them@e)"),
+                "{}",
+                stderr(&refused)
+            );
+            assert!(
+                w.git_fails(
+                    &clone,
+                    &["rev-parse", "--verify", "--quiet", "refs/heads/fix-widget"]
+                ),
+                "nothing made before the refusal"
+            );
+            args.push("--trusted");
+        }
+        w.ok(&clone, &args);
         let text = read(&cd);
         let (worktree, prompt) = text.trim_end().split_once('\n').unwrap();
         let worktree = PathBuf::from(worktree);
