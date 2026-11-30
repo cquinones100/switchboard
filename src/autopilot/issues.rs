@@ -638,8 +638,12 @@ pub fn own_claim_id() -> Result<Option<String>> {
     Ok(Some(id))
 }
 
-/// Whether `branch` of `repo` is on GitHub, which a claim's push puts it.
-async fn branch_pushed(repo: &Repo, branch: &str) -> Result<bool> {
+/// Whether `branch` of `repo` has had a push since `since` (seconds):
+/// it is on GitHub with its head committed then or later. A branch on GitHub
+/// before the claim, as an issue's open PR's is, counts only once its head
+/// moves past the claim; one whose head's date can't be read counts as
+/// pushed, as being on GitHub did before.
+async fn branch_pushed(repo: &Repo, branch: &str, since: i64) -> Result<bool> {
     if branch.is_empty()
         || !branch
             .chars()
@@ -655,10 +659,20 @@ async fn branch_pushed(repo: &Repo, branch: &str) -> Result<bool> {
     )
     .await
     {
-        Ok(_) => Ok(true),
+        Ok(found) => Ok(head_since(&found, since)),
         Err(e) if crate::net::kind_of(&e) == Some(&crate::net::ErrorKind::NotFound) => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+/// Whether a branch GitHub answered with has its head committed at
+/// `since` or later, true when its date can't be read.
+fn head_since(branch: &Value, since: i64) -> bool {
+    branch
+        .pointer("/commit/commit/committer/date")
+        .and_then(Value::as_str)
+        .and_then(|d| d.parse::<jiff::Timestamp>().ok())
+        .is_none_or(|t| t.as_second() >= since)
 }
 
 /// Whether a claim made at `at` is old enough to be stale, by `now`
@@ -669,7 +683,7 @@ pub fn old_claim(claim: &Claim, now: i64) -> bool {
 
 /// A claim marked stale when it is old and nothing was pushed on its branch.
 async fn mark_stale(repo: &Repo, claim: &mut Claim, now: i64) -> Result<()> {
-    if old_claim(claim, now) && !branch_pushed(repo, &claim.branch).await? {
+    if old_claim(claim, now) && !branch_pushed(repo, &claim.branch, claim.at).await? {
         claim.stale = true;
     }
     Ok(())
@@ -1853,6 +1867,16 @@ mod tests {
         );
         assert!(!old_claim(&claim, claim.at + STALE_SECS - 1));
         assert!(old_claim(&claim, claim.at + STALE_SECS));
+        // A branch on GitHub before the claim, as an open PR's is, counts
+        // as pushed only once its head is committed after it.
+        let at = |date: &str| json!({ "commit": { "commit": { "committer": { "date": date } } } });
+        let claimed = "2026-01-01T12:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        assert!(!head_since(&at("2026-01-01T11:59:59Z"), claimed));
+        assert!(head_since(&at("2026-01-01T12:00:00Z"), claimed));
+        assert!(head_since(&json!({}), claimed));
         assert_eq!(
             claim_of(&node(json!([{ "name": "autopilot" }])), "me"),
             None

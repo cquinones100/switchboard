@@ -190,7 +190,25 @@ pub fn run(given: &Given, number: &str, made: &mut bool) -> Result<ExitCode, Str
         OnPr::Continue(pr) => pr.head.clone(),
         _ => format!("issue/{name}"),
     };
-    let path = worktree::normalize(&root.join(under).join(format!("issue-{name}")));
+    let mut path = worktree::normalize(&root.join(under).join(format!("issue-{name}")));
+    // The PR's branch checked out already (a worktree `wtb` made, or one an
+    // earlier title named) is that worktree's work, reused rather than
+    // refused by git once the issue is claimed; in the main clone it is
+    // refused here, before anything is written on GitHub.
+    if let OnPr::Continue(pr) = &on
+        && let Some(held) = worktree::holding_branch(&root, &pr.head)
+    {
+        let held = worktree::normalize(&held);
+        if held == worktree::normalize(&root) {
+            return Err(format!(
+                "{}, the branch of {}, is checked out in the main clone ({}); switch the main clone off it, then start the issue again",
+                pr.head,
+                pr.url,
+                paths::tilde(&root)
+            ));
+        }
+        path = held;
+    }
     eprintln!("Issue:    {} {}", issue.reference(), issue.title);
     if let OnPr::Continue(pr) = &on {
         eprintln!("PR:       {}", pr.url);
@@ -489,12 +507,13 @@ pub fn prompt_of(
             url = pr.url,
         ),
         OnPr::Ask(prs) => format!(
-            "Open PRs of yours already close this issue, which are this work and no duplicates of it: {list}. Before building anything, ask me which to continue, even in a hands-free tab; then work on that PR's branch in this worktree (fetched from origin), and land it with /queue-and-clean on that PR, never opening another. ",
+            "Open PRs of yours already close this issue, which are this work and no duplicates of it: {list}. Before building anything, ask me which to continue, with `AskUserQuestion` headed `[always ask]` so a hands-free tab asks it too; then switch this worktree to that PR's branch, fetched from origin, record the issue on it as this branch has it (`git config branch.<its branch>.wtnIssue {reference}`), and land it with /queue-and-clean on that PR, never opening another. ",
             list = prs
                 .iter()
                 .map(|p| format!("{} (branch {})", p.url, p.head))
                 .collect::<Vec<_>>()
                 .join(", "),
+            reference = issue.reference(),
         ),
     };
     let decide = if hands_free {
@@ -676,7 +695,10 @@ mod tests {
             &OnPr::Ask(vec![mine, other]),
         );
         assert!(ask.contains("https://github.com/o/r/pull/5 (branch fix-it), https://github.com/o/r/pull/8 (branch again)"));
-        assert!(ask.contains("ask me which to continue"));
+        assert!(
+            ask.contains("ask me which to continue, with `AskUserQuestion` headed `[always ask]`")
+        );
+        assert!(ask.contains("wtnIssue o/r#12"));
         let new = prompt_of(&issue, "autopilot", true, true, "", None, &OnPr::New);
         assert!(!new.contains("/pull/"));
     }
