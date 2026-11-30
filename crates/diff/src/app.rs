@@ -108,6 +108,7 @@ use crate::host::host;
 use crate::{settings, util};
 
 mod draw;
+mod goto;
 mod map;
 mod own;
 mod page;
@@ -116,6 +117,8 @@ mod select;
 mod talk;
 mod trail;
 mod vim;
+#[cfg(test)]
+mod vim_tests;
 use vim::ch;
 mod width;
 
@@ -281,6 +284,8 @@ pub enum Msg {
     /// The Story column's hunks colored, by the hash of each hunk's
     /// path and lines (`reading::hunk_key`).
     HunksColored(Vec<(u64, Option<reading::HunkColors>)>),
+    /// The diff's files read for gd and gr, by the reading they are for.
+    Sources(u64, Vec<goto::Source>),
     /// What a commit's diff of the history was told, by its number.
     History(u64, Box<Msg>),
     /// What a reading of the change asked for by a setting said, by its
@@ -505,7 +510,15 @@ pub const KEYS: &[(&str, &[KeyRow])] = &[
             ),
             key_row(
                 "/",
-                "filter the file list by path (!word leaves it out); ↵ keeps it, esc clears it",
+                "filter the file list by path (!word leaves it out); ↵ keeps it, esc clears it. In a side of the diff, Vim's search (? back, n N the next)",
+            ),
+            key_row(
+                "gd gr",
+                "in a side of the diff, where a file of the diff defines the name under the cursor, and its uses across the diff's files",
+            ),
+            key_row(
+                "^o",
+                "back to where you were before a jump (gd, a pick from gr), as H",
             ),
             key_row(
                 "c",
@@ -566,6 +579,14 @@ pub const KEYS: &[(&str, &[KeyRow])] = &[
                 "select lines of the column: y then copies their text",
             ),
             key_row("gf", "the page being read in the file view"),
+            key_row(
+                "/ ? n N w $",
+                "in the column, Vim's search and motions, with a cursor that has a column",
+            ),
+            key_row(
+                "gd gr",
+                "in the column, the name's definition and uses in the diff",
+            ),
         ],
     ),
     (
@@ -780,6 +801,21 @@ pub struct App {
     yanked: bool,
     /// The shared Vim the file's sides move by (vim.rs).
     vim: switchboard_vim::Editor,
+    /// The one the Story view's column moves by.
+    story_vim: switchboard_vim::Editor,
+    /// Vim's `/` or `?` line, open on the message line, and whether it
+    /// searches the Story view's column (else the shown file's side).
+    prompt: Option<(switchboard_vim::Prompt, bool)>,
+    /// The diff's files as gd and gr read them (goto.rs), once read, and
+    /// what was asked while they were; the reading they are for, counted
+    /// up as the change is read again.
+    sources: Option<Vec<goto::Source>>,
+    asked: Option<goto::Ask>,
+    sources_read: u64,
+    /// The places gd's or gr's picker lists.
+    picks: Vec<goto::Spot>,
+    /// A jump already kept on the trail by what the key did (gd, gr).
+    jumped: bool,
     /// What the mouse selected (select.rs), the rows of text last drawn,
     /// where its button was pressed, and the last press with how many in a
     /// row it made.
@@ -966,6 +1002,13 @@ impl App {
             list_visual: None,
             yanked: false,
             vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
+            story_vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
+            prompt: None,
+            sources: None,
+            asked: None,
+            sources_read: 0,
+            picks: Vec::new(),
+            jumped: false,
             selection: None,
             spots: Vec::new(),
             pressed: None,
@@ -1127,6 +1170,7 @@ impl App {
         let same_rows = matches!(
             msg,
             Msg::Coloured { .. }
+                | Msg::Sources(..)
                 | Msg::HunksColored(_)
                 | Msg::History(..)
                 | Msg::Heard(_, Heard::Progress(_))
@@ -1150,6 +1194,7 @@ impl App {
                 self.failed = None;
                 if self.change.is_some() {
                     self.files.clear();
+                    self.forget_sources();
                     self.texts
                         .retain(|(commit, _), _| commit != git::INDEX && commit != git::WORK_TREE);
                     self.lines.clear();
@@ -1204,6 +1249,7 @@ impl App {
                 }
             }
             Msg::HunksColored(colored) => self.hunks_colored(colored),
+            Msg::Sources(reading, sources) => self.take_sources(reading, sources),
             Msg::Reloaded(..) => {}
             // One found before the look was turned off is not said.
             Msg::Newer(newer) => {
@@ -1383,6 +1429,7 @@ impl App {
         // Each file's sides read again, the index and the files on disk
         // anew; a commit's text doesn't change.
         self.files.clear();
+        self.forget_sources();
         self.texts
             .retain(|(commit, _), _| commit != git::INDEX && commit != git::WORK_TREE);
         self.lines.clear();
@@ -2589,6 +2636,10 @@ impl App {
             let act = h.app.key(key);
             return self.after_history(act);
         }
+        // Vim's search line has every key while it is open, Ctrl-C closing it.
+        if self.prompt.is_some() {
+            return self.prompt_key(&key);
+        }
         if ctrl && key.code == KeyCode::Char('c') {
             return Act::Quit;
         }
@@ -2600,6 +2651,7 @@ impl App {
             self.filtering = false;
             self.menu = None;
             self.vim = switchboard_vim::Editor::reader(switchboard_vim::Text::default());
+            self.story_vim = switchboard_vim::Editor::reader(switchboard_vim::Text::default());
             return Act::Redraw;
         }
         if ctrl && key.code == KeyCode::Char('n') {
@@ -2708,10 +2760,13 @@ impl App {
             return self.second_key(first, key);
         }
         if self.vim_waiting()
-            && !self.on_story()
             && let Some(key) = Key::of_crossterm(&key)
         {
-            return self.vim_keys(&[key], None);
+            return if self.on_story() {
+                self.story_vim_keys(&[key], None)
+            } else {
+                self.vim_keys(&[key], None)
+            };
         }
         if let KeyCode::Char(c @ '0'..='9') = key.code
             && !ctrl
@@ -2895,6 +2950,8 @@ impl App {
             ('g', 'g') => {
                 return self.vim_keys(&[ch('g'), ch('g')], counted.then_some(count));
             }
+            ('g', 'd') if self.focus != Focus::List => self.go_to_name(true),
+            ('g', 'r') if self.focus != Focus::List => self.go_to_name(false),
             (']', 'c') if self.focus == Focus::List && self.mapped() => self.chapter_jump(1),
             ('[', 'c') if self.focus == Focus::List && self.mapped() => self.chapter_jump(-1),
             (']', 'c') if self.focus == Focus::List => self.page_jump(1),
@@ -5192,7 +5249,7 @@ mod tests {
     use std::path::Path;
     use switchboard_ui::kit::Surface;
 
-    fn opts() -> Options {
+    pub(super) fn opts() -> Options {
         Options {
             order: true,
             story: true,
@@ -5220,7 +5277,7 @@ mod tests {
         }
     }
 
-    fn entry(path: &str, status: char, additions: usize, deletions: usize) -> Entry {
+    pub(super) fn entry(path: &str, status: char, additions: usize, deletions: usize) -> Entry {
         Entry {
             path: path.into(),
             old_path: None,
@@ -5276,7 +5333,7 @@ mod tests {
         app
     }
 
-    fn draw(app: &mut App) -> Buffer {
+    pub(super) fn draw(app: &mut App) -> Buffer {
         // The whole screen: the diff, under its header when it runs alone.
         let rows = app.rows + app.lead();
         let mut buf = Buffer::empty(Rect::new(0, 0, app.cols, rows));
@@ -5284,7 +5341,7 @@ mod tests {
         buf
     }
 
-    fn screen(app: &mut App) -> Vec<String> {
+    pub(super) fn screen(app: &mut App) -> Vec<String> {
         let buf = draw(app);
         (0..buf.area.height)
             .map(|y| {
@@ -5297,7 +5354,7 @@ mod tests {
             .collect()
     }
 
-    fn press(app: &mut App, keys: &str) {
+    pub(super) fn press(app: &mut App, keys: &str) {
         for c in keys.chars() {
             app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
@@ -7419,7 +7476,8 @@ mod tests {
                     let mut app = place(title);
                     // Selecting is in a side of the diff, and h goes along
                     // What runs from the Story view's column.
-                    let in_column = *title == "M-d: the story view" && token == "h";
+                    let in_column = *title == "M-d: the story view"
+                        && ["h", "/", "?", "n", "N", "w", "$", "gd", "gr"].contains(&token);
                     if token == "v" || token == "V" || in_column {
                         app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
                     }
@@ -7832,11 +7890,11 @@ mod tests {
         app
     }
 
-    fn map_app() -> App {
+    pub(super) fn map_app() -> App {
         map_app_with(Options { ..opts() })
     }
 
-    fn enter(app: &mut App) {
+    pub(super) fn enter(app: &mut App) {
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     }
 

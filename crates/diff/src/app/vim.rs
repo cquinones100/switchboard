@@ -3,11 +3,16 @@
 //! file's screen lines on the side with the focus; a key that would change
 //! the text says Vim's E21. The diff's own keys come first: its pairs (`]c`,
 //! `gt`, `zo`, `y`...), `v` and `V`, Left and Right, Enter, Ctrl-E and Ctrl-Y.
+//!
+//! The Story view's column reads with a Vim of its own the same way, over
+//! the column's lines (`story_vim_keys`). `/` and `?` open the shared
+//! prompt (`switchboard_vim::Prompt`) on the message line, searching the
+//! text with the cursor: the shown file's side, or the column.
 
 use switchboard_ui::draw::width;
 use switchboard_ui::input::{Key, KeyCode as KC};
 use switchboard_ui::kit::nav::{self, Move};
-use switchboard_vim::{Effect, Mode, Text};
+use switchboard_vim::{Editor, Effect, Mode, Prompt, Text, Typed};
 
 use super::{Act, App, Cell, Focus, Line};
 
@@ -38,7 +43,85 @@ impl App {
     /// waiting for its character, `m` for its mark), which takes the next
     /// key whatever it is.
     pub(super) fn vim_waiting(&self) -> bool {
-        self.focus != Focus::List && self.vim.pending()
+        let vim = if self.on_story() {
+            &self.story_vim
+        } else {
+            &self.vim
+        };
+        self.focus != Focus::List && vim.pending()
+    }
+
+    /// A key typed on the open prompt: Enter searches with the Vim it was
+    /// opened from.
+    pub(super) fn prompt_key(&mut self, key: &crossterm::event::KeyEvent) -> Act {
+        let (Some((prompt, _)), Some(key)) = (self.prompt.as_mut(), Key::of_crossterm(key)) else {
+            return Act::Same;
+        };
+        match prompt.key(key) {
+            Typed::Open => {}
+            Typed::Closed => self.prompt = None,
+            Typed::Run => {
+                if let Some((prompt, story)) = self.prompt.take() {
+                    return if story {
+                        self.story_vim_run(None, |vim| prompt.run(vim))
+                    } else {
+                        self.vim_run(None, None, |vim| prompt.run(vim))
+                    };
+                }
+            }
+        }
+        Act::Redraw
+    }
+
+    /// The Story view's column: `keys` with the count typed before them,
+    /// on the column's lines, the cursor where Vim takes it.
+    pub(super) fn story_vim_keys(&mut self, keys: &[Key], count: Option<usize>) -> Act {
+        self.story_vim_run(count, |vim| keys.iter().for_each(|k| vim.key(*k)))
+    }
+
+    fn story_vim_run(&mut self, count: Option<usize>, keys: impl FnOnce(&mut Editor)) -> Act {
+        let text = self.column_lines();
+        let Some(last) = text.len().checked_sub(1) else {
+            return Act::Same;
+        };
+        let row = self.reader.cur.min(last);
+        let byte = byte_at(&text[row], self.reader.col);
+        let text = Text::from_lines(&text);
+        if self.story_vim.doc.text != text {
+            self.story_vim.change_outside(|doc| doc.text = text);
+        }
+        if (row, byte) != (self.story_vim.row(), self.story_vim.col()) {
+            self.story_vim.go_to(row, byte);
+        }
+        self.story_vim.top = self.reader.top;
+        self.story_vim.height = usize::from(self.column_rect().height).max(1);
+        self.story_vim.begin();
+        if let Some(count) = count {
+            count
+                .to_string()
+                .chars()
+                .for_each(|d| self.story_vim.key(ch(d)));
+        }
+        keys(&mut self.story_vim);
+        self.story_vim.end();
+        for effect in self.story_vim.effects() {
+            match effect {
+                Effect::Message(words) => self.say(words),
+                Effect::Prompt(c) => self.prompt = Some((Prompt::new(c), true)),
+                _ => {}
+            }
+        }
+        // The column's own v selects its lines.
+        if matches!(self.story_vim.mode, Mode::Visual { .. }) {
+            self.story_vim.leave_visual();
+        }
+        self.story_vim.center = false;
+        let (to, byte) = (self.story_vim.row(), self.story_vim.col());
+        let line = self.story_vim.line();
+        self.reader.cur = to;
+        self.reader.col = width(&line[..byte.min(line.len())]);
+        self.follow_column();
+        Act::Redraw
     }
 
     /// A screen of the shown file from the list (Ctrl-F, Ctrl-B and the
@@ -56,6 +139,19 @@ impl App {
     /// `keys` on the side with the focus, with the count typed before them: the cursor goes
     /// where Vim takes it and the view follows.
     pub(super) fn vim_keys(&mut self, keys: &[Key], count: Option<usize>) -> Act {
+        self.vim_run(count, keys.last().copied(), |vim| {
+            keys.iter().for_each(|k| vim.key(*k))
+        })
+    }
+
+    /// What `keys` does to the side with the focus's Vim, `last` the key
+    /// typed last, if one was.
+    fn vim_run(
+        &mut self,
+        count: Option<usize>,
+        last_key: Option<Key>,
+        keys: impl FnOnce(&mut Editor),
+    ) -> Act {
         let text = self.side_text(self.focus == Focus::New);
         let Some(last) = text.len().checked_sub(1) else {
             return Act::Same;
@@ -78,13 +174,13 @@ impl App {
         if let Some(count) = count {
             count.to_string().chars().for_each(|d| self.vim.key(ch(d)));
         }
-        for key in keys {
-            self.vim.key(*key);
-        }
+        keys(&mut self.vim);
         self.vim.end();
         for effect in self.vim.effects() {
-            if let Effect::Message(words) = effect {
-                self.say(words);
+            match effect {
+                Effect::Message(words) => self.say(words),
+                Effect::Prompt(c) => self.prompt = Some((Prompt::new(c), false)),
+                _ => {}
             }
         }
         // The diff's own `v` selects; Vim's would show nowhere.
@@ -94,10 +190,10 @@ impl App {
         self.vim.center = false;
         let (to, byte) = (self.vim.row(), self.vim.col());
         let line = self.vim.line();
-        let down = keys.last().is_some_and(|k| {
+        let down = last_key.is_some_and(|k| {
             let pages = matches!(k.code, KC::PageDown)
                 || k.mods.ctrl && matches!(k.code, KC::Char('d' | 'f'));
-            pages || nav::step(*k) == Some(Move::Down)
+            pages || nav::step(k) == Some(Move::Down)
         });
         if down && to == row && at_end && !self.said_end {
             self.said_end = true;

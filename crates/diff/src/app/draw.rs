@@ -59,6 +59,25 @@ impl App {
         cursor
     }
 
+    /// Vim's search line, open, in the message's box: where the cursor
+    /// goes, at the end of what is typed.
+    fn draw_prompt(&self, buf: &mut Buffer) -> Option<(u16, u16)> {
+        let (prompt, _) = self.prompt.as_ref()?;
+        let line = prompt.line();
+        let lines = [BoxLine::text(
+            line.clone(),
+            Style::new().fg(Color::Indexed(252)),
+        )];
+        let mut spec = BoxSpec::new("", &lines);
+        spec.width = 30;
+        spec.place = Place::Center;
+        spec.closes = false;
+        let drawn = draw_box(buf, &spec, &switchboard_ui::Look::default());
+        let &(y, _) = drawn.rows.first()?;
+        let x = drawn.inner.x + 1 + width(&line) as u16;
+        Some((x.min(drawn.inner.right().saturating_sub(1)), y))
+    }
+
     /// The message in its box over the screen; whether there is one.
     fn draw_message(&self, buf: &mut Buffer) -> bool {
         let Some((text, _)) = &self.message else {
@@ -178,8 +197,16 @@ impl App {
             self.draw_menu(buf);
             cursor = None;
         }
-        if self.focus == Focus::List || self.on_story() {
+        let story_cursor = self.reader.cursor_at.take();
+        if self.focus == Focus::List {
             cursor = None;
+        } else if self.on_story() {
+            cursor = story_cursor;
+        }
+        if self.menu.is_none()
+            && let Some(at) = self.draw_prompt(buf)
+        {
+            cursor = Some(at);
         }
         cursor
     }

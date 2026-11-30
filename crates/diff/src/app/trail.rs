@@ -4,6 +4,9 @@
 //! and the bar's ← go back to it and `L` and → forward again. Stepping
 //! (`j` and `k`, scrolling, the wheel, Tab between panes) is no jump, so
 //! moving down a list or a column leaves nothing to go back through.
+//! `gd` and a pick from `gr`'s picker are jumps too, within a file as
+//! well (goto.rs), and Ctrl-O goes back along the trail as `H` does, as
+//! Vim's jump list does; Ctrl-I, which a terminal sends as Tab, stays Tab.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
@@ -97,9 +100,13 @@ impl App {
     /// After a key or a click: a jump keeps where it left, and nothing
     /// forward any more.
     pub(super) fn after(&mut self, before: Option<(Where, Spot)>) {
+        let kept = std::mem::take(&mut self.jumped);
         let Some((was, spot)) = before else {
             return;
         };
+        if kept {
+            return;
+        }
         if was != self.where_now() {
             self.back.push(spot);
             if self.back.len() > KEPT {
@@ -109,7 +116,23 @@ impl App {
         }
     }
 
-    /// `H` and `L` on the diff itself, not typed into a box or a filter.
+    /// Where the reader is kept on the trail before a jump the key makes
+    /// itself (gd, gr), which needn't leave the file.
+    pub(super) fn trail_jump(&mut self) {
+        if self.change.is_none() {
+            return;
+        }
+        let spot = self.trail_spot();
+        self.back.push(spot);
+        if self.back.len() > KEPT {
+            self.back.remove(0);
+        }
+        self.ahead.clear();
+        self.jumped = true;
+    }
+
+    /// `H` and `L` on the diff itself, not typed into a box or a filter,
+    /// and Ctrl-O, back as `H`.
     pub(super) fn trail_key(&self, key: &KeyEvent) -> Option<bool> {
         let plain = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
         let free = self.menu.is_none()
@@ -117,8 +140,11 @@ impl App {
             && self.history.is_none()
             && !self.filtering
             && self.pending.is_none()
+            && self.prompt.is_none()
             && !self.vim_waiting();
+        let ctrl_o = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('o');
         match key.code {
+            _ if ctrl_o && free => Some(false),
             KeyCode::Char('H') if plain && free => Some(false),
             KeyCode::Char('L') if plain && free => Some(true),
             _ => None,
