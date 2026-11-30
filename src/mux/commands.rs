@@ -267,7 +267,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "pin",
-        "pin [-t pane] [-s from] [-u]: the tab of a pane running Claude pinned at the top of Needs you, as M-f pins it, or unpinned with -u; refused for a pane not running Claude; -s names who asked (phone), written in the server's log",
+        "pin [-t pane] [-s from] [-u]: the tab of a pane running Claude flagged, filed under Flagged as M-f files it, or unpinned with -u; refused for a pane not running Claude; -s names who asked (phone), written in the server's log",
     ),
     (
         "stop",

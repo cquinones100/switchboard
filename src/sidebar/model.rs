@@ -209,7 +209,7 @@ pub struct TabModel {
     pub from_repo: Option<String>,
     pub color: Option<Rgb>,
     pub state: TabState,
-    /// Pinned by hand (M-f) as needing you, until unpinned.
+    /// Flagged by hand (M-f) to come back to, under Flagged until unflagged.
     pub pinned: bool,
     /// A status set by hand ("Set its status…", `@tab_status`): the stage
     /// you chose, and the one Switchboard read as you chose it, which holds
@@ -423,7 +423,7 @@ impl Rules {
     }
 }
 
-/// A reminder come due: it needs you as a pin does, until you go to the tab.
+/// A reminder come due: it needs you until you go to the tab.
 pub fn reminder_due(tab: &TabModel, r: &Rules) -> bool {
     r.reminders && tab.remind_at.is_some_and(|at| at * 1000 <= r.now_ms)
 }
@@ -435,11 +435,10 @@ pub fn reminder_later(tab: &TabModel, r: &Rules) -> bool {
     r.reminders && tab.remind_at.is_some_and(|at| at * 1000 > r.now_ms)
 }
 
-/// Whether a tab needs you: pinned, a reminder come due, what it loaded
-/// ready, or Claude waiting on you or finished there.
+/// Whether a tab needs you: a reminder come due, what it loaded ready, or
+/// Claude waiting on you or finished there.
 pub fn needs_tab(tab: &TabModel, r: &Rules) -> bool {
-    tab.pinned
-        || reminder_due(tab, r)
+    reminder_due(tab, r)
         || tab.ready.is_some()
         || matches!(tab.state, TabState::Waiting | TabState::Done)
 }
@@ -466,10 +465,10 @@ fn by_number(a: &TabModel, b: &TabModel) -> Ordering {
     a.index.cmp(&b.index).then(a.place.cmp(&b.place))
 }
 
-/// In Needs you, the tabs you pinned come first (you marked them yourself),
-/// with the reminders come due.
-pub fn pinned_first(a: &TabModel, b: &TabModel, r: &Rules) -> Ordering {
-    let first = |t: &TabModel| t.pinned || reminder_due(t, r);
+/// In Needs you, the reminders come due first (you set them yourself),
+/// then by need.
+pub fn reminders_first(a: &TabModel, b: &TabModel, r: &Rules) -> Ordering {
+    let first = |t: &TabModel| reminder_due(t, r);
     first(b).cmp(&first(a)).then_with(|| by_need(a, b))
 }
 
@@ -531,6 +530,8 @@ fn landing_order(a: &TabModel, b: &TabModel) -> Ordering {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Stage {
     Needs,
+    /// The tabs you flagged (M-f) to come back to, whatever Claude does.
+    Flagged,
     Failing,
     Working,
     Monitoring,
@@ -554,8 +555,9 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const ALL: [Stage; 17] = [
+    pub const ALL: [Stage; 18] = [
         Stage::Needs,
+        Stage::Flagged,
         Stage::Failing,
         Stage::Working,
         Stage::Monitoring,
@@ -577,6 +579,7 @@ impl Stage {
     pub fn key(self) -> &'static str {
         match self {
             Stage::Needs => "needs",
+            Stage::Flagged => "flagged",
             Stage::Failing => "failing",
             Stage::Working => "working",
             Stage::Monitoring => "monitoring",
@@ -604,6 +607,7 @@ impl Stage {
     pub fn title(self) -> &'static str {
         match self {
             Stage::Needs => "Needs you",
+            Stage::Flagged => "Flagged",
             Stage::Failing => "Build failing",
             Stage::Working => "Working",
             Stage::Monitoring => "Monitoring",
@@ -627,6 +631,7 @@ impl Stage {
     pub fn color(self) -> Badge {
         match self {
             Stage::Needs => Badge::Waiting,
+            Stage::Flagged => Badge::Pinned,
             Stage::Failing => Badge::Failing,
             Stage::Working => Badge::Working,
             Stage::Monitoring => Badge::Monitor,
@@ -656,7 +661,7 @@ impl Stage {
 
     fn order(self, a: &TabModel, b: &TabModel, r: &Rules) -> Ordering {
         match self {
-            Stage::Needs => pinned_first(a, b, r),
+            Stage::Needs => reminders_first(a, b, r),
             Stage::Queued => queue_order(a, b),
             Stage::Landing => landing_order(a, b),
             // By the stage each would have had, then as that stage orders.
@@ -720,9 +725,9 @@ pub const SETTABLE: [Stage; 15] = [
 ];
 
 /// The status you set, while it holds: until Switchboard's own reading of
-/// the tab moves from the one it had as you set it. A pin keeps the tab
-/// under Needs you, and a reminder under Reminders or, come due, Needs
-/// you, whatever you set.
+/// the tab moves from the one it had as you set it. A flag keeps the tab
+/// under Flagged, and a reminder under Reminders or, come due, Needs you,
+/// whatever you set.
 pub fn by_hand(tab: &TabModel, r: &Rules) -> Option<Stage> {
     let (chosen, read) = tab.by_hand?;
     let reminded = reminder_due(tab, r) || reminder_later(tab, r);
@@ -749,12 +754,16 @@ pub fn by_hand_of(value: &str) -> Option<(Stage, Stage)> {
     Some((Stage::from_key(chosen)?, Stage::from_key(read)?))
 }
 
-/// The stage a tab is in by what it is doing: Needs you first, then its
-/// PR's place, then the loop it is running, then its state, so a
+/// The stage a tab is in by what it is doing: Needs you for a reminder
+/// come due, then Flagged for one you flagged, whatever Claude does there,
+/// then Needs you, then its PR's place, then the loop it is running, then its state, so a
 /// queue-and-clean watching a queued PR shows the PR's place. A merged
 /// tab is Merged only while it does nothing: at work again, or watching
 /// something, it is filed as any tab doing that is.
 pub fn own_stage(tab: &TabModel, r: &Rules) -> Stage {
+    if tab.pinned && !reminder_due(tab, r) {
+        return Stage::Flagged;
+    }
     if needs_tab(tab, r) {
         return Stage::Needs;
     }
@@ -867,15 +876,19 @@ pub fn sidebar_order<'a>(
         .collect()
 }
 
-/// The tabs under Needs you, in the order the sidebar lists them: what M-a
-/// walks.
+/// The tabs under Needs you, then those under Flagged, in the order the
+/// sidebar lists them: what M-a walks first, and what the sidebar and
+/// mission control count as needing you.
 pub fn needs_you<'a>(tabs: &'a [TabModel], r: &Rules) -> Vec<&'a TabModel> {
-    let mut needs: Vec<&TabModel> = tabs
-        .iter()
-        .filter(|t| stage_of(t, r) == Stage::Needs)
-        .collect();
-    needs.sort_by(|a, b| pinned_first(a, b, r));
-    needs
+    [Stage::Needs, Stage::Flagged]
+        .into_iter()
+        .flat_map(|stage| {
+            let mut in_it: Vec<&TabModel> =
+                tabs.iter().filter(|t| stage_of(t, r) == stage).collect();
+            in_it.sort_by(|a, b| stage.order(a, b, r));
+            in_it
+        })
+        .collect()
 }
 
 /// The tabs under Idle, in the order the sidebar lists them: what M-A
@@ -2011,19 +2024,39 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn pinned_tabs_lead_needs_you_whatever_claude_does() {
+    fn flagged_tabs_are_a_group_below_needs_you_whatever_claude_does() {
         let r = rules();
-        let mut waiting = tab(1, "waiting long", TabState::Waiting);
-        waiting.since = Some(10);
-        let mut pinned = tab(2, "pinned", TabState::Idle);
+        let mut pinned = tab(1, "pinned", TabState::Idle);
         pinned.pinned = true;
-        let mut done = tab(3, "done", TabState::Done);
-        done.since = Some(20);
-        let tabs = vec![waiting, pinned.clone(), done];
+        let mut asking_flagged = tab(2, "flagged asking", TabState::Waiting);
+        asking_flagged.pinned = true;
+        asking_flagged.since = Some(5);
+        let mut waiting = tab(3, "waiting", TabState::Waiting);
+        waiting.since = Some(10);
+        let tabs = vec![pinned.clone(), asking_flagged, waiting];
         assert_eq!(
-            names(&grouped(&tabs, None, &r))[0],
-            ("Needs you", v(&["pinned", "waiting long", "done"]))
+            names(&grouped(&tabs, None, &r)),
+            vec![
+                ("Needs you", v(&["waiting"])),
+                ("Flagged", v(&["pinned", "flagged asking"])),
+            ]
         );
+        // M-a walks Needs you first, then the flagged tabs.
+        let walked: Vec<&str> = needs_you(&tabs, &r)
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(walked, ["waiting", "pinned", "flagged asking"]);
+        assert_eq!(Stage::Flagged.color(), Badge::Pinned);
+        assert_eq!(Stage::from_key("flagged"), Some(Stage::Flagged));
+        // Unflagged, a tab goes back where Switchboard files it.
+        let mut unflagged = tabs[1].clone();
+        unflagged.pinned = false;
+        assert_eq!(stage_of(&unflagged, &r), Stage::Needs);
+        // A reminder come due on a flagged tab takes it to Needs you.
+        let mut due = pinned.clone();
+        due.remind_at = Some(r.now_secs() - 5);
+        assert_eq!(stage_of(&due, &r), Stage::Needs);
         for state in [TabState::Waiting, TabState::Done, TabState::Working] {
             let t = TabModel {
                 state,
@@ -2112,7 +2145,7 @@ pub(crate) mod tests {
             ..t.clone()
         };
         assert_eq!(stage_of(&merged, &r), Stage::Merged);
-        // Come due, it needs you, with the pinned ones first.
+        // Come due, it needs you, ahead of the tabs waiting on you.
         let mut due = t.clone();
         due.remind_at = Some(now - 5);
         let mut waiting = tab(99, "waiting", TabState::Waiting);
@@ -2304,7 +2337,7 @@ pub(crate) mod tests {
         let tabs = vec![
             (tab(1, "waiting", TabState::Waiting), Stage::Needs),
             (tab(2, "done", TabState::Done), Stage::Needs),
-            (pinned, Stage::Needs),
+            (pinned, Stage::Flagged),
             (due, Stage::Needs),
             (later, Stage::Later),
             (landing(6, "landing", true), Stage::Landing),
@@ -2417,7 +2450,7 @@ pub(crate) mod tests {
         let mut t = tab(5, "x", TabState::Idle);
         t.by_hand = Some((Stage::Review, Stage::Idle));
         t.pinned = true;
-        assert_eq!(stage_of(&t, &r), Stage::Needs);
+        assert_eq!(stage_of(&t, &r), Stage::Flagged);
         t.pinned = false;
         t.remind_at = Some(r.now_secs() + 3600);
         assert_eq!(stage_of(&t, &r), Stage::Later);

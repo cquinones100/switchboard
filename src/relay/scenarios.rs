@@ -1589,7 +1589,7 @@ fn the_home_tab_leads_with_next_and_reads_in_the_desktops_colors() {
         row(1, "working", ("working", "Working", 2, 0)),
         row(2, "waiting", ("needs", "Needs you", 0, 1)),
         row(3, "working", ("landing", "Landing", 9, 0)),
-        // Pinned, so the sidebar puts it first under Needs you.
+        // A reminder come due, so the sidebar puts it first under Needs you.
         row(4, "idle", ("needs", "Needs you", 0, 0)),
         row(5, "idle", ("later", "Reminders", 13, 0)),
         row(6, "idle", ("idle", "Idle", 12, 0)),
@@ -1671,6 +1671,12 @@ fn the_home_tab_leads_with_next_and_reads_in_the_desktops_colors() {
     assert_eq!(buttons.as_array().unwrap().len(), 2);
     assert_eq!(buttons[0]["text"]["text"], "New tab");
     assert_eq!(buttons[1]["text"]["text"], "Autopilot");
+    // With only a flagged tab, Next names it, as M-a walks to it.
+    let flagged = row(7, "idle", ("flagged", "Flagged", 1, 0));
+    let quiet = vec![rows[0].clone(), flagged];
+    let view = super::dashboard::dashboard_view(&rig.cx, &quiet, 0, None);
+    let buttons = &view["blocks"][2]["elements"];
+    assert_eq!(buttons[0]["text"]["text"], "Next: tab7 ›");
 }
 
 #[test]

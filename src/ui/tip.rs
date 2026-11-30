@@ -87,7 +87,7 @@ pub fn text_of(name: &str, key: Option<&str>) -> Option<Vec<String>> {
         "pinned" => vec![
             "Pinned.".into(),
             String::new(),
-            "It stays at the top of Needs you".into(),
+            "It stays under Flagged, below Needs you,".into(),
             "until you press M-f in it again.".into(),
         ],
         "worktree" => vec![

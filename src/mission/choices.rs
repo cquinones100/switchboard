@@ -742,7 +742,7 @@ pub fn tab_choices(
         if tab.pinned {
             "Unpin it"
         } else {
-            "Pin it, as needing you (M-f)"
+            "Pin it, under Flagged (M-f)"
         },
         Do::Pin(tab.id),
     ));

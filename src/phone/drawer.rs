@@ -43,7 +43,7 @@ pub fn fields(tab: &TabModel, stage: Stage, r: &Rules) -> Map<String, Value> {
     let group_tone = Mark::of_badge(stage.color()).look().1;
     let v = json!({
         "state": tab.state.name(),
-        "needs": stage == Stage::Needs,
+        "needs": matches!(stage, Stage::Needs | Stage::Flagged),
         "pinned": tab.pinned,
         "since": tab.since,
         "stage": stage.key(),
@@ -83,12 +83,19 @@ mod tests {
         queued.position = Some(2);
         queued.pr_state = Some(PrState::Open);
         let waiting = tab(3, "asks", TabState::Waiting);
-        let tabs = vec![shell, queued, waiting];
+        let mut flagged = tab(4, "flagged", TabState::Working);
+        flagged.pinned = true;
+        let tabs = vec![shell, queued, waiting, flagged];
         let staged = staged(&tabs, &r);
         let order: Vec<_> = staged.iter().map(|(s, t)| (s.key(), t.index)).collect();
         assert_eq!(
             order,
-            [("needs", 3), ("monitoring", 1), ("queued", 2)],
+            [
+                ("needs", 3),
+                ("flagged", 4),
+                ("monitoring", 1),
+                ("queued", 2)
+            ],
             "the sidebar's groups, in its order"
         );
         for (stage, t) in &staged {
@@ -100,10 +107,15 @@ mod tests {
             assert_eq!(f["spins"], kit::spins(badge));
             assert_eq!(f["words"], model::doing_words(t, &r));
         }
-        let shell = fields(staged[1].1, Stage::Monitoring, &r);
+        let flagged = fields(staged[1].1, Stage::Flagged, &r);
+        assert_eq!(flagged["group"], "Flagged");
+        assert_eq!(flagged["mark"], "⚑");
+        assert_eq!(flagged["group_tone"], "needs");
+        assert_eq!(flagged["needs"], true);
+        let shell = fields(staged[2].1, Stage::Monitoring, &r);
         assert_eq!(shell["group"], "Monitoring");
         assert_eq!(shell["words"], "waiting on 1 shell");
-        let queued = fields(staged[2].1, Stage::Queued, &r);
+        let queued = fields(staged[3].1, Stage::Queued, &r);
         assert_eq!(queued["words"], "in merge queue at 2");
         assert_eq!(queued["mark"], "▲");
         assert_eq!(queued["tone"], "landing");

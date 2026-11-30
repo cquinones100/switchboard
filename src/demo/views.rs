@@ -280,7 +280,7 @@ fn recent_notes(home: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Marks the open tabs, given each tab's name and id: a pinned tab, a
+/// Marks the open tabs, given each tab's name and id: a flagged tab, a
 /// reminder on two, and a tab of autopilot's.
 pub fn after_tabs(home: &Path, ids: &[(String, String)], now_ms: i64) -> Result<()> {
     let id_of = |name: &str| {

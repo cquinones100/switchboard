@@ -1,6 +1,6 @@
 //! M-a's walk through what needs you, in the sidebar's order: the tabs under
-//! Needs you (pinned and reminders come due first, then waiting, then done),
-//! then those under Build failing (`walk_build_failing` setting), then
+//! Needs you (reminders come due first, then waiting, then done), then
+//! those under Flagged, then those under Build failing (`walk_build_failing` setting), then
 //! those under Reminders elsewhere (a filtered sidebar's), then the
 //! notifications while there are any (`needs_notices` setting);
 //! and M-A's through the tabs under Idle (`next_idle`).
@@ -15,9 +15,9 @@
 //! after a visit until you answer it, so "the most urgent tab" would keep
 //! coming back to the same one. A done tab leaves the list once seen, so
 //! pressed again from it, the walk carries on with the stops that were after
-//! it (`rest`). From a tab that only finished or whose build fails, or one
-//! not in the list, a tab
-//! pinned or waiting on you comes first, before the next finished one; the
+//! it (`rest`). From a tab that only finished, is flagged or whose build
+//! fails, or one not in the list, a reminder come due or a tab waiting on
+//! you comes first, before the next finished one; the
 //! next press from there picks up where the finished ones were left
 //! (`after`), so the walk still reaches every one. Needs you is finished
 //! before Build failing and the notifications: a tab that finished since the
@@ -36,10 +36,11 @@ pub enum Place {
 /// tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
-    Pinned,
     Reminder,
     Waiting,
     Done,
+    /// Flagged (M-f): after Needs you, so never first as a waiting tab is.
+    Flagged,
     BuildFailing,
     /// Another repository's reminder come due, in a filtered sidebar:
     /// after the filtered repository's own, so never first as its are.
@@ -48,10 +49,10 @@ pub enum Why {
 }
 
 impl Why {
-    /// Pinned, a reminder come due, or waiting on you: before the next
-    /// finished tab.
+    /// A reminder come due, or waiting on you: before the next finished
+    /// tab.
     fn urgent(self) -> bool {
-        matches!(self, Why::Pinned | Why::Reminder | Why::Waiting)
+        matches!(self, Why::Reminder | Why::Waiting)
     }
 }
 
@@ -130,7 +131,11 @@ impl Walk {
         let from_finished = at.is_none_or(|i| {
             matches!(
                 stops[i].why,
-                Why::Done | Why::BuildFailing | Why::ReminderElsewhere | Why::Notices
+                Why::Done
+                    | Why::Flagged
+                    | Why::BuildFailing
+                    | Why::ReminderElsewhere
+                    | Why::Notices
             )
         });
         let to = match urgent {
@@ -161,7 +166,8 @@ impl Walk {
                 }
             }
         };
-        // Needs you is finished before Build failing and the notifications:
+        // Needs you is finished before Flagged, Build failing and the
+        // notifications:
         // about to go to one of those (on from one, from a stop that left
         // the list, or back from a detour to an urgent one), a tab that
         // finished since the last press (not in `rest` or `after`) comes
@@ -175,7 +181,7 @@ impl Walk {
             Some(done)
                 if matches!(
                     stops[to].why,
-                    Why::BuildFailing | Why::ReminderElsewhere | Why::Notices
+                    Why::Flagged | Why::BuildFailing | Why::ReminderElsewhere | Why::Notices
                 ) =>
             {
                 self.after = Some(stops[to].place);
@@ -330,12 +336,26 @@ mod tests {
         assert_eq!(w.next(&[], TabId(1)), Next::Nothing);
         assert_eq!(w.next(&[tab(1, Why::Waiting)], TabId(1)), Next::OnlyHere);
         assert_eq!(w.next(&[tab(1, Why::Waiting)], TabId(2)), Next::Go(0));
-        // Pinned tabs lead the walk as they lead Needs you.
-        let stops = [tab(5, Why::Pinned), tab(6, Why::Waiting), tab(7, Why::Done)];
+        // Flagged tabs follow Needs you, as their group does.
+        let stops = [
+            tab(6, Why::Waiting),
+            tab(7, Why::Done),
+            tab(5, Why::Flagged),
+        ];
         let mut w = Walk::default();
-        assert_eq!(press(&mut w, &stops, 1), at(5));
-        assert_eq!(press(&mut w, &stops, 5), at(6));
+        assert_eq!(press(&mut w, &stops, 1), at(6));
         assert_eq!(press(&mut w, &stops, 6), at(7));
+        // A tab still waiting on you comes back first, then the walk goes
+        // on to the flagged one.
+        assert_eq!(press(&mut w, &stops, 7), at(6));
+        assert_eq!(press(&mut w, &stops, 6), at(5));
+        // From a flagged tab, a tab waiting on you since comes first.
+        let stops = [
+            tab(8, Why::Waiting),
+            tab(7, Why::Done),
+            tab(5, Why::Flagged),
+        ];
+        assert_eq!(press(&mut w, &stops, 5), at(8));
     }
 
     // Another repository's reminder come due is walked after Needs you and

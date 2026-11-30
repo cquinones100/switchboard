@@ -3399,7 +3399,7 @@ impl Server {
     // ── M-a ─────────────────────────────────────────────────────────────────
 
     /// What M-a walks, in its order: the tabs under Needs you, then those
-    /// under Build failing (walk_build_failing setting), then those under
+    /// under Flagged, then those under Build failing (walk_build_failing setting), then those under
     /// a filtered sidebar's Reminders elsewhere, then the notifications
     /// while there are any (needs_notices setting).
     fn sidebar_needs_stops(&self, all: &[TabModel]) -> Vec<Stop> {
@@ -3408,10 +3408,10 @@ impl Server {
             .iter()
             .map(|t| Stop {
                 place: Place::Tab(t.id),
-                why: if t.pinned {
-                    Why::Pinned
-                } else if model::reminder_due(t, &r) {
+                why: if model::reminder_due(t, &r) {
                     Why::Reminder
+                } else if t.pinned {
+                    Why::Flagged
                 } else if t.state == TabState::Waiting {
                     Why::Waiting
                 } else {
@@ -3456,7 +3456,8 @@ impl Server {
     }
 
     /// M-a: the next of what needs you, in the sidebar's order, across every
-    /// session: the tabs under Needs you, then those under Build failing
+    /// session: the tabs under Needs you, then those under Flagged, then
+    /// those under Build failing
     /// (walk_build_failing setting), then those under a filtered sidebar's
     /// Reminders elsewhere, then the notifications while there are any
     /// (needs_notices setting). Pressed from the sidebar, the cursor
