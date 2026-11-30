@@ -819,6 +819,13 @@ fn messages_come_as_theyre_posted_over_socket_mode_acknowledged_and_taken_again_
         user: "U0MEMEME1".into(),
         live: false,
     };
+    // The Slack view is on, which the connection needs.
+    std::fs::write(
+        home.root.join("settings.json"),
+        json!({ "view_slack": true }).to_string(),
+    )
+    .unwrap();
+    switchboard::settings::reload_settings();
     slack_user::save_sign_in(&dirs.state, &who).unwrap();
     assert!(
         !slack_live::wanted(&dirs.state),
@@ -925,7 +932,7 @@ fn messages_come_as_theyre_posted_over_socket_mode_acknowledged_and_taken_again_
     // Off in Settings, no connection is wanted.
     std::fs::write(
         home.root.join("settings.json"),
-        json!({ "slack_live": false }).to_string(),
+        json!({ "view_slack": true, "slack_live": false }).to_string(),
     )
     .unwrap();
     switchboard::settings::reload_settings();

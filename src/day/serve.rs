@@ -318,12 +318,15 @@ impl Day {
         }
         self.slack_live_tick(ctx, &dirs);
         // A catch-up the connection asked for, once a look can start, and
-        // never sooner than a minute after the last, however many messages
-        // it couldn't read.
+        // never sooner than the schedule's time after the last, however many
+        // messages it couldn't read.
         if self.slack_catch_up
             && !away
             && settings::is_on(Key::SLACK_BACKGROUND)
-            && self.slack_asked.is_none_or(|at| ms - at >= MINUTE_MS)
+            && settings::is_on(Key::VIEW_SLACK)
+            && self
+                .slack_asked
+                .is_none_or(|at| ms - at >= slack_look_every(&dirs, false))
         {
             self.look_at_slack(ctx);
         }

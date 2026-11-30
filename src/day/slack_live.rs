@@ -71,12 +71,13 @@ fn relay_token() -> Option<String> {
     }
 }
 
-/// Whether the server should hold the connection: Settings' `slack_live`,
-/// `slack_background` and `slack_token_reads` on, and a sign-in that
+/// Whether the server should hold the connection: the Slack view and
+/// Settings' `slack_live`, `slack_background` and `slack_token_reads` on, and a sign-in that
 /// stored an app-level token. Reads a small file, as the look's schedule
 /// does on the tick.
 pub fn wanted(state: &std::path::Path) -> bool {
     [
+        Key::VIEW_SLACK,
         Key::SLACK_LIVE,
         Key::SLACK_BACKGROUND,
         Key::SLACK_TOKEN_READS,
