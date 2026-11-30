@@ -5005,7 +5005,7 @@ impl Server {
     /// meeting until another, a Slack message until its thread gets more,
     /// the calendar's changes by taking the day as seen, a new note, an
     /// Inbox item (here alone), what autopilot said, a tab ready by taking
-    /// its mark off.
+    /// its mark off, what `switchboard notify` added by taking it out.
     pub(crate) fn notice_dismiss(&mut self, source: &str, item: &Item) {
         self.notice_history_mark(source, &item.id, Sidebar::Dismissed, false);
         match source {
@@ -5026,6 +5026,12 @@ impl Server {
             crate::agent::READY_SOURCE => self.ready_dismiss(item),
 
             "habits" => {}
+            // Kept nowhere but its list, which it leaves.
+            crate::sidebar::notices::NOTIFY => {
+                let mut items = self.notices.get(source).cloned().unwrap_or_default();
+                items.retain(|i| i.id != item.id);
+                self.set_notices(source, items);
+            }
             crate::mux::behind::SOURCE => {
                 self.with(|b: &mut crate::mux::behind::Behind, ctx| b.dismiss(ctx, item))
             }
