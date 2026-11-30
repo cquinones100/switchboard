@@ -62,8 +62,6 @@
 //! - `reply_box`: the Slack view's reply box (board 108).
 //! - `remind_box`: the reminder's box (board 34): when, what
 //!   for, and the reminder set now.
-//! - `relay_board`: the Slack relay view (board 53): which of the relay's
-//!   messages reach you, a choice switch a kind, the presets.
 //! - `settings_board`: the Settings view as a board: the
 //!   categories and your files at the left, the category in front's
 //!   options with their switches beside them.
@@ -87,7 +85,6 @@ pub mod keys_board;
 pub mod mission_view;
 pub mod nav;
 pub mod pane_search;
-pub mod relay_board;
 pub mod remind;
 pub mod remind_box;
 pub mod reminders;
@@ -123,7 +120,9 @@ use crate::ui::{Look, Overlay, Step, Theme};
 
 pub use serve::Opening;
 pub(crate) use serve::TabMenuFrom;
-pub(crate) use serve::{Finish, Notice, NoticeLook, Ran, with_check};
+pub(crate) use serve::{Finish, Ran};
+#[cfg(feature = "phone")]
+pub(crate) use serve::{Notice, NoticeLook, with_check};
 pub use views::{Group, Revived, Scope, View, ViewId, Worktree};
 
 /// Where Tab has put the focus: a group's name or a view's
@@ -1836,6 +1835,7 @@ pub struct MissionState {
     pub(crate) own: Option<(Instant, Vec<Item>)>,
     /// What the Slack relay sent today, and whether it is set up (its
     /// slack-relay.json naming its owner), read at most every few seconds.
+    #[cfg(feature = "relay")]
     pub(crate) relay_sent: Option<(Instant, Vec<crate::relay::sending::Sent>, bool)>,
     /// When each repository's landing was last worked out from Settings.
     pub(crate) landing_asked: HashMap<String, Instant>,

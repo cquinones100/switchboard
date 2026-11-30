@@ -58,6 +58,10 @@ pub trait Part: Any + Send {
     /// A pane closed: what the part kept of it goes.
     fn pane_closed(&mut self, _pane: PaneId) {}
 
+    /// Something changed in the workspace: after any event but a key and
+    /// the part's own, and after Settings are read again.
+    fn changed(&mut self, _ctx: &mut dyn Ctx) {}
+
     /// Its commands: the actions M-p lists and keys.json binds by their
     /// names, which `run` runs.
     fn commands(&self) -> Vec<crate::mux::keys::Action> {
@@ -390,8 +394,10 @@ pub trait Ctx {
     fn remote_stoppable(&self, pane: PaneId) -> Result<(), String>;
 
     /// Mission control's views as the phone shows them (src/phone/mission.rs).
+    #[cfg(feature = "phone")]
     fn phone_views_now(&mut self) -> Option<serde_json::Value>;
     /// An option the phone ran, finished on the server and answered.
+    #[cfg(feature = "phone")]
     fn phone_finished(&mut self, done: crate::phone::mission::Finished);
 
     /// Shows a tip once (src/ui/tip.rs); whether it showed.
@@ -1193,7 +1199,12 @@ pub fn owner(action: &crate::mux::keys::Action) -> Option<TypeId> {
         Action::Notes(_) => TypeId::of::<crate::notes::serve::Notes>(),
         Action::Extra(_) => TypeId::of::<crate::extras::Extras>(),
         Action::Autopilot(_) => TypeId::of::<crate::autopilot::Autopilot>(),
+        #[cfg(feature = "routines")]
         Action::Routines(_) => TypeId::of::<crate::routines::Routines>(),
+        #[cfg(feature = "relay")]
+        Action::Relay(_) => TypeId::of::<crate::relay::serve::Relay>(),
+        #[cfg(feature = "phone")]
+        Action::Phone(_) => TypeId::of::<crate::phone::serve::Phone>(),
         _ => return None,
     })
 }
@@ -1212,11 +1223,16 @@ pub fn registry() -> Parts {
     parts.add(crate::slots::Board::default());
     parts.add(crate::history::Histories::default());
     parts.add(crate::update::Updates::default());
+    #[cfg(feature = "routines")]
     parts.add(crate::routines::Routines::default());
     parts.add(crate::usage::Usage::default());
     parts.add(crate::worktree_sweep::serve::Sweep::default());
+    #[cfg(feature = "merge-queue")]
     parts.add(crate::merge_queue::serve::MergeQueue::default());
+    #[cfg(feature = "phone")]
     parts.add(crate::phone::serve::Phone::default());
+    #[cfg(feature = "relay")]
+    parts.add(crate::relay::serve::Relay);
     parts.add(crate::day::Day::default());
     parts.add(crate::views::Views::default());
     parts.add(crate::notes::serve::Notes);

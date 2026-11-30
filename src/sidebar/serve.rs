@@ -872,7 +872,7 @@ impl Server {
         t.remind_note = opt("@remind_note");
         t.ready =
             opt(crate::agent::TAB_READY).filter(|_| settings::is_on(crate::agent::READY_SETTING));
-        t.routine_next = opt(crate::routines::TAB_NEXT).and_then(|v| v.trim().parse::<i64>().ok());
+        t.routine_next = opt(crate::tabs::ROUTINE_NEXT).and_then(|v| v.trim().parse::<i64>().ok());
         // A landed tab made yours (`@autopilot_yours`) is a plain tab here.
         t.autopilot = opt("@autopilot")
             .and_then(|v| v.trim().parse::<f64>().ok())

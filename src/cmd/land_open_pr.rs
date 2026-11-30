@@ -51,6 +51,9 @@ pub struct Checks {
     pub bumps_version: bool,
     /// `leak-check` found nothing in the commits, and in the title and body.
     pub leak_clean: bool,
+    /// The repository lands through Switchboard's merge queue, which this
+    /// build leaves out (Cargo.toml's `merge-queue`).
+    pub queue_left_out: bool,
 }
 
 /// Why it asks, one reason each check that failed; empty when it opens the
@@ -72,6 +75,11 @@ pub fn why_ask(checks: &Checks) -> Vec<&'static str> {
     }
     if !checks.leak_clean {
         why.push("leak-check found something, or couldn't look");
+    }
+    if checks.queue_left_out {
+        why.push(
+            "the repository lands through Switchboard's merge queue, which this build leaves out",
+        );
     }
     why
 }
@@ -217,6 +225,8 @@ fn open(
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()),
         bumps_version: bumps_version(&diff),
         leak_clean,
+        queue_left_out: !cfg!(feature = "merge-queue")
+            && landing.lands == repos::Way::SwitchboardQueue,
     };
     let why = why_ask(&checks);
     if !why.is_empty() {
@@ -346,6 +356,7 @@ mod tests {
             current: Some("abc".into()),
             bumps_version: false,
             leak_clean: true,
+            queue_left_out: false,
         }
     }
 
@@ -354,7 +365,7 @@ mod tests {
     #[test]
     fn it_opens_the_pr_only_when_every_check_passes() {
         assert!(why_ask(&passing()).is_empty());
-        let cases: [(Change, &str); 5] = [
+        let cases: [(Change, &str); 6] = [
             (|c| c.land = false, "doesn't land without asking"),
             (|c| c.review_loop = false, "no review loop"),
             (
@@ -363,6 +374,7 @@ mod tests {
             ),
             (|c| c.bumps_version = true, "bumps a version"),
             (|c| c.leak_clean = false, "leak-check"),
+            (|c| c.queue_left_out = true, "leaves out"),
         ];
         for (change, said) in cases {
             let mut checks = passing();

@@ -368,6 +368,7 @@ impl Usage {
     /// hasn't been within `every`, a slower pace than mission control
     /// showing it keeps, since the phone app follows the server whether or
     /// not a phone has it open.
+    #[cfg(feature = "phone")]
     pub(crate) fn keep_within(&mut self, ctx: &mut dyn Ctx, kind: ViewKind, every: Duration) {
         if !settings::is_on(kind.setting()) || self.in_flight(kind) {
             return;

@@ -42,6 +42,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+#[cfg(feature = "relay")]
 use std::time::{Duration, Instant};
 
 use regex::Regex;
@@ -479,7 +480,10 @@ pub fn for_range(repo: &Path, from: &str, to: &str) -> Result<Vec<Action>, Strin
     let cx = Context {
         switchboard: is_own_switchboard(&repo),
         release: update::is_release_build(),
+        #[cfg(feature = "relay")]
         relay: crate::relay::cli::running(&crate::relay::Paths::current()),
+        #[cfg(not(feature = "relay"))]
+        relay: false,
         trusted: crate::trust::trusted(&paths::home(), &repo),
         own: repos::apply_of(&repo),
         repo,
@@ -502,6 +506,7 @@ pub fn apply_main(args: Vec<String>) -> ExitCode {
         .as_slice()
     {
         ["install", repo] => install(Path::new(repo)),
+        #[cfg(feature = "relay")]
         ["relay"] => restart_relay(),
         _ => {
             eprintln!("{APPLY_USAGE}");
@@ -618,9 +623,11 @@ fn install(repo: &Path) -> Result<String, String> {
 }
 
 /// How long the relay may take to stop: its shutdown may wait on Slack.
+#[cfg(feature = "relay")]
 const RELAY_STOP: Duration = Duration::from_secs(20);
 
 /// Stops the Slack relay, waits for it to end, and starts it again.
+#[cfg(feature = "relay")]
 fn restart_relay() -> Result<String, String> {
     use crate::relay::{Paths, cli, lifecycle};
     let relay = Paths::current();

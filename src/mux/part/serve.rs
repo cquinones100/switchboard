@@ -88,6 +88,20 @@ impl Server {
         }
     }
 
+    /// Each part but `except` told that something changed (`Part::changed`).
+    pub(crate) fn parts_changed(&mut self, except: Option<TypeId>) {
+        for id in self.parts.ids() {
+            if Some(id) == except {
+                continue;
+            }
+            if let Some(mut part) = self.parts.take(id) {
+                part.changed(self);
+                self.parts.put(part);
+                (self as &mut dyn Ctx).run_pending(id);
+            }
+        }
+    }
+
     /// A part's event, handed to it.
     pub(crate) fn part_event(&mut self, id: TypeId, event: Box<dyn Any + Send>) {
         if let Some(mut part) = self.parts.take(id) {
@@ -418,10 +432,12 @@ impl Ctx for Server {
             .stoppable(self, pane)
     }
 
+    #[cfg(feature = "phone")]
     fn phone_views_now(&mut self) -> Option<serde_json::Value> {
         Server::phone_views_now(self)
     }
 
+    #[cfg(feature = "phone")]
     fn phone_finished(&mut self, done: crate::phone::mission::Finished) {
         Server::phone_finished(self, done);
     }
@@ -431,11 +447,15 @@ impl Ctx for Server {
     }
 
     fn routines_running(&self) -> usize {
-        self.part::<crate::routines::Routines>()
+        #[cfg(feature = "routines")]
+        return self
+            .part::<crate::routines::Routines>()
             .live
             .values()
             .filter(|l| l.started > 0)
-            .count()
+            .count();
+        #[cfg(not(feature = "routines"))]
+        0
     }
 
     fn autopilot_open_tabs(&self) -> usize {

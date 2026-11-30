@@ -657,6 +657,7 @@ impl Server {
             "phone-item" | "phone-view" | "phone-tab" | "claude-tab" => {
                 Err(format!("{name} is answered as it runs"))
             }
+            #[cfg(feature = "phone")]
             "phone-pair" => match rest.first() {
                 Some(device) => crate::phone::serve::pair_ask(self, device),
                 None => Err("phone-pair takes the device asking".into()),
@@ -803,6 +804,7 @@ impl Server {
         Ok(self.panes[&pane].tab)
     }
 
+    #[cfg(feature = "phone")]
     /// `phone-tab`'s kind and pane, from its arguments and the pane that
     /// asked, which `Server::handle` answers off its task.
     pub(crate) fn phone_tab_args(

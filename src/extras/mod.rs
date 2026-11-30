@@ -97,7 +97,7 @@ impl Command {
     pub fn all() -> Vec<Command> {
         [Command::RenameTab, Command::GoToTab, Command::PaneNav]
             .into_iter()
-            .chain(ViewId::BUILT_IN.into_iter().map(Command::Mission))
+            .chain(ViewId::BUILT_IN.iter().copied().map(Command::Mission))
             .chain([
                 Command::Notifications,
                 Command::Habits,

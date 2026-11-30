@@ -17,9 +17,7 @@ use serde_json::{Value, json};
 use super::Routines;
 use super::routine::{self, Routine, Run};
 use super::schedule::{Schedule, clock_words};
-use super::{
-    Command, LATE_BY, Live, Outcome, RoutinesEvent, SLEPT_AFTER, TAB_NEXT, WhenMissed, headless,
-};
+use super::{Command, LATE_BY, Live, Outcome, RoutinesEvent, SLEPT_AFTER, WhenMissed, headless};
 use crate::items::{Item, State as ItemState};
 use crate::mux::TabId;
 use crate::mux::part::{Ctx, CtxExt, Part};
@@ -323,11 +321,11 @@ impl Routines {
         let marked: Vec<TabId> = ctx
             .tabs()
             .iter()
-            .filter(|(_, t)| t.opts.contains_key(TAB_NEXT))
+            .filter(|(_, t)| t.opts.contains_key(crate::tabs::ROUTINE_NEXT))
             .map(|(id, _)| *id)
             .collect();
         for tab in marked {
-            ctx.set_tab_opt(tab, TAB_NEXT, None);
+            ctx.set_tab_opt(tab, crate::tabs::ROUTINE_NEXT, None);
         }
     }
 

@@ -38,12 +38,15 @@ mod mux;
 mod notes_workspace;
 mod one_copy;
 mod persist;
+#[cfg(feature = "phone")]
 mod phone;
 mod pr_risk;
+#[cfg(feature = "routines")]
 mod routines;
 mod setup;
 mod sidebar;
 mod skill_path;
+#[cfg(feature = "relay")]
 mod slack_relay;
 mod slots;
 mod sources;

@@ -232,6 +232,15 @@ pub async fn load(store: &Store, who: &Who) -> Result<Loaded> {
     }
 }
 
+/// The Slack relay's bot token, which Slack's photos are read with: none
+/// without the relay.
+fn relay_bot_token() -> Option<String> {
+    #[cfg(feature = "relay")]
+    return crate::platform::users_secret(crate::relay::slack::BOT_TOKEN_SERVICE);
+    #[cfg(not(feature = "relay"))]
+    None
+}
+
 /// The photo's bytes from its service, `None` when they have none.
 pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
     if file_name(who).is_none() {
@@ -239,8 +248,7 @@ pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
     }
     match who.service {
         Service::Slack => {
-            let Some(token) = crate::relay::slack::token(crate::relay::slack::BOT_TOKEN_SERVICE)
-            else {
+            let Some(token) = relay_bot_token() else {
                 bail!("The Slack relay isn't set up, so there are no Slack photos.");
             };
             let Some(url) =
@@ -278,8 +286,7 @@ pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
                     Err(e) => failed = Some(e),
                 }
             }
-            if let Some(token) = crate::relay::slack::token(crate::relay::slack::BOT_TOKEN_SERVICE)
-            {
+            if let Some(token) = relay_bot_token() {
                 return match slack_photo_by_address(
                     &crate::integrations::slack::api_base(),
                     &token,
@@ -391,6 +398,7 @@ pub async fn slack_photo_url(base: &str, token: &str, id: &str) -> Result<Option
 /// relay's rules pass it: Slack's answer, or its refusal as an answer of
 /// `ok: false` for the caller to read.
 async fn bot_get(base: &str, token: &str, method: &str, params: Value) -> Result<Value> {
+    #[cfg(feature = "relay")]
     crate::relay::slack::refuse(method, &params, None, None)?;
     let client = integrations::slack::Client::new(base.into(), token.into());
     match client.call(Send::Get, method, &params, SOURCE).await {

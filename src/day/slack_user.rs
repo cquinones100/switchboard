@@ -146,7 +146,7 @@ pub fn token() -> Option<String> {
         .ok()
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
-        .or_else(|| crate::relay::slack::token(TOKEN_SERVICE))
+        .or_else(|| crate::platform::users_secret(TOKEN_SERVICE))
 }
 
 /// With the stored token, read off the task that asks.

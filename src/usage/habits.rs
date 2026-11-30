@@ -265,8 +265,10 @@ const fn service_view(title: &'static str, key: Key, needs: Key) -> View {
 pub const VIEWS: &[View] = &[
     view("Calendar", Key::VIEW_CALENDAR),
     view("Slack", Key::VIEW_SLACK),
+    #[cfg(feature = "relay")]
     view("Slack relay", Key::VIEW_RELAY),
     view("Reopen", Key::VIEW_REOPEN),
+    #[cfg(feature = "routines")]
     view("Routines", Key::ROUTINES),
     service_view("PRs", Key::PR_BOARD, Key::GITHUB),
     service_view("CI", Key::VIEW_CI, Key::GITHUB),
@@ -307,6 +309,7 @@ pub struct Try {
 pub const TRIES: &[Try] = &[
     // On by default; suggested to one who turned it off and keeps setting
     // reminders to come back to the same work.
+    #[cfg(feature = "routines")]
     Try {
         key: Key::ROUTINES,
         keys: &["@palette remind-tab"],
@@ -735,6 +738,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "routines")]
     #[test]
     fn a_feature_that_is_off_is_suggested_once_what_it_helps_with_is_done_often() {
         let now = now();

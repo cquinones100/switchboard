@@ -48,6 +48,7 @@
 
 pub mod agent;
 pub mod fixtures;
+#[cfg(feature = "phone")]
 pub mod phone;
 pub mod services;
 pub mod stand_in;
@@ -273,6 +274,7 @@ pub fn lay_out(home: &Path, bin: &Path) -> Result<()> {
     )?;
     // No starter routines: the demo's day is its services' alone, and a
     // Slack routine would open a tab of its own every 15 minutes.
+    #[cfg(feature = "routines")]
     util::write_atomic(
         home.join(".local/state/switchboard/routines")
             .join(crate::routines::starters::MARKER),

@@ -37,6 +37,7 @@ pub mod setting;
 pub mod shape;
 pub mod shape_batch;
 pub mod skill_path;
+#[cfg(feature = "relay")]
 pub mod slack_relay;
 pub mod slack_updates_save;
 pub mod slot;
@@ -211,11 +212,13 @@ pub const COMMANDS: &[Command] = &[
         run: skill_path::main,
         about: "The SKILL.md to follow for a skill here",
     },
+    #[cfg(feature = "relay")]
     Command {
         name: "slack-relay",
         run: slack_relay::main,
         about: "The Slack relay",
     },
+    #[cfg(feature = "phone")]
     Command {
         name: "phone",
         run: crate::phone::cli::main,
@@ -413,6 +416,7 @@ pub const COMMANDS: &[Command] = &[
 /// `--help`; any other asked so says what it is (its line in `help`)
 /// rather than taking `--help` for a file, a link, a tab or a note.
 const OWN_HELP: &[&str] = &[
+    #[cfg(feature = "phone")]
     "phone",
     "demo",
     "diff-story",
@@ -424,6 +428,7 @@ const OWN_HELP: &[&str] = &[
     "shape",
     "shape-batch",
     "skill-path",
+    #[cfg(feature = "relay")]
     "slack-relay",
     "update-main",
     "item-done",
@@ -473,19 +478,26 @@ pub const SUBCOMMANDS: &[(&str, &[&str])] = &[
             "settle",
             "landed",
             "autolanded",
+            #[cfg(feature = "merge-queue")]
             "queue-pr",
+            #[cfg(feature = "merge-queue")]
             "dequeue-pr",
+            #[cfg(feature = "merge-queue")]
             "move-pr",
+            #[cfg(feature = "merge-queue")]
             "pr-status",
+            #[cfg(feature = "merge-queue")]
             "pr-queue",
         ],
     ),
+    #[cfg(feature = "relay")]
     (
         "slack-relay",
         &[
             "start", "stop", "status", "run", "relay", "notify", "sends", "help",
         ],
     ),
+    #[cfg(feature = "phone")]
     (
         "phone",
         &[

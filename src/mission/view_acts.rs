@@ -23,7 +23,6 @@ use super::views::ViewId;
 use crate::items::Item;
 use crate::mux::TabId;
 use crate::mux::keys::Action;
-use crate::relay::sending::Preset;
 
 /// What an option of a view's `m` menu does over the whole view.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,7 +122,9 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 );
             }
         }
+        #[cfg(feature = "relay")]
         Some(ViewId::RELAY) => {
+            use crate::relay::sending::Preset;
             for (label, preset) in [
                 ("Send everything", Preset::Everything),
                 ("Send only what needs me", Preset::NeedsMe),
@@ -326,6 +327,7 @@ mod tests {
                 "Check Slack again"
             ]
         );
+        #[cfg(feature = "relay")]
         assert_eq!(
             labels(&of(Some(&ViewId::RELAY), &[], &[], &f)),
             ["Send everything", "Send only what needs me", "Quiet"]

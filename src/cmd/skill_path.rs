@@ -131,7 +131,7 @@ pub fn missing_commands(skill: &str) -> Vec<String> {
             continue;
         };
         let first = words.next();
-        if crate::cmd::has(name, first) {
+        if crate::cmd::has(name, first) || left_out(name, first) {
             continue;
         }
         let what = match first {
@@ -143,6 +143,32 @@ pub fn missing_commands(skill: &str) -> Vec<String> {
         }
     }
     missing
+}
+
+/// Whether a command, or a subcommand of one, belongs to a plugin this
+/// build leaves out (Cargo.toml's features): a skill naming it isn't newer
+/// than the build, which runs without that plugin on purpose. A landing
+/// through the merge queue left out stops at `switchboard landing` instead.
+fn left_out(name: &str, first: Option<&str>) -> bool {
+    const LEFT_OUT: &[(&str, Option<&str>)] = &[
+        #[cfg(not(feature = "phone"))]
+        ("phone", None),
+        #[cfg(not(feature = "relay"))]
+        ("slack-relay", None),
+        #[cfg(not(feature = "merge-queue"))]
+        ("land-lock", Some("queue-pr")),
+        #[cfg(not(feature = "merge-queue"))]
+        ("land-lock", Some("dequeue-pr")),
+        #[cfg(not(feature = "merge-queue"))]
+        ("land-lock", Some("move-pr")),
+        #[cfg(not(feature = "merge-queue"))]
+        ("land-lock", Some("pr-status")),
+        #[cfg(not(feature = "merge-queue"))]
+        ("land-lock", Some("pr-queue")),
+    ];
+    LEFT_OUT
+        .iter()
+        .any(|(n, sub)| *n == name && (sub.is_none() || *sub == first))
 }
 
 /// The SKILL.md to follow, as the module's comment orders them.

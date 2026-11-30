@@ -567,7 +567,7 @@ mod tests {
         };
         let all = entries(&Bindings::default(), true, true, &[plugin]);
         let mission = |id: ViewId| Action::Extra(crate::extras::Command::Mission(id));
-        for id in ViewId::BUILT_IN.into_iter().filter(|v| v.shows()) {
+        for id in ViewId::BUILT_IN.iter().copied().filter(|v| v.shows()) {
             let entry = all.iter().find(|e| e.action == mission(id));
             assert!(entry.is_some(), "no entry for {}", id.title());
             assert!(entry.unwrap().tags.contains("#mission"));

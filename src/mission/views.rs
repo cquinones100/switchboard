@@ -60,7 +60,7 @@ impl ViewId {
     /// Every tab's reminder on a month (src/mission/reminders.rs).
     pub const REMINDERS: ViewId = ViewId("reminders");
     pub const SLACK: ViewId = ViewId("slack");
-    /// Which of the Slack relay's messages reach you (src/mission/relay_board.rs).
+    /// Which of the Slack relay's messages reach you (src/relay/board.rs).
     pub const RELAY: ViewId = ViewId("relay");
     /// The tabs closed and the past Claude sessions (src/usage/reopen.rs).
     pub const REOPEN: ViewId = ViewId("reopen");
@@ -176,17 +176,19 @@ pub fn slug_title(slug: &str) -> String {
 /// Work map is M-j's picker alone, so it is in none.
 impl ViewId {
     /// Every view but the plugins', in mission control's order.
-    pub const BUILT_IN: [ViewId; 17] = [
+    pub const BUILT_IN: &[ViewId] = &[
         ViewId::NOTIFICATIONS,
         ViewId::CALENDAR,
         ViewId::REMINDERS,
         ViewId::SLACK,
+        #[cfg(feature = "relay")]
         ViewId::RELAY,
         ViewId::REOPEN,
         ViewId::PRS,
         ViewId::CI,
         ViewId::LANDING,
         ViewId::AUTOPILOT,
+        #[cfg(feature = "routines")]
         crate::routines::mission_view::ID,
         ViewId::TICKETS,
         ViewId::INBOX,
@@ -243,6 +245,7 @@ impl ViewId {
             ViewId::REMINDERS => on(Key::REMINDERS),
             ViewId::AUTOPILOT => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
             ViewId::SETTINGS => true,
+            ViewId::RELAY if !cfg!(feature = "relay") => false,
             id if id.plugin_name().is_some() => true,
             built_in => crate::usage::habits::VIEWS
                 .iter()
@@ -2299,7 +2302,7 @@ mod tests {
 
     #[test]
     fn the_slack_relay_view_goes_with_its_setting() {
-        assert!(ViewId::RELAY.shows_with(|_| true));
+        assert_eq!(ViewId::RELAY.shows_with(|_| true), cfg!(feature = "relay"));
         assert!(!ViewId::RELAY.shows_with(|k| k != Key::VIEW_RELAY));
         assert_eq!(ViewId::RELAY.slug(), "slack-relay");
     }

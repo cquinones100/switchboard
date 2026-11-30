@@ -197,6 +197,7 @@ pub struct Handover {
     pub coordinator_state: crate::coordinator::Handed,
     /// The pictures each Claude pane's Claude showed with `look`, for
     /// its channel on the phone (src/phone/looks.rs).
+    #[cfg(feature = "phone")]
     #[serde(default)]
     pub phone_looks: Vec<(PaneId, Vec<crate::phone::looks::Kept>)>,
 }
@@ -1040,6 +1041,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         written_panes: super::persist::written_panes(server),
         coordinator: None,
         coordinator_state: Default::default(),
+        #[cfg(feature = "phone")]
         phone_looks: Vec::new(),
         clients: held
             .iter()
@@ -1305,6 +1307,7 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
     }
     eprintln!("switchboard server: {text}");
     server.restarted();
+    #[cfg(feature = "phone")]
     crate::phone::serve::Phone::after_upgrade(server);
     let asker = handover.asker.filter(|fd| pty::is_open(*fd)).map(|fd| {
         let _ = pty::set_cloexec(fd, true);
@@ -1545,6 +1548,7 @@ mod tests {
             written_panes: Some(5),
             coordinator: None,
             coordinator_state: Default::default(),
+            #[cfg(feature = "phone")]
             phone_looks: vec![(
                 PaneId(4),
                 vec![crate::phone::looks::Kept {

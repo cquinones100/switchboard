@@ -53,6 +53,14 @@ pub fn secret_for(service: &str, account: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// A secret stored for this user's account, else stored for the service
+/// alone (the Keychain's generic password the Node relay read with
+/// `security find-generic-password -a $USER -s <service>`).
+pub fn users_secret(service: &str) -> Option<String> {
+    let user = std::env::var("USER").unwrap_or_default();
+    secret_for(service, &user).or_else(|| secret(service))
+}
+
 /// Stores a secret for `service` and `account`, replacing one there. Gives
 /// where it went, in words.
 pub fn set_secret(service: &str, account: &str, value: &str) -> Result<String> {

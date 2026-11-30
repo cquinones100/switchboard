@@ -45,6 +45,14 @@ pub use serve::Shown;
 /// an upgrade; a tab from a build before it has none, and shows no age.
 pub const OPENED: &str = "@tab_opened";
 
+/// The tab option a build before runs were headless marked a routine's tab
+/// with, saved with the layout: such a tab, brought back, is still taken
+/// for a tab kept for a routine (the relay and the Slack view pass it over).
+pub const ROUTINE_MARK: &str = "@routine";
+/// The tab option such a build kept when its routine runs next, for the
+/// sidebar's "routine · next 2:30", taken off any tab still carrying it.
+pub const ROUTINE_NEXT: &str = "@routine_next";
+
 /// When a tab opened, from its options; none when unset or zero.
 pub fn opened(opts: &std::collections::BTreeMap<String, String>) -> Option<i64> {
     opts.get(OPENED)

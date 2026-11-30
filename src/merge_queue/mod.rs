@@ -30,7 +30,9 @@
 //! (`serve`), off the server's task; `land-lock` changes it from the
 //! command line and mission control's Landing view.
 
+#[cfg(feature = "merge-queue")]
 pub mod serve;
+#[cfg(feature = "merge-queue")]
 pub mod train;
 
 use crate::settings::Key;
@@ -325,6 +327,7 @@ pub fn change<T>(common: &Path, edit: impl FnOnce(&mut Queue) -> T) -> io::Resul
 
 /// `land-lock queue-pr`, `dequeue-pr`, `move-pr`, `pr-status` and
 /// `pr-queue`, run from a worktree of the repository (`here`).
+#[cfg(feature = "merge-queue")]
 pub fn command(command: &str, args: &[String], common: &Path, here: &Path) -> Option<u8> {
     let number = || {
         args.first()

@@ -216,12 +216,21 @@ pub fn main(mut args: Vec<String>) -> ExitCode {
     };
     let here = PathBuf::from(here);
     // Switchboard's merge queue of PRs (src/merge_queue).
+    #[cfg(feature = "merge-queue")]
     if matches!(
         command,
         "queue-pr" | "dequeue-pr" | "move-pr" | "pr-status" | "pr-queue"
     ) && let Some(code) = crate::merge_queue::command(command, &args[1..], &common, &here)
     {
         return ExitCode::from(code);
+    }
+    #[cfg(not(feature = "merge-queue"))]
+    if matches!(
+        command,
+        "queue-pr" | "dequeue-pr" | "move-pr" | "pr-status" | "pr-queue"
+    ) {
+        eprintln!("land-lock {command}: this build leaves out Switchboard's merge queue");
+        return ExitCode::from(1);
     }
     let target = given_target.or_else(|| recorded_target(&here));
     let push_target = target.clone();
@@ -628,8 +637,10 @@ pub(crate) fn say_autolanded(
     } else {
         &landing.item
     };
+    #[cfg_attr(not(feature = "relay"), allow(unused_variables))]
     let words = onto.map(|onto| format!("Landed {hash} on {onto} without asking: {item}"));
     landed::add(&state, landing)?;
+    #[cfg(feature = "relay")]
     if let Some(words) = words
         && crate::settings::is_on(Key::AUTOPILOT_LANDING_NOTICES)
     {
