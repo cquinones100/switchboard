@@ -217,6 +217,11 @@ pub fn run(
     } else {
         OnPr::New
     };
+    // The start point resolved before anything is written on GitHub, so a
+    // target that can't be started from fails with no claim to take back,
+    // and before a PR's commits are weighed, whose default branch it fetches.
+    let target = target_of(given, &root)?;
+    let start_at = start_point(&root, target)?;
     // Several to choose from are offered only when none holds someone else's
     // commits, since Claude switches to the chosen one itself, past the
     // checks a continued PR gets below: one that does refuses the start, as
@@ -330,10 +335,6 @@ pub fn run(
             ));
         }
     }
-    // The start point resolved before anything is written on GitHub, so a
-    // target that can't be started from fails with no claim to take back.
-    let target = target_of(given, &root)?;
-    let start_at = start_point(&root, target)?;
     // The PR's branch as origin has it now, fetched before anything is
     // written on GitHub, as the start point is.
     let cut_from = match &on {
