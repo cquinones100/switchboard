@@ -30,7 +30,7 @@
 //!   `~/.claude.json`, `~/.claude/settings.json` and `settings.local.json`,
 //!   `~/.config/switchboard` and the clone your CLAUDE.md's rules come from,
 //!   through any link, so nothing the try does writes to yours.
-//! - fresh: `~/.local/state` (the server's, the relay's), `~/.cache`,
+//! - fresh: `~/.local/state` (the server's and the rest), `~/.cache`,
 //!   Claude's sessions and transcripts, `~/Notes`.
 //!
 //! Its settings turn off what would duplicate your real workspace or spend

@@ -54,7 +54,7 @@
 //!   (`views_box`).
 //! - `views_box`: the "Views at once" box a view's `m` menu opens.
 //! - `choices`: what the menu Enter opens offers, as data.
-//! - `answer`: answering a tab's prompt, as the Slack relay does.
+//! - `answer`: answering a tab's prompt, as the phone app does.
 //! - `ask`: a line to type in a box.
 //! - `busy`: the box an option shows while it works.
 //! - `remind`: a tab's reminder (remind.sh).
@@ -178,8 +178,8 @@ pub enum Spot {
     /// A category of the Settings board, by the place of its first row,
     /// which a click chooses without changing it.
     Category(isize),
-    /// Part `n` of a row's choice switch (the Slack relay view), which a
-    /// click sets at once.
+    /// Part `n` of a row (a blocked card's after line on the Autopilot
+    /// board), which a click acts on at once.
     Part(isize, usize),
     /// A row chosen by a click elsewhere (a group in the Keys board's
     /// panel, a key of its keyboard), which a second click never presses.
@@ -1833,10 +1833,6 @@ pub struct MissionState {
     pub(crate) revived_busy: bool,
     /// Your own files' Settings rows, read at most every few seconds.
     pub(crate) own: Option<(Instant, Vec<Item>)>,
-    /// What the Slack relay sent today, and whether it is set up (its
-    /// slack-relay.json naming its owner), read at most every few seconds.
-    #[cfg(feature = "relay")]
-    pub(crate) relay_sent: Option<(Instant, Vec<crate::relay::sending::Sent>, bool)>,
     /// When each repository's landing was last worked out from Settings.
     pub(crate) landing_asked: HashMap<String, Instant>,
     /// The diagrams of the descriptions beside the boards, asked for and

@@ -466,7 +466,7 @@
     "key": "calendar_photos",
     "category": "Mission control: Calendar",
     "label": "Attendees' photos in the Calendar",
-    "description": "Show the photos of who is going to the Calendar view's chosen event, looked up by each attendee's email address in Linear and the Slack relay's app (users:read.email), which sends those addresses to them. Off, as it is by default, no address is sent and each attendee is their initial",
+    "description": "Show the photos of who is going to the Calendar view's chosen event, looked up by each attendee's email address in Linear and your Slack app (users:read.email), which sends those addresses to them. Off, as it is by default, no address is sent and each attendee is their initial",
     "default": false
   },
   {
@@ -667,7 +667,7 @@
     "key": "autopilot_landing_notices",
     "category": "Mission control: Autopilot",
     "label": "Notify when autopilot lands",
-    "description": "Puts each item autopilot lands without asking, and each landed tab it closes before you saw it, in the sidebar's notifications and the Slack relay's main DM. Off, they show only in the Autopilot view's Landed column, the Notifications view's history (as dismissed) and the item's Done: line",
+    "description": "Puts each item autopilot lands without asking, and each landed tab it closes before you saw it, in the sidebar's notifications, and sends it as switchboard notify does to your Slack app's DM or the phone. Off, they show only in the Autopilot view's Landed column, the Notifications view's history (as dismissed) and the item's Done: line",
     "default": false
   },
   {
@@ -1038,7 +1038,7 @@
     "key": "one_claude_per_tab",
     "category": "Tabs and header",
     "label": "One Claude to a tab",
-    "description": "A Claude session started in a tab already running one moves to a tab of its own, since the sidebar, the Slack relay, M-c and the PR view's /resolve-conflicts each take a tab's Claude to be one pane",
+    "description": "A Claude session started in a tab already running one moves to a tab of its own, since the sidebar, M-c and the PR view's /resolve-conflicts each take a tab's Claude to be one pane",
     "default": true
   },
   {
@@ -1273,7 +1273,7 @@
     "key": "photos",
     "category": "Appearance",
     "label": "People's photos",
-    "description": "Avatars show people's photos from Slack (through the Slack relay's app, with the users:read scope), Linear and GitHub, and, with calendar_photos on, calendar attendees' by their address, each fetched once and kept in ~/.cache/switchboard/photos for 30 days. Off, nothing is fetched and an avatar is the person's initial",
+    "description": "Avatars show people's photos from Slack (through your Slack app's bot, with the users:read scope), Linear and GitHub, and, with calendar_photos on, calendar attendees' by their address, each fetched once and kept in ~/.cache/switchboard/photos for 30 days. Off, nothing is fetched and an avatar is the person's initial",
     "default": true
   },
   {
@@ -1392,7 +1392,7 @@
     "key": "apply_after_landing",
     "category": "Sessions",
     "label": "Offer to apply a landed change",
-    "description": "After queue-and-clean lands work, it lists what the change needs to take effect (Switchboard built and put in place, the Slack relay restarted, an install, a migration) and offers to do it",
+    "description": "After queue-and-clean lands work, it lists what the change needs to take effect (Switchboard built and put in place, an install, a migration) and offers to do it",
     "default": true
   },
   {
@@ -1736,461 +1736,6 @@
     "scope": "computer"
   },
   {
-    "key": "view_relay",
-    "category": "Slack relay",
-    "label": "Slack relay",
-    "description": "Mission control's Slack relay view: whether the relay is running, what it sent today, and which kinds of message reach you and how, with presets. Off, the view is gone and the relay's settings stay in Settings. This computer's own, off until you turn it on here",
-    "default": true,
-    "computer_default": false,
-    "scope": "computer"
-  },
-  {
-    "key": "haiku_summaries",
-    "category": "Slack relay",
-    "label": "Haiku summaries",
-    "description": "One line on what each tab is doing in the relay's Home tab and progress, each a paid Haiku call",
-    "default": true
-  },
-  {
-    "key": "relay_draft_check",
-    "category": "Slack relay",
-    "label": "Ask before typing over a draft",
-    "description": "A message sent to a tab from Slack while text is typed and unsent in its prompt waits, and the thread asks whether to replace the draft, send after it or keep it. Off, the message is typed after whatever is there and sent, as before",
-    "default": true
-  },
-  {
-    "key": "relay_close_tab",
-    "category": "Slack relay",
-    "label": "Close the relay's tab when it stops",
-    "description": "Stopping the Slack relay, from M-p, `slack-relay stop`, `stop` in its DM or Ctrl-C in its tab, closes its tab; a crash or a start it refuses keeps the tab at a shell with the error. Off, the tab stays at a shell whenever the relay ends",
-    "default": true
-  },
-  {
-    "key": "relay_home_reminders",
-    "category": "Slack relay",
-    "label": "Reminder tabs on the Slack Home",
-    "description": "Lists the tabs under the sidebar's Reminders on the Slack app's Home too, each saying when it reminds you. Off, they are left out until their reminder comes due, and the Home says how many",
-    "default": false
-  },
-  {
-    "key": "notes_in_slack",
-    "category": "Slack relay",
-    "label": "Notes in Slack",
-    "description": "Lets the Slack app's Autopilot form name your notes, so you can pick the note it works from Slack, and the Home tab's autopilot section name the note it works; only the notes' names are sent, never their items. Off, the form names no note and starts autopilot on the note it last worked, and the Home tab says \"your note\"",
-    "default": false
-  },
-  {
-    "key": "relay_autopilot",
-    "category": "Slack relay",
-    "label": "Autopilot in Slack",
-    "description": "While autopilot works, the Slack app's Home tab shows its progress above Needs you: paused or not, when its ready items should be done, how many items stand in each column of its board, today's spend against its limit, its tabs in flight with a link to each one's thread, and Pause, Resume and Settings buttons. It is edited in place at most once a minute, and nothing new is posted for it. Off, the Home tab leaves autopilot out",
-    "default": true
-  },
-  {
-    "key": "relay_send_prompts",
-    "category": "Slack relay",
-    "label": "Prompts and questions",
-    "description": "A permission prompt, a question or a wait, with buttons that answer it. Notify me puts it in the tab's thread with a line there mentioning you, which is what Slack notifies you for; Thread only puts it in the thread alone. It can't be turned off, since only Slack may be there to answer it. The tab's thread keeps a record only of what is sent.",
-    "choices": [
-      {
-        "value": "notify",
-        "label": "Notify me"
-      },
-      {
-        "value": "thread",
-        "label": "Thread only"
-      }
-    ],
-    "default": "notify"
-  },
-  {
-    "key": "relay_send_dialogs",
-    "category": "Slack relay",
-    "label": "Dialogs before a session starts",
-    "description": "A trust or sign-in dialog Claude Code shows before its session starts. Notify me puts it in the tab's thread with a line there mentioning you; Thread only in the thread alone. It can't be turned off, since only Slack may be there to answer it. The tab's thread keeps a record only of what is sent.",
-    "choices": [
-      {
-        "value": "notify",
-        "label": "Notify me"
-      },
-      {
-        "value": "thread",
-        "label": "Thread only"
-      }
-    ],
-    "default": "notify"
-  },
-  {
-    "key": "relay_send_finished",
-    "category": "Slack relay",
-    "label": "Finished turns",
-    "description": "Claude's last message of each turn. Notify me puts it in the tab's thread with a line there mentioning you; Thread only in the thread alone; Don't send leaves it in the tab. A turn that answers a message you sent the tab from Slack always reaches you where you asked, whatever this says. The tab's thread keeps a record only of what is sent.",
-    "choices": [
-      {
-        "value": "notify",
-        "label": "Notify me"
-      },
-      {
-        "value": "thread",
-        "label": "Thread only"
-      },
-      {
-        "value": "off",
-        "label": "Don't send"
-      }
-    ],
-    "default": "thread"
-  },
-  {
-    "key": "relay_send_other_turns",
-    "category": "Slack relay",
-    "label": "Turns another tab or a task started",
-    "description": "Posts a tab's finished turn in its thread when another tab's message or a background task started it, or when it wrote no reply. Off, only turns you started that wrote a reply, and tabs waiting on you, are posted",
-    "default": false
-  },
-  {
-    "key": "relay_send_stuck",
-    "category": "Slack relay",
-    "label": "Tabs that may be stuck",
-    "description": "A tab marked working that has gone quiet. Notify me puts it in the tab's thread with a line there mentioning you; Thread only in the thread alone; Don't send leaves it unsaid. The tab's thread keeps a record only of what is sent.",
-    "choices": [
-      {
-        "value": "notify",
-        "label": "Notify me"
-      },
-      {
-        "value": "thread",
-        "label": "Thread only"
-      },
-      {
-        "value": "off",
-        "label": "Don't send"
-      }
-    ],
-    "default": "notify"
-  },
-  {
-    "key": "relay_send_milestones",
-    "category": "Slack relay",
-    "label": "Commits, pushes and pull requests",
-    "description": "Each commit, push and pull request a tab makes. Notify me puts it in the tab's thread with a line there mentioning you; Thread only in the thread alone; Don't send leaves it unsaid. The tab's thread keeps a record only of what is sent.",
-    "choices": [
-      {
-        "value": "notify",
-        "label": "Notify me"
-      },
-      {
-        "value": "thread",
-        "label": "Thread only"
-      },
-      {
-        "value": "off",
-        "label": "Don't send"
-      }
-    ],
-    "default": "thread"
-  },
-  {
-    "key": "relay_send_failures",
-    "category": "Slack relay",
-    "label": "Failed commits, pushes and pull requests",
-    "description": "A commit, push or pull request that failed, with the reason. Notify me puts it in the tab's thread with a line there mentioning you; Thread only in the thread alone; Don't send leaves it unsaid. The tab's thread keeps a record only of what is sent.",
-    "choices": [
-      {
-        "value": "notify",
-        "label": "Notify me"
-      },
-      {
-        "value": "thread",
-        "label": "Thread only"
-      },
-      {
-        "value": "off",
-        "label": "Don't send"
-      }
-    ],
-    "default": "notify"
-  },
-  {
-    "key": "relay_send_context",
-    "category": "Slack relay",
-    "label": "Full context",
-    "description": "A tab past 90% of its context, with a button to compact it. Notify me puts it in the tab's thread with a line there mentioning you; Thread only in the thread alone; Don't send leaves it unsaid. The tab's thread keeps a record only of what is sent.",
-    "choices": [
-      {
-        "value": "notify",
-        "label": "Notify me"
-      },
-      {
-        "value": "thread",
-        "label": "Thread only"
-      },
-      {
-        "value": "off",
-        "label": "Don't send"
-      }
-    ],
-    "default": "thread"
-  },
-  {
-    "key": "relay_send_notices",
-    "category": "Slack relay",
-    "label": "Notices from other programs",
-    "description": "What `switchboard slack-relay notify` sends, such as a landing or an on-call alert, as a message of its own in the main DM, which Slack notifies you for. Don't send refuses them, and the program that sent one is told it wasn't sent",
-    "choices": [
-      {
-        "value": "notify",
-        "label": "Notify me"
-      },
-      {
-        "value": "off",
-        "label": "Don't send"
-      }
-    ],
-    "default": "notify"
-  },
-  {
-    "key": "relay_send_autopilot",
-    "category": "Slack relay",
-    "label": "Autopilot's tabs",
-    "description": "What the relay sends about a tab autopilot opened. Like any tab follows the settings above; Landings and failures only sends only its prompts, dialogs and failed commits, pushes and pull requests, each as its own setting says, and leaves out its finished turns, stuck notes, commits, pushes, pull requests and full context",
-    "choices": [
-      {
-        "value": "same",
-        "label": "Like any tab"
-      },
-      {
-        "value": "landings",
-        "label": "Landings and failures only"
-      }
-    ],
-    "default": "same"
-  },
-  {
-    "key": "relay_quiet_hours",
-    "category": "Slack relay",
-    "label": "Quiet hours",
-    "description": "Between Quiet hours from and to, by this computer's clock, what would notify you goes to its tab's thread only, but for prompts and dialogs while \"Prompts notify in quiet hours\" is on. Offline and crash messages, and answers to what you sent from Slack, still notify. Off, the relay notifies at any hour",
-    "default": false
-  },
-  {
-    "key": "relay_quiet_from",
-    "category": "Slack relay",
-    "label": "Quiet hours from",
-    "description": "When quiet hours start each day, while Quiet hours is on",
-    "choices": [
-      {
-        "value": "0",
-        "label": "12am"
-      },
-      {
-        "value": "1",
-        "label": "1am"
-      },
-      {
-        "value": "2",
-        "label": "2am"
-      },
-      {
-        "value": "3",
-        "label": "3am"
-      },
-      {
-        "value": "4",
-        "label": "4am"
-      },
-      {
-        "value": "5",
-        "label": "5am"
-      },
-      {
-        "value": "6",
-        "label": "6am"
-      },
-      {
-        "value": "7",
-        "label": "7am"
-      },
-      {
-        "value": "8",
-        "label": "8am"
-      },
-      {
-        "value": "9",
-        "label": "9am"
-      },
-      {
-        "value": "10",
-        "label": "10am"
-      },
-      {
-        "value": "11",
-        "label": "11am"
-      },
-      {
-        "value": "12",
-        "label": "12pm"
-      },
-      {
-        "value": "13",
-        "label": "1pm"
-      },
-      {
-        "value": "14",
-        "label": "2pm"
-      },
-      {
-        "value": "15",
-        "label": "3pm"
-      },
-      {
-        "value": "16",
-        "label": "4pm"
-      },
-      {
-        "value": "17",
-        "label": "5pm"
-      },
-      {
-        "value": "18",
-        "label": "6pm"
-      },
-      {
-        "value": "19",
-        "label": "7pm"
-      },
-      {
-        "value": "20",
-        "label": "8pm"
-      },
-      {
-        "value": "21",
-        "label": "9pm"
-      },
-      {
-        "value": "22",
-        "label": "10pm"
-      },
-      {
-        "value": "23",
-        "label": "11pm"
-      }
-    ],
-    "default": "22"
-  },
-  {
-    "key": "relay_quiet_to",
-    "category": "Slack relay",
-    "label": "Quiet hours to",
-    "description": "When quiet hours end each day, while Quiet hours is on",
-    "choices": [
-      {
-        "value": "0",
-        "label": "12am"
-      },
-      {
-        "value": "1",
-        "label": "1am"
-      },
-      {
-        "value": "2",
-        "label": "2am"
-      },
-      {
-        "value": "3",
-        "label": "3am"
-      },
-      {
-        "value": "4",
-        "label": "4am"
-      },
-      {
-        "value": "5",
-        "label": "5am"
-      },
-      {
-        "value": "6",
-        "label": "6am"
-      },
-      {
-        "value": "7",
-        "label": "7am"
-      },
-      {
-        "value": "8",
-        "label": "8am"
-      },
-      {
-        "value": "9",
-        "label": "9am"
-      },
-      {
-        "value": "10",
-        "label": "10am"
-      },
-      {
-        "value": "11",
-        "label": "11am"
-      },
-      {
-        "value": "12",
-        "label": "12pm"
-      },
-      {
-        "value": "13",
-        "label": "1pm"
-      },
-      {
-        "value": "14",
-        "label": "2pm"
-      },
-      {
-        "value": "15",
-        "label": "3pm"
-      },
-      {
-        "value": "16",
-        "label": "4pm"
-      },
-      {
-        "value": "17",
-        "label": "5pm"
-      },
-      {
-        "value": "18",
-        "label": "6pm"
-      },
-      {
-        "value": "19",
-        "label": "7pm"
-      },
-      {
-        "value": "20",
-        "label": "8pm"
-      },
-      {
-        "value": "21",
-        "label": "9pm"
-      },
-      {
-        "value": "22",
-        "label": "10pm"
-      },
-      {
-        "value": "23",
-        "label": "11pm"
-      }
-    ],
-    "default": "7"
-  },
-  {
-    "key": "relay_quiet_prompts",
-    "category": "Slack relay",
-    "label": "Prompts notify in quiet hours",
-    "description": "Prompts, questions and dialogs still notify you during quiet hours. Off, during quiet hours they go to their tab's thread alone, with no line mentioning you, as the other kinds do",
-    "default": true
-  },
-  {
     "key": "phone",
     "category": "Phone app",
     "label": "Phone app",
@@ -2209,7 +1754,7 @@
     "key": "phone_new_tab",
     "category": "Phone app",
     "label": "Open tabs from the phone",
-    "description": "A New tab button in the phone app's drawer, and New tab in a channel's ⋯ menu, open a sheet listing the places the Slack relay's New tab form lists (every repository checkout and directory a Claude session ran in or an open tab is in, grouped by repository, most recently used first), with an optional first prompt; Start asks first, then opens a tab in the background on the computer running Claude there and opens its channel. Off, the button and the menu's New tab are gone and the server refuses a tab opened from the phone",
+    "description": "A New tab button in the phone app's drawer, and New tab in a channel's ⋯ menu, open a sheet listing the places (every repository checkout and directory a Claude session ran in or an open tab is in, grouped by repository, most recently used first), with an optional first prompt; Start asks first, then opens a tab in the background on the computer running Claude there and opens its channel. Off, the button and the menu's New tab are gone and the server refuses a tab opened from the phone",
     "default": true
   },
   {

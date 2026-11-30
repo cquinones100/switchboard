@@ -152,17 +152,16 @@ emojis = "0.9.1"
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
 
 [features]
-default = ["net", "phone", "relay", "merge-queue", "routines"]
+default = ["net", "phone", "merge-queue", "routines"]
 # The plugins beyond agent management (ARCHITECTURE.md's "Plugins"): each is
 # a part the workspace loads when it is built in, and the workspace builds
 # and runs agent management with every one left out.
 phone = []
-relay = []
 merge-queue = []
 routines = []
 # HTTPS and WebSockets (GitHub, Linear, Slack, the calendar). Their TLS is the
 # only C the build compiles, so `cargo check --no-default-features --features
-# phone,relay,merge-queue,routines --target aarch64-apple-darwin` type-checks
+# phone,merge-queue,routines --target aarch64-apple-darwin` type-checks
 # every macOS path from Linux.
 net = [
     "dep:reqwest",

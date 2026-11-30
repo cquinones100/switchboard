@@ -184,11 +184,7 @@ mod tests {
         ));
         assert!(!named_in(
             "Bash(switchboard set *)",
-            "`switchboard setting relay_send_x`"
-        ));
-        assert!(named_in(
-            "Bash(switchboard setting relay_*)",
-            "`switchboard setting relay_send_<kind>`"
+            "`switchboard setting review_security`"
         ));
         assert!(named_in("Bash(gh pr view*)", "gh pr view --json"));
         assert!(!named_in(
@@ -203,14 +199,12 @@ mod tests {
             every_turn(),
             [
                 "Bash(switchboard skill-path *)",
-                "Bash(switchboard slack-relay sends *)",
                 "Bash(switchboard tabs)",
                 "Bash(switchboard diff-story)",
                 "Bash(switchboard diff-story *)",
                 "Bash(switchboard show *)",
                 "Bash(switchboard look *)",
                 "Bash(switchboard set *)",
-                "Bash(switchboard setting relay_*)",
                 "Bash(switchboard landing)",
                 "Bash(switchboard landing *)",
                 "Bash(switchboard autopilot-duplicate *)",
@@ -354,11 +348,8 @@ mod tests {
             ("switchboard set @x `id`", false),
             ("switchboard diff-story", true),
             ("switchboard diff-story --path", true),
-            ("switchboard setting relay_send_finished off", true),
-            ("switchboard setting relay_send_finished", true),
             ("switchboard setting review_security", false),
-            ("switchboard slack-relay sends quiet", true),
-            ("switchboard slack-relay notify x", false),
+            ("switchboard notify x", false),
             ("switchboard skill-path review-loop", true),
             ("switchboard tabs; printenv X", false),
             ("switchboard tabs && rm x", false),

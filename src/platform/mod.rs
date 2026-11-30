@@ -134,8 +134,7 @@ fn presence_said(said: &str) -> Option<Presence> {
 
 /// Keeps the computer from sleeping while it is held (`caffeinate -is` on
 /// macOS, a logind sleep inhibitor on Linux); dropped, it lets it sleep.
-/// Held by the Slack relay while it runs, and by the server while tabs work
-/// (src/awake).
+/// Held by the server while tabs work (src/awake).
 pub struct KeepAwake {
     #[allow(dead_code)]
     inner: Option<os::KeepAwake>,

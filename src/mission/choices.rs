@@ -236,17 +236,6 @@ pub enum Do {
     },
     /// A Settings option's number typed in (`settings::Typed`).
     TypeSetting(String),
-    /// A Slack relay setting set to one of its values (the Slack relay
-    /// view), with the value's words for what is said.
-    #[cfg(feature = "relay")]
-    RelaySet {
-        key: String,
-        value: serde_json::Value,
-        label: String,
-    },
-    /// One of the Slack relay view's presets applied.
-    #[cfg(feature = "relay")]
-    RelayPreset(crate::relay::sending::Preset),
     /// A file opened in your editor in a tab of its own.
     EditFile {
         dir: PathBuf,
@@ -1451,7 +1440,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
             }
         }
         // A setting's are the server's, which reads the settings file.
-        ViewId::SETTINGS | ViewId::RELAY => {}
+        ViewId::SETTINGS => {}
         _ => out = target_choices(item, ctx),
     }
     out

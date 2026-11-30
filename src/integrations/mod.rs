@@ -1,7 +1,7 @@
 //! The services Switchboard reads for you, over their own APIs through `net`:
 //! GitHub (`github`) and Linear (`linear`), and Slack's Web API (`slack`, the
 //! one client every Slack call goes through, with the token its caller acts
-//! with). GitHub and Linear each find their credentials the way a person
+//! with, and its Socket Mode, `slack_socket`). GitHub and Linear each find their credentials the way a person
 //! already keeps them, refuse outright while their setting (`github`,
 //! `linear`) is off, so turning a service off in Settings means the
 //! workspace asks it nothing by itself, and turn their failures into

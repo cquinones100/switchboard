@@ -2942,8 +2942,7 @@ pub(crate) fn list(
         .map(|(_, w)| w + 2)
         .sum();
     widths[1] = 10.max(widths[1].min(cols.saturating_sub(12 + others)));
-    // A row with a value beside its label (a setting, a file of yours, the
-    // Slack relay view's rows): the labels as wide as the widest, and the
+    // A row with a value beside its label (a setting, a file of yours): the labels as wide as the widest, and the
     // values too (up to 40), never under 13 so Settings' stay where they were.
     fn valued(i: &Item) -> Option<&str> {
         i.data.get("value").and_then(serde_json::Value::as_str)
@@ -2956,7 +2955,7 @@ pub(crate) fn list(
         .map(|(_, i)| width(&i.title))
         .max()
         .unwrap_or(0)
-        // Whole up to 40 (the relay view's longest), never past half the row.
+        // Whole up to 40, never past half the row.
         .min(40)
         .min(cols / 2);
     let value_width = shown
@@ -5540,7 +5539,6 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             &[("/", "search every category")],
         ),
         ViewId::SETTINGS => with_acts(&[("jk", "move")], "its choices", VIEW, &[("/", "search")]),
-        ViewId::RELAY => with_acts(&[("jk", "move")], "its choices", VIEW, &[("/", "search")]),
         ViewId::KEYS if keys_board_shown(m, view, m.laid().0 as usize) => with_acts(
             &[("hl", "group"), ("jk", "key")],
             ACTS,
@@ -6270,10 +6268,6 @@ pub(super) fn body(
                 && !v.data.items.is_empty();
             let settings_shown =
                 v.id == ViewId::SETTINGS && cols >= super::settings_board::BOARD_AT && v.loaded;
-            #[cfg(feature = "relay")]
-            let relay_shown = v.id == ViewId::RELAY && cols >= crate::relay::board::BOARD_AT;
-            #[cfg(not(feature = "relay"))]
-            let relay_shown = false;
             if let Some(own) = super::mission_view::of(v.id) {
                 let canvas = super::mission_view::Canvas {
                     cols,
@@ -6287,9 +6281,6 @@ pub(super) fn body(
                 pictures = pilot_board(v, cols, rows, m, lines, hits, meters);
             } else if settings_shown {
                 super::settings_board::board(v, m, cols, rows, lines, hits, meters);
-            } else if relay_shown {
-                #[cfg(feature = "relay")]
-                crate::relay::board::board(v, m, cols, rows, lines, hits);
             } else if ci_shown {
                 ci_rows(v, cols, rows, m, lines, hits);
             } else if let Some(columns) = v.columns() {
@@ -8167,23 +8158,6 @@ pub(crate) mod tests {
         let filter = hits.iter().find(|h| h.spot == Spot::Filter).unwrap();
         assert_eq!(filter.y, 0);
         assert!(filter.x1 < 48, "{filter:?}");
-    }
-
-    #[cfg(feature = "relay")]
-    #[test]
-    fn the_slack_relay_views_plain_list_shows_its_labels_and_whole_counts() {
-        let items = crate::relay::board::items(&[], None);
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(ViewId::RELAY, "Slack relay", items)],
-        );
-        m.view = 1;
-        let text = texts(&screen(&m, 79, 30).0).join("\n");
-        assert!(text.contains("Not running"), "{text}");
-        assert!(text.contains("0 sent by itself, 0 notified"), "{text}");
-        assert!(text.contains("Finished turns"), "{text}");
-        assert!(text.contains("Failed commits, pushes"), "{text}");
-        assert!(text.contains("Thread only, 0 today"), "{text}");
     }
 
     #[test]

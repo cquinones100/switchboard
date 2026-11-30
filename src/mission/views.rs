@@ -60,8 +60,6 @@ impl ViewId {
     /// Every tab's reminder on a month (src/mission/reminders.rs).
     pub const REMINDERS: ViewId = ViewId("reminders");
     pub const SLACK: ViewId = ViewId("slack");
-    /// Which of the Slack relay's messages reach you (src/relay/board.rs).
-    pub const RELAY: ViewId = ViewId("relay");
     /// The tabs closed and the past Claude sessions (src/usage/reopen.rs).
     pub const REOPEN: ViewId = ViewId("reopen");
     pub const PRS: ViewId = ViewId("prs");
@@ -181,8 +179,6 @@ impl ViewId {
         ViewId::CALENDAR,
         ViewId::REMINDERS,
         ViewId::SLACK,
-        #[cfg(feature = "relay")]
-        ViewId::RELAY,
         ViewId::REOPEN,
         ViewId::PRS,
         ViewId::CI,
@@ -210,7 +206,6 @@ impl ViewId {
             ViewId::CALENDAR => "Calendar",
             ViewId::REMINDERS => "Reminders",
             ViewId::SLACK => "Slack",
-            ViewId::RELAY => "Slack relay",
             ViewId::REOPEN => "Reopen",
             ViewId::PRS => "PRs",
             ViewId::CI => "CI",
@@ -245,7 +240,6 @@ impl ViewId {
             ViewId::REMINDERS => on(Key::REMINDERS),
             ViewId::AUTOPILOT => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
             ViewId::SETTINGS => true,
-            ViewId::RELAY if !cfg!(feature = "relay") => false,
             id if id.plugin_name().is_some() => true,
             built_in => crate::usage::habits::VIEWS
                 .iter()
@@ -263,7 +257,6 @@ impl ViewId {
             ViewId::CALENDAR => "today's meetings",
             ViewId::REMINDERS => "every tab's reminder, by when it comes due",
             ViewId::SLACK => "what is new for you on Slack",
-            ViewId::RELAY => "which of the Slack relay's messages reach you, and how",
             ViewId::REOPEN => "closed tabs, past sessions and worktrees with no tab",
             ViewId::PRS => "your pull requests by where they stand",
             ViewId::CI => "your pull requests failing, running and passing",
@@ -299,9 +292,6 @@ impl ViewId {
             }
             ViewId::SLACK => {
                 "From the last day: direct messages and mentions first, then replies in your threads and the channels in slack-updates.json; with your own Slack sign-in (switchboard setup slack-user), your reminders that are due too. Enter opens one in Slack or a tab for its thread, or marks a reminder complete. Settings' \"Slack\" (view_slack)."
-            }
-            ViewId::RELAY => {
-                "Whether the relay runs and what it sent today, then each kind of message it sends (prompts, finished turns, stuck tabs, commits and pushes, failures, full context, notices) with where it goes: Notify, Thread only or Off, three presets, autopilot's tabs and quiet hours. Settings' \"Slack relay\" (view_relay)."
             }
             ViewId::REOPEN => {
                 "The tabs closed and the Claude sessions of the last two weeks no tab runs, one row a conversation, newest first by day, with what became of the work and the chosen one's last screen; then the worktrees no tab has open, a line each with where its PR stands, the merged ones folded. Enter opens the row's menu: reopen a tab where it was, resume a session in a new tab, or open a tab in a worktree, and remove a worktree after asking; m shows only tabs or only sessions. Settings' \"Reopen\" (view_reopen)."
@@ -349,7 +339,6 @@ impl ViewId {
             ViewId::CALENDAR => &["mission", "calendar"],
             ViewId::REMINDERS => &["mission", "remind", "tabs"],
             ViewId::SLACK => &["mission", "slack"],
-            ViewId::RELAY => &["mission", "slack", "settings"],
             ViewId::REOPEN => &["mission", "tabs", "claude", "reopen"],
             ViewId::PRS => &["mission", "github", "pr"],
             ViewId::CI => &["mission", "github", "ci"],
@@ -400,9 +389,8 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::CALENDAR => (Group::Day, 0),
         ViewId::REMINDERS => (Group::Day, 1),
         ViewId::SLACK => (Group::Day, 2),
-        ViewId::RELAY => (Group::Day, 3),
-        ViewId::INBOX => (Group::Day, 4),
-        ViewId::NOTIFICATIONS => (Group::Day, 5),
+        ViewId::INBOX => (Group::Day, 3),
+        ViewId::NOTIFICATIONS => (Group::Day, 4),
         ViewId::USAGE => (Group::System, 0),
         ViewId::SETTINGS => (Group::System, 2),
         ViewId::KEYS => (Group::System, 3),
@@ -492,7 +480,6 @@ pub fn grouped(id: &ViewId) -> bool {
     matches!(
         *id,
         ViewId::SETTINGS
-            | ViewId::RELAY
             | ViewId::KEYS
             | ViewId::LANDING
             | ViewId::AUTOPILOT
@@ -2048,12 +2035,7 @@ mod tests {
                 .clone()
         };
         for view in crate::usage::habits::VIEWS {
-            // The relay's settings are a category of their own, its view's
-            // switch among them.
-            let own = match view.title {
-                "Slack relay" => "Slack relay".to_string(),
-                title => format!("Mission control: {title}"),
-            };
+            let own = format!("Mission control: {}", view.title);
             assert_eq!(category(view.key.as_str()), own, "{}", view.key);
             let first = all.iter().find(|o| o.category == own).unwrap();
             assert_eq!(
@@ -2298,12 +2280,5 @@ mod tests {
                 v.title
             );
         }
-    }
-
-    #[test]
-    fn the_slack_relay_view_goes_with_its_setting() {
-        assert_eq!(ViewId::RELAY.shows_with(|_| true), cfg!(feature = "relay"));
-        assert!(!ViewId::RELAY.shows_with(|k| k != Key::VIEW_RELAY));
-        assert_eq!(ViewId::RELAY.slug(), "slack-relay");
     }
 }

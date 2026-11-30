@@ -7,7 +7,6 @@ allowed-tools:
   - Bash(switchboard codex-review)
   - Bash(switchboard codex-review *)
   - Bash(switchboard skill-path *)
-  - Bash(switchboard slack-relay notify *)
   - Bash(switchboard show *)
   - Bash(switchboard set *)
   - Bash(switchboard setting review_security)
@@ -458,7 +457,7 @@ The only pushes are `/ci-loop`'s fix commits (see "Fixing") and the branch rebas
 
 ## Applying the change
 
-What the landed change needs to take effect on this computer (Switchboard built and put in place of the one running, the Slack relay restarted, packages installed, migrations run), offered once it is checked out in the main clone, so nothing goes on running the code from before without the user knowing. Skip this section when `switchboard setting apply_after_landing` prints `off` ("Offer to apply a landed change" in Settings).
+What the landed change needs to take effect on this computer (Switchboard built and put in place of the one running, packages installed, migrations run), offered once it is checked out in the main clone, so nothing goes on running the code from before without the user knowing. Skip this section when `switchboard setting apply_after_landing` prints `off` ("Offer to apply a landed change" in Settings).
 
 1. **The range.** After "Land on the default branch", `$before..HEAD` from its step 10. After a PR's merge, bring the main clone up to date first: when it has the PR's base branch checked out, `before=$(git -C <main-clone> rev-parse HEAD)`, `git -C <main-clone> fetch origin <base>` and `git -C <main-clone> merge --ff-only origin/<base>`. When it has another branch checked out, or can't fast-forward, leave it, skip the rest and say so in the final line (`main clone not updated: <why>`), since none of the change runs from there yet. When `before` is still `HEAD`, skip the rest.
 2. **What it needs**: `switchboard apply-actions <main-clone> "$before" HEAD`, one action per line, `<key>\t<label>\t<why>\t<command>`, each listed once however many files call for it; an empty command is something only the user can do. When it prints nothing, skip the rest and say nothing.

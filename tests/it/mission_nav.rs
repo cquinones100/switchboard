@@ -21,7 +21,6 @@ fn settings(extra: Value) -> String {
         "linear": false,
         "view_calendar": false,
         "view_slack": false,
-        "view_relay": false,
         "view_reopen": false,
         "view_resources": false,
         "usage": false,

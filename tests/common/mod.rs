@@ -80,8 +80,8 @@ pub const QUIET: &[(&str, bool)] = &[
 
 /// The settings of this computer's own that start off on a new computer
 /// (`settings::COMPUTER`), on, as a computer that ran Switchboard before
-/// keeps them, so a test server uses the services' stand-ins, autopilot
-/// and the relay as before. A test of a new computer sets them itself.
+/// keeps them, so a test server uses the services' stand-ins and autopilot
+/// as before. A test of a new computer sets them itself.
 pub const USED_HERE: &[(&str, bool)] = &[
     ("github", true),
     ("linear", true),
@@ -90,7 +90,6 @@ pub const USED_HERE: &[(&str, bool)] = &[
     ("meeting_notes", true),
     ("chrome_profiles", true),
     ("autopilot", true),
-    ("view_relay", true),
 ];
 
 /// Writes `home`'s `settings.json` whole: `USED_HERE` and `QUIET` with
@@ -515,15 +514,21 @@ impl TestServer {
     /// The built `switchboard` run as a process with `args`: a program of
     /// its own, or a test of the process itself.
     pub fn run_binary(&self, args: &[&str]) -> (i32, String, String) {
-        let mut cmd = Command::new(BIN);
-        cmd.args(args).stdin(Stdio::null());
-        Self::env(&mut cmd, &self.home, &self.state);
-        let out = cmd.output().expect("switchboard runs");
+        let out = self.binary(args).output().expect("switchboard runs");
         (
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
+    }
+
+    /// The binary with `args`, as `run_binary` runs it, for a test that
+    /// adds to its environment or its stdin first.
+    pub fn binary(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(BIN);
+        cmd.args(args).stdin(Stdio::null());
+        Self::env(&mut cmd, &self.home, &self.state);
+        cmd
     }
 
     /// As `run`, failing the test unless it succeeds; gives its stdout.

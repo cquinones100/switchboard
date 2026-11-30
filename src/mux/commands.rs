@@ -137,6 +137,7 @@ pub const NAMES: &[&str] = &[
     "restore-layout",
     "upgrade",
     "say",
+    "notice",
     "picture",
     "look",
     "seen",
@@ -239,6 +240,10 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     ("say", "say [-t seconds] text...: a message in a box"),
     (
+        "notice",
+        "notice text...: a notification in Notifications, kept there until dismissed or the server restarts (switchboard notify's last way)",
+    ),
+    (
         "picture",
         "picture [-t pane] <file>: the picture shown full size over the pane, Esc going back; fails where the terminal does not draw the server's images",
     ),
@@ -292,7 +297,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "claude-tab",
-        "claude-tab -s <from> -c <place> [-a] [--] [prompt]: from switchboard phone or the Slack relay, a tab opened in the background running claude with [prompt] in <place>, answered <tab>, <pane> and where, tab-separated; <place> is one the list of places offers (the phone's New tab sheet, the relay's New tab form), or with -a a repository's or worktree's name or any directory, as the relay's new <place>: takes it; refused for a place not listed, a worktree of someone else's PR checked out untrusted, and from the phone while phone_new_tab is off",
+        "claude-tab -s <from> -c <place> [-a] [--] [prompt]: from switchboard phone, a tab opened in the background running claude with [prompt] in <place>, answered <tab>, <pane> and where, tab-separated; <place> is one the list of places offers (the phone's New tab sheet), or with -a a repository's or worktree's name or any directory; refused for a place not listed, a worktree of someone else's PR checked out untrusted, and from the phone while phone_new_tab is off",
     ),
     (
         "phone-pair",
@@ -332,11 +337,11 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "autopilot-start",
-        "autopilot-start [--change] <fields>: autopilot, while off, started with the settings given as JSON, as its settings box starts it, or with --change, while on, its settings changed as the box's Save changes them; the Slack relay's Autopilot form, refused run by hand",
+        "autopilot-start [--change] <fields>: autopilot, while off, started with the settings given as JSON, as its settings box starts it, or with --change, while on, its settings changed as the box's Save changes them; refused run by hand",
     ),
     (
         "autopilot-board",
-        "autopilot-board: autopilot's progress as JSON, for the Slack relay's Home tab: paused or not, its spend, when it should be done, how many items stand in each column of its board, and its tabs in flight",
+        "autopilot-board: autopilot's progress as JSON: paused or not, its spend, when it should be done, how many items stand in each column of its board, and its tabs in flight",
     ),
     (
         "autopilot-pause",
@@ -581,6 +586,7 @@ impl Server {
                 Ok(Reply::ok(""))
             }
             "say" => Ok(self.cmd_say(rest, caller)),
+            "notice" => Ok(self.cmd_notice(rest)),
             "picture" => Ok(self.cmd_picture(rest, caller)),
             "look" => Ok(self.cmd_look(rest, cwd, caller)),
             "seen" => Args::parse(rest, "ts").and_then(|a| {

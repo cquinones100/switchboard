@@ -1,5 +1,4 @@
 //! Whether you're at the computer, the one way everything here tells: the
-//! Slack relay, to hold its notices while you're at the computer, and the
 //! server, to pause its lookups while you're away. Each decides how
 //! long idle counts as away for it; what idle is, is decided here, from
 //! `platform::presence` (macOS's input idle time and lock screen, the Linux

@@ -53,7 +53,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match slack::save(&dirs.state, &dirs.relay, &found, now) {
+    match slack::save(&dirs.state, &found, now) {
         Ok(said) => {
             // The threads read are kept, and those whose messages the save
             // let go are let go, whether any were read or not.

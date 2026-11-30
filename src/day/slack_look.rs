@@ -17,8 +17,7 @@
 //! `~/.config/switchboard/slack-updates.json` ("channel"); and what you wrote
 //! yourself ("replied", which tells the view that what came before it in
 //! that DM or thread was read). The rest is dropped. What it found is saved
-//! as the skill's save does (`slack::save`), which also leaves out the
-//! relay's own DM.
+//! as the skill's save does (`slack::save`).
 //!
 //! Your member ID and the threads you started in the last day are kept in
 //! `slack-look.json` in the state directory. The connector answers in text,
@@ -522,7 +521,6 @@ pub async fn look_slack(
         let _saving = slack::saving();
         slack::save(
             &dirs.state,
-            &dirs.relay,
             &json!({ "items": items, "replied": replied }),
             now,
         )?;
@@ -578,18 +576,10 @@ fn keep_mine(
 /// Whether a `message` event taken as it was posted (`slack_live`) could
 /// be kept by `sort_look`, from its IDs alone, before anything is asked of
 /// Slack about it: one of yours, a DM or group DM, one mentioning you, a
-/// reply in a thread you started, or one in a channel you chose; never the
-/// relay's DM or bot.
+/// reply in a thread you started, or one in a channel you chose.
 pub fn would_show(dirs: &Dirs, me: &str, event: &Value, now: i64) -> bool {
     let text = |k: &str| event.get(k).and_then(Value::as_str).unwrap_or("");
     let (ts, thread) = (text("ts"), text("thread_ts"));
-    // The relay's DM and bot, which the view leaves out (`slack::save`).
-    let (relay_channel, relay_bot) = slack::relay_dm(&dirs.relay);
-    if relay_channel.as_deref() == Some(text("channel"))
-        || relay_bot.as_deref() == Some(text("user"))
-    {
-        return false;
-    }
     text("user") == me
         || matches!(text("channel_type"), "im" | "mpim")
         || text("text").contains(&format!("<@{me}"))
@@ -621,7 +611,6 @@ pub fn take_live(dirs: &Dirs, me: &str, found: Found, now: i64) -> std::io::Resu
     let added = items.len() + replied.len();
     slack::add(
         &dirs.state,
-        &dirs.relay,
         &json!({ "items": items, "replied": replied }),
         now,
     )?;

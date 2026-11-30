@@ -28,7 +28,7 @@ use switchboard::util;
 
 static ENV: Mutex<()> = Mutex::new(());
 
-/// A temporary HOME holding the state, notes, config and relay
+/// A temporary HOME holding the state, notes and config
 /// directories. Holds `ENV` while it lives.
 struct Home {
     _lock: MutexGuard<'static, ()>,
@@ -48,9 +48,8 @@ impl Home {
             state: root.join("state"),
             notes: root.join("Notes"),
             config: root.join("config"),
-            relay: root.join("relay"),
         };
-        for d in [&dirs.state, &dirs.notes, &dirs.config, &dirs.relay] {
+        for d in [&dirs.state, &dirs.notes, &dirs.config] {
             std::fs::create_dir_all(d).unwrap();
         }
         // SAFETY: every test holds ENV while it changes the environment.
@@ -568,7 +567,6 @@ fn a_reply_from_the_slack_view_goes_as_typed_to_its_thread_and_marks_it_read() {
     let reply_ts = format!("{}.000200", secs - 60);
     slack::save(
         &dirs.state,
-        &dirs.relay,
         &json!({ "items": [{ "kind": "mention", "channel": "C3", "where": "#web-app",
             "user": "U1", "from": "Ben", "text": "@you can you look?",
             "ts": reply_ts, "thread": root }] }),
@@ -811,7 +809,6 @@ fn messages_come_as_theyre_posted_over_socket_mode_acknowledged_and_taken_again_
         std::env::set_var("SWITCHBOARD_SLACK_API", format!("{}/api", slack.url));
         std::env::set_var(slack_user::TOKEN_ENV, "xoxp-mine");
         std::env::set_var(slack_live::APP_TOKEN_ENV, "xapp-mine");
-        std::env::set_var(slack_live::RELAY_TOKEN_ENV, "xapp-relay");
     }
     let mut who = slack_user::SignIn {
         team: "T1".into(),
@@ -944,6 +941,5 @@ fn messages_come_as_theyre_posted_over_socket_mode_acknowledged_and_taken_again_
         std::env::remove_var("SWITCHBOARD_SLACK_API");
         std::env::remove_var(slack_user::TOKEN_ENV);
         std::env::remove_var(slack_live::APP_TOKEN_ENV);
-        std::env::remove_var(slack_live::RELAY_TOKEN_ENV);
     }
 }

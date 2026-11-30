@@ -37,7 +37,6 @@ fn run_hook(
         .env_remove("SWITCHBOARD")
         .env_remove("SWITCHBOARD_PANE")
         .env_remove("SWITCHBOARD_SETTINGS")
-        .env_remove("SLACK_RELAY_HELPER")
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
         .stdout(Stdio::piped())
@@ -883,28 +882,6 @@ fn a_hook_outside_the_workspace_says_nothing_and_succeeds() {
     );
     assert_eq!(run_hook(&home, &state, None, "", ""), silent);
 
-    // While the Slack relay runs, its events file hears of the turn.
-    let relay = home.join(".local/state/slack-relay");
-    std::fs::create_dir_all(&relay).unwrap();
-    std::fs::write(relay.join("events.jsonl"), "").unwrap();
-    let input = json!({"session_id": "s", "transcript_path": "/t.jsonl", "cwd": "/w", "last_assistant_message": "Done."});
-    assert_eq!(
-        run_hook(&home, &state, None, "Stop", &input.to_string()),
-        silent
-    );
-    assert_eq!(
-        run_hook(&home, &state, None, "PreToolUse", &input.to_string()),
-        silent
-    );
-    let events = std::fs::read_to_string(relay.join("events.jsonl")).unwrap();
-    let lines: Vec<Value> = events
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    assert_eq!(lines.len(), 1, "{events}");
-    assert_eq!(lines[0]["event"], "done");
-    assert_eq!(lines[0]["last"], "Done.");
-    assert_eq!(lines[0]["transcript_path"], "/t.jsonl");
     // (Hooks reach Claude outside the workspace only when Switchboard is set
     // up the old way, in ~/.claude; as a plugin, only its panes' run them.)
 

@@ -1,7 +1,7 @@
 //! `switchboard setup slack-user`: your own Slack sign-in, for the Slack
 //! view's reminders and read marks (`day::slack_user`), which Claude's Slack
 //! connector can't give. It says how to add the user scopes to an app of
-//! yours (the Slack relay's works) and reinstall it, takes the user token
+//! yours (the one whose bot token Switchboard keeps works) and reinstall it, takes the user token
 //! (`xoxp-…`) without showing it, asks Slack who it is for (`auth.test`),
 //! and only then stores it as a secret (`platform::set_secret`: the
 //! Keychain, or Linux's keyring, and where that can't take it, the
@@ -29,8 +29,8 @@ pub const ABOUT: &str = "store a Slack user token of your own, for the Slack vie
 
 pub fn main() -> ExitCode {
     println!("Your own Slack sign-in, for the Slack view's reminders, read marks and reads.\n");
-    println!("  1. Open https://api.slack.com/apps and choose an app of yours (the Slack");
-    println!("     relay's works, but not for messages as they're posted, below).");
+    println!("  1. Open https://api.slack.com/apps and choose an app of yours (the one");
+    println!("     whose bot token Switchboard keeps works).");
     println!("  2. Under OAuth & Permissions, add these User Token Scopes:");
     for pair in SCOPES.chunks(2) {
         println!("       {}", pair.join(", "));
@@ -125,8 +125,7 @@ pub fn main() -> ExitCode {
 /// and checks it with Slack: the token, `None` when skipped (Enter alone),
 /// or why it wasn't taken.
 fn app_token() -> Result<Option<String>, String> {
-    println!("\nTo have the Slack view take messages as they're posted, in an app of yours");
-    println!("that isn't the Slack relay's:");
+    println!("\nTo have the Slack view take messages as they're posted, in an app of yours:");
     println!("  1. Under Socket Mode, turn it on and generate an app-level token with the");
     println!("     connections:write scope (it starts with xapp-).");
     println!("  2. Under Event Subscriptions, turn them on and, under events on behalf of");
@@ -141,14 +140,6 @@ fn app_token() -> Result<Option<String>, String> {
     }
     if !token.starts_with("xapp-") {
         return Err("That isn't an app-level token, which starts with xapp-.".to_string());
-    }
-    if crate::platform::users_secret(crate::integrations::slack_socket::RELAY_APP_TOKEN_SERVICE)
-        .as_deref()
-        == Some(token)
-    {
-        return Err(
-            "That is the Slack relay's app-level token, whose events it would take; use an app of your own.".to_string(),
-        );
     }
     #[cfg(feature = "net")]
     if let Err(e) = util::block_on(crate::integrations::slack_socket::open_socket(

@@ -1,5 +1,5 @@
 //! Answering a tab from mission control (lib/sidebar/answer.js), as the
-//! Slack relay answers one from a thread: the question or permission prompt
+//! phone app answers one: the question or permission prompt
 //! its Claude shows, read off its screen by `agent::screen`, and your answer
 //! pressed there. A tab showing no prompt takes what you type as a message,
 //! pasted and sent with Enter.

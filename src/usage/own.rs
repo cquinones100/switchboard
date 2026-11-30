@@ -189,12 +189,12 @@ pub const OWN_FILES: &[OwnFile] = &[
     },
     OwnFile {
         file: "slack-relay.json",
-        category: "Slack relay (slack-relay.json)",
+        category: "Your Slack app (slack-relay.json)",
         rows: &[row(
             "owner",
             "Your member ID",
             Kind::Text,
-            "Your Slack member ID, the one person the relay takes messages from; read when the relay starts",
+            "Your Slack member ID, the one person your Slack app's bot posts to (switchboard notify)",
         )],
     },
     #[cfg(feature = "phone")]

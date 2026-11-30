@@ -1201,8 +1201,6 @@ pub fn owner(action: &crate::mux::keys::Action) -> Option<TypeId> {
         Action::Autopilot(_) => TypeId::of::<crate::autopilot::Autopilot>(),
         #[cfg(feature = "routines")]
         Action::Routines(_) => TypeId::of::<crate::routines::Routines>(),
-        #[cfg(feature = "relay")]
-        Action::Relay(_) => TypeId::of::<crate::relay::serve::Relay>(),
         #[cfg(feature = "phone")]
         Action::Phone(_) => TypeId::of::<crate::phone::serve::Phone>(),
         _ => return None,
@@ -1231,8 +1229,6 @@ pub fn registry() -> Parts {
     parts.add(crate::merge_queue::serve::MergeQueue::default());
     #[cfg(feature = "phone")]
     parts.add(crate::phone::serve::Phone::default());
-    #[cfg(feature = "relay")]
-    parts.add(crate::relay::serve::Relay);
     parts.add(crate::day::Day::default());
     parts.add(crate::views::Views::default());
     parts.add(crate::notes::serve::Notes);

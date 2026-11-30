@@ -71,19 +71,11 @@ pub fn all() -> Vec<Optional> {
         "your calendar's address (the Calendar view)",
         "your calendar's address, for the Calendar view without the Calendar routine: switchboard platform secret-set google-calendar-ical, then paste Google Calendar's secret address in iCal format",
     ));
-    #[cfg(feature = "relay")]
-    {
-        use crate::relay::slack::{APP_TOKEN_SERVICE, BOT_TOKEN_SERVICE};
-        let relay = platform::users_secret(BOT_TOKEN_SERVICE).is_some()
-            && platform::users_secret(APP_TOKEN_SERVICE).is_some()
-            && util::read_json(crate::files::file("slack-relay.json"))
-                .is_some_and(|v| v.get("owner").and_then(Value::as_str).is_some());
-        all.push(line(
-            relay,
-            "the Slack relay's tokens and owner (M-S)",
-            "the Slack relay, for reaching your tabs from Slack (M-S): its app's tokens (switchboard platform secret-set slack-relay-bot-token and slack-relay-app-token) and your member ID in ~/.config/switchboard/slack-relay.json, as the guide's \"The Slack relay\" says",
-        ));
-    }
+    all.push(line(
+        crate::integrations::slack::bot_token().is_some(),
+        "your Slack app's bot token (Slack photos, switchboard notify)",
+        "your Slack app's bot token, for Slack photos and switchboard notify's DM: switchboard platform secret-set slack-relay-bot-token -a \"$USER\" (it reads the token from stdin), and your member ID in ~/.config/switchboard/slack-relay.json, as the guide's \"Your Slack app\" says",
+    ));
     let chrome = views::image::render::find_chrome().is_some();
     all.push(line(
         chrome,

@@ -2,7 +2,7 @@
 
 A terminal workspace for working with coding agents, built around Claude Code. Every tab says what its agent is doing and whether it is waiting on you, one key takes you to the next one that needs you, and a ticket goes from idea to merged PR without leaving the keyboard.
 
-Switchboard is its own terminal multiplexer: a server in the background owns every pane, so closing the terminal never stops an agent, and `switchboard` attaches to it again, as tmux did. The sidebar, mission control, the command palette, the PR and ticket views, a diff viewer that tells a change as a story, a notes app and a Slack relay for when you are away are built in. It is one program, `switchboard`.
+Switchboard is its own terminal multiplexer: a server in the background owns every pane, so closing the terminal never stops an agent, and `switchboard` attaches to it again, as tmux did. The sidebar, mission control, the command palette, the PR and ticket views, a diff viewer that tells a change as a story and a notes app are built in. It is one program, `switchboard`.
 
 ![Switchboard with tabs in every state in the sidebar and a coding agent at work on a ticket](docs/images/main-screen.png)
 
@@ -15,7 +15,7 @@ It is opinionated: the defaults are how it is meant to be used, and Settings (`M
 - **From idea to merged change:** Notes is a Markdown notes app with Vim's editing; `/shape` turns an idea into a checklist item and a plan, a GitHub issue or a Linear ticket, wherever the repository keeps its work; `/wt` hands a tab the item, issue or ticket to build in a worktree of its own; the review loop has Codex or Claude review it until two rounds come back clean; and landing puts it on the default branch one change at a time.
 - **Autopilot** works through a note's checklist on its own, several items at once: each tab builds its item, reviews it, tests it and lands it.
 - **The diff** (`M-d`) shows a branch side by side with its story, and the PR and ticket views (`M-v`, `M-i`) show a branch's PR, with whether it can merge, and its Linear ticket or GitHub issue beside its tab.
-- **Away from the computer:** the Slack relay gives each tab a thread in a Slack DM, so you can answer a waiting tab from your phone, and the phone app (`switchboard phone`) serves your Claude tabs to your phone over your tailnet, their prompts as buttons and a push when one waits on you; routines run a prompt of yours on a schedule as a headless Claude; and the computer stays awake while agents work.
+- **Away from the computer:** the phone app (`switchboard phone`) serves your Claude tabs to your phone over your tailnet, their prompts as buttons and a push when one waits on you; routines run a prompt of yours on a schedule as a headless Claude; and the computer stays awake while agents work.
 
 ## Requirements
 
@@ -93,8 +93,6 @@ sh install.sh --notes)
 - **Where the plugin can't load** (Claude Code older than 2.1.280, or your organization's managed settings setting `disableSideloadFlags`), setup says so, and the Claude in Switchboard's panes runs without it.
 - **Your terminal and tools:** it offers to make Option act as Alt in a Mac's terminal (in Ghostty, with Notes' easy mode's Cmd keys), and lazygit in a pane's place gets Switchboard's settings at launch, layered under your config, which is never written.
 - **What's missing:** it lists the optional parts not set up (the GitHub and Linear sign-ins, Chrome, ffmpeg, Codex and the rest), each with what it is for.
-
-A Claude session outside Switchboard runs none of its hooks, so the Slack relay hears only of sessions in the workspace.
 
 ## First keys
 

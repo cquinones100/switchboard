@@ -5,19 +5,15 @@
 //! `message.im` and `message.mpim`. New with the Rust version, with no
 //! tmux-version file behind it.
 //!
-//! The socket is the relay's (`integrations::slack_socket::socket_loop`, which acknowledges
-//! each envelope and reconnects with backoff), with neither the relay's app
-//! nor its token: this one is yours, and what it brings only fills the view,
-//! never controls anything, so none of the relay's rules about who may ask
-//! what apply or are needed. Each `message` event is read as the look's
+//! The socket is `integrations::slack_socket::socket_loop`, which
+//! acknowledges each envelope and reconnects with backoff; the app is
+//! yours, and what it brings only fills the view, never controls anything,
+//! so no rule about who may ask what is needed. Each `message` event is read as the look's
 //! search reads a result (`slack_api::found_of_event`, with your user token
 //! for people's and channels' names) and sorted and added as a look's would
 //! be (`slack_look::take_live`), without marking a look, so the scheduled
 //! look still reads from where it last did. Only an event Slack delivered
-//! for your sign-in's member, in its workspace, is taken. A token that turns
-//! out to be the relay's app's (two connections for one app would share its
-//! events) ends the connection at once and is refused until another is
-//! stored (`slack-live.json` in the state directory keeps its fingerprint).
+//! for your sign-in's member, in its workspace, is taken.
 //!
 //! The server holds the connection while `wanted` says so (Settings'
 //! `slack_live`, with "Slack without a tab" and "Read Slack through your own
@@ -32,7 +28,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use serde_json::Value;
 
 use super::{Dirs, slack_api, slack_look, slack_user};
-use crate::integrations::slack_socket::{Envelope, RELAY_APP_TOKEN_SERVICE, Socket, socket_loop};
+use crate::integrations::slack_socket::{Envelope, Socket, socket_loop};
 use crate::settings::{self, Key};
 use crate::util;
 
@@ -40,8 +36,6 @@ use crate::util;
 /// before it.
 pub const APP_TOKEN_SERVICE: &str = "slack-app-token";
 pub const APP_TOKEN_ENV: &str = "SWITCHBOARD_SLACK_APP_TOKEN";
-/// The variable read before the relay's own stored app-level token.
-pub const RELAY_TOKEN_ENV: &str = "SWITCHBOARD_SLACK_RELAY_APP_TOKEN";
 /// How often the look runs while the connection is up.
 pub const CATCH_UP_MS: i64 = 10 * 60_000;
 /// Until when Slack asked the name lookups to wait, for the server's life,
@@ -58,16 +52,6 @@ pub fn app_token() -> Option<String> {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .or_else(|| crate::platform::users_secret(APP_TOKEN_SERVICE))
-}
-
-/// The Slack relay's app-level token, to refuse it here:
-/// `SWITCHBOARD_SLACK_RELAY_APP_TOKEN` when set (empty for none), else the
-/// relay's stored secret. Asks the Keychain, so never on the server's task.
-fn relay_token() -> Option<String> {
-    match std::env::var(RELAY_TOKEN_ENV) {
-        Ok(t) => Some(t.trim().to_string()).filter(|t| !t.is_empty()),
-        Err(_) => crate::platform::users_secret(RELAY_APP_TOKEN_SERVICE),
-    }
 }
 
 /// Whether the server should hold the connection: the Slack view and
@@ -105,64 +89,26 @@ pub enum Live {
 /// happens. Ends at once, after saying why, when no app-level token can be
 /// read.
 pub async fn run(dirs: Dirs, send: impl Fn(Live) + Send + Sync + 'static) {
-    let tokens = tokio::task::spawn_blocking(|| (app_token(), relay_token()))
-        .await
-        .ok();
-    let Some((Some(app), relay_token)) = tokens else {
+    let token = tokio::task::spawn_blocking(app_token).await.ok().flatten();
+    let Some(app) = token else {
         send(Live::Down(format!(
             "no app-level token is stored: run {}",
             slack_user::SETUP
         )));
         return;
     };
-    let refused_file = dirs.state.join("slack-live.json");
-    let fingerprint = {
-        use sha2::Digest;
-        sha2::Sha256::digest(app.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    };
-    let refused = util::read_json(&refused_file)
-        .and_then(|v| v.get("refused").and_then(Value::as_str).map(str::to_string))
-        .is_some_and(|f| f == fingerprint);
-    if refused || relay_token.as_deref() == Some(app.as_str()) {
-        send(Live::Down(RELAY_APP.to_string()));
-        return;
-    }
-    // The relay's own app: two connections would share its events, so this
-    // one closes before taking any of them, leaving it to the relay's.
-    let relays = |what: &Envelope| {
-        let app_id = match what {
-            Envelope::Event { app, .. } => app.clone(),
-            Envelope::Interactive(payload) => payload
-                .get("api_app_id")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            _ => None,
-        };
-        app_id.is_some() && app_id == relay_app(&dirs.relay)
-    };
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let socket = async {
-        if socket_loop(
+        socket_loop(
             &app,
             SOURCE,
             || false,
-            relays,
+            |_| false,
             move |news| {
                 let _ = tx.send(news);
             },
         )
-        .await
-        {
-            // Refused until another token is stored.
-            let _ = util::write_atomic(
-                &refused_file,
-                util::json_compact(&serde_json::json!({ "refused": fingerprint })),
-            );
-            send(Live::Down(RELAY_APP.to_string()));
-        }
+        .await;
     };
     let take = async {
         while let Some(news) = rx.recv().await {
@@ -194,18 +140,6 @@ pub async fn run(dirs: Dirs, send: impl Fn(Live) + Send + Sync + 'static) {
         }
     };
     tokio::join!(socket, take);
-}
-
-/// What the view says when the token is the Slack relay's app's.
-pub const RELAY_APP: &str = "the app-level token is the Slack relay's app's, whose events it would take: use an app of your own";
-
-/// The Slack relay's app's ID, once an event has given it to the relay.
-fn relay_app(relay: &std::path::Path) -> Option<String> {
-    util::read_json(relay.join("state.json"))?
-        .pointer("/dm/appId")?
-        .as_str()
-        .filter(|a| !a.is_empty())
-        .map(str::to_string)
 }
 
 /// One event read and added to the view: `None` for one left out before

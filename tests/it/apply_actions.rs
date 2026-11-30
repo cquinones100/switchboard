@@ -319,17 +319,6 @@ fn apply_builds_only_your_own_clone_or_a_trusted_one() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let out = Command::new(BIN)
-        .args(["apply", "relay"])
-        .env("HOME", &r.home)
-        .env_remove("SWITCHBOARD")
-        .env_remove("SWITCHBOARD_PANE")
-        .env_remove("SWITCHBOARD_STATE_DIR")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("isn't running"));
 }
 
 #[test]

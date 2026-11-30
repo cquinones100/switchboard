@@ -1,21 +1,14 @@
 //! Socket Mode, Slack's events sent down a WebSocket to an app that opened
 //! one with its app-level token (`xapp-`): the connection, its envelopes
 //! acknowledged before anything else, its reconnecting with backoff, and the
-//! pings that notice a connection the network dropped. Shared by the Slack
-//! relay (`relay::http::socket_mode`) and the Slack view's live messages
-//! (`day::slack_live`), each with an app and token of its own, so the view
-//! has it in a build without the relay. What an envelope may do is each
+//! pings that notice a connection the network dropped, for the Slack view's
+//! live messages (`day::slack_live`). What an envelope may do is its
 //! holder's to decide: nothing here acts on one.
 
 use serde_json::{Value, json};
 
 #[cfg(feature = "net")]
 use super::slack::{Client, Send};
-
-/// The secret the Slack relay's app-level token is stored as, which the
-/// Slack view's live messages refuse, since two connections for one app
-/// would split its events.
-pub const RELAY_APP_TOKEN_SERVICE: &str = "slack-relay-app-token";
 
 /// Waits after each failed connection in a row.
 pub const RECONNECT_DELAYS_MS: [u64; 5] = [1_000, 2_000, 5_000, 10_000, 30_000];
@@ -107,8 +100,6 @@ pub enum Socket {
 /// connection's to take, which closes it before that envelope is
 /// acknowledged, so Slack sends it again to another connection; it then
 /// gives `true`. `source` names who holds it in the request audit.
-/// Shared by the relay (`relay::http::socket_mode`) and the Slack view's live messages
-/// (`day::slack_live`), each with its own app and token.
 #[cfg(feature = "net")]
 pub async fn socket_loop(
     app_token: &str,

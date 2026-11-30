@@ -182,14 +182,12 @@ pub struct Window {
     pub own_name: String,
     /// The tab in front of an attached session.
     pub focused: bool,
-    /// The relay's own tab.
-    pub relay: bool,
     /// A tab looping a skill (`@loop_tab`), or a routine's (`@routine`),
     /// whose every tick or run ends a turn.
     pub loop_tab: bool,
     /// A tab autopilot opened (`@autopilot`), not since made yours.
     pub autopilot: bool,
-    /// The pane the relay recorded as its Claude (`@claude_pane`).
+    /// The pane recorded as its Claude (`@claude_pane`).
     pub recorded: Option<String>,
     /// Its stage in the sidebar, or `None` from a server too old to say.
     pub stage: Option<TabStage>,
@@ -739,7 +737,6 @@ pub fn windows_of(list: &Value) -> Vec<Window> {
                     .or_else(|| opt("@tab_name"))
                     .unwrap_or_default(),
                 focused: shown && tab.get("current") == Some(&Value::Bool(true)),
-                relay: opt("@slack_relay").as_deref() == Some("1"),
                 loop_tab: opt("@loop_tab").as_deref() == Some("1")
                     || opt(crate::tabs::ROUTINE_MARK).is_some_and(|id| !id.is_empty()),
                 autopilot: opt("@autopilot")
@@ -800,8 +797,8 @@ mod tests {
                           "runs_claude": true, "command": "claude" }
                     ]
                 }, {
-                    "id": "@2", "index": 2, "name": "relay", "label": "", "current": false,
-                    "options": { "@slack_relay": "1" }, "panes": []
+                    "id": "@2", "index": 2, "name": "notes", "label": "", "current": false,
+                    "options": {}, "panes": []
                 }]
             }],
             "clients": [{ "session": "main" }]
@@ -813,7 +810,7 @@ mod tests {
             (t.name.as_str(), t.own_name.as_str()),
             ("#12 ABC-1: Fix it", "mine")
         );
-        assert!(t.focused && t.loop_tab && !t.relay);
+        assert!(t.focused && t.loop_tab);
         assert_eq!(t.recorded.as_deref(), Some("%2"));
         assert_eq!(t.panes[0].state, "idle");
         assert!(!t.panes[0].claude);
@@ -856,7 +853,7 @@ mod tests {
         );
         assert_eq!(t.remind_at, Some(1800));
         assert_eq!(tabs[1].stage, None, "none from a server too old to say");
-        assert_eq!(tabs[1].name, "relay", "its name when it has no label");
-        assert!(tabs[1].relay && !tabs[1].focused);
+        assert_eq!(tabs[1].name, "notes", "its name when it has no label");
+        assert!(!tabs[1].focused);
     }
 }

@@ -637,17 +637,14 @@ pub(crate) fn say_autolanded(
     } else {
         &landing.item
     };
-    #[cfg_attr(not(feature = "relay"), allow(unused_variables))]
     let words = onto.map(|onto| format!("Landed {hash} on {onto} without asking: {item}"));
     landed::add(&state, landing)?;
-    #[cfg(feature = "relay")]
     if let Some(words) = words
         && crate::settings::is_on(Key::AUTOPILOT_LANDING_NOTICES)
     {
-        // The relay not running is no failure: the notifications have it.
-        let paths = crate::relay::Paths::current();
-        let wait = crate::relay::outbox::NOTIFY_WAIT;
-        let _ = crate::relay::outbox::notify(&paths, &words, Some("landing"), wait);
+        // As `switchboard notify` sends it, but for Notifications, which
+        // has the landing already (`autolanded`).
+        let _ = super::notify::send_out(&words);
     }
     Ok(())
 }

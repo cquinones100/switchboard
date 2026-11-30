@@ -1,6 +1,6 @@
 # Switchboard
 
-Switchboard, called editor-configs until October 2026, is a terminal workspace for working with coding agents: one Rust binary, `switchboard`, that is its own terminal multiplexer with a server, and has the sidebar, mission control, the palette, the PR and ticket views, the diff viewer, the notes app and the Slack relay built in. `switchboard` alone starts the workspace or attaches to it; `switchboard <command>` runs everything else. It was a tmux setup with Node, shell and Lua scripts until the rewrite, which replaced every part and removed them; git's history still has those files.
+Switchboard, called editor-configs until October 2026, is a terminal workspace for working with coding agents: one Rust binary, `switchboard`, that is its own terminal multiplexer with a server, and has the sidebar, mission control, the palette, the PR and ticket views, the diff viewer and the notes app built in. `switchboard` alone starts the workspace or attaches to it; `switchboard <command>` runs everything else. It was a tmux setup with Node, shell and Lua scripts until the rewrite, which replaced every part and removed them; git's history still has those files.
 
 [README.md](README.md) is the front page for someone new (what it is, the requirements, installing, the first keys, the files of your own); [docs/guide.md](docs/guide.md) describes every feature, key and command; [ARCHITECTURE.md](ARCHITECTURE.md) describes the code, and ends with what the binary doesn't do yet. Keep all three in step with the code: a new or changed key (`src/mux/keys.rs`, a part's `Command`), command (`src/cmd/mod.rs`'s `COMMANDS`, `src/mux/commands.rs`), setting (`assets/settings.json`) or file of your own belongs in the guide, and the README's keys, requirements and install steps follow `keys.rs` and `install.sh`.
 
@@ -12,7 +12,7 @@ The rules that apply to one part of the code are in `.claude/rules/`, each file'
 - `settings.md`: Settings and the user layer.
 - `ui.md`: messages, menus and questions, keyboard and mouse, one look per thing, tips, keys and the palette, tab names and colors.
 - `notes.md`: notes stay on the computer.
-- `slack.md`: the Slack relay and Claude's connectors.
+- `slack.md`: your Slack app and Claude's connectors.
 - `phone.md`: the phone app, Tailscale, the one protocol for remote front-ends, and its preview.
 - `trust.md`: trusted directories and someone else's PR.
 - `skills.md`: the skills Switchboard ships and the repository's own.
@@ -27,7 +27,7 @@ The Rust is pinned in `rust-toolchain.toml` (`rustup toolchain install` in the c
 
 - `cargo fmt`;
 - `cargo clippy --all-targets`, with no warnings (CI runs it with `-D warnings`);
-- off a Mac, `cargo check --no-default-features --features phone,relay,merge-queue,routines --target aarch64-apple-darwin` (`rustup target add aarch64-apple-darwin` once), which type-checks every macOS path from Linux, since the `net` feature holds the only C the build compiles. On a Mac, clippy already checks those paths, and a check naming the target would compile every crate again in a directory of its own;
+- off a Mac, `cargo check --no-default-features --features phone,merge-queue,routines --target aarch64-apple-darwin` (`rustup target add aarch64-apple-darwin` once), which type-checks every macOS path from Linux, since the `net` feature holds the only C the build compiles. On a Mac, clippy already checks those paths, and a check naming the target would compile every crate again in a directory of its own;
 - after a change reaching a plugin's call sites (ARCHITECTURE.md's plugins), `cargo check --all-targets --no-default-features --features net`, which builds the workspace with every plugin left out.
 
 The repository is a Cargo workspace whose `default-members` are every crate (`switchboard` at its root, and `crates/ui`, `crates/plugin-api`, `crates/vim`, `crates/highlight`, `crates/diff` and `crates/notes`), so `cargo fmt`, `cargo clippy --all-targets` and `cargo test` cover them all with no flag, and `cargo build --release` still makes `target/release/switchboard`, with `switchboard-diff` and `switchboard-notes` beside it. `switchboard-ui`, `switchboard-plugin-api`, `switchboard-vim` and `switchboard-highlight` take the workspace's version (`[workspace.package]`, Switchboard's); the diff and Notes each have their own.
@@ -52,10 +52,10 @@ When a change is ready to try, build it and put it in place of the binary the se
 
 A rules file loads only for its own part, but these of its rules bind code anywhere, so they are here too:
 
-- Nothing but the phone app may require Tailscale, and the phone app and the Slack relay reach the tabs only through `src/remote/` (`phone.md`).
+- Nothing but the phone app may require Tailscale, and the phone app reaches the tabs only through `src/remote/` (`phone.md`).
 - `src/connector.rs` is the one way to reach a Claude connector; a feature that is on says where it shows that its connector is missing (`connector_down`), a call nobody waits on goes through `call_in_background`, a view that is on is always in mission control and says what is missing before its source is set up, and anything that changes your state in Slack is off by default or asks first (`slack.md`).
 - Every new feature gets a setting in `assets/settings.json`, on by default unless it sends something of yours somewhere, or its plan says "No setting" and why, a new view with a setting going in `src/usage/habits.rs`'s `VIEWS`; a file of someone's own is reached through `paths::config_dir()` or `paths::local_config_dir()`, never a path of its own (`settings.md`).
-- A `claude -p` Switchboard starts for itself goes through `plugin::headless`, Switchboard's plugin is the one way it reaches Claude Code, nothing of Switchboard's goes in the person's own `~/.claude/settings.json`, and a tab holds one Claude, which the sidebar, mission control, the Slack relay, `M-c` and the PR view's /resolve-conflicts each take to be one pane, the coordinator's being the one no tab holds (`claude-settings.md`).
+- A `claude -p` Switchboard starts for itself goes through `plugin::headless`, Switchboard's plugin is the one way it reaches Claude Code, nothing of Switchboard's goes in the person's own `~/.claude/settings.json`, and a tab holds one Claude, which the sidebar, mission control, `M-c` and the PR view's /resolve-conflicts each take to be one pane, the coordinator's being the one no tab holds (`claude-settings.md`).
 - A new state, config or cache location under `~` is sorted into what `switchboard try` links, copies or leaves fresh, and something new on a pane, a tab or a client that should survive an upgrade goes in `upgrade::Handover` (`trying.md`).
 - A change to a command's flags or output belongs in the skills that use it, and code that recognises a skill by its name takes `/switchboard:<name>` too (`plugin::bare`) (`skills.md`).
 - A Vim motion or mode is added in `crates/vim`, a change to how a release is verified in `crates/plugin-api`'s `release`, each once, and the diff and Notes never depend on `switchboard` (`plugin-boundary.md`).

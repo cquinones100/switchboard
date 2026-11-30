@@ -153,8 +153,6 @@ fn left_out(name: &str, first: Option<&str>) -> bool {
     const LEFT_OUT: &[(&str, Option<&str>)] = &[
         #[cfg(not(feature = "phone"))]
         ("phone", None),
-        #[cfg(not(feature = "relay"))]
-        ("slack-relay", None),
         #[cfg(not(feature = "merge-queue"))]
         ("land-lock", Some("queue-pr")),
         #[cfg(not(feature = "merge-queue"))]

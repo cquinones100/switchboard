@@ -3,7 +3,7 @@
 //! slack_background setting) or the /slack-updates skill in the Slack
 //! routine's tab last saved it (`slack.json` in the state directory): direct
 //! messages and mentions marked as needing you, then replies in your threads
-//! and the channels you chose. The relay's own messages are never in it.
+//! and the channels you chose.
 //!
 //! Slack's connector can't say what you have read, so the view remembers
 //! what you have seen in it: leaving the view marks everything the look on
@@ -623,21 +623,6 @@ fn https(value: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The relay's DM and bot, from its state file, whose messages are left out.
-pub fn relay_dm(relay: &Path) -> (Option<String>, Option<String>) {
-    let dm = util::read_json(relay.join("state.json"))
-        .and_then(|v| v.get("dm").cloned())
-        .unwrap_or(Value::Null);
-    // An empty one is none, as save.js's `relay.channel &&` read it.
-    let get = |k: &str| {
-        dm.get(k)
-            .and_then(Value::as_str)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-    };
-    (get("channel"), get("bot"))
-}
-
 /// One reply of yours, `ts`, in `channel` (in `thread`, else on its own):
 /// the newest you wrote there, in the conversation and in its thread.
 fn note_replied(replied: &mut Map<String, Value>, channel: &str, thread: Option<&str>, ts: &str) {
@@ -682,30 +667,23 @@ pub fn saving() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Adds what a look found (`{ items, replied }`, as /slack-updates writes
-/// it) to `slack.json` and marks the look: the relay's DM and bot left out,
+/// it) to `slack.json` and marks the look:
 /// anything over a day old let go, at most `MAX_ITEMS` kept, newest first.
 /// Gives what to tell the skill.
-pub fn save(state: &Path, relay: &Path, found: &Value, now: i64) -> std::io::Result<String> {
-    save_as(state, relay, found, now, true)
+pub fn save(state: &Path, found: &Value, now: i64) -> std::io::Result<String> {
+    save_as(state, found, now, true)
 }
 
 /// Adds messages taken as they were posted (`slack_live`) as `save`
 /// does, without marking a look, so the next look still reads from where
 /// the last one did.
-pub fn add(state: &Path, relay: &Path, found: &Value, now: i64) -> std::io::Result<String> {
-    save_as(state, relay, found, now, false)
+pub fn add(state: &Path, found: &Value, now: i64) -> std::io::Result<String> {
+    save_as(state, found, now, false)
 }
 
-fn save_as(
-    state: &Path,
-    relay: &Path,
-    found: &Value,
-    now: i64,
-    looked: bool,
-) -> std::io::Result<String> {
+fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Result<String> {
     let saved = read(state).unwrap_or_default();
     let checked = if looked { now } else { saved.checked };
-    let (relay_channel, relay_bot) = relay_dm(relay);
     let empty = Vec::new();
     let items: Vec<Message> = found
         .get("items")
@@ -717,12 +695,6 @@ fn save_as(
                 .and_then(Value::as_str)
                 .is_some_and(|k| KINDS.contains(&k))
                 && is_ts(&i.get("ts").map(util::js_string).unwrap_or_default())
-        })
-        .filter(|i| {
-            let channel = i.get("channel").and_then(Value::as_str);
-            let user = i.get("user").and_then(Value::as_str);
-            !(relay_channel.is_some() && channel == relay_channel.as_deref())
-                && !(relay_bot.is_some() && user == relay_bot.as_deref())
         })
         .map(|i| Message {
             kind: i["kind"].as_str().unwrap_or("").to_string(),
@@ -807,20 +779,13 @@ fn save_as(
 mod tests {
     use super::*;
 
-    fn dirs(name: &str) -> (PathBuf, PathBuf) {
+    fn dirs(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
             "sb-slack-{name}-{}-{}",
             std::process::id(),
             util::now_ms()
         ));
-        let (state, relay) = (root.join("state"), root.join("relay"));
-        std::fs::create_dir_all(&relay).unwrap();
-        std::fs::write(
-            relay.join("state.json"),
-            r#"{"dm":{"channel":"DRELAY","bot":"UBOT"}}"#,
-        )
-        .unwrap();
-        (state, relay)
+        root.join("state")
     }
 
     fn titles(state: &Path, now: i64) -> Vec<String> {
@@ -840,11 +805,11 @@ mod tests {
     }
 
     // test/tmux-sidebar.test.js's "the Slack view lists what /slack-updates
-    // saved, newest first, without the relay's own messages, and says when
+    // saved, newest first, and says when
     // it is out of date".
     #[test]
     fn the_view_lists_what_was_saved_newest_first_and_says_when_it_is_out_of_date() {
-        let (state, relay) = dirs("view");
+        let state = dirs("view");
         let now = util::now_ms();
         let secs = now as f64 / 1000.0;
         let empty = slack_view(&Look {
@@ -865,13 +830,11 @@ mod tests {
         let ts = |ago: f64| format!("{:.6}", secs - ago);
         let items = json!([
             { "kind": "mention", "channel": "C1", "where": "#general", "user": "U1", "from": "Ada", "text": "can you look\nat this", "ts": ts(60.0), "link": "https://x.slack.com/archives/C1/p1" },
-            { "kind": "dm", "channel": "DRELAY", "where": "relay", "user": "U2", "from": "Me", "text": "tests failed", "ts": ts(30.0) },
-            { "kind": "channel", "channel": "C2", "where": "#ops", "user": "UBOT", "from": "relay bot", "text": "notice", "ts": ts(20.0) },
             { "kind": "thread", "channel": "C3", "where": "#dev", "user": "U3", "from": "Lin", "text": "replied", "ts": ts(10.0), "link": "javascript:alert(1)" },
             { "kind": "dm", "channel": "D4", "where": "Old", "user": "U4", "from": "Old", "text": "stale", "ts": ts(2.0 * 86400.0) },
         ]);
-        save(&state, &relay, &json!({ "items": items }), now).unwrap();
-        save(&state, &relay, &json!({ "items": [items[0]] }), now).unwrap();
+        save(&state, &json!({ "items": items }), now).unwrap();
+        save(&state, &json!({ "items": [items[0]] }), now).unwrap();
         assert_eq!(
             since(&state, now).0,
             now - 600_000,
@@ -896,7 +859,7 @@ mod tests {
         assert_eq!(
             view.items.len(),
             2,
-            "newest first, once each, no relay DM or bot, nothing over a day old"
+            "newest first, once each, nothing over a day old"
         );
         assert_eq!(view.items[0].target, Target::None, "only https links");
         assert_eq!(
@@ -911,7 +874,7 @@ mod tests {
         // anything new, faded.
         mark_seen(&state);
         let later = now + 1000;
-        save(&state, &relay, &json!({ "items": [{ "kind": "dm", "channel": "D9", "where": "Bo", "user": "U9", "from": "Bo", "text": "new one", "ts": format!("{:.6}", later as f64 / 1000.0) }] }), later).unwrap();
+        save(&state, &json!({ "items": [{ "kind": "dm", "channel": "D9", "where": "Bo", "user": "U9", "from": "Bo", "text": "new one", "ts": format!("{:.6}", later as f64 / 1000.0) }] }), later).unwrap();
         assert_eq!(
             titles(&state, later),
             [
@@ -933,14 +896,14 @@ mod tests {
                 Ref {
                     channel: "C3".into(),
                     thread: None,
-                    ts: items[3]["ts"].as_str().unwrap().into(),
+                    ts: items[1]["ts"].as_str().unwrap().into(),
                 },
             ],
             later,
         );
         assert_eq!(titles(&state, later), ["DM Bo · Bo"]);
         let reply_at = later + 1000;
-        save(&state, &relay, &json!({ "items": [{ "kind": "mention", "channel": "C1", "where": "#general", "user": "U5", "from": "Cy", "text": "a reply", "ts": format!("{:.6}", reply_at as f64 / 1000.0), "thread": items[0]["ts"] }] }), reply_at).unwrap();
+        save(&state, &json!({ "items": [{ "kind": "mention", "channel": "C1", "where": "#general", "user": "U5", "from": "Cy", "text": "a reply", "ts": format!("{:.6}", reply_at as f64 / 1000.0), "thread": items[0]["ts"] }] }), reply_at).unwrap();
         assert_eq!(
             titles(&state, reply_at),
             ["@ Cy · #general", "DM Bo · Bo"],
@@ -950,7 +913,7 @@ mod tests {
         // Something you wrote later in the same DM, or thread, means you
         // read it in Slack.
         let wrote = format!("{:.6}", (reply_at + 1000) as f64 / 1000.0);
-        save(&state, &relay, &json!({ "items": [], "replied": [{ "channel": "D9", "ts": wrote }, { "channel": "C1", "ts": wrote, "thread": items[0]["ts"] }] }), reply_at).unwrap();
+        save(&state, &json!({ "items": [], "replied": [{ "channel": "D9", "ts": wrote }, { "channel": "C1", "ts": wrote, "thread": items[0]["ts"] }] }), reply_at).unwrap();
         let mut read = titles(&state, reply_at);
         read.sort();
         assert_eq!(
@@ -978,7 +941,7 @@ mod tests {
     #[test]
     fn your_reminders_due_are_listed_new_until_seen_and_a_failed_mark_is_said() {
         use crate::day::slack_user::{Reminder, Reminders};
-        let (state, relay) = dirs("yours");
+        let state = dirs("yours");
         let now = 1_800_000_000_000;
         let kept = Reminders {
             checked: now - 30_000,
@@ -1071,7 +1034,6 @@ mod tests {
         // says so.
         save(
             &state,
-            &relay,
             &json!({ "items": [{ "kind": "dm", "channel": "C1", "where": "Bo", "user": "U9", "from": "Bo", "text": "hi", "ts": "1799999900.000100" }] }),
             now,
         )
