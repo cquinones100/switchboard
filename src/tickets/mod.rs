@@ -143,7 +143,7 @@ pub trait Provider: Sync {
     /// M-W's next question in `repo`, for one of its tickets.
     fn ask_work(
         &self,
-        this: &mut crate::cmd::work::StartWork,
+        this: &mut crate::work::serve::StartWork,
         ctx: &mut dyn Ctx,
         client: ClientId,
         repo: PathBuf,

@@ -16,7 +16,7 @@
 //! `insteadOf` rewrite. Everything after that is plain git. `init zsh`
 //! prints the `wtpr` function, which works as `wt` does
 //! (worktree_from_ticket.rs), and its tab starts as every work tab does
-//! (src/cmd/work_tab.rs).
+//! (src/work/tab.rs).
 //!
 //! With no PR given, in a terminal, it lists the repository's open PRs
 //! (`github::open_prs`, of the repository a bare number names) in the
@@ -647,7 +647,7 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
     } else {
         String::new()
     };
-    crate::cmd::work_tab::hand_over(given, &root, &finished, &prompt, None, None)
+    crate::work::tab::hand_over(given, &root, &finished, &prompt, None, None)
 }
 
 // ── Someone else's PR ───────────────────────────────────────────────────────
@@ -1181,7 +1181,7 @@ mod tests {
                 "worktree_from_note.rs",
                 include_str!("worktree_from_note.rs"),
             ),
-            ("work_tab.rs", include_str!("work_tab.rs")),
+            ("work/tab.rs", include_str!("../work/tab.rs")),
         ] {
             for line in text.lines() {
                 let code = line.trim_start();

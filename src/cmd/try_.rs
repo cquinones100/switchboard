@@ -810,7 +810,7 @@ impl Try {
             self.real.join("editor-configs"),
         ];
         clones.iter().any(|c| target.starts_with(c))
-            || crate::cmd::work::main_clone(&self.wt)
+            || crate::work::serve::main_clone(&self.wt)
                 .zip(resolved)
                 .is_some_and(|(clone, r)| r.starts_with(clone))
     }

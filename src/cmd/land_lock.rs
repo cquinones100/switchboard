@@ -519,7 +519,7 @@ pub(crate) fn autolanded(args: &[String]) -> ExitCode {
     let mut not_applied = None;
     if let Some((from, to)) = range {
         let cwd = std::env::current_dir().unwrap_or_default();
-        let clone = crate::cmd::work::main_clone(&cwd).unwrap_or(cwd);
+        let clone = crate::work::serve::main_clone(&cwd).unwrap_or(cwd);
         match crate::cmd::apply_actions::for_range(&clone, &from, &to) {
             Ok(list) => {
                 let labels: Vec<String> = list.into_iter().map(|a| a.label).collect();

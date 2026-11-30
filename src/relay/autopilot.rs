@@ -96,7 +96,7 @@ pub fn read(state: &std::path::Path, notes: &std::path::Path, named: bool) -> Sh
         Some(c) => {
             let default = crate::tabs::git::default_branch(c);
             let mut local = crate::tabs::git::local_branches(c);
-            let recent = crate::cmd::work_recent::branches(c);
+            let recent = crate::work::recent::branches(c);
             // A branch only origin has, picked before, stays listed while
             // origin has it, as the settings box lists it.
             let remote_only: Vec<String> = recent

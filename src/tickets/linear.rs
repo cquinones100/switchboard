@@ -14,7 +14,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use super::{Choosing, Lists, Ticket, Yours};
-use crate::cmd::work::StartWork;
+use crate::work::serve::StartWork;
 use crate::cmd::worktree_from_ticket;
 use crate::integrations::linear;
 use crate::items::{Item, Target};

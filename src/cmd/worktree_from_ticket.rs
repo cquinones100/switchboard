@@ -33,7 +33,7 @@
 //! worktree-from-ticket init zsh       prints the `wt` shell function
 //! ```
 //!
-//! Its tab starts as every work tab does (src/cmd/work_tab.rs).
+//! Its tab starts as every work tab does (src/work/tab.rs).
 //!
 //! The bare command can't change your shell's directory (no child process
 //! can), so `init` prints a `wt` function that runs it with `--no-claude
@@ -57,12 +57,12 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::cmd::work_tab::{failed_in_autopilot, hand_over};
 use crate::cmd::worktree_from_note as note;
 use crate::integrations::{github, linear};
 use crate::tickets::{self, Kept, Source};
 use crate::ui::{Menu, MenuOption, PickItem, Picker, alone};
 use crate::util;
+use crate::work::tab::{failed_in_autopilot, hand_over};
 use crate::worktree::{self, Fetched, Given, Purpose};
 
 fn usage() -> ExitCode {
@@ -103,7 +103,7 @@ fn usage() -> ExitCode {
 /// same shell doesn't see them again and a note's path never has to be
 /// quoted into a command. The prompt is every line of the cd-file after the
 /// first, since an item it carries can run to several. The settings Claude
-/// starts with (`push_rule` in work_tab.rs), when the command
+/// starts with (`push_rule` in work/tab.rs), when the command
 /// writes any, come back in a file of their own. `rc`, not `status`:
 /// `status` is a read-only special variable in zsh.
 ///
@@ -535,7 +535,7 @@ fn pick_repository(linear_first: bool) -> Result<PathBuf, String> {
     }
     can_ask().map_err(|_| "not in a git repository".to_string())?;
     let here = std::env::current_dir().unwrap_or_else(|_| crate::paths::home());
-    let repos = crate::cmd::work::repositories(&here, linear_first);
+    let repos = crate::work::serve::repositories(&here, linear_first);
     let items = repos
         .iter()
         .map(|d| PickItem::new(crate::paths::tilde(d), d.to_string_lossy()))

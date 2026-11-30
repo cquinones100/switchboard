@@ -4453,7 +4453,7 @@ impl Server {
         let dir = self
             .current_pane(client)
             .and_then(|p| self.pane_dir(p))
-            .and_then(|d| crate::cmd::work::main_clone(&d));
+            .and_then(|d| crate::work::serve::main_clone(&d));
         super::view_acts::Facts {
             github: settings::is_on("github"),
             linear: settings::is_on("linear"),
@@ -4507,7 +4507,7 @@ impl Server {
             }
             Whole::RerunMain(runs) => self.rerun_main(client, runs),
             Whole::Shape { dir, source } => {
-                self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                     this.shape_from_tickets(ctx, client, dir, source)
                 })
             }
@@ -5658,7 +5658,7 @@ impl Server {
                 };
                 // A checkout (a submodule its own), never a git directory.
                 let main_clone =
-                    |d: &Path| crate::cmd::work::main_clone(d).unwrap_or(d.to_path_buf());
+                    |d: &Path| crate::work::serve::main_clone(d).unwrap_or(d.to_path_buf());
                 match h.dir.as_deref().map(main_clone) {
                     Some(dir) => open(self, client, dir),
                     None => {

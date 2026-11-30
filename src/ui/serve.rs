@@ -1421,7 +1421,7 @@ impl Server {
         let reviews = self
             .current_pane(client)
             .and_then(|p| self.pane_dir(p))
-            .is_some_and(|dir| crate::cmd::work::review_repo(&dir).is_some());
+            .is_some_and(|dir| crate::work::serve::review_repo(&dir).is_some());
         entries.retain(|e| reviews || e.action != crate::mux::keys::Action::ReviewPr);
         // Opening a code file only while Settings' code_view is on.
         let code = crate::mux::keys::Action::View(crate::views::Command::OpenCode);
@@ -1485,7 +1485,7 @@ impl Server {
                 palette::remember(&picked.value, &picked.query, learn);
                 match &n.pick {
                     palette::NotesPick::WorkNote(note) => {
-                        server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                        server.with(|this: &mut crate::work::serve::StartWork, ctx| {
                             this.note(ctx, client, note.clone())
                         })
                     }

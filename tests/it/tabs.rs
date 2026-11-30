@@ -627,7 +627,7 @@ fn the_tabs_command_names_each_panes_claude_and_its_address() {
     assert_eq!(objects[1]["agent"], Value::Null);
 }
 
-/// A tab's `@tab_dir` (the review tab's PR worktree, src/cmd/work.rs) is the
+/// A tab's `@tab_dir` (the review tab's PR worktree, src/work/serve.rs) is the
 /// directory it is about while its pane works elsewhere: the tab is named
 /// from it and `list` gives it as the pane's, while a split still starts in
 /// the pane's own directory, and handing the pane over (`respawn`, as /wt

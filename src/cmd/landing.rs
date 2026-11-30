@@ -55,8 +55,8 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-use crate::cmd::work_tab::tracked;
 use crate::notes::{id, store};
+use crate::work::tab::tracked;
 use crate::{repos, worktree, worktree_sweep};
 
 /// The branch checked out at `dir`.

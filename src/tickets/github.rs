@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{Choosing, Lists, Ticket, Yours};
-use crate::cmd::work::StartWork;
+use crate::work::serve::StartWork;
 use crate::cmd::{worktree_from_issue, worktree_from_ticket};
 use crate::integrations::github;
 use crate::items::Item;

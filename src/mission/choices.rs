@@ -259,8 +259,8 @@ pub enum Do {
 }
 
 /// What a tab opened from a menu works on, opened as every work tab is
-/// (src/cmd/work_tab.rs).
-pub use crate::cmd::work_tab::Work;
+/// (src/work/tab.rs).
+pub use crate::work::tab::Work;
 
 /// What a Claude is handed about an item (`handoff`): the words pasted into
 /// a tab picked for it, the prompt a new tab for it starts with, that

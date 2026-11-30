@@ -553,7 +553,7 @@ pub struct NoteChoices {
 pub const ANOTHER_BRANCH: &str = ":another";
 
 /// "Land on:"'s list, each option's label and value: the branches picked
-/// before (`recent`, from src/cmd/work_recent.rs, `""` for the default
+/// before (`recent`, from src/work/recent.rs, `""` for the default
 /// one, or its name when typed), the most recent first, then the default
 /// branch if it isn't among them, its value empty so the mode keeps
 /// following it, then the other local branches by name, then "Another branch…" to type one. With nothing

@@ -20,7 +20,7 @@
 //! a shell function in the first place: the shell has to be the thing that
 //! cd's, so it stays in the worktree after Claude exits and new panes split
 //! from it open there too. Each tab runs the command every work tab runs
-//! for a ticket (src/cmd/work_tab.rs's `Work::command`), asked of the
+//! for a ticket (src/work/tab.rs's `Work::command`), asked of the
 //! server, where tmux's version typed `wt <ticket>` into a shell that might
 //! not have started yet.
 
@@ -75,7 +75,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_else(|_| ".".into());
     for ticket in tickets {
-        let command = crate::cmd::work_tab::Work::Ticket(ticket.clone()).command();
+        let command = crate::work::tab::Work::Ticket(ticket.clone()).command();
         let mut ask: Vec<&str> = vec!["new-tab", "-d", "-E", "-c", &cwd, "--"];
         ask.extend(command.iter().map(String::as_str));
         match socket::ask_ok(&ask) {

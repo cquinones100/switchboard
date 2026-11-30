@@ -320,7 +320,7 @@ impl Ctx for Server {
     }
 
     fn pick_dir_boxed(&mut self, client: ClientId, title: &str, then: Then1<PathBuf>) {
-        self.with(|w: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|w: &mut crate::work::serve::StartWork, ctx| {
             w.pick_dir_for(ctx, client, title, then)
         });
     }
@@ -710,7 +710,7 @@ impl Ctx for Server {
         Server::tab_opt(self, tab, name)
     }
     fn tab_to_end(&mut self, tab: crate::mux::TabId) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| this.tab_to_end(ctx, tab))
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| this.tab_to_end(ctx, tab))
     }
     fn take_out(&mut self, pane: crate::mux::PaneId) -> Option<crate::mux::TabId> {
         Server::take_out(self, pane)
@@ -730,7 +730,7 @@ impl Ctx for Server {
         Server::act(self, id, action)
     }
     fn front(&mut self, client: crate::mux::server::ClientId, tabs: &[crate::mux::TabId]) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| this.front(ctx, client, tabs))
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| this.front(ctx, client, tabs))
     }
     fn mission_redraw(&mut self) {
         Server::mission_redraw(self)
@@ -746,10 +746,10 @@ impl Ctx for Server {
         &mut self,
         client: crate::mux::server::ClientId,
         dir: &std::path::Path,
-        work: crate::cmd::work_tab::Work,
+        work: crate::work::tab::Work,
         opened: crate::mux::server::Opened,
     ) -> Option<crate::mux::TabId> {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.open_work_tab(ctx, client, dir, work, opened)
         })
     }
@@ -802,7 +802,7 @@ impl Ctx for Server {
         command: Vec<String>,
         opened: crate::mux::server::Opened,
     ) -> Option<crate::mux::TabId> {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.tab_at_end(ctx, client, dir, command, opened)
         })
     }
@@ -841,19 +841,19 @@ impl Ctx for Server {
         notes: std::path::PathBuf,
         note: String,
     ) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.ask_items(ctx, client, repo, notes, note)
         })
     }
-    fn ask_pr(&mut self, client: crate::mux::server::ClientId, found: crate::cmd::work::Found) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_pr(ctx, client, found))
+    fn ask_pr(&mut self, client: crate::mux::server::ClientId, found: crate::work::serve::Found) {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| this.ask_pr(ctx, client, found))
     }
     fn ask_shaping(
         &mut self,
         client: crate::mux::server::ClientId,
-        found: crate::cmd::work::Found,
+        found: crate::work::serve::Found,
     ) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.ask_shaping(ctx, client, found)
         })
     }
@@ -861,11 +861,11 @@ impl Ctx for Server {
         &mut self,
         client: crate::mux::server::ClientId,
         title: String,
-        items: Vec<crate::cmd::shape_note::Item>,
+        items: Vec<crate::work::shape_note::Item>,
         selected: Vec<bool>,
         query: String,
     ) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.ask_which_items(ctx, client, title, items, selected, query)
         })
     }
@@ -922,7 +922,7 @@ impl Ctx for Server {
         repo: &std::path::Path,
         tickets: &[String],
     ) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.open_ticket_tabs(ctx, client, repo, tickets)
         })
     }
@@ -933,12 +933,14 @@ impl Ctx for Server {
         number: u64,
         title: Option<String>,
     ) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.review_tab(ctx, client, repo, number, title)
         })
     }
     fn say_draft(&mut self, client: crate::mux::server::ClientId, number: u64) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| this.say_draft(ctx, client, number))
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
+            this.say_draft(ctx, client, number)
+        })
     }
     fn shape_items_of(
         &mut self,
@@ -946,26 +948,28 @@ impl Ctx for Server {
         notes: std::path::PathBuf,
         note: String,
     ) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.shape_items_of(ctx, client, notes, note)
         })
     }
     fn work_item_box(
         &mut self,
         client: crate::mux::server::ClientId,
-        open: crate::cmd::work::ItemOpen,
+        open: crate::work::serve::ItemOpen,
         chosen: Option<usize>,
     ) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
             this.item_box(ctx, client, open, chosen)
         })
     }
     fn work_on_tickets(
         &mut self,
         client: crate::mux::server::ClientId,
-        found: crate::cmd::work::Found,
+        found: crate::work::serve::Found,
     ) {
-        self.with(|this: &mut crate::cmd::work::StartWork, ctx| this.on_tickets(ctx, client, found))
+        self.with(|this: &mut crate::work::serve::StartWork, ctx| {
+            this.on_tickets(ctx, client, found)
+        })
     }
 
     fn autopilot_menu(&mut self, client: crate::mux::server::ClientId) {

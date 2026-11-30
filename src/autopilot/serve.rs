@@ -37,9 +37,6 @@ use super::place::{Mine, in_main_clone, in_worktree_of};
 use super::settings_box::{self, Context, Fields, Part, SettingsBox};
 use super::{AutopilotEvent, Command};
 use crate::agent::State;
-use crate::cmd::work::main_clone;
-use crate::cmd::work_recent;
-use crate::cmd::work_tab::Work;
 use crate::cmd::worktree_from_note::{self, Item};
 use crate::diff::in_place::PARKED_PANE;
 use crate::mission::ask::Ask;
@@ -50,6 +47,9 @@ use crate::mux::server::{ClientId, Event};
 use crate::mux::{PaneId, TabId};
 use crate::sidebar::model::TabState;
 use crate::ui::{Menu, MenuOption, Outcome, PickItem, Picker};
+use crate::work::recent;
+use crate::work::serve::main_clone;
+use crate::work::tab::Work;
 use crate::{paths, settings, util};
 
 /// When it opened one of its tabs, in seconds.
@@ -333,7 +333,7 @@ fn box_context(mode: &Mode, fields: &Fields, notes: &Path) -> Context {
     let mut branches: Vec<String> = Vec::new();
     if let Some(place) = crate::tabs::git::locate(&repo) {
         let c = &place.common_dir;
-        let recent = work_recent::branches(c);
+        let recent = recent::branches(c);
         let default = crate::tabs::git::default_branch(c);
         for b in recent
             .into_iter()
@@ -585,7 +585,7 @@ impl FieldsCheck {
         if target != mode_target
             && let Some(common) = &common
         {
-            work_recent::pick_branch(common, &target);
+            recent::pick_branch(common, &target);
         }
         Ok(Checked {
             repo,
@@ -708,7 +708,7 @@ impl Autopilot {
     }
 
     /// "Land on:": the branches picked here before, the most recent first
-    /// (src/cmd/work_recent.rs), then the repository's default branch, so
+    /// (src/work/recent.rs), then the repository's default branch, so
     /// with nothing picked yet Enter lands there, then its other local
     /// branches by name, read from git's files off the task, then "Another
     /// branch…" to type one; `then` given the branch, empty for the default
@@ -728,7 +728,7 @@ impl Autopilot {
                 let common = crate::tabs::git::locate(&repo).map(|p| p.common_dir);
                 let (default, branches, recent) = common.as_deref().map(|c| {
                         let mut branches = crate::tabs::git::local_branches(c);
-                        let recent = work_recent::branches(c);
+                        let recent = recent::branches(c);
                         // A branch only origin has, picked through "Another
                         // branch…", is made a local one only as an item
                         // starts, so it stays listed while origin has it.
@@ -742,8 +742,8 @@ impl Autopilot {
                 let keep = move |branch: &str| {
                     if let Some(common) = common {
                         let branch = branch.to_string();
-                        work_recent::in_background(move || {
-                            work_recent::pick_branch(&common, &branch)
+                        recent::in_background(move || {
+                            recent::pick_branch(&common, &branch)
                         });
                     }
                 };

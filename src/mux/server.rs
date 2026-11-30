@@ -40,7 +40,7 @@ pub const DEFAULT_SESSION: &str = "main";
 /// Lines of history each pane keeps (tmux.conf's `history-limit`).
 pub const HISTORY: usize = 10_000;
 /// The tab option naming the directory a tab is about when its panes work
-/// elsewhere: the review tab's PR worktree (src/cmd/work.rs's `review_pr`),
+/// elsewhere: the review tab's PR worktree (src/work/serve.rs's `review_pr`),
 /// whose Claude stays in the main clone. Saved with the tab's options, and
 /// taken away when a pane of the tab is handed over (`respawn`).
 pub const TAB_DIR: &str = "@tab_dir";
@@ -3777,18 +3777,20 @@ impl Server {
             | Action::WorkOnNote
             | Action::WorkOnIssue
             | Action::ContinueShaping => {
-                self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                     this.action(ctx, id, action, pane)
                 })
             }
-            Action::ReviewPr => self
-                .with(|this: &mut crate::cmd::work::StartWork, ctx| this.review_pr(ctx, id, pane)),
+            Action::ReviewPr => self.with(|this: &mut crate::work::serve::StartWork, ctx| {
+                this.review_pr(ctx, id, pane)
+            }),
             Action::TryBranch => self.try_branch(id, pane),
-            Action::ShapeNote => self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+            Action::ShapeNote => self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                 this.shape_note(ctx, id, false)
             }),
-            Action::ShapeNewTicket => self
-                .with(|this: &mut crate::cmd::work::StartWork, ctx| this.shape_note(ctx, id, true)),
+            Action::ShapeNewTicket => self.with(|this: &mut crate::work::serve::StartWork, ctx| {
+                this.shape_note(ctx, id, true)
+            }),
             Action::PrImage => {
                 self.with(|v: &mut crate::views::Views, ctx| v.image_view(ctx, id, false))
             }

@@ -58,13 +58,13 @@ use std::process::ExitCode;
 
 use crate::autopilot::issues::{self, Closed};
 use crate::cmd::landing;
-use crate::cmd::work_tab::tracked;
 use crate::cmd::worktree_from_note::notes_dir;
 use crate::integrations::github::Repo;
 use crate::notes::format::{Doc, toggle_check};
 use crate::notes::render;
 use crate::notes::text::Text;
 use crate::notes::{format, id};
+use crate::work::tab::tracked;
 use crate::{util, worktree};
 
 const USAGE: &str = "Usage: switchboard item-done --says '<what it does now>' [--hash <commit>] [--already-on <branch>] [--merged-pr-head <commit>] [--checked-in <branch>] [--without-asking] [--close-issue] [<worktree>]\n\n\

@@ -30,21 +30,21 @@
 //! repository is asked as M-t asks for a directory, the pane's own first,
 //! and taken as its main clone, as note-shape.sh took each tab's. What has
 //! to read the disk is done off the server's task, as the keys that start
-//! work do (src/cmd/work.rs).
+//! work do (src/work/serve.rs).
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::cmd::work::StartWork;
-use crate::cmd::{shape_batch, work, worktree_from_note};
+use crate::cmd::{shape_batch, worktree_from_note};
 use crate::mission::ask::Ask;
 use crate::mux::TabId;
 use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::ClientId;
 use crate::tickets::Kept;
 use crate::ui::{PickItem, Picker};
+use crate::work::serve::StartWork;
 use crate::{paths, settings, util, worktree};
 
 /// One item of a note, as the list shows it and as /shape is handed it.
@@ -378,7 +378,7 @@ impl StartWork {
                     .map(|(item, _)| item.line.clone())
                     .collect();
                 if !chosen.is_empty() {
-                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    server.with(|this: &mut crate::work::serve::StartWork, ctx| {
                         this.shape_in_repo(ctx, client, chosen)
                     });
                 }
@@ -453,7 +453,9 @@ impl StartWork {
         ctx.reopens_with(
             client,
             std::sync::Arc::new(|s: &mut dyn Ctx, c| {
-                s.with(|this: &mut crate::cmd::work::StartWork, ctx| this.shape_note(ctx, c, true))
+                s.with(|this: &mut crate::work::serve::StartWork, ctx| {
+                    this.shape_note(ctx, c, true)
+                })
             }),
         );
         ctx.open(
@@ -461,7 +463,7 @@ impl StartWork {
             Box::new(ask),
             Some(Box::new(|server: &mut dyn Ctx, client, outcome| {
                 if let crate::ui::Outcome::Picked(p) = outcome {
-                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    server.with(|this: &mut crate::work::serve::StartWork, ctx| {
                         this.shape_typed(ctx, client, p.value)
                     });
                 }
@@ -484,9 +486,9 @@ impl StartWork {
             "The repo this ticket is for",
             move |server, client, dir| {
                 let again = |server: &mut dyn Ctx, kept: Option<Kept>, why: String| {
-                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_new_ticket(ctx, client, shape_box(kept, &text).failed(why), true));
+                    server.with(|this: &mut crate::work::serve::StartWork, ctx| this.ask_new_ticket(ctx, client, shape_box(kept, &text).failed(why), true));
                 };
-                let Some(repo) = work::main_clone(&dir) else {
+                let Some(repo) = super::serve::main_clone(&dir) else {
                     let why = format!(
                         "{} is not in a repository, so shape has no code to read. Pick the repo the ticket belongs to.",
                         paths::tilde(&dir)
@@ -551,7 +553,7 @@ impl StartWork {
                         n => format!("Opened {n}, then couldn't open a tab for the rest."),
                     };
                     let rest = if opened.is_empty() { text.clone() } else { left.join(" ") };
-                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_new_ticket(ctx, client, shape_box(kept, &rest).failed(why), true));
+                    server.with(|this: &mut crate::work::serve::StartWork, ctx| this.ask_new_ticket(ctx, client, shape_box(kept, &rest).failed(why), true));
                     return;
                 }
                 let n = opened.len();
@@ -569,7 +571,7 @@ impl StartWork {
             // (`ask_new_ticket`).
             move |server, client, why| {
                 if let Some(why) = why {
-                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_new_ticket(ctx, client,
+                    server.with(|this: &mut crate::work::serve::StartWork, ctx| this.ask_new_ticket(ctx, client,
                         shape_box(kept_here, &back_text).failed(why),
                         true,));
                 }
@@ -586,7 +588,7 @@ impl StartWork {
             client,
             "The repo these tickets are for",
             move |server, client, dir| {
-                let Some(repo) = work::main_clone(&dir) else {
+                let Some(repo) = super::serve::main_clone(&dir) else {
                     server.say(
                         Some(client),
                         &format!(

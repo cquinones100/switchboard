@@ -781,7 +781,7 @@ impl Usage {
     fn tab_reopen_path(ctx: &dyn Ctx, tab: TabId) -> Option<PathBuf> {
         let t = ctx.tab(tab)?;
         if let Some(dir) = t.opts.get(crate::mux::server::TAB_DIR) {
-            return crate::cmd::work::main_clone(std::path::Path::new(dir));
+            return crate::work::serve::main_clone(std::path::Path::new(dir));
         }
         ctx.tab_path(tab).map(PathBuf::from)
     }

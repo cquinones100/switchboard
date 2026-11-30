@@ -347,7 +347,7 @@ pub trait Ctx {
     fn mission_worktrees_removed(&mut self);
     /// The client used last.
     fn latest_client(&self) -> Option<ClientId>;
-    /// Asks for a directory, the client's pane's first (src/cmd/work.rs).
+    /// Asks for a directory, the client's pane's first (src/work/serve.rs).
     fn pick_dir_boxed(&mut self, client: ClientId, title: &str, then: Then1<PathBuf>);
     /// Marks the next box a client opens as about `tab` (`about_tab`).
     fn about_next(&mut self, client: ClientId, tab: TabId);
@@ -664,7 +664,7 @@ pub trait Ctx {
         &mut self,
         client: crate::mux::server::ClientId,
         dir: &std::path::Path,
-        work: crate::cmd::work_tab::Work,
+        work: crate::work::tab::Work,
         opened: crate::mux::server::Opened,
     ) -> Option<crate::mux::TabId>;
     /// A tab's own widest width for its lone pane (`@lone_width`):
@@ -747,17 +747,21 @@ pub trait Ctx {
     );
     /// The palette's "Start work on a PR": its number or URL, the
     /// clipboard's when it holds one. A URL names its own repository, which
-    fn ask_pr(&mut self, client: crate::mux::server::ClientId, found: crate::cmd::work::Found);
+    fn ask_pr(&mut self, client: crate::mux::server::ClientId, found: crate::work::serve::Found);
     /// The palette's "Continue shaping Linear tickets": which tickets, the
     /// clipboard's when it holds only tickets, then which directory to shape
-    fn ask_shaping(&mut self, client: crate::mux::server::ClientId, found: crate::cmd::work::Found);
+    fn ask_shaping(
+        &mut self,
+        client: crate::mux::server::ClientId,
+        found: crate::work::serve::Found,
+    );
     /// Which items to shape: the first row shapes those selected, any other
     /// selects or deselects its item and asks again, what was typed kept.
     fn ask_which_items(
         &mut self,
         client: crate::mux::server::ClientId,
         title: String,
-        items: Vec<crate::cmd::shape_note::Item>,
+        items: Vec<crate::work::shape_note::Item>,
         selected: Vec<bool>,
         query: String,
     );
@@ -824,12 +828,12 @@ pub trait Ctx {
         notes: std::path::PathBuf,
         note: String,
     );
-    /// The "Work on this item" box (src/cmd/work_item_box.rs) for
+    /// The "Work on this item" box (src/work/item_box.rs) for
     /// `open`'s item, on the repository `chosen` (by its place among the
     fn work_item_box(
         &mut self,
         client: crate::mux::server::ClientId,
-        open: crate::cmd::work::ItemOpen,
+        open: crate::work::serve::ItemOpen,
         chosen: Option<usize>,
     );
     /// M-W: with Linear tickets on the clipboard, those first (to change
@@ -837,7 +841,7 @@ pub trait Ctx {
     fn work_on_tickets(
         &mut self,
         client: crate::mux::server::ClientId,
-        found: crate::cmd::work::Found,
+        found: crate::work::serve::Found,
     );
 
     /// The menu `m`, Enter on its line or heading, or its heading's button
@@ -1057,7 +1061,7 @@ pub trait CtxExt: Ctx {
         let _ = self.queue().send(Event::Run(Box::new(then)));
     }
 
-    /// Asks for a directory, the client's pane's first (src/cmd/work.rs).
+    /// Asks for a directory, the client's pane's first (src/work/serve.rs).
     fn pick_dir_for(
         &mut self,
         client: ClientId,
@@ -1220,7 +1224,7 @@ pub fn registry() -> Parts {
     parts.add(crate::code::serve::Code);
     parts.add(crate::extras::Extras::default());
     parts.add(crate::remote::serve::Remote);
-    parts.add(crate::cmd::work::StartWork);
+    parts.add(crate::work::serve::StartWork);
     parts.add(crate::autopilot::Autopilot::default());
     parts
 }

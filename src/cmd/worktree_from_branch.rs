@@ -4,7 +4,7 @@
 //! first. Plain git: no Linear key, no GitHub. Ported from
 //! `bin/worktree-from-branch`.
 //!
-//! Its tab starts as every work tab does (src/cmd/work_tab.rs).
+//! Its tab starts as every work tab does (src/work/tab.rs).
 //!
 //! `<path>` defaults to `.claude/worktrees`, resolved against the main
 //! clone, and the worktree is named after the branch made flat
@@ -268,5 +268,5 @@ fn run(
         }
         crate::trust::branch_yours_or_listed(&crate::paths::home(), &finished)?;
     }
-    crate::cmd::work_tab::hand_over(given, &root, &finished, prompt, None, None)
+    crate::work::tab::hand_over(given, &root, &finished, prompt, None, None)
 }

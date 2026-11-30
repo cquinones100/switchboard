@@ -8,7 +8,7 @@
 //! small file, starts a process or waits on the network (the clipboard, a
 //! transcript, git, setup) runs off the server's task (`off_task`) and
 //! comes back with the rest of the work, as the keys that start work do
-//! (src/cmd/work.rs).
+//! (src/work/serve.rs).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -1074,7 +1074,7 @@ impl Extras {
                 server.with(|p: &mut crate::views::Views, ctx| p.open_link(ctx, client, url))
             }
             Some(_) => {
-                let work = crate::cmd::work_tab::Work::Pr { url, prompt: None };
+                let work = crate::work::tab::Work::Pr { url, prompt: None };
                 if let Some(tab) =
                     server.open_work_tab(client, &dir, work, crate::mux::server::Opened::Front)
                 {
@@ -1178,7 +1178,7 @@ impl Extras {
                     .with(|p: &mut crate::views::Views, ctx| p.open_ticket_id(ctx, client, id)),
             },
             Some(_) => {
-                let Some(repo) = crate::cmd::work::main_clone(&dir) else {
+                let Some(repo) = crate::work::serve::main_clone(&dir) else {
                     server.say(
                         Some(client),
                         &format!(
@@ -1188,7 +1188,7 @@ impl Extras {
                     );
                     return;
                 };
-                let work = crate::cmd::work_tab::Work::Ticket(id);
+                let work = crate::work::tab::Work::Ticket(id);
                 if let Some(tab) =
                     server.open_work_tab(client, &repo, work, crate::mux::server::Opened::Front)
                 {

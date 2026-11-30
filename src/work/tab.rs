@@ -23,7 +23,7 @@
 //! besides (the target they land on, what the branch records, the tab
 //! autopilot opened them in) is here too.
 
-use crate::cmd::work::StartWork;
+use crate::work::serve::StartWork;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -341,7 +341,7 @@ pub fn tracked(root: &Path, branch: &str) -> Option<(String, String)> {
 /// both feed it.
 pub fn refused_by_source(source: Sources) -> Result<(), String> {
     let root = worktree::repo_root().map_err(|e| e.to_string())?;
-    let refusal = super::work::main_clone(&root)
+    let refusal = super::serve::main_clone(&root)
         .and_then(|clone| Mode::read(&paths::state_dir()).refusal(&clone, source));
     match refusal {
         Some(why) => Err(why.to_string()),

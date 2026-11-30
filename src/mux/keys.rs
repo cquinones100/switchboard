@@ -103,7 +103,7 @@ pub enum Action {
     /// hide it (M-C; src/coordinator).
     Coordinator,
     /// A new tab running Claude, in a directory picked from the ones you
-    /// work in (M-t, M-n; src/cmd/work.rs).
+    /// work in (M-t, M-n; src/work/serve.rs).
     NewClaudeTab,
     /// Work on a repository's tickets, issues or a note's items, each in a
     /// new tab running `wt` (M-W).
@@ -117,20 +117,20 @@ pub enum Action {
     WorkOnPr,
     /// Review a contributor's open PR in a new tab in the main clone running
     /// `/review-pr <number>`, listed only in a repository with that project
-    /// skill (src/cmd/work.rs).
+    /// skill (src/work/serve.rs).
     ReviewPr,
     /// Try the tab's worktree: `switchboard try` in a new background tab,
-    /// attaching the try's workspace there once it's built (src/cmd/try_tab.rs).
+    /// attaching the try's workspace there once it's built (src/work/try_tab.rs).
     TryBranch,
     /// Work on a note's checklist items, each in a new tab running `wt` (M-I).
     WorkOnNote,
     /// Work on one of a repository's open GitHub issues in a new tab running
-    /// `wt --issue` (src/cmd/work.rs).
+    /// `wt --issue` (src/work/serve.rs).
     WorkOnIssue,
     /// Carry on shaping Linear tickets, each in a new tab running `shape`.
     ContinueShaping,
     /// Shape a note's checklist items as Linear tickets, each in a new tab
-    /// (note-shape.sh; src/cmd/shape_note.rs).
+    /// (note-shape.sh; src/work/shape_note.rs).
     ShapeNote,
     /// Shape a new ticket from an idea typed in (note-shape.sh's
     /// `prompt`).
