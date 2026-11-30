@@ -58,7 +58,7 @@ pub fn app_token() -> Option<String> {
         .ok()
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
-        .or_else(|| crate::relay::slack::token(APP_TOKEN_SERVICE))
+        .or_else(|| crate::platform::users_secret(APP_TOKEN_SERVICE))
 }
 
 /// The Slack relay's app-level token, to refuse it here:
@@ -67,7 +67,7 @@ pub fn app_token() -> Option<String> {
 fn relay_token() -> Option<String> {
     match std::env::var(RELAY_TOKEN_ENV) {
         Ok(t) => Some(t.trim().to_string()).filter(|t| !t.is_empty()),
-        Err(_) => crate::relay::slack::token(crate::relay::slack::APP_TOKEN_SERVICE),
+        Err(_) => crate::platform::users_secret(crate::relay::slack::APP_TOKEN_SERVICE),
     }
 }
 

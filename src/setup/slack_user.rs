@@ -142,7 +142,8 @@ fn app_token() -> Result<Option<String>, String> {
     if !token.starts_with("xapp-") {
         return Err("That isn't an app-level token, which starts with xapp-.".to_string());
     }
-    if crate::relay::slack::token(crate::relay::slack::APP_TOKEN_SERVICE).as_deref() == Some(token)
+    if crate::platform::users_secret(crate::relay::slack::APP_TOKEN_SERVICE).as_deref()
+        == Some(token)
     {
         return Err(
             "That is the Slack relay's app-level token, whose events it would take; use an app of your own.".to_string(),
