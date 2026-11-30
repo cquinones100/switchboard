@@ -1,6 +1,7 @@
 //! `switchboard notify` (src/cmd/notify.rs): the text in your Slack app's
-//! DM with its bot token and owner stored, else pushed to a paired phone,
-//! else in Notifications.
+//! DM with its bot token and owner stored (exit 0), else pushed to a paired
+//! phone while Settings' `phone` is on (exit 0), else in Notifications
+//! (exit 1).
 
 use std::io::Write;
 use std::process::{Output, Stdio};
@@ -10,9 +11,10 @@ use serde_json::json;
 
 use crate::common::{self, TestServer, http::SlackApp};
 
-fn said(out: &Output) -> String {
-    assert!(
-        out.status.success(),
+fn said(out: &Output, code: i32) -> String {
+    assert_eq!(
+        out.status.code(),
+        Some(code),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -28,7 +30,12 @@ fn with_the_bot_token_and_owner_it_posts_in_the_owners_dm() {
         .envs(slack.env())
         .output()
         .unwrap();
-    assert_eq!(said(&out), "Sent to your Slack app's DM.");
+    assert_eq!(said(&out, 0), "Sent to your Slack app's DM.");
+    let kept = std::fs::read_to_string(server.state.join("slack-app.json")).unwrap();
+    assert!(
+        kept.contains(SlackApp::DM),
+        "the DM kept for the Slack view: {kept}"
+    );
     assert_eq!(
         slack.posted(),
         [(SlackApp::DM.to_string(), "hello there".to_string())]
@@ -57,7 +64,7 @@ fn with_the_bot_token_and_owner_it_posts_in_the_owners_dm() {
         .write_all(b"db is down\n")
         .unwrap();
     let out = child.wait_with_output().unwrap();
-    assert_eq!(said(&out), "Sent to your Slack app's DM.");
+    assert_eq!(said(&out, 0), "Sent to your Slack app's DM.");
     assert_eq!(slack.posted()[1].1, "*oncall*\ndb is down");
 }
 
@@ -93,8 +100,14 @@ fn without_the_bot_token_it_pushes_to_a_paired_phone() {
         .to_string(),
     )
     .unwrap();
+    // With Settings' `phone` off, nothing is pushed.
     let out = server.binary(&["notify", "hello"]).output().unwrap();
-    assert_eq!(said(&out), "Pushed to your phone.");
+    assert_eq!(said(&out, 1), "Added to Notifications.");
+    assert!(push.seen().is_empty());
+
+    common::write_settings(&server.home, json!({ "phone": true }));
+    let out = server.binary(&["notify", "hello"]).output().unwrap();
+    assert_eq!(said(&out, 0), "Pushed to your phone.");
     let paths: Vec<String> = push.seen().iter().map(|r| r.path().to_string()).collect();
     assert_eq!(paths, ["/phone"]);
 }
@@ -106,7 +119,7 @@ fn with_neither_it_adds_a_notification() {
         .binary(&["notify", "the deploy finished"])
         .output()
         .unwrap();
-    assert_eq!(said(&out), "Added to Notifications.");
+    assert_eq!(said(&out, 1), "Added to Notifications.");
     let history = server.state.join("notifications");
     let kept = || {
         std::fs::read_dir(&history)

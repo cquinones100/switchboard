@@ -49,6 +49,6 @@ Collect what is new for the user on Slack and save it for mission control's Slac
 
    with the user's own messages beside them as `"replied": [{"channel": "D…", "ts": "…", "thread": "…"}]`, and the threads read as `"threads": [{"channel": "C…", "thread": "<the thread's ts>", "text": "<the read-thread tool's answer>"}]`.
 
-   Save even when nothing is new: an empty list still marks the look, so the view knows it is current. The script leaves out the Slack relay's own messages and DM.
+   Save even when nothing is new: an empty list still marks the look, so the view knows it is current. The script leaves out the bot's posts in your Slack app's DM.
 
 5. **Reply** with one line: how many of each kind were new. Nothing else.

@@ -3,7 +3,8 @@
 //! slack_background setting) or the /slack-updates skill in the Slack
 //! routine's tab last saved it (`slack.json` in the state directory): direct
 //! messages and mentions marked as needing you, then replies in your threads
-//! and the channels you chose.
+//! and the channels you chose. What `switchboard notify` posted in your
+//! Slack app's DM is never in it.
 //!
 //! Slack's connector can't say what you have read, so the view remembers
 //! what you have seen in it: leaving the view marks everything the look on
@@ -667,7 +668,7 @@ pub fn saving() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Adds what a look found (`{ items, replied }`, as /slack-updates writes
-/// it) to `slack.json` and marks the look:
+/// it) to `slack.json` and marks the look: the Slack app's DM left out,
 /// anything over a day old let go, at most `MAX_ITEMS` kept, newest first.
 /// Gives what to tell the skill.
 pub fn save(state: &Path, found: &Value, now: i64) -> std::io::Result<String> {
@@ -684,6 +685,8 @@ pub fn add(state: &Path, found: &Value, now: i64) -> std::io::Result<String> {
 fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Result<String> {
     let saved = read(state).unwrap_or_default();
     let checked = if looked { now } else { saved.checked };
+    // What `switchboard notify` posted in your Slack app's DM.
+    let app_dm = crate::integrations::slack::kept_dm(state);
     let empty = Vec::new();
     let items: Vec<Message> = found
         .get("items")
@@ -695,6 +698,9 @@ fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Resu
                 .and_then(Value::as_str)
                 .is_some_and(|k| KINDS.contains(&k))
                 && is_ts(&i.get("ts").map(util::js_string).unwrap_or_default())
+        })
+        .filter(|i| {
+            app_dm.is_none() || i.get("channel").and_then(Value::as_str) != app_dm.as_deref()
         })
         .map(|i| Message {
             kind: i["kind"].as_str().unwrap_or("").to_string(),
@@ -785,7 +791,14 @@ mod tests {
             std::process::id(),
             util::now_ms()
         ));
-        root.join("state")
+        let state = root.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join(crate::integrations::slack::DM_FILE),
+            r#"{"dm":"DAPP"}"#,
+        )
+        .unwrap();
+        state
     }
 
     fn titles(state: &Path, now: i64) -> Vec<String> {
@@ -832,6 +845,7 @@ mod tests {
             { "kind": "mention", "channel": "C1", "where": "#general", "user": "U1", "from": "Ada", "text": "can you look\nat this", "ts": ts(60.0), "link": "https://x.slack.com/archives/C1/p1" },
             { "kind": "thread", "channel": "C3", "where": "#dev", "user": "U3", "from": "Lin", "text": "replied", "ts": ts(10.0), "link": "javascript:alert(1)" },
             { "kind": "dm", "channel": "D4", "where": "Old", "user": "U4", "from": "Old", "text": "stale", "ts": ts(2.0 * 86400.0) },
+            { "kind": "dm", "channel": "DAPP", "where": "Switchboard", "user": "UBOT", "from": "Switchboard", "text": "deploy done", "ts": ts(5.0) },
         ]);
         save(&state, &json!({ "items": items }), now).unwrap();
         save(&state, &json!({ "items": [items[0]] }), now).unwrap();
@@ -859,7 +873,7 @@ mod tests {
         assert_eq!(
             view.items.len(),
             2,
-            "newest first, once each, nothing over a day old"
+            "newest first, once each, nothing over a day old, not the Slack app's DM"
         );
         assert_eq!(view.items[0].target, Target::None, "only https links");
         assert_eq!(

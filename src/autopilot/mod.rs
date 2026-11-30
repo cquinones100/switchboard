@@ -214,8 +214,8 @@ pub enum AutopilotEvent {
     /// What following the note by its ID found; `followed` when it looked
     /// for the note or gave it an ID, rather than only tidying.
     Kept { kept: pilot::Kept, followed: bool },
-    /// The Slack relay's Autopilot form's fields (and the settings as
-    /// they were) checked off the task, for `autopilot-start` to answer on
+    /// The fields `autopilot-start` was given (and the settings as they
+    /// were) checked off the task, for `autopilot-start` to answer on
     /// `reply`.
     Started {
         fields: Box<(settings_box::Fields, settings_box::Fields)>,

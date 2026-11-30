@@ -83,7 +83,7 @@
 //!                     the main clone); said again for the same hash, it
 //!                     updates that landing, keeping what it doesn't say;
 //!                     said by `land-lock push`, with
-//!                     autopilot_landing_notices on, the Slack relay sends
+//!                     autopilot_landing_notices on, your Slack app's DM gets
 //!                     it too
 //! land-lock squash --message-file <f> [--onto <commit>] | --drop-backup
 //!                     folds the branch's commits into one before the push,
@@ -562,7 +562,7 @@ pub(crate) fn autolanded(args: &[String]) -> ExitCode {
 /// hands-free` lines under the item. Said again for the same hash, it
 /// updates that landing, keeping what this time doesn't know. Said by the
 /// landing's push (`onto`, the branch it pushed to), with
-/// `autopilot_landing_notices` on, the Slack relay sends it too, once: an
+/// `autopilot_landing_notices` on, your Slack app's DM gets it too, once: an
 /// update never does, even of a landing whose notification was dismissed.
 pub(crate) fn say_autolanded(
     hash: &str,
@@ -642,9 +642,9 @@ pub(crate) fn say_autolanded(
     if let Some(words) = words
         && crate::settings::is_on(Key::AUTOPILOT_LANDING_NOTICES)
     {
-        // As `switchboard notify` sends it, but for Notifications, which
-        // has the landing already (`autolanded`).
-        let _ = super::notify::send_out(&words);
+        // Slack alone, as `switchboard notify`'s Slack step posts it:
+        // Notifications has the landing already (`autolanded`).
+        let _ = super::notify::to_slack(&words);
     }
     Ok(())
 }

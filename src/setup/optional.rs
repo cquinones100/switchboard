@@ -72,8 +72,9 @@ pub fn all() -> Vec<Optional> {
         "your calendar's address, for the Calendar view without the Calendar routine: switchboard platform secret-set google-calendar-ical, then paste Google Calendar's secret address in iCal format",
     ));
     all.push(line(
-        crate::integrations::slack::bot_token().is_some(),
-        "your Slack app's bot token (Slack photos, switchboard notify)",
+        crate::integrations::slack::load_owner().is_some()
+            && crate::integrations::slack::bot_token().is_some(),
+        "your Slack app's bot token and owner (Slack photos, switchboard notify)",
         "your Slack app's bot token, for Slack photos and switchboard notify's DM: switchboard platform secret-set slack-relay-bot-token -a \"$USER\" (it reads the token from stdin), and your member ID in ~/.config/switchboard/slack-relay.json, as the guide's \"Your Slack app\" says",
     ));
     let chrome = views::image::render::find_chrome().is_some();

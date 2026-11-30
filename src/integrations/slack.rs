@@ -248,6 +248,19 @@ fn owner_in(file: &std::path::Path) -> Option<String> {
     ID.is_match(owner).then(|| owner.to_string())
 }
 
+/// The file in the state directory keeping the channel of the Slack app's
+/// DM with its owner, `{ "dm": "D…" }`, as the last post found it.
+pub const DM_FILE: &str = "slack-app.json";
+
+/// The DM's channel kept in `state`, when a post has found it.
+pub fn kept_dm(state: &std::path::Path) -> Option<String> {
+    crate::util::read_json(state.join(DM_FILE))?
+        .get("dm")?
+        .as_str()
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+}
+
 /// Why the bot may not make a call, or nothing: it reads a member
 /// (`users.info`, `users.lookupByEmail`), opens its DM with `owner`
 /// (`conversations.open`) and posts in that DM, `dm` (`chat.postMessage`),
@@ -273,15 +286,15 @@ pub fn refuse(
 }
 
 /// `text` posted as the bot at `base` (Slack's Web API, its `/` at the end)
-/// in its DM with `owner`: the message's ts. Each call passes `refuse`
-/// first.
+/// in its DM with `owner`: the DM's channel and the message's ts. Each
+/// call passes `refuse` first.
 pub async fn post_to_owner(
     base: &str,
     bot_token: &str,
     owner: &str,
     text: &str,
     source: &str,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, String)> {
     let client = Client {
         waits_out: 3,
         ..Client::new(base.to_string(), bot_token.to_string())
@@ -299,11 +312,8 @@ pub async fn post_to_owner(
     let posted = client
         .call(Send::Form, "chat.postMessage", &post, source)
         .await?;
-    Ok(posted
-        .get("ts")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string())
+    let ts = posted.get("ts").and_then(Value::as_str).unwrap_or_default();
+    Ok((dm.to_string(), ts.to_string()))
 }
 
 #[cfg(test)]

@@ -667,7 +667,7 @@
     "key": "autopilot_landing_notices",
     "category": "Mission control: Autopilot",
     "label": "Notify when autopilot lands",
-    "description": "Puts each item autopilot lands without asking, and each landed tab it closes before you saw it, in the sidebar's notifications, and sends it as switchboard notify does to your Slack app's DM or the phone. Off, they show only in the Autopilot view's Landed column, the Notifications view's history (as dismissed) and the item's Done: line",
+    "description": "Puts each item autopilot lands without asking, and each landed tab it closes before you saw it, in the sidebar's notifications, and posts it in your Slack app's DM when one is set up (switchboard notify's Slack step). Off, they show only in the Autopilot view's Landed column, the Notifications view's history (as dismissed) and the item's Done: line",
     "default": false
   },
   {

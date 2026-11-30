@@ -189,7 +189,7 @@ pub const OWN_FILES: &[OwnFile] = &[
     },
     OwnFile {
         file: "slack-relay.json",
-        category: "Your Slack app (slack-relay.json)",
+        category: "Slack app (slack-relay.json)",
         rows: &[row(
             "owner",
             "Your member ID",

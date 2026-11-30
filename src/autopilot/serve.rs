@@ -431,9 +431,9 @@ pub fn target_refused(branch: &str, repo: &Path, landing: &crate::repos::Landing
 }
 
 /// The longest `autopilot-start`'s check may take and still start it:
-/// shorter than the Slack relay waits for its answer
-/// (`remote::protocol::START_WAIT`), so the relay never says it didn't start
-/// while it still may.
+/// shorter than a caller waits for its answer
+/// (`remote::protocol::START_WAIT`), so none says it didn't start while it
+/// still may.
 pub const START_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// What is wrong with the fields that needs no look at the files, and the
@@ -466,7 +466,7 @@ pub struct Checked {
     starting: bool,
 }
 
-/// What the settings box (or the Slack relay's form) saving looks at off
+/// What the settings box (or `autopilot-start`) saving looks at off
 /// the server's task, taken from the fields and the mode as they are.
 struct FieldsCheck {
     typed: PathBuf,
@@ -1140,8 +1140,8 @@ impl Autopilot {
         })
     }
 
-    /// `autopilot-start <fields>`, from the Slack relay's Autopilot form
-    /// (board 52): the mode, off, started with the fields as its settings
+    /// `autopilot-start <fields>`, a script's way to start it (the tests'):
+    /// the mode, off, started with the fields as its settings
     /// box would start it, answered on `reply` once they are checked off
     /// the task, with what it says of it or why it didn't start; with
     /// `--change`, the mode, on, changed as the box's Save changes it, the
@@ -1161,10 +1161,7 @@ impl Autopilot {
         };
         let fail = |why: String| crate::mux::server::Reply::fail(why);
         if by_hand {
-            answer(
-                reply,
-                fail("autopilot-start is the Slack relay's, never run by hand".into()),
-            );
+            answer(reply, fail("autopilot-start is never run by hand".into()));
             return;
         }
         if !settings::is_on(Key::AUTOPILOT) {
@@ -1189,7 +1186,7 @@ impl Autopilot {
         if mode.on && !change {
             answer(
                 reply,
-                // Not naming the note, which the Slack relay may not say.
+                // Not naming the note, which the caller may not say.
                 fail("Autopilot is already working a note".into()),
             );
             return;
@@ -1722,8 +1719,7 @@ impl Autopilot {
         (summary, eta)
     }
 
-    /// `autopilot-board`: autopilot's progress for the Slack relay's Home
-    /// tab (board 81), as JSON, from what the view is built from: whether
+    /// `autopilot-board`: autopilot's progress, as JSON, from what the view is built from: whether
     /// it is on, paused (by you, and since when), away or past its spend
     /// limit, what it last said, its note's title, the spend and limit,
     /// when the ready items should be done, how many items stand in each of
@@ -1807,7 +1803,7 @@ impl Autopilot {
     }
 
     /// `autopilot-pause on|off`: paused or resumed, as its menu's Pause
-    /// and Resume do, from the Slack relay's Home tab: what it says of it.
+    /// and Resume do, from the phone or a script: what it says of it.
     pub fn pause(&mut self, ctx: &mut dyn Ctx, pause: bool) -> Result<String, String> {
         if !Mode::read(&paths::state_dir()).on {
             return Err("Autopilot is off".into());
