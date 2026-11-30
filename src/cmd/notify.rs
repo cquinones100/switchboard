@@ -103,7 +103,7 @@ pub fn to_slack(text: &str) -> bool {
 /// `text` pushed to the phone, titled `<computer> · <source>`: whether a
 /// push went out, `false` while the phone's policy pushes no notice or no
 /// paired device turned notifications on.
-#[cfg(feature = "net")]
+#[cfg(all(feature = "net", feature = "phone"))]
 fn push(text: &str, source: &str) -> Result<bool, String> {
     use crate::phone::{config, push};
     use crate::remote::notify::{Kind, pushes};
@@ -134,10 +134,10 @@ fn push(text: &str, source: &str) -> Result<bool, String> {
 /// A push is one record of 4 KB, which the push services cap too, so its
 /// body is the text's first `PUSH_BYTES` bytes, at a character's edge and
 /// ended with `…` when cut; the Slack post and the notice keep it whole.
-#[cfg(feature = "net")]
+#[cfg(all(feature = "net", feature = "phone"))]
 const PUSH_BYTES: usize = 1_000;
 
-#[cfg(feature = "net")]
+#[cfg(all(feature = "net", feature = "phone"))]
 fn push_body(text: &str) -> String {
     if text.len() <= PUSH_BYTES {
         return text.to_string();
@@ -149,7 +149,7 @@ fn push_body(text: &str) -> String {
     format!("{}…", &text[..at])
 }
 
-#[cfg(not(feature = "net"))]
+#[cfg(not(all(feature = "net", feature = "phone")))]
 fn push(_text: &str, _source: &str) -> Result<bool, String> {
     Ok(false)
 }
@@ -224,7 +224,7 @@ mod tests {
         assert!(!source_fits("  "));
     }
 
-    #[cfg(feature = "net")]
+    #[cfg(all(feature = "net", feature = "phone"))]
     #[test]
     fn a_long_notice_is_cut_for_a_push() {
         assert_eq!(push_body("short"), "short");

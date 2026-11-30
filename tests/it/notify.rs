@@ -7,8 +7,6 @@ use std::io::Write;
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-
 use crate::common::{self, TestServer, http::SlackApp};
 
 fn said(out: &Output, code: i32) -> String {
@@ -68,6 +66,7 @@ fn with_the_bot_token_and_owner_it_posts_in_the_owners_dm() {
     assert_eq!(slack.posted()[1].1, "*oncall*\ndb is down");
 }
 
+#[cfg(feature = "phone")]
 #[test]
 fn without_the_bot_token_it_pushes_to_a_paired_phone() {
     use common::http::{Fake, Reply, Service};
@@ -83,7 +82,7 @@ fn without_the_bot_token_it_pushes_to_a_paired_phone() {
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(
         config.join("phone.json"),
-        json!({"owner": "me@example.com", "devices": ["phone"]}).to_string(),
+        serde_json::json!({"owner": "me@example.com", "devices": ["phone"]}).to_string(),
     )
     .unwrap();
     let dir = server.state.join("phone");
@@ -91,7 +90,7 @@ fn without_the_bot_token_it_pushes_to_a_paired_phone() {
     // RFC 8291's example browser key and secret.
     std::fs::write(
         dir.join("push.json"),
-        json!([{
+        serde_json::json!([{
             "device": "phone",
             "endpoint": format!("{}/phone", push.url),
             "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
@@ -105,7 +104,7 @@ fn without_the_bot_token_it_pushes_to_a_paired_phone() {
     assert_eq!(said(&out, 1), "Added to Notifications.");
     assert!(push.seen().is_empty());
 
-    common::write_settings(&server.home, json!({ "phone": true }));
+    common::write_settings(&server.home, serde_json::json!({ "phone": true }));
     let out = server.binary(&["notify", "hello"]).output().unwrap();
     assert_eq!(said(&out, 0), "Pushed to your phone.");
     let paths: Vec<String> = push.seen().iter().map(|r| r.path().to_string()).collect();
