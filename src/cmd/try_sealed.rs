@@ -83,30 +83,30 @@ use crate::{paths, requests, trust, util};
 /// service or Claude off. A PR's code ignoring them still meets the
 /// sandbox's network rule, but the try then shows what works without them
 /// rather than a screen of errors.
-pub const SEALED_OFF: &[(&str, &str)] = &[
-    ("github", "false"),
-    ("linear", "false"),
-    ("notifications", "false"),
-    ("link_view_docs", "false"),
-    ("chrome_profiles", "false"),
-    ("standup_note", "false"),
-    ("standup_summary", "false"),
-    ("search_everything", "false"),
-    ("search_slack", "false"),
-    ("diff_order", "false"),
-    ("diff_story", "false"),
-    ("diff_story_ahead", "false"),
-    ("diff_story_notes", "false"),
-    ("slack_background", "false"),
-    ("view_slack", "false"),
-    ("view_calendar", "false"),
-    ("calendar_rsvp", "false"),
-    ("calendar_changes", "false"),
-    ("next_meeting", "false"),
-    ("tab_lookups", "false"),
-    ("haiku_summaries", "false"),
-    ("update_check", "\"off\""),
-    ("auto_restore", "false"),
+pub const SEALED_OFF: &[(crate::settings::Key, &str)] = &[
+    (crate::settings::Key::GITHUB, "false"),
+    (crate::settings::Key::LINEAR, "false"),
+    (crate::settings::Key::NOTIFICATIONS, "false"),
+    (crate::settings::Key::LINK_VIEW_DOCS, "false"),
+    (crate::settings::Key::CHROME_PROFILES, "false"),
+    (crate::settings::Key::STANDUP_NOTE, "false"),
+    (crate::settings::Key::STANDUP_SUMMARY, "false"),
+    (crate::settings::Key::SEARCH_EVERYTHING, "false"),
+    (crate::settings::Key::SEARCH_SLACK, "false"),
+    (crate::settings::Key::DIFF_ORDER, "false"),
+    (crate::settings::Key::DIFF_STORY, "false"),
+    (crate::settings::Key::DIFF_STORY_AHEAD, "false"),
+    (crate::settings::Key::DIFF_STORY_NOTES, "false"),
+    (crate::settings::Key::SLACK_BACKGROUND, "false"),
+    (crate::settings::Key::VIEW_SLACK, "false"),
+    (crate::settings::Key::VIEW_CALENDAR, "false"),
+    (crate::settings::Key::CALENDAR_RSVP, "false"),
+    (crate::settings::Key::CALENDAR_CHANGES, "false"),
+    (crate::settings::Key::NEXT_MEETING, "false"),
+    (crate::settings::Key::TAB_LOOKUPS, "false"),
+    (crate::settings::Key::HAIKU_SUMMARIES, "false"),
+    (crate::settings::Key::UPDATE_CHECK, "\"off\""),
+    (crate::settings::Key::AUTO_RESTORE, "false"),
 ];
 
 /// The crates.io index, as `Cargo.lock` names it.
@@ -1363,7 +1363,10 @@ mod tests {
     fn its_settings_turn_off_everything_that_reaches_a_service_or_claude() {
         let schema = crate::settings::schema();
         for (key, value) in SEALED_OFF {
-            let option = schema.iter().find(|o| o.key == *key).expect("a setting");
+            let option = schema
+                .iter()
+                .find(|o| o.key == key.as_str())
+                .expect("a setting");
             let value: Value = serde_json::from_str(value).unwrap();
             assert!(option.valid(&value), "{key} takes {value}");
         }

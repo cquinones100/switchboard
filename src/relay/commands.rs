@@ -619,7 +619,7 @@ pub async fn interrupt(cx: &Cx, tab: &Tab, reply: &Reply) -> Result<Option<Strin
 }
 
 /// The setting that turns off asking about a draft.
-pub const DRAFT_CHECK: &str = "relay_draft_check";
+pub const DRAFT_CHECK: crate::settings::Key = crate::settings::Key::RELAY_DRAFT_CHECK;
 
 /// What to do with text left unsent in a tab's prompt box.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -103,7 +103,7 @@ pub enum Action {
     /// hide it (M-C; src/coordinator).
     Coordinator,
     /// A new tab running Claude, in a directory picked from the ones you
-    /// work in (M-t, M-n; src/cmd/work.rs).
+    /// work in (M-t, M-n; src/work/serve.rs).
     NewClaudeTab,
     /// Work on a repository's tickets, issues or a note's items, each in a
     /// new tab running `wt` (M-W).
@@ -117,20 +117,20 @@ pub enum Action {
     WorkOnPr,
     /// Review a contributor's open PR in a new tab in the main clone running
     /// `/review-pr <number>`, listed only in a repository with that project
-    /// skill (src/cmd/work.rs).
+    /// skill (src/work/serve.rs).
     ReviewPr,
     /// Try the tab's worktree: `switchboard try` in a new background tab,
-    /// attaching the try's workspace there once it's built (src/cmd/try_tab.rs).
+    /// attaching the try's workspace there once it's built (src/work/try_tab.rs).
     TryBranch,
     /// Work on a note's checklist items, each in a new tab running `wt` (M-I).
     WorkOnNote,
     /// Work on one of a repository's open GitHub issues in a new tab running
-    /// `wt --issue` (src/cmd/work.rs).
+    /// `wt --issue` (src/work/serve.rs).
     WorkOnIssue,
     /// Carry on shaping Linear tickets, each in a new tab running `shape`.
     ContinueShaping,
     /// Shape a note's checklist items as Linear tickets, each in a new tab
-    /// (note-shape.sh; src/cmd/shape_note.rs).
+    /// (note-shape.sh; src/work/shape_note.rs).
     ShapeNote,
     /// Shape a new ticket from an idea typed in (note-shape.sh's
     /// `prompt`).
@@ -869,7 +869,11 @@ impl Action {
                 "Go to a tab by number (M-1 to M-9, then more digits for a tab past 9)".to_string()
             }
             Action::SelectTab(_) => return None,
-            Action::TabStatus if !crate::settings::is_on("tab_status_by_hand") => return None,
+            Action::TabStatus
+                if !crate::settings::is_on(crate::settings::Key::TAB_STATUS_BY_HAND) =>
+            {
+                return None;
+            }
             Action::Extra(command) if !command.in_palette() => return None,
             _ => self.about(),
         };
@@ -889,12 +893,12 @@ impl Action {
         use crate::extras::Command as Extra;
         match self {
             // Off, the Keys view's key goes on to the pane instead.
-            Action::Extra(Extra::Keys) => crate::settings::is_on("view_keys"),
+            Action::Extra(Extra::Keys) => crate::settings::is_on(crate::settings::Key::VIEW_KEYS),
             // A view is a place on the trail: a step decides whether it
             // closes (onto a tab), as M-{, M-} and M-Tab do over it. Off,
             // they go to a tab beside, closing it first.
             Action::TabBack | Action::TabForward | Action::LastTab => {
-                crate::settings::is_on("tab_back_forward")
+                crate::settings::is_on(crate::settings::Key::TAB_BACK_FORWARD)
             }
             _ => matches!(
                 self,

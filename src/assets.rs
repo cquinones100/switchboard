@@ -29,7 +29,7 @@ use serde_json::Value;
 use crate::{settings, skill_files, util};
 
 /// The setting that turns it off.
-pub const SETTING: &str = "assets_from_checkout";
+pub const SETTING: crate::settings::Key = crate::settings::Key::ASSETS_FROM_CHECKOUT;
 
 /// The clone's `assets/` folder, as the module's comment says, or `None`.
 pub fn dir() -> Option<PathBuf> {
@@ -49,7 +49,8 @@ pub fn dir() -> Option<PathBuf> {
 /// Whether the setting is on, read from your file itself: the settings list
 /// this decides may be the clone's, so `settings::is_on` can't be asked.
 fn enabled() -> bool {
-    util::read_json_object(settings::settings_file()).get(SETTING) != Some(&Value::Bool(false))
+    util::read_json_object(settings::settings_file()).get(SETTING.as_str())
+        != Some(&Value::Bool(false))
 }
 
 /// `dir`'s choice: the environment's checkout when it gives one (empty for

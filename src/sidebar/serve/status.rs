@@ -11,6 +11,7 @@ use super::super::model::{self, Rules, Stage};
 use crate::mux::TabId;
 use crate::mux::server::{ClientId, Server};
 use crate::settings;
+use crate::settings::Key;
 use crate::ui::menu::{Menu, MenuOption};
 
 /// The tab option a status set by hand is kept in.
@@ -24,7 +25,7 @@ impl Server {
     /// first while a status you set holds, naming the group Switchboard
     /// would file it in, and the group it is in marked.
     pub fn tab_status_menu(&mut self, client: ClientId, tab: TabId) {
-        if !settings::is_on("tab_status_by_hand") {
+        if !settings::is_on(Key::TAB_STATUS_BY_HAND) {
             self.say(
                 Some(client),
                 "Setting a tab's status by hand is off in Settings (tab_status_by_hand).",
@@ -117,7 +118,7 @@ impl Server {
     /// Claude has resumed and its PR been looked up again Switchboard's
     /// reading is still loading, not changed.
     pub(super) fn tab_status_settle(&mut self) {
-        let on = settings::is_on("tab_status_by_hand");
+        let on = settings::is_on(Key::TAB_STATUS_BY_HAND);
         let r = Rules::now();
         let since = *self
             .sidebar

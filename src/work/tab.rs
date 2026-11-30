@@ -23,7 +23,8 @@
 //! besides (the target they land on, what the branch records, the tab
 //! autopilot opened them in) is here too.
 
-use crate::cmd::work::StartWork;
+use crate::settings::Key;
+use crate::work::serve::StartWork;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -341,7 +342,7 @@ pub fn tracked(root: &Path, branch: &str) -> Option<(String, String)> {
 /// both feed it.
 pub fn refused_by_source(source: Sources) -> Result<(), String> {
     let root = worktree::repo_root().map_err(|e| e.to_string())?;
-    let refusal = super::work::main_clone(&root)
+    let refusal = super::serve::main_clone(&root)
         .and_then(|clone| Mode::read(&paths::state_dir()).refusal(&clone, source));
     match refusal {
         Some(why) => Err(why.to_string()),
@@ -554,7 +555,7 @@ pub(crate) fn push_rule(
     start: &str,
     target: Option<&str>,
 ) -> Option<String> {
-    if !crate::settings::is_on("autopilot_push_rule") || !in_autopilot_tab() {
+    if !crate::settings::is_on(Key::AUTOPILOT_PUSH_RULE) || !in_autopilot_tab() {
         return None;
     }
     // The default branch on origin, which the item's branch starts from; a
@@ -598,7 +599,7 @@ pub(crate) fn duplicates_first(note: Option<&Path>) -> String {
     // A note's other items only while Settings shares the tab's note with
     // its Claude (`tab_note_context`): nothing in a note goes to Claude
     // unasked.
-    let places = match note.filter(|_| crate::settings::is_on("tab_note_context")) {
+    let places = match note.filter(|_| crate::settings::is_on(Key::TAB_NOTE_CONTEXT)) {
         Some(file) => format!(
             "the other ticked and open items of my note ({}), ",
             file.display()
@@ -606,7 +607,7 @@ pub(crate) fn duplicates_first(note: Option<&Path>) -> String {
         None => String::new(),
     };
     // GitHub only while Switchboard may reach it.
-    let github = if crate::settings::is_on("github") {
+    let github = if crate::settings::is_on(Key::GITHUB) {
         "the repository's open and merged PRs and its GitHub issues, and "
     } else {
         ""

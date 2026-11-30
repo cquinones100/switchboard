@@ -218,7 +218,7 @@ impl Notes {
             move || {
                 let repo = dir
                     .as_deref()
-                    .and_then(crate::cmd::work::main_clone)
+                    .and_then(crate::work::serve::main_clone)
                     .and_then(|root| root.file_name().map(|n| n.to_string_lossy().into_owned()));
                 let notes = Store::at(store::notes_dir()).notes(None);
                 list(

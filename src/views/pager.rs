@@ -75,6 +75,7 @@ use super::board::{self, Board};
 use super::follow::{self, Follow, Update};
 use super::markdown::{Doc, Markdown, Span, Style, expand_tabs};
 use super::pictures::{Got, Pictures};
+use crate::settings;
 use crate::ui::draw::wrap;
 use switchboard_ui::input::Key;
 use switchboard_vim::{Effect, Folding, Mode, Note, Text};
@@ -2139,8 +2140,8 @@ fn run_with(
     let (cols, rows) = terminal::size().unwrap_or((80, 24));
     let mut pager = Pager::new(content, cols as usize, rows as usize)
         .with_url(url)
-        .with_cursor(crate::settings::is_on("view_cursor"))
-        .with_box_keys(crate::settings::is_on("view_box_keys"));
+        .with_cursor(crate::settings::is_on(settings::Key::VIEW_CURSOR))
+        .with_box_keys(crate::settings::is_on(settings::Key::VIEW_BOX_KEYS));
     if let Some(follow) = &follow {
         pager = pager.following(follow.read_at);
     }

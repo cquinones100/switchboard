@@ -38,6 +38,7 @@
 //! didn't know its tab's number took for one, and a message to another tab
 //! says which tab it comes from by that number.
 
+use crate::settings::Key;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -98,7 +99,7 @@ pub fn answer(tab: Option<(&str, &str)>, note: Option<&Path>) -> String {
 /// `@tab_note_last`, while its file is in the notes directory. Nothing
 /// outside a pane, with the setting off, or when the server doesn't answer.
 fn tab_note() -> Option<PathBuf> {
-    if !socket::in_pane() || !settings::is_on("tab_note_context") {
+    if !socket::in_pane() || !settings::is_on(Key::TAB_NOTE_CONTEXT) {
         return None;
     }
     let pane = std::env::var("SWITCHBOARD_PANE").ok();

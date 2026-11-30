@@ -697,7 +697,9 @@ async fn run(cx: Cx, owner: String, app_token: String) -> Result<()> {
                 let due = |at: i64, every: u64| {
                     util::now_ms() - at >= every as i64 - DASHBOARD_MS as i64 / 2
                 };
-                if cx.setting_off("poll_fast") && !due(looked.get(), HEARTBEAT_MS) {
+                if cx.setting_off(crate::settings::Key::POLL_FAST)
+                    && !due(looked.get(), HEARTBEAT_MS)
+                {
                     return;
                 }
                 busy.set(true);

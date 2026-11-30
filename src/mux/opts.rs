@@ -95,7 +95,7 @@ impl Server {
     /// client used last on the caller's session (the app's palette asks
     /// this); `note-tab` and `attach-note` take the note as `arg`. `work-on-item <note>
     /// <line>`, Notes' `gw`, is no key's: it starts work on the item on
-    /// that line of the note (src/cmd/work.rs). Nor is UX 2.0's
+    /// that line of the note (src/work/serve.rs). Nor is UX 2.0's
     /// `shape-item <note> <text>` (M-Enter in "Add an item": a tab whose
     /// Claude runs `/shape --notes`).
     pub fn cmd_press(&mut self, args: &[String], caller: Option<PaneId>) -> Reply {
@@ -113,7 +113,7 @@ impl Server {
             let Some(client) = self.press_client(caller) else {
                 return Reply::fail("press: no client is attached to press it in");
             };
-            self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+            self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                 this.on_item(ctx, client, note, line)
             });
             return Reply::ok("");
@@ -129,7 +129,7 @@ impl Server {
             let Some(client) = self.press_client(caller) else {
                 return Reply::fail("press: no client is attached to press it in");
             };
-            self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+            self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                 this.plan_new_item(ctx, client, note, text)
             });
             return Reply::ok("");

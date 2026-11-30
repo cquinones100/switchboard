@@ -36,6 +36,7 @@
 //! once wrote an empty one as an object) is none, as is a `closed` or
 //! `landed` that isn't.
 
+use crate::settings::Key;
 use crate::tickets::Kept;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -451,7 +452,7 @@ impl Mode {
     /// and github settings on. Off, issues take nothing.
     pub fn issues_on(&self) -> bool {
         let on = crate::settings::is_on;
-        on("autopilot") && on("github")
+        on(crate::settings::Key::AUTOPILOT) && on(crate::settings::Key::GITHUB)
     }
 
     /// Where it takes its work in its repository (`source_of`).
@@ -487,7 +488,7 @@ impl Mode {
     /// repository whose main clone is `clone`, while autopilot is on there
     /// and takes that repository's work from the other source.
     pub fn refusal(&self, clone: &Path, source: Sources) -> Option<&'static str> {
-        let refused = crate::settings::is_on("autopilot")
+        let refused = crate::settings::is_on(Key::AUTOPILOT)
             && self.on
             && self.works_in(clone)
             && self.source().is_ok_and(|s| s != source);
@@ -553,7 +554,7 @@ pub struct NoteChoices {
 pub const ANOTHER_BRANCH: &str = ":another";
 
 /// "Land on:"'s list, each option's label and value: the branches picked
-/// before (`recent`, from src/cmd/work_recent.rs, `""` for the default
+/// before (`recent`, from src/work/recent.rs, `""` for the default
 /// one, or its name when typed), the most recent first, then the default
 /// branch if it isn't among them, its value empty so the mode keeps
 /// following it, then the other local branches by name, then "Another branch…" to type one. With nothing

@@ -18,7 +18,7 @@ use crate::agent::SEEN_DELAY;
 use crate::settings;
 
 /// The setting that leaves a place passed through out of the trail.
-pub const SKIPS_PASSING: &str = "history_skips_passing";
+pub const SKIPS_PASSING: crate::settings::Key = crate::settings::Key::HISTORY_SKIPS_PASSING;
 
 /// A place to go back or forward to. Untagged, so a tab is its number as
 /// it was when the trail held only tabs.

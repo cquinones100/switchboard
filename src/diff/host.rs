@@ -15,6 +15,7 @@
 //! `switchboard diff` run outside a pane is answered here too: with no
 //! server to ask, a server command has no answer.
 
+use crate::settings::Key;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -57,7 +58,7 @@ impl crate::setup::plugin::Environment for Changes {
 /// while the diff_story_plan setting is on, since nothing in a note is
 /// sent anywhere unless you turn it on.
 fn plan_text(plan: &str) -> Option<String> {
-    if !notes::serve::in_notes(plan) || !settings::is_on("diff_story_plan") {
+    if !notes::serve::in_notes(plan) || !settings::is_on(Key::DIFF_STORY_PLAN) {
         return None;
     }
     let text = std::fs::read_to_string(notes::store::notes_dir().join(plan)).ok()?;
@@ -67,7 +68,7 @@ fn plan_text(plan: &str) -> Option<String> {
 /// The PR the branch in `dir` has, as GitHub has it: `None` with no PR,
 /// GitHub off or out of reach.
 fn pr_of(dir: &Path) -> Option<Pr> {
-    if !settings::is_on("github") {
+    if !settings::is_on(Key::GITHUB) {
         return None;
     }
     let dir = dir.to_path_buf();
@@ -104,7 +105,7 @@ impl Host for Core {
                 if READ_FRESH.contains(&key.as_str()) {
                     settings::reload_settings();
                 }
-                match settings::cached(&key) {
+                match settings::Key::named(&key).and_then(settings::cached) {
                     Some(value) => Answer::Value { value },
                     None => Answer::None,
                 }
@@ -170,7 +171,7 @@ impl Host for Core {
                 // With none named, the note of the tab the diff runs in,
                 // asked of the server only while the setting is on.
                 let plan = plan.or_else(|| {
-                    settings::is_on("diff_story_plan")
+                    settings::is_on(Key::DIFF_STORY_PLAN)
                         .then(|| socket::tab_option(notes::serve::PLAN_NOTE))
                         .flatten()
                 });

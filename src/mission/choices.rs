@@ -9,6 +9,7 @@
 //! so the menus are plain functions of what is shown and the tests can read
 //! them without a server.
 
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
@@ -259,8 +260,8 @@ pub enum Do {
 }
 
 /// What a tab opened from a menu works on, opened as every work tab is
-/// (src/cmd/work_tab.rs).
-pub use crate::cmd::work_tab::Work;
+/// (src/work/tab.rs).
+pub use crate::work::tab::Work;
 
 /// What a Claude is handed about an item (`handoff`): the words pasted into
 /// a tab picked for it, the prompt a new tab for it starts with, that
@@ -732,7 +733,7 @@ pub fn tab_choices(
     out.push(choice('L', "lazygit", Do::Lazygit(tab.id)));
     out.push(choice('p', "Actions (M-p) in the tab", Do::Palette(tab.id)));
     out.push(choice('r', "Rename it", Do::Rename(tab.id)));
-    if crate::settings::is_on("linear") || crate::settings::is_on("github") {
+    if crate::settings::is_on(Key::LINEAR) || crate::settings::is_on(Key::GITHUB) {
         out.push(choice(
             'k',
             "Choose its ticket or project…",
@@ -759,7 +760,7 @@ pub fn tab_choices(
             Do::Remind(tab.id),
         ));
     }
-    if crate::settings::is_on("tab_status_by_hand") {
+    if crate::settings::is_on(Key::TAB_STATUS_BY_HAND) {
         out.push(choice('s', "Set its status…", Do::TabStatus(tab.id)));
     }
     // Not `w`, which "Use the default width" takes in the same menu.

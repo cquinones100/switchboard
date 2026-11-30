@@ -46,6 +46,7 @@ pub mod serve;
 pub mod setup;
 pub mod tickets;
 
+use crate::settings::Key;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -227,7 +228,7 @@ impl Sources {
     /// What GitHub last said of the PR of a worktree no tab is in, by its
     /// branch; none with the github setting off.
     pub fn untabbed_pr(&self, path: &std::path::Path) -> Option<&PrFacts> {
-        if !settings::is_on("github") {
+        if !settings::is_on(Key::GITHUB) {
             return None;
         }
         self.untabbed
@@ -262,11 +263,11 @@ impl Sources {
 /// queues are asked of GitHub only with the github setting on too.
 pub fn enabled(name: &str) -> bool {
     let (service, own) = match name {
-        PRS => ("github", "pr_board"),
-        CI => ("github", "view_ci"),
-        LANDING => return settings::is_on("view_landing"),
-        TICKETS => ("linear", "ticket_board"),
-        INBOX => ("linear", "view_inbox"),
+        PRS => (Key::GITHUB, Key::PR_BOARD),
+        CI => (Key::GITHUB, Key::VIEW_CI),
+        LANDING => return settings::is_on(Key::VIEW_LANDING),
+        TICKETS => (Key::LINEAR, Key::TICKET_BOARD),
+        INBOX => (Key::LINEAR, Key::VIEW_INBOX),
         _ => return false,
     };
     settings::is_on(service) && settings::is_on(own)
@@ -280,7 +281,7 @@ pub fn build_failing(pr: Option<&PrFacts>) -> bool {
         pr.state == crate::facts::PrState::Open
             && pr.merge.is_none()
             && pr.checks.is_some_and(|c| c.fail > 0)
-    }) && settings::is_on("build_failing")
+    }) && settings::is_on(Key::BUILD_FAILING)
 }
 
 /// The repositories your PRs from the tabs may be in, each once, in the

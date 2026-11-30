@@ -61,6 +61,7 @@ pub mod skills;
 pub mod slack_user;
 pub mod terminal;
 
+use crate::settings::Key;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -545,11 +546,11 @@ fn in_claude(check: bool, list: &mut List) {
         )
         .is_some_and(|(code, out, _)| code == 0 && out.starts_with(b"1"))
     };
-    if crate::settings::is_on("pane_statusline") && statusline_skipped() {
+    if crate::settings::is_on(Key::PANE_STATUSLINE) && statusline_skipped() {
         list.optional(
             "Switchboard's statusline in its panes: a managed plugin answers Claude Code's settings before Switchboard's, so a pane's Claude draws none, and mission control's Usage view goes without it",
         );
-    } else if crate::settings::is_on("pane_statusline") {
+    } else if crate::settings::is_on(Key::PANE_STATUSLINE) {
         list.ok(
             "Switchboard's statusline in its panes, drawn by its plugin (mission control's Usage view), yours everywhere else",
         );

@@ -37,6 +37,7 @@
 //! another view): `clear_beside` closes that, and the view takes its
 //! columns, the pane keeping the width it had (UX 2.0 boards 155 and 156).
 
+use crate::settings::Key;
 use anyhow::{Result, anyhow};
 use ratatui::layout::Rect;
 
@@ -62,7 +63,7 @@ fn beside_width(tool: &str, spread: u16, spare: u16) -> u16 {
     if tool != crate::diff::serve::TOOL && tool != crate::diff::serve::LAZYGIT {
         return spare;
     }
-    let setting = crate::settings::cached("diff_beside_share");
+    let setting = crate::settings::cached(Key::DIFF_BESIDE_SHARE);
     share_width(setting.as_ref().and_then(share_percent), spread, spare)
 }
 
@@ -195,7 +196,7 @@ impl Server {
     /// not zoomed) capped narrower than its spread, with at least
     /// `BESIDE_LEAST` columns right of its rule.
     pub(crate) fn spare_beside(&self, tab_id: TabId) -> Option<(Rect, Rect)> {
-        if !crate::settings::is_on("views_beside_narrow_pane") {
+        if !crate::settings::is_on(Key::VIEWS_BESIDE_NARROW_PANE) {
             return None;
         }
         let tab = self.tabs.get(&tab_id)?;
@@ -217,7 +218,7 @@ impl Server {
     /// least `BESIDE_LEAST` columns would be spare beside it alone and are
     /// right of it now; nothing is closed otherwise.
     pub fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)> {
-        if !crate::settings::is_on("views_beside_narrow_pane") {
+        if !crate::settings::is_on(Key::VIEWS_BESIDE_NARROW_PANE) {
             return None;
         }
         let tab = self.tabs.get(&tab_id)?;

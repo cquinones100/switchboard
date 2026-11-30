@@ -38,6 +38,9 @@ path = "src/lib.rs"
 # Pure-Rust crates only, so building needs nothing beyond what rustup gives
 # and a C compiler (which linking needs anyway): TLS is rustls, D-Bus is zbus,
 # and no crate links a system library the person would have to install.
+[build-dependencies]
+serde_json = "1"
+
 [dependencies]
 anyhow = "1"
 # What the workspace and the apps in its panes draw with (crates/ui).

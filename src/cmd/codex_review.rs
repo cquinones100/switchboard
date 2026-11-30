@@ -202,6 +202,7 @@
 //! Progress from Codex is discarded; only the JSON reaches stdout. Set
 //! CODEX_REVIEW_VERBOSE=1 to see Codex's event stream on stderr.
 
+use crate::settings::Key;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -1015,7 +1016,7 @@ const FOCUSES: [Focus; 3] = [
 /// The round's focuses: three with Settings' `review_parallel` on, one with
 /// none off.
 fn focuses() -> Vec<Option<&'static Focus>> {
-    if settings::is_on("review_parallel") {
+    if settings::is_on(Key::REVIEW_PARALLEL) {
         FOCUSES.iter().map(Some).collect()
     } else {
         vec![None]
@@ -1500,7 +1501,8 @@ fn review_rules(root: &Path, merge_base: &str) -> String {
 /// Whether the review_rules setting is on, read from the settings file
 /// itself.
 fn rules_on() -> bool {
-    util::read_json(settings::settings_file()).and_then(|v| v.get("review_rules").cloned())
+    util::read_json(settings::settings_file())
+        .and_then(|v| v.get(settings::Key::REVIEW_RULES.as_str()).cloned())
         != Some(Value::Bool(false))
 }
 

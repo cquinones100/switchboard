@@ -51,6 +51,7 @@
 //! nothing and becomes the cost to count on from. That is the script's awk,
 //! step for step (`next_spend`).
 
+use crate::settings::Key;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -82,8 +83,8 @@ pub fn main(_args: Vec<String>) -> ExitCode {
         tell_server(&payload);
     }
     let hide_context =
-        !crate::settings::is_on("statusline_context") && crate::settings::is_on("usage");
-    let light = crate::settings::setting("theme")
+        !crate::settings::is_on(Key::STATUSLINE_CONTEXT) && crate::settings::is_on(Key::USAGE);
+    let light = crate::settings::setting(Key::THEME)
         .as_ref()
         .and_then(Value::as_str)
         == Some("light");

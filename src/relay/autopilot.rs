@@ -33,7 +33,7 @@ use crate::sidebar::text;
 use crate::util;
 
 /// The setting that lets the form name notes.
-pub const NOTES_IN_SLACK: &str = "notes_in_slack";
+pub const NOTES_IN_SLACK: crate::settings::Key = crate::settings::Key::NOTES_IN_SLACK;
 
 /// The value of the default branch among "Lands on"'s options, which no
 /// branch can be named (git refuses a `:` in one), since Slack takes no
@@ -65,12 +65,12 @@ pub struct Shown {
 
 /// Whether autopilot is allowed at all (Settings' Autopilot, on at first).
 pub fn allowed(cx: &Cx) -> bool {
-    (cx.settings)("autopilot") != Some(Value::Bool(false))
+    (cx.settings)(crate::settings::Key::AUTOPILOT) != Some(Value::Bool(false))
 }
 
 /// Whether Settings allows Hands-free (on at first).
 pub fn hands_free_offered(cx: &Cx) -> bool {
-    (cx.settings)("autopilot_handsfree") != Some(Value::Bool(false))
+    (cx.settings)(crate::settings::Key::AUTOPILOT_HANDSFREE) != Some(Value::Bool(false))
 }
 
 /// Whether the form may name notes.
@@ -96,7 +96,7 @@ pub fn read(state: &std::path::Path, notes: &std::path::Path, named: bool) -> Sh
         Some(c) => {
             let default = crate::tabs::git::default_branch(c);
             let mut local = crate::tabs::git::local_branches(c);
-            let recent = crate::cmd::work_recent::branches(c);
+            let recent = crate::work::recent::branches(c);
             // A branch only origin has, picked before, stays listed while
             // origin has it, as the settings box lists it.
             let remote_only: Vec<String> = recent

@@ -33,6 +33,7 @@
 
 pub mod serve;
 
+use crate::settings::Key;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -263,14 +264,14 @@ pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
             linear_download(url).await
         }
         Service::GitHub => {
-            integrations::ensure_on("github", "GitHub")?;
+            integrations::ensure_on(crate::settings::Key::GITHUB, "GitHub")?;
             let url = format!("{}/{}?s={SIDE}", github_avatars(), who.id);
             download(&url, &[], "GitHub").await
         }
         Service::Address => {
             // Linear first, while it is on; Slack for anyone it doesn't know.
             let mut failed = None;
-            if crate::settings::is_on("linear") {
+            if crate::settings::is_on(Key::LINEAR) {
                 match linear_photo_url(&who.id).await {
                     Ok(Some(url)) => return linear_download(&url).await,
                     Ok(None) => {}
@@ -299,7 +300,7 @@ pub async fn fetch(who: &Who) -> Result<Option<Vec<u8>>> {
             // photo is kept as missing and it is asked again once one is.
             match failed {
                 Some(e) => Err(e),
-                None if crate::settings::is_on("linear") => Ok(None),
+                None if crate::settings::is_on(Key::LINEAR) => Ok(None),
                 None => bail!(
                     "Neither Linear nor the Slack relay is set up to find a photo by address."
                 ),

@@ -11,7 +11,7 @@
 //! `<note>` is the note's path, absolute or within the notes directory,
 //! ".md" optional; `<line>` is the item's line number in it, an unticked
 //! `- [ ]` line of the note's top level. Its tab starts as every work tab
-//! does (src/cmd/work_tab.rs), sharing with an issue's (worktree_from_issue.rs)
+//! does (src/work/tab.rs), sharing with an issue's (worktree_from_issue.rs)
 //! the target, what the branch records, and the push rule an autopilot tab's
 //! Claude starts with (`make_worktree`, `after_claim`, `push_rule`).
 //!
@@ -44,12 +44,12 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::autopilot::mode::Sources;
-use crate::cmd::work_tab::{
+use crate::notes::id;
+use crate::paths;
+use crate::work::tab::{
     after_claim, also_from_me, duplicates_first, hand_over, in_hands_free_tab, make_worktree,
     onto_words, push_rule, refused_by_source, refused_in_autopilot, start_point, target_of,
 };
-use crate::notes::id;
-use crate::paths;
 use crate::worktree::{self, Given};
 
 /// A branch name short enough to read in a tab and a prompt.
@@ -1198,7 +1198,7 @@ pub(crate) const THEN: &str = "Where the plan gets a detail wrong (a wrong type,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::work_tab::{point_origin_head_at, push_settings};
+    use crate::work::tab::{point_origin_head_at, push_settings};
     use crate::worktree::git_scratch;
 
     #[test]

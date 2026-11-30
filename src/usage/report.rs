@@ -9,6 +9,7 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 use super::habits::{self, Suggestion, Tally, VIEWS};
+use crate::settings::Key;
 use crate::sidebar::text;
 
 /// How many keys and picks are listed.
@@ -53,7 +54,7 @@ fn heading(t: &str, after: &str) -> Line {
 pub struct Inputs<'a> {
     pub month: &'a Tally,
     pub week: &'a Tally,
-    pub value: &'a dyn Fn(&str) -> Option<Value>,
+    pub value: &'a dyn Fn(Key) -> Option<Value>,
     pub notes: &'a IndexMap<String, String>,
     pub palette_notes: &'a IndexMap<String, String>,
     pub suggestions: &'a [Suggestion],
@@ -201,7 +202,7 @@ mod tests {
     fn report(
         month: &Tally,
         week: &Tally,
-        value: &dyn Fn(&str) -> Option<Value>,
+        value: &dyn Fn(Key) -> Option<Value>,
         notes: &IndexMap<String, String>,
         palette_notes: &IndexMap<String, String>,
         suggestions: &[Suggestion],
@@ -240,7 +241,7 @@ mod tests {
             12,
         );
         let week = Tally::of(&[("key\tM-d", 9)], 12);
-        let value = |k: &str| Some(Value::Bool(k != "github"));
+        let value = |k: crate::settings::Key| Some(Value::Bool(k != crate::settings::Key::GITHUB));
         let notes = map(&[
             ("M-d", "Open the branch's diff #git"),
             ("M-a", "Go to the next tab #tabs"),
@@ -291,7 +292,7 @@ mod tests {
     #[test]
     fn the_period_stops_at_the_30_days_it_counts() {
         let t = Tally::of(&[], 45);
-        let on = |_: &str| Some(Value::Bool(true));
+        let on = |_: crate::settings::Key| Some(Value::Bool(true));
         let none = IndexMap::new();
         let text = report(&t, &t, &on, &none, &none, &[]);
         assert!(text.contains("for the last 30 days."));
@@ -300,7 +301,7 @@ mod tests {
     #[test]
     fn with_nothing_counted_it_says_so() {
         let t = Tally::of(&[], 0);
-        let on = |_: &str| Some(Value::Bool(true));
+        let on = |_: crate::settings::Key| Some(Value::Bool(true));
         let none = IndexMap::new();
         assert!(report(&t, &t, &on, &none, &none, &[]).contains("Nothing counted yet"));
     }

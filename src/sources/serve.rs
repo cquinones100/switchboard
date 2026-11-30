@@ -20,6 +20,7 @@
 //! follows them and asks nothing by a timer of its own
 //! (src/views/follow.rs).
 
+use crate::settings::Key;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -144,7 +145,7 @@ impl Server {
             }
         }
         let away = self.away();
-        let fast = settings::is_on("poll_fast");
+        let fast = settings::is_on(Key::POLL_FAST);
         let limit = github::tightest_limit();
         let budget = Budget::of(limit.map(|l| l.left()));
         if self.sources.schedule.set_budget(budget) == Budget::Plenty
@@ -166,7 +167,7 @@ impl Server {
         // worktree's no tab is in.
         if !away
             && budget != Budget::Scarce
-            && settings::is_on("github")
+            && settings::is_on(Key::GITHUB)
             && tabs
                 .iter()
                 .flat_map(|t| t.keys.iter().chain(&t.listed))
@@ -422,11 +423,12 @@ impl Server {
     /// Your PRs' news as notifications (the `prs` kind), while
     /// `pr_notices` and `github` are on.
     pub(crate) fn pr_notices(&mut self) {
-        let items = if crate::settings::is_on("pr_notices") && crate::settings::is_on("github") {
-            self.sources.pr_notices.clone()
-        } else {
-            Vec::new()
-        };
+        let items =
+            if crate::settings::is_on(Key::PR_NOTICES) && crate::settings::is_on(Key::GITHUB) {
+                self.sources.pr_notices.clone()
+            } else {
+                Vec::new()
+            };
         self.set_notices("prs", items);
     }
 
@@ -558,7 +560,7 @@ impl Server {
                     .collect();
                 // Today's calendar as the Calendar view holds it, from the
                 // feed or /today, for the todo note's routine.
-                let calendar = if settings::is_on("view_calendar") {
+                let calendar = if settings::is_on(Key::VIEW_CALENDAR) {
                     serde_json::to_value(&self.part_mut::<crate::day::Day>().calendar)
                         .unwrap_or(Value::Null)
                 } else {
@@ -775,7 +777,7 @@ impl Server {
         let mut repos = repos_of(tabs);
         match name {
             "merges" => {
-                if !settings::is_on("github") {
+                if !settings::is_on(Key::GITHUB) {
                     return false;
                 }
                 // The tabs' PRs, and those of the worktrees no tab is in.
@@ -834,7 +836,8 @@ impl Server {
                 });
             }
             "mainCi" => {
-                let watched = if settings::is_on("main_ci_watch") && settings::is_on("github") {
+                let watched = if settings::is_on(Key::MAIN_CI_WATCH) && settings::is_on(Key::GITHUB)
+                {
                     self.main_ci_watched(tabs)
                 } else {
                     Vec::new()
@@ -848,7 +851,7 @@ impl Server {
                 tokio::spawn(async move { send(Answer::MainCi(mainci::fetch(watched).await)) });
             }
             "mergeQueues" => {
-                if !enabled(LANDING) || !settings::is_on("github") {
+                if !enabled(LANDING) || !settings::is_on(Key::GITHUB) {
                     return false;
                 }
                 repos.sort();
@@ -944,7 +947,7 @@ impl Server {
                 e.as_object().and_then(crate::repos::lands_of)
                     == Some(crate::repos::Way::SwitchboardQueue)
             });
-        if !settings::is_on("landing_queue") && !enabled(LANDING) && !merge_queue {
+        if !settings::is_on(Key::LANDING_QUEUE) && !enabled(LANDING) && !merge_queue {
             self.sources.landing = Read::default();
             return;
         }
@@ -993,8 +996,8 @@ impl Server {
     // place in the landing queue, else its PR's in the merge queue, from
     // the merge queues last asked about, else from the PR's own lookup.
     fn update_facts(&mut self, tabs: &[TabInfo]) {
-        let github = settings::is_on("github");
-        let landing_queue = settings::is_on("landing_queue");
+        let github = settings::is_on(Key::GITHUB);
+        let landing_queue = settings::is_on(Key::LANDING_QUEUE);
         let mut facts = Facts::new();
         for tab in tabs {
             let pr = tab
@@ -1239,7 +1242,7 @@ impl Server {
             repo: pr.repo.clone()?,
             number: pr.number,
         };
-        settings::is_on("github")
+        settings::is_on(Key::GITHUB)
             .then(|| self.sources.known.get(&key))
             .flatten()
     }
@@ -1406,7 +1409,7 @@ impl Server {
         if !enabled(LANDING) {
             return None;
         }
-        let github = settings::is_on("github");
+        let github = settings::is_on(Key::GITHUB);
         let status = self.sources.views.get(LANDING).cloned().unwrap_or_default();
         let infos = self.source_tabs();
         let models = self.sidebar_all_tabs();

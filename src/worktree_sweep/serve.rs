@@ -17,6 +17,7 @@
 //! Settings' GitHub is on, then remove one at a time, each checked against
 //! the panes again just before), saying what went once the last is done.
 
+use crate::settings::Key;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -29,7 +30,7 @@ use crate::mux::server::Event;
 use crate::{paths, settings, trust};
 
 /// The setting that turns the sweep on.
-pub const SETTING: &str = "sweep_landed_worktrees";
+pub const SETTING: crate::settings::Key = crate::settings::Key::SWEEP_LANDED_WORKTREES;
 
 /// Whether this server sweeps: the setting on, and not a `switchboard try`'s
 /// server (`SWITCHBOARD_CHECKOUT` set in its environment), which knows none
@@ -142,7 +143,7 @@ impl Sweep {
             .collect();
         for main in due {
             self.swept.insert(main.clone(), Instant::now());
-            self.start(ctx, main, settings::is_on("github"));
+            self.start(ctx, main, settings::is_on(Key::GITHUB));
         }
     }
 
@@ -299,7 +300,7 @@ impl Sweep {
         }
         self.reviewing = true;
         let open = Self::open(ctx);
-        let ask_github = settings::is_on("github");
+        let ask_github = settings::is_on(Key::GITHUB);
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let found = reviews::checkouts(&trust::review_dir());

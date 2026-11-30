@@ -13,6 +13,7 @@
 //! you run yourself, `super::run_by_you`), and is counted in
 //! the request audit under Linear, as "GraphQL".
 
+use crate::settings::Key;
 use std::sync::LazyLock;
 
 use anyhow::Result;
@@ -69,7 +70,7 @@ async fn credential() -> Result<Credential> {
         Some(credential) => {
             REMEMBERED.set(&credential);
             // A key found is Linear used on this computer.
-            crate::settings::turn_on_where_it_works("linear");
+            crate::settings::turn_on_where_it_works(Key::LINEAR);
             Ok(credential)
         }
         None => Err(ServiceError::new(
@@ -96,7 +97,7 @@ pub fn forget_key() {
 /// a key it refuses `Unauthorized`, its rate limit spent `RateLimited`.
 /// `source` says what asked, for the request audit.
 pub async fn graphql(query: &str, variables: Value, source: &str) -> Result<Value> {
-    ensure_on("linear", SERVICE)?;
+    ensure_on(crate::settings::Key::LINEAR, SERVICE)?;
     let credential = credential().await?;
     let body = json!({ "query": query, "variables": variables });
     let headers = [("Authorization", credential.value.as_str())];

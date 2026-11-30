@@ -33,6 +33,7 @@
 pub mod serve;
 pub mod train;
 
+use crate::settings::Key;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -276,7 +277,7 @@ impl Queue {
 /// Why the workspace's server doesn't run the queues, when a setting
 /// stops it (`serve::runs`).
 pub fn stopped() -> Option<&'static str> {
-    if !crate::settings::is_on("github") {
+    if !crate::settings::is_on(Key::GITHUB) {
         return Some("Settings' github is off");
     }
     None

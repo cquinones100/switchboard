@@ -9,6 +9,7 @@
 //! starts a process on the server's task; the files are a routine's few
 //! hundred bytes and a line a run.
 
+use crate::settings::Key;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -197,24 +198,24 @@ impl Routines {
     /// settings they replace, Fathom's connector, and the views' tabs the
     /// server kept.
     fn before_starters(&mut self, ctx: &mut dyn Ctx) -> super::starters::Was {
-        let todo_hour = settings::cached("todo_note_time")
+        let todo_hour = settings::cached(Key::TODO_NOTE_TIME)
             .map(|v| util::js_string(&v))
             .and_then(|v| v.parse::<u8>().ok())
             .filter(|h| (7..=11).contains(h))
             .unwrap_or(9);
         super::starters::Was {
-            todo_note: settings::is_on("todo_note"),
+            todo_note: settings::is_on(Key::TODO_NOTE),
             todo_hour,
             // Fathom seen working: its connector's last call, or a record of
             // the meetings the built-in notes wrote, which a last call that
             // failed doesn't undo.
-            meeting_notes: settings::is_on("meeting_notes")
+            meeting_notes: settings::is_on(Key::MEETING_NOTES)
                 && (crate::connector::connected("Fathom")
                     || crate::paths::state_dir().join("meetings.json").exists()),
-            slack_tab: !settings::is_on("slack_background")
-                && settings::is_on("view_slack")
+            slack_tab: !settings::is_on(Key::SLACK_BACKGROUND)
+                && settings::is_on(Key::VIEW_SLACK)
                 && !Self::loop_tab_open(ctx, "Slack"),
-            calendar_tab: settings::is_on("view_calendar")
+            calendar_tab: settings::is_on(Key::VIEW_CALENDAR)
                 && ctx.calendar_needs_tab()
                 && !Self::loop_tab_open(ctx, "Calendar"),
         }
@@ -254,7 +255,7 @@ impl Routines {
     fn tick(&mut self, ctx: &mut dyn Ctx) {
         // A run under way is seen to its end, routines turned off or not.
         self.watch(ctx);
-        if !settings::is_on("routines") {
+        if !settings::is_on(Key::ROUTINES) {
             return;
         }
         self.read(ctx);
@@ -381,7 +382,7 @@ impl Routines {
                     return;
                 };
                 // Turned off meanwhile: no routine runs.
-                if !settings::is_on("routines") {
+                if !settings::is_on(Key::ROUTINES) {
                     return;
                 }
                 let Some(r) = self.get(&id).cloned().filter(|r| !r.paused || run.by_hand) else {
@@ -737,7 +738,7 @@ impl Routines {
 
     /// Whether they are on, said when they aren't.
     fn on(&mut self, ctx: &mut dyn Ctx, client: ClientId) -> bool {
-        if settings::is_on("routines") {
+        if settings::is_on(Key::ROUTINES) {
             self.read(ctx);
             return true;
         }
@@ -932,7 +933,7 @@ impl Routines {
         self.read(ctx);
         let id = super::starters::id_of(&routine::dir(), kind)?;
         let r = self.get(&id).cloned()?;
-        if !settings::is_on("routines") || r.paused || self.live.contains_key(&r.id) {
+        if !settings::is_on(Key::ROUTINES) || r.paused || self.live.contains_key(&r.id) {
             return Some(false);
         }
         self.start(ctx, &r, util::now_secs(), false, false);

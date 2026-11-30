@@ -30,6 +30,7 @@
 //! or `z`, and its merged work hidden under a line of its own until Enter
 //! there shows it (`Folds`).
 
+use crate::settings::Key;
 use crate::tickets::Source;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -236,11 +237,11 @@ impl ViewId {
     }
 
     /// `shows`, with `on` saying whether a setting is on.
-    pub fn shows_with(&self, on: impl Fn(&str) -> bool) -> bool {
+    pub fn shows_with(&self, on: impl Fn(Key) -> bool) -> bool {
         match *self {
-            ViewId::NOTIFICATIONS => on("sidebar_notifications"),
-            ViewId::REMINDERS => on("reminders"),
-            ViewId::AUTOPILOT => on("view_autopilot") && on("autopilot"),
+            ViewId::NOTIFICATIONS => on(Key::SIDEBAR_NOTIFICATIONS),
+            ViewId::REMINDERS => on(Key::REMINDERS),
+            ViewId::AUTOPILOT => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
             ViewId::SETTINGS => true,
             id if id.plugin_name().is_some() => true,
             built_in => crate::usage::habits::VIEWS
@@ -752,7 +753,8 @@ pub(crate) fn settings_items_of(all: &[settings::Setting], own: &[Item]) -> Vec<
             .data(json!({
                 "setting": o.key,
                 "value": words,
-                "default": settings::default_here(&o.key)
+                "default": settings::Key::named(&o.key)
+                    .and_then(settings::default_here)
                     .map(str::to_string)
                     .unwrap_or_else(|| o.default_words()),
                 "changed": o.changed(),
@@ -994,7 +996,7 @@ fn ticket_of_branch(branch: &str, on: impl Fn(Source) -> bool) -> Option<String>
 /// Where a PR stands, in a few words: `#12 merged`, `#12 ✕ 2 failing`; none
 /// with the github setting off.
 fn pr_words(tab: &TabModel) -> String {
-    if !settings::is_on("github") {
+    if !settings::is_on(Key::GITHUB) {
         return String::new();
     }
     let Some(pr) = tab.pr else {
@@ -1052,7 +1054,7 @@ pub fn standing(facts: &TabModel, counts: Option<&Counts>) -> (String, &'static 
     if let Some((hash, _)) = &facts.landed_on {
         return (format!("Landed {hash}"), "done");
     }
-    let github = settings::is_on("github");
+    let github = settings::is_on(Key::GITHUB);
     if github && facts.pr.is_some() {
         match facts.merge {
             Some(MergeState::Merged) => return ("Merged".into(), "done"),
@@ -1094,7 +1096,7 @@ pub fn checks(facts: &TabModel) -> (String, &'static str) {
     let merged = facts.merge == Some(MergeState::Merged);
     let Some(c) = facts
         .checks
-        .filter(|_| facts.pr.is_some() && !merged && settings::is_on("github"))
+        .filter(|_| facts.pr.is_some() && !merged && settings::is_on(Key::GITHUB))
     else {
         return (String::new(), "faint");
     };
@@ -1339,7 +1341,7 @@ pub fn work_map(
                 "repo": repo.as_ref().map_or(OTHER.into(), |r| r.to_string_lossy().into_owned()),
                 "worktree": w.branch.clone().unwrap_or_else(|| dir_name(&w.path)),
                 "ticket": ticket.clone().unwrap_or_default(),
-                "pr": facts_of.pr.filter(|_| settings::is_on("github")).map(|n| format!("#{n}")),
+                "pr": facts_of.pr.filter(|_| settings::is_on(Key::GITHUB)).map(|n| format!("#{n}")),
                 "standing": standing,
                 "standingTone": standing_tone,
                 "checks": checks,
@@ -1421,7 +1423,7 @@ pub fn work_map(
                     "toPush": c.to_push,
                 })),
                 "ticket": "",
-                "pr": tab.pr.filter(|_| settings::is_on("github")).map(|n| format!("#{n}")),
+                "pr": tab.pr.filter(|_| settings::is_on(Key::GITHUB)).map(|n| format!("#{n}")),
                 "standing": standing,
                 "standingTone": standing_tone,
                 "checks": checks,
@@ -2049,9 +2051,13 @@ mod tests {
                 "Slack relay" => "Slack relay".to_string(),
                 title => format!("Mission control: {title}"),
             };
-            assert_eq!(category(view.key), own, "{}", view.key);
+            assert_eq!(category(view.key.as_str()), own, "{}", view.key);
             let first = all.iter().find(|o| o.category == own).unwrap();
-            assert_eq!(first.key, view.key, "{own} starts with its view's switch");
+            assert_eq!(
+                first.key,
+                view.key.as_str(),
+                "{own} starts with its view's switch"
+            );
         }
         // An option named after a view is in that view's category, but
         // what the sidebar shows of the calendar, which is the sidebar's.
@@ -2258,8 +2264,8 @@ mod tests {
                 id.title()
             );
         }
-        let off = |off: &'static [&'static str]| move |k: &str| !off.contains(&k);
-        let shown = |on: &dyn Fn(&str) -> bool| -> Vec<&str> {
+        let off = |off: &'static [&'static str]| move |k: Key| !off.contains(&k.as_str());
+        let shown = |on: &dyn Fn(Key) -> bool| -> Vec<&str> {
             ViewId::BUILT_IN
                 .iter()
                 .filter(|v| v.shows_with(on))
@@ -2294,7 +2300,7 @@ mod tests {
     #[test]
     fn the_slack_relay_view_goes_with_its_setting() {
         assert!(ViewId::RELAY.shows_with(|_| true));
-        assert!(!ViewId::RELAY.shows_with(|k| k != "view_relay"));
+        assert!(!ViewId::RELAY.shows_with(|k| k != Key::VIEW_RELAY));
         assert_eq!(ViewId::RELAY.slug(), "slack-relay");
     }
 }

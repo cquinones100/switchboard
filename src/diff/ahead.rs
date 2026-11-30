@@ -15,6 +15,7 @@
 //! (diff_order too, which the story needs), and github, which finds the
 //! PR's base.
 
+use crate::settings::Key;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -123,9 +124,14 @@ pub fn due() -> bool {
 /// Whether stories are told ahead now: the settings it needs on, and Claude
 /// there to tell them (else every commit would be fetched for nothing).
 pub fn wanted() -> bool {
-    ["diff_order", "diff_story", "diff_story_ahead", "github"]
-        .iter()
-        .all(|k| settings::is_on(k))
+    [
+        Key::DIFF_ORDER,
+        Key::DIFF_STORY,
+        Key::DIFF_STORY_AHEAD,
+        Key::GITHUB,
+    ]
+    .into_iter()
+    .all(settings::is_on)
         && super::tell::claude_command().is_some()
 }
 
@@ -162,7 +168,7 @@ pub fn story_ahead(dirs: &[(PathBuf, String)], exe: &str) {
     state.looked = Some(Instant::now());
     // Each commit told once in each shape: a map and a list are kept under
     // keys of their own, so turning diff_story_map tells it again.
-    let shape = if settings::is_on("diff_story_map") {
+    let shape = if settings::is_on(Key::DIFF_STORY_MAP) {
         "map"
     } else {
         "list"

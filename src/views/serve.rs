@@ -26,6 +26,7 @@
 //! settings.sh's binding did, and nothing after (`Server::act` checks
 //! every action's tags first).
 
+use crate::settings::Key;
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -621,7 +622,7 @@ impl Views {
         // (`tickets::picks_from`). One of a source turned off counts as
         // none when that source can offer a choice.
         let source = tickets::picks_from(tickets::kept_known(&dir));
-        let picker_on = settings::is_on("ticket_picker");
+        let picker_on = settings::is_on(Key::TICKET_PICKER);
         let picks = source.is_on() && picker_on;
         let found = self
             .tab_ticket_at(ctx, tab, &dir)
@@ -1323,7 +1324,7 @@ impl Views {
     /// as search.sh's did. A tab chosen is gone to, Ctrl-O bringing up copy
     /// mode on its match.
     fn search_everything(&mut self, ctx: &mut dyn Ctx, client: ClientId, typed: &str) {
-        if !settings::is_on("search_everything") {
+        if !settings::is_on(Key::SEARCH_EVERYTHING) {
             ctx.say(
                 Some(client),
                 "Search everything is off in Settings (Integrations).",
@@ -1344,9 +1345,9 @@ impl Views {
             typed,
             caps,
         )
-        .with_arrows(settings::is_on("search_arrows"))
+        .with_arrows(settings::is_on(Key::SEARCH_ARROWS))
         .with_preview(
-            settings::is_on("search_preview"),
+            settings::is_on(Key::SEARCH_PREVIEW),
             Self::side_resize_keys(ctx),
         );
         let then: crate::mux::part::Then = Box::new(move |server, client, outcome| {
@@ -1523,7 +1524,7 @@ impl Views {
         Vec<crate::mission::pane_search::Copied>,
     ) {
         let here = from.and_then(|p| ctx.pane(p)).map(|s| s.tab);
-        let conversations = settings::is_on("tab_search_conversation");
+        let conversations = settings::is_on(Key::TAB_SEARCH_CONVERSATION);
         let open: Vec<search::OpenTab> = ctx
             .sessions()
             .iter()
@@ -1539,11 +1540,11 @@ impl Views {
                     .flatten(),
             })
             .collect();
-        if !settings::is_on("tab_search_panes") {
+        if !settings::is_on(Key::TAB_SEARCH_PANES) {
             return (open, Vec::new());
         }
         let lines = crate::mission::pane_search::lines_setting(
-            settings::cached("tab_search_lines").as_ref(),
+            settings::cached(Key::TAB_SEARCH_LINES).as_ref(),
         );
         let copies = ctx
             .searchable_panes()
@@ -1587,7 +1588,7 @@ impl Views {
         let text = |key: &str| payload.get(key).and_then(Value::as_str);
         match hook.event.as_str() {
             "SessionStart" if hook.source != "compact" => self.given.forget(pane),
-            "UserPromptSubmit" if settings::is_on("prompt_links") => {
+            "UserPromptSubmit" if settings::is_on(Key::PROMPT_LINKS) => {
                 if let Some(prompt) = text("prompt") {
                     self.given.took(pane, prompt, util::now_ms());
                 }
@@ -1614,7 +1615,7 @@ impl Views {
     /// note open in the tab from another pane, the tab's other panes from
     /// the notes pane (Settings' `pane_commands_read_note`).
     fn reads_tab(&self) -> bool {
-        settings::is_on("pane_commands_read_note")
+        settings::is_on(Key::PANE_COMMANDS_READ_NOTE)
     }
 
     /// The tab's panes other than `pane` and the notes pane, while the
@@ -1659,7 +1660,7 @@ impl Views {
         };
         let (text, hyperlinks) = slot.pane.text_and_links(3000);
         let mut found = shown::links_in(&text, &hyperlinks);
-        if settings::is_on("prompt_links") {
+        if settings::is_on(Key::PROMPT_LINKS) {
             for given in self.given.of(pane) {
                 if !found.iter().any(|s| s.url == given.url) {
                     found.push(given);
@@ -2143,7 +2144,7 @@ impl Views {
             .and_then(|p| ctx.sidebar_row(p))
             .and_then(|read| read.transcript.clone());
         let (true, Some(claude), Some(file)) =
-            (settings::is_on("conversation_media"), claude, transcript)
+            (settings::is_on(Key::CONVERSATION_MEDIA), claude, transcript)
         else {
             return self.pick_media(ctx, client, tab, pane, found, none, Vec::new());
         };
@@ -2189,7 +2190,7 @@ impl Views {
             .filter(|l| shown::is_media(&l.url))
             .collect();
         let mut quick_look = Vec::new();
-        if front.slack && settings::is_on("slack_threads") {
+        if front.slack && settings::is_on(Key::SLACK_THREADS) {
             for item in &front.rows {
                 // Its thread's place, since the files are any of its
                 // messages', not only the row's sender's.

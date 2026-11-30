@@ -52,6 +52,7 @@ use super::git::{self, GitPlace};
 use super::label;
 use crate::integrations::github::{self, Repo};
 use crate::integrations::linear;
+use crate::settings::Key;
 use crate::tickets::{self, Source, Ticket};
 use crate::{net, settings};
 
@@ -108,12 +109,20 @@ impl Switches {
     /// hand reaches the tabs within `SETTINGS_EVERY`.
     pub fn read() -> Switches {
         let all = settings::read_settings();
-        let on = |key: &str| all.iter().find(|o| o.key == key).is_none_or(|o| o.is_on());
+        let on = |key: Key| {
+            all.iter()
+                .find(|o| o.key == key.as_str())
+                .is_none_or(|o| o.is_on())
+        };
         Switches {
-            github: on("github"),
-            tickets: tickets::Set::of(|s| on(s.key())),
-            lookups: on("tab_lookups"),
-            colors: TabColors::of(all.iter().find(|o| o.key == "tab_colors").map(|o| &o.value)),
+            github: on(Key::GITHUB),
+            tickets: tickets::Set::of(|s| on(s.setting())),
+            lookups: on(Key::TAB_LOOKUPS),
+            colors: TabColors::of(
+                all.iter()
+                    .find(|o| o.key == Key::TAB_COLORS.as_str())
+                    .map(|o| &o.value),
+            ),
         }
     }
 

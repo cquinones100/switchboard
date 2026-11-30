@@ -9,6 +9,7 @@
 use serde_json::Value;
 
 use crate::integrations::{github, linear};
+use crate::settings::Key;
 use crate::{day, platform, relay, settings, util, views};
 
 /// One optional part: whether it is there, the line said of it, and its
@@ -38,15 +39,15 @@ pub fn all() -> Vec<Optional> {
     let mut all = Vec::new();
     // A service is said while it is on, or not yet set on this computer,
     // where setting it up is what turns it on.
-    let said = |key: &str| settings::is_on(key) || !settings::is_set(key);
-    if said("github") {
+    let said = |key: Key| settings::is_on(key) || !settings::is_set(key);
+    if said(Key::GITHUB) {
         all.push(line(
             util::block_on(github::token()).is_ok(),
             "GitHub (M-v, M-d's base, the PRs and CI views, PR numbers in tab names)",
             "GitHub, for M-v, M-d's base, the PRs and CI views and PR numbers in tab names: install GitHub's CLI (gh) and run gh auth login",
         ));
     }
-    if said("linear") {
+    if said(Key::LINEAR) {
         all.push(line(
             util::block_on(linear::api_key()).is_ok(),
             "Linear (M-i, the Tickets and Inbox views, ticket titles in tab names)",

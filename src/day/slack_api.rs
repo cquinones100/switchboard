@@ -20,6 +20,7 @@
 //! People's names come from `users.info`, kept for the server's life, as
 //! the connector answers with them.
 
+use crate::settings::Key;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -55,7 +56,7 @@ const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 pub async fn client(state: &Path) -> Option<Result<Client, String>> {
     type Kept = (Option<std::time::SystemTime>, std::time::Instant, Client);
     static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
-    if !settings::is_on("slack_token_reads") || slack_user::signed_in(state).is_none() {
+    if !settings::is_on(Key::SLACK_TOKEN_READS) || slack_user::signed_in(state).is_none() {
         return None;
     }
     let stamp = std::fs::metadata(slack_user::sign_in_file(state))

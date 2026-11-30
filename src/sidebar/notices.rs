@@ -17,6 +17,7 @@
 //! This module is the list's lines, a plain function of what is shown, and
 //! the program the pane runs.
 
+use crate::settings::Key;
 use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
 
@@ -264,7 +265,7 @@ pub fn without_join_hint(title: &str) -> String {
 /// The row of the sidebar a kind of notification is on: its group's with
 /// `notices_grouped` on, else its own.
 pub fn row_of(source: &str) -> &str {
-    if crate::settings::is_on("notices_grouped") {
+    if crate::settings::is_on(Key::NOTICES_GROUPED) {
         group_name(source)
     } else {
         source

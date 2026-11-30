@@ -86,19 +86,19 @@ pub(crate) const ROOT: &str = "/tmp";
 
 /// The settings a try starts with turned off, over yours: what would do
 /// twice what your real workspace does, or spend on its own.
-pub const TURNED_OFF: &[(&str, &str)] = &[
-    ("slack_background", "false"),
-    ("view_slack", "false"),
-    ("meeting_notes", "false"),
-    ("standup_note", "false"),
-    ("standup_summary", "false"),
-    ("todo_note", "false"),
-    ("notifications", "false"),
-    ("update_check", "\"off\""),
-    ("auto_restore", "false"),
-    ("sweep_landed_worktrees", "false"),
-    ("sweep_pr_reviews", "false"),
-    ("coordinator", "false"),
+pub const TURNED_OFF: &[(crate::settings::Key, &str)] = &[
+    (crate::settings::Key::SLACK_BACKGROUND, "false"),
+    (crate::settings::Key::VIEW_SLACK, "false"),
+    (crate::settings::Key::MEETING_NOTES, "false"),
+    (crate::settings::Key::STANDUP_NOTE, "false"),
+    (crate::settings::Key::STANDUP_SUMMARY, "false"),
+    (crate::settings::Key::TODO_NOTE, "false"),
+    (crate::settings::Key::NOTIFICATIONS, "false"),
+    (crate::settings::Key::UPDATE_CHECK, "\"off\""),
+    (crate::settings::Key::AUTO_RESTORE, "false"),
+    (crate::settings::Key::SWEEP_LANDED_WORKTREES, "false"),
+    (crate::settings::Key::SWEEP_PR_REVIEWS, "false"),
+    (crate::settings::Key::COORDINATOR, "false"),
 ];
 
 /// The variables neither the try's setup nor its server gets: your XDG
@@ -810,7 +810,7 @@ impl Try {
             self.real.join("editor-configs"),
         ];
         clones.iter().any(|c| target.starts_with(c))
-            || crate::cmd::work::main_clone(&self.wt)
+            || crate::work::serve::main_clone(&self.wt)
                 .zip(resolved)
                 .is_some_and(|(clone, r)| r.starts_with(clone))
     }
@@ -945,9 +945,9 @@ impl Try {
                 .iter()
                 .filter(|k| **k != crate::files::SETTING)
             {
-                match own.get(*key) {
+                match own.get(key.as_str()) {
                     Some(value) => settings.insert(key.to_string(), value.clone()),
-                    None => settings.shift_remove(*key),
+                    None => settings.shift_remove(key.as_str()),
                 };
             }
         }
@@ -1399,8 +1399,14 @@ mod tests {
         settings.insert("github".into(), json!(false));
         turn_off(&mut settings);
         for (key, _) in TURNED_OFF {
-            let option = schema.iter().find(|o| o.key == *key).expect("a setting");
-            assert!(option.valid(&settings[*key]), "{key} takes its value");
+            let option = schema
+                .iter()
+                .find(|o| o.key == key.as_str())
+                .expect("a setting");
+            assert!(
+                option.valid(&settings[key.as_str()]),
+                "{key} takes its value"
+            );
         }
         assert_eq!(settings["slack_background"], json!(false));
         assert_eq!(settings["update_check"], json!("off"));

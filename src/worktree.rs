@@ -1286,7 +1286,8 @@ mod tests {
 
     #[test]
     fn every_reader_of_a_ticket_or_pr_takes_the_same_inputs() {
-        use crate::cmd::{shape, shape_batch, work};
+        use crate::cmd::{shape, shape_batch};
+        use crate::work::serve;
         let linear = "https://linear.app/w/issue/ENG-5/title";
         let elsewhere = "https://example.com/x/issue/ENG-5";
         let pr = "https://github.com/o/r/pull/7";
@@ -1323,7 +1324,7 @@ mod tests {
             assert_eq!(PR_URL.is_match(input), is_pr, "PR_URL {input:?}");
             assert_eq!(pr_from(input).is_some_and(|(_, r)| r.is_some()), is_pr);
             assert_eq!(
-                matches!(work::parse_pr(input), Some(work::PrAsked::Url(..))),
+                matches!(serve::parse_pr(input), Some(serve::PrAsked::Url(..))),
                 is_pr,
                 "the work box {input:?}"
             );

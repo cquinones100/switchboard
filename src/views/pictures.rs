@@ -35,6 +35,7 @@
 //! (`markdown::Line::ansi`), so nothing in a PR or ticket can send the
 //! terminal a command of its own.
 
+use crate::settings::Key;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -81,7 +82,7 @@ const PHOTO_RETRY: Duration = Duration::from_secs(15 * 60);
 /// views give inline as it keeps a note's given by their path
 /// (src/mux/sixel/kitty.rs).
 pub fn on() -> bool {
-    settings::is_on("view_images") && crate::mux::graphics::apps_draw()
+    settings::is_on(Key::VIEW_IMAGES) && crate::mux::graphics::apps_draw()
 }
 
 /// An image's id: the top bit of its 24 clear, as a note's are, and the
@@ -109,14 +110,14 @@ fn parsed(url: &str) -> Option<url::Url> {
 
 /// The integration whose service a host belongs to, whose setting decides
 /// whether the view reaches it: GitHub's hosts and Linear's.
-pub(crate) fn integration_of(host: &str) -> Option<&'static str> {
+pub(crate) fn integration_of(host: &str) -> Option<settings::Key> {
     if host == "github.com"
         || host.ends_with(".github.com")
         || host.ends_with(".githubusercontent.com")
     {
-        Some("github")
+        Some(settings::Key::GITHUB)
     } else if host == "linear.app" || host.ends_with(".linear.app") {
-        Some("linear")
+        Some(settings::Key::LINEAR)
     } else {
         None
     }
@@ -413,7 +414,7 @@ pub fn draw_diagrams(
     let renderer = Renderer {
         chrome: render::find_chrome(),
         work: private_dir(std::process::id()),
-        cache: settings::is_on("image_cache").then(Cache::here),
+        cache: settings::is_on(Key::IMAGE_CACHE).then(Cache::here),
     };
     for source in sources {
         got(source, diagram(source, light, &renderer).map(shrunk));
@@ -467,7 +468,7 @@ impl Pictures {
     pub fn new(tx: Sender<Got>, fetch: bool) -> Pictures {
         let pid = std::process::id();
         let light = crate::status::theme::light();
-        let kept = settings::is_on("image_cache").then(Cache::here);
+        let kept = settings::is_on(Key::IMAGE_CACHE).then(Cache::here);
         std::thread::spawn(|| remove_dead_dirs(&std::env::temp_dir()));
         if let Some(c) = kept.clone() {
             std::thread::spawn(move || prune(Some(&c)));
@@ -498,7 +499,7 @@ impl Pictures {
     /// another, since each is a run of Chrome.
     pub fn ask(&mut self, wanted: Vec<Wanted>) {
         let mut diagrams = Vec::new();
-        let photos = settings::is_on("photos");
+        let photos = settings::is_on(Key::PHOTOS);
         for w in wanted {
             if !asked_for(&w, self.fetch, photos) || !self.asked.insert(w.key()) {
                 continue;
@@ -666,7 +667,7 @@ impl Pictures {
                 return;
             }
             let shown_in_place = crate::mux::socket::in_pane()
-                && settings::is_on("picture_full_size")
+                && settings::is_on(Key::PICTURE_FULL_SIZE)
                 && file
                     .to_str()
                     .is_some_and(|f| crate::mux::socket::ask_ok(&["picture", f]).is_ok());
@@ -790,13 +791,19 @@ mod tests {
         );
         assert!(parsed("https://me:pw@uploads.linear.app/a.png").is_none());
         assert!(parsed("http://uploads.linear.app/a.png").is_none());
-        assert_eq!(integration_of("uploads.linear.app"), Some("linear"));
+        assert_eq!(
+            integration_of("uploads.linear.app"),
+            Some(settings::Key::LINEAR)
+        );
         assert_eq!(
             integration_of("private-user-images.githubusercontent.com"),
-            Some("github")
+            Some(settings::Key::GITHUB)
         );
-        assert_eq!(integration_of("github.com"), Some("github"));
-        assert_eq!(integration_of("api.github.com"), Some("github"));
+        assert_eq!(integration_of("github.com"), Some(settings::Key::GITHUB));
+        assert_eq!(
+            integration_of("api.github.com"),
+            Some(settings::Key::GITHUB)
+        );
         assert_eq!(integration_of("uploads.linear.app.example.com"), None);
         let none = |url: &str| crate::util::block_on(sign_in(&parsed(url).unwrap())).is_none();
         assert!(none("https://example.com/user-attachments/x.png"));

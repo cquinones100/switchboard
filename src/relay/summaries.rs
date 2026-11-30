@@ -209,7 +209,7 @@ fn count_haiku(cx: &Relay, cost: f64) {
 /// haiku_summaries setting off, the Home tab keeps its last lines, and
 /// `progress` says why it has none.
 pub async fn summarize(cx: &Relay, material: String, system_prompt: &str) -> Result<String> {
-    if cx.setting_off("haiku_summaries") {
+    if cx.setting_off(crate::settings::Key::HAIKU_SUMMARIES) {
         return Err(anyhow!(
             "Haiku summaries are off in Settings (M-p, Settings)."
         ));

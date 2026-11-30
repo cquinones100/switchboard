@@ -84,6 +84,9 @@
 //!   tab, mission control on a view, the habits report, a reply sent to
 //!   another tab, setup checked, the loop tabs, a PR or ticket by number,
 //!   the AWS login, a tab by number and `C-w` between panes.
+//! - `work`: starting work: the keys and boxes that open a tab on a ticket,
+//!   an issue, a note's item, a branch, a task or a PR, and the one place
+//!   such a tab opens.
 //! - `autopilot`: working a note's checklist continuously, a tab opened for
 //!   each item as the last lands.
 //! - `coordinator`: a Claude session of its own, in a pane no tab holds,
@@ -156,6 +159,7 @@ pub mod update;
 pub mod usage;
 pub mod util;
 pub mod views;
+pub mod work;
 pub mod worktree;
 pub mod worktree_sweep;
 

@@ -116,6 +116,7 @@ use crate::items::Item;
 use crate::mux::input::{Key, Mouse};
 use crate::mux::server::ClientId;
 use crate::mux::{PaneId, TabId};
+use crate::settings;
 use crate::sidebar::model::{Rules, TabModel};
 use crate::ui::menu::Filter;
 use crate::ui::{Look, Overlay, Step, Theme};
@@ -1017,7 +1018,7 @@ impl Mission {
     /// The view in front's panes from left to right, as last drawn; the
     /// list alone with Settings' `ctrl_w_panes` off.
     pub fn panes(&self) -> Vec<Pane> {
-        if !crate::settings::is_on("ctrl_w_panes") {
+        if !crate::settings::is_on(settings::Key::CTRL_W_PANES) {
             return vec![Pane::List];
         }
         let panel = self.current().is_some_and(|v| {
@@ -1028,7 +1029,7 @@ impl Mission {
                     // Not while the thread is in the list's place, the
                     // sections hidden with it.
                     && !(self.alone.contains(&ViewId::SLACK)
-                        && crate::settings::is_on("slack_threads")
+                        && crate::settings::is_on(settings::Key::SLACK_THREADS)
                         && !slack_board::beside(self.laid().0 as usize))
         });
         let beside = self.side_last().is_some();

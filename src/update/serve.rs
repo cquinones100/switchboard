@@ -495,9 +495,9 @@ fn pull_rules_now() {
 /// server last read it (every tick).
 fn update_setting(fresh: bool) -> String {
     if fresh {
-        settings::setting("update_check")
+        settings::setting(settings::Key::UPDATE_CHECK)
     } else {
-        settings::cached("update_check")
+        settings::cached(settings::Key::UPDATE_CHECK)
     }
     .and_then(|v| v.as_str().map(str::to_string))
     .unwrap_or_else(|| "hourly".to_string())

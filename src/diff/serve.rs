@@ -20,6 +20,7 @@
 //! Pressed again in the diff, or in the pane the diff stands in for beside
 //! it, it closes the diff, which gives the pane its place back.
 
+use crate::settings::Key;
 use std::path::PathBuf;
 
 use super::in_place::IN_PLACE;
@@ -338,7 +339,7 @@ impl Diff {
         // tell stories for branches no tab is about.
         // With each, its tab's plan note, the story's context when the
         // diff_story_plan setting lets the story read it.
-        let with_plan = settings::is_on("diff_story_plan");
+        let with_plan = settings::is_on(Key::DIFF_STORY_PLAN);
         let mut dirs: Vec<(PathBuf, String)> = Vec::new();
         for s in ctx.sessions() {
             for tab in &s.tabs {

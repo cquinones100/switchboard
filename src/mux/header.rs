@@ -37,6 +37,7 @@
 //! It is drawn from what the server already holds, as everything on the
 //! drawing path is: no file is read and no process started for it.
 
+use crate::settings::Key;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -59,7 +60,7 @@ pub const ROWS: u16 = 4;
 /// actions sit at the bottom, as Claude Code's prompt does, has the tab's
 /// state and keys beside it.
 pub fn at_bottom() -> bool {
-    crate::settings::is_on("tab_header_bottom")
+    crate::settings::is_on(Key::TAB_HEADER_BOTTOM)
 }
 
 /// What a tab shows in Claude's place, each with the key that shows it.

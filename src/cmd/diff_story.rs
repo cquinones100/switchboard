@@ -18,6 +18,7 @@
 //! The directory is the pane's as the workspace has it (`display cwd`, which
 //! follows a tab's `@tab_dir`, as M-d does), else the current one.
 
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -35,11 +36,11 @@ fn page_options() -> app::Options {
     app::Options {
         order: true,
         story: true,
-        pages_alone: on("diff_story_pages"),
+        pages_alone: on(settings::Key::DIFF_STORY_PAGES),
         progress: false,
-        notes: on("diff_story_notes"),
-        list_wide: on("diff_list_wide"),
-        uncommitted: on("diff_uncommitted"),
+        notes: on(settings::Key::DIFF_STORY_NOTES),
+        list_wide: on(settings::Key::DIFF_LIST_WIDE),
+        uncommitted: on(settings::Key::DIFF_UNCOMMITTED),
         easy: false,
         key_help: false,
         hover: false,
@@ -93,7 +94,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
         }
     }
     let dir = dir.unwrap_or_else(pane_dir);
-    if !path_only && !(settings::is_on("diff_order") && settings::is_on("diff_story")) {
+    if !path_only && !(settings::is_on(Key::DIFF_ORDER) && settings::is_on(Key::DIFF_STORY)) {
         println!("{STORY_OFF}");
         return ExitCode::SUCCESS;
     }
@@ -157,7 +158,7 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
     let Some(base) = git::cached_base(dir) else {
         return Ok(Found::NoBase);
     };
-    let whole = if settings::is_on("diff_uncommitted") {
+    let whole = if settings::is_on(Key::DIFF_UNCOMMITTED) {
         git::read_to_work_tree(&facts.top, &base)
     } else {
         git::read_change(&facts.top, &base)

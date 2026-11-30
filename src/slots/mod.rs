@@ -72,11 +72,11 @@ impl Kind {
     }
 
     /// The setting holding its cap.
-    pub fn setting(self) -> &'static str {
+    pub fn setting(self) -> crate::settings::Key {
         match self {
-            Kind::Build => "slots_build",
-            Kind::Tests => "slots_tests",
-            Kind::Js => "slots_js",
+            Kind::Build => crate::settings::Key::SLOTS_BUILD,
+            Kind::Tests => crate::settings::Key::SLOTS_TESTS,
+            Kind::Js => crate::settings::Key::SLOTS_JS,
         }
     }
 
@@ -100,7 +100,7 @@ impl Kind {
 }
 
 /// The switch over the whole queue.
-pub const SETTING: &str = "slot_queue";
+pub const SETTING: crate::settings::Key = crate::settings::Key::SLOT_QUEUE;
 
 /// The environment variable a command holding a slot runs with, naming the
 /// kind: a command it starts that would take a slot runs at once, so cargo

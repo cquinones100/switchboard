@@ -2,7 +2,7 @@
 //! --issue`): a git worktree on a new branch named after one of the
 //! repository's GitHub issues, with Claude opened in it, told to work on
 //! the issue and to land it with /queue-and-clean, as `wt --item` does for
-//! a note's item, sharing its start (src/cmd/work_tab.rs's
+//! a note's item, sharing its start (src/work/tab.rs's
 //! `make_worktree`, `after_claim` and `hand_over`). What autopilot opens for
 //! an issue it takes (src/autopilot/issues.rs). No tmux-version file is
 //! behind it.
@@ -54,14 +54,14 @@ use std::process::ExitCode;
 
 use crate::autopilot::issues::{self, Issue};
 use crate::autopilot::mode::{Mode, Sources};
-use crate::cmd::work_tab::{
+use crate::cmd::worktree_from_note::{claim, slug_of};
+use crate::integrations::github;
+use crate::paths;
+use crate::work::tab::{
     after_claim, also_from_me, duplicates_first, hand_over, in_autopilot_tab, in_hands_free_tab,
     make_worktree, onto_words, push_rule, refused_by_source, refused_in_autopilot, start_point,
     target_of,
 };
-use crate::cmd::worktree_from_note::{claim, slug_of};
-use crate::integrations::github;
-use crate::paths;
 use crate::worktree::{self, Given};
 
 /// `trusted` (`--trusted`) starts on a branch with someone else's commits.

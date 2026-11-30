@@ -4,6 +4,7 @@
 //! it is known, and the changed days written on the tick, one write at a
 //! time, all off the server's task but the recording itself.
 
+use crate::settings::Key;
 use std::collections::BTreeMap;
 
 use super::super::history::{self, Entry, Sidebar};
@@ -14,7 +15,7 @@ impl Server {
     /// Whether notifications are kept: the history's setting, under the
     /// sidebar's notifications.
     pub(crate) fn notice_history_on() -> bool {
-        settings::is_on("sidebar_notifications") && settings::is_on("notification_history")
+        settings::is_on(Key::SIDEBAR_NOTIFICATIONS) && settings::is_on(Key::NOTIFICATION_HISTORY)
     }
 
     /// Reads the kept days off the server's task, as the server starts.

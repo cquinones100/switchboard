@@ -22,6 +22,7 @@ use crate::mux::TabId;
 use crate::mux::keys::Action;
 use crate::mux::server::{ClientId, Server};
 use crate::settings;
+use crate::settings::Key;
 use crate::sidebar::text::{self, width};
 
 use crate::ui::kit::Mark;
@@ -45,7 +46,7 @@ impl Server {
         session: &str,
         owner: Option<Owner>,
     ) {
-        if !settings::is_on("menu_mouse") {
+        if !settings::is_on(Key::MENU_MOUSE) {
             if let Some(Owner::Tab(t)) = owner {
                 self.sidebar_peek(client, t);
             }
@@ -64,7 +65,7 @@ impl Server {
             return;
         };
         // In select mode, the selection's menu, as m opens there.
-        let selecting = settings::is_on("sidebar_select")
+        let selecting = settings::is_on(Key::SIDEBAR_SELECT)
             && self
                 .sidebar
                 .sides
@@ -138,7 +139,7 @@ impl Server {
         // By source with the Notifications window off, a line's menu is
         // what Enter on it opens: its source's heading's, or its only
         // notification's.
-        if settings::is_on("notices_grouped") && !settings::is_on("notice_list") {
+        if settings::is_on(Key::NOTICES_GROUPED) && !settings::is_on(Key::NOTICE_LIST) {
             self.sidebar_open_notice_as(client, owner, true);
             return;
         }
@@ -150,12 +151,12 @@ impl Server {
             .clients
             .get(&client)
             .and_then(|c| self.sidebar.sides.get(&c.session))
-            .filter(|s| s.focused && settings::is_on("notices_grouped"))
+            .filter(|s| s.focused && settings::is_on(Key::NOTICES_GROUPED))
             .and_then(|s| s.cursor.clone())
             .filter(|c| c.same_row(owner));
         let on_the_cursor = cursor.is_some();
         let owner = &self.notice_line_now(cursor.as_ref().unwrap_or(owner));
-        let owner = &if settings::is_on("notices_grouped") && !by_key && !on_the_cursor {
+        let owner = &if settings::is_on(Key::NOTICES_GROUPED) && !by_key && !on_the_cursor {
             self.sidebar_notices()
                 .into_iter()
                 .find(|n| n.owner.same_row(owner))
@@ -168,7 +169,7 @@ impl Server {
         };
         // A source's line names its newest itself.
         let shows_the_newest = matches!(source.as_str(), "autolanded" | "landed")
-            && !settings::is_on("notices_grouped");
+            && !settings::is_on(Key::NOTICES_GROUPED);
         let entries = self.notice_entries();
         let found = if shows_the_newest {
             entries.iter().rfind(|(o, _)| o.same_row(owner))
@@ -343,7 +344,7 @@ impl Server {
             _ => {}
         }
         list.push(("New tab".into(), Act::Run(Action::NewTab)));
-        if settings::is_on("sidebar_repo_filter") {
+        if settings::is_on(Key::SIDEBAR_REPO_FILTER) {
             list.push((
                 "Filter the sidebar to a repository…".into(),
                 Act::Run(Action::Extra(Extra::SidebarRepo)),
@@ -367,7 +368,7 @@ impl Server {
         let has_own_width = self
             .session(session)
             .is_some_and(|s| s.sidebar_width.is_some());
-        if has_own_width && settings::is_on("sidebar_resize") {
+        if has_own_width && settings::is_on(Key::SIDEBAR_RESIZE) {
             list.push(("Use the default width".into(), Act::DefaultWidth));
         }
         let labels: Vec<&str> = list.iter().map(|(l, _)| l.as_str()).collect();
@@ -388,7 +389,7 @@ impl Server {
                 Act::Run(action) => server.act(client, action),
                 // A width kept with sidebar_resize turned off since the menu
                 // opened stays for when it is on again.
-                Act::DefaultWidth if !settings::is_on("sidebar_resize") => server.say(
+                Act::DefaultWidth if !settings::is_on(Key::SIDEBAR_RESIZE) => server.say(
                     Some(client),
                     "Resizing the sidebars is off in Settings (sidebar_resize).",
                 ),

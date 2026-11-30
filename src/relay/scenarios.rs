@@ -367,7 +367,7 @@ fn a_dimmed_suggestion_in_the_prompt_isnt_a_draft() {
 fn with_the_draft_check_off_the_message_is_typed_after_the_draft() {
     let mut rig = Rig::new();
     std::rc::Rc::get_mut(&mut rig.cx).unwrap().settings =
-        Box::new(|k| (k == "relay_draft_check").then_some(json!(false)));
+        Box::new(|k| (k == crate::settings::Key::RELAY_DRAFT_CHECK).then_some(json!(false)));
     let (tab, pane) = rig.claude_tab("work");
     let thread = alert(&rig, &tab, rig.index_of(&tab), "work");
     rig.set_screen(&tab, DRAFTED);
@@ -1770,7 +1770,7 @@ fn a_published_home_leaves_out_the_tabs_waiting_on_a_reminder() {
 fn a_published_home_lists_a_reminder_tab_under_reminders_after_idle() {
     let mut rig = Rig::new();
     std::rc::Rc::get_mut(&mut rig.cx).unwrap().settings =
-        Box::new(|k| (k == "relay_home_reminders").then_some(json!(true)));
+        Box::new(|k| (k == crate::settings::Key::RELAY_HOME_REMINDERS).then_some(json!(true)));
     let (idle, _) = rig.claude_tab("idle");
     let (later, _) = rig.claude_tab("later");
     rig.set_stage(&idle, "idle", "Idle", 12, 0);
@@ -5086,7 +5086,7 @@ fn opening_a_tabs_screen_starts_its_thread_and_links_it() {
 
 /// A rig whose settings are `pairs`, changed later through what it gives.
 fn rig_with(
-    pairs: &[(&str, Value)],
+    pairs: &[(crate::settings::Key, Value)],
 ) -> (
     Rig,
     std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, Value>>>,
@@ -5100,7 +5100,7 @@ fn rig_with(
     ));
     let read = settings.clone();
     std::rc::Rc::get_mut(&mut rig.cx).unwrap().settings =
-        Box::new(move |k| read.borrow().get(k).cloned());
+        Box::new(move |k| read.borrow().get(k.as_str()).cloned());
     (rig, settings)
 }
 
@@ -5111,7 +5111,7 @@ fn alert_now(rig: &Rig) {
 
 #[test]
 fn a_finished_turn_turned_off_posts_nothing_even_once_turned_back_on() {
-    let (rig, settings) = rig_with(&[("relay_send_finished", json!("off"))]);
+    let (rig, settings) = rig_with(&[(crate::settings::Key::RELAY_SEND_FINISHED, json!("off"))]);
     let (tab, _) = rig.claude_tab("work");
     rig.set_state(&tab, "done", "100");
     alert_now(&rig);
@@ -5127,7 +5127,7 @@ fn a_finished_turn_turned_off_posts_nothing_even_once_turned_back_on() {
 
 #[test]
 fn a_prompt_set_to_its_thread_posts_no_line_in_the_main_dm() {
-    let (rig, _) = rig_with(&[("relay_send_prompts", json!("thread"))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::RELAY_SEND_PROMPTS, json!("thread"))]);
     let (tab, _) = rig.claude_tab("work");
     rig.set_state(&tab, "waiting", "100");
     alert_now(&rig);
@@ -5147,7 +5147,7 @@ fn a_prompt_set_to_its_thread_posts_no_line_in_the_main_dm() {
 
 #[test]
 fn a_finished_turn_set_to_notify_gets_a_line_in_the_main_dm() {
-    let (rig, _) = rig_with(&[("relay_send_finished", json!("notify"))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::RELAY_SEND_FINISHED, json!("notify"))]);
     let (tab, _) = rig.claude_tab("work");
     let index = rig.index_of(&tab);
     rig.set_state(&tab, "done", "100");
@@ -5163,7 +5163,10 @@ fn a_finished_turn_set_to_notify_gets_a_line_in_the_main_dm() {
 
 #[test]
 fn an_autopilot_tab_under_landings_posts_its_waits_but_not_its_turns() {
-    let (rig, _) = rig_with(&[("relay_send_autopilot", json!("landings"))]);
+    let (rig, _) = rig_with(&[(
+        crate::settings::Key::RELAY_SEND_AUTOPILOT,
+        json!("landings"),
+    )]);
     let (pilot, _) = rig.claude_tab("pilot");
     rig.set_autopilot(&pilot);
     let (mine, _) = rig.claude_tab("mine");
@@ -5189,7 +5192,7 @@ fn an_autopilot_tab_under_landings_posts_its_waits_but_not_its_turns() {
 
 #[test]
 fn an_answer_to_your_message_reaches_you_with_finished_turns_off() {
-    let (rig, _) = rig_with(&[("relay_send_finished", json!("off"))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::RELAY_SEND_FINISHED, json!("off"))]);
     let (tab, _) = rig.claude_tab("work");
     let index = rig.index_of(&tab);
     let transcript = rig.transcript(&tab, "asked", &[
@@ -5212,7 +5215,7 @@ fn an_answer_to_your_message_reaches_you_with_finished_turns_off() {
 
 #[test]
 fn a_notice_turned_off_is_refused_and_its_sender_told() {
-    let (rig, _) = rig_with(&[("relay_send_notices", json!("off"))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::RELAY_SEND_NOTICES, json!("off"))]);
     let dir = rig.cx.paths.outbox_dir();
     std::fs::create_dir_all(&dir).unwrap();
     let id = format!("{}-1-abc", util::now_ms());
@@ -5229,7 +5232,7 @@ fn a_notice_turned_off_is_refused_and_its_sender_told() {
 
 #[test]
 fn a_full_context_is_warned_of_with_finished_turns_off() {
-    let (rig, _) = rig_with(&[("relay_send_finished", json!("off"))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::RELAY_SEND_FINISHED, json!("off"))]);
     let (tab, _) = rig.claude_tab("work");
     rig.transcript(
         &tab,
@@ -5268,8 +5271,8 @@ fn a_full_context_is_warned_of_with_finished_turns_off() {
 #[test]
 fn a_full_context_not_warned_of_is_no_backlog_once_turned_on() {
     let (rig, settings) = rig_with(&[
-        ("relay_send_finished", json!("off")),
-        ("relay_send_context", json!("off")),
+        (crate::settings::Key::RELAY_SEND_FINISHED, json!("off")),
+        (crate::settings::Key::RELAY_SEND_CONTEXT, json!("off")),
     ]);
     let (tab, _) = rig.claude_tab("work");
     rig.transcript(
@@ -5617,7 +5620,7 @@ fn autopilot_values() -> Value {
 
 #[test]
 fn the_home_tabs_autopilot_opens_its_settings_as_a_form() {
-    let (rig, _) = rig_with(&[("notes_in_slack", json!(true))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::NOTES_IN_SLACK, json!(true))]);
     autopilot_set_up(&rig);
     std::fs::create_dir_all(rig.cx.paths.notes.clone()).unwrap();
     std::fs::write(
@@ -5659,7 +5662,7 @@ fn the_home_tabs_autopilot_opens_its_settings_as_a_form() {
 
 #[test]
 fn the_autopilot_form_from_the_owner_starts_it_with_what_was_chosen() {
-    let (rig, _) = rig_with(&[("notes_in_slack", json!(true))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::NOTES_IN_SLACK, json!(true))]);
     autopilot_set_up(&rig);
     let form = autopilot_form_sent(&rig, "U1", autopilot_values()).unwrap();
     assert_eq!(form.value("switches"), "hands-free");
@@ -5689,7 +5692,7 @@ fn the_autopilot_form_from_the_owner_starts_it_with_what_was_chosen() {
 
 #[test]
 fn the_autopilot_form_from_anyone_else_is_refused() {
-    let (rig, _) = rig_with(&[("notes_in_slack", json!(true))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::NOTES_IN_SLACK, json!(true))]);
     autopilot_set_up(&rig);
     assert!(autopilot_form_sent(&rig, "U2", autopilot_values()).is_none());
     assert!(rig.mux.autopilot.borrow().is_empty());
@@ -5742,7 +5745,7 @@ fn autopilot_section(rig: &Rig) -> String {
 
 #[test]
 fn the_home_tab_shows_autopilots_progress_and_edits_it_in_place_at_most_once_a_minute() {
-    let (rig, _) = rig_with(&[("notes_in_slack", json!(true))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::NOTES_IN_SLACK, json!(true))]);
     *rig.mux.board.borrow_mut() = Some(autopilot_board(4));
     rig.block_on(refresh_dashboard(&rig.cx, Refresh::opened_quick()))
         .unwrap();
@@ -5867,7 +5870,7 @@ fn at_its_weekly_limit_the_home_tab_says_when_the_week_resets() {
 
 #[test]
 fn with_autopilot_in_slack_off_the_home_tab_leaves_it_out_and_never_asks() {
-    let (rig, _) = rig_with(&[("relay_autopilot", json!(false))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::RELAY_AUTOPILOT, json!(false))]);
     *rig.mux.board.borrow_mut() = Some(autopilot_board(4));
     rig.block_on(refresh_dashboard(&rig.cx, Refresh::opened_quick()))
         .unwrap();
@@ -5881,7 +5884,7 @@ fn with_autopilot_in_slack_off_the_home_tab_leaves_it_out_and_never_asks() {
 
 #[test]
 fn the_autopilot_form_opened_while_it_works_saves_its_changes() {
-    let (rig, _) = rig_with(&[("notes_in_slack", json!(true))]);
+    let (rig, _) = rig_with(&[(crate::settings::Key::NOTES_IN_SLACK, json!(true))]);
     autopilot_set_up(&rig);
     crate::autopilot::Mode::update(&rig.cx.paths.switchboard_state, |m| m.on = true).unwrap();
     let shown = super::autopilot::read(&rig.cx.paths.switchboard_state, &rig.cx.paths.notes, true);

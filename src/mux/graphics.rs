@@ -90,6 +90,7 @@
 //! commands given by a path and tmux's wrapping from crates/notes/src/images.rs
 //! and src/views/image/mod.rs, and `apps_draw` from Notes' `terminal_can`.
 
+use crate::settings::Key;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -161,13 +162,13 @@ fn chosen_of(value: Option<serde_json::Value>) -> Chosen {
 
 /// What is chosen, from the settings as the server last read them.
 pub fn chosen() -> Chosen {
-    chosen_of(crate::settings::cached("image_protocol"))
+    chosen_of(crate::settings::cached(Key::IMAGE_PROTOCOL))
 }
 
 /// The same from the settings file as it is now, for a program that reads
 /// them once (Notes, the views).
 pub fn chosen_now() -> Chosen {
-    chosen_of(crate::settings::setting("image_protocol"))
+    chosen_of(crate::settings::setting(Key::IMAGE_PROTOCOL))
 }
 
 /// The word the server adds to what a client attached as once its
@@ -267,7 +268,7 @@ pub fn for_panes(term: &str) -> Protocol {
 /// How the server's own images reach a terminal: as `for_terminal` says,
 /// with Settings' `server_images` on; `None`, their text forms, otherwise.
 pub fn for_server(term: &str) -> Option<Protocol> {
-    if crate::settings::is_on("server_images") {
+    if crate::settings::is_on(Key::SERVER_IMAGES) {
         for_terminal(term)
     } else {
         None

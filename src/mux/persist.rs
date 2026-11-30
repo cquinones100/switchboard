@@ -44,6 +44,7 @@
 //! that can't be read or doesn't parse is said on stderr (the server's log)
 //! and set aside as `layout.json.bad`, and the server starts fresh.
 
+use crate::settings::Key;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -623,7 +624,7 @@ impl Persist {
         if shrink_waits(self.written_panes, self.seen_count, held_for, shrink_hold()) {
             return;
         }
-        let with_text = settings::is_on("save_contents");
+        let with_text = settings::is_on(Key::SAVE_CONTENTS);
         let due = with_text
             && self
                 .contents_at
@@ -648,7 +649,7 @@ impl Persist {
 
     /// Saves now, what panes show read again, waiting for the file when `wait`.
     fn save(&mut self, server: &Server, wait: bool) -> io::Result<()> {
-        let with_text = settings::is_on("save_contents");
+        let with_text = settings::is_on(Key::SAVE_CONTENTS);
         if with_text {
             self.capture(server);
         }
@@ -894,7 +895,7 @@ pub fn restore(server: &mut Server) {
     }
     let dir = paths::state_dir();
     keep_start(&dir);
-    if !settings::is_on("auto_restore") {
+    if !settings::is_on(Key::AUTO_RESTORE) {
         return;
     }
     let Some(saved) = load_from(&dir) else {

@@ -13,6 +13,7 @@
 //! starts a process or waits on the server's task, but the plugins', which
 //! run in tasks of their own.
 
+use crate::settings::Key;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -74,11 +75,11 @@ impl ViewKind {
     }
 
     /// The setting that turns it off.
-    pub fn setting(self) -> &'static str {
+    pub fn setting(self) -> crate::settings::Key {
         match self {
-            ViewKind::Resources => "view_resources",
-            ViewKind::Usage => "usage",
-            ViewKind::Reopen => "view_reopen",
+            ViewKind::Resources => crate::settings::Key::VIEW_RESOURCES,
+            ViewKind::Usage => crate::settings::Key::USAGE,
+            ViewKind::Reopen => crate::settings::Key::VIEW_REOPEN,
         }
     }
 }
@@ -127,7 +128,7 @@ fn outcome_of(t: &crate::sidebar::model::TabModel) -> String {
     String::new()
 }
 
-fn setting_value(key: &str) -> Option<Value> {
+fn setting_value(key: settings::Key) -> Option<Value> {
     settings::cached(key)
 }
 
@@ -328,7 +329,7 @@ impl Usage {
     /// forgets them.
     fn keys_refresh(&mut self, ctx: &mut dyn Ctx) {
         self.keys_asked = Some(Instant::now());
-        if !settings::is_on("habits") {
+        if !settings::is_on(Key::HABITS) {
             self.week_keys.clear();
             return;
         }
@@ -346,7 +347,7 @@ impl Usage {
     /// The keys pressed in the last seven days by their notation, what
     /// hasn't been written yet included; empty with `habits` off.
     pub fn keys_week(&self) -> HashMap<String, u64> {
-        if !settings::is_on("habits") {
+        if !settings::is_on(Key::HABITS) {
             return HashMap::new();
         }
         let mut out = self.week_keys.clone();
@@ -479,7 +480,7 @@ impl Usage {
                 });
             }
             ViewKind::Usage => {
-                let audit = settings::is_on("request_audit");
+                let audit = settings::is_on(Key::REQUEST_AUDIT);
                 let open = Self::tabs_seen(ctx);
                 let tabs = self.claude_tabs(ctx);
                 tokio::task::spawn_blocking(move || {
@@ -716,7 +717,7 @@ impl Usage {
             .filter_map(|(id, slot)| Some((*id, slot.pane.foreground_pgid()?)))
             .collect();
         let tx = ctx.queue();
-        let seen = settings::is_on("usage").then(|| Self::tabs_seen(ctx));
+        let seen = settings::is_on(Key::USAGE).then(|| Self::tabs_seen(ctx));
         let state = paths::state_dir();
         tokio::task::spawn_blocking(move || {
             if let Some(seen) = seen {
@@ -781,7 +782,7 @@ impl Usage {
     fn tab_reopen_path(ctx: &dyn Ctx, tab: TabId) -> Option<PathBuf> {
         let t = ctx.tab(tab)?;
         if let Some(dir) = t.opts.get(crate::mux::server::TAB_DIR) {
-            return crate::cmd::work::main_clone(std::path::Path::new(dir));
+            return crate::work::serve::main_clone(std::path::Path::new(dir));
         }
         ctx.tab_path(tab).map(PathBuf::from)
     }
@@ -810,7 +811,7 @@ impl Usage {
     /// Only while Settings' "Save what panes show" (`save_contents`) and
     /// the Reopen view are on, since a screen can hold secrets.
     pub fn keep_closing_screen(&mut self, tab: TabId, shot: Option<super::shots::Shot>) {
-        let kept = settings::is_on("save_contents") && settings::is_on("view_reopen");
+        let kept = settings::is_on(Key::SAVE_CONTENTS) && settings::is_on(Key::VIEW_REOPEN);
         if let Some(shot) = shot.filter(|_| kept) {
             self.closing_shots.insert(tab, shot);
         }
@@ -1064,7 +1065,7 @@ impl Usage {
     // ── Habits ──────────────────────────────────────────────────────────────
 
     fn count(&mut self, kind: &str, name: &str) {
-        if !settings::is_on("habits") || name.is_empty() {
+        if !settings::is_on(Key::HABITS) || name.is_empty() {
             return;
         }
         *self
@@ -1104,7 +1105,7 @@ impl Usage {
     /// The files are read and written off the server's task; the
     /// suggestions come back as `UsageEvent::Suggested`.
     fn habits(&mut self, ctx: &mut dyn Ctx, now: Instant) {
-        let on = settings::is_on("habits");
+        let on = settings::is_on(Key::HABITS);
         if self.habits_were.is_some_and(|was| was != on) {
             self.pending.clear();
             self.suggested = None;
@@ -1221,7 +1222,7 @@ impl Usage {
                     .find(|s| s.id == id)
                     .and_then(|s| s.setting.clone())
                     .ok_or("That suggestion is gone.")?;
-                settings::write_setting(&change.key, change.value.clone())
+                settings::write_setting(change.key, change.value.clone())
                     .map_err(|e| format!("Couldn't save it: {e}"))?;
                 settings::reload_settings();
                 habits::dismiss(&state, id, true, now);
@@ -1251,7 +1252,7 @@ impl Usage {
     /// M-p's "How you use Switchboard": the report's lines, read from a
     /// month of counts (a palette command, so it may read them now).
     pub fn habits_report(&self, ctx: &dyn Ctx) -> Vec<report::Line> {
-        if !settings::is_on("habits") {
+        if !settings::is_on(Key::HABITS) {
             return report::off_lines();
         }
         let state = paths::state_dir();

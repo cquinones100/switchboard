@@ -10,6 +10,7 @@
 
 use crate::mux::part::Ctx as _;
 use crate::mux::part::CtxExt;
+use crate::settings::Key;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -157,7 +158,7 @@ const KEY_TIP_DELAY: Duration = Duration::from_secs(1);
 /// Whether an on/off option is on, read from the file now: these are read
 /// on rare events (a box opening, a pane closing), so a change made by hand
 /// applies at once.
-fn setting_on(key: &str) -> bool {
+fn setting_on(key: settings::Key) -> bool {
     settings::setting(key) != Some(serde_json::Value::Bool(false))
 }
 
@@ -180,7 +181,7 @@ impl Server {
             return;
         };
         if let Some(at) = c.pressed_at
-            && setting_on("boxes_near_click")
+            && setting_on(settings::Key::BOXES_NEAR_CLICK)
         {
             overlay.open_near(at);
         }
@@ -604,7 +605,7 @@ impl Server {
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
-        let header = !c.header_keys.is_empty() && crate::settings::is_on("hover_highlight");
+        let header = !c.header_keys.is_empty() && crate::settings::is_on(Key::HOVER_HIGHLIGHT);
         let motion = (!c.overlays.layers.is_empty() && c.overlays.look.hover)
             || sidebar
             || header
@@ -686,7 +687,7 @@ impl Server {
                     &about,
                     shown,
                     before_after,
-                    settings::is_on("pictures_menu"),
+                    settings::is_on(Key::PICTURES_MENU),
                 );
                 // Under every box already up: they pass keys on to the tab,
                 // which would take them from a menu or a question open
@@ -804,7 +805,7 @@ impl Server {
             _ if pictures > pictures::MOST => {
                 Err(Some(format!("more than {} pictures", pictures::MOST)))
             }
-            _ if !settings::is_on("images_beside_pane") => Err(Some(
+            _ if !settings::is_on(Key::IMAGES_BESIDE_PANE) => Err(Some(
                 "Settings' \"Show images in the side panel\" is off".to_string(),
             )),
             (Some(client), Some(tab)) => match self.look_spare(client, tab) {
@@ -1035,7 +1036,7 @@ impl Server {
         if chosen {
             self.pictures_took_keys(client);
         } else {
-            let why = if settings::is_on("pictures_menu") {
+            let why = if settings::is_on(Key::PICTURES_MENU) {
                 "No pictures are shown beside the pane to choose"
             } else {
                 "Choosing a picture beside a pane is off in Settings (pictures_menu)"
@@ -1278,7 +1279,7 @@ impl Server {
         let Some(tip) = Tip::new(name, key) else {
             return false;
         };
-        if !setting_on("tips") {
+        if !setting_on(settings::Key::TIPS) {
             return false;
         }
         let Some(id) = client
@@ -1399,17 +1400,17 @@ impl Server {
     ) {
         let (front, socket) = front.unzip();
         let all = settings::read_settings();
-        let on = |key: &str| {
+        let on = |key: settings::Key| {
             all.iter()
-                .find(|s| s.key == key)
+                .find(|s| s.key == key.as_str())
                 .is_none_or(|s| s.value != serde_json::Value::Bool(false))
         };
-        let learn = on("palette_learn");
+        let learn = on(settings::Key::PALETTE_LEARN);
         // The diff's commands only where they can act (src/diff).
         let mut entries = palette::entries(
             &self.bindings,
-            on("github"),
-            on("linear"),
+            on(settings::Key::GITHUB),
+            on(settings::Key::LINEAR),
             &self.part::<crate::usage::Usage>().plugin_views(),
         );
         palette::for_this_build(&mut entries, crate::dev::build_is_from_clone());
@@ -1421,11 +1422,11 @@ impl Server {
         let reviews = self
             .current_pane(client)
             .and_then(|p| self.pane_dir(p))
-            .is_some_and(|dir| crate::cmd::work::review_repo(&dir).is_some());
+            .is_some_and(|dir| crate::work::serve::review_repo(&dir).is_some());
         entries.retain(|e| reviews || e.action != crate::mux::keys::Action::ReviewPr);
         // Opening a code file only while Settings' code_view is on.
         let code = crate::mux::keys::Action::View(crate::views::Command::OpenCode);
-        let code_view = on("code_view");
+        let code_view = on(settings::Key::CODE_VIEW);
         entries.retain(|e| code_view || e.action != code);
         let mode = self.autopilot_mode();
         if mode.on {
@@ -1439,7 +1440,11 @@ impl Server {
             Vec::new()
         };
         let notes = front.map_or_else(Vec::new, |front| {
-            palette::notes_entries(&front, on("autopilot"), on("notes_palette"))
+            palette::notes_entries(
+                &front,
+                on(settings::Key::AUTOPILOT),
+                on(settings::Key::NOTES_PALETTE),
+            )
         });
         let firsts = notes.len();
         let items: Vec<PickItem> = notes
@@ -1485,7 +1490,7 @@ impl Server {
                 palette::remember(&picked.value, &picked.query, learn);
                 match &n.pick {
                     palette::NotesPick::WorkNote(note) => {
-                        server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                        server.with(|this: &mut crate::work::serve::StartWork, ctx| {
                             this.note(ctx, client, note.clone())
                         })
                     }
@@ -1658,7 +1663,7 @@ impl Server {
         tab: TabId,
         closed: impl FnOnce(&mut Server) + Send + 'static,
     ) {
-        if setting_on("confirm_close") {
+        if setting_on(settings::Key::CONFIRM_CLOSE) {
             self.close_tab_then(client, tab, closed);
         } else if self.tabs.contains_key(&tab) {
             self.kill_tab(tab);
@@ -1677,7 +1682,7 @@ impl Server {
         let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
             return;
         };
-        let from_claude = setting_on("close_tab_from_claude");
+        let from_claude = setting_on(settings::Key::CLOSE_TAB_FROM_CLAUDE);
         let is_tabs_one_pane = self
             .tabs
             .get(&tab)
@@ -1703,7 +1708,7 @@ impl Server {
             return;
         }
         let running = self.running(pane);
-        if running.is_none() || !setting_on("confirm_close") {
+        if running.is_none() || !setting_on(settings::Key::CONFIRM_CLOSE) {
             self.close_only_pane(pane, keep_tab);
             return;
         }

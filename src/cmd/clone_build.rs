@@ -34,7 +34,7 @@ use std::process::{Command, ExitCode, Stdio};
 use crate::{platform, settings, trust, worktree};
 
 /// The setting that turns it off.
-pub const SETTING: &str = "worktree_clone_build";
+pub const SETTING: crate::settings::Key = crate::settings::Key::WORKTREE_CLONE_BUILD;
 
 /// The main clone's `target/` to clone into `worktree` and the folder to
 /// make the clone in before it is renamed into place, or `None` when it is

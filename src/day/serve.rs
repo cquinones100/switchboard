@@ -22,6 +22,7 @@
 //! read in Slack (Settings' `slack_mark_read`), each in a task of its own,
 //! where the token is read.
 
+use crate::settings::Key;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -206,10 +207,10 @@ const SHOWN_FOR_MS: i64 = 10_000;
 // minute while it reads through the connector rather than your token, as it
 // does while the token's look fails. Two small files say whether it does.
 fn slack_look_every(dirs: &Dirs) -> i64 {
-    let by_token = settings::is_on("slack_token_reads")
+    let by_token = settings::is_on(Key::SLACK_TOKEN_READS)
         && slack_user::signed_in(&dirs.state).is_some()
         && slack_api::look_works(&dirs.state);
-    slack_look::look_every(settings::cached("slack_look_every").as_ref(), by_token)
+    slack_look::look_every(settings::cached(Key::SLACK_LOOK_EVERY).as_ref(), by_token)
 }
 
 fn due(last: Option<i64>, every: i64, started: i64, first: i64, now: i64) -> bool {
@@ -279,8 +280,8 @@ impl Day {
             self.read_feed(ctx);
         }
         if (!away || self.slack_asked.is_none())
-            && settings::is_on("slack_background")
-            && settings::is_on("view_slack")
+            && settings::is_on(Key::SLACK_BACKGROUND)
+            && settings::is_on(Key::VIEW_SLACK)
             && due(
                 self.slack_asked,
                 self.slack_pace.every(slack_look_every(&dirs)),
@@ -328,7 +329,7 @@ impl Day {
                 self.feed_busy = false;
                 // Your calendar read here is the Calendar used here.
                 if matches!(fetched, calendar::Fetched::Day(..)) {
-                    settings::turn_on_where_it_works("view_calendar");
+                    settings::turn_on_where_it_works(Key::VIEW_CALENDAR);
                 }
                 if let Fetched::Failed(why) = &fetched {
                     log(&dirs.state, why);
@@ -496,7 +497,7 @@ impl Day {
                             // again, rather than after their wait.
                             self.slack_thread_failed.clear();
                             self.slack_reading.clear();
-                            if settings::is_on("slack_background") && !ctx.away() {
+                            if settings::is_on(Key::SLACK_BACKGROUND) && !ctx.away() {
                                 self.look_at_slack(ctx);
                             }
                         }
@@ -589,7 +590,7 @@ impl Day {
         {
             return;
         }
-        if settings::is_on("slack_background") {
+        if settings::is_on(Key::SLACK_BACKGROUND) {
             self.look_at_slack(ctx);
             return;
         }
@@ -728,7 +729,7 @@ impl Day {
             return;
         };
         let now = util::now_ms();
-        if !settings::is_on("slack_mark_read")
+        if !settings::is_on(Key::SLACK_MARK_READ)
             || channel.is_empty()
             || tokio::runtime::Handle::try_current().is_err()
             || self
@@ -819,7 +820,7 @@ impl Day {
             slack::mark_thread_read(&dirs.state, key, at);
         }
         self.views(ctx, &dirs, &util::local_now());
-        if settings::is_on("slack_background") {
+        if settings::is_on(Key::SLACK_BACKGROUND) {
             self.look_at_slack(ctx);
         }
     }
@@ -956,7 +957,7 @@ impl Day {
     /// thread not kept is read now, then each of its pictures and videos
     /// not kept, one at a time, and those kept are decoded off the task.
     pub fn slack_extras(&mut self, ctx: &mut dyn Ctx, item: Option<&Item>) -> SlackExtras {
-        if !settings::is_on("slack_threads") {
+        if !settings::is_on(Key::SLACK_THREADS) {
             return Default::default();
         }
         let Some(item) = item else {
@@ -1149,7 +1150,7 @@ impl Day {
     /// a time; not while you're
     /// away (the next look on your return reads them).
     fn read_wanted_threads(&mut self, ctx: &mut dyn Ctx) {
-        if !settings::is_on("slack_threads")
+        if !settings::is_on(Key::SLACK_THREADS)
             || ctx.away()
             || self.slack_wanted_busy
             || tokio::runtime::Handle::try_current().is_err()
@@ -1253,8 +1254,8 @@ impl Day {
     fn read_reminders(&mut self, ctx: &mut dyn Ctx) {
         self.reminders_asked = Some(util::now_ms());
         if self.reminders_busy
-            || !settings::is_on("slack_reminders")
-            || !settings::is_on("view_slack")
+            || !settings::is_on(Key::SLACK_REMINDERS)
+            || !settings::is_on(Key::VIEW_SLACK)
             || tokio::runtime::Handle::try_current().is_err()
             || slack_user::signed_in(&Dirs::here().state).is_none()
         {
@@ -1345,15 +1346,15 @@ impl Day {
         self.calendar_kept = Self::keeps(ctx, "Calendar");
         self.slack_kept = Self::keeps(ctx, "Slack");
         // The standup, each weekday morning.
-        if settings::is_on("standup_note")
+        if settings::is_on(Key::STANDUP_NOTE)
             && !self.busy.contains(&Job::Standup)
             && standup::standup_due(&dirs.notes, now, self.standup_tried)
         {
             self.standup_tried = ms;
             let parts = standup::Parts {
-                github: settings::is_on("github"),
-                linear: settings::is_on("linear"),
-                summary: settings::is_on("standup_summary"),
+                github: settings::is_on(Key::GITHUB),
+                linear: settings::is_on(Key::LINEAR),
+                summary: settings::is_on(Key::STANDUP_SUMMARY),
             };
             let tab_dirs = Self::tab_dirs(ctx);
             self.spawn_note(ctx, Job::Standup, async move {
@@ -1400,7 +1401,7 @@ impl Day {
         // Where today's events started when first seen, for the view's
         // "moved" chip, while the view is on.
         let moves = match calendar::read_day(&self.feed, saved.as_ref(), &today) {
-            Some(day) if settings::is_on("view_calendar") => {
+            Some(day) if settings::is_on(Key::VIEW_CALENDAR) => {
                 changes::moves(&dirs.state, &day, &today, &tz)
             }
             _ => Default::default(),
@@ -1412,19 +1413,19 @@ impl Day {
             now,
             moves: &moves,
         });
-        let background = settings::is_on("slack_background");
+        let background = settings::is_on(Key::SLACK_BACKGROUND);
         // What your own Slack sign-in adds, from two small files.
         let signed_in = slack_user::signed_in(&dirs.state);
-        let reminders_on = settings::is_on("slack_reminders");
+        let reminders_on = settings::is_on(Key::SLACK_REMINDERS);
         let reminders = signed_in
             .as_ref()
             .filter(|_| reminders_on)
             .and_then(|_| slack_user::read_reminders(&dirs.state));
         let later = signed_in.as_ref().and_then(slack_user::SignIn::later);
         let needs_sign_in =
-            signed_in.is_none() && (reminders_on || settings::is_on("slack_mark_read"));
+            signed_in.is_none() && (reminders_on || settings::is_on(Key::SLACK_MARK_READ));
         // Why a read through your own token went to the connector instead.
-        let by_token = signed_in.is_some() && settings::is_on("slack_token_reads");
+        let by_token = signed_in.is_some() && settings::is_on(Key::SLACK_TOKEN_READS);
         let slowed_down = background && self.slack_pace.slowed();
         let token_note = by_token
             .then(|| {
@@ -1435,9 +1436,9 @@ impl Day {
                 };
                 note(
                     &dirs.state,
-                    settings::is_on("slack_threads"),
+                    settings::is_on(Key::SLACK_THREADS),
                     background,
-                    settings::is_on("search_slack"),
+                    settings::is_on(Key::SEARCH_SLACK),
                 )
             })
             .flatten();
@@ -1470,7 +1471,7 @@ impl Day {
                 mark_failed: Some(&self.slack_mark_failed),
             },
         });
-        if settings::is_on("slack_threads") {
+        if settings::is_on(Key::SLACK_THREADS) {
             self.slack_threads_changed(ctx, dirs);
         }
         let changed = calendar != self.calendar || slack != self.slack;
@@ -1481,11 +1482,11 @@ impl Day {
                 c.dirty = true;
             }
         }
-        let on = settings::is_on("sidebar_notifications");
+        let on = settings::is_on(Key::SIDEBAR_NOTIFICATIONS);
         let day = calendar::read_day(&self.feed, saved.as_ref(), &today);
         // The meeting about to start, or just started, not one declined
         // (those aren't kept).
-        let meeting = if on && settings::is_on("next_meeting") {
+        let meeting = if on && settings::is_on(Key::NEXT_MEETING) {
             let gone = calendar::dismissed_meetings(&dirs.state);
             calendar::next_meeting(day.as_ref(), &gone, now)
                 .map(|e| vec![calendar::meeting_notice(e, now)])
@@ -1494,7 +1495,7 @@ impl Day {
             Vec::new()
         };
         ctx.set_notices("meeting", meeting);
-        let fresh = if on && settings::is_on("view_slack") {
+        let fresh = if on && settings::is_on(Key::VIEW_SLACK) {
             self.slack
                 .items
                 .iter()
@@ -1509,15 +1510,15 @@ impl Day {
         let changed = match day.as_ref() {
             Some(day)
                 if on
-                    && settings::is_on("calendar_changes")
-                    && settings::is_on("view_calendar") =>
+                    && settings::is_on(Key::CALENDAR_CHANGES)
+                    && settings::is_on(Key::VIEW_CALENDAR) =>
             {
                 changes::change_notices(&changes::calendar_changes(&dirs.state, day, &today, &tz))
             }
             _ => Vec::new(),
         };
         ctx.set_notices("calendar", changed);
-        let notes = if on && settings::is_on("new_notes") {
+        let notes = if on && settings::is_on(Key::NEW_NOTES) {
             new_notes::note_notices(&new_notes::new_notes(&dirs.state, &dirs.notes))
         } else {
             Vec::new()

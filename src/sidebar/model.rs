@@ -9,6 +9,7 @@
 //! nothing here reads a file or the server, so each can be tested on tabs
 //! made up for it; `serve` builds the tabs from the server's state.
 
+use crate::settings::Key;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -411,10 +412,10 @@ impl Rules {
     pub fn now() -> Rules {
         Rules {
             now_ms: crate::util::now_ms(),
-            reminders: crate::settings::is_on("reminders"),
-            build_failing: crate::settings::is_on("build_failing"),
-            panel: crate::settings::is_on("sidebar_panel"),
-            scroll_bars: crate::settings::is_on("scroll_bars"),
+            reminders: crate::settings::is_on(Key::REMINDERS),
+            build_failing: crate::settings::is_on(Key::BUILD_FAILING),
+            panel: crate::settings::is_on(Key::SIDEBAR_PANEL),
+            scroll_bars: crate::settings::is_on(Key::SCROLL_BARS),
         }
     }
 

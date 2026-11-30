@@ -3,6 +3,7 @@
 //! background as it attaches, and M-p's "Toggle light and dark theme"
 //! (settings.sh's `toggle-theme`).
 
+use crate::settings::Key;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -27,7 +28,7 @@ impl Part for HeaderClock {
 
     fn on_tick(&mut self, ctx: &mut dyn Ctx) {
         let minute = util::now_secs() / 60;
-        if settings::is_on("tab_age") && std::mem::replace(&mut self.minute, minute) != minute {
+        if settings::is_on(Key::TAB_AGE) && std::mem::replace(&mut self.minute, minute) != minute {
             ctx.redraw_everywhere();
         }
     }
@@ -66,7 +67,7 @@ impl Server {
             return false;
         };
         if theme::set_system(light)
-            && settings::cached("theme") == Some(Value::String("system".into()))
+            && settings::cached(Key::THEME) == Some(Value::String("system".into()))
         {
             self.terminal_colors_sync();
             self.dirty_all();
@@ -104,7 +105,7 @@ impl Server {
     /// M-p's "Toggle light and dark theme": the theme setting set to the
     /// other of what is drawn now.
     pub fn toggle_theme(&mut self, client: ClientId) {
-        match settings::write_setting("theme", Value::from(theme::toggled())) {
+        match settings::write_setting(Key::THEME, Value::from(theme::toggled())) {
             Ok(()) => {
                 settings::reload_settings();
                 self.terminal_colors_sync();

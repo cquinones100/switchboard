@@ -1,4 +1,4 @@
-//! The keys that start work (src/cmd/work.rs), pressed in a client of a
+//! The keys that start work (src/work/serve.rs), pressed in a client of a
 //! test server: M-t's directory list and the Claude tab it opens, M-W's
 //! tickets each in a tab of its own running `wt`, M-B's branch made in a
 //! worktree by `wtb`, and M-o's past sessions resumed. A stand-in `claude`

@@ -8,7 +8,7 @@
 //! small file, starts a process or waits on the network (the clipboard, a
 //! transcript, git, setup) runs off the server's task (`off_task`) and
 //! comes back with the rest of the work, as the keys that start work do
-//! (src/cmd/work.rs).
+//! (src/work/serve.rs).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -71,7 +71,7 @@ pub enum KeyFate {
 /// beside.
 const AWS_PERCENT: u16 = 50;
 
-fn is_off(key: &str) -> bool {
+fn is_off(key: settings::Key) -> bool {
     settings::cached(key) == Some(Value::Bool(false))
 }
 
@@ -134,7 +134,7 @@ impl Extras {
         if arrow
             && key.mods == Mods::ALT
             && matches!(ctx.bindings().root.get(&key), Some(Action::SelectPane(_)))
-            && (is_off("pane_arrows")
+            && (is_off(settings::Key::PANE_ARROWS)
                 || Self::pane_takes_keys(ctx, client, ctx.current_pane(client), false))
         {
             return KeyFate::ToPane;
@@ -168,12 +168,10 @@ impl Extras {
         }
         // M-T showing the title (reopen_tab_key off) with the tab_title
         // setting off too reaches the pane as it is.
-        let shows_title = ctx
-            .bindings()
-            .root
-            .get(&key)
-            .is_some_and(|a| a.clone().pressed(!is_off("reopen_tab_key")) == Action::TabTitle);
-        if shows_title && is_off("tab_title") {
+        let shows_title = ctx.bindings().root.get(&key).is_some_and(|a| {
+            a.clone().pressed(!is_off(settings::Key::REOPEN_TAB_KEY)) == Action::TabTitle
+        });
+        if shows_title && is_off(settings::Key::TAB_TITLE) {
             return KeyFate::ToPane;
         }
         if let KeyCode::Char(c) = key.code
@@ -245,8 +243,11 @@ impl Extras {
         command: Command,
         pane: Option<PaneId>,
     ) {
-        for (tag, service) in [("github", "github"), ("linear", "linear")] {
-            if command.tags().contains(&tag) && !settings::is_on(service) {
+        for (service, key) in [
+            ("github", settings::Key::GITHUB),
+            ("linear", settings::Key::LINEAR),
+        ] {
+            if command.tags().contains(&service) && !settings::is_on(key) {
                 ctx.with(|p: &mut crate::views::Views, ctx| p.service_off(ctx, client, service));
                 return;
             }
@@ -295,22 +296,22 @@ impl Extras {
                 }
             }
             // With the view off, M-/ is the pane's.
-            Command::Keys if is_off("view_keys") => {
+            Command::Keys if is_off(settings::Key::VIEW_KEYS) => {
                 self.key_back_to_pane(ctx, client, &Action::Extra(command));
             }
             Command::Keys => ctx.open_mission(client, Opening::View("keys".into())),
             // With the filter off, M-R is the pane's.
-            Command::SidebarRepo if is_off("sidebar_repo_filter") => {
+            Command::SidebarRepo if is_off(settings::Key::SIDEBAR_REPO_FILTER) => {
                 self.key_back_to_pane(ctx, client, &Action::Extra(command));
             }
-            Command::SidebarAll if is_off("sidebar_repo_filter") => {
+            Command::SidebarAll if is_off(settings::Key::SIDEBAR_REPO_FILTER) => {
                 ctx.say(
                     Some(client),
                     "The sidebar repository filter is off in Settings (sidebar_repo_filter).",
                 );
             }
             Command::SidebarRepo => ctx.sidebar_pick_repo(client),
-            Command::SidebarSelect if is_off("sidebar_select") => {
+            Command::SidebarSelect if is_off(settings::Key::SIDEBAR_SELECT) => {
                 ctx.say(
                     Some(client),
                     "Selecting several tabs is off in Settings (sidebar_select).",
@@ -339,7 +340,7 @@ impl Extras {
                 // A width kept with sidebar_resize off stays for when it is
                 // on again.
                 let session = ctx.clients().get(&client).map(|c| c.session.clone());
-                let words = if !settings::is_on("sidebar_resize") {
+                let words = if !settings::is_on(settings::Key::SIDEBAR_RESIZE) {
                     "Resizing the sidebars is off in Settings (sidebar_resize)."
                 } else if session.is_some_and(|name| ctx.sidebar_set_width(&name, None)) {
                     "The sidebar takes the default width again."
@@ -518,7 +519,7 @@ impl Extras {
                 .first()
                 .is_some_and(|p| p.rsplit('/').next() == Some("notes"));
             let notes = (ours && app == Some("notes")) || notes_link;
-            (ours && app == Some("diff")) || (notes && !is_off("notes_resize"))
+            (ours && app == Some("diff")) || (notes && !is_off(settings::Key::NOTES_RESIZE))
         })
     }
 
@@ -531,7 +532,7 @@ impl Extras {
             .get(&client)
             .is_some_and(|c| ctx.sidebar_focused(&c.session));
         let takes = Self::pane_takes_keys(ctx, client, pane, true);
-        if !sidebar && (takes || is_off("ctrl_w_panes")) {
+        if !sidebar && (takes || is_off(settings::Key::CTRL_W_PANES)) {
             if let Some(pane) = pane {
                 self.key_to_pane(ctx, pane, ctrl_w());
             }
@@ -1074,7 +1075,7 @@ impl Extras {
                 server.with(|p: &mut crate::views::Views, ctx| p.open_link(ctx, client, url))
             }
             Some(_) => {
-                let work = crate::cmd::work_tab::Work::Pr { url, prompt: None };
+                let work = crate::work::tab::Work::Pr { url, prompt: None };
                 if let Some(tab) =
                     server.open_work_tab(client, &dir, work, crate::mux::server::Opened::Front)
                 {
@@ -1142,7 +1143,7 @@ impl Extras {
         // Empty is the branch's Linear ticket, this command being Linear's.
         if typed.trim().is_empty() {
             // Linear turned off while the box was open opens nothing.
-            if !settings::is_on("linear") {
+            if !settings::is_on(settings::Key::LINEAR) {
                 ctx.with(|p: &mut crate::views::Views, ctx| p.service_off(ctx, client, "linear"));
                 return;
             }
@@ -1178,7 +1179,7 @@ impl Extras {
                     .with(|p: &mut crate::views::Views, ctx| p.open_ticket_id(ctx, client, id)),
             },
             Some(_) => {
-                let Some(repo) = crate::cmd::work::main_clone(&dir) else {
+                let Some(repo) = crate::work::serve::main_clone(&dir) else {
                     server.say(
                         Some(client),
                         &format!(
@@ -1188,7 +1189,7 @@ impl Extras {
                     );
                     return;
                 };
-                let work = crate::cmd::work_tab::Work::Ticket(id);
+                let work = crate::work::tab::Work::Ticket(id);
                 if let Some(tab) =
                     server.open_work_tab(client, &repo, work, crate::mux::server::Opened::Front)
                 {

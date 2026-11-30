@@ -10,6 +10,7 @@
 //! first. A file in an untrusted worktree opens too: reading and coloring
 //! it runs nothing of it.
 
+use crate::settings::Key;
 use std::path::PathBuf;
 
 use super::find::{self, Found};
@@ -60,7 +61,7 @@ impl Code {
     /// M-p's "Open a file from this pane in the side panel": the files the
     /// pane names, newest first, then the repository's, found by typing.
     pub(crate) fn open_code(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        if !settings::is_on("code_view") {
+        if !settings::is_on(Key::CODE_VIEW) {
             return ctx.say(
                 Some(client),
                 "Opening code files from a pane is off in Settings (code_view)",

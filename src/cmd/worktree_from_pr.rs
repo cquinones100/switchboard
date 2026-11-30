@@ -16,7 +16,7 @@
 //! `insteadOf` rewrite. Everything after that is plain git. `init zsh`
 //! prints the `wtpr` function, which works as `wt` does
 //! (worktree_from_ticket.rs), and its tab starts as every work tab does
-//! (src/cmd/work_tab.rs).
+//! (src/work/tab.rs).
 //!
 //! With no PR given, in a terminal, it lists the repository's open PRs
 //! (`github::open_prs`, of the repository a bare number names) in the
@@ -47,6 +47,7 @@
 //! PR's newest commit. Its title isn't printed: the author wrote it, and a
 //! terminal reads escape sequences in it.
 
+use crate::settings::Key;
 use std::collections::BTreeSet;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -544,7 +545,7 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
         }
         checked_against = Some(against);
     }
-    let wanted = settings::setting("wtpr_prompt") != Some(serde_json::Value::Bool(false));
+    let wanted = settings::setting(Key::WTPR_PROMPT) != Some(serde_json::Value::Bool(false));
     let me = if wanted {
         util::block_on(worktree::viewer_login(SOURCE))
     } else {
@@ -647,7 +648,7 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
     } else {
         String::new()
     };
-    crate::cmd::work_tab::hand_over(given, &root, &finished, &prompt, None, None)
+    crate::work::tab::hand_over(given, &root, &finished, &prompt, None, None)
 }
 
 // ── Someone else's PR ───────────────────────────────────────────────────────
@@ -1181,7 +1182,7 @@ mod tests {
                 "worktree_from_note.rs",
                 include_str!("worktree_from_note.rs"),
             ),
-            ("work_tab.rs", include_str!("work_tab.rs")),
+            ("work/tab.rs", include_str!("../work/tab.rs")),
         ] {
             for line in text.lines() {
                 let code = line.trim_start();

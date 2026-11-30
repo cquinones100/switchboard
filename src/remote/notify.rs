@@ -18,6 +18,8 @@
 
 use serde_json::Value;
 
+use crate::settings::Key;
+
 /// The front-end a message goes out through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Front {
@@ -68,8 +70,17 @@ impl Kind {
         Kind::ALL.into_iter().find(|k| k.name() == name)
     }
 
-    pub fn key(self) -> String {
-        format!("relay_send_{}", self.name())
+    pub fn key(self) -> Key {
+        match self {
+            Kind::Prompts => Key::RELAY_SEND_PROMPTS,
+            Kind::Dialogs => Key::RELAY_SEND_DIALOGS,
+            Kind::Finished => Key::RELAY_SEND_FINISHED,
+            Kind::Stuck => Key::RELAY_SEND_STUCK,
+            Kind::Milestones => Key::RELAY_SEND_MILESTONES,
+            Kind::Failures => Key::RELAY_SEND_FAILURES,
+            Kind::Context => Key::RELAY_SEND_CONTEXT,
+            Kind::Notices => Key::RELAY_SEND_NOTICES,
+        }
     }
 
     /// What the relay did before the setting existed, its default.
@@ -152,14 +163,14 @@ impl Send {
     }
 }
 
-pub const AUTOPILOT: &str = "relay_send_autopilot";
-pub const QUIET: &str = "relay_quiet_hours";
-pub const QUIET_FROM: &str = "relay_quiet_from";
-pub const QUIET_TO: &str = "relay_quiet_to";
-pub const QUIET_PROMPTS: &str = "relay_quiet_prompts";
+pub const AUTOPILOT: Key = Key::RELAY_SEND_AUTOPILOT;
+pub const QUIET: Key = Key::RELAY_QUIET_HOURS;
+pub const QUIET_FROM: Key = Key::RELAY_QUIET_FROM;
+pub const QUIET_TO: Key = Key::RELAY_QUIET_TO;
+pub const QUIET_PROMPTS: Key = Key::RELAY_QUIET_PROMPTS;
 
 /// A setting's value as text, or `None` when unset or of another type.
-pub fn text(settings: &dyn Fn(&str) -> Option<Value>, key: &str) -> Option<String> {
+pub fn text(settings: &dyn Fn(Key) -> Option<Value>, key: Key) -> Option<String> {
     match settings(key)? {
         Value::String(s) => Some(s),
         Value::Number(n) => Some(n.to_string()),
@@ -169,8 +180,8 @@ pub fn text(settings: &dyn Fn(&str) -> Option<Value>, key: &str) -> Option<Strin
 
 /// What kind `kind`'s setting says, its default when unset or not one of
 /// its choices (a prompt set to off by hand goes to its thread).
-pub fn chosen(settings: &dyn Fn(&str) -> Option<Value>, kind: Kind) -> Send {
-    match text(settings, &kind.key()).and_then(|v| Send::of_value(&v)) {
+pub fn chosen(settings: &dyn Fn(Key) -> Option<Value>, kind: Kind) -> Send {
+    match text(settings, kind.key()).and_then(|v| Send::of_value(&v)) {
         Some(Send::Off) if !kind.choices().contains(&Send::Off) => Send::Thread,
         Some(Send::Thread) if !kind.choices().contains(&Send::Thread) => Send::Notify,
         Some(s) => s,
@@ -191,7 +202,7 @@ pub fn in_quiet(from: u32, to: u32, hour: u32) -> bool {
 /// Where a message of `kind` about a tab goes, at hour `hour` of the
 /// computer's day: its setting, then autopilot's tabs, then quiet hours.
 pub fn send_as(
-    settings: &dyn Fn(&str) -> Option<Value>,
+    settings: &dyn Fn(Key) -> Option<Value>,
     kind: Kind,
     autopilot: bool,
     hour: u32,
@@ -204,7 +215,7 @@ pub fn send_as(
         return Send::Off;
     }
     let quiet = settings(QUIET) == Some(Value::Bool(true)) && kind != Kind::Notices;
-    let hour_of = |key: &str, default: u32| {
+    let hour_of = |key: Key, default: u32| {
         text(settings, key)
             .and_then(|v| v.trim().parse::<u32>().ok())
             .filter(|h| *h < 24)
@@ -224,7 +235,7 @@ pub fn send_as(
 /// `hour` of the computer's day, by `settings`.
 pub fn decide(
     front: Front,
-    settings: &dyn Fn(&str) -> Option<Value>,
+    settings: &dyn Fn(Key) -> Option<Value>,
     kind: Kind,
     autopilot: bool,
     hour: u32,
@@ -232,7 +243,7 @@ pub fn decide(
     match front {
         Front::Slack => send_as(settings, kind, autopilot, hour),
         Front::Phone
-            if settings("phone") == Some(Value::Bool(true))
+            if settings(Key::PHONE) == Some(Value::Bool(true))
                 && matches!(kind, Kind::Prompts | Kind::Notices) =>
         {
             Send::Notify
@@ -247,8 +258,8 @@ mod tests {
 
     #[test]
     fn the_phone_pushes_prompts_and_reminders_while_it_is_on() {
-        let on = |k: &str| (k == "phone").then_some(Value::Bool(true));
-        let off = |_: &str| None;
+        let on = |k: Key| (k == Key::PHONE).then_some(Value::Bool(true));
+        let off = |_: Key| None;
         assert_eq!(
             decide(Front::Phone, &on, Kind::Prompts, false, 3),
             Send::Notify
@@ -266,8 +277,8 @@ mod tests {
             Send::Off
         );
         // The relay's settings and quiet hours are the relay's alone.
-        let quiet = |k: &str| match k {
-            "phone" | QUIET => Some(Value::Bool(true)),
+        let quiet = |k: Key| match k {
+            Key::PHONE | QUIET => Some(Value::Bool(true)),
             QUIET_PROMPTS => Some(Value::Bool(false)),
             _ => None,
         };

@@ -23,6 +23,7 @@
 
 pub mod serve;
 
+use crate::settings::Key;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -225,7 +226,7 @@ pub fn custom_names(text: &str) -> impl Iterator<Item = String> + '_ {
 
 /// Whether Settings' `slack_emoji` is on: emoji are drawn.
 pub fn on() -> bool {
-    settings::is_on("slack_emoji")
+    settings::is_on(Key::SLACK_EMOJI)
 }
 
 /// What a workspace's emoji is, as the view draws it: its picture, the

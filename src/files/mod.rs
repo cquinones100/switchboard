@@ -74,7 +74,7 @@ use crate::{paths, settings, util, worktree};
 
 /// The setting that turns this on, kept in this computer's own
 /// settings.json, with the other settings of the computer's own (`settings::COMPUTER`).
-pub const SETTING: &str = "files_from_repo";
+pub const SETTING: crate::settings::Key = crate::settings::Key::FILES_FROM_REPO;
 
 /// The files of yours that stay in `~/.config/switchboard`.
 pub const LOCAL: &[&str] = &[
@@ -186,7 +186,8 @@ pub fn parse(config: &Value) -> Result<Named, String> {
 /// Whether this computer's settings.json turns the setting on. Read from
 /// the file itself, since the settings are read from where this says.
 fn turned_on() -> bool {
-    util::read_json_object(settings::local_settings_file()).get(SETTING) == Some(&Value::Bool(true))
+    util::read_json_object(settings::local_settings_file()).get(SETTING.as_str())
+        == Some(&Value::Bool(true))
 }
 
 type Seen = Option<(SystemTime, u64)>;
@@ -405,7 +406,7 @@ fn seed(local: &Path, dest: &Path, top: bool, depth: usize) -> std::io::Result<(
                 // This computer's own settings stay in its own file; one
                 // that can't be read is copied as it is, as before.
                 for key in settings::COMPUTER {
-                    mine.shift_remove(*key);
+                    mine.shift_remove(key.as_str());
                 }
                 util::write_atomic(
                     &to,

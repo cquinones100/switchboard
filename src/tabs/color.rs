@@ -36,6 +36,7 @@
 //! then lifted to a perceived luminance of at least 100 for reading on a
 //! dark status line, the statusline's not, as it never was.
 
+use crate::settings::Key;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -141,7 +142,7 @@ impl TabColors {
 
     /// What the settings file says now.
     pub fn read() -> TabColors {
-        TabColors::of(crate::settings::setting("tab_colors").as_ref())
+        TabColors::of(crate::settings::setting(Key::TAB_COLORS).as_ref())
     }
 }
 

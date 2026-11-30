@@ -26,6 +26,7 @@ mod naming;
 pub mod serve;
 pub mod text;
 
+use crate::settings::Key;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -324,10 +325,10 @@ impl Command {
             Command::PaneNav => false,
             Command::Mission(view) => view.shows(),
             Command::SidebarRepo | Command::SidebarAll => {
-                crate::settings::is_on("sidebar_repo_filter")
+                crate::settings::is_on(Key::SIDEBAR_REPO_FILTER)
             }
-            Command::SidebarSelect => crate::settings::is_on("sidebar_select"),
-            Command::TabTrail => crate::settings::is_on("tab_back_forward"),
+            Command::SidebarSelect => crate::settings::is_on(Key::SIDEBAR_SELECT),
+            Command::TabTrail => crate::settings::is_on(Key::TAB_BACK_FORWARD),
             _ => true,
         }
     }

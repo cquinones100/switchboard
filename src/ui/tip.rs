@@ -18,6 +18,7 @@ use ratatui::buffer::Buffer;
 use super::draw::{self, BoxLine, BoxSpec, Drawn, Gesture, Hit, Place};
 use super::{Look, Outcome, Overlay, Step};
 use crate::mux::input::{Key, Mouse};
+use crate::settings;
 use crate::{paths, util};
 
 /// How long a tip stays up.
@@ -47,7 +48,7 @@ pub fn read_seen() -> BTreeSet<String> {
 pub fn text_of(name: &str, key: Option<&str>) -> Option<Vec<String>> {
     // M-p, and the Commands button that opens it too while the
     // palette_button setting shows it: the key first, the click after.
-    let palette = if crate::settings::is_on("palette_button") {
+    let palette = if crate::settings::is_on(settings::Key::PALETTE_BUTTON) {
         "M-p (or click ⌘ Commands)"
     } else {
         "M-p"
@@ -96,7 +97,7 @@ pub fn text_of(name: &str, key: Option<&str>) -> Option<Vec<String>> {
             "M-v  the PR, and whether it can merge".into(),
             "M-d  its diff, as GitHub shows it".into(),
         ],
-        "sidebar" if crate::settings::is_on("sidebar_enter_menu") => vec![
+        "sidebar" if crate::settings::is_on(settings::Key::SIDEBAR_ENTER_MENU) => vec![
             "The sidebar.".into(),
             String::new(),
             "Enter  its menu        a  answer it".into(),

@@ -24,6 +24,7 @@
 //! nothing until the look finds it sent.
 //! New, with no tmux-version file behind it.
 
+use crate::settings::Key;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -60,7 +61,7 @@ impl Way {
 
     /// The way Settings has now.
     pub fn now() -> Way {
-        Way::of(crate::settings::cached("slack_send_as").as_ref())
+        Way::of(crate::settings::cached(Key::SLACK_SEND_AS).as_ref())
     }
 }
 

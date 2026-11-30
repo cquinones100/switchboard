@@ -22,6 +22,7 @@
 //! note_tab_beside setting).
 
 use crate::notes::serve::Notes;
+use crate::settings::Key;
 use std::path::Path;
 
 use super::{in_notes, shown};
@@ -348,7 +349,7 @@ impl Notes {
         note: &str,
         title: &str,
     ) {
-        let command = if settings::is_on("note_tab_prompt") {
+        let command = if settings::is_on(Key::NOTE_TAB_PROMPT) {
             worktree::tab_command(
                 "claude \"$@\"",
                 "claude",
@@ -394,7 +395,7 @@ impl Notes {
     /// pane, else to the tab's first that isn't Notes, as in a tab just
     /// opened, whose Claude is still starting.
     pub(super) fn note_tab_beside(&mut self, ctx: &mut dyn Ctx, tab: TabId, client: ClientId) {
-        if !settings::is_on("note_tab_beside") {
+        if !settings::is_on(Key::NOTE_TAB_BESIDE) {
             return;
         }
         let notes = self.in_tab(ctx, tab);
