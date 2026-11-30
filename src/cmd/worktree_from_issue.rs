@@ -204,6 +204,28 @@ pub fn run(
     } else {
         OnPr::New
     };
+    // Several to choose from are offered only where none holds someone
+    // else's commits, since Claude switches to the chosen one itself, past
+    // the checks a continued PR gets below; --trusted offers them all.
+    let on = match on {
+        OnPr::Ask(prs) if !trusted => {
+            let mut clean = Vec::new();
+            for pr in prs {
+                if !worktree::fetch_branch(&root, "origin", &pr.head, "wt: fetch the PR's branch") {
+                    return Err(format!(
+                        "couldn't fetch origin's {}, the branch of {}, an open PR that closes {repo}#{number}",
+                        pr.head, pr.url
+                    ));
+                }
+                let fetched = format!("refs/remotes/origin/{}", pr.head);
+                if crate::trust::others_on(&root, &fetched, None)?.is_empty() {
+                    clean.push(pr);
+                }
+            }
+            on_pr(clean, &me)
+        }
+        on => on,
+    };
     let slug = slug_of(&issue.title);
     let name = if slug.is_empty() {
         number.to_string()
