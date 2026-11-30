@@ -2004,7 +2004,7 @@ oauth_config:
       - im:write
 ```
 
-No Socket Mode, no events and no interactivity: the app hears nothing, and nothing on the computer listens for Slack. An app made for the Slack relay keeps working as it is; its other scopes go unused. Install it to your workspace, then store its bot token as a secret, never in a file of your own. The command reads the token from stdin, so it never appears on a command line: run it, paste the token, and press Ctrl-D.
+No Socket Mode, no events and no interactivity: the app hears nothing, and nothing on the computer listens for Slack. A Slack relay an earlier build started keeps running in its tab until you close that tab. An app made for the Slack relay keeps working as it is; its other scopes go unused. Install it to your workspace, then store its bot token as a secret, never in a file of your own. The command reads the token from stdin, so it never appears on a command line: run it, paste the token, and press Ctrl-D.
 
 ```sh
 switchboard platform secret-set slack-relay-bot-token -a "$USER"    # xoxb-…
