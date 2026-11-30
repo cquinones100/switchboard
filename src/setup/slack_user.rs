@@ -142,7 +142,8 @@ fn app_token() -> Result<Option<String>, String> {
     if !token.starts_with("xapp-") {
         return Err("That isn't an app-level token, which starts with xapp-.".to_string());
     }
-    if crate::platform::users_secret(crate::relay::slack::APP_TOKEN_SERVICE).as_deref()
+    if crate::platform::users_secret(crate::integrations::slack_socket::RELAY_APP_TOKEN_SERVICE)
+        .as_deref()
         == Some(token)
     {
         return Err(
@@ -150,7 +151,10 @@ fn app_token() -> Result<Option<String>, String> {
         );
     }
     #[cfg(feature = "net")]
-    if let Err(e) = util::block_on(crate::relay::http::open_socket(token, "setup: slack-user")) {
+    if let Err(e) = util::block_on(crate::integrations::slack_socket::open_socket(
+        token,
+        "setup: slack-user",
+    )) {
         return Err(format!("Slack didn't take the app-level token: {e}."));
     }
     Ok(Some(token.to_string()))

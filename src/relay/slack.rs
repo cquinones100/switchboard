@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 use super::config::Paths;
 
 pub const BOT_TOKEN_SERVICE: &str = "slack-relay-bot-token";
-pub const APP_TOKEN_SERVICE: &str = "slack-relay-app-token";
+pub use crate::integrations::slack_socket::RELAY_APP_TOKEN_SERVICE as APP_TOKEN_SERVICE;
 
 /// Whose relay this is: your Slack member ID, `{ "owner": "U…" }` in
 /// `slack-relay.json`. Only what that member sends, in the app's DM with
@@ -583,75 +583,6 @@ pub fn submission_from(
     })
 }
 
-// ── Socket Mode ─────────────────────────────────────────────────────────────
-
-/// Waits after each failed connection in a row.
-pub const RECONNECT_DELAYS_MS: [u64; 5] = [1_000, 2_000, 5_000, 10_000, 30_000];
-
-/// What an envelope from Socket Mode asks of the relay. Each one carrying
-/// an `envelope_id` is acknowledged before anything else, or Slack sends it
-/// again after three seconds.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Envelope {
-    /// Connected: catch up on what was sent while the socket was down.
-    Hello,
-    /// Slack asks the app to reconnect.
-    Disconnect,
-    /// An event, with its workspace and app, and the workspace and member
-    /// Slack delivered it for (its authorization that isn't a bot's).
-    Event {
-        event: Value,
-        team: Option<String>,
-        app: Option<String>,
-        authorized: Option<(String, String)>,
-    },
-    /// A button pressed or a form sent.
-    Interactive(Value),
-    Other,
-}
-
-/// An envelope's acknowledgement, if it needs one, and what it asks.
-pub fn envelope(text: &str) -> Option<(Option<String>, Envelope)> {
-    let v: Value = serde_json::from_str(text).ok()?;
-    let ack = v
-        .get("envelope_id")
-        .and_then(Value::as_str)
-        .map(|id| crate::util::json_compact(&json!({ "envelope_id": id })));
-    let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
-    let what = match kind {
-        "hello" => Envelope::Hello,
-        "disconnect" => Envelope::Disconnect,
-        "events_api" => match v.pointer("/payload/event") {
-            Some(event) if !event.is_null() => Envelope::Event {
-                event: event.clone(),
-                team: v
-                    .pointer("/payload/team_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                app: v
-                    .pointer("/payload/api_app_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                authorized: v
-                    .pointer("/payload/authorizations")
-                    .and_then(Value::as_array)
-                    .and_then(|list| {
-                        list.iter()
-                            .find(|a| a.get("is_bot") != Some(&Value::Bool(true)))
-                    })
-                    .and_then(|a| {
-                        let id = |k: &str| a.get(k).and_then(Value::as_str).map(str::to_string);
-                        Some((id("team_id")?, id("user_id")?))
-                    }),
-            },
-            _ => Envelope::Other,
-        },
-        "interactive" => Envelope::Interactive(v.get("payload").cloned().unwrap_or(Value::Null)),
-        _ => Envelope::Other,
-    };
-    Some((ack, what))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -816,24 +747,5 @@ mod tests {
         assert_eq!(got.root_view.as_deref(), Some("V0"));
         assert!(submission_from(&dm(), &form("U2", "rename"), |_| {}).is_none());
         assert!(submission_from(&dm(), &form("U1", "something"), |_| {}).is_none());
-    }
-
-    #[test]
-    fn envelopes_are_acknowledged_and_read() {
-        let (ack, what) = envelope(
-            r#"{"envelope_id":"e1","type":"events_api","payload":{"team_id":"T1","api_app_id":"A1","event":{"type":"message"}}}"#,
-        )
-        .unwrap();
-        assert_eq!(ack.as_deref(), Some(r#"{"envelope_id":"e1"}"#));
-        assert!(matches!(what, Envelope::Event { team: Some(t), .. } if t == "T1"));
-        assert_eq!(
-            envelope(r#"{"type":"hello"}"#).unwrap(),
-            (None, Envelope::Hello)
-        );
-        assert_eq!(
-            envelope(r#"{"type":"disconnect"}"#).unwrap().1,
-            Envelope::Disconnect
-        );
-        assert!(envelope("not json").is_none());
     }
 }

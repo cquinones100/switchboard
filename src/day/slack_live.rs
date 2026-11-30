@@ -5,7 +5,7 @@
 //! `message.im` and `message.mpim`. New with the Rust version, with no
 //! tmux-version file behind it.
 //!
-//! The socket is the relay's (`relay::http::socket_loop`, which acknowledges
+//! The socket is the relay's (`integrations::slack_socket::socket_loop`, which acknowledges
 //! each envelope and reconnects with backoff), with neither the relay's app
 //! nor its token: this one is yours, and what it brings only fills the view,
 //! never controls anything, so none of the relay's rules about who may ask
@@ -32,8 +32,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use serde_json::Value;
 
 use super::{Dirs, slack_api, slack_look, slack_user};
-use crate::relay::http::{Socket, socket_loop};
-use crate::relay::slack::Envelope;
+use crate::integrations::slack_socket::{Envelope, RELAY_APP_TOKEN_SERVICE, Socket, socket_loop};
 use crate::settings::{self, Key};
 use crate::util;
 
@@ -67,7 +66,7 @@ pub fn app_token() -> Option<String> {
 fn relay_token() -> Option<String> {
     match std::env::var(RELAY_TOKEN_ENV) {
         Ok(t) => Some(t.trim().to_string()).filter(|t| !t.is_empty()),
-        Err(_) => crate::platform::users_secret(crate::relay::slack::APP_TOKEN_SERVICE),
+        Err(_) => crate::platform::users_secret(RELAY_APP_TOKEN_SERVICE),
     }
 }
 

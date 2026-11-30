@@ -20,6 +20,7 @@
 pub mod github;
 pub mod linear;
 pub mod slack;
+pub mod slack_socket;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
