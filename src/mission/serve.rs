@@ -6766,7 +6766,7 @@ impl Server {
             .get("setting")
             .and_then(Value::as_str)
             .is_some_and(|k| k.starts_with("relay_send_") || k.starts_with("relay_quiet"));
-        if relay_kind && settings::is_on(settings::Key::VIEW_RELAY) {
+        if cfg!(feature = "relay") && relay_kind && settings::is_on(settings::Key::VIEW_RELAY) {
             out.push(Choice {
                 key: 'v',
                 label: "Open the Slack relay view".into(),

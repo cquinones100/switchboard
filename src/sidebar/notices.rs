@@ -44,7 +44,7 @@ pub const MARK: &str = "@notices_window";
 /// without your seeing them, the tabs whose diff finished loading while
 /// you were elsewhere, and suggestions. A source not named here goes
 /// after them.
-pub const ORDER: [&str; 14] = [
+pub const ORDER: &[&str] = &[
     "meeting",
     "slack",
     "calendar",
@@ -56,6 +56,7 @@ pub const ORDER: [&str; 14] = [
     "autopilot",
     "landed",
     "ready",
+    #[cfg(feature = "routines")]
     "routines",
     "habits",
     "behind",
@@ -811,7 +812,7 @@ mod tests {
         for source in ORDER {
             assert_ne!(
                 view_of(source).is_some(),
-                NO_VIEW.contains(&source),
+                NO_VIEW.contains(source),
                 "{source} names its view in view_of, or is in NO_VIEW"
             );
         }

@@ -60,7 +60,7 @@ impl ViewId {
     /// Every tab's reminder on a month (src/mission/reminders.rs).
     pub const REMINDERS: ViewId = ViewId("reminders");
     pub const SLACK: ViewId = ViewId("slack");
-    /// Which of the Slack relay's messages reach you (src/mission/relay_board.rs).
+    /// Which of the Slack relay's messages reach you (src/relay/board.rs).
     pub const RELAY: ViewId = ViewId("relay");
     /// The tabs closed and the past Claude sessions (src/usage/reopen.rs).
     pub const REOPEN: ViewId = ViewId("reopen");

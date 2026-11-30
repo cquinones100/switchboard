@@ -2830,7 +2830,7 @@ mod tests {
             assert_eq!(notice_choices(&notice, &[], &c), in_its_view, "{source}");
             assert!(dismisses(&notice).is_some(), "{source} is put away after");
         }
-        assert_eq!(with_a_view, 6);
+        assert_eq!(with_a_view, if cfg!(feature = "routines") { 6 } else { 5 });
         // A kind no view lists leads somewhere of its own and can be put away.
         let said = Item::new("autopilot\tsaid", "Nothing left to open");
         let choices = notice_choices(&said, &[], &c);
