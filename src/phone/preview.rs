@@ -108,9 +108,10 @@ struct Data {
     /// The two-question tab's step shown and the option chosen for each
     /// question so far (`made_up::theme_prompt`).
     theme: (usize, [Option<u64>; 2]),
-    /// A new build waiting, from the frame's tap with one: the build the
-    /// app is told of and stamped with is the clone's with `+new` after it.
-    newer: bool,
+    /// How many new builds the frame's tap with one made wait: the build
+    /// the app is told of and stamped with is the clone's with `+new<n>`
+    /// after it, a newer one each time.
+    newer: u32,
     /// What each tapped push led to, as the page reported it (`tap::line`).
     taps: Vec<String>,
 }
@@ -127,7 +128,7 @@ impl Data {
             made: 0,
             resets: 0,
             theme: (0, [None, None]),
-            newer: false,
+            newer: 0,
             taps: Vec::new(),
         }
     }
@@ -295,10 +296,9 @@ impl Preview {
     /// The build the app is told of: the clone's, or a newer one waiting.
     fn build(&self) -> String {
         let build = build_of(&self.dir);
-        if self.data().newer {
-            format!("{build}+new")
-        } else {
-            build
+        match self.data().newer {
+            0 => build,
+            n => format!("{build}+new{n}"),
         }
     }
 
@@ -667,7 +667,7 @@ async fn control(State(preview): State<Arc<Preview>>, UrlPath(what): UrlPath<Str
         // Not sent on the stream, as a page iOS froze hears nothing: the
         // app learns of it as it comes back (or at the stream's next look).
         "newer" => {
-            preview.data().newer = true;
+            preview.data().newer += 1;
             said("A new build is waiting")
         }
         "reset" => preview.change(|d| {

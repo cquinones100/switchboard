@@ -3482,8 +3482,9 @@ const backgrounded = [{ focus: async () => {}, postMessage: () => {}, navigate: 
 /// the tab even when the worker's answer is lost; without one, the page
 /// opens it from what the worker kept. Each tap's outcome is told to the
 /// computer once and written to phone.log (src/phone/tap.rs), a tap for a
-/// tab since closed showing the drawer and one over a minute old changing
-/// nothing; skipped without Node.
+/// tab since closed showing the drawer, one over a minute old changing
+/// nothing, and the address a tab closed under the page left no tap;
+/// skipped without Node.
 #[test]
 fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged() {
     let script = [
@@ -3527,6 +3528,11 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
   page.cameBack();
   await settle();
   console.log("closed=" + openNow(page));
+  // The tab open closing under the page leaves its address, which is no tap.
+  vm.runInContext(`openTab("7"); state.open = null;`, page);
+  page.cameBack();
+  await settle();
+  console.log("closed under it=" + openNow(page));
   vm.runInContext(`openTab("9")`, page);
   await tap("7");
   location.hash = "#9";
@@ -3553,6 +3559,7 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
             "again=9",
             "no build=7",
             "closed=null",
+            "closed under it=null",
             "old=9",
         ],
         "{stdout}"
@@ -3801,10 +3808,13 @@ mod preview_server {
             .unwrap()
             .to_string();
         assert_eq!(http(at, "POST", "/preview/newer", None).0, 200);
-        let newer = format!("{before}+new");
+        let newer = format!("{before}+new1");
         assert_eq!(json_of(at, "/api/me")["build"], newer.as_str());
         let (_, app) = http(at, "GET", "/app.js", None);
         assert!(app.contains(&format!("const BUILD = \"{newer}\";")));
+        // Again, a newer one still.
+        assert_eq!(http(at, "POST", "/preview/newer", None).0, 200);
+        assert_eq!(json_of(at, "/api/me")["build"], format!("{before}+new2"));
 
         assert_eq!(json_of(at, "/preview/taps")["taps"], json!([]));
         let (status, _) = http_with(

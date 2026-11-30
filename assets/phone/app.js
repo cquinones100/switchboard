@@ -264,7 +264,7 @@ function reloadIfFree() {
   fetch("/api/me", { credentials: "same-origin", headers: buildHeader(), keepalive: true }).catch(() => {});
   const tap = addressTap() || (pendingTap && pendingTap.posted) || null;
   carryTap(tap);
-  history.replaceState(null, "", "#" + (tap ? tap.tab : state.open || ""));
+  setAddress(tap ? tap.tab : state.open || "");
   location.reload();
 }
 
@@ -1623,7 +1623,7 @@ async function openTab(n) {
   while (state.chosen.length) drop(0);
   state.full = null;
   state.whole = false;
-  history.replaceState(null, "", "#" + n);
+  setAddress(n);
   slide(false, () => render());
   await loadTurns();
   const tab = current();
@@ -2720,7 +2720,7 @@ function toDrawer() {
   const overAView = history.state && history.state.view;
   if (overAView) return closePanel(() => toDrawer());
   state.open = null;
-  history.replaceState(null, "", "#");
+  setAddress("");
   render();
 }
 
@@ -3910,14 +3910,23 @@ async function openTapped(posted) {
   }
 }
 
+// The address the page put there itself (the one it opened at, then each
+// it wrote), and its history step put back to it with no view over it.
+const addressOf = (hash) => decodeURIComponent((hash || "").replace(/^#/, ""));
+let ownAddress = typeof location === "undefined" ? "" : addressOf(location.hash);
+let addressSeen = null; // { tab, at }: a tap's address, from when it was first seen
+function setAddress(tab) {
+  ownAddress = String(tab);
+  addressSeen = null;
+  history.replaceState(null, "", "#" + ownAddress);
+}
+
 // The tab the address names when something other than the page put it
-// there, which is the service worker sending it to a tapped push's tab,
-// since the page keeps its address on the tab it has open. The time it was
-// first seen stands for the tap's.
-let addressSeen = null; // { tab, at }
+// there, which is the service worker sending it to a tapped push's tab.
+// The time it was first seen stands for the tap's.
 function addressTap() {
-  const tab = decodeURIComponent((location.hash || "").slice(1));
-  if (!tab || tab === (state.open || "")) return null;
+  const tab = addressOf(location.hash);
+  if (!tab || tab === ownAddress || tab === (state.open || "")) return null;
   if (!addressSeen || addressSeen.tab !== tab) addressSeen = { tab, at: Date.now() };
   return addressSeen;
 }
@@ -4076,12 +4085,7 @@ async function start() {
   const carried = takeCarriedTap();
   const wanted = decodeURIComponent(location.hash.slice(1));
   if (wanted && state.tabs.some((t) => number(t) === wanted)) openTab(wanted);
-  else {
-    // The address kept on the tab open, so a tab it names that is gone
-    // isn't taken later for a tapped push's.
-    if (wanted && hasTabs) history.replaceState(null, "", "#");
-    render();
-  }
+  else render();
   listen();
   edgeSwipe();
   hintPanel();
