@@ -4,7 +4,7 @@
 //! worktree by `wtb`, and M-o's past sessions resumed. A stand-in `claude`
 //! in the test home's `bin` says where it ran, and Linear and GitHub are an
 //! address nothing answers on, so nothing leaves the machine; `wt` alone
-//! asks in its own terminal, a pane's.
+//! asks in its own terminal, a pane's, as `wtpr` alone does.
 
 use crate::common;
 
@@ -1197,4 +1197,123 @@ fn shape_a_new_ticket_comes_back_with_the_text_and_why_in_place_of_the_first() {
             && !s.iter().any(|l| l.contains("ticket source isn't set"))
     });
     assert_eq!(tabs(&server).len(), before, "no tab opened");
+}
+
+/// `wtpr` alone, in a pane: the repository's open PRs, yours first, each
+/// group most recently updated first, tagged `yours` and `fork`; the one
+/// picked, or a number typed that isn't listed, asked of GitHub as
+/// `wtpr <number>` asks.
+#[cfg(feature = "net")]
+#[test]
+fn wtpr_alone_lists_the_open_prs_yours_first_and_opens_the_one_picked_or_typed() {
+    use common::http::{Fake, Reply};
+    use serde_json::json;
+
+    let github = Fake::github("test-token", |request| {
+        let query = request.query();
+        if query.contains("pullRequests(states: OPEN") {
+            let pr = |number: u64, title: &str, author: &str, fork: bool| {
+                json!({ "number": number, "url": "", "title": title, "state": "OPEN",
+                        "isDraft": false, "baseRefName": "main", "headRefName": "b",
+                        "isCrossRepository": fork, "author": { "login": author } })
+            };
+            return Some(Reply::json(
+                200,
+                json!({ "data": { "viewer": { "login": "me" }, "repository": { "pullRequests": { "nodes": [
+                    pr(9, "Their change", "else", false),
+                    // Its author wrote the title: a control character in
+                    // it shows nowhere.
+                    pr(8, "My\u{7} change", "me", false),
+                    pr(7, "A contributor's change", "else", true),
+                    pr(6, "My older change", "me", true),
+                ] } } } }),
+            ));
+        }
+        query.contains("pullRequest(number").then(|| {
+            Reply::json(
+                200,
+                json!({ "data": { "repository": { "pullRequest": null } } }),
+            )
+        })
+    });
+    let server = TestServer::start_with_env(&[
+        ("GH_TOKEN", "test-token"),
+        ("SWITCHBOARD_GITHUB_GRAPHQL", &github.graphql_url()),
+        ("SWITCHBOARD_GITHUB_API", &github.url),
+    ]);
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/widgets.git",
+        ],
+    );
+    let repo = repo.canonicalize().unwrap();
+    let mut client = server.attach(120, 40);
+    client.wait_text("$");
+    let asked = |number: u64| {
+        github.seen().iter().any(|r| {
+            r.query().contains("pullRequest(number") && r.json()["variables"]["number"] == number
+        })
+    };
+    let wtpr = |extra: &str| {
+        let script = format!(
+            "{} worktree-from-pr --no-claude --cd-file {}/cd; sleep 30",
+            common::BIN,
+            server.home.display()
+        );
+        server.ok(&[
+            "new-tab",
+            "-n",
+            extra,
+            "-c",
+            repo.to_str().unwrap(),
+            "--",
+            "sh",
+            "-c",
+            &script,
+        ]);
+    };
+
+    wtpr("pick");
+    let screen = client.wait_text("#6 My older change");
+    let row = |text: &str| {
+        screen
+            .iter()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text} listed: {screen:#?}"))
+    };
+    assert!(
+        row("#8 My change") < row("#6 My older change")
+            && row("#6 My older change") < row("#9 Their change")
+            && row("#9 Their change") < row("#7 A contributor's change"),
+        "yours first, then the rest, each most recently updated first: {screen:#?}"
+    );
+    let line = |text: &str| screen[row(text)].clone();
+    assert!(line("#8 My change").contains("yours") && !line("#8 My change").contains("fork"));
+    assert!(line("#6 My older change").contains("yours fork"));
+    assert!(line("#7 A contributor's change").contains("fork"));
+    assert!(!line("#9 Their change").contains("yours"));
+    // Typing filters the list.
+    client.type_text("contributor");
+    client.wait_for("the list filtered", |s| {
+        !s.iter().any(|l| l.contains("#9 Their change"))
+            && s.iter().any(|l| l.contains("#7 A contributor's change"))
+    });
+    client.send(b"\r");
+    wait("the picked PR asked of GitHub", || asked(7));
+
+    // A number typed that isn't listed is taken too.
+    wtpr("typed");
+    client.wait_text("#6 My older change");
+    client.type_text("#123");
+    client.send(b"\r");
+    wait("the typed PR asked of GitHub", || asked(123));
 }

@@ -1695,7 +1695,10 @@ wtpr 123
 wtpr https://github.com/owner/repo/pull/123
 wtpr --untrusted 123       a worktree that runs none of its code (the default for a fork's PR, or one with someone else's commits)
 wtpr --trusted 123         someone else's PR as your own
+wtpr                       pick one of the repository's open PRs
 ```
+
+With no PR given (`--untrusted` or `--trusted` alone included), `wtpr` lists the repository's open PRs in the same picker `wt` alone draws in your terminal: the repository a bare number names, so a fork's clone lists the project's, the newest hundred, each as `#<number> <title>` with the title's control characters left out, tagged `yours` when you opened it and `fork` when it comes from a fork, yours first, each group most recently updated first. Typing filters the list; a number (`12` or `#12`) or a PR's URL typed in opens that PR on Enter when no row matches it, or at once with Alt-Enter. The one picked opens as `wtpr <number>` would, with the flag given, so a fork's, or one with someone else's commits, opens untrusted unless `--trusted` was given. Run with no terminal (a script), it prints its usage as before.
 
 `wtpr` makes the worktree on the PR's head branch, in `pr-<number>-<branch>`. Claude starts by reading the PR (its description, diff, unresolved review threads, failing checks and its Linear ticket), says where it stands and what it would do next, and changes nothing until you say; on someone else's PR it pushes nothing unless you ask. Settings' "wtpr asks where the PR stands" (`wtpr_prompt`) turned off starts Claude with no prompt. `WTPR_PROMPT` in the environment replaces the prompt, as mission control's "Start a CI loop on it in a new tab" does with `/ci-loop`.
 

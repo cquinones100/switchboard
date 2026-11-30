@@ -675,6 +675,71 @@ fn pick_ticket() -> Result<Option<String>, String> {
     Ok(Some(value.to_string()))
 }
 
+/// One of a numbered list's rows: an issue or a PR, by its number and its
+/// title, with the words that tag it.
+pub(crate) struct Numbered<'a> {
+    pub number: u64,
+    pub title: &'a str,
+    pub tags: Vec<&'static str>,
+}
+
+/// What a numbered list is called: its title, and the one it has with
+/// nothing listed, its name and its prompt.
+pub(crate) struct NumberedList {
+    title: &'static str,
+    empty: &'static str,
+    name: &'static str,
+    prompt: &'static str,
+}
+
+const ISSUES: NumberedList = NumberedList {
+    title: "Work on a GitHub issue",
+    empty: "No open issues: an issue number to work on",
+    name: "work-on-issue",
+    prompt: "Issue: ",
+};
+
+/// `wtpr` alone's list of the repository's open PRs.
+pub(crate) const PRS: NumberedList = NumberedList {
+    title: "Open a PR's worktree",
+    empty: "No open PRs: a PR number or URL to open",
+    name: "worktree-from-pr",
+    prompt: "PR: ",
+};
+
+/// `wt`'s issues and `wtpr`'s PRs, one picker for both, in the order
+/// given, as `#<number> <title>` with the title's control characters left
+/// out (its author wrote it, and a terminal acts on them), and taking what
+/// is typed in place of a pick: what was picked or typed, trimmed.
+pub(crate) fn pick_numbered(
+    list: &NumberedList,
+    rows: Vec<Numbered>,
+) -> Result<Option<String>, String> {
+    let items: Vec<PickItem> = rows
+        .into_iter()
+        .map(|row| {
+            let title: String = row.title.chars().filter(|c| !c.is_control()).collect();
+            PickItem {
+                text: format!("#{} {title}", row.number),
+                tags: row.tags.join(" "),
+                value: row.number.to_string(),
+                ..PickItem::default()
+            }
+        })
+        .collect();
+    let title = if items.is_empty() {
+        list.empty
+    } else {
+        list.title
+    };
+    let picker = Picker::new(title, items)
+        .named(list.name)
+        .prompt(list.prompt)
+        .keep_order()
+        .free();
+    Ok(alone::pick(picker)?.map(|p| p.value.trim().to_string()))
+}
+
 /// Which GitHub issue, from the repository's open ones, those assigned to
 /// you first, as M-p's "Start work on a GitHub issue" lists them, or one
 /// typed in, as `<owner>/<repo>#<number>`.
@@ -685,39 +750,20 @@ fn pick_issue(root: &Path) -> Result<Option<String>, String> {
         anyhow::Ok((repo, issues))
     })
     .map_err(|e| format!("couldn't list the open issues: {e}"))?;
-    let items: Vec<PickItem> = issues
+    let rows = issues
         .iter()
-        .map(|i| {
-            let title: String = i.title.chars().filter(|c| !c.is_control()).collect();
-            PickItem {
-                text: format!("#{} {title}", i.number),
-                tags: if i.yours {
-                    "yours".into()
-                } else {
-                    String::new()
-                },
-                value: i.number.to_string(),
-                ..PickItem::default()
-            }
+        .map(|i| Numbered {
+            number: i.number,
+            title: &i.title,
+            tags: if i.yours { vec!["yours"] } else { vec![] },
         })
         .collect();
-    let title = if items.is_empty() {
-        "No open issues: an issue number to work on"
-    } else {
-        "Work on a GitHub issue"
-    };
-    let picker = Picker::new(title, items)
-        .named("work-on-issue")
-        .prompt("Issue: ")
-        .keep_order()
-        .free();
-    let Some(picked) = alone::pick(picker)? else {
+    let Some(typed) = pick_numbered(&ISSUES, rows)? else {
         return Ok(None);
     };
-    let typed = picked.value.trim();
     let number: u64 = typed
         .strip_prefix('#')
-        .unwrap_or(typed)
+        .unwrap_or(&typed)
         .parse()
         .map_err(|_| format!("not an issue number: {typed}"))?;
     Ok(Some(format!("{repo}#{number}")))

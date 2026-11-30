@@ -1003,7 +1003,8 @@ impl Server {
             move || {
                 tokio::runtime::Handle::current().block_on(async {
                     let repo = github::repo_of(&at).await?;
-                    github::open_fork_prs(&repo, "M-p review a PR").await
+                    let prs = github::open_prs(&repo, "M-p review a PR").await?;
+                    anyhow::Ok(prs.into_iter().filter(|p| p.fork).collect::<Vec<_>>())
                 })
             },
             move |server, client, found| {
