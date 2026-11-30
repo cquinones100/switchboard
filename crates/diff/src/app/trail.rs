@@ -23,7 +23,7 @@ const KEPT: usize = 100;
 pub(super) struct Spot {
     mode: Mode,
     files: Place_,
-    reader: (usize, usize, usize),
+    reader: (usize, usize, usize, usize),
     mapper: Mapper,
     talker: Talker,
     focus: Focus,
@@ -57,7 +57,12 @@ impl App {
         Spot {
             mode: self.mode,
             files: self.place(),
-            reader: (self.reader.item, self.reader.cur, self.reader.top),
+            reader: (
+                self.reader.item,
+                self.reader.cur,
+                self.reader.top,
+                self.reader.col,
+            ),
             mapper: self.mapper.clone(),
             talker: self.talker.clone(),
             focus: self.focus,
@@ -110,6 +115,9 @@ impl App {
     /// After a key or a click: a jump keeps where it left, and nothing
     /// forward any more.
     pub(super) fn after(&mut self, before: Option<(Where, Spot)>) {
+        // A gd or gr held while a box or a filter had the keys, which the
+        // key or click may have closed.
+        self.answer_held();
         let kept = std::mem::take(&mut self.jumped);
         let Some((was, spot)) = before else {
             return;
@@ -208,10 +216,11 @@ impl App {
                     self.open_story_view();
                 }
                 if self.mode == Mode::Story {
-                    let (item, cur, top) = spot.reader;
+                    let (item, cur, top, col) = spot.reader;
                     self.reader.item = item;
                     self.reader.cur = cur;
                     self.reader.top = top;
+                    self.reader.col = col;
                     self.focus = spot.focus;
                 }
             }

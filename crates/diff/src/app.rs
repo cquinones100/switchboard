@@ -2532,8 +2532,6 @@ impl App {
         }
         let before = self.before_key(&key);
         let act = self.key_now(key);
-        // A gd or gr held while a box or a filter had the keys.
-        self.answer_held();
         self.after(before);
         self.read_view();
         act
