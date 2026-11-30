@@ -1212,16 +1212,38 @@ pub async fn pr_by_number(repo: &Repo, number: u64, source: &str) -> Result<Opti
         .and_then(|pr| serde_json::from_value(pr.clone()).ok()))
 }
 
-/// An open PR from a fork, and who opened it.
+/// One of a repository's open PRs, who opened it and whether it comes
+/// from a fork.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ForkPr {
+pub struct OpenPr {
     pub pr: PullRequest,
     pub author: String,
+    /// Opened by whoever GitHub's token is.
+    pub yours: bool,
+    /// Its head branch is in a fork, not the repository itself.
+    pub fork: bool,
 }
 
-/// The repository's open PRs from forks, the most recently updated first
-/// (the newest hundred PRs looked through).
-pub async fn open_fork_prs(repo: &Repo, source: &str) -> Result<Vec<ForkPr>> {
+/// The repository's open PRs, the most recently updated first (the hundred
+/// most recently updated looked through): `wtpr` alone lists them all, M-p's "Review
+/// a contributor's PR" the forks'.
+pub async fn open_prs(repo: &Repo, source: &str) -> Result<Vec<OpenPr>> {
+    let data = graphql(
+        &format!(
+            "query($owner: String!, $name: String!) {{ viewer {{ login }} \
+             repository(owner: $owner, name: $name) {{ \
+             pullRequests(states: OPEN, first: 100, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ \
+             nodes {{ {FIELDS} isCrossRepository author {{ login }} }} }} }} }}"
+        ),
+        json!({ "owner": repo.owner, "name": repo.name }),
+        source,
+    )
+    .await?;
+    Ok(open_prs_of(&data))
+}
+
+/// `open_prs` from GitHub's answer, in its order.
+pub fn open_prs_of(data: &Value) -> Vec<OpenPr> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Open {
@@ -1230,28 +1252,26 @@ pub async fn open_fork_prs(repo: &Repo, source: &str) -> Result<Vec<ForkPr>> {
         is_cross_repository: bool,
         author: Option<Login>,
     }
-    let data = graphql(
-        &format!(
-            "query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ \
-             pullRequests(states: OPEN, first: 100, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ \
-             nodes {{ {FIELDS} isCrossRepository author {{ login }} }} }} }} }}"
-        ),
-        json!({ "owner": repo.owner, "name": repo.name }),
-        source,
-    )
-    .await?;
-    Ok(data
-        .pointer("/repository/pullRequests/nodes")
+    let viewer = data
+        .pointer("/viewer/login")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_lowercase();
+    data.pointer("/repository/pullRequests/nodes")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|n| serde_json::from_value::<Open>(n.clone()).ok())
-        .filter(|n| n.is_cross_repository)
-        .map(|n| ForkPr {
-            pr: n.pr,
-            author: n.author.map(|a| a.login).unwrap_or_default(),
+        .map(|n| {
+            let author = n.author.map(|a| a.login).unwrap_or_default();
+            OpenPr {
+                pr: n.pr,
+                yours: !viewer.is_empty() && author.to_lowercase() == viewer,
+                author,
+                fork: n.is_cross_repository,
+            }
         })
-        .collect())
+        .collect()
 }
 
 /// An issue's title as GitHub has it now, `None` when it has no such issue
@@ -1356,6 +1376,35 @@ mod tests {
             .map(|i| (i.number, i.yours))
             .collect();
         assert_eq!(numbers, vec![(8, true), (6, true), (9, false), (7, false)]);
+    }
+
+    #[test]
+    fn open_prs_say_whose_each_is_and_whether_a_fork_s_in_github_s_order() {
+        let pr = |number: u64, author: Option<&str>, fork: bool| {
+            json!({ "number": number, "url": "", "title": "T", "state": "OPEN", "isDraft": false,
+                    "baseRefName": "main", "headRefName": "b", "isCrossRepository": fork,
+                    "author": author.map(|a| json!({ "login": a })) })
+        };
+        let data = json!({
+            "viewer": { "login": "Me" },
+            "repository": { "pullRequests": { "nodes": [
+                pr(9, Some("else"), true),
+                pr(8, Some("me"), false),
+                pr(7, None, false),
+            ] } }
+        });
+        let listed: Vec<(u64, String, bool, bool)> = open_prs_of(&data)
+            .into_iter()
+            .map(|p| (p.pr.number, p.author, p.yours, p.fork))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                (9, "else".into(), false, true),
+                (8, "me".into(), true, false),
+                (7, String::new(), false, false),
+            ]
+        );
     }
 
     #[test]

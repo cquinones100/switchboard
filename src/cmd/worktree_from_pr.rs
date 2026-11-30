@@ -18,6 +18,12 @@
 //! (worktree_from_ticket.rs), and its tab starts as every work tab does
 //! (src/cmd/work_tab.rs).
 //!
+//! With no PR given, in a terminal, it lists the repository's open PRs
+//! (`github::open_prs`, of the repository a bare number names) in the
+//! picker `wt` alone shows (`worktree_from_ticket::pick_numbered`), yours
+//! first, and opens the one picked, or a number or URL typed in, as if it
+//! had been given; with no terminal it prints its usage.
+//!
 //! A fork's PR is someone else's code, and so is a PR of the repository's
 //! own with a commit beyond the default branch that someone else wrote
 //! (`trust::others_on`, on the commits GitHub keeps for it), so by default
@@ -46,6 +52,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::cmd::worktree_from_ticket::{Numbered, PRS, pick_numbered};
 use crate::integrations::github::{self, Repo};
 use crate::mux::socket;
 use crate::worktree::{self, Given, PrDetails, shell_quote};
@@ -57,6 +64,7 @@ const FETCH: &str = "wtpr: fetch the branch";
 fn usage() -> ExitCode {
     eprintln!(
         "Usage: worktree-from-pr [--untrusted | --trusted] [path] <pr-number-or-url>\n       \
+         worktree-from-pr [--untrusted | --trusted]     pick one of the open PRs\n       \
          worktree-from-pr init <zsh|bash>\n\n\
          Examples:\n  \
          worktree-from-pr 123\n  \
@@ -399,10 +407,20 @@ pub fn main(args: Vec<String>) -> ExitCode {
         .iter()
         .filter(|a| *a != "--untrusted" && *a != "--trusted")
         .collect();
+    let picked;
     let (target, input) = match positional.as_slice() {
         [pr] => (worktree::DEFAULT_WORKTREE_DIR, pr.as_str()),
         [path, pr, ..] => (path.as_str(), pr.as_str()),
-        [] => return usage(),
+        // Nothing to draw a picker in: a script or a test waits on none.
+        [] if !std::io::stdin().is_terminal() => return usage(),
+        [] => match pick_pr() {
+            Ok(Some(pr)) => {
+                picked = pr;
+                (worktree::DEFAULT_WORKTREE_DIR, picked.as_str())
+            }
+            Ok(None) => return ExitCode::from(1),
+            Err(e) => return worktree::fail(&e),
+        },
     };
     if !worktree::looks_like_pr(input) {
         return usage();
@@ -411,6 +429,41 @@ pub fn main(args: Vec<String>) -> ExitCode {
         Ok(code) => code,
         Err(e) => worktree::fail(&e),
     }
+}
+
+/// Which of the repository's open PRs, as the one a bare number names
+/// (`numbered_repo`), so a fork's clone lists the project's: yours first,
+/// each group most recently updated first, tagged `yours` and `fork`, or
+/// a number or URL typed in.
+fn pick_pr() -> Result<Option<String>, String> {
+    let root = std::env::current_dir()
+        .ok()
+        .and_then(|d| worktree::repo_root_of(&d))
+        .ok_or("not inside a git repository: give the PR's URL, or run this from its repository")?;
+    let repo = numbered_repo(&root)?;
+    let mut prs = util::block_on(github::open_prs(&repo, "wtpr: open PRs"))
+        .map_err(|e| format!("couldn't list the open PRs: {e}"))?;
+    // Stable, so each group keeps GitHub's most recently updated first.
+    prs.sort_by_key(|p| !p.yours);
+    let rows = prs
+        .iter()
+        .map(|p| Numbered {
+            number: p.pr.number,
+            title: &p.pr.title,
+            tags: [(p.yours, "yours"), (p.fork, "fork")]
+                .into_iter()
+                .filter_map(|(on, tag)| on.then_some(tag))
+                .collect(),
+        })
+        .collect();
+    let Some(typed) = pick_numbered(&PRS, rows)? else {
+        return Ok(None);
+    };
+    let pr = typed.strip_prefix('#').unwrap_or(&typed);
+    if !worktree::looks_like_pr(pr) {
+        return Err(format!("not a PR number or URL: {typed}"));
+    }
+    Ok(Some(pr.to_string()))
 }
 
 /// Whether the PR was asked for as trusted or not: by default a fork's, or
