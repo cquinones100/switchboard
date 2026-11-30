@@ -185,27 +185,28 @@ pub fn run(
         }
     }
     // An open PR of yours already closing the issue is where its work goes
-    // on; a request that fails fails the start, as the issue's own does.
-    let (me, mut prs) = issues::wait_for(closing_prs(&repo, number)).map_err(|e| e.to_string())?;
-    // A PR closing several issues is the work of the one its branch was
-    // started for, as this clone recorded it or its `issue/<number>-` name
-    // says, never this one's to continue.
-    prs.retain(|pr| {
-        let for_another = issue_of_branch(&root, &pr.head)
-            .is_some_and(|other| !other.eq_ignore_ascii_case(&issue.reference()))
-            || crate::tickets::github::issue_number_of_branch(&pr.head)
-                .is_some_and(|n| n != number);
-        !for_another
-    });
-    // A PR's branch is fetched from, tracks and is pushed to `origin`, so
-    // where origin is another repository (a fork's clone, the issue the
-    // project's), a branch of its own starts, as before.
-    // A repository landing straight on its default branch lands no PR, so
-    // /queue-and-clean couldn't land one continued there.
-    // One whose way can't be read starts a branch of its own too.
+    // on, asked only where one could be continued: a PR's branch is fetched
+    // from, tracks and is pushed to `origin`, so not where origin is another
+    // repository (a fork's clone, the issue the project's), and not in a
+    // repository landing straight on its default branch, which lands no PR
+    // (nor one whose way can't be read); there a branch of its own starts,
+    // as before. A request that fails fails the start, as the issue's own
+    // does.
     let lands_through_prs =
         crate::repos::landing_carrying(&root).is_ok_and(|l| l.lands != crate::repos::Way::Direct);
     let on = if origin_is(&root, &repo) && lands_through_prs {
+        let (me, mut prs) =
+            issues::wait_for(closing_prs(&repo, number)).map_err(|e| e.to_string())?;
+        // A PR closing several issues is the work of the one its branch was
+        // started for, as this clone recorded it or its `issue/<number>-`
+        // name says, never this one's to continue.
+        prs.retain(|pr| {
+            let for_another = issue_of_branch(&root, &pr.head)
+                .is_some_and(|other| !other.eq_ignore_ascii_case(&issue.reference()))
+                || crate::tickets::github::issue_number_of_branch(&pr.head)
+                    .is_some_and(|n| n != number);
+            !for_another
+        });
         on_pr(prs, &me)
     } else {
         OnPr::New
@@ -365,9 +366,12 @@ pub fn run(
                     .is_empty();
             // One partway through a merge, rebase or cherry-pick can take no
             // fast-forward either.
-            if path.exists()
-                && let Err(why) = crate::trust::midway_refusal(&path)
-            {
+            if path.exists() && crate::trust::midway_refusal(&path).is_err() {
+                let why = format!(
+                    "{} holds {} partway through a merge, rebase or cherry-pick; finish or abort it there, then start the issue again",
+                    path.display(),
+                    pr.head
+                );
                 refused_in_autopilot(&why);
                 return Err(why);
             }
@@ -590,7 +594,9 @@ const CLOSING_PRS: &str = "query($owner: String!, $name: String!, $number: Int!)
 
 /// Who asks, and the open PRs that close issue `number` of `repo`.
 async fn closing_prs(repo: &github::Repo, number: u64) -> anyhow::Result<(String, Vec<ClosingPr>)> {
-    let data = github::graphql(
+    // Partial, since a closing PR of a repository the token can't read is
+    // an error of its own beside the rest, which are still read.
+    let (data, _) = github::graphql_partial(
         CLOSING_PRS,
         serde_json::json!({ "owner": repo.owner, "name": repo.name, "number": number }),
         "wt: the issue's PRs",
