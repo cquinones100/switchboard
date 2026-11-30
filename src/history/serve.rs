@@ -1,7 +1,7 @@
-//! A tab's history on the server: what the hooks and the panes' output
-//! keep (`history_hook`, `history_output`), the snapshots taken on the tick
-//! (`history_tick`), M-h opening the view (`open_history`), the view kept
-//! current as it is drawn (`history_before_draw`), and the transcript read
+//! A tab's history on the server, as the `Histories` part: what the hooks and
+//! the panes' output keep (`Histories::hook`, `Histories::touched`), the
+//! snapshots taken on its tick, M-h opening the view (`open_history`), the
+//! view kept current as it is drawn (`before_draw`), and the transcript read
 //! off the server's task (`HistoryEvent`).
 
 use std::path::PathBuf;

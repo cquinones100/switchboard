@@ -2,7 +2,7 @@
 //! and last turn, streamed as a line of JSON each time they change) and
 //! `phone-pair`, the pictures a tab's Claude showed with `look` kept for
 //! the phone, and, after the server takes over from another build, the
-//! phone app started again in its tab on this one (`phone_after_upgrade`),
+//! phone app started again in its tab on this one (`Phone::after_upgrade`),
 //! since a program a pane runs keeps the build it started with. What the
 //! phone does to a tab (`prompt`, `answer`, `stop`, `remind`, `pin`,
 //! `kill-tab -s`) is the remote front-end protocol's, src/remote/serve.rs.

@@ -1,6 +1,6 @@
 //! The server's side of the extras: each command from its key or the
 //! palette, and the keys that change what a key does before the bindings
-//! see it (`extras_key`).
+//! see it (`Extras::key`).
 //!
 //! What a popup of tmux.conf's asked for is a box over the workspace now
 //! (src/ui): a line typed in an `Ask`, a list in a `Picker`, a choice in a

@@ -2,7 +2,7 @@
 //! coordinator, the phone app's watchers, ...) is a `Part`, kept in the
 //! server's registry (`Parts`), which ticks each one, hands each its own
 //! events and asks each for its handover, so a new part is one type and one
-//! line in `Server::new` rather than a field, a tick call, an `Event` variant
+//! line in `registry` rather than a field, a tick call, an `Event` variant
 //! and a dispatch arm of its own.
 //!
 //! A part reaches the server only through a `Ctx`, a narrow set of what the

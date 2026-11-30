@@ -1,6 +1,6 @@
 //! The phone app's made-up tabs, for `switchboard phone preview`
 //! (`phone::preview`): Claude tabs in every group the sidebar has, as the
-//! server's `watch` lists them (`phone::serve`'s `phone_snapshot`), each
+//! server's `watch` lists them (`phone::serve`'s `Phone::snapshot`), each
 //! made a sidebar tab and placed, marked and worded by the same
 //! `phone::drawer` the server's go through, and a few turns each, as
 //! `phone::turns` reads them from a transcript. One waits on a question
