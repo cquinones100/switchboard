@@ -8,6 +8,8 @@
 //! palette (palette.sh) and the list of keys, and the `say` and `tip`
 //! commands.
 
+use crate::mux::part::Ctx as _;
+use crate::mux::part::CtxExt;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -210,6 +212,17 @@ impl Server {
     /// when the tab is the one in front of the client (UX 2.0 board 111);
     /// every other box goes in the middle.
     pub fn about_tab(&mut self, client: ClientId, tab: TabId, open: impl FnOnce(&mut Server)) {
+        self.about_next(client, tab);
+        open(self);
+        // A box `open` didn't open leaves nothing for the next one.
+        if let Some(c) = self.clients.get_mut(&client) {
+            c.overlays.about_next = None;
+        }
+    }
+
+    /// Marks the next box a client opens as about `tab` (`about_tab`):
+    /// its header, while the tab is the one in front.
+    pub(crate) fn about_next(&mut self, client: ClientId, tab: TabId) {
         let in_front = self
             .clients
             .get(&client)
@@ -219,11 +232,6 @@ impl Server {
             in_front.then(|| format!("tab {} · {}", self.tab_number(tab), self.tab_label(tab)));
         if let Some(c) = self.clients.get_mut(&client) {
             c.overlays.about_next = header;
-        }
-        open(self);
-        // A box `open` didn't open leaves nothing for the next one.
-        if let Some(c) = self.clients.get_mut(&client) {
-            c.overlays.about_next = None;
         }
     }
 
@@ -342,6 +350,7 @@ impl Server {
             return Handed::Left(parsed);
         }
         let mut closed = false;
+        let navigating = self.part::<crate::extras::Extras>().nav.contains(&id);
         loop {
             let Some(c) = self.clients.get_mut(&id) else {
                 return Handed::Took { only_itself: false };
@@ -352,7 +361,7 @@ impl Server {
             };
             // The key after the prefix (or C-w) is the bindings', never the
             // pictures', which pass the prefix itself on.
-            let waiting = c.prefix || self.extras.nav.contains(&id);
+            let waiting = c.prefix || navigating;
             if waiting
                 && matches!(parsed.input, Input::Key(_))
                 && top.overlay.as_any().is::<Pictures>()
@@ -648,7 +657,7 @@ impl Server {
             }
             // Said with no client attached yet: said to the first to attach.
             UiEvent::Said { client: None, text } if self.latest_client().is_none() => {
-                self.say_on_attach(text)
+                self.part_mut::<crate::extras::Extras>().say_on_attach(text)
             }
             UiEvent::Said { client, text } => self.say(client, &text),
             UiEvent::Look {
@@ -714,7 +723,7 @@ impl Server {
     /// whose pane would have the columns in front, they wait there, hidden
     /// until the tab is in front with nothing over it. In a tab running
     /// Claude, the pictures go to its channel on the phone too
-    /// (`phone_look`), wherever they show here.
+    /// (`Phone::look`), wherever they show here.
     pub fn cmd_look(
         &mut self,
         args: &[String],
@@ -785,11 +794,8 @@ impl Server {
                 Some(self.session(&c.session)?.current)
             });
         // Shown in the tab's channel on the phone too, wherever they go here.
-        self.phone_look(
-            tab,
-            files.iter().map(|(f, _)| f.clone()).collect(),
-            before_after,
-        );
+        let shown = files.iter().map(|(f, _)| f.clone()).collect();
+        crate::phone::serve::Phone::look(self, tab, shown, before_after);
         let pictures = files.iter().filter(|(_, k)| *k == Kind::Picture).count();
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
@@ -916,7 +922,7 @@ impl Server {
         }
         // The sidebar or the coordinator taken into has the keys, so a
         // chosen picture gives them up.
-        let keys_elsewhere = self.coordinator_focused(id)
+        let keys_elsewhere = self.part::<crate::coordinator::Coordinator>().focused(id)
             || self
                 .clients
                 .get(&id)
@@ -1048,7 +1054,7 @@ impl Server {
         {
             self.sidebar_leave(&session);
         }
-        self.coordinator_unfocus(client);
+        self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.unfocus(ctx, client));
     }
 
     /// Closes a client's pictures beside a pane that `which` picks.
@@ -1356,7 +1362,7 @@ impl Server {
             self.open_palette_with(client, None);
             return;
         };
-        self.notes_off_task(
+        self.in_background(
             move || {
                 crate::notes::socket::send(&notes, "palette")
                     .ok()
@@ -1364,7 +1370,7 @@ impl Server {
                     .map(|front| (front, notes))
             },
             move |server, front| {
-                if server.clients.contains_key(&client) {
+                if server.clients().contains_key(&client) {
                     server.open_palette_with(client, front);
                 }
             },
@@ -1381,11 +1387,12 @@ impl Server {
         }
         let here = self.current_pane(client)?;
         let tab = self.panes.get(&here)?.tab;
-        (self.notes_in_tab(tab) == Some(here)).then(|| crate::notes::serve::socket_of(here))
+        (self.with(|p: &mut crate::notes::serve::Notes, ctx| p.in_tab(ctx, tab)) == Some(here))
+            .then(|| crate::notes::serve::socket_of(here))
     }
 
     /// The palette, with what Notes in front answered (`front`).
-    fn open_palette_with(
+    pub(crate) fn open_palette_with(
         &mut self,
         client: ClientId,
         front: Option<(crate::notes::socket::InFront, std::path::PathBuf)>,
@@ -1403,10 +1410,12 @@ impl Server {
             &self.bindings,
             on("github"),
             on("linear"),
-            &self.plugin_views(),
+            &self.part::<crate::usage::Usage>().plugin_views(),
         );
         palette::for_this_build(&mut entries, crate::dev::build_is_from_clone());
-        let listed = self.diff_palette(client);
+        let listed = self
+            .part::<crate::diff::serve::Diff>()
+            .palette(self, client);
         entries.retain(|e| listed(&e.action));
         // Reviewing a contributor's PR only in a repository with the skill.
         let reviews = self
@@ -1418,8 +1427,9 @@ impl Server {
         let code = crate::mux::keys::Action::View(crate::views::Command::OpenCode);
         let code_view = on("code_view");
         entries.retain(|e| code_view || e.action != code);
-        if self.autopilot.mode.on {
-            palette::autopilot_on(&mut entries, &self.autopilot.mode.note);
+        let mode = self.autopilot_mode();
+        if mode.on {
+            palette::autopilot_on(&mut entries, &mode.note);
         }
         let recent = palette::read_recent();
         let entries = palette::recent_first(entries, &recent);
@@ -1474,7 +1484,11 @@ impl Server {
             if let Some(n) = notes.get(picked.index) {
                 palette::remember(&picked.value, &picked.query, learn);
                 match &n.pick {
-                    palette::NotesPick::WorkNote(note) => server.work_note(client, note.clone()),
+                    palette::NotesPick::WorkNote(note) => {
+                        server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                            this.note(ctx, client, note.clone())
+                        })
+                    }
                     palette::NotesPick::Run(name) => {
                         if let Some(socket) = &socket {
                             crate::notes::serve::tell_at(socket.clone(), format!("run {name}"))
@@ -1487,12 +1501,12 @@ impl Server {
                 return;
             };
             palette::remember(&picked.value, &picked.query, learn);
-            server.count_pick(entry);
+            server.part_mut::<crate::usage::Usage>().count_pick(entry);
             // Over mission control, a pick that isn't one of its views runs
             // in the pane it was opened over, once it has closed; one that
             // reads the view in front keeps it while a view is.
             let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::View(c) if c.reads_view_in_front())
-                && server.view_shown_in_mission(client);
+                && crate::views::Views::shown_in_mission(server, client);
             if server.mission_open(client) && !entry.action.in_mission() && !reads_the_view {
                 server.mission_close(client);
             }
@@ -1685,7 +1699,7 @@ impl Server {
     fn close_pane_keeping(&mut self, client: ClientId, pane: PaneId, keep_tab: bool) {
         // Notes beside a pane goes back to its own tab instead (notes-open.sh
         // away, src/notes/serve.rs).
-        if self.notes_close(pane) {
+        if self.with(|p: &mut crate::notes::serve::Notes, ctx| p.close(ctx, pane)) {
             return;
         }
         let running = self.running(pane);
@@ -1717,7 +1731,7 @@ impl Server {
             return;
         };
         // Notes brought beside it doesn't count: left alone, it would go
-        // home and take the tab with it (notes_orphan).
+        // home and take the tab with it (Notes::orphan).
         let is_tabs_last_pane = self.tabs.get(&slot.tab).is_some_and(|t| {
             let notes_beside = t.opts.get("@notes_beside").map(String::as_str) == Some("1")
                 && t.opts.get("@notes").map(String::as_str) != Some("1");

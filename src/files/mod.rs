@@ -861,7 +861,7 @@ pub async fn follow(tx: UnboundedSender<Event>) {
         };
         state = kept;
         for event in events {
-            if tx.send(Event::Files(event)).is_err() {
+            if tx.send(Event::to::<serve::Files>(event)).is_err() {
                 return;
             }
         }

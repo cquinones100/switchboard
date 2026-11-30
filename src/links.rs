@@ -29,7 +29,7 @@
 //! any security agent) before it runs, which can take seconds; a link with
 //! no profile chosen goes to the running browser at once. So whatever opens
 //! a link says where it is going (`opening_words`) until the browser comes to
-//! the front (`open_url_watched`): the server through `Server::open_link`,
+//! the front (`open_url_watched`): the server through `Views::open_link`,
 //! mission control under its busy box, the notes app and the pager on their
 //! message lines. Nothing else calls `open_url` or `open_in_background`
 //! (tests/it/links.rs checks).

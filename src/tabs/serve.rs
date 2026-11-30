@@ -7,6 +7,7 @@
 //! `Event::TabLookup`, so neither a focus nor a draw ever waits on the
 //! network or starts a process.
 
+use crate::mux::part::CtxExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -174,7 +175,7 @@ impl Server {
                 .get(&tab_id)
                 .is_some_and(|t| t.opts.contains_key(super::beside::OPTION))
             {
-                self.on_task_soon(move |server| server.beside_check(tab_id));
+                self.soon(move |server| server.beside_check(tab_id));
             }
             if let Some(name) = self.session_of_tab(tab_id).map(|s| s.name.clone()) {
                 self.dirty_session(&name);
@@ -654,13 +655,20 @@ impl Server {
         if !in_front {
             return;
         }
-        if let Some(view) = self.marked_in(tab, crate::views::PR_VIEW) {
+        if let Some(view) =
+            self.part::<crate::views::Views>()
+                .marked_in(self, tab, crate::views::PR_VIEW)
+        {
             self.kill_pane(view);
-            self.view_command(client, crate::views::Command::PrView);
+            self.with(|p: &mut crate::views::Views, ctx| {
+                p.command(ctx, client, crate::views::Command::PrView)
+            });
         }
-        if let Some(diff) = self.diff_here(client) {
+        if let Some(diff) = self.part::<crate::diff::serve::Diff>().here(self, client) {
             self.kill_pane(diff);
-            self.diff_command(client, crate::diff::Command::Diff);
+            self.with(|p: &mut crate::diff::serve::Diff, ctx| {
+                p.command(ctx, client, crate::diff::Command::Diff)
+            });
         }
     }
 

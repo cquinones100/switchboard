@@ -1,6 +1,6 @@
 //! People's photos on the server: what was loaded of each, and a load off
 //! the task for one not yet asked for, so whatever draws an avatar asks
-//! `Server::photo` on every draw and gets the photo once it is there,
+//! `Photos::photo` on every draw and gets the photo once it is there,
 //! every client drawn again as one arrives. A photo held is loaded again
 //! once it is due, when its cache's `KEEP` runs out, `RETRY_MS`
 //! after an old one kept because fetching it again failed, the one held
@@ -13,7 +13,8 @@ use std::sync::Arc;
 use image::RgbaImage;
 
 use super::{Loaded, Store, Who};
-use crate::mux::server::{Event, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::Event;
 use crate::{settings, util};
 
 /// How long after a failed fetch the photo is asked for again.
@@ -36,49 +37,54 @@ pub enum PhotosEvent {
     Failed(Who),
 }
 
-impl Server {
+impl Part for Photos {
+    fn name(&self) -> &'static str {
+        "photos"
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<PhotosEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Photos {
     /// Someone's photo for an avatar, `None` until it has loaded, for
     /// someone without one, and while the `photos` setting is off.
-    pub fn photo(&mut self, who: &Who) -> Option<Arc<RgbaImage>> {
+    pub fn photo(&mut self, ctx: &mut dyn Ctx, who: &Who) -> Option<Arc<RgbaImage>> {
         if !settings::is_on("photos") {
             return None;
         }
         let now = util::now_ms();
-        let (shown, due) = match self.photos.held.get(who) {
+        let (shown, due) = match self.held.get(who) {
             Some((photo, due)) => (photo.clone(), *due <= now),
             None => {
-                let waiting = self
-                    .photos
-                    .failed
-                    .get(who)
-                    .is_some_and(|at| now - at < RETRY_MS);
+                let waiting = self.failed.get(who).is_some_and(|at| now - at < RETRY_MS);
                 (None, !waiting)
             }
         };
-        if due
-            && !self.photos.loading.contains(who)
-            && tokio::runtime::Handle::try_current().is_ok()
-        {
-            self.photos.loading.insert(who.clone());
-            let tx = self.tx.clone();
+        if due && !self.loading.contains(who) && tokio::runtime::Handle::try_current().is_ok() {
+            self.loading.insert(who.clone());
+            let tx = ctx.queue();
             let who = who.clone();
             tokio::spawn(async move {
                 let event = match super::load(&Store::here(), &who).await {
                     Ok(loaded) => PhotosEvent::Loaded(who, loaded),
                     Err(_) => PhotosEvent::Failed(who),
                 };
-                let _ = tx.send(Event::Photos(event));
+                let _ = tx.send(Event::to::<Photos>(event));
             });
         }
         shown
     }
 
-    pub(crate) fn photos_event(&mut self, event: PhotosEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: PhotosEvent) {
         let now = util::now_ms();
         match event {
             PhotosEvent::Loaded(who, loaded) => {
-                self.photos.loading.remove(&who);
-                self.photos.failed.remove(&who);
+                self.loading.remove(&who);
+                self.failed.remove(&who);
                 let due = now
                     + if loaded.fresh_for.is_zero() {
                         RETRY_MS
@@ -86,29 +92,23 @@ impl Server {
                         loaded.fresh_for.as_millis() as i64
                     };
                 let photo = loaded.photo.map(Arc::new);
-                let changed = photo.is_some()
-                    || self
-                        .photos
-                        .held
-                        .get(&who)
-                        .is_some_and(|(held, _)| held.is_some());
-                self.photos.held.insert(who, (photo, due));
+                let changed =
+                    photo.is_some() || self.held.get(&who).is_some_and(|(held, _)| held.is_some());
+                self.held.insert(who, (photo, due));
                 if changed {
                     // Mission control's snapshot holds the photos it draws.
-                    self.mission_changed();
-                    for c in self.clients.values_mut() {
-                        c.dirty = true;
-                    }
+                    ctx.mission_changed();
+                    ctx.redraw_everywhere();
                 }
             }
             PhotosEvent::Failed(who) => {
-                self.photos.loading.remove(&who);
+                self.loading.remove(&who);
                 // One held (its cache emptied underneath) waits as one
                 // never loaded does.
-                if let Some((_, due)) = self.photos.held.get_mut(&who) {
+                if let Some((_, due)) = self.held.get_mut(&who) {
                     *due = now + RETRY_MS;
                 }
-                self.photos.failed.insert(who, now);
+                self.failed.insert(who, now);
             }
         }
     }

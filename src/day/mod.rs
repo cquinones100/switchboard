@@ -3,11 +3,11 @@
 //! notes written for you (the morning's standup), with the notifications
 //! each gives.
 //!
-//! The server keeps a `Day` and calls `Server::day_tick` on every tick:
+//! The server keeps a `Day` as a part the registry ticks (src/mux/part/):
 //! anything that reaches out (the calendar feed, Slack through Claude's
 //! connector, GitHub and Linear for the standup, `claude -p` for its
 //! summary, git for your commits) runs in a background task
-//! that answers with `Event::Day`, and what mission control and the sidebar
+//! that answers with its `Event::Part`, and what mission control and the sidebar
 //! read (the Calendar and Slack views' `ViewData`, the notifications) is
 //! worked out on the tick from small files and kept, so nothing on the
 //! drawing path waits on the network or a process.
@@ -37,7 +37,7 @@ pub mod changes;
 pub mod ical;
 pub mod new_notes;
 pub mod rrule;
-mod serve;
+pub mod serve;
 pub mod slack;
 pub mod slack_api;
 pub mod slack_emoji;

@@ -393,6 +393,16 @@ pub fn apps_round_ends() -> bool {
 }
 
 impl Server {
+    /// A cell's size in the pixels pictures are drawn in: the terminal's
+    /// answer when asked, else what its window's pixels make, else the
+    /// VT340's.
+    pub fn picture_cell(&self) -> (u16, u16) {
+        self.terminal
+            .asked_cell
+            .or(self.terminal.cell)
+            .unwrap_or(super::sixel::STAND_IN)
+    }
+
     /// What the terminals showing a pane's session get, for an app in the
     /// pane to draw by (`show @graphics`): `kitty` where one gets kitty's
     /// pictures, `sixel` where one gets sixel or may once it answers DA1,

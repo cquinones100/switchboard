@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use super::train::{self, Told};
 use crate::mux::PaneId;
-use crate::mux::server::{Event, Server};
+use crate::mux::part::{Ctx, Part};
 
 /// How often a repository's queue is stepped, `SWITCHBOARD_MERGE_QUEUE_POLL`
 /// seconds for the tests.
@@ -56,33 +56,33 @@ pub enum MergeQueueEvent {
     },
 }
 
-impl Server {
+impl Part for MergeQueue {
+    fn name(&self) -> &'static str {
+        "merge queue"
+    }
+
     /// The merge queue's part of the tick.
-    pub fn merge_queue_tick(&mut self) {
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
         if !runs() || tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        let due: Vec<(PathBuf, String, Option<String>)> = self
-            .sources
-            .landing
+        let due: Vec<(PathBuf, String, Option<String>)> = ctx
+            .landing()
             .repos
             .iter()
             .filter(|r| r.target.is_none() && r.prs.busy())
-            .filter(|r| !self.merge_queue.running.contains(&r.common))
+            .filter(|r| !self.running.contains(&r.common))
             .filter(|r| {
-                self.merge_queue
-                    .stepped
+                self.stepped
                     .get(&r.common)
                     .is_none_or(|at| at.elapsed() >= poll())
             })
             .filter_map(|r| Some((r.common.clone(), r.repo.clone()?, r.branch.clone())))
             .collect();
         for (common, repo, branch) in due {
-            self.merge_queue.running.insert(common.clone());
-            self.merge_queue
-                .stepped
-                .insert(common.clone(), Instant::now());
-            let tx = self.tx.clone();
+            self.running.insert(common.clone());
+            self.stepped.insert(common.clone(), Instant::now());
+            let tx = ctx.to::<MergeQueue>();
             let handle = tokio::runtime::Handle::current();
             tokio::task::spawn_blocking(move || {
                 let last_merge =
@@ -122,25 +122,28 @@ impl Server {
                 // A step that failed may have merged on GitHub before it
                 // failed (its fetch after the merge), recording nothing.
                 let merged = told.is_err() || last_merge(&common) != before;
-                let _ = tx.send(Event::MergeQueue(MergeQueueEvent::Stepped {
+                tx.send(MergeQueueEvent::Stepped {
                     common,
                     told,
                     merged,
-                }));
+                });
             });
         }
     }
 
-    pub fn merge_queue_event(&mut self, event: MergeQueueEvent) {
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        let Ok(event) = event.downcast::<MergeQueueEvent>() else {
+            return;
+        };
         let MergeQueueEvent::Stepped {
             common,
             told,
             merged,
-        } = event;
-        self.merge_queue.running.remove(&common);
+        } = *event;
+        self.running.remove(&common);
         // Main moved on GitHub: counted at once, not on the hour.
         if merged {
-            self.behind_check();
+            ctx.with(|b: &mut crate::mux::behind::Behind, ctx| b.check(ctx));
         }
         // A failed step is in the queue's file already (`failed`).
         if let Ok(told) = told {
@@ -149,14 +152,11 @@ impl Server {
                     continue;
                 };
                 let now = crate::util::now_ms();
-                let _ = self
-                    .agents
-                    .set_option(pane, "@agent_phase", Some(&t.words), now);
-                let _ = self
-                    .agents
-                    .set_option(pane, "@agent_loop", Some("queue"), now);
+                let agents = ctx.agents_mut();
+                let _ = agents.set_option(pane, "@agent_phase", Some(&t.words), now);
+                let _ = agents.set_option(pane, "@agent_loop", Some("queue"), now);
             }
         }
-        self.redraw_everywhere();
+        ctx.redraw_everywhere();
     }
 }

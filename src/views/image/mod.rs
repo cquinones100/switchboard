@@ -43,9 +43,11 @@ use serde_json::{Value, json};
 use crate::diff::in_place::IN_PLACE;
 use crate::integrations::{github, linear};
 use crate::mux::graphics;
-use crate::mux::server::{ClientId, Event as ServerEvent, Server};
+use crate::mux::part::{Ctx, CtxExt};
+use crate::mux::server::{ClientId, Event as ServerEvent};
 use crate::notes::images::{self, Picture};
 use crate::ui::Confirm;
+use crate::views::Views;
 use crate::views::ViewsEvent;
 use crate::{paths, settings, util};
 
@@ -655,79 +657,78 @@ fn exe() -> String {
         .unwrap_or_else(|| "switchboard".into())
 }
 
-impl Server {
+impl Views {
     /// M-p's "View the branch's PR description as an image" (`ticket`
     /// false) and "View the branch's Linear ticket as an image": opened in
     /// place of the pane, or closed when asked for again from it or from
     /// the pane it stands in for, as tmux.conf's binding checked
     /// `@in_place` first.
-    pub fn image_view(&mut self, client: ClientId, ticket: bool) {
+    pub fn image_view(&mut self, ctx: &mut dyn Ctx, client: ClientId, ticket: bool) {
         let (tool, service) = if ticket {
             (TICKET_TOOL, "linear")
         } else {
             (PR_TOOL, "github")
         };
         if !settings::is_on(service) {
-            self.service_off(client, service);
+            self.service_off(ctx, client, service);
             return;
         }
-        let Some(pane) = self.current_pane(client) else {
+        let Some(pane) = ctx.current_pane(client) else {
             return;
         };
-        if let Some(open) = self.tool_for(pane).filter(|t| {
-            self.panes
+        if let Some(open) = ctx.tool_for(pane).filter(|t| {
+            ctx.panes()
                 .get(t)
                 .and_then(|s| s.opts.get(IN_PLACE))
                 .is_some_and(|v| v == tool)
         }) {
-            self.kill_pane(open);
+            ctx.kill_pane(open);
             return;
         }
-        let Some((tab, dir)) = self
-            .panes
-            .get(&pane)
-            .map(|s| (s.tab, self.pane_dir(pane).unwrap_or_else(paths::home)))
+        let Some((tab, dir)) = ctx
+            .pane(pane)
+            .map(|s| (s.tab, ctx.pane_dir(pane).unwrap_or_else(paths::home)))
         else {
             return;
         };
         let mut command = vec![exe(), "pr-image".into()];
         if ticket {
-            let Some(id) = self.ticket_here(tab, &dir) else {
-                self.say(Some(client), "No Linear ticket in this branch or tab name");
+            let Some(id) = self.ticket_here(ctx, tab, &dir) else {
+                ctx.say(Some(client), "No Linear ticket in this branch or tab name");
                 return;
             };
             command.extend(["--ticket".into(), id]);
         } else {
             command.push(dir.to_string_lossy().into_owned());
         }
-        match self.open_in_place(pane, tool, command, Some(client)) {
+        match ctx.open_in_place(pane, tool, command, Some(client)) {
             Ok(view) => {
                 // Its pane alone sends the terminal pictures, as
                 // pane-in-place.sh set allow-passthrough for it.
-                if let Some(slot) = self.panes.get_mut(&view) {
+                if let Some(slot) = ctx.pane_mut(view) {
                     slot.opts.insert("@allow_passthrough".into(), "1".into());
                 }
             }
-            Err(e) => self.say(Some(client), &format!("Couldn't open the image view: {e}")),
+            Err(e) => ctx.say(Some(client), &format!("Couldn't open the image view: {e}")),
         }
     }
 
     /// M-p's "Clear the PR and ticket image cache": the copies, the pages
     /// drawn and the text last read removed after a yes, off the server's
     /// task, and said once they are.
-    pub fn clear_image_cache(&mut self, client: ClientId) {
-        self.ask(
+    pub fn clear_image_cache(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        ctx.ask(
             client,
             Confirm::new("Clear the PR and ticket image cache?"),
             |server, client, yes| {
                 if !yes {
                     return;
                 }
-                let tx = server.tx.clone();
+                let tx = server.queue();
                 tokio::task::spawn_blocking(move || {
                     Cache::here().clear();
                     let text = "The PR and ticket image cache is cleared.".to_string();
-                    let _ = tx.send(ServerEvent::Views(ViewsEvent::Say { client, text }));
+                    let _ = tx.send(ServerEvent::to::<Views>(ViewsEvent::Say { client, text }));
                 });
             },
         );

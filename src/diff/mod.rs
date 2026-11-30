@@ -27,7 +27,7 @@ use std::process::ExitCode;
 pub mod ahead;
 pub mod host;
 pub mod in_place;
-mod serve;
+pub mod serve;
 
 pub use switchboard_diff::{app, clear, git, highlight, order, sides, story, tell};
 use switchboard_plugin_api::Plugin;

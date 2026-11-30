@@ -156,53 +156,17 @@ pub enum Event {
     Sources(crate::sources::Answer),
     /// The overlays' timers (src/ui).
     Ui(crate::ui::UiEvent),
-    /// What the usage views' work off the task found (src/usage).
-    Usage(crate::usage::UsageEvent),
-    /// The calendar, Slack and the notes written for you answered (src/day).
-    Day(crate::day::DayEvent),
     /// The sidebar's timers (src/sidebar).
     Sidebar(crate::sidebar::SidebarEvent),
-    /// The rest of a key that starts work, back from off the task
-    /// (src/cmd/work.rs).
-    Work(crate::cmd::work::WorkEvent),
     /// Mission control's timers and background work (src/mission).
     Mission(crate::mission::MissionEvent),
-    /// What the views' lookups found (src/views).
-    Views(crate::views::ViewsEvent),
-    /// A look for a new release answered (src/update).
-    Update(crate::update::UpdateEvent),
-    /// What a look at your files' repository found (src/files).
-    Files(crate::files::FilesEvent),
-    /// The rest of what a Notes key does, back from off the task
-    /// (src/notes/serve.rs).
-    Notes(crate::notes::serve::NotesEvent),
-    /// What autopilot found off the task (src/autopilot).
-    Autopilot(crate::autopilot::AutopilotEvent),
     /// The check of a new build to restart on answered (src/mux/upgrade.rs).
     Upgrade(super::upgrade::UpgradeEvent),
-    /// A person's photo loaded, or failed to (src/photos).
-    Photos(crate::photos::PhotosEvent),
-    /// A Slack workspace's emoji loaded, or failed to (src/day/slack_emoji).
-    SlackEmojis(crate::day::slack_emoji::SlackEmojisEvent),
-    /// A transcript read for a tab's history (src/history).
-    History(crate::history::serve::HistoryEvent),
-    /// A picture's file looked at, or a piece of it drawn as sixel, off
-    /// the task (src/mux/sixel).
-    Sixel(super::sixel::SixelEvent),
-    /// The hold keeping the computer awake taken, off the task (src/awake).
-    Awake(crate::awake::serve::AwakeEvent),
-    /// A routine's directory checked, off the task (src/routines).
-    Routines(crate::routines::RoutinesEvent),
-    /// A repository's landed worktrees swept, off the task
-    /// (src/worktree_sweep).
-    Sweep(crate::worktree_sweep::serve::SweepEvent),
-    /// The phone app's watchers due what changed (src/phone).
-    Phone(crate::phone::serve::PhoneEvent),
-    /// Work for a remote front-end's command done off the task
-    /// (src/remote/serve.rs).
-    Remote(crate::remote::serve::RemoteEvent),
-    /// A merge queue's step answered (src/merge_queue).
-    MergeQueue(crate::merge_queue::serve::MergeQueueEvent),
+    /// Something to run on the server's task, sent from off it
+    /// (`CtxExt::off_task`).
+    Run(super::part::Run),
+    /// One of a part's events, for the part of that type (src/mux/part.rs).
+    Part(std::any::TypeId, Box<dyn std::any::Any + Send>),
     Tick,
     Quit,
 }
@@ -566,9 +530,6 @@ pub struct Server {
     pub bindings: Bindings,
     /// What each pane's Claude is doing (src/agent).
     pub agents: crate::agent::Agents,
-    /// Who holds and waits for the queue's slots, as the stand-ins in the
-    /// panes told it (src/slots).
-    pub slots: crate::slots::Board,
     /// What GitHub and the landing queue say of each tab (src/facts.rs),
     /// written by the sources, read by the sidebar.
     pub facts: crate::facts::Facts,
@@ -586,14 +547,15 @@ pub struct Server {
     /// came, by its source and id, looked up as its source's list or the
     /// history changes rather than on every draw.
     pub notice_came: HashMap<(String, String), i64>,
+    /// Every notification of the last two weeks, by day, and whether a
+    /// write of its changed days is under way (src/sidebar/history.rs).
+    pub notice_history: crate::sidebar::history::History,
+    pub(crate) notice_history_writing: bool,
     /// What each tab is called and the color it wears (src/tabs).
     pub tab_names: crate::tabs::TabNames,
     /// What GitHub and Linear say for the views, and the lookups behind
     /// `facts` (src/sources).
     pub sources: crate::sources::Sources,
-    /// The coordinator, a Claude session in a pane no tab holds
-    /// (src/coordinator).
-    pub coordinator: crate::coordinator::Coordinator,
     pub(super) next_tab: u32,
     pub(super) next_pane: u32,
     pub quit: bool,
@@ -625,15 +587,6 @@ pub struct Server {
     pub(super) persist: super::persist::Persist,
     /// What the overlays keep across clients: the tips shown (src/ui).
     pub ui: crate::ui::Ui,
-    /// How the workspace is used: habits, resources, sessions, closed tabs,
-    /// plugins (src/usage).
-    pub usage: crate::usage::Usage,
-    /// Your day: the calendar, Slack, the notes written for you (src/day).
-    pub day: crate::day::Day,
-    /// People's photos for their avatars, as they load (src/photos).
-    pub photos: crate::photos::Photos,
-    /// A Slack workspace's own emoji, as they load (src/day/slack_emoji).
-    pub slack_emojis: crate::day::slack_emoji::SlackEmojis,
     /// The sidebar's state: what was read of each pane's Claude, each
     /// session's focus and cursor, where each client's was drawn
     /// (src/sidebar).
@@ -641,36 +594,14 @@ pub struct Server {
     /// Mission control's state across clients: the worktrees the Work map
     /// lists (src/mission).
     pub mission: crate::mission::MissionState,
-    /// Each client's search everything, as its sources answer (src/views).
-    pub views: crate::views::Views,
-    /// The look for a new release, and its box (src/update).
-    pub update: crate::update::Updates,
-    /// Your files' repository: a question waiting (src/files).
-    pub files: crate::files::serve::Files,
-    /// The clients waiting on C-w's next key (src/extras).
-    pub extras: crate::extras::Extras,
-    /// Autopilot (src/autopilot).
-    pub autopilot: crate::autopilot::Autopilot,
     /// The computer kept awake while tabs work (src/awake).
-    pub awake: crate::awake::Awake,
-    /// The landed worktrees swept (src/worktree_sweep).
-    pub sweep: crate::worktree_sweep::serve::Sweep,
-    /// The merge queues' steps (src/merge_queue).
-    pub merge_queue: crate::merge_queue::serve::MergeQueue,
-    /// The phone app's watchers (src/phone).
-    pub phone: crate::phone::serve::Phone,
-    /// The routines and their runs (src/routines).
-    pub routines: crate::routines::Routines,
+    /// The parts, ticked and handed their events in order (src/mux/part.rs).
+    pub parts: super::part::Parts,
     /// What the terminal attached last says of itself: its cell's size
     /// (src/mux/terminal.rs).
     pub terminal: super::terminal::Terminal,
     /// A restart on a new build under way (src/mux/upgrade.rs).
     pub(super) upgrade: super::upgrade::Upgrade,
-    /// The pictures panes' programs gave the terminal, and those drawn as
-    /// sixel (src/mux/sixel).
-    pub sixel: super::sixel::Sixel,
-    /// What each pane's Claude session did, for its tab's history (src/history).
-    pub history: crate::history::Histories,
 }
 
 // ── Running it ──────────────────────────────────────────────────────────────
@@ -800,11 +731,11 @@ async fn run(handover: Option<PathBuf>) -> Result<()> {
     for p in &problems {
         eprintln!("keys.json: {p}");
     }
-    server.note_at_start(&problems);
+    server
+        .part_mut::<crate::extras::Extras>()
+        .note_at_start(&problems);
     server.sidebar_load();
     server.notice_history_load();
-    // The headers' ages, before any tab is laid out.
-    server.status_tick();
     match handed {
         Some(handed) => super::upgrade::adopt(&mut server, handed),
         None => super::persist::restore(&mut server),
@@ -1328,14 +1259,14 @@ impl Server {
             clients: BTreeMap::new(),
             bindings: Bindings::default(),
             agents: crate::agent::Agents::default(),
-            slots: crate::slots::Board::default(),
             facts: crate::facts::Facts::default(),
             notices: BTreeMap::new(),
             notice_changed: HashMap::new(),
             notice_came: HashMap::new(),
+            notice_history: Default::default(),
+            notice_history_writing: false,
             tab_names: Default::default(),
             sources: Default::default(),
-            coordinator: Default::default(),
             opening_beside: false,
             plans_looked_for: Default::default(),
             next_tab: 1,
@@ -1349,26 +1280,11 @@ impl Server {
             presence_asked: None,
             persist: Default::default(),
             ui: Default::default(),
-            usage: Default::default(),
-            day: Default::default(),
-            photos: Default::default(),
-            slack_emojis: Default::default(),
             sidebar: Default::default(),
             mission: Default::default(),
-            views: Default::default(),
-            update: Default::default(),
-            files: Default::default(),
-            extras: Default::default(),
             terminal: Default::default(),
-            autopilot: Default::default(),
-            awake: Default::default(),
-            sweep: Default::default(),
-            merge_queue: Default::default(),
-            phone: Default::default(),
-            routines: Default::default(),
-            history: Default::default(),
+            parts: super::part::registry(),
             upgrade: Default::default(),
-            sixel: super::sixel::Sixel::new(),
         }
     }
 
@@ -1385,11 +1301,11 @@ impl Server {
         }
         // The phone's watchers are sent what changed after anything but a
         // key, and their own sending.
-        if !matches!(
-            event,
-            Event::Input(..) | Event::FlushInput(_) | Event::Phone(_)
-        ) {
-            self.phone_changed();
+        if !matches!(event, Event::Input(..) | Event::FlushInput(_))
+            && !matches!(event, Event::Part(id, _) if id == std::any::TypeId::of::<crate::phone::serve::Phone>()
+            )
+        {
+            self.with(|p: &mut crate::phone::serve::Phone, ctx| p.changed(ctx));
         }
         match event {
             Event::Attach {
@@ -1430,7 +1346,7 @@ impl Server {
                 // Never answered: its connection is kept for what changes
                 // (src/phone).
                 if args.first().is_some_and(|a| a == "watch") && args.len() == 1 {
-                    self.phone_watch(reply);
+                    self.with(|p: &mut crate::phone::serve::Phone, ctx| p.watch(ctx, reply));
                     return;
                 }
                 // Answered once the option the phone sent has run, which
@@ -1448,7 +1364,9 @@ impl Server {
                     && !matches!(args.get(1).map(String::as_str), Some("--help" | "-h"))
                 {
                     match self.phone_tab_args(&args[1..], pane.as_deref()) {
-                        Ok((kind, pane)) => self.phone_tab_asked(&kind, pane, reply),
+                        Ok((kind, pane)) => {
+                            crate::phone::serve::Phone::tab_asked(self, &kind, pane, reply)
+                        }
                         Err(why) => {
                             let _ = reply.send(Answer::Reply(Reply::fail(why)));
                         }
@@ -1460,7 +1378,9 @@ impl Server {
                 if args.first().is_some_and(|a| a == "claude-tab")
                     && !matches!(args.get(1).map(String::as_str), Some("--help" | "-h"))
                 {
-                    self.remote_claude_tab_asked(&args[1..], reply);
+                    self.with(|this: &mut crate::remote::serve::Remote, ctx| {
+                        this.claude_tab_asked(ctx, &args[1..], reply)
+                    });
                     return;
                 }
                 // Answered once its file is read, off this task.
@@ -1475,7 +1395,9 @@ impl Server {
                 if args.first().is_some_and(|a| a == "autopilot-start")
                     && !matches!(args.get(1).map(String::as_str), Some("--help" | "-h"))
                 {
-                    self.autopilot_start_asked(&args, by_hand, reply);
+                    self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                        this.start_asked(ctx, &args, by_hand, reply)
+                    });
                     return;
                 }
                 let answer = self.command(&args, &cwd, pane.as_deref(), stdin.as_deref(), by_hand);
@@ -1511,55 +1433,24 @@ impl Server {
             Event::TabLookup(answer) => self.tab_lookup(answer),
             Event::Sources(answer) => self.source_answer(answer),
             Event::Ui(event) => self.ui_event(event),
-            Event::Usage(event) => self.usage_event(event),
-            Event::Day(event) => self.day_event(event),
             Event::Sidebar(event) => self.sidebar_event(event),
-            Event::Work(event) => self.work_event(event),
             Event::Mission(event) => self.mission_event(event),
-            Event::Views(event) => self.views_event(event),
-            Event::Update(event) => self.update_event(event),
-            Event::Files(event) => self.files_event(event),
-            Event::Notes(event) => self.notes_event(event),
-            Event::Autopilot(event) => self.autopilot_event(event),
             Event::Upgrade(event) => self.upgrade_event(event),
-            Event::Photos(event) => self.photos_event(event),
-            Event::SlackEmojis(event) => self.slack_emojis_event(event),
-            Event::History(event) => self.history_event(event),
-            Event::Sixel(event) => self.sixel_event(event),
-            Event::Awake(event) => self.awake_event(event),
-            Event::Sweep(event) => self.sweep_event(event),
-            Event::Phone(event) => self.phone_event(event),
-            Event::Remote(event) => self.remote_event(event),
-            Event::MergeQueue(event) => self.merge_queue_event(event),
-            Event::Routines(event) => self.routines_event(event),
+            Event::Part(id, event) => self.part_event(id, event),
+            Event::Run(run) => run(self),
             Event::Tick => {
                 self.reload_settings_if_changed();
-                self.sixel_tick();
-                self.reload_keys_if_changed();
-                self.status_tick();
+                self.with(|p: &mut crate::extras::Extras, ctx| p.reload_keys_if_changed(ctx));
                 self.ask_presence();
                 self.refresh_names();
                 self.sources_tick();
-                self.day_tick();
                 self.sidebar_tick();
-                self.slots_tick();
                 super::persist::tick(self);
-                self.usage_tick();
                 self.mission_tick();
-                self.diff_tick();
-                self.update_tick();
-                self.files_tick();
-                self.behind_tick();
-                self.autopilot_tick();
-                self.coordinator_tick();
-                self.routines_tick();
-                self.awake_check();
-                self.sweep_tick();
-                self.merge_queue_tick();
                 self.statusline_tick();
                 self.unprompted_tick();
-                self.history_tick();
                 self.notice_history_tick();
+                self.parts_tick();
             }
             Event::Quit => self.quit = true,
         }
@@ -1581,9 +1472,9 @@ impl Server {
                 let notices = slot.pane.process(&bytes);
                 let tab = slot.tab;
                 self.sidebar.output(id);
-                self.history_output(id);
+                self.part_mut::<crate::history::Histories>().touched(id);
                 if !allowed {
-                    self.forget_images(id);
+                    self.part_mut::<super::sixel::Sixel>().forget_images(id);
                 }
                 let mut graphics = Vec::new();
                 for notice in notices {
@@ -1593,10 +1484,12 @@ impl Server {
                         TermNotice::Title(_) | TermNotice::Bell => {}
                     }
                 }
-                self.take_graphics(id, tab, graphics);
+                self.with(|s: &mut super::sixel::Sixel, ctx| {
+                    s.take_graphics(ctx, id, tab, graphics)
+                });
                 self.dirty_tab(tab);
-                if self.is_coordinator(id) {
-                    self.coordinator_output();
+                if self.part::<crate::coordinator::Coordinator>().is(id) {
+                    self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.output(ctx));
                 }
             }
             PaneEvent::Exited(id, generation, code) => {
@@ -1635,7 +1528,7 @@ impl Server {
         // The phone's drawer offers Close tab as phone_close_tabs says, and
         // the app buzzes as phone_haptics does and draws Mermaid as
         // phone_mermaid does.
-        self.phone_changed();
+        self.with(|p: &mut crate::phone::serve::Phone, ctx| p.changed(ctx));
         // The tabs opened for work follow "Land without asking" as it
         // changes, a tab's own menu deciding for it meanwhile.
         let land = crate::settings::is_on("land_without_asking");
@@ -2286,7 +2179,7 @@ impl Server {
     pub fn remove_pane(&mut self, pane: PaneId) {
         // Whichever way it goes, a pane parked behind a tool included, the
         // links you gave its Claude go with it (src/views/given.rs).
-        self.views.given.forget(pane);
+        self.notify(move |v: &mut crate::views::Views, _| v.given.forget(pane));
         // A tool in a pane's place gives the place back (src/diff/in_place.rs).
         if self.give_place_back(pane) {
             return;
@@ -2294,8 +2187,7 @@ impl Server {
         let Some(slot) = self.panes.remove(&pane) else {
             return;
         };
-        self.history.forget(pane);
-        self.phone.looks.remove(&pane);
+        self.parts_pane_closed(pane);
         let tab_id = slot.tab;
         let Some(tab) = self.tabs.get_mut(&tab_id) else {
             return;
@@ -2315,11 +2207,11 @@ impl Server {
             self.dirty_tab(tab_id);
             // Notes left alone in a tab it was brought beside goes home
             // (src/notes/serve.rs).
-            self.notes_orphan(tab_id);
+            self.with(|p: &mut crate::notes::serve::Notes, ctx| p.orphan(ctx, tab_id));
         } else {
             // Its last pane: what it showed is the closing's last screen.
             let shot = crate::usage::shots::Shot::of_pane(&slot.pane);
-            self.keep_closing_screen(tab_id, shot);
+            self.notify(move |u: &mut crate::usage::Usage, _| u.keep_closing_screen(tab_id, shot));
             self.remove_tab(tab_id);
         }
     }
@@ -2327,16 +2219,17 @@ impl Server {
     /// Ends every pane of a tab and takes it out.
     pub fn kill_tab(&mut self, tab: TabId) {
         let shot = self
-            .closing_screen_pane(tab)
+            .part::<crate::usage::Usage>()
+            .closing_screen_pane(self, tab)
             .and_then(|p| self.panes.get(&p))
             .and_then(|slot| crate::usage::shots::Shot::of_pane(&slot.pane));
-        self.keep_closing_screen(tab, shot);
+        self.notify(move |u: &mut crate::usage::Usage, _| u.keep_closing_screen(tab, shot));
         let panes = self.panes_with_parked(tab);
         for p in panes {
             if let Some(mut slot) = self.panes.remove(&p) {
                 slot.pane.kill();
             }
-            self.views.given.forget(p);
+            self.notify(move |v: &mut crate::views::Views, _| v.given.forget(p));
         }
         self.remove_tab(tab);
     }
@@ -2346,12 +2239,16 @@ impl Server {
     fn remove_tab(&mut self, tab: TabId) {
         let closed_in = self.tab_path(tab).map(Path::to_path_buf);
         self.take_tab_out(tab);
-        self.sweep_after_close(closed_in);
+        self.with(|s: &mut crate::worktree_sweep::serve::Sweep, ctx| s.after_close(ctx, closed_in));
     }
 
     fn take_tab_out(&mut self, tab: TabId) {
-        self.tab_closing(tab);
-        self.autopilot_tab_closing(tab);
+        self.notify(move |p: &mut crate::usage::Usage, ctx| p.tab_closing(ctx, tab));
+        // Its options as it closes, since autopilot may be told once the
+        // tab is gone (a tab it closes itself).
+        if let Some(opts) = self.tabs.get(&tab).map(|t| t.opts.clone()) {
+            self.notify(move |this: &mut crate::autopilot::Autopilot, _| this.tab_closing(&opts));
+        }
         self.tabs.remove(&tab);
         if self.notices.contains_key(crate::agent::READY_SOURCE) {
             self.ready_notices();
@@ -2814,8 +2711,8 @@ impl Server {
         if let Some(tab) = self.session(&name).map(|s| s.current) {
             self.agent_focus(tab);
         }
-        self.update_attached(id);
-        self.extras_attached(id);
+        self.with(|u: &mut crate::update::Updates, ctx| u.attached(ctx, id));
+        self.with(|p: &mut crate::extras::Extras, ctx| p.attached(ctx, id));
     }
 
     /// A terminal a server handed over as it replaced itself with a new
@@ -3501,12 +3398,13 @@ impl Server {
         match parsed.input {
             Input::Key(key) => self.key(id, key, &parsed.raw, held),
             Input::Mouse(m) => {
-                if !self.coordinator_mouse(id, m) {
+                if !self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.mouse(ctx, id, m)) {
                     self.mouse(id, m);
                 }
             }
             Input::Paste(text) => {
-                if self.coordinator_paste(id, &text) {
+                if self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.paste(ctx, id, &text))
+                {
                     return;
                 }
                 if self.sidebar_paste(id, &text) {
@@ -3566,7 +3464,7 @@ impl Server {
         }
         // C-w's next key, Alt-arrows with pane_arrows off, and Option's
         // characters where it isn't Alt (src/extras).
-        let fate = self.extras_key(id, key);
+        let fate = self.with(|p: &mut crate::extras::Extras, ctx| p.key(ctx, id, key));
         if fate == crate::extras::KeyFate::Taken {
             return;
         }
@@ -3584,7 +3482,8 @@ impl Server {
             && let Some(action) = self.bindings.root.get(&key).cloned()
             && self.sidebar_resize_pressed(id, &action)
         {
-            self.count_key(&key.notation());
+            self.part_mut::<crate::usage::Usage>()
+                .count_key(&key.notation());
             return;
         }
         if fate == crate::extras::KeyFate::Bindings
@@ -3594,9 +3493,10 @@ impl Server {
             // C-w, pressed all the time in shells and editors, isn't one of
             // the habits' keys, as tmux.conf counted it nowhere.
             if action != Action::Extra(crate::extras::Command::PaneNav) {
-                self.count_key(&key.notation());
+                self.part_mut::<crate::usage::Usage>()
+                    .count_key(&key.notation());
             }
-            self.coordinator_action(id, &action);
+            self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.action(ctx, id, &action));
             if let Action::SelectTab(n) = action {
                 self.select_tab_key(id, n);
                 return;
@@ -3616,7 +3516,7 @@ impl Server {
             return;
         }
         // The coordinator while it has the keys (src/coordinator).
-        if self.coordinator_key(id, key, raw) {
+        if self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.key(ctx, id, key, raw)) {
             return;
         }
         if self.sidebar_key(id, key, raw) {
@@ -3672,7 +3572,7 @@ impl Server {
         // say so once, as settings.sh bound every key tagged #github or
         // #linear to the service's tip.
         if let Some(service) = crate::integrations::tagged_off(action.tags()) {
-            self.service_off(id, service);
+            self.with(|p: &mut crate::views::Views, ctx| p.service_off(ctx, id, service));
             return;
         }
         let after = action.clone();
@@ -3861,7 +3761,9 @@ impl Server {
             Action::NextIdle => self.next_idle(id),
             Action::FocusClaude => self.focus_claude(current_tab),
             Action::CopyReply => self.copy_reply(id, current_tab),
-            Action::History => self.open_history(id),
+            Action::History => {
+                self.with(|h: &mut crate::history::Histories, ctx| h.open_history(ctx, id))
+            }
             Action::TogglePin => self.toggle_pin(current_tab),
             Action::Palette => self.open_palette(id),
             Action::ToggleTheme => self.toggle_theme(id),
@@ -3874,13 +3776,25 @@ impl Server {
             | Action::WorkOnPr
             | Action::WorkOnNote
             | Action::WorkOnIssue
-            | Action::ContinueShaping => self.work_action(id, action, pane),
-            Action::ReviewPr => self.review_pr(id, pane),
+            | Action::ContinueShaping => {
+                self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.action(ctx, id, action, pane)
+                })
+            }
+            Action::ReviewPr => self
+                .with(|this: &mut crate::cmd::work::StartWork, ctx| this.review_pr(ctx, id, pane)),
             Action::TryBranch => self.try_branch(id, pane),
-            Action::ShapeNote => self.shape_note(id, false),
-            Action::ShapeNewTicket => self.shape_note(id, true),
-            Action::PrImage => self.image_view(id, false),
-            Action::TicketImage => self.image_view(id, true),
+            Action::ShapeNote => self.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                this.shape_note(ctx, id, false)
+            }),
+            Action::ShapeNewTicket => self
+                .with(|this: &mut crate::cmd::work::StartWork, ctx| this.shape_note(ctx, id, true)),
+            Action::PrImage => {
+                self.with(|v: &mut crate::views::Views, ctx| v.image_view(ctx, id, false))
+            }
+            Action::TicketImage => {
+                self.with(|v: &mut crate::views::Views, ctx| v.image_view(ctx, id, true))
+            }
             Action::MissionControl => self.toggle_mission(id),
             Action::FindTab => {
                 // Doing what the jump tip teaches marks it shown.
@@ -3899,26 +3813,33 @@ impl Server {
             Action::TabStatus => self.tab_status_menu(id, current_tab),
             Action::TabTitle => self.show_tab_title(id, current_tab),
             Action::TabPrs => self.pick_from_tab_prs(id, current_tab),
-            Action::ReopenLastTab => self.reopen_last(id),
-            Action::View(command) => self.view_command(id, command),
-            Action::Diff(command) => self.diff_command(id, command),
-            Action::SlackRelay => self.slack_relay(true),
-            Action::StopSlackRelay => self.slack_relay(false),
-            Action::PhoneApp => self.phone_app("start"),
-            Action::StopPhoneApp => self.phone_app("stop"),
-            Action::TestPhonePush => self.phone_app("test"),
-            Action::Update(command) => self.update_command(id, command),
-            Action::Files(command) => self.files_command(id, command),
+            Action::ReopenLastTab => {
+                self.with(|p: &mut crate::usage::Usage, ctx| p.reopen_last(ctx, id))
+            }
+            // A part's command, run in its part (src/mux/part.rs).
+            Action::View(_)
+            | Action::Diff(_)
+            | Action::Update(_)
+            | Action::Files(_)
+            | Action::Notes(_)
+            | Action::Extra(_)
+            | Action::Autopilot(_)
+            | Action::Routines(_) => {
+                if let Some(part) = super::part::owner(&action) {
+                    self.run_part_command(part, id, action, pane);
+                }
+            }
+            Action::SlackRelay => crate::relay::serve::slack_relay(true),
+            Action::StopSlackRelay => crate::relay::serve::slack_relay(false),
+            Action::PhoneApp => crate::phone::serve::app("start"),
+            Action::StopPhoneApp => crate::phone::serve::app("stop"),
+            Action::TestPhonePush => crate::phone::serve::app("test"),
             Action::Upgrade => self.latest_asked(id),
             Action::HideBuildRow => self.build_steps_hide(id),
             Action::RestoreLayout => {
                 self.restore_layout_asked(super::persist::Asker::Client(id), None)
             }
-            Action::KeepAwake => self.awake_by_hand(id),
-            Action::Notes(command) => self.notes_command(id, command, pane),
-            Action::Extra(command) => self.extras_command(id, command, pane),
-            Action::Autopilot(command) => self.autopilot_command(id, command, pane),
-            Action::Routines(command) => self.routines_command(id, command),
+            Action::KeepAwake => self.with(|a: &mut crate::awake::Awake, ctx| a.by_hand(ctx, id)),
             // The context-menu key is the sidebar's (`sidebar_before_action`)
             // or passed on to the pane by `key`; picked from the palette, it
             // opens mission control's or the Notifications window's menu, as
@@ -3932,7 +3853,9 @@ impl Server {
             }
             // Taken by `sidebar_before_action`.
             Action::FocusSidebar | Action::ToggleSidebar => {}
-            Action::Coordinator => self.coordinator_toggle(id),
+            Action::Coordinator => {
+                self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.toggle(ctx, id))
+            }
         }
         self.sidebar_after_action(id, side_focused, &after);
     }
@@ -4711,10 +4634,10 @@ impl Server {
     fn draw_now(&mut self, id: ClientId) {
         self.mission_before_draw(id);
         self.trail_sync(id);
-        self.history_before_draw(id);
+        self.with(|h: &mut crate::history::Histories, ctx| h.before_draw(ctx, id));
         self.pictures_before_draw(id);
         self.looks_before_draw(id);
-        self.coordinator_before_draw(id);
+        self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.before_draw(ctx, id));
         let Some(c) = self.clients.get(&id) else {
             return;
         };
@@ -4726,7 +4649,8 @@ impl Server {
             None => Default::default(),
         };
         // The coordinator over the tab, under any box (src/coordinator).
-        self.coordinator_draw(&mut frame, id);
+        self.part::<crate::coordinator::Coordinator>()
+            .draw(self, &mut frame, id);
         // How pictures and pill ends reach this terminal
         // (src/mux/graphics.rs).
         use super::graphics;
@@ -4740,7 +4664,7 @@ impl Server {
         // Where a terminal needs them, the pictures' and the half circles'
         // cells as the panes drew them, before anything is drawn over them
         // (src/mux/sixel).
-        let pictures = self.pictures_drawn(&frame, &panes, way, ends);
+        let pictures = super::sixel::Sixel::pictures_drawn(self, &frame, &panes, way, ends);
         let beside = self.boxes_beside(&session);
         let c = self.clients.get_mut(&id).expect("checked above");
         frame.cover_links(|frame| c.overlays.draw(frame, beside));
@@ -4750,12 +4674,10 @@ impl Server {
         // panes' own, and the server's images'), once everything over the
         // panes is drawn.
         if let Some(drawn) = &pictures {
-            self.fix_ends(&mut frame, drawn, ends);
+            self.with(|s: &mut super::sixel::Sixel, ctx| s.fix_ends(ctx, &mut frame, drawn, ends));
         }
-        self.place_pictures(
-            &mut frame,
-            pictures.filter(|_| way == graphics::Protocol::Sixel),
-        );
+        let drawn = pictures.filter(|_| way == graphics::Protocol::Sixel);
+        self.with(|s: &mut super::sixel::Sixel, ctx| s.place_pictures(ctx, &mut frame, drawn));
         // A terminal that draws no pictures gets their cells blank, never
         // as the placeholder's box (src/mux/graphics.rs).
         if graphics::pictures_blank(&term) {
@@ -4921,7 +4843,9 @@ impl Server {
                     && let Some(spare) = super::beside::spare_of(spread, area)
                 {
                     let pr = crate::settings::is_on("github") && self.tab_pr(s.current).is_some();
-                    let ticket = self.ticket_known(s.current);
+                    let ticket = self
+                        .part::<crate::views::Views>()
+                        .ticket_known(self, s.current);
                     let rows = super::beside::rows(pr, ticket);
                     let (keyed, last) = super::beside::lines(&self.bindings, &rows);
                     let hover = match c.header_hover {
@@ -4961,7 +4885,9 @@ impl Server {
         let mut header_keys = super::header::Keys::new();
         if let Some(area) = header_at {
             let mut header = self.tab_header(s.current);
-            (header.history_open, header.viewing) = self.history_shown(c.id, s.current);
+            (header.history_open, header.viewing) = self
+                .part::<crate::history::Histories>()
+                .shown(self, c.id, s.current);
             // With the sidebar hidden, its buttons at the header's left end.
             if !self.sidebar_shown(&s.name) {
                 header.nav = Some(self.header_nav(s));

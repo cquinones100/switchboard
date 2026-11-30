@@ -1,6 +1,6 @@
 //! The server's side of the extras: each command from its key or the
 //! palette, and the keys that change what a key does before the bindings
-//! see it (`extras_key`).
+//! see it (`Extras::key`).
 //!
 //! What a popup of tmux.conf's asked for is a box over the workspace now
 //! (src/ui): a line typed in an `Ask`, a list in a `Picker`, a choice in a
@@ -22,7 +22,8 @@ use crate::mission::ask::Ask;
 use crate::mission::{Mission, Opening, ViewId};
 use crate::mux::input::{self, Key, KeyCode, Mods};
 use crate::mux::keys::Action;
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::server::ClientId;
 use crate::mux::{Direction, PaneId, TabId};
 use crate::ui::{Menu, MenuOption, Outcome, PickItem, Picker};
 use crate::{paths, platform, settings, util, worktree};
@@ -74,12 +75,38 @@ fn is_off(key: &str) -> bool {
     settings::cached(key) == Some(Value::Bool(false))
 }
 
-impl Server {
+impl Part for Extras {
+    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
+    fn commands(&self) -> Vec<crate::mux::keys::Action> {
+        crate::extras::Command::all()
+            .into_iter()
+            .map(crate::mux::keys::Action::Extra)
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: crate::mux::server::ClientId,
+        action: crate::mux::keys::Action,
+        pane: Option<crate::mux::PaneId>,
+    ) {
+        if let crate::mux::keys::Action::Extra(command) = action {
+            self.command(ctx, client, command, pane);
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "the rest of the keys"
+    }
+}
+
+impl Extras {
     /// A key before the bindings: `C-w`'s next key, Alt-arrows with
     /// pane_arrows off, and the characters Option types where it isn't
     /// Alt, which bring their tip once and go on to the pane.
-    pub fn extras_key(&mut self, client: ClientId, key: Key) -> KeyFate {
-        if self.extras.nav.remove(&client) {
+    pub fn key(&mut self, ctx: &mut dyn Ctx, client: ClientId, key: Key) -> KeyFate {
+        if self.nav.remove(&client) {
             let dir = match key.code {
                 KeyCode::Char('h') => Some(Direction::Left),
                 KeyCode::Char('j') => Some(Direction::Down),
@@ -88,7 +115,7 @@ impl Server {
                 _ => None,
             };
             if let Some(dir) = dir.filter(|_| key.mods.is_empty()) {
-                self.act(client, Action::SelectPane(dir));
+                ctx.act(client, Action::SelectPane(dir));
                 return KeyFate::Taken;
             }
             // C-w twice: the pane gets one, which tmux.conf left no way to
@@ -106,9 +133,9 @@ impl Server {
         // first, as tmux.conf's is_vim passed them on to Neovim.
         if arrow
             && key.mods == Mods::ALT
-            && matches!(self.bindings.root.get(&key), Some(Action::SelectPane(_)))
+            && matches!(ctx.bindings().root.get(&key), Some(Action::SelectPane(_)))
             && (is_off("pane_arrows")
-                || self.pane_takes_keys(client, self.current_pane(client), false))
+                || Self::pane_takes_keys(ctx, client, ctx.current_pane(client), false))
         {
             return KeyFate::ToPane;
         }
@@ -120,27 +147,29 @@ impl Server {
         // is named. Not while the sidebar has the keys. Never easy
         // mode's Cmd chords, which reach only a pane that takes them.
         if matches!(
-            self.bindings.root.get(&key),
+            ctx.bindings().root.get(&key),
             Some(Action::Resize(Direction::Left | Direction::Right, _))
         ) && !crate::mux::passthrough::is_cmd_key(&key)
-            && !self
-                .clients
+            && !ctx
+                .clients()
                 .get(&client)
-                .is_some_and(|c| self.sidebar.focused(&c.session))
-            && self.takes_resize_key(
-                self.current_pane(client),
+                .is_some_and(|c| ctx.sidebar_focused(&c.session))
+            && Self::takes_resize_key(
+                ctx,
+                ctx.current_pane(client),
                 &key,
-                self.bindings.root.get(&key),
+                ctx.bindings().root.get(&key),
             )
         {
             // Counted as the bound key it is, as the bindings count one.
-            self.count_key(&key.notation());
+            ctx.part_mut::<crate::usage::Usage>()
+                .count_key(&key.notation());
             return KeyFate::ToPane;
         }
         // M-T showing the title (reopen_tab_key off) with the tab_title
         // setting off too reaches the pane as it is.
-        let shows_title = self
-            .bindings
+        let shows_title = ctx
+            .bindings()
             .root
             .get(&key)
             .is_some_and(|a| a.clone().pressed(!is_off("reopen_tab_key")) == Action::TabTitle);
@@ -150,9 +179,9 @@ impl Server {
         if let KeyCode::Char(c) = key.code
             && key.mods.is_empty()
             && OPTION_CHARS.contains(&c)
-            && !self.tip_was_seen("option-alt")
+            && !ctx.tip_was_seen("option-alt")
         {
-            self.tip("option-alt", Some(client));
+            ctx.tip("option-alt", Some(client));
         }
         KeyFate::Bindings
     }
@@ -161,30 +190,30 @@ impl Server {
     /// that attaches: what keys.json has that couldn't be used, and a
     /// tmux.conf of your own it no longer reads.
     pub fn note_at_start(&mut self, keys_problems: &[String]) {
-        self.extras.keys_seen = keys_modified();
+        self.keys_seen = keys_modified();
         if !keys_problems.is_empty() {
-            self.extras.on_attach.push(format!(
+            self.on_attach.push(format!(
                 "Some of ~/.config/switchboard/keys.json couldn't be used:\n\n{}",
                 keys_problems.join("\n")
             ));
         }
         if paths::config_dir().join("tmux.conf").exists() {
-            self.extras.on_attach.push(OLD_TMUX_CONF.to_string());
+            self.on_attach.push(OLD_TMUX_CONF.to_string());
         }
     }
 
     /// Reads keys.json again when it has changed (or gone) since it was
     /// last read, and says what of it couldn't be used.
-    pub fn reload_keys_if_changed(&mut self) {
+    pub fn reload_keys_if_changed(&mut self, ctx: &mut dyn Ctx) {
         let seen = keys_modified();
-        if seen == self.extras.keys_seen {
+        if seen == self.keys_seen {
             return;
         }
-        self.extras.keys_seen = seen;
+        self.keys_seen = seen;
         let (bindings, problems) = crate::mux::keys::Bindings::load();
-        self.bindings = bindings;
+        ctx.set_bindings(bindings);
         if !problems.is_empty() {
-            self.say_for(
+            ctx.say_for(
                 None,
                 &format!(
                     "Some of ~/.config/switchboard/keys.json couldn't be used:\n\n{}",
@@ -197,119 +226,132 @@ impl Server {
 
     /// Something to say to the next client to attach, when none is.
     pub fn say_on_attach(&mut self, text: String) {
-        self.extras.on_attach.push(text);
+        self.on_attach.push(text);
     }
 
     /// A client attached: what the server had to say as it started, said.
-    pub fn extras_attached(&mut self, client: ClientId) {
-        let notes = std::mem::take(&mut self.extras.on_attach);
+    pub fn attached(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let notes = std::mem::take(&mut self.on_attach);
         if !notes.is_empty() {
-            self.say_for(Some(client), &notes.join("\n\n"), 20);
+            ctx.say_for(Some(client), &notes.join("\n\n"), 20);
         }
     }
 
     /// A command, from its key or the palette.
-    pub fn extras_command(&mut self, client: ClientId, command: Command, pane: Option<PaneId>) {
+    pub fn command(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        command: Command,
+        pane: Option<PaneId>,
+    ) {
         for (tag, service) in [("github", "github"), ("linear", "linear")] {
             if command.tags().contains(&tag) && !settings::is_on(service) {
-                self.service_off(client, service);
+                ctx.with(|p: &mut crate::views::Views, ctx| p.service_off(ctx, client, service));
                 return;
             }
         }
         match command {
             Command::RenameTab => {
-                if let Some(tab) = self.client_tab(client) {
-                    self.rename_tab(client, tab);
+                if let Some(tab) = Self::client_tab(ctx, client) {
+                    ctx.rename_tab(client, tab);
                 }
             }
-            Command::GoToTab => self.ask_tab_number(client),
-            Command::PaneNav => self.pane_nav(client, pane),
-            Command::Mission(view) => self.mission_view(client, view),
-            Command::Notifications => self.go_to_notifications(client),
+            Command::GoToTab => self.ask_tab_number(ctx, client),
+            Command::PaneNav => self.pane_nav(ctx, client, pane),
+            Command::Mission(view) => self.mission_view(ctx, client, view),
+            Command::Notifications => self.go_to_notifications(ctx, client),
             Command::Habits => {
-                let lines = self.habits_report();
-                self.open(
+                let lines = ctx.part::<crate::usage::Usage>().habits_report(ctx);
+                ctx.open(
                     client,
                     Box::new(TextBox::new("How you use Switchboard", lines)),
                     None,
                 );
             }
-            Command::SendReply => self.send_reply(client),
-            Command::UpdateMain => self.update_main(client, pane),
-            Command::UpdateTarget => self.update_target(client, pane),
+            Command::SendReply => self.send_reply(ctx, client),
+            Command::UpdateMain => self.update_main(ctx, client, pane),
+            Command::UpdateTarget => self.update_target(ctx, client, pane),
             Command::CheckSetup => self.run_setup(
+                ctx,
                 client,
                 "Switchboard setup, checked",
                 vec!["setup".into(), "--check".into()],
             ),
-            Command::SetupPart => self.setup_part(client),
-            Command::OpenPrNumber => self.open_pr_number(client, pane),
-            Command::OpenTicketId => self.open_ticket_id_typed(client, pane),
+            Command::SetupPart => self.setup_part(ctx, client),
+            Command::OpenPrNumber => self.open_pr_number(ctx, client, pane),
+            Command::OpenTicketId => self.open_ticket_id_typed(ctx, client, pane),
             Command::AwsLogin => {
                 if let Some(pane) = pane {
-                    self.open_beside(pane, "@aws_login", vec!["aws-login".into()], AWS_PERCENT);
+                    ctx.with(|p: &mut crate::views::Views, ctx| {
+                        p.open_beside(
+                            ctx,
+                            pane,
+                            "@aws_login",
+                            vec!["aws-login".into()],
+                            AWS_PERCENT,
+                        )
+                    });
                 }
             }
             // With the view off, M-/ is the pane's.
             Command::Keys if is_off("view_keys") => {
-                self.key_back_to_pane(client, &Action::Extra(command));
+                self.key_back_to_pane(ctx, client, &Action::Extra(command));
             }
-            Command::Keys => self.open_mission(client, Opening::View("keys".into())),
+            Command::Keys => ctx.open_mission(client, Opening::View("keys".into())),
             // With the filter off, M-R is the pane's.
             Command::SidebarRepo if is_off("sidebar_repo_filter") => {
-                self.key_back_to_pane(client, &Action::Extra(command));
+                self.key_back_to_pane(ctx, client, &Action::Extra(command));
             }
             Command::SidebarAll if is_off("sidebar_repo_filter") => {
-                self.say(
+                ctx.say(
                     Some(client),
                     "The sidebar repository filter is off in Settings (sidebar_repo_filter).",
                 );
             }
-            Command::SidebarRepo => self.sidebar_pick_repo(client),
+            Command::SidebarRepo => ctx.sidebar_pick_repo(client),
             Command::SidebarSelect if is_off("sidebar_select") => {
-                self.say(
+                ctx.say(
                     Some(client),
                     "Selecting several tabs is off in Settings (sidebar_select).",
                 );
             }
-            Command::SidebarSelect => self.sidebar_select_start(client),
+            Command::SidebarSelect => ctx.sidebar_select_start(client),
             Command::TabTrail => {
-                if let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) {
-                    self.sidebar_trail_menu(client, &session);
+                if let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) {
+                    ctx.sidebar_trail_menu(client, &session);
                 }
             }
-            Command::MissionViews => self.sidebar_views_menu(client),
+            Command::MissionViews => ctx.sidebar_views_menu(client),
             Command::DefaultWidth => {
-                let tab = self
-                    .client_tab(client)
-                    .filter(|t| self.own_width(*t).is_some());
+                let tab = Self::client_tab(ctx, client).filter(|t| ctx.own_width(*t).is_some());
                 if let Some(tab) = tab {
-                    self.set_own_width(tab, None);
+                    ctx.set_own_width(tab, None);
                 }
                 let words = if tab.is_some() {
                     "This tab takes the default width again."
                 } else {
                     "This tab already takes the default width."
                 };
-                self.say(Some(client), words);
+                ctx.say(Some(client), words);
             }
             Command::SidebarDefaultWidth => {
                 // A width kept with sidebar_resize off stays for when it is
                 // on again.
-                let session = self.clients.get(&client).map(|c| c.session.clone());
+                let session = ctx.clients().get(&client).map(|c| c.session.clone());
                 let words = if !settings::is_on("sidebar_resize") {
                     "Resizing the sidebars is off in Settings (sidebar_resize)."
-                } else if session.is_some_and(|name| self.sidebar_set_width(&name, None)) {
+                } else if session.is_some_and(|name| ctx.sidebar_set_width(&name, None)) {
                     "The sidebar takes the default width again."
                 } else {
                     "The sidebar already takes the default width."
                 };
-                self.say(Some(client), words);
+                ctx.say(Some(client), words);
             }
             Command::SidebarAll => {
-                if let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) {
-                    self.sidebar_set_repo(&session, None);
-                    self.say(Some(client), "Sidebar: every repository");
+                if let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) {
+                    ctx.sidebar_set_repo(&session, None);
+                    ctx.say(Some(client), "Sidebar: every repository");
                 }
             }
         }
@@ -318,36 +360,36 @@ impl Server {
     /// A key whose setting is off reaches the pane in front as it is, as
     /// tmux.conf's `send-keys` gave it back: the key pressed alone that is
     /// bound to `action`.
-    pub fn key_back_to_pane(&mut self, client: ClientId, action: &Action) {
-        let mut keys: Vec<Key> = self
-            .bindings
+    pub fn key_back_to_pane(&mut self, ctx: &mut dyn Ctx, client: ClientId, action: &Action) {
+        let mut keys: Vec<Key> = ctx
+            .bindings()
             .root
             .iter()
             .filter(|(_, a)| *a == action)
             .map(|(k, _)| *k)
             .collect();
         keys.sort_by_key(Key::notation);
-        if let (Some(key), Some(pane)) = (keys.first().copied(), self.current_pane(client)) {
-            self.key_to_pane(pane, key);
+        if let (Some(key), Some(pane)) = (keys.first().copied(), ctx.current_pane(client)) {
+            self.key_to_pane(ctx, pane, key);
         }
     }
 
     /// The tab in front in the client's session.
-    fn client_tab(&self, client: ClientId) -> Option<TabId> {
-        let session = &self.clients.get(&client)?.session;
-        Some(self.session(session)?.current)
+    fn client_tab(ctx: &dyn Ctx, client: ClientId) -> Option<TabId> {
+        let session = &ctx.clients().get(&client)?.session;
+        Some(ctx.session(session)?.current)
     }
 
     /// A pane's own directory (never its tab's `@tab_dir`, someone else's
     /// PR, since a tab may start in it), your home when it can't be read.
-    fn dir_or_home(&self, pane: Option<PaneId>) -> PathBuf {
-        pane.and_then(|p| self.pane_own_dir(p))
+    fn dir_or_home(ctx: &dyn Ctx, pane: Option<PaneId>) -> PathBuf {
+        pane.and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home)
     }
 
     /// Writes a key to a pane as the program there reads it.
-    fn key_to_pane(&mut self, pane: PaneId, key: Key) {
-        if let Some(slot) = self.panes.get_mut(&pane) {
+    fn key_to_pane(&mut self, ctx: &mut dyn Ctx, pane: PaneId, key: Key) {
+        if let Some(slot) = ctx.pane_mut(pane) {
             let bytes = input::encode_key(&key, &slot.pane.modes());
             let _ = slot.pane.write(&bytes);
         }
@@ -356,12 +398,12 @@ impl Server {
     // ── A tab by number and C-w ───────────────────────────────────────────────────────
 
     /// M-p's Go to a tab by number: its number typed, and that tab (tab-goto.sh).
-    fn ask_tab_number(&mut self, client: ClientId) {
+    fn ask_tab_number(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         let ask = Ask::new("Go to tab", "Its number, for the tabs past 9.");
-        self.open(
+        ctx.open(
             client,
             Box::new(ask),
-            Some(Box::new(|server: &mut Server, client, outcome| {
+            Some(Box::new(|server: &mut dyn Ctx, client, outcome| {
                 let Outcome::Picked(p) = outcome else {
                     return;
                 };
@@ -387,12 +429,12 @@ impl Server {
     /// Whether the pane in front takes `C-w` itself (Vim, the diff, Notes),
     /// or with `vim` false the M-arrows (the diff, Notes), with the sidebar
     /// not holding the focus.
-    fn pane_takes_keys(&self, client: ClientId, pane: Option<PaneId>, vim: bool) -> bool {
-        let sidebar = self
-            .clients
+    fn pane_takes_keys(ctx: &dyn Ctx, client: ClientId, pane: Option<PaneId>, vim: bool) -> bool {
+        let sidebar = ctx
+            .clients()
             .get(&client)
-            .is_some_and(|c| self.sidebar.focused(&c.session));
-        let Some(slot) = pane.and_then(|p| self.panes.get(&p)).filter(|_| !sidebar) else {
+            .is_some_and(|c| ctx.sidebar_focused(&c.session));
+        let Some(slot) = pane.and_then(|p| ctx.pane(p)).filter(|_| !sidebar) else {
             return false;
         };
         if vim
@@ -417,13 +459,18 @@ impl Server {
     /// character sent to a pane that didn't ask for keys whole (the CSI u
     /// form), which arrives without its Shift, so the diff couldn't tell it
     /// from a key of its own.
-    fn takes_resize_key(&self, pane: Option<PaneId>, key: &Key, bound: Option<&Action>) -> bool {
+    fn takes_resize_key(
+        ctx: &dyn Ctx,
+        pane: Option<PaneId>,
+        key: &Key,
+        bound: Option<&Action>,
+    ) -> bool {
         let columns = match bound {
             Some(Action::Resize(Direction::Left, n)) => -i32::from(*n),
             Some(Action::Resize(Direction::Right, n)) => i32::from(*n),
             _ => return false,
         };
-        let Some(slot) = pane.and_then(|p| self.panes.get(&p)) else {
+        let Some(slot) = pane.and_then(|p| ctx.pane(p)) else {
             return false;
         };
         if slot.copy.is_some() {
@@ -478,46 +525,47 @@ impl Server {
     /// C-w: the next key moves between panes, unless Vim, the diff or Notes
     /// is in front, which takes C-w for its own windows, or the
     /// ctrl_w_panes setting is off.
-    fn pane_nav(&mut self, client: ClientId, pane: Option<PaneId>) {
-        let sidebar = self
-            .clients
+    fn pane_nav(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
+        let sidebar = ctx
+            .clients()
             .get(&client)
-            .is_some_and(|c| self.sidebar.focused(&c.session));
-        let takes = self.pane_takes_keys(client, pane, true);
+            .is_some_and(|c| ctx.sidebar_focused(&c.session));
+        let takes = Self::pane_takes_keys(ctx, client, pane, true);
         if !sidebar && (takes || is_off("ctrl_w_panes")) {
             if let Some(pane) = pane {
-                self.key_to_pane(pane, ctrl_w());
+                self.key_to_pane(ctx, pane, ctrl_w());
             }
             return;
         }
-        self.extras.nav.insert(client);
+        self.nav.insert(client);
     }
 
     // ── Mission control ─────────────────────────────────────────────────────
 
     /// Mission control on one of its views; said when that view is off.
-    fn mission_view(&mut self, client: ClientId, view: ViewId) {
+    fn mission_view(&mut self, ctx: &mut dyn Ctx, client: ClientId, view: ViewId) {
         if view == ViewId::Settings {
-            self.open_mission(client, Opening::Settings);
+            ctx.open_mission(client, Opening::Settings);
             return;
         }
         // A plugin's view goes by the title its plugin gives it now.
         let slug = match &view {
-            ViewId::Plugin(name) => self
+            ViewId::Plugin(name) => ctx
+                .part::<crate::usage::Usage>()
                 .plugin_views()
                 .into_iter()
                 .find(|p| p.name == *name)
                 .map_or_else(|| view.slug(), |p| p.title.to_lowercase().replace(' ', "-")),
             _ => view.slug(),
         };
-        self.open_mission(client, Opening::View(slug.clone()));
-        let shown = self
-            .clients
+        ctx.open_mission(client, Opening::View(slug.clone()));
+        let shown = ctx
+            .clients()
             .get(&client)
             .and_then(|c| c.overlays.find::<Mission>())
             .and_then(|m| m.current().map(|v| v.slug()));
         if shown.as_deref() != Some(slug.as_str()) {
-            self.mission_note(
+            ctx.mission_note(
                 client,
                 format!(
                     "{} is off in Settings, so mission control has no view of it.",
@@ -530,8 +578,8 @@ impl Server {
     /// "Go to the notifications", as `sidebar.sh notices` did: the
     /// sidebar's cursor onto the first of them, which brings the
     /// Notifications window to the front with notice_list on.
-    pub(crate) fn go_to_notifications(&mut self, client: ClientId) {
-        self.sidebar_to_notices(client);
+    pub(crate) fn go_to_notifications(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        ctx.sidebar_to_notices(client);
     }
 
     // ── Claude's last reply ─────────────────────────────────────────────────
@@ -541,18 +589,18 @@ impl Server {
     /// into that tab's Claude (its active pane when it runs none; brought
     /// beside a tool standing in its place) without Enter, as a bracketed paste so its line breaks stay in the text, and
     /// that tab brought to the front, to add to it before sending.
-    fn send_reply(&mut self, client: ClientId) {
-        let Some(here) = self.client_tab(client) else {
+    fn send_reply(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some(here) = Self::client_tab(ctx, client) else {
             return;
         };
-        let tabs = self.sidebar_all_tabs();
+        let tabs = ctx.sidebar_all_tabs();
         let Some(session) = tabs
             .iter()
             .find(|t| t.id == here)
             .and_then(|t| t.claude.as_ref())
             .map(|c| c.session_id.clone())
         else {
-            self.say(Some(client), "This tab isn't running Claude.");
+            ctx.say(Some(client), "This tab isn't running Claude.");
             return;
         };
         let others: Vec<PickItem> = tabs
@@ -572,10 +620,10 @@ impl Server {
             })
             .collect();
         if others.is_empty() {
-            self.say(Some(client), "There is no other tab to send it to.");
+            ctx.say(Some(client), "There is no other tab to send it to.");
             return;
         }
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 crate::cmd::claude_reply::transcript_of(&session)
@@ -595,7 +643,9 @@ impl Server {
                         let Some(tab) = picked.and_then(|p| p.value.parse().ok()).map(TabId) else {
                             return;
                         };
-                        server.paste_into_tab(client, tab, &reply, false);
+                        server.with(|p: &mut crate::extras::Extras, ctx| {
+                            p.paste_into_tab(ctx, client, tab, &reply, false)
+                        });
                     })
                 });
             },
@@ -609,14 +659,15 @@ impl Server {
     /// sent here, and an item's "Send it to a tab" and "Paste it into a tab".
     pub(crate) fn paste_into_tab(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         tab: TabId,
         reply: &str,
         submit: bool,
     ) {
-        let model = self.sidebar_all_tabs().into_iter().find(|t| t.id == tab);
+        let model = ctx.sidebar_all_tabs().into_iter().find(|t| t.id == tab);
         let Some(model) = model else {
-            self.say(Some(client), "That tab has closed.");
+            ctx.say(Some(client), "That tab has closed.");
             return;
         };
         let Some(pane) = model.claude_pane.or(model.active) else {
@@ -625,11 +676,11 @@ impl Server {
         // A Claude behind a tool in its pane's place (the diff, lazygit, a
         // view) comes back beside it first, as the history view brings it,
         // so the reply is pasted where you can see it and add to it.
-        if self.parked(pane) {
-            self.unpark_beside(pane);
+        if ctx.parked(pane) {
+            ctx.unpark_beside(pane);
         }
-        if self.parked(pane) {
-            self.say(
+        if ctx.parked(pane) {
+            ctx.say(
                 Some(client),
                 "That tab's Claude is behind a tool that couldn't make room for it, so nothing was pasted there.",
             );
@@ -646,17 +697,16 @@ impl Server {
         // on screen meanwhile; or a dialog before its session starts (trust
         // this folder, a new MCP server), which no hook tells of, as the
         // Slack relay's `showing_choice` reads them.
-        let auto_mode_asked = self.agents.get(pane).is_some_and(|a| a.asked.is_some());
-        let dialog = self
-            .panes
-            .get(&pane)
+        let auto_mode_asked = ctx.agents().get(pane).is_some_and(|a| a.asked.is_some());
+        let dialog = ctx
+            .pane(pane)
             .is_some_and(|slot| crate::agent::screen::dialog_in(&slot.pane.text(0)).is_some());
         let asking = submit
             && model.claude_pane.is_some()
             && (dialog
                 || (model.state == crate::sidebar::model::TabState::Waiting || auto_mode_asked)
-                    && (self.prompt_of(tab).is_some()
-                        || self.panes.get(&pane).is_some_and(|slot| {
+                    && (ctx.prompt_of(tab).is_some()
+                        || ctx.pane(pane).is_some_and(|slot| {
                             crate::agent::screen::scrolled_back(&slot.pane.text(0))
                         })));
         // A draft already in its prompt box would go with the words, so
@@ -664,13 +714,13 @@ impl Server {
         // send together by hand.
         let has_draft = submit
             && model.claude_pane.is_some()
-            && self.panes.get(&pane).is_some_and(|slot| {
+            && ctx.pane(pane).is_some_and(|slot| {
                 crate::agent::screen::draft_in(&slot.pane.text(0), &slot.pane.typed_text(0))
                     .is_some()
             });
         let paste = vec![crate::agent::screen::Press::Paste(reply.to_string())];
         if asking {
-            self.say(
+            ctx.say(
                 Some(client),
                 "That tab's Claude is asking something, so nothing was sent: answer it, then send it again.",
             );
@@ -681,26 +731,26 @@ impl Server {
                 paste
             };
             if has_draft {
-                self.say(
+                ctx.say(
                     Some(client),
                     "That tab's Claude had a draft, so it was pasted into it without sending: press Enter to send both.",
                 );
             }
             // Into Claude's prompt, `i` first in vim's Normal mode.
-            self.type_into_claude(pane, presses);
+            ctx.type_into_claude(pane, presses);
         } else {
-            self.press(pane, paste);
+            ctx.press(pane, paste);
         }
-        self.select_tab(&model.session, tab);
-        self.focus_pane(pane);
+        ctx.select_tab(&model.session, tab);
+        ctx.focus_pane(pane);
         // A tab in another session brings this client there, as going to
         // a tab from mission control does.
-        if self
-            .clients
+        if ctx
+            .clients()
             .get(&client)
             .is_some_and(|c| c.session != model.session)
         {
-            self.switch_client(client, &model.session);
+            ctx.switch_client(client, &model.session);
         }
     }
 
@@ -709,10 +759,10 @@ impl Server {
     /// "Update local main to origin's" (update-main.sh), in the pane's
     /// repository: said as it starts, since the fetch takes a while, and
     /// what it did in a box until a key.
-    fn update_main(&mut self, client: ClientId, pane: Option<PaneId>) {
-        let dir = self.dir_or_home(pane);
-        self.say_for(Some(client), "Updating main from origin…", 60);
-        self.off_task(
+    fn update_main(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
+        let dir = Self::dir_or_home(ctx, pane);
+        ctx.say_for(Some(client), "Updating main from origin…", 60);
+        ctx.off_task(
             client,
             move || crate::cmd::update_main::update(&dir),
             |server, client, done| {
@@ -732,10 +782,10 @@ impl Server {
     /// the tab running `switchboard update-target` for it in the main clone
     /// (src/cmd/update_target.rs), or the one already running it brought to
     /// the front.
-    fn update_target(&mut self, client: ClientId, pane: Option<PaneId>) {
-        let dir = self.dir_or_home(pane);
+    fn update_target(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
+        let dir = Self::dir_or_home(ctx, pane);
         let Some(place) = crate::tabs::git::locate(&dir) else {
-            self.say(Some(client), "This pane isn't in a git repository.");
+            ctx.say(Some(client), "This pane isn't in a git repository.");
             return;
         };
         let Some(root) = place.common_dir.parent().map(PathBuf::from) else {
@@ -744,7 +794,7 @@ impl Server {
         // A repository's refs can be many files, and finding its default
         // branch may read them all: both off the task.
         let common = place.common_dir.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let default = crate::tabs::git::default_branch(&common);
@@ -758,7 +808,7 @@ impl Server {
                     );
                     return;
                 };
-                server.pick_update_target(client, root, default, branches);
+                server.with(|p: &mut crate::extras::Extras, ctx| p.pick_update_target(ctx, client, root, default, branches));
             },
         );
     }
@@ -766,6 +816,7 @@ impl Server {
     /// The branch to bring up to date, picked from `branches`, then its tab.
     fn pick_update_target(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         root: PathBuf,
         default: String,
@@ -774,7 +825,7 @@ impl Server {
         branches.retain(|b| *b != default);
         branches.sort();
         if branches.is_empty() {
-            self.say(
+            ctx.say(
                 Some(client),
                 &format!("This repository has no local branch but {default}."),
             );
@@ -787,24 +838,24 @@ impl Server {
         let picker = Picker::new(format!("Which branch takes {default}'s work?"), items)
             .named("update-target")
             .prompt("branch> ");
-        self.pick(client, picker, move |server, client, picked| {
+        ctx.pick(client, picker, move |server, client, picked| {
             let Some(branch) = picked.map(|p| p.value) else {
                 return;
             };
             use crate::cmd::update_target::{TAB_OPTION, live, tab_command, tab_mark, tab_name};
             let mark = tab_mark(&root, &branch);
             let marked: Vec<TabId> = server
-                .tabs
+                .tabs()
                 .iter()
                 .filter(|(_, t)| t.opts.get(TAB_OPTION) == Some(&mark))
                 .map(|(id, _)| *id)
                 .collect();
             let running = marked.iter().copied().find(|tab| {
-                let commands: Vec<String> = server.tabs[tab]
+                let commands: Vec<String> = server.tabs()[tab]
                     .layout
                     .panes()
                     .into_iter()
-                    .filter_map(|p| server.panes.get(&p)?.pane.foreground_command())
+                    .filter_map(|p| server.pane(p)?.pane.foreground_command())
                     .collect();
                 live(&root, &branch, &commands)
             });
@@ -813,13 +864,13 @@ impl Server {
                 return;
             }
             for tab in marked {
-                if let Some(t) = server.tabs.get_mut(&tab) {
+                if let Some(t) = server.tab_mut(tab) {
                     t.opts.remove(TAB_OPTION);
                 }
             }
             let opened = crate::mux::server::Opened::Front;
             if let Some(tab) = server.tab_at_end(client, &root, tab_command(&branch), opened) {
-                if let Some(t) = server.tabs.get_mut(&tab) {
+                if let Some(t) = server.tab_mut(tab) {
                     t.opts.insert(TAB_OPTION.into(), mark);
                     t.opts
                         .insert("@tab_name".into(), tab_name(&branch, &default));
@@ -834,10 +885,10 @@ impl Server {
     /// in a box titled `title` (repo-update.sh's `run-setup-check` and
     /// `run-setup-part`). It asks nothing: a part named, or `--check`,
     /// never does, and its input is closed, which any question reads as no.
-    fn run_setup(&mut self, client: ClientId, title: &str, args: Vec<String>) {
+    fn run_setup(&mut self, ctx: &mut dyn Ctx, client: ClientId, title: &str, args: Vec<String>) {
         let title = title.to_string();
-        self.say_for(Some(client), "Running Switchboard's setup…", 60);
-        self.off_task(
+        ctx.say_for(Some(client), "Running Switchboard's setup…", 60);
+        ctx.off_task(
             client,
             move || {
                 let exe = util::exe().map_err(|e| e.to_string())?;
@@ -866,7 +917,7 @@ impl Server {
 
     /// "Run a part of Switchboard's setup": the parts `--parts` lists, then
     /// whether to run it or only check it.
-    fn setup_part(&mut self, client: ClientId) {
+    fn setup_part(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         let mut rows = vec![PickItem::new("Every part", "")];
         rows.extend(crate::setup::PARTS.iter().map(|p| PickItem {
             text: p.name.to_string(),
@@ -879,7 +930,7 @@ impl Server {
             .named("setup-part")
             .prompt("part> ")
             .multi();
-        self.pick_many(client, picker, |server, client, picked| {
+        ctx.pick_many(client, picker, |server, client, picked| {
             if picked.is_empty() {
                 return;
             }
@@ -918,7 +969,9 @@ impl Server {
                 } else {
                     format!("Switchboard setup: {named}")
                 };
-                server.run_setup(client, &title, args);
+                server.with(|p: &mut crate::extras::Extras, ctx| {
+                    p.run_setup(ctx, client, &title, args)
+                });
             });
         });
     }
@@ -932,9 +985,9 @@ impl Server {
     /// server's task): `gh repo set-default`'s, else in a fork's clone the
     /// project its `upstream` remote names, else origin's. Then the browser,
     /// or a new tab working on it (`wtpr`).
-    fn open_pr_number(&mut self, client: ClientId, pane: Option<PaneId>) {
-        let dir = self.dir_or_home(pane);
-        self.off_task(
+    fn open_pr_number(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
+        let dir = Self::dir_or_home(ctx, pane);
+        ctx.off_task(
             client,
             || {
                 let clipboard = platform::paste();
@@ -950,33 +1003,39 @@ impl Server {
                 server.open(
                     client,
                     Box::new(ask),
-                    Some(Box::new(move |server: &mut Server, client, outcome| {
+                    Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
                         let Outcome::Picked(p) = outcome else {
                             return;
                         };
-                        server.pr_typed_in(client, &p.value, dir);
+                        server.with(|this: &mut crate::extras::Extras, ctx| {
+                            this.pr_typed_in(ctx, client, &p.value, dir)
+                        });
                     })),
                 );
             },
         );
     }
 
-    fn pr_typed_in(&mut self, client: ClientId, typed: &str, dir: PathBuf) {
+    fn pr_typed_in(&mut self, ctx: &mut dyn Ctx, client: ClientId, typed: &str, dir: PathBuf) {
         if typed.trim().is_empty() {
-            self.view_command(client, crate::views::Command::OpenPr);
+            ctx.with(|p: &mut crate::views::Views, ctx| {
+                p.command(ctx, client, crate::views::Command::OpenPr)
+            });
             return;
         }
         match super::pr_typed(typed) {
-            Some(PrTyped::Url { url, number }) => self.pr_menu(client, url, number, dir),
+            Some(PrTyped::Url { url, number }) => self.pr_menu(ctx, client, url, number, dir),
             Some(PrTyped::Number(number)) => {
                 let root = dir.clone();
-                self.off_task(
+                ctx.off_task(
                     client,
                     move || crate::cmd::worktree_from_pr::numbered_repo(&root),
                     move |server, client, repo| match repo {
                         Ok(repo) => {
                             let url = format!("https://github.com/{repo}/pull/{number}");
-                            server.pr_menu(client, url, number, dir);
+                            server.with(|p: &mut crate::extras::Extras, ctx| {
+                                p.pr_menu(ctx, client, url, number, dir)
+                            });
                         }
                         Err(why) => server.say(
                             Some(client),
@@ -988,14 +1047,21 @@ impl Server {
                     },
                 );
             }
-            None => self.say(
+            None => ctx.say(
                 Some(client),
                 &format!("Not a PR number or GitHub PR URL: {}", typed.trim()),
             ),
         }
     }
 
-    fn pr_menu(&mut self, client: ClientId, url: String, number: u64, dir: PathBuf) {
+    fn pr_menu(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        url: String,
+        number: u64,
+        dir: PathBuf,
+    ) {
         let menu = Menu::new(
             format!("PR #{number}"),
             vec![
@@ -1003,8 +1069,10 @@ impl Server {
                 MenuOption::new("Work on it in a new tab (wtpr)"),
             ],
         );
-        self.choose(client, menu, move |server, client, chose| match chose {
-            Some(0) => server.open_link(client, url),
+        ctx.choose(client, menu, move |server, client, chose| match chose {
+            Some(0) => {
+                server.with(|p: &mut crate::views::Views, ctx| p.open_link(ctx, client, url))
+            }
             Some(_) => {
                 let work = crate::cmd::work_tab::Work::Pr { url, prompt: None };
                 if let Some(tab) =
@@ -1022,19 +1090,20 @@ impl Server {
     /// the Linear ticket the branch names, else the tab's (`ticket_here`), and a bare number takes the
     /// team key of the ticket the branch names. Then the browser, or a new
     /// tab working on it (`wt`) in the pane's repository.
-    fn open_ticket_id_typed(&mut self, client: ClientId, pane: Option<PaneId>) {
-        let dir = self.dir_or_home(pane);
+    fn open_ticket_id_typed(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
+        let dir = Self::dir_or_home(ctx, pane);
         // The tab's ticket from the directory its work is in (a review
         // tab's checkout, `@tab_dir`), the pane's own kept for starting work.
         let branch_ticket = pane.and_then(|p| {
-            let tab = self.panes.get(&p)?.tab;
-            let here = self.pane_dir(p).unwrap_or_else(|| dir.clone());
+            let tab = ctx.pane(p)?.tab;
+            let here = ctx.pane_dir(p).unwrap_or_else(|| dir.clone());
             // Notes beside the work reads the work's, as M-i does.
-            let work_dir = self.work_dir(tab, p, here);
-            self.ticket_here(tab, &work_dir)
+            let work_dir = crate::views::Views::work_dir(ctx, tab, p, here);
+            ctx.part::<crate::views::Views>()
+                .ticket_here(ctx, tab, &work_dir)
         });
         let known = branch_ticket.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let clipboard = platform::paste();
@@ -1047,17 +1116,15 @@ impl Server {
                 let ask = Ask::new(
                     "Open a ticket",
                     "A ticket ID, number or Linear URL; empty for the Linear ticket the branch names, else the tab's.",
-                )
-                .text(prefill)
-                .empty_ok();
+                ).text(prefill).empty_ok();
                 server.open(
                     client,
                     Box::new(ask),
-                    Some(Box::new(move |server: &mut Server, client, outcome| {
+                    Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
                         let Outcome::Picked(p) = outcome else {
                             return;
                         };
-                        server.ticket_typed_in(client, &p.value, dir, branch_ticket);
+                        server.with(|this: &mut crate::extras::Extras, ctx| this.ticket_typed_in(ctx, client, &p.value, dir, branch_ticket));
                     })),
                 );
             },
@@ -1066,6 +1133,7 @@ impl Server {
 
     fn ticket_typed_in(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         typed: &str,
         dir: PathBuf,
@@ -1075,12 +1143,14 @@ impl Server {
         if typed.trim().is_empty() {
             // Linear turned off while the box was open opens nothing.
             if !settings::is_on("linear") {
-                self.service_off(client, "linear");
+                ctx.with(|p: &mut crate::views::Views, ctx| p.service_off(ctx, client, "linear"));
                 return;
             }
             match branch_ticket {
-                Some(id) => self.open_ticket_id(client, id),
-                None => self.say(Some(client), "No Linear ticket in this branch or tab name"),
+                Some(id) => {
+                    ctx.with(|p: &mut crate::views::Views, ctx| p.open_ticket_id(ctx, client, id))
+                }
+                None => ctx.say(Some(client), "No Linear ticket in this branch or tab name"),
             }
             return;
         }
@@ -1088,7 +1158,7 @@ impl Server {
             Ok(TicketTyped::Url { url, id }) => (id, Some(url)),
             Ok(TicketTyped::Id(id)) => (id, None),
             Err(why) => {
-                self.say(Some(client), &why);
+                ctx.say(Some(client), &why);
                 return;
             }
         };
@@ -1099,10 +1169,13 @@ impl Server {
                 MenuOption::new("Work on it in a new tab (wt)"),
             ],
         );
-        self.choose(client, menu, move |server, client, chose| match chose {
+        ctx.choose(client, menu, move |server, client, chose| match chose {
             Some(0) => match url {
-                Some(url) => server.open_link(client, url),
-                None => server.open_ticket_id(client, id),
+                Some(url) => {
+                    server.with(|p: &mut crate::views::Views, ctx| p.open_link(ctx, client, url))
+                }
+                None => server
+                    .with(|p: &mut crate::views::Views, ctx| p.open_ticket_id(ctx, client, id)),
             },
             Some(_) => {
                 let Some(repo) = crate::cmd::work::main_clone(&dir) else {

@@ -32,7 +32,7 @@ pub mod hook;
 pub mod http;
 pub mod prs;
 pub mod screen;
-mod serve;
+pub mod serve;
 pub mod sessions;
 mod state;
 pub mod transcript;

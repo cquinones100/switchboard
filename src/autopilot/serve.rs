@@ -15,9 +15,9 @@
 //! directories from what the server holds and git's files, their state from
 //! the sidebar's model, or from the pane parked behind M-d's diff), and
 //! checks (`Pilot::check`). Reading the queue starts git, so it runs off the
-//! task and answers with `Event::Autopilot`; the tab for the item found is
+//! task and answers with its `Event::Part`; the tab for the item found is
 //! opened back on it, in the session used last, as the palette's "Start
-//! work on a note's checklist items" opens one (`Server::open_work_tab`).
+//! work on a note's checklist items" opens one (`StartWork::open_work_tab`).
 //!
 //! The note is followed by its stable ID (crates/notes/src/id.rs): each tick reads
 //! the ID at the note's path (its last bytes, again only once the file
@@ -26,6 +26,7 @@
 //! IDs, runs off the task too (`Keep`), its answer written back to the
 //! mode.
 
+use crate::autopilot::Autopilot;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -44,7 +45,8 @@ use crate::diff::in_place::PARKED_PANE;
 use crate::mission::ask::Ask;
 use crate::mission::choices::Do;
 use crate::mission::{Finish, Mission, Ran};
-use crate::mux::server::{ClientId, Event, Server};
+use crate::mux::part::{Ctx, CtxExt};
+use crate::mux::server::{ClientId, Event};
 use crate::mux::{PaneId, TabId};
 use crate::sidebar::model::TabState;
 use crate::ui::{Menu, MenuOption, Outcome, PickItem, Picker};
@@ -594,48 +596,101 @@ impl FieldsCheck {
     }
 }
 
-impl Server {
+impl crate::mux::part::Part for Autopilot {
+    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
+    fn commands(&self) -> Vec<crate::mux::keys::Action> {
+        crate::autopilot::Command::ALL
+            .into_iter()
+            .map(crate::mux::keys::Action::Autopilot)
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: crate::mux::server::ClientId,
+        action: crate::mux::keys::Action,
+        pane: Option<crate::mux::PaneId>,
+    ) {
+        if let crate::mux::keys::Action::Autopilot(command) = action {
+            self.command(ctx, client, command, pane);
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "autopilot"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<AutopilotEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Autopilot {
     // ── M-p ─────────────────────────────────────────────────────────────────
 
     /// M-p's command, pressed with `pane` current: mission control on the
     /// Autopilot view, which shows the mode while it is on (its menu and
     /// settings box a key or a click away there, nothing opened over it),
     /// else its settings box to set the mode up.
-    pub fn autopilot_command(&mut self, client: ClientId, command: Command, pane: Option<PaneId>) {
+    pub fn command(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        command: Command,
+        pane: Option<PaneId>,
+    ) {
         match command {
             Command::WorkNote => {
                 let dir = pane
-                    .and_then(|p| self.panes.get(&p))
+                    .and_then(|p| ctx.pane(p))
                     .and_then(|s| s.pane.cwd())
                     .unwrap_or_else(paths::home);
-                self.open_mission(client, super::opening());
-                if !settings::is_on("autopilot") {
-                    self.mission_note(client, "Autopilot is off in Settings (Autopilot)");
+                let off = !settings::is_on("autopilot");
+                ctx.when_back::<Autopilot>(move |ctx| {
+                    ctx.open_mission(client, super::opening());
+                    if off {
+                        ctx.mission_note(client, "Autopilot is off in Settings (Autopilot)".into());
+                    }
+                });
+                if off {
                     return;
                 }
                 if Mode::read(&paths::state_dir()).on {
                     return;
                 }
-                self.autopilot_box(client, Some(dir), None, Part::Note);
+                self.autopilot_box(ctx, client, Some(dir), None, Part::Note);
             }
         }
     }
 
-    /// Notes' M-p, the repository picked (`Server::work_note`): mission
+    /// Notes' M-p, the repository picked (`Autopilot::work_note`): mission
     /// control's tabs, then the mode's settings box for `note`.
-    pub fn autopilot_work_note(&mut self, client: ClientId, repo: &Path, note: String) {
-        self.open_mission(client, super::opening());
-        self.autopilot_box(client, Some(repo.to_path_buf()), Some(note), Part::Note);
+    pub fn work_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: &Path, note: String) {
+        ctx.when_back::<Autopilot>(move |ctx| ctx.open_mission(client, super::opening()));
+        self.autopilot_box(
+            ctx,
+            client,
+            Some(repo.to_path_buf()),
+            Some(note),
+            Part::Note,
+        );
     }
 
     /// The mode, on and working another note, switched to `note` (M-p's
     /// "Autopilot: work “<note>”" in Notes, said yes to): saved as its
     /// settings box saves another note picked there, everything else kept.
-    pub fn autopilot_switch_note(&mut self, client: ClientId, note: String) {
+    pub fn switch_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: String) {
         let mode = Mode::read(&paths::state_dir());
         let notes = worktree_from_note::notes_dir();
-        self.open_mission(client, super::opening());
-        self.off_task(
+        ctx.when_back::<Autopilot>(move |ctx| ctx.open_mission(client, super::opening()));
+        ctx.off_task(
             client,
             {
                 let path = notes.join(&note);
@@ -659,35 +714,28 @@ impl Server {
     /// branch…" to type one; `then` given the branch, empty for the default
     /// one, and the pick kept for next time. The palette's "Start work on a
     /// note's checklist items" asks it too, after the items.
-    pub(crate) fn autopilot_pick_target(
+    pub(crate) fn pick_target(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         repo: PathBuf,
-        then: impl FnOnce(&mut Server, ClientId, String) + Send + 'static,
+        then: impl FnOnce(&mut dyn Ctx, ClientId, String) + Send + 'static,
     ) {
         let repo_for_check = repo.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let common = crate::tabs::git::locate(&repo).map(|p| p.common_dir);
-                let (default, branches, recent) = common
-                    .as_deref()
-                    .map(|c| {
+                let (default, branches, recent) = common.as_deref().map(|c| {
                         let mut branches = crate::tabs::git::local_branches(c);
                         let recent = work_recent::branches(c);
                         // A branch only origin has, picked through "Another
                         // branch…", is made a local one only as an item
                         // starts, so it stays listed while origin has it.
-                        let remote_only: Vec<String> = recent
-                            .iter()
-                            .filter(|b| !b.is_empty() && !branches.contains(b))
-                            .filter(|b| crate::tabs::git::on_origin(c, b))
-                            .cloned()
-                            .collect();
+                        let remote_only: Vec<String> = recent.iter().filter(|b| !b.is_empty() && !branches.contains(b)).filter(|b| crate::tabs::git::on_origin(c, b)).cloned().collect();
                         branches.extend(remote_only);
                         (crate::tabs::git::default_branch(c), branches, recent)
-                    })
-                    .unwrap_or_default();
+                    }).unwrap_or_default();
                 (common, default, branches, recent)
             },
             move |server, client, (common, default, branches, recent)| {
@@ -705,7 +753,7 @@ impl Server {
                 // that branch's commits.
                 let at = repo_for_check;
                 let default_name = default.clone();
-                let allow = move |server: &mut Server, client: ClientId, branch: String| {
+                let allow = move |server: &mut dyn Ctx, client: ClientId, branch: String| {
                     if branch.is_empty() {
                         keep(&branch);
                         then(server, client, branch);
@@ -735,13 +783,8 @@ impl Server {
                         },
                     );
                 };
-                let items = mode::target_choices(default.as_deref(), &branches, &recent)
-                    .into_iter()
-                    .map(|(label, value)| PickItem::new(label, value))
-                    .collect();
-                let picker = Picker::new("Land on:", items)
-                    .named("branches")
-                    .prompt("branch> ");
+                let items = mode::target_choices(default.as_deref(), &branches, &recent).into_iter().map(|(label, value)| PickItem::new(label, value)).collect();
+                let picker = Picker::new("Land on:", items).named("branches").prompt("branch> ");
                 server.pick(client, picker, move |server, client, picked| match picked {
                     Some(p) if p.value == mode::ANOTHER_BRANCH => {
                         let ask = Ask::new(
@@ -751,7 +794,7 @@ impl Server {
                         server.open(
                             client,
                             Box::new(ask),
-                            Some(Box::new(move |server: &mut Server, client, outcome| {
+                            Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
                                 let Outcome::Picked(p) = outcome else {
                                     return;
                                 };
@@ -781,6 +824,7 @@ impl Server {
     /// focus starts on `focus`.
     pub(crate) fn autopilot_box(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         dir: Option<PathBuf>,
         note: Option<String>,
@@ -788,7 +832,7 @@ impl Server {
     ) {
         let mode = Mode::read(&paths::state_dir());
         let notes = worktree_from_note::notes_dir();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let mut fields = Fields::from_mode(&mode);
@@ -827,8 +871,9 @@ impl Server {
     /// The box opened again on `fields` as they were typed, after another
     /// question (a note picked, a confirm said no), with `problem` under
     /// the Repository field.
-    fn autopilot_box_again(
+    pub(crate) fn box_again(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         fields: Fields,
         was: Fields,
@@ -837,7 +882,7 @@ impl Server {
     ) {
         let mode = Mode::read(&paths::state_dir());
         let notes = worktree_from_note::notes_dir();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let ctx = box_context(&mode, &fields, &notes);
@@ -850,36 +895,53 @@ impl Server {
         );
     }
 
-    fn autopilot_box_open(
+    pub(crate) fn box_open(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         fields: Fields,
         was: Fields,
-        mut ctx: Context,
+        mut context: Context,
         focus: Part,
     ) {
-        let summary = self
-            .autopilot
-            .pilot
-            .summary(&self.autopilot.mode, self.autopilot_away());
-        ctx.busy = summary.busy;
-        ctx.open = summary.open;
-        let paused = ctx.paused;
-        let boxed = SettingsBox::new(fields, was.clone(), ctx, focus);
-        self.open(
+        let summary = self.pilot.summary(&self.mode, Self::autopilot_away(ctx));
+        context.busy = summary.busy;
+        context.open = summary.open;
+        let paused = context.paused;
+        let boxed = SettingsBox::new(fields, was.clone(), context, focus);
+        ctx.open(
             client,
             Box::new(boxed),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
+            Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
                 let Some((index, fields)) = crate::ui::form::read::<Fields>(&outcome) else {
                     return;
                 };
                 match index {
-                    settings_box::SAVE => server.autopilot_box_save(client, fields, was),
-                    settings_box::PAUSE => server
-                        .autopilot_change(client, if paused { Act::Resume } else { Act::Pause }),
-                    settings_box::STOP => server.autopilot_change(client, Act::Stop),
-                    settings_box::MENU => server.autopilot_menu_list(client),
-                    settings_box::NOTE => server.autopilot_box_note(client, fields, was),
+                    settings_box::SAVE => {
+                        server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                            this.box_save(ctx, client, fields, was)
+                        })
+                    }
+                    settings_box::PAUSE => {
+                        server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                            this.change(ctx, client, if paused { Act::Resume } else { Act::Pause })
+                        })
+                    }
+                    settings_box::STOP => {
+                        server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                            this.change(ctx, client, Act::Stop)
+                        })
+                    }
+                    settings_box::MENU => {
+                        server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                            this.menu_list(ctx, client)
+                        })
+                    }
+                    settings_box::NOTE => {
+                        server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                            this.box_note(ctx, client, fields, was)
+                        })
+                    }
                     _ => {}
                 }
             })),
@@ -888,10 +950,10 @@ impl Server {
 
     /// The Note field's Enter: every note, those holding an unticked item
     /// first, the box opened again on the one picked (or as it was).
-    fn autopilot_box_note(&mut self, client: ClientId, fields: Fields, was: Fields) {
+    fn box_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, fields: Fields, was: Fields) {
         let notes = worktree_from_note::notes_dir();
         let last = fields.note.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || mode::note_choices(&notes, &last),
             move |server, client, choices| {
@@ -940,7 +1002,7 @@ impl Server {
     /// Its Save (Start while the mode is off): turning Land without asking
     /// or Hands-free on asked first as the menu asks it, a no opening the
     /// box again as it was typed.
-    fn autopilot_box_save(&mut self, client: ClientId, fields: Fields, was: Fields) {
+    fn box_save(&mut self, ctx: &mut dyn Ctx, client: ClientId, fields: Fields, was: Fields) {
         let lands = |f: &Fields| f.land_without_asking || f.hands_free;
         let question = if fields.hands_free && !was.hands_free {
             Some((line::hands_free_question(), Part::HandsFree))
@@ -950,7 +1012,7 @@ impl Server {
                 Part::Land,
             ))
         } else if lands(&fields)
-            && (!self.autopilot.mode.on || fields.repo.trim() != was.repo.trim())
+            && (!self.mode.on || fields.repo.trim() != was.repo.trim())
             && mode::source_of(&fields.repo_path()) == Ok(Sources::Issues)
         {
             // Starting, or moving to another repository, where the
@@ -961,10 +1023,10 @@ impl Server {
             None
         };
         let Some(((question, list), part)) = question else {
-            self.autopilot_box_write(client, fields, was);
+            self.box_write(ctx, client, fields, was);
             return;
         };
-        self.ask(
+        ctx.ask(
             client,
             crate::ui::Confirm::new(question).list(list),
             move |server, client, yes| {
@@ -981,13 +1043,19 @@ impl Server {
     /// repository's main clone and how it lands looked at off the task
     /// when it is new or the mode starts, and the note given its ID when
     /// it is new; a problem opens the box again saying it.
-    fn autopilot_box_write(&mut self, client: ClientId, fields: Fields, was: Fields) {
+    pub(crate) fn box_write(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        fields: Fields,
+        was: Fields,
+    ) {
         if let Some((problem, part)) = fields_problem(&fields) {
-            self.autopilot_box_again(client, fields, was, problem, part);
+            self.box_again(ctx, client, fields, was, problem, part);
             return;
         }
         let check = FieldsCheck::new(&fields, &was);
-        self.off_task(
+        ctx.off_task(
             client,
             move || check.run(),
             move |server, client, checked| {
@@ -1009,8 +1077,9 @@ impl Server {
     /// The fields, checked by `FieldsCheck::run`, written into the mode,
     /// which starts it while it is off: what to say of it, or why it
     /// couldn't be saved.
-    fn autopilot_write_checked(
+    pub(crate) fn write_checked(
         &mut self,
+        ctx: &mut dyn Ctx,
         fields: &Fields,
         was: &Fields,
         checked: Checked,
@@ -1045,8 +1114,8 @@ impl Server {
             }
         })
         .map_err(|e| format!("Couldn't save it: {e}"))?;
-        self.autopilot.pilot.reset();
-        self.autopilot_tick();
+        self.pilot.reset();
+        self.tick(ctx);
         Ok(if starting {
             format!(
                 "Working {}: {} at a time, up to {} tabs, in {}, landing on {}",
@@ -1079,8 +1148,9 @@ impl Server {
     /// hand it is refused, as autopilot's marks are, since it can turn on
     /// Land without asking and Hands-free, which the box asks a yes for
     /// and the form's Start is.
-    pub fn autopilot_start_asked(
+    pub fn start_asked(
         &mut self,
+        ctx: &mut dyn Ctx,
         args: &[String],
         by_hand: bool,
         reply: tokio::sync::oneshot::Sender<crate::mux::server::Answer>,
@@ -1147,11 +1217,11 @@ impl Server {
         }
         let was = Fields::from_mode(&mode);
         let check = FieldsCheck::new(&fields, &was);
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         let asked = std::time::Instant::now();
         tokio::task::spawn_blocking(move || {
             let checked = check.run();
-            let _ = tx.send(Event::Autopilot(AutopilotEvent::Started {
+            let _ = tx.send(Event::to::<Autopilot>(AutopilotEvent::Started {
                 fields: Box::new((fields, was)),
                 checked,
                 reply,
@@ -1160,9 +1230,10 @@ impl Server {
         });
     }
 
-    /// What `autopilot_start_asked` found, written and answered.
-    fn autopilot_started(
+    /// What `start_asked` found, written and answered.
+    fn started(
         &mut self,
+        ctx: &mut dyn Ctx,
         fields: &Fields,
         was: &Fields,
         checked: Result<Checked, String>,
@@ -1181,9 +1252,9 @@ impl Server {
         if !checked.starting && !on {
             return Reply::fail("Autopilot was stopped meanwhile");
         }
-        match self.autopilot_write_checked(fields, was, checked) {
+        match self.write_checked(ctx, fields, was, checked) {
             Ok(said) => {
-                self.say(None, &said);
+                ctx.say(None, &said);
                 Reply::ok(format!("{said}\n"))
             }
             Err(e) => Reply::fail(e),
@@ -1195,13 +1266,13 @@ impl Server {
     /// The menu `m`, Enter on its line or heading, or its heading's button
     /// in mission control opens, moved through
     /// with j and k as mission control's other menus are.
-    pub fn autopilot_menu(&mut self, client: ClientId) {
-        self.autopilot_box(client, None, None, Part::Note);
+    pub fn menu(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        self.autopilot_box(ctx, client, None, None, Part::Note);
     }
 
     /// Its menu itself, which the box's `m` opens for the options it
     /// doesn't have (skipping the next item, closing landed tabs).
-    fn autopilot_menu_list(&mut self, client: ClientId) {
+    fn menu_list(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         let mode = Mode::read(&paths::state_dir());
         let close = settings::current_settings()
             .into_iter()
@@ -1210,7 +1281,7 @@ impl Server {
             .unwrap_or_default();
         let list = line::choices(
             &mode,
-            &self.autopilot.pilot.next.text,
+            &self.pilot.next.text,
             &close,
             settings::is_on("autopilot_handsfree"),
         );
@@ -1222,27 +1293,33 @@ impl Server {
             })
             .collect();
         let menu = Menu::new(format!("Working {}", note_title(&mode.note)), options);
-        self.choose(client, menu, move |server, client, chose| {
+        ctx.choose(client, menu, move |server, client, chose| {
             if let Some((_, _, act)) = chose.and_then(|i| list.into_iter().nth(i)) {
-                server.autopilot_act(client, act);
+                server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                    this.autopilot_act(ctx, client, act)
+                });
             }
         });
     }
 
     /// Does what an option of its menu, or of its notification's, says.
-    pub fn autopilot_act(&mut self, client: ClientId, act: Act) {
+    pub fn autopilot_act(&mut self, ctx: &mut dyn Ctx, client: ClientId, act: Act) {
         match act {
             // Its settings box, on the field the option names.
-            Act::Change => self.autopilot_box(client, None, None, Part::Note),
-            Act::ChangeTarget => self.autopilot_box(client, None, None, Part::Target),
-            Act::Slots => self.autopilot_box(client, None, None, Part::Slots),
-            Act::Cap => self.autopilot_box(client, None, None, Part::Cap),
-            Act::SpendLimit => self.autopilot_box(client, None, None, Part::Limit),
-            Act::WeeklyLimit => self.autopilot_box(client, None, None, Part::Weekly),
-            Act::ToTabs => self.open_mission(client, super::opening()),
+            Act::Change => self.autopilot_box(ctx, client, None, None, Part::Note),
+            Act::ChangeTarget => self.autopilot_box(ctx, client, None, None, Part::Target),
+            Act::Slots => self.autopilot_box(ctx, client, None, None, Part::Slots),
+            Act::Cap => self.autopilot_box(ctx, client, None, None, Part::Cap),
+            Act::SpendLimit => self.autopilot_box(ctx, client, None, None, Part::Limit),
+            Act::WeeklyLimit => self.autopilot_box(ctx, client, None, None, Part::Weekly),
+            // Mission control reads autopilot, which runs now: opened once
+            // it is back.
+            Act::ToTabs => {
+                ctx.when_back::<Autopilot>(move |ctx| ctx.open_mission(client, super::opening()))
+            }
             Act::Dismiss => {
-                self.autopilot_dismiss();
-                self.mission_note(client, "Dismissed.");
+                self.dismiss(ctx);
+                ctx.mission_note(client, "Dismissed.".into());
             }
             // The autopilot_close setting to its next choice, as Settings
             // changes it.
@@ -1254,7 +1331,7 @@ impl Server {
                     return;
                 };
                 if let Err(e) = settings::write_setting("autopilot_close", option.next_value()) {
-                    self.mission_note(client, format!("Couldn't save it: {e}"));
+                    ctx.mission_note(client, format!("Couldn't save it: {e}"));
                     return;
                 }
                 let now = settings::reload_settings()
@@ -1262,19 +1339,20 @@ impl Server {
                     .find(|o| o.key == "autopilot_close")
                     .map(|o| o.value_words())
                     .unwrap_or_default();
-                self.mission_note(client, format!("Landed tabs close: {now}"));
+                ctx.mission_note(client, format!("Landed tabs close: {now}"));
             }
             // Asked first, naming what it skips and keeps; no is no.
             Act::LandWithoutAsking => {
-                let (question, list) = line::land_question(crate::dev::is_switchboard_clone(
-                    &self.autopilot.mode.repo,
-                ));
-                self.ask(
+                let (question, list) =
+                    line::land_question(crate::dev::is_switchboard_clone(&self.mode.repo));
+                ctx.ask(
                     client,
                     crate::ui::Confirm::new(question).list(list),
                     |server, client, yes| {
                         if yes {
-                            server.autopilot_change(client, Act::LandWithoutAsking);
+                            server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                                this.change(ctx, client, Act::LandWithoutAsking)
+                            });
                         }
                     },
                 );
@@ -1285,11 +1363,16 @@ impl Server {
                 else {
                     return;
                 };
-                self.ask(
+                ctx.ask(
                     client,
                     crate::ui::Confirm::new(question),
                     move |server, client, yes| {
-                        if yes && let Ok(ran) = server.autopilot_run(act) {
+                        if yes
+                            && let Ok(ran) =
+                                server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                                    this.run(ctx, act)
+                                })
+                        {
                             server.mission_ran(client, "Labeling it", ran);
                         }
                     },
@@ -1298,17 +1381,19 @@ impl Server {
             // Asked first too, naming what it decides and what still stops.
             Act::HandsFree => {
                 let (question, list) = line::hands_free_question();
-                self.ask(
+                ctx.ask(
                     client,
                     crate::ui::Confirm::new(question).list(list),
                     |server, client, yes| {
                         if yes {
-                            server.autopilot_change(client, Act::HandsFree);
+                            server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                                this.change(ctx, client, Act::HandsFree)
+                            });
                         }
                     },
                 );
             }
-            act => self.autopilot_change(client, act),
+            act => self.change(ctx, client, act),
         }
     }
 
@@ -1319,9 +1404,9 @@ impl Server {
     /// holding it as it holds a note's item put next, and at any other,
     /// taken out of it). Its question is asked before this. Any other act
     /// is handed back.
-    pub(crate) fn autopilot_run(&mut self, act: Act) -> Result<Ran, Act> {
+    pub(crate) fn run(&mut self, ctx: &mut dyn Ctx, act: Act) -> Result<Ran, Act> {
         match act {
-            Act::Skip(_) | Act::Unskip(_) => Ok(Ran::Said(self.autopilot_apply(act))),
+            Act::Skip(_) | Act::Unskip(_) => Ok(Ran::Said(self.apply(ctx, act))),
             Act::Priority(text, to) => {
                 let Some((repo, number)) = super::issues::reference_in(&text) else {
                     return Ok(Ran::Said("It names no issue.".into()));
@@ -1330,15 +1415,22 @@ impl Server {
                 Ok(Ran::OffTask(Box::new(move || {
                     let done =
                         super::issues::wait_for(super::issues::set_priority(&repo, number, to));
-                    Box::new(move |server: &mut Server| match done {
+                    Box::new(move |server: &mut dyn Ctx| match done {
                         Ok(()) => {
                             if to == super::issues::HIGHEST {
-                                let _ = server.autopilot_issues_queued(vec![text], &[]);
+                                let _ =
+                                    server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                                        this.issues_queued(ctx, vec![text], &[])
+                                    });
                             } else {
-                                let _ = server.autopilot_issues_queued(
-                                    Vec::new(),
-                                    std::slice::from_ref(&reference),
-                                );
+                                let _ =
+                                    server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                                        this.issues_queued(
+                                            ctx,
+                                            Vec::new(),
+                                            std::slice::from_ref(&reference),
+                                        )
+                                    });
                             }
                             format!("{reference} is priority {to}")
                         }
@@ -1358,8 +1450,9 @@ impl Server {
     /// again, once, so nothing is opened from half of a new order. The
     /// board's Move up and Move down, and the coordinator's
     /// `coordinator-order` (`coordinator-ordered`), end here.
-    pub fn autopilot_issues_queued(
+    pub fn issues_queued(
         &mut self,
+        ctx: &mut dyn Ctx,
         first: Vec<String>,
         out: &[String],
     ) -> Result<(), String> {
@@ -1383,7 +1476,7 @@ impl Server {
             mode.next.splice(0..0, front);
         });
         match written {
-            Ok(mode) => self.autopilot.mode = mode,
+            Ok(mode) => self.mode = mode,
             Err(e) => {
                 // Not read again, so nothing opens from the labels alone.
                 eprintln!("autopilot: couldn't write its queue: {e}");
@@ -1391,43 +1484,25 @@ impl Server {
             }
         }
         super::issues::forget(&paths::state_dir());
-        self.autopilot.pilot.reset();
-        self.autopilot_tick();
+        self.pilot.reset();
+        self.tick(ctx);
         Ok(())
     }
 
-    /// Whether `tab`'s landing pushed or merged, which a tab merely back in
-    /// its main clone may not have.
-    pub fn autopilot_landed_something(&self, tab: TabId) -> bool {
-        self.tabs.get(&tab).is_some_and(|t| {
-            [AUTOLAND, PUSHED, MERGED]
-                .iter()
-                .any(|k| t.opts.get(*k).is_some_and(|v| !v.trim().is_empty()))
-        })
-    }
-
-    /// Whether `tab`'s landing saw its PR merge (`MERGED`), which may come
-    /// before GitHub's lookups answer it.
-    pub fn autopilot_marked_merged(&self, tab: TabId) -> bool {
-        self.tabs
-            .get(&tab)
-            .is_some_and(|t| t.opts.get(MERGED).is_some_and(|v| !v.trim().is_empty()))
-    }
-
     /// What an option of its menu changes in the mode, done and said.
-    fn autopilot_change(&mut self, client: ClientId, act: Act) {
-        let said = self.autopilot_apply(act);
-        self.mission_note(client, said);
+    fn change(&mut self, ctx: &mut dyn Ctx, client: ClientId, act: Act) {
+        let said = self.apply(ctx, act);
+        ctx.mission_note(client, said);
     }
 
     /// What an option of its menu changes in the mode, done: what it says
     /// of it, empty for nothing.
-    fn autopilot_apply(&mut self, act: Act) -> String {
+    fn apply(&mut self, ctx: &mut dyn Ctx, act: Act) -> String {
         let mut said = None;
         match Mode::update(&paths::state_dir(), |m| said = line::apply(&act, m)) {
             Ok(_) => {
-                self.autopilot.pilot.reset();
-                self.autopilot_tick();
+                self.pilot.reset();
+                self.tick(ctx);
                 said.unwrap_or_default()
             }
             Err(e) => format!("Couldn't save it: {e}"),
@@ -1437,13 +1512,13 @@ impl Server {
     /// The way the mode's repository lands by, from the landing read: a
     /// target branch's landings straight on it, else repos.json's `lands`
     /// for the repository, as the read last found it.
-    fn autopilot_way(&self) -> Option<crate::repos::Way> {
-        let mode = &self.autopilot.mode;
+    fn way(&self, ctx: &dyn Ctx) -> Option<crate::repos::Way> {
+        let mode = &self.mode;
         if !mode.target.is_empty() {
             return Some(crate::repos::Way::Direct);
         }
         let repo = Path::new(&mode.repo);
-        self.sources
+        ctx.sources()
             .landing
             .repos
             .iter()
@@ -1454,12 +1529,12 @@ impl Server {
 
     /// What mission control's line shows, while the mode is on and has no
     /// view of its own (src/autopilot/view.rs) to say it in instead.
-    pub fn autopilot_summary(&self) -> Option<Summary> {
-        let mode = &self.autopilot.mode;
+    pub fn summary(&self, ctx: &dyn Ctx) -> Option<Summary> {
+        let mode = &self.mode;
         (settings::is_on("autopilot") && mode.on && !super::has_view()).then(|| Summary {
-            failing: self.sources.main_failing(),
-            way: self.autopilot_way(),
-            ..self.autopilot.pilot.summary(mode, self.autopilot_away())
+            failing: ctx.sources().main_failing(),
+            way: self.way(ctx),
+            ..self.pilot.summary(mode, Self::autopilot_away(ctx))
         })
     }
 
@@ -1469,60 +1544,61 @@ impl Server {
     /// entries say where each tab's worktree is in its landing queue; then
     /// today's landings of the mode's note whose tabs are closed. Built from
     /// what the server holds, reading no file.
-    pub fn autopilot_view(
+    pub fn view(
         &self,
+        ctx: &dyn Ctx,
         keep: bool,
         landing: &[crate::items::Item],
     ) -> Option<Vec<crate::items::Item>> {
         if !super::has_view() {
             return None;
         }
-        let mode = &self.autopilot.mode;
+        let mode = &self.mode;
         if !(mode.on || keep) {
             return None;
         }
-        let rows = self.autopilot_rows(landing);
-        let (summary, eta) = self.autopilot_heading(&rows);
-        Some(self.autopilot_items(&summary, &eta, &rows))
+        let rows = self.rows(ctx, landing);
+        let (summary, eta) = self.heading(ctx, &rows);
+        Some(self.items(&summary, &eta, &rows))
     }
 
     /// The view's items from its rows and heading.
-    fn autopilot_items(
+    fn items(
         &self,
         summary: &Summary,
         eta: &str,
         rows: &[super::view::Row],
     ) -> Vec<crate::items::Item> {
-        let mode = &self.autopilot.mode;
+        let mode = &self.mode;
         let skipped: Vec<String> = mode.skipped_here().map(str::to_string).collect();
         let mut items = super::view::items(
             summary,
             eta,
             &mode.said,
             rows,
-            &self.autopilot.pilot.next.queue,
-            &self.autopilot.pilot.next.held,
+            &self.pilot.next.queue,
+            &self.pilot.next.held,
             &skipped,
-            &self.autopilot.pilot.next.plans,
+            &self.pilot.next.plans,
         );
-        let failures = self.autopilot.pilot.start_failures(mode, util::now_ms());
+        let failures = self.pilot.start_failures(mode, util::now_ms());
         super::view::say_failed_starts(&mut items, &failures);
-        super::view::say_priorities(&mut items, &self.autopilot.pilot.next.priorities);
+        super::view::say_priorities(&mut items, &self.pilot.next.priorities);
         items
     }
 
     /// A row for each of the mode's tabs, then for each of today's
     /// landings of its note whose tab is closed.
-    fn autopilot_rows(&self, landing: &[crate::items::Item]) -> Vec<super::view::Row> {
-        let mode = &self.autopilot.mode;
+    fn rows(&self, ctx: &dyn Ctx, landing: &[crate::items::Item]) -> Vec<super::view::Row> {
+        let mode = &self.mode;
         let marked = |opts: &std::collections::BTreeMap<String, String>, name: &str| {
             opts.get(name).is_some_and(|v| !v.is_empty() && v != "0")
         };
         let mut rows = Vec::new();
-        let leak_checked = crate::dev::is_switchboard_clone_remembered(&self.autopilot.mode.repo);
+        let leak_checked = crate::dev::is_switchboard_clone_remembered(&self.mode.repo);
         let mut open = std::collections::HashSet::new();
-        for model in self.sidebar_all_tabs() {
-            let Some(tab) = self.tabs.get(&model.id) else {
+        for model in ctx.sidebar_all_tabs() {
+            let Some(tab) = ctx.tab(model.id) else {
                 continue;
             };
             if !marked(&tab.opts, OPENED) {
@@ -1566,10 +1642,10 @@ impl Server {
                 in_note: !other_note,
                 started,
                 ended,
-                phases: self
+                phases: ctx
                     .tab_panes(model.id)
                     .into_iter()
-                    .filter_map(|p| self.agents.get(p))
+                    .filter_map(|p| ctx.agents().get(p))
                     .find(|a| !a.phases.is_empty())
                     .map(|a| a.phases.clone())
                     .unwrap_or_default(),
@@ -1612,12 +1688,12 @@ impl Server {
 
     /// What the heading says, and when the note's ready items should be
     /// done (empty while stopped or with Settings' "Estimated finish" off).
-    fn autopilot_heading(&self, rows: &[super::view::Row]) -> (Summary, String) {
-        let mode = &self.autopilot.mode;
+    fn heading(&self, ctx: &dyn Ctx, rows: &[super::view::Row]) -> (Summary, String) {
+        let mode = &self.mode;
         let summary = Summary {
-            failing: self.sources.main_failing(),
-            way: self.autopilot_way(),
-            ..self.autopilot.pilot.summary(mode, self.autopilot_away())
+            failing: ctx.sources().main_failing(),
+            way: self.way(ctx),
+            ..self.pilot.summary(mode, Self::autopilot_away(ctx))
         };
         // Paused, away, past today's spend limit or at the weekly limit, it
         // opens nothing for now.
@@ -1636,7 +1712,7 @@ impl Server {
                 mode.slots,
                 mode.cap,
                 held_off,
-                &self.autopilot.pilot.next.left,
+                &self.pilot.next.left,
                 &jiff::Zoned::now(),
             )
         } else {
@@ -1653,19 +1729,16 @@ impl Server {
     /// the board's columns, and its tabs in flight (working, waiting on you
     /// or landing), each with its tab and column (never its item, a note's words), and how
     /// many landed today.
-    pub fn autopilot_board(&mut self) -> serde_json::Value {
+    pub fn board(&mut self, ctx: &mut dyn Ctx) -> serde_json::Value {
         use serde_json::json;
-        let mode = self.autopilot.mode.clone();
+        let mode = self.mode.clone();
         if !settings::is_on("autopilot") || !mode.on {
             return json!({ "on": false });
         }
-        let landing = self
-            .landing_view(false)
-            .map(|d| d.items)
-            .unwrap_or_default();
-        let rows = self.autopilot_rows(&landing);
-        let (summary, eta) = self.autopilot_heading(&rows);
-        let items = self.autopilot_items(&summary, &eta, &rows);
+        let landing = ctx.landing_view(false).map(|d| d.items).unwrap_or_default();
+        let rows = self.rows(ctx, &landing);
+        let (summary, eta) = self.heading(ctx, &rows);
+        let items = self.items(&summary, &eta, &rows);
         let columns: Vec<serde_json::Value> = super::view::COLUMNS
             .iter()
             .map(|c| {
@@ -1698,14 +1771,11 @@ impl Server {
         let limited = summary.spend_limit > 0.0 && summary.spent >= summary.spend_limit;
         // At the weekly limit, as its last reading says, for the Home tab to
         // say when the week resets.
-        let weekly = summary
-            .weekly
-            .filter(|(used, resets_at)| {
+        let weekly = summary.weekly.filter(|(used, resets_at)| {
                 summary.weekly_limit > 0
                     && *used >= f64::from(summary.weekly_limit)
                     && *resets_at > util::now_secs()
-            })
-            .map(|(used, resets_at)| {
+            }).map(|(used, resets_at)| {
                 json!({ "limit": summary.weekly_limit, "used": used, "resetsAt": resets_at })
             });
         // The Landed column keeps a landed tab open from another day; the
@@ -1737,7 +1807,7 @@ impl Server {
 
     /// `autopilot-pause on|off`: paused or resumed, as its menu's Pause
     /// and Resume do, from the Slack relay's Home tab: what it says of it.
-    pub fn autopilot_pause(&mut self, pause: bool) -> Result<String, String> {
+    pub fn pause(&mut self, ctx: &mut dyn Ctx, pause: bool) -> Result<String, String> {
         if !Mode::read(&paths::state_dir()).on {
             return Err("Autopilot is off".into());
         }
@@ -1745,8 +1815,8 @@ impl Server {
         let mut said = None;
         Mode::update(&paths::state_dir(), |m| said = line::apply(&act, m))
             .map_err(|e| format!("Couldn't save it: {e}"))?;
-        self.autopilot.pilot.reset();
-        self.autopilot_tick();
+        self.pilot.reset();
+        self.tick(ctx);
         Ok(said.unwrap_or_default())
     }
 
@@ -1755,48 +1825,51 @@ impl Server {
     /// Whether autopilot holds off opening tabs: with no client attached,
     /// which a tab needs to open in, and while you're away
     /// (`Server::away_now`) only with the autopilot_while_away setting off.
-    fn autopilot_away(&self) -> bool {
-        self.clients.is_empty() || (self.away_now() && !settings::is_on("autopilot_while_away"))
+    fn autopilot_away(ctx: &dyn Ctx) -> bool {
+        ctx.clients().is_empty() || (ctx.away_now() && !settings::is_on("autopilot_while_away"))
     }
 
     /// Every tick: the mode read again, its tabs marked, and the next item
     /// read or opened when it is time.
-    pub fn autopilot_tick(&mut self) {
-        self.autopilot_refused();
-        self.autopilot_failed();
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
+        self.refused(ctx);
+        self.failed(ctx);
         let state = paths::state_dir();
         let mut mode = Mode::read(&state);
         // Hands-free counts only while its setting allows it.
         mode.hands_free &= settings::is_on("autopilot_handsfree");
-        self.autopilot_notices(&mode);
+        self.autopilot_notices(ctx, &mode);
         let on = settings::is_on("autopilot");
         let repo = mode
             .repo
             .canonicalize()
             .unwrap_or_else(|_| mode.repo.clone());
         let mine = if mode.set_up() {
-            self.autopilot_mine(&repo)
+            self.mine(ctx, &repo)
         } else {
             Vec::new()
         };
         // A tab opened before it had its plan looked for (an older build's).
         for one in &mine {
-            self.find_tab_plan(one.tab);
+            let note = self.mode.note.clone();
+            ctx.with(|p: &mut crate::notes::serve::Notes, ctx| {
+                p.find_tab_plan(ctx, one.tab, &note)
+            });
         }
         let notes = worktree_from_note::notes_dir();
         let mtime = (mode.set_up() && !mode.note.is_empty())
             .then(|| modified_ms(&notes.join(&mode.note)))
             .flatten();
         let here = (on && mode.on && !mode.note_id.is_empty() && mtime.is_some())
-            .then(|| self.autopilot_id_at(&notes.join(&mode.note)))
+            .then(|| self.id_at(&notes.join(&mode.note)))
             .flatten();
-        let away = self.autopilot_away();
-        let counts = self.autopilot.pilot.counts;
+        let away = Self::autopilot_away(ctx);
+        let counts = self.pilot.counts;
         let close = settings::cached("autopilot_close")
             .and_then(|v| v.as_str().and_then(super::pilot::close_after));
-        self.autopilot.pilot.source = mode.source();
-        self.autopilot.pilot.label = mode.issue_label().unwrap_or_default();
-        let check = self.autopilot.pilot.check(
+        self.pilot.source = mode.source();
+        self.pilot.label = mode.issue_label().unwrap_or_default();
+        let check = self.pilot.check(
             &mode,
             on,
             close,
@@ -1806,76 +1879,74 @@ impl Server {
             mtime,
             here.as_deref(),
         );
-        let changed = self.autopilot.mode != mode || self.autopilot.pilot.counts != counts;
+        let changed = self.mode != mode || self.pilot.counts != counts;
         let lost_said = mode.said.starts_with("Can't find the note");
         // Nothing left is said only with none of its tabs open; one said
         // while some were (an older build's) goes.
-        let empty_said_early =
-            mode.said.starts_with("Nothing left") && self.autopilot.pilot.counts.1 > 0;
-        self.autopilot.mode = mode;
-        self.autopilot_marks(&check.marks, &mine);
+        let empty_said_early = mode.said.starts_with("Nothing left") && self.pilot.counts.1 > 0;
+        self.mode = mode;
+        self.marks(ctx, &check.marks, &mine);
         if (check.found_again && lost_said) || empty_said_early {
-            self.autopilot_say("");
+            self.autopilot_say(ctx, "");
         }
         // Work it may take again: why it took none goes.
-        if check.source_ok
-            && super::pilot::unsay_source(&self.autopilot.mode.said) != self.autopilot.mode.said
-        {
+        if check.source_ok && super::pilot::unsay_source(&self.mode.said) != self.mode.said {
             match Mode::update(&paths::state_dir(), |m| {
                 m.said = super::pilot::unsay_source(&m.said);
             }) {
                 Ok(mode) => {
-                    self.autopilot_notices(&mode);
-                    self.autopilot.mode = mode;
+                    self.autopilot_notices(ctx, &mode);
+                    self.mode = mode;
                 }
                 Err(e) => eprintln!("autopilot: couldn't save what it said: {e}"),
             }
         }
         if let Some(said) = check.said {
-            self.autopilot_say(&said);
+            self.autopilot_say(ctx, &said);
         }
         if let Some(keep) = check.keep {
-            self.autopilot_keep(keep, notes.clone());
+            self.keep(ctx, keep, notes.clone());
         }
         if let Some(job) = check.read_next {
-            self.autopilot_read_next(job, notes.clone());
+            self.read_next(ctx, job, notes.clone());
         }
         if let Some(job) = check.open {
-            self.autopilot_look(job, notes);
+            self.look(ctx, job, notes);
         }
         if changed {
-            self.autopilot_redraw();
+            self.redraw(ctx);
         }
     }
 
     /// The ID the note at `file` holds, read again only once the file
     /// changes, since a check runs every tick: its last bytes, a small read.
-    fn autopilot_id_at(&mut self, file: &Path) -> Option<String> {
+    fn id_at(&mut self, file: &Path) -> Option<String> {
         let stamp = stamp_of(file)?;
-        if let Some((seen, at, id)) = &self.autopilot.seen_id
+        if let Some((seen, at, id)) = &self.seen_id
             && seen == file
             && *at == stamp
         {
             return id.clone();
         }
         let id = crate::notes::id::of_file(file);
-        self.autopilot.seen_id = Some((file.to_path_buf(), stamp, id.clone()));
+        self.seen_id = Some((file.to_path_buf(), stamp, id.clone()));
         id
     }
 
     /// Following the note by its ID, off the task.
-    fn autopilot_keep(&mut self, keep: Keep, notes: PathBuf) {
+    fn keep(&mut self, ctx: &mut dyn Ctx, keep: Keep, notes: PathBuf) {
         let followed = keep.follows();
         if tokio::runtime::Handle::try_current().is_err() {
-            self.autopilot
-                .pilot
-                .kept(&Kept::default(), followed, util::now_ms());
+            self.pilot.kept(&Kept::default(), followed, util::now_ms());
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let kept = keep.run(&notes);
-            let _ = tx.send(Event::Autopilot(AutopilotEvent::Kept { kept, followed }));
+            let _ = tx.send(Event::to::<Autopilot>(AutopilotEvent::Kept {
+                kept,
+                followed,
+            }));
         });
     }
 
@@ -1883,20 +1954,20 @@ impl Server {
     /// (its skipped items from before IDs with it), the path it was found
     /// at, older tabs' notes' IDs, and what was said of it gone once it is
     /// found.
-    fn autopilot_kept(&mut self, kept: Kept, followed: bool) {
-        self.autopilot.pilot.kept(&kept, followed, util::now_ms());
+    fn kept(&mut self, ctx: &mut dyn Ctx, kept: Kept, followed: bool) {
+        self.pilot.kept(&kept, followed, util::now_ms());
         for claim in &kept.unplaced {
             eprintln!("autopilot: couldn't find the note of the claim \"{claim}\", left as it was");
         }
         for (tab, note_id) in &kept.tabs {
-            let Some(t) = self.tabs.get_mut(tab) else {
+            let Some(t) = ctx.tab_mut(*tab) else {
                 continue;
             };
             if !t.opts.contains_key(OPENED) || t.opts.contains_key(NOTE) {
                 continue;
             }
             t.opts.insert(NOTE.into(), note_id.clone());
-            self.dirty_tab(*tab);
+            ctx.dirty_tab(*tab);
         }
         let back = kept.found.is_some() || kept.gave_back;
         if kept.given.is_none() && !back {
@@ -1927,17 +1998,17 @@ impl Server {
         }
         match written {
             Ok(mode) => {
-                self.autopilot_notices(&mode);
-                self.autopilot.mode = mode;
-                self.autopilot.pilot.reset_next();
-                self.autopilot_redraw();
+                self.autopilot_notices(ctx, &mode);
+                self.mode = mode;
+                self.pilot.reset_next();
+                self.redraw(ctx);
             }
             Err(e) => eprintln!("autopilot: couldn't keep its note's ID: {e}"),
         }
     }
 
     /// The tabs it opened, as a check needs them, those made yours left out.
-    fn autopilot_mine(&self, repo: &Path) -> Vec<Mine> {
+    fn mine(&self, ctx: &dyn Ctx, repo: &Path) -> Vec<Mine> {
         let opened = |opts: &std::collections::BTreeMap<String, String>| {
             if opts.contains_key(YOURS) {
                 return None;
@@ -1946,18 +2017,18 @@ impl Server {
                 .and_then(|v| v.trim().parse::<f64>().ok())
                 .filter(|n| *n != 0.0)
         };
-        if !self.tabs.values().any(|t| opened(&t.opts).is_some()) {
+        if !ctx.tabs().values().any(|t| opened(&t.opts).is_some()) {
             return Vec::new();
         }
-        let models: std::collections::HashMap<TabId, _> = self
+        let models: std::collections::HashMap<TabId, _> = ctx
             .sidebar_all_tabs()
             .into_iter()
             .map(|t| (t.id, t))
             .collect();
         let mut out = Vec::new();
-        for session in &self.sessions {
+        for session in ctx.sessions() {
             for id in &session.tabs {
-                let Some(tab) = self.tabs.get(id) else {
+                let Some(tab) = ctx.tabs().get(id) else {
                     continue;
                 };
                 let Some(since) = opened(&tab.opts) else {
@@ -1965,8 +2036,7 @@ impl Server {
                 };
                 let model = models.get(id);
                 let panes = tab.layout.panes();
-                let state = self
-                    .parked_state(&panes)
+                let state = Self::parked_state(ctx, &panes)
                     .or(model.map(|m| holding_slot(m.state, m.background, m.monitors.len())))
                     .unwrap_or_default();
                 // Where it works: its Claude's directory, else its panes'
@@ -1977,7 +2047,7 @@ impl Server {
                     .chain(model.and_then(|m| m.path.clone()))
                     .collect();
                 for pane in &panes {
-                    let Some(slot) = self.panes.get(pane) else {
+                    let Some(slot) = ctx.panes().get(pane) else {
                         continue;
                     };
                     let marked = |name: &str| {
@@ -2005,25 +2075,20 @@ impl Server {
                 // it opened the tab. Only Claude's pane counts when it has
                 // one, since a shell beside it may be in the main clone
                 // already while queue-and-clean still asks something.
-                let claude_dirs: Vec<PathBuf> = match self.agents.leader(&panes) {
-                    Some((p, _, _)) => self
-                        .panes
-                        .get(&p)
-                        .and_then(|s| s.pane.cwd())
-                        .into_iter()
-                        .collect(),
+                let claude_dirs: Vec<PathBuf> = match ctx.agents().leader(&panes) {
+                    Some((p, _, _)) => ctx.pane(p).and_then(|s| s.pane.cwd()).into_iter().collect(),
                     None => dirs.clone(),
                 };
                 let home = state == TabState::Idle && in_main_clone(&claude_dirs);
-                let everywhere = self.panes_with_parked(*id);
+                let everywhere = ctx.panes_with_parked(*id);
                 let prompted_since = landed.is_some_and(|at| {
                     state != TabState::Idle
                         && everywhere
                             .iter()
-                            .any(|p| self.agents.get(*p).is_some_and(|a| a.since as f64 > at))
+                            .any(|p| ctx.agents().get(*p).is_some_and(|a| a.since as f64 > at))
                 });
                 let stand_in = panes.iter().any(|p| {
-                    self.panes
+                    ctx.panes()
                         .get(p)
                         .is_some_and(|s| s.opts.contains_key(PARKED_PANE))
                 });
@@ -2039,7 +2104,7 @@ impl Server {
                     in_main: in_main_clone(&dirs),
                     landed,
                     seen: marked(SEEN),
-                    front: self.tab_in_front(*id),
+                    front: ctx.tab_in_front(*id),
                     stand_in,
                     home,
                     prompted_since,
@@ -2054,18 +2119,16 @@ impl Server {
     /// While a tool stands in for a tab's pane (M-d's diff), the state of
     /// the pane parked behind it, background work included, as the tab's
     /// own would be.
-    fn parked_state(&self, panes: &[PaneId]) -> Option<TabState> {
+    fn parked_state(ctx: &dyn Ctx, panes: &[PaneId]) -> Option<TabState> {
         let parked: PaneId = panes
             .iter()
-            .find_map(|p| self.panes.get(p)?.opts.get(PARKED_PANE)?.parse().ok())?;
-        self.panes.get(&parked)?;
-        let work = self
-            .sidebar
-            .panes
-            .get(&parked)
+            .find_map(|p| ctx.panes().get(p)?.opts.get(PARKED_PANE)?.parse().ok())?;
+        ctx.pane(parked)?;
+        let work = ctx
+            .sidebar_row(parked)
             .map(|r| r.work.clone())
             .unwrap_or_default();
-        let agent = self.agents.state(parked);
+        let agent = ctx.agents().state(parked);
         Some(
             if agent == Some(State::Waiting) || work.api_error.is_some() {
                 TabState::Waiting
@@ -2087,7 +2150,7 @@ impl Server {
     /// for the view) and are seen, made yours as they leave the mode, and
     /// closed once landed and left, one closed without your having seen it
     /// kept for the notifications.
-    fn autopilot_marks(&mut self, marks: &[Mark], mine: &[Mine]) {
+    fn marks(&mut self, ctx: &mut dyn Ctx, marks: &[Mark], mine: &[Mine]) {
         for mark in marks {
             let tab = match *mark {
                 Mark::Note(t, _)
@@ -2099,14 +2162,14 @@ impl Server {
                 | Mark::Seen(t) => t,
                 Mark::Close(t) => {
                     if let Some(m) = mine.iter().find(|m| m.tab == t && !m.seen) {
-                        self.autopilot_closed_unseen(m);
+                        self.closed_unseen(ctx, m);
                     }
-                    self.autopilot_close_tab(t);
+                    self.close_tab(ctx, t);
                     eprintln!("autopilot: closed {t}, landed");
                     continue;
                 }
             };
-            let Some(t) = self.tabs.get_mut(&tab) else {
+            let Some(t) = ctx.tab_mut(tab) else {
                 continue;
             };
             match mark {
@@ -2144,14 +2207,14 @@ impl Server {
             // Yours, out of reach of the switch, it lands without asking as
             // Settings' land_without_asking says.
             if let Mark::Left(_) = mark {
-                self.land_as_set(tab);
+                ctx.land_as_set(tab);
             }
-            self.dirty_tab(tab);
+            ctx.dirty_tab(tab);
             if let Mark::Landed(..) = mark {
                 if let Some(m) = mine.iter().find(|m| m.tab == tab) {
-                    self.autopilot_keep_landed(m);
+                    self.keep_landed(ctx, m);
                 }
-                self.coordinator_landed(tab);
+                ctx.with(|c: &mut crate::coordinator::Coordinator, ctx| c.landed(ctx, tab));
             }
         }
     }
@@ -2159,11 +2222,11 @@ impl Server {
     /// The commit `tab` landed, short: the one its landing marked it with,
     /// else the main clone's as its Claude's pane (else any of its panes)
     /// finds it there.
-    fn autopilot_hash_of(&self, tab: TabId) -> String {
+    fn hash_of(ctx: &dyn Ctx, tab: TabId) -> String {
         // The commit its landing pushed (or its PR merged as), which
         // queue-and-clean marks it with, since a target branch other than the
         // main clone's moves no HEAD.
-        let pushed = self.tabs.get(&tab).and_then(|t| {
+        let pushed = ctx.tab(tab).and_then(|t| {
             [PUSHED, AUTOLAND, MERGED]
                 .iter()
                 .find_map(|k| t.opts.get(*k).filter(|v| !v.trim().is_empty()))
@@ -2171,18 +2234,14 @@ impl Server {
         if let Some(hash) = pushed {
             return hash.trim().chars().take(7).collect();
         }
-        let panes = self
-            .tabs
-            .get(&tab)
-            .map(|t| t.layout.panes())
-            .unwrap_or_default();
-        let dir = self
-            .agents
+        let panes = ctx.tab(tab).map(|t| t.layout.panes()).unwrap_or_default();
+        let dir = ctx
+            .agents()
             .leader(&panes)
             .map(|(p, _, _)| p)
             .into_iter()
             .chain(panes.iter().copied())
-            .find_map(|p| self.panes.get(&p)?.pane.cwd());
+            .find_map(|p| ctx.pane(p)?.pane.cwd());
         dir.and_then(|d| head_of(&d))
             .map(|h| h.chars().take(7).collect())
             .unwrap_or_default()
@@ -2190,21 +2249,17 @@ impl Server {
 
     /// A tab just landed, kept in the mode's file for the view's Landed,
     /// which lists it once the tab is closed too.
-    fn autopilot_keep_landed(&mut self, m: &Mine) {
+    fn keep_landed(&mut self, ctx: &mut dyn Ctx, m: &Mine) {
         let landed = mode::Landed {
             id: format!("{}@{}", m.tab.0, m.since),
-            item: m.item.clone().unwrap_or_else(|| self.tab_label(m.tab)),
-            note: m
-                .note
-                .clone()
-                .unwrap_or_else(|| self.autopilot.mode.note_id.clone()),
-            hash: self.autopilot_hash_of(m.tab),
+            item: m.item.clone().unwrap_or_else(|| ctx.tab_label(m.tab)),
+            note: m.note.clone().unwrap_or_else(|| self.mode.note_id.clone()),
+            hash: Self::hash_of(ctx, m.tab),
             // When its landing pushed, so closing the tab keeps the board's
             // timer where it stopped; now for a tab marked before there was
             // such a mark.
-            at: self
-                .tabs
-                .get(&m.tab)
+            at: ctx
+                .tab(m.tab)
                 .and_then(|t| t.opts.get(LANDED_AT))
                 .and_then(|v| v.trim().parse::<i64>().ok())
                 .filter(|s| *s != 0)
@@ -2215,11 +2270,7 @@ impl Server {
         // closing are `switchboard item-done`'s, as for a tab of yours; a
         // merged PR's issue, which GitHub closes by its `Closes #<n>`, has
         // its claim's label taken off here too, whatever item-done manages.
-        let opts = self
-            .tabs
-            .get(&m.tab)
-            .map(|t| t.opts.clone())
-            .unwrap_or_default();
+        let opts = ctx.tab(m.tab).map(|t| t.opts.clone()).unwrap_or_default();
         let set = |k: &str| opts.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
         let issue = set(ISSUE).is_some()
             && (set(AUTOLAND).is_some() || set(PUSHED).is_some() || set(MERGED).is_some());
@@ -2256,11 +2307,11 @@ impl Server {
             mode.landed.push(landed);
         });
         match written {
-            Ok(mode) => self.autopilot.mode = mode,
+            Ok(mode) => self.mode = mode,
             Err(e) => eprintln!("autopilot: couldn't keep the tab that landed: {e}"),
         }
         if let Some(issue) = merged.filter(|_| fresh) {
-            self.autopilot_release(&issue, None);
+            self.release(&issue, None);
         }
     }
 
@@ -2268,13 +2319,13 @@ impl Server {
     /// `owner/name` or the key it is under) to `value` would start autopilot
     /// taking that repository's issues while it lands without asking: on
     /// and working there, its source not issues now, and issues after.
-    pub(crate) fn autopilot_would_close_unasked(
+    pub(crate) fn would_close_unasked(
         &self,
         repo: &str,
         field: &str,
         value: &serde_json::Value,
     ) -> bool {
-        let mode = &self.autopilot.mode;
+        let mode = &self.mode;
         let lands = mode.land_without_asking || mode.hands_free;
         // Whatever Settings' autopilot and GitHub say now: turned on later,
         // nothing would ask.
@@ -2293,7 +2344,7 @@ impl Server {
 
     /// Whether autopilot takes GitHub issues now: its repository's tickets
     /// in repos.json say so, with its settings and GitHub's on.
-    fn autopilot_writes_issues(&self) -> bool {
+    fn writes_issues(&self) -> bool {
         Mode::read(&paths::state_dir()).takes_issues()
     }
 
@@ -2304,18 +2355,18 @@ impl Server {
     /// A failure is said in the notifications. The lines are leak-checked
     /// first when the mode's repository, whose issues these are, is
     /// Switchboard's clone (src/dev.rs), never by where Claude's shell is.
-    pub(crate) fn autopilot_write_decided(&mut self, issue: &str, lines: Vec<String>) {
+    pub(crate) fn write_decided(&mut self, issue: &str, lines: Vec<String>) {
         let Some((repo, number)) = super::issues::parse_reference(issue) else {
             return;
         };
         if lines.is_empty()
-            || !self.autopilot_writes_issues()
+            || !self.writes_issues()
             || tokio::runtime::Handle::try_current().is_err()
         {
             return;
         }
         let issue = issue.to_string();
-        let repo_dir = self.autopilot.mode.repo.clone();
+        let repo_dir = self.mode.repo.clone();
         tokio::spawn(async move {
             let scan = crate::dev::is_switchboard_clone(&repo_dir);
             let done = super::issues::write_decided(&repo, number, &lines, scan, || {
@@ -2332,8 +2383,9 @@ impl Server {
     /// at once for a tab that lands without asking, else once `question` is
     /// answered yes in the client used last (none attached, nothing is
     /// written, and it says so). A failure is said in the notifications.
-    fn autopilot_write_back(
+    fn write_back(
         &mut self,
+        ctx: &mut dyn Ctx,
         issue: &str,
         comment: String,
         close: Option<&'static str>,
@@ -2345,16 +2397,22 @@ impl Server {
         };
         // Written only while autopilot takes GitHub issues, checked again
         // once a question is answered.
-        if !self.autopilot_writes_issues() {
+        if !self.writes_issues() {
             return;
         }
         let named = issue.to_string();
         // Off the task, its failure written into what the mode says, which
         // the next check shows in the notifications, whoever is attached by
         // then.
-        let write = move |server: &mut Server| {
+        let write = move |server: &mut dyn Ctx| {
             let issue = named;
-            if !server.autopilot_writes_issues() {
+            // Run at once (landing without asking), autopilot runs now and
+            // was checked just above; answered later, it is checked again.
+            let writes = server
+                .parts()
+                .try_get::<Autopilot>()
+                .map(Autopilot::writes_issues);
+            if writes == Some(false) {
                 return;
             }
             if tokio::runtime::Handle::try_current().is_err() {
@@ -2383,16 +2441,17 @@ impl Server {
         // Stopped, it writes nothing unasked: the tabs still working finish,
         // and what they land is asked about.
         if without_asking && Mode::read(&paths::state_dir()).on {
-            write(self);
+            write(ctx);
             return;
         }
-        let Some(client) = self.latest_client() else {
-            self.autopilot_say(&format!(
-                "Left {issue} as it was: nobody was attached to ask before writing on it"
-            ));
+        let Some(client) = ctx.latest_client() else {
+            self.autopilot_say(
+                ctx,
+                &format!("Left {issue} as it was: nobody was attached to ask before writing on it"),
+            );
             return;
         };
-        self.ask(
+        ctx.ask(
             client,
             crate::ui::Confirm::new(question),
             move |server, _, yes| {
@@ -2408,7 +2467,7 @@ impl Server {
     /// released whatever where autopilot takes its work now, while Settings allow
     /// autopilot's issue writes (autopilot and GitHub). A
     /// failure is said in the notifications.
-    fn autopilot_release(&mut self, issue: &str, why: Option<&'static str>) {
+    fn release(&mut self, issue: &str, why: Option<&'static str>) {
         let Some((repo, number)) = super::issues::parse_reference(issue) else {
             return;
         };
@@ -2452,15 +2511,12 @@ impl Server {
     /// its claim there, saying so, unless autopilot's own landing pushed it,
     /// which keeps the claim until `switchboard item-done` closes the issue, so the landed
     /// work isn't taken again elsewhere while the issue stays open.
-    pub fn autopilot_tab_closing(&mut self, tab: TabId) {
-        let Some(t) = self.tabs.get(&tab) else {
-            return;
-        };
-        let set = |k: &str| t.opts.get(k).is_some_and(|v| !v.trim().is_empty());
+    pub fn tab_closing(&mut self, opts: &std::collections::BTreeMap<String, String>) {
+        let set = |k: &str| opts.get(k).is_some_and(|v| !v.trim().is_empty());
         if !set(OPENED) {
             return;
         }
-        let Some(issue) = t.opts.get(ISSUE).filter(|v| !v.trim().is_empty()).cloned() else {
+        let Some(issue) = opts.get(ISSUE).filter(|v| !v.trim().is_empty()).cloned() else {
             return;
         };
         // Pushed by autopilot's landing: kept until item-done closes the
@@ -2472,7 +2528,7 @@ impl Server {
         }
         if set(MERGED) {
             if !set(LEFT) {
-                self.autopilot_release(&issue, None);
+                self.release(&issue, None);
             }
             return;
         }
@@ -2481,17 +2537,17 @@ impl Server {
         } else {
             "its tab closed before it landed"
         };
-        self.autopilot_release(&issue, Some(why));
+        self.release(&issue, Some(why));
     }
 
     /// A landed tab about to close unseen, kept in its file for the
     /// notifications: "Closed <item>: landed <short hash>", the hash the
     /// main clone's commit as its Claude's pane finds it there.
-    fn autopilot_closed_unseen(&mut self, m: &Mine) {
-        let hash = self.autopilot_hash_of(m.tab);
-        let item = m.item.clone().unwrap_or_else(|| self.tab_label(m.tab));
+    fn closed_unseen(&mut self, ctx: &mut dyn Ctx, m: &Mine) {
+        let hash = Self::hash_of(ctx, m.tab);
+        let item = m.item.clone().unwrap_or_else(|| ctx.tab_label(m.tab));
         let id = format!("{}@{}", m.tab.0, m.since);
-        let number = self
+        let number = ctx
             .sidebar_all_tabs()
             .iter()
             .find(|t| t.id == m.tab)
@@ -2512,11 +2568,11 @@ impl Server {
         });
         match written {
             Ok(mode) => {
-                self.autopilot_notices(&mode);
-                self.autopilot.mode = mode;
+                self.autopilot_notices(ctx, &mode);
+                self.mode = mode;
                 let words =
                     number.map_or("its tab closed".to_string(), |n| format!("tab {n} closed"));
-                self.led_to("landed", &kept, None, &words);
+                ctx.led_to("landed", &kept, None, &words);
             }
             Err(e) => eprintln!("autopilot: couldn't keep the tab it closed: {e}"),
         }
@@ -2524,15 +2580,15 @@ impl Server {
 
     /// The landed tabs it closed unseen, put away: the one with this id, or
     /// every one.
-    pub fn autopilot_dismiss_closed(&mut self, id: Option<&str>) {
-        self.notices_dismissed("landed", id);
+    pub fn dismiss_closed(&mut self, ctx: &mut dyn Ctx, id: Option<&str>) {
+        ctx.notices_dismissed("landed", id);
         match Mode::update(&paths::state_dir(), |m| match id {
             Some(id) => m.closed.retain(|c| c.id != id),
             None => m.closed.clear(),
         }) {
             Ok(mode) => {
-                self.autopilot_notices(&mode);
-                self.autopilot.mode = mode;
+                self.autopilot_notices(ctx, &mode);
+                self.mode = mode;
             }
             Err(e) => eprintln!("autopilot: couldn't save it: {e}"),
         }
@@ -2540,14 +2596,14 @@ impl Server {
 
     /// A landed tab closed: with Notes moved beside it (M-e), only its own
     /// panes, so Notes, left alone, goes back to its tab and the tab closes
-    /// (`notes_orphan`); else the tab.
-    fn autopilot_close_tab(&mut self, tab: TabId) {
-        let Some(t) = self.tabs.get(&tab) else {
+    /// (`Notes::orphan`); else the tab.
+    fn close_tab(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
+        let Some(t) = ctx.tab(tab) else {
             return;
         };
         let panes = t.layout.panes();
         let notes = |p: &PaneId| {
-            self.panes
+            ctx.panes()
                 .get(p)
                 .and_then(|s| s.opts.get("@notes_pane"))
                 .is_some_and(|v| !v.is_empty() && v != "0")
@@ -2555,19 +2611,19 @@ impl Server {
         if panes.iter().any(notes) {
             let own: Vec<PaneId> = panes.iter().copied().filter(|p| !notes(p)).collect();
             for p in own {
-                self.kill_pane(p);
+                ctx.kill_pane(p);
             }
         } else {
-            self.kill_tab(tab);
+            ctx.kill_tab(tab);
         }
     }
 
     /// Each of its tabs whose wt refused the item (`REFUSED`): the item
     /// skipped in its note, why said, and the tab closed.
-    fn autopilot_refused(&mut self) {
+    fn refused(&mut self, ctx: &mut dyn Ctx) {
         type Refused = (TabId, String, String, Option<String>, Option<String>, bool);
-        let refused: Vec<Refused> = self
-            .tabs
+        let refused: Vec<Refused> = ctx
+            .tabs()
             .iter()
             .filter(|(_, t)| t.opts.contains_key(OPENED) && !t.opts.contains_key(YOURS))
             .filter_map(|(id, t)| {
@@ -2601,18 +2657,18 @@ impl Server {
                 }
             });
             match written {
-                Ok(mode) => self.autopilot.mode = mode,
+                Ok(mode) => self.mode = mode,
                 Err(e) => {
                     eprintln!("autopilot: couldn't skip the refused item: {e}");
                     continue;
                 }
             }
-            self.autopilot_close_tab(tab);
+            self.close_tab(ctx, tab);
             let duplicate = why.starts_with("Duplicate of");
             if duplicate {
-                self.autopilot_say(&format!("Skipped {item}: {why}"));
+                self.autopilot_say(ctx, &format!("Skipped {item}: {why}"));
             } else {
-                self.autopilot_say(&format!("Skipped {item}: {REFUSED_SAID}, {why}"));
+                self.autopilot_say(ctx, &format!("Skipped {item}: {REFUSED_SAID}, {why}"));
             }
             eprintln!("autopilot: closed {tab}, wt refused its item");
             let Some(issue) = issue.filter(|_| duplicate) else {
@@ -2626,7 +2682,8 @@ impl Server {
                 Some(of) => {
                     let comment = super::issues::duplicate_of_comment(&of);
                     let question = format!("Close {issue} as a duplicate of {of}?");
-                    self.autopilot_write_back(
+                    self.write_back(
+                        ctx,
                         &issue,
                         comment,
                         Some("duplicate"),
@@ -2640,7 +2697,7 @@ impl Server {
                     let comment = super::issues::duplicate_comment();
                     let question =
                         format!("Comment on {issue} that autopilot left it open: {why}?");
-                    self.autopilot_write_back(&issue, comment, None, false, question);
+                    self.write_back(ctx, &issue, comment, None, false, question);
                 }
             }
         }
@@ -2650,10 +2707,10 @@ impl Server {
     /// and didn't refuse the item: the tab closed, so its slot is free and
     /// the item is opened again on a later check, and the item skipped, why
     /// said, once it has failed `pilot::FAILS_SKIP` times in an hour.
-    fn autopilot_failed(&mut self) {
+    fn failed(&mut self, ctx: &mut dyn Ctx) {
         type Failed = (TabId, String, String, String);
-        let failed: Vec<Failed> = self
-            .tabs
+        let failed: Vec<Failed> = ctx
+            .tabs()
             .iter()
             .filter(|(_, t)| t.opts.contains_key(OPENED) && !t.opts.contains_key(YOURS))
             .filter(|(_, t)| t.opts.get(REFUSED).is_none_or(|v| v.is_empty()))
@@ -2665,7 +2722,7 @@ impl Server {
                     .get(NOTE)
                     .filter(|n| !n.is_empty())
                     .cloned()
-                    .unwrap_or_else(|| self.autopilot.mode.note_id.clone());
+                    .unwrap_or_else(|| self.mode.note_id.clone());
                 Some((*id, item.clone(), why.clone(), note))
             })
             .collect();
@@ -2673,8 +2730,8 @@ impl Server {
             let key = (note.clone(), item.clone());
             // An issue's as a note item's: skipped on this computer alone,
             // nothing written on GitHub, since why may name its files.
-            let skip = self.autopilot.pilot.start_failed(key, &why, util::now_ms());
-            self.autopilot_close_tab(tab);
+            let skip = self.pilot.start_failed(key, &why, util::now_ms());
+            self.close_tab(ctx, tab);
             if !skip {
                 eprintln!("autopilot: closed {tab}, its start failed: {why}");
                 continue;
@@ -2689,23 +2746,26 @@ impl Server {
                 }
             });
             match written {
-                Ok(mode) => self.autopilot.mode = mode,
+                Ok(mode) => self.mode = mode,
                 Err(e) => eprintln!("autopilot: couldn't skip the item that failed to start: {e}"),
             }
-            self.autopilot_say(&format!(
-                "Skipped {item}: {FAILED_SAID} {} times in an hour, {why}",
-                super::pilot::FAILS_SKIP
-            ));
+            self.autopilot_say(
+                ctx,
+                &format!(
+                    "Skipped {item}: {FAILED_SAID} {} times in an hour, {why}",
+                    super::pilot::FAILS_SKIP
+                ),
+            );
         }
     }
 
     /// The next item read again, off the task, for mission control's line.
-    fn autopilot_read_next(&mut self, job: Job, notes: PathBuf) {
+    fn read_next(&mut self, ctx: &mut dyn Ctx, job: Job, notes: PathBuf) {
         if tokio::runtime::Handle::try_current().is_err() {
-            self.autopilot.pilot.cancel();
+            self.pilot.cancel();
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         let state = paths::state_dir();
         tokio::task::spawn_blocking(move || {
             let (queue, held, failed) = match job.items_and_held(&notes, &state) {
@@ -2740,7 +2800,7 @@ impl Server {
             } else {
                 None
             };
-            let _ = tx.send(Event::Autopilot(AutopilotEvent::Next {
+            let _ = tx.send(Event::to::<Autopilot>(AutopilotEvent::Next {
                 key: job.key,
                 text,
                 queue,
@@ -2756,16 +2816,16 @@ impl Server {
     }
 
     /// The next item to open looked for, off the task.
-    fn autopilot_look(&mut self, job: Job, notes: PathBuf) {
+    fn look(&mut self, ctx: &mut dyn Ctx, job: Job, notes: PathBuf) {
         if tokio::runtime::Handle::try_current().is_err() {
-            self.autopilot.pilot.cancel();
+            self.pilot.cancel();
             return;
         }
         let state = paths::state_dir();
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             let found = job.find(&notes, &state, util::now_ms());
-            let _ = tx.send(Event::Autopilot(AutopilotEvent::Found {
+            let _ = tx.send(Event::to::<Autopilot>(AutopilotEvent::Found {
                 found,
                 mtime: job.mtime,
             }));
@@ -2773,7 +2833,7 @@ impl Server {
     }
 
     /// What the looks off the task found.
-    pub fn autopilot_event(&mut self, event: AutopilotEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: AutopilotEvent) {
         match event {
             AutopilotEvent::Started {
                 fields,
@@ -2787,7 +2847,7 @@ impl Server {
                         "Checking its settings took too long, so it didn't start",
                     )
                 } else {
-                    self.autopilot_started(&fields, &was, checked)
+                    self.started(ctx, &fields, &was, checked)
                 };
                 let _ = reply.send(crate::mux::server::Answer::Reply(answer));
             }
@@ -2804,7 +2864,7 @@ impl Server {
                 failed,
             } => {
                 // A good read takes back what a failed one said.
-                if failed.is_none() && self.autopilot.mode.said.contains(ISSUES_UNREAD) {
+                if failed.is_none() && self.mode.said.contains(ISSUES_UNREAD) {
                     match Mode::update(&paths::state_dir(), |m| {
                         // Every read error said, whatever else is kept.
                         while m.said.contains(ISSUES_UNREAD) {
@@ -2812,59 +2872,56 @@ impl Server {
                         }
                     }) {
                         Ok(mode) => {
-                            self.autopilot_notices(&mode);
-                            self.autopilot.mode = mode;
+                            self.autopilot_notices(ctx, &mode);
+                            self.mode = mode;
                         }
                         Err(e) => eprintln!("autopilot: couldn't save what it said: {e}"),
                     }
                 }
                 if let Some(e) = failed {
                     let said = super::pilot::unread_said(&e);
-                    if !self.autopilot.mode.said.contains(&said) {
-                        self.autopilot_say(&said);
+                    if !self.mode.said.contains(&said) {
+                        self.autopilot_say(ctx, &said);
                     }
                     // The queue as last read stands: a failed read isn't an
                     // empty one, and is read again on the next check.
-                    self.autopilot.pilot.read_failed(key, util::now_ms());
+                    self.pilot.read_failed(key, util::now_ms());
                     return;
                 }
-                let changed = self.autopilot.pilot.next.text != text
-                    || self.autopilot.pilot.next.left != left
-                    || self.autopilot.pilot.next.queue != queue
-                    || self.autopilot.pilot.next.held != held
-                    || self.autopilot.pilot.next.plans != plans
-                    || self.autopilot.pilot.next.priorities != priorities
-                    || self.autopilot.pilot.next.spent != spent
-                    || self.autopilot.pilot.next.weekly != weekly;
-                self.autopilot.pilot.next_read(key, text, util::now_ms());
-                self.autopilot.pilot.next.queue = queue;
-                self.autopilot.pilot.next.held = held;
-                self.autopilot.pilot.next.plans = plans;
-                self.autopilot.pilot.next.priorities = priorities;
-                self.autopilot.pilot.next.spent = spent;
-                self.autopilot.pilot.next.weekly = weekly;
-                self.autopilot.pilot.next.left = left;
+                let changed = self.pilot.next.text != text
+                    || self.pilot.next.left != left
+                    || self.pilot.next.queue != queue
+                    || self.pilot.next.held != held
+                    || self.pilot.next.plans != plans
+                    || self.pilot.next.priorities != priorities
+                    || self.pilot.next.spent != spent
+                    || self.pilot.next.weekly != weekly;
+                self.pilot.next_read(key, text, util::now_ms());
+                self.pilot.next.queue = queue;
+                self.pilot.next.held = held;
+                self.pilot.next.plans = plans;
+                self.pilot.next.priorities = priorities;
+                self.pilot.next.spent = spent;
+                self.pilot.next.weekly = weekly;
+                self.pilot.next.left = left;
                 if changed {
-                    self.autopilot_redraw();
+                    self.redraw(ctx);
                 }
             }
-            AutopilotEvent::Kept { kept, followed } => self.autopilot_kept(kept, followed),
+            AutopilotEvent::Kept { kept, followed } => self.kept(ctx, kept, followed),
             AutopilotEvent::Found { found, mtime } => {
                 let mode = Mode::read(&paths::state_dir());
-                let opened = self
-                    .autopilot
-                    .pilot
-                    .opened(&mode, found, mtime, util::now_ms());
+                let opened = self.pilot.opened(&mode, found, mtime, util::now_ms());
                 if let Some(e) = opened.failed {
                     eprintln!("autopilot: {e}");
                 }
                 if let Some(said) = opened.said {
-                    self.autopilot_say(&said);
+                    self.autopilot_say(ctx, &said);
                 }
                 if let Some(item) = opened.take {
-                    self.autopilot_open(&mode, item);
+                    self.autopilot_open(ctx, &mode, item);
                 }
-                self.autopilot_redraw();
+                self.redraw(ctx);
             }
         }
     }
@@ -2872,11 +2929,11 @@ impl Server {
     /// A tab for the item found, unless the mode was paused or stopped
     /// meanwhile: in the session used last, in the background, marked as
     /// the mode's.
-    fn autopilot_open(&mut self, mode: &Mode, item: Item) {
-        if !settings::is_on("autopilot") || !mode.on || mode.paused || self.autopilot_away() {
+    fn autopilot_open(&mut self, ctx: &mut dyn Ctx, mode: &Mode, item: Item) {
+        if !settings::is_on("autopilot") || !mode.on || mode.paused || Self::autopilot_away(ctx) {
             return;
         }
-        let Some(client) = self.latest_client() else {
+        let Some(client) = ctx.latest_client() else {
             return;
         };
         // An issue only while issues are still taken, and not skipped since
@@ -2899,7 +2956,7 @@ impl Server {
                 target: mode.target.clone(),
             },
         };
-        let opened = self.open_work_tab(
+        let opened = ctx.open_work_tab(
             client,
             &mode.repo,
             work,
@@ -2908,7 +2965,7 @@ impl Server {
         let Some(tab) = opened else {
             return;
         };
-        if let Some(t) = self.tabs.get_mut(&tab) {
+        if let Some(t) = ctx.tab_mut(tab) {
             t.opts.insert(OPENED.into(), util::now_secs().to_string());
             t.opts.insert(ITEM.into(), item.text.clone());
             // "Land without asking" on marks it as it opens, over what the
@@ -2929,14 +2986,13 @@ impl Server {
                 t.opts.insert(ISSUE.into(), format!("{repo}#{number}"));
             }
         }
-        self.dirty_tab(tab);
+        ctx.dirty_tab(tab);
         // An issue's plan is its body: no note's plan is looked for.
         if super::issues::issue_of(&item).is_none() {
-            self.find_tab_plan(tab);
+            let note = self.mode.note.clone();
+            ctx.with(|p: &mut crate::notes::serve::Notes, ctx| p.find_tab_plan(ctx, tab, &note));
         }
-        self.autopilot
-            .pilot
-            .took(&mode.note_id, &item.text, util::now_ms());
+        self.pilot.took(&mode.note_id, &item.text, util::now_ms());
         eprintln!(
             "autopilot: opened line {} of {} in {tab}",
             item.line, mode.note
@@ -2947,8 +3003,8 @@ impl Server {
                 m.said = super::pilot::unsay(&m.said, "Nothing left to take")
             }) {
                 Ok(mode) => {
-                    self.autopilot_notices(&mode);
-                    self.autopilot.mode = mode;
+                    self.autopilot_notices(ctx, &mode);
+                    self.mode = mode;
                 }
                 Err(e) => eprintln!("autopilot: couldn't save what it said: {e}"),
             }
@@ -2959,8 +3015,8 @@ impl Server {
                 m.said = super::pilot::unsay(&m.said, super::pilot::WEEKLY)
             }) {
                 Ok(mode) => {
-                    self.autopilot_notices(&mode);
-                    self.autopilot.mode = mode;
+                    self.autopilot_notices(ctx, &mode);
+                    self.mode = mode;
                 }
                 Err(e) => eprintln!("autopilot: couldn't save what it said: {e}"),
             }
@@ -2970,14 +3026,14 @@ impl Server {
     // ── What it says ────────────────────────────────────────────────────────
 
     /// Its notification put away: what it said, forgotten.
-    pub fn autopilot_dismiss(&mut self) {
-        self.notices_dismissed("autopilot", None);
-        self.autopilot_say("");
+    pub fn dismiss(&mut self, ctx: &mut dyn Ctx) {
+        ctx.notices_dismissed("autopilot", None);
+        self.autopilot_say(ctx, "");
     }
 
     /// What it has to say, kept in its file for the notifications; empty
     /// for nothing.
-    fn autopilot_say(&mut self, said: &str) {
+    fn autopilot_say(&mut self, ctx: &mut dyn Ctx, said: &str) {
         // A refusal not yet dismissed stays, what is said after it added, so
         // nothing said later hides why an item was skipped; empty, dismissed,
         // clears it too.
@@ -3006,8 +3062,8 @@ impl Server {
         };
         match Mode::update(&paths::state_dir(), |m| m.said = keep(&m.said)) {
             Ok(mode) => {
-                self.autopilot_notices(&mode);
-                self.autopilot.mode = mode;
+                self.autopilot_notices(ctx, &mode);
+                self.mode = mode;
             }
             Err(e) => eprintln!("autopilot: couldn't save what it said: {e}"),
         }
@@ -3020,7 +3076,7 @@ impl Server {
     /// tabs and the landings go straight into the history as dismissed and
     /// out of their files, never shown in the sidebar: the Autopilot view's
     /// Landed column keeps them from its own list.
-    fn autopilot_notices(&mut self, mode: &Mode) {
+    fn autopilot_notices(&mut self, ctx: &mut dyn Ctx, mode: &Mode) {
         let on = settings::is_on("autopilot");
         let quiet = !settings::is_on("autopilot_landing_notices");
         let items = if on && !mode.said.is_empty() {
@@ -3028,69 +3084,59 @@ impl Server {
         } else {
             Vec::new()
         };
-        self.set_notices("autopilot", items);
+        ctx.set_notices("autopilot", items);
         let closed = if on {
-            mode.closed
-                .iter()
-                .map(|c| {
-                    let mut item = crate::items::Item::new(&c.id, c.title())
-                        .detail("autopilot")
-                        .time(c.at);
+            mode.closed.iter().map(|c| {
+                    let mut item = crate::items::Item::new(&c.id, c.title()).detail("autopilot").time(c.at);
                     item.lines = vec![
                         "Closed by autopilot once it landed, without your seeing it (Settings' Close a worked note's landed tabs); its item's Done: line in the note says what landed".to_string(),
                     ];
                     item
-                })
-                .collect()
+                }).collect()
         } else {
             Vec::new()
         };
         if quiet && !closed.is_empty() {
-            self.notices_put_away("landed", closed);
+            ctx.notices_put_away("landed", closed);
             if let Err(e) = Mode::update(&paths::state_dir(), |m| m.closed.clear()) {
                 eprintln!("autopilot: couldn't put the closed tabs away: {e}");
             }
         } else {
-            self.set_notices("landed", closed);
+            ctx.set_notices("landed", closed);
         }
-        let autolanded: Vec<_> = super::landed::read(&paths::state_dir())
-            .iter()
-            .map(|l| {
-                let mut item = crate::items::Item::new(&l.hash, l.title())
-                    .detail("without asking")
-                    .time(l.at);
+        let autolanded: Vec<_> = super::landed::read(&paths::state_dir()).iter().map(|l| {
+                let mut item = crate::items::Item::new(&l.hash, l.title()).detail("without asking").time(l.at);
                 let at = util::local_at_ms(l.at).strftime("%-I:%M %p").to_string();
                 item.lines = vec![format!(
                     "Landed on the default branch without asking, as autopilot's \"Land without asking\" allows, at {at}"
                 )];
                 item.data = serde_json::json!({ "tab": l.tab, "plan": l.plan });
                 item
-            })
-            .collect();
+            }).collect();
         if quiet && !autolanded.is_empty() {
-            self.notices_put_away("autolanded", autolanded);
+            ctx.notices_put_away("autolanded", autolanded);
             if let Err(e) = super::landed::dismiss(&paths::state_dir(), None) {
                 eprintln!("autopilot: couldn't put the landings away: {e}");
             }
         } else {
-            self.set_notices("autolanded", autolanded);
+            ctx.set_notices("autolanded", autolanded);
         }
     }
 
     /// The landings made without asking put away: the one with this hash,
     /// or every one.
-    pub fn autopilot_dismiss_autolanded(&mut self, hash: Option<&str>) {
-        self.notices_dismissed("autolanded", hash);
+    pub fn dismiss_autolanded(&mut self, ctx: &mut dyn Ctx, hash: Option<&str>) {
+        ctx.notices_dismissed("autolanded", hash);
         if let Err(e) = super::landed::dismiss(&paths::state_dir(), hash) {
             eprintln!("autopilot: couldn't put the landing away: {e}");
         }
-        let mode = self.autopilot.mode.clone();
-        self.autopilot_notices(&mode);
+        let mode = self.mode.clone();
+        self.autopilot_notices(ctx, &mode);
     }
 
     /// Mission control drawn again wherever it is open, for its line.
-    fn autopilot_redraw(&mut self) {
-        for c in self.clients.values_mut() {
+    fn redraw(&mut self, ctx: &mut dyn Ctx) {
+        for c in ctx.clients_mut().values_mut() {
             if c.overlays.find::<Mission>().is_some() {
                 c.dirty = true;
             }
@@ -3098,12 +3144,12 @@ impl Server {
     }
 }
 
-impl Server {
+impl Autopilot {
     /// Whether autopilot is on and works `note` (its path in the notes
     /// directory), for the "Work on this item" box's row putting an item
     /// next.
-    pub fn autopilot_works(&self, note: &str) -> bool {
-        let mode = &self.autopilot.mode;
+    pub fn works(&self, note: &str) -> bool {
+        let mode = &self.mode;
         settings::is_on("autopilot")
             && mode.on
             && mode.note == note
@@ -3115,21 +3161,22 @@ impl Server {
     /// its settled items, the last one put there first, until it lands. The
     /// note and its plan are read off the task; what it did, or why it
     /// couldn't, is said in `client`.
-    pub fn autopilot_put_next(
+    pub fn put_next(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         note: String,
         line: usize,
         expected: Option<String>,
     ) {
-        if !self.autopilot_works(&note) {
+        if !self.works(&note) {
             let why = format!("Autopilot isn't working {}.", note_title(&note));
-            self.say(Some(client), &why);
+            ctx.say(Some(client), &why);
             return;
         }
-        let fallback = self.autopilot.mode.note_id.clone();
-        let ready_only = self.autopilot.mode.ready_only;
-        self.off_task(
+        let fallback = self.mode.note_id.clone();
+        let ready_only = self.mode.ready_only;
+        ctx.off_task(
             client,
             move || {
                 next_item(
@@ -3164,7 +3211,7 @@ impl Server {
                         );
                     })
                     .map_err(|e| format!("Couldn't write autopilot's queue: {e}"))?;
-                    server.autopilot.mode = written;
+                    server.part_mut::<crate::autopilot::Autopilot>().mode = written;
                     Ok(format!(
                         "Next in autopilot's queue: {}",
                         crate::tabs::title::short_name(&text)
@@ -3224,6 +3271,20 @@ fn holding_slot(state: TabState, background: usize, watches: usize) -> TabState 
     }
 }
 
+/// Whether a tab's landing pushed or merged, which a tab merely back in its
+/// main clone may not have.
+pub fn landed_something(tab: &crate::mux::server::Tab) -> bool {
+    [AUTOLAND, PUSHED, MERGED]
+        .iter()
+        .any(|k| tab.opts.get(*k).is_some_and(|v| !v.trim().is_empty()))
+}
+
+/// Whether a tab's landing saw its PR merge (`MERGED`), which may come
+/// before GitHub's lookups answer it.
+pub fn marked_merged(tab: &crate::mux::server::Tab) -> bool {
+    tab.opts.get(MERGED).is_some_and(|v| !v.trim().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3250,8 +3311,7 @@ mod tests {
         std::fs::write(
             dir.join("Work.md"),
             "# Work\n\n- [ ] Bare\n  - [ ] Child\n    Plan: [[Plan - Open]]\n- [ ] Open (chose A)\n  Plan: [[Plan - Open]]\n- [x] Done\n",
-        )
-        .unwrap();
+        ).unwrap();
         let next = |line, ready| next_item(&dir, "Work.md", line, "n-1".into(), ready);
         assert_eq!(next(3, false), Ok(("n-1".into(), "Bare".into())));
         assert!(next(3, true).unwrap_err().contains("planned items only"));

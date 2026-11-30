@@ -34,7 +34,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::items::Item;
-use crate::mux::server::{Event, Server};
+use crate::mux::part::{Ctx, Part};
+use crate::mux::server::Event;
 use crate::settings;
 use crate::worktree::git;
 
@@ -156,28 +157,41 @@ pub fn notice(n: usize, head: &str) -> Item {
         .data(serde_json::json!({ "head": head }))
 }
 
-impl Server {
+/// A count answered, off the server's task.
+struct Counted(Option<(usize, String)>);
+
+impl Part for Behind {
+    fn name(&self) -> &'static str {
+        "build behind main"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<Counted>() {
+            self.counted(ctx, event.0);
+        }
+    }
+}
+
+impl Behind {
     /// On the server's tick: the first count, then one an hour, and one
     /// at once whenever the setting changes.
-    pub fn behind_tick(&mut self) {
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
         let on = settings::is_on(SETTING);
-        let turned = self.upgrade.behind.on.replace(on) != Some(on);
-        if turned
-            || self
-                .upgrade
-                .behind
-                .asked
-                .is_none_or(|at| at.elapsed() >= every())
-        {
-            self.behind_check();
+        let turned = self.on.replace(on) != Some(on);
+        if turned || self.asked.is_none_or(|at| at.elapsed() >= every()) {
+            self.check(ctx);
         }
     }
 
     /// Counts again, off the server's task, unless the setting is off or
     /// there is no main clone to count in; a count under way counts again
     /// as it answers.
-    pub fn behind_check(&mut self) {
-        self.upgrade.behind.asked = Some(Instant::now());
+    pub fn check(&mut self, ctx: &mut dyn Ctx) {
+        self.asked = Some(Instant::now());
         let clone = super::latest::checkout()
             .filter(|c| c.main_clone && crate::dev::build_is_from_clone())
             .map(|c| c.dir);
@@ -186,70 +200,66 @@ impl Server {
         // gave goes.
         let (Some(clone), Some(commit), true) = (clone, built_from(), settings::is_on(SETTING))
         else {
-            self.upgrade.behind.found = None;
-            self.sidebar.history.answered.insert(SOURCE.to_string());
-            self.behind_show();
+            self.found = None;
+            ctx.notice_answered(SOURCE);
+            self.show(ctx);
             return;
         };
-        let behind = &mut self.upgrade.behind;
-        if behind.counting {
-            behind.again = true;
+        if self.counting {
+            self.again = true;
             return;
         }
-        behind.counting = true;
+        self.counting = true;
         let fetching = crate::integrations::ensure_on("github", "GitHub").is_ok();
-        let tx = self.tx.clone();
+        let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             if fetching {
                 crate::requests::count("GitHub", "git", SOURCE);
                 fetch(&clone);
             }
             let found = count(&clone, &commit);
-            let _ = tx.send(Event::Upgrade(super::upgrade::UpgradeEvent::Behind(found)));
+            let _ = tx.send(Event::to::<Behind>(Counted(found)));
         });
     }
 
     /// A count answered.
-    pub fn behind_counted(&mut self, found: Option<(usize, String)>) {
-        let behind = &mut self.upgrade.behind;
-        behind.counting = false;
+    fn counted(&mut self, ctx: &mut dyn Ctx, found: Option<(usize, String)>) {
+        self.counting = false;
         // Kept while git can't say, as a lookup that fails keeps its answer.
         // A count is an answer even when it finds nothing, so the
         // notifications' history takes the last one as gone, as after a
         // restart on a build at or past main (none but a list with items
         // counts as one otherwise).
         if found.is_some() {
-            behind.found = found;
-            self.sidebar.history.answered.insert(SOURCE.to_string());
+            self.found = found;
+            ctx.notice_answered(SOURCE);
         }
-        let behind = &mut self.upgrade.behind;
-        if std::mem::take(&mut behind.again) {
-            self.behind_check();
+        if std::mem::take(&mut self.again) {
+            self.check(ctx);
         }
-        self.behind_show();
+        self.show(ctx);
     }
 
     /// Puts the notification away until main moves again.
-    pub fn behind_dismiss(&mut self, item: &Item) {
+    pub fn dismiss(&mut self, ctx: &mut dyn Ctx, item: &Item) {
         let head = item.data.get("head").and_then(serde_json::Value::as_str);
-        self.upgrade.behind.dismissed = head.map(String::from);
-        self.behind_show();
+        self.dismissed = head.map(String::from);
+        self.show(ctx);
     }
 
     /// The notification as the last count found it.
-    fn behind_show(&mut self) {
-        let behind = &self.upgrade.behind;
-        let items = match &behind.found {
+    fn show(&mut self, ctx: &mut dyn Ctx) {
+        let items = match &self.found {
             Some((n, head))
                 if *n > 0
-                    && behind.dismissed.as_deref() != Some(head.as_str())
+                    && self.dismissed.as_deref() != Some(head.as_str())
                     && settings::is_on(SETTING) =>
             {
                 vec![notice(*n, head)]
             }
             _ => Vec::new(),
         };
-        self.set_notices(SOURCE, items);
+        ctx.set_notices(SOURCE, items);
     }
 }
 

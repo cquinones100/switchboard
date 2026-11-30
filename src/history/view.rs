@@ -8,7 +8,7 @@
 //! on the lanes shows that moment, and the wheel moves through time.
 //!
 //! The server keeps what it draws current on each draw
-//! (`Server::history_before_draw`): its place, the timeline's model, and
+//! (`Histories::before_draw`): its place, the timeline's model, and
 //! the screen at the moment shown, a snapshot kept then or, at now, the
 //! pane as it is. The pane itself is never resized for it, so Claude
 //! doesn't draw itself again.

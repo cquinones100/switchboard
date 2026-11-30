@@ -6,7 +6,8 @@
 //! was asked about, so the same finds aren't asked about twice.
 
 use super::FilesEvent;
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::server::ClientId;
 use crate::ui::Confirm;
 
 /// What the server keeps for your files' repository.
@@ -61,32 +62,68 @@ impl Command {
     }
 }
 
-impl Server {
+impl Part for Files {
+    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
+    fn commands(&self) -> Vec<crate::mux::keys::Action> {
+        Command::ALL
+            .into_iter()
+            .map(crate::mux::keys::Action::Files)
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        _ctx: &mut dyn Ctx,
+        client: crate::mux::server::ClientId,
+        action: crate::mux::keys::Action,
+        _pane: Option<crate::mux::PaneId>,
+    ) {
+        if let crate::mux::keys::Action::Files(command) = action {
+            self.command(client, command);
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "your files"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<FilesEvent>() {
+            self.event(ctx, *event);
+        }
+    }
+}
+
+impl Files {
     /// What a look at your files' repository found.
-    pub fn files_event(&mut self, event: FilesEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: FilesEvent) {
         match event {
-            FilesEvent::Said(text) => self.say(None, &text),
+            FilesEvent::Said(text) => ctx.say(None, &text),
             FilesEvent::Found { tip, hits } => {
-                self.files.waiting = Some((tip, hits));
-                self.files_ask();
+                self.waiting = Some((tip, hits));
+                self.ask(ctx);
             }
         }
     }
 
     /// On the server's tick: a question still waiting for a terminal.
-    pub fn files_tick(&mut self) {
-        if self.files.waiting.is_some() {
-            self.files_ask();
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
+        if self.waiting.is_some() {
+            self.ask(ctx);
         }
     }
 
     /// Asks whether to push what leak-check found something in. No leaves
     /// the commits in the clone, unpushed.
-    fn files_ask(&mut self) {
-        let Some(client) = self.latest_client() else {
+    fn ask(&mut self, ctx: &mut dyn Ctx) {
+        let Some(client) = ctx.latest_client() else {
             return;
         };
-        let Some((tip, hits)) = self.files.waiting.take() else {
+        let Some((tip, hits)) = self.waiting.take() else {
             return;
         };
         let count = hits.len();
@@ -95,10 +132,10 @@ impl Server {
             if count == 1 { "thing" } else { "things" }
         ))
         .list(hits);
-        self.ask(client, question, move |server, client, yes| {
+        ctx.ask(client, question, move |ctx: &mut dyn Ctx, client, yes| {
             super::answer(&tip, yes);
             if !yes {
-                server.say(
+                ctx.say(
                     Some(client),
                     &format!(
                         "Not pushed: the change stays committed in {}",
@@ -109,7 +146,7 @@ impl Server {
         });
     }
 
-    pub fn files_command(&mut self, _client: ClientId, command: Command) {
+    pub fn command(&mut self, _client: ClientId, command: Command) {
         match command {
             Command::SyncNow => super::sync_now(),
         }

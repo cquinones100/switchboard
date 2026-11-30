@@ -2,7 +2,7 @@
 //! and last turn, streamed as a line of JSON each time they change) and
 //! `phone-pair`, the pictures a tab's Claude showed with `look` kept for
 //! the phone, and, after the server takes over from another build, the
-//! phone app started again in its tab on this one (`phone_after_upgrade`),
+//! phone app started again in its tab on this one (`Phone::after_upgrade`),
 //! since a program a pane runs keeps the build it started with. What the
 //! phone does to a tab (`prompt`, `answer`, `stop`, `remind`, `pin`,
 //! `kill-tab -s`) is the remote front-end protocol's, src/remote/serve.rs.
@@ -23,8 +23,10 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::mission::remind;
+use crate::mux::part::{Ctx, Part, To};
 use crate::mux::proto::{self, ServerMsg};
-use crate::mux::server::{Answer, Event, Reply, Server};
+use crate::mux::server::{Answer, Reply};
+use crate::mux::upgrade::Handover;
 use crate::mux::{PaneId, TabId};
 use crate::remote::serve::prompt_json;
 use crate::sidebar::model::Rules;
@@ -49,7 +51,7 @@ pub struct Phone {
     pub looks: HashMap<PaneId, Vec<looks::Kept>>,
     /// The views the stream last carried and when they were worked out
     /// (`phone_views`).
-    pub(super) views: Option<(std::time::Instant, Value)>,
+    views: Option<(std::time::Instant, Value)>,
 }
 
 #[derive(Debug)]
@@ -106,89 +108,126 @@ fn doing_json(doing: &crate::agent::Doing) -> Value {
     })
 }
 
-impl Server {
-    /// `phone-pair`: a box asking you to type the code `device` shows
-    /// (board 168), over the screen of the client used last. A typed code
-    /// rather than a yes, so a stray Enter pairs nothing: Enter with the
-    /// right code pairs it, Esc refuses it.
-    pub(crate) fn phone_pair_ask(&mut self, device: &str) -> Result<Reply, String> {
-        let client = self
-            .latest_client()
-            .ok_or("no workspace is attached to ask in; run switchboard phone pair <code>")?;
-        let ask = crate::mission::ask::Ask::new(
-            "Pair a phone?",
-            format!(
-                "{device}, signed in to Tailscale as you, wants to answer, message, set reminders on, pin, stop and close your Claude tabs from the phone app. Type the code it shows (Esc refuses):"
-            ),
-        );
-        self.open(
-            client,
-            Box::new(ask),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
-                let said = match outcome {
-                    crate::ui::Outcome::Picked(p) => {
-                        crate::phone::pairing::approve(&p.value, util::now_ms()).words()
-                    }
-                    _ => {
-                        crate::phone::pairing::cancel();
-                        "Refused the phone.".into()
-                    }
-                };
-                server.say(Some(client), &said);
-            })),
-        );
-        Ok(Reply::ok(""))
+/// M-p's "Open the phone app in its own tab", "Stop the phone app" and
+/// "Send a test notification to my phone": `switchboard phone start`,
+/// `stop` or `test`, which say what came of it in a box, run off the
+/// server's task as the Slack relay's are.
+pub fn app(command: &str) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let spawned = tokio::process::Command::new(exe)
+        .args(["phone", command, "--say"])
+        .env("SWITCHBOARD", crate::mux::socket::socket_path())
+        .env_remove("SWITCHBOARD_PANE")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Ok(mut child) = spawned {
+        tokio::spawn(async move {
+            let _ = child.wait().await;
+        });
+    }
+}
+
+/// `phone-pair`: a box asking you to type the code `device` shows
+/// (board 168), over the screen of the client used last. A typed code
+/// rather than a yes, so a stray Enter pairs nothing: Enter with the
+/// right code pairs it, Esc refuses it.
+pub(crate) fn pair_ask(ctx: &mut dyn Ctx, device: &str) -> Result<Reply, String> {
+    let client = ctx
+        .latest_client()
+        .ok_or("no workspace is attached to ask in; run switchboard phone pair <code>")?;
+    let ask = crate::mission::ask::Ask::new(
+        "Pair a phone?",
+        format!(
+            "{device}, signed in to Tailscale as you, wants to answer, message, set reminders on, pin, stop and close your Claude tabs from the phone app. Type the code it shows (Esc refuses):"
+        ),
+    );
+    ctx.open(
+        client,
+        Box::new(ask),
+        Some(Box::new(move |ctx: &mut dyn Ctx, client, outcome| {
+            let said = match outcome {
+                crate::ui::Outcome::Picked(p) => {
+                    crate::phone::pairing::approve(&p.value, util::now_ms()).words()
+                }
+                _ => {
+                    crate::phone::pairing::cancel();
+                    "Refused the phone.".into()
+                }
+            };
+            ctx.say(Some(client), &said);
+        })),
+    );
+    Ok(Reply::ok(""))
+}
+
+/// Whether the phone shows a tab's views: within mission control's on
+/// the phone, while both settings are on.
+fn tab_views_on() -> bool {
+    settings::is_on("phone_views") && settings::is_on("phone_tab_views")
+}
+
+impl Part for Phone {
+    fn name(&self) -> &'static str {
+        "phone"
     }
 
-    /// M-p's "Open the phone app in its own tab", "Stop the phone app" and
-    /// "Send a test notification to my phone": `switchboard phone start`,
-    /// `stop` or `test`, which say what came of it in a box, run off the
-    /// server's task as the Slack relay's are.
-    pub fn phone_app(&mut self, command: &str) {
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        if tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        let spawned = tokio::process::Command::new(exe)
-            .args(["phone", command, "--say"])
-            .env("SWITCHBOARD", crate::mux::socket::socket_path())
-            .env_remove("SWITCHBOARD_PANE")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        if let Ok(mut child) = spawned {
-            tokio::spawn(async move {
-                let _ = child.wait().await;
-            });
+    fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<PhoneEvent>() {
+            self.event(ctx, *event);
         }
     }
 
+    /// The pictures each Claude pane's Claude showed with `look`.
+    fn hand_over(&self, handover: &mut Handover) {
+        handover.phone_looks = self
+            .looks
+            .iter()
+            .map(|(pane, kept)| (*pane, kept.clone()))
+            .collect();
+    }
+
+    fn take_up(&mut self, ctx: &mut dyn Ctx, handover: &Handover) {
+        for (id, kept) in &handover.phone_looks {
+            if ctx.pane(*id).is_some() {
+                self.looks.insert(*id, kept.clone());
+            }
+        }
+    }
+
+    fn pane_closed(&mut self, pane: PaneId) {
+        self.looks.remove(&pane);
+    }
+}
+
+impl Phone {
     /// `look`'s pictures for the phone (`looks`): with Settings' "Phone
     /// app" and `phone_look_pictures` on, in a tab whose Claude has a
     /// transcript, the pictures the phone can draw among `files` copied
     /// into its images folder off the server's task (none from a PR's
     /// untrusted worktree), and kept on the tab's Claude pane.
-    pub(crate) fn phone_look(&self, tab: Option<TabId>, files: Vec<PathBuf>, before_after: bool) {
+    pub(crate) fn look(ctx: &dyn Ctx, tab: Option<TabId>, files: Vec<PathBuf>, before_after: bool) {
         if !settings::is_on("phone") || !settings::is_on("phone_look_pictures") {
             return;
         }
-        let Some(pane) = tab.and_then(|t| self.tab_claude_pane(t)) else {
+        let Some(pane) = tab.and_then(|t| ctx.tab_claude_pane(t)) else {
             return;
         };
-        let Some(transcript) = self
-            .sidebar
-            .panes
-            .get(&pane)
+        let Some(transcript) = ctx
+            .sidebar_row(pane)
             .filter(|r| r.claude)
             .and_then(|r| r.transcript.clone())
         else {
             return;
         };
         let at = util::now_ms();
-        let tx = self.tx.clone();
+        let tx = ctx.to::<Phone>();
         tokio::task::spawn_blocking(move || {
             let files: Vec<PathBuf> = files
                 .into_iter()
@@ -196,22 +235,22 @@ impl Server {
                 .collect();
             if let Some(look) = looks::copy(&images::dir(), &files, before_after, at) {
                 let kept = looks::Kept { transcript, look };
-                let _ = tx.send(Event::Phone(PhoneEvent::Looked { pane, kept }));
+                tx.send(PhoneEvent::Looked { pane, kept });
             }
         });
     }
 
     /// `watch`: the connection kept, sent the Claude tabs now and each time
     /// they change.
-    pub(crate) fn phone_watch(&mut self, reply: oneshot::Sender<Answer>) {
+    pub(crate) fn watch(&mut self, ctx: &mut dyn Ctx, reply: oneshot::Sender<Answer>) {
         let (give, given) = oneshot::channel();
         if reply.send(Answer::Keep(give)).is_err() {
             return;
         }
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        let views = self.phone_views();
-        let _ = tx.send(self.phone_snapshot(views).to_string());
-        self.phone.watchers.push(tx);
+        let views = self.views(ctx);
+        let _ = tx.send(Self::snapshot(self, ctx, views).to_string());
+        self.watchers.push(tx);
         tokio::spawn(async move {
             let Ok(stream) = given.await else {
                 return;
@@ -228,12 +267,27 @@ impl Server {
 
     /// Something happened: while anyone watches, what they see is worked
     /// out again once things settle.
-    pub(crate) fn phone_changed(&mut self) {
-        if self.phone.watchers.is_empty() || self.phone.due {
+    pub(crate) fn changed(&mut self, ctx: &mut dyn Ctx) {
+        if self.watchers.is_empty() || self.due {
             return;
         }
-        self.phone.due = true;
-        self.send_later(SETTLE, Event::Phone(PhoneEvent::Publish));
+        self.due = true;
+        ctx.send_later(SETTLE, To::<Phone>::event(PhoneEvent::Publish));
+    }
+
+    /// The views the phone's stream carries, worked out again at most
+    /// every `VIEWS_EVERY` (src/phone/mission.rs); `None` while Settings'
+    /// `phone_views` is off.
+    fn views(&mut self, ctx: &mut dyn Ctx) -> Option<Value> {
+        if let Some((at, kept)) = &self.views
+            && at.elapsed() < super::mission::VIEWS_EVERY
+            && settings::is_on("phone_views")
+        {
+            return Some(kept.clone());
+        }
+        let value = ctx.phone_views_now()?;
+        self.views = Some((std::time::Instant::now(), value.clone()));
+        Some(value)
     }
 
     /// After taking over from another build (`upgrade::adopt`): the phone
@@ -242,7 +296,7 @@ impl Server {
     /// `STOPPING`, so its port and lock are free), its pane runs it again
     /// from this one. One outside its tab, or with Settings' "Phone app"
     /// off, is left as it is.
-    pub(crate) fn phone_after_upgrade(&mut self) {
+    pub(crate) fn after_upgrade(ctx: &mut dyn Ctx) {
         if !settings::is_on("phone") {
             return;
         }
@@ -252,13 +306,13 @@ impl Server {
         if app.build == cli::build_of_self() {
             return;
         }
-        let Some(pane) = self.phone_app_pane(app.pid) else {
+        let Some(pane) = Self::app_pane(ctx, app.pid) else {
             return;
         };
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        let tx = self.tx.clone();
+        let tx = ctx.to::<Phone>();
         let old = app.pid;
         tokio::spawn(async move {
             let pid = old as libc::pid_t;
@@ -273,50 +327,53 @@ impl Server {
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            let _ = tx.send(Event::Phone(PhoneEvent::OldExited { pane, old }));
+            tx.send(PhoneEvent::OldExited { pane, old });
         });
     }
 
     /// The pane of a tab marked as the phone app's whose program, or one in
     /// front in it, is `pid`.
-    fn phone_app_pane(&self, pid: i64) -> Option<PaneId> {
+    fn app_pane(ctx: &dyn Ctx, pid: i64) -> Option<PaneId> {
         let pid = u32::try_from(pid).ok()?;
-        self.panes
+        ctx.panes()
             .iter()
             .filter(|(_, slot)| slot.opts.get(cli::MARK).is_some_and(|v| v == "1"))
-            .filter(|(_, slot)| self.tabs.contains_key(&slot.tab))
+            .filter(|(_, slot)| ctx.tab(slot.tab).is_some())
             .find(|(_, slot)| {
                 slot.pane.pid() == Some(pid) || slot.pane.foreground_pids().contains(&pid)
             })
             .map(|(id, _)| *id)
     }
 
-    pub(crate) fn phone_event(&mut self, event: PhoneEvent) {
+    fn event(&mut self, ctx: &mut dyn Ctx, event: PhoneEvent) {
         match event {
             PhoneEvent::Looked { pane, kept } => {
-                if !self.panes.contains_key(&pane) {
+                if ctx.pane(pane).is_none() {
                     return;
                 }
-                let all = self.phone.looks.entry(pane).or_default();
+                let all = self.looks.entry(pane).or_default();
                 all.push(kept);
                 let over = all.len().saturating_sub(looks::MOST);
                 all.drain(..over);
-                self.phone_changed();
+                self.changed(ctx);
             }
             PhoneEvent::OldExited { pane, old } => {
-                match self.replace_program(pane, Some(cli::tab_command())) {
+                match ctx.replace_program(pane, Some(cli::tab_command())) {
                     Ok(()) => {
-                        if let Some(slot) = self.panes.get_mut(&pane) {
+                        if let Some(slot) = ctx.pane_mut(pane) {
                             slot.opts.insert(cli::MARK.into(), "1".into());
                         }
                         eprintln!(
                             "switchboard server: the phone app was restarted on the new build in pane {pane}"
                         );
-                        self.phone_event(PhoneEvent::Restarting {
-                            old,
-                            seen: false,
-                            until: std::time::Instant::now() + STARTING,
-                        });
+                        self.event(
+                            ctx,
+                            PhoneEvent::Restarting {
+                                old,
+                                seen: false,
+                                until: std::time::Instant::now() + STARTING,
+                            },
+                        );
                     }
                     Err(e) => {
                         let said = format!(
@@ -324,7 +381,7 @@ impl Server {
                             cli::status_words()
                         );
                         eprintln!("switchboard server: {said}");
-                        self.say(None, &said);
+                        ctx.say(None, &said);
                     }
                 }
             }
@@ -337,9 +394,9 @@ impl Server {
                 }
                 if !waited && !stopped_after_starting {
                     let seen = seen || runs;
-                    self.send_later(
+                    ctx.send_later(
                         Duration::from_millis(250),
-                        Event::Phone(PhoneEvent::Restarting { old, seen, until }),
+                        To::<Phone>::event(PhoneEvent::Restarting { old, seen, until }),
                     );
                     return;
                 }
@@ -349,18 +406,18 @@ impl Server {
                     super::log::file().display()
                 );
                 eprintln!("switchboard server: {said}");
-                self.say(None, &said);
+                ctx.say(None, &said);
             }
-            PhoneEvent::Finished(done) => self.phone_finished(done),
+            PhoneEvent::Finished(done) => ctx.phone_finished(done),
             PhoneEvent::Publish => {
-                self.phone.due = false;
-                let views = self.phone_views();
-                let line = self.phone_snapshot(views).to_string();
-                if line == self.phone.last {
+                self.due = false;
+                let views = self.views(ctx);
+                let line = self.snapshot(ctx, views).to_string();
+                if line == self.last {
                     return;
                 }
-                self.phone.watchers.retain(|w| w.send(line.clone()).is_ok());
-                self.phone.last = line;
+                self.watchers.retain(|w| w.send(line.clone()).is_ok());
+                self.last = line;
             }
         }
     }
@@ -371,10 +428,10 @@ impl Server {
     /// call it is on (`doing_json`), its last turn, and the prompt it shows while waiting; and mission control's
     /// views the phone's panel lists (`phone_views`), none while Settings'
     /// `phone_views` is off.
-    pub(crate) fn phone_snapshot(&self, views: Option<Value>) -> Value {
+    fn snapshot(&self, ctx: &dyn Ctx, views: Option<Value>) -> Value {
         let r = Rules::now();
         let looks_on = settings::is_on("phone_look_pictures");
-        let tabs: Vec<_> = self
+        let tabs: Vec<_> = ctx
             .sidebar_all_tabs()
             .into_iter()
             .filter(|t| t.claude_pane.is_some())
@@ -384,29 +441,22 @@ impl Server {
             .filter_map(|(stage, t)| {
                 let pane = t.claude_pane?;
                 let waiting =
-                    t.state == crate::sidebar::TabState::Waiting || self.remote_asking(pane);
+                    t.state == crate::sidebar::TabState::Waiting || ctx.remote_asking(pane);
                 let prompt = waiting
-                    .then(|| self.remote_prompt_of(pane))
+                    .then(|| ctx.remote_prompt_of(pane))
                     .flatten()
                     .map(|p| prompt_json(&p));
-                let file = self
-                    .sidebar
-                    .panes
-                    .get(&pane)
-                    .and_then(|r| r.transcript.as_ref());
+                let file = ctx.sidebar_row(pane).and_then(|r| r.transcript.as_ref());
                 let transcript = file.map(|p| p.to_string_lossy().into_owned());
                 // What another tab's Claude reaches it by, `SendMessage`'s
                 // address, which names a message it sent (`web::sender_name`).
-                let address = self
-                    .sidebar
-                    .panes
-                    .get(&pane)
+                let address = ctx
+                    .sidebar_row(pane)
                     .and_then(|r| r.session.as_ref()?.socket.as_ref())
                     .map(|s| format!("uds:{s}"));
                 // The pictures its Claude showed in this conversation,
                 // none while Settings turns them off.
                 let shown: Vec<&looks::Look> = self
-                    .phone
                     .looks
                     .get(&pane)
                     .into_iter()
@@ -415,11 +465,7 @@ impl Server {
                     .filter(|k| Some(&k.transcript) == file)
                     .map(|k| &k.look)
                     .collect();
-                let branch = self
-                    .tab_names
-                    .shown
-                    .get(&t.id)
-                    .and_then(|shown| shown.branch.clone());
+                let branch = ctx.tab_branch(t.id);
                 let mut tab = json!({
                     "tab": t.id.to_string(),
                     "index": t.index,
@@ -438,8 +484,8 @@ impl Server {
                     })),
                     "doing": t.doing.as_ref().map(doing_json),
                     "prompt": prompt,
-                    "stoppable": self.remote_stoppable(pane).is_ok(),
-                    "tab_views": self.phone_tab_rows(t.id),
+                    "stoppable": ctx.remote_stoppable(pane).is_ok(),
+                    "tab_views": Self::tab_rows(ctx, t.id),
                 });
                 if let Some(tab) = tab.as_object_mut() {
                     tab.extend(drawer::fields(t, stage, &r));
@@ -464,40 +510,34 @@ impl Server {
 
     // ── A tab's own views (boards 189 and 190) ──────────────────────────────
 
-    /// Whether the phone shows a tab's views: within mission control's on
-    /// the phone, while both settings are on.
-    fn phone_tab_views_on() -> bool {
-        settings::is_on("phone_views") && settings::is_on("phone_tab_views")
-    }
-
     /// What of its PR, its ticket and its note a tab has, as rows of the
     /// panel's list in that order, from what the server holds; `null`
     /// while the tab's views are off, so the app tells off from none. The
     /// note only while `phone_tab_note` is on.
-    fn phone_tab_rows(&self, tab: TabId) -> Value {
-        if !Self::phone_tab_views_on() {
+    fn tab_rows(ctx: &dyn Ctx, tab: TabId) -> Value {
+        if !tab_views_on() {
             return Value::Null;
         }
         let mut rows = Vec::new();
-        if let Some(pr) = self
+        if let Some(pr) = ctx
             .tab_current_pr(tab)
             .filter(|_| settings::is_on("github"))
         {
-            rows.push(tab_views::pr_row(pr.number, self.phone_pr_facts(tab, &pr)));
+            rows.push(tab_views::pr_row(pr.number, Self::pr_facts(ctx, tab, &pr)));
         }
-        if let Some(short) = self.ticket_known_short(tab) {
-            rows.push(tab_views::ticket_row(&short, self.ticket_held(&short)));
+        if let Some(short) = ctx.ticket_known_short(tab) {
+            rows.push(tab_views::ticket_row(&short, ctx.ticket_held(&short)));
         }
-        if let Some(note) = self.phone_tab_note(tab) {
+        if let Some(note) = Self::tab_note(ctx, tab) {
             rows.push(tab_views::note_row(&note));
         }
         Value::Array(rows)
     }
 
     /// What the lookups last said of the tab's PR.
-    fn phone_pr_facts(&self, tab: TabId, pr: &TabPr) -> Option<&crate::facts::PrFacts> {
-        self.tab_pr_facts(pr).or_else(|| {
-            self.facts
+    fn pr_facts<'a>(ctx: &'a dyn Ctx, tab: TabId, pr: &TabPr) -> Option<&'a crate::facts::PrFacts> {
+        ctx.tab_pr_facts(pr).or_else(|| {
+            ctx.facts()
                 .get(&tab)
                 .and_then(|f| f.pr.as_ref())
                 .filter(|f| f.number == pr.number)
@@ -505,9 +545,9 @@ impl Server {
     }
 
     /// The tab's note as M-e finds it, while the phone may show it.
-    fn phone_tab_note(&self, tab: TabId) -> Option<String> {
+    fn tab_note(ctx: &dyn Ctx, tab: TabId) -> Option<String> {
         settings::is_on("phone_tab_note")
-            .then(|| self.note_for(tab))
+            .then(|| ctx.note_for(tab))
             .flatten()
     }
 
@@ -517,8 +557,8 @@ impl Server {
     /// refused for a pane not running Claude, a kind the tab hasn't, and
     /// while the phone app, its tab's views or (for the note)
     /// `phone_tab_note` are off.
-    pub(crate) fn phone_tab_asked(
-        &mut self,
+    pub(crate) fn tab_asked(
+        ctx: &dyn Ctx,
         kind: &str,
         pane: PaneId,
         reply: oneshot::Sender<Answer>,
@@ -526,7 +566,7 @@ impl Server {
         let answer = |reply: oneshot::Sender<Answer>, r: Reply| {
             let _ = reply.send(Answer::Reply(r));
         };
-        match self.phone_tab_read(kind, pane) {
+        match Self::tab_read(ctx, kind, pane) {
             Err(why) => answer(reply, Reply::fail(why)),
             Ok(read) => {
                 tokio::task::spawn_blocking(move || {
@@ -540,43 +580,42 @@ impl Server {
         }
     }
 
-    /// What `phone_tab_asked` reads off the task, worked out on it.
+    /// What `tab_asked` reads off the task, worked out on it.
     #[allow(clippy::type_complexity)]
-    fn phone_tab_read(
-        &self,
+    fn tab_read(
+        ctx: &dyn Ctx,
         kind: &str,
         pane: PaneId,
     ) -> Result<Box<dyn FnOnce() -> Result<Value, String> + Send>, String> {
         if !settings::is_on("phone") {
             return Err("The phone app is off.".into());
         }
-        if !Self::phone_tab_views_on() {
+        if !tab_views_on() {
             return Err("A tab's views on the phone are off.".into());
         }
         let kind = tab_views::Kind::of(kind)
             .ok_or_else(|| format!("phone-tab takes pr, ticket or note, not {kind}"))?;
-        self.remote_claude_pane(pane)?;
-        let tab = self
-            .panes
-            .get(&pane)
+        ctx.remote_claude_pane(pane)?;
+        let tab = ctx
+            .pane(pane)
             .map(|slot| slot.tab)
             .ok_or_else(|| format!("no pane {pane}"))?;
-        let dir = self
+        let dir = ctx
             .tab_path(tab)
             .map(std::path::Path::to_path_buf)
-            .or_else(|| self.pane_dir(pane));
+            .or_else(|| ctx.pane_dir(pane));
         match kind {
             tab_views::Kind::Pr => {
-                let pr = self
+                let pr = ctx
                     .tab_current_pr(tab)
                     .filter(|_| settings::is_on("github"))
                     .ok_or("This tab has no PR.")?;
-                let facts = self.phone_pr_facts(tab, &pr).cloned();
+                let facts = Self::pr_facts(ctx, tab, &pr).cloned();
                 let url = facts.as_ref().map(|f| f.url.clone()).unwrap_or_default();
-                let body = self.pr_body_held(&url);
+                let body = ctx.pr_body_held(&url);
                 // The PR view's copy: by its number when it isn't the
                 // branch's, as M-v opens it, else the branch's.
-                let elsewhere = self.tab_current_pr_elsewhere(tab);
+                let elsewhere = ctx.tab_current_pr_elsewhere(tab);
                 Ok(Box::new(move || {
                     let file = match (&elsewhere, &dir) {
                         (Some(pr), _) => pr.repo.as_ref().map(|repo| {
@@ -599,11 +638,11 @@ impl Server {
             tab_views::Kind::Ticket => {
                 let ticket = dir
                     .as_deref()
-                    .and_then(|d| self.tab_ticket_at(tab, d))
+                    .and_then(|d| ctx.tab_ticket_at(tab, d))
                     .filter(|t| t.source().is_on())
                     .ok_or("This tab has no ticket.")?;
                 // What the Tickets view holds of it, else its view's last copy.
-                let held = self.ticket_held(&ticket.short()).cloned();
+                let held = ctx.ticket_held(&ticket.short()).cloned();
                 Ok(Box::new(move || {
                     let copy = held.or_else(|| ticket.last_read());
                     Ok(tab_views::ticket_json(&ticket, copy.as_ref()))
@@ -613,7 +652,7 @@ impl Server {
                 if !settings::is_on("phone_tab_note") {
                     return Err("A tab's note on the phone is off.".into());
                 }
-                let note = self.phone_tab_note(tab).ok_or("This tab has no note.")?;
+                let note = Self::tab_note(ctx, tab).ok_or("This tab has no note.")?;
                 Ok(Box::new(move || {
                     let path = crate::notes::store::notes_dir().join(&note);
                     let text = std::fs::read_to_string(path)

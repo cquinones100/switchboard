@@ -248,29 +248,17 @@ impl Action {
             "down" => Some(Direction::Down),
             _ => None,
         };
-        if let Some(command) = crate::views::Command::parse(name) {
-            return Some(Action::View(command));
+        // A part's command, by its name (src/mux/part/).
+        if let Some((_, action)) = super::part::commands()
+            .iter()
+            .find(|(_, a)| a.name() == name)
+        {
+            return Some(action.clone());
         }
-        if let Some(command) = crate::update::Command::parse(name) {
-            return Some(Action::Update(command));
-        }
-        if let Some(command) = crate::files::serve::Command::parse(name) {
-            return Some(Action::Files(command));
-        }
-        if let Some(command) = crate::diff::Command::parse(name) {
-            return Some(Action::Diff(command));
-        }
-        if let Some(command) = crate::notes::serve::Command::parse(name) {
-            return Some(Action::Notes(command));
-        }
+        // The names no list holds: a plugin's view (`mission-plugin:<name>`)
+        // and the views' former names, which keys.json may still bind.
         if let Some(command) = crate::extras::Command::parse(name) {
             return Some(Action::Extra(command));
-        }
-        if let Some(command) = crate::autopilot::Command::parse(name) {
-            return Some(Action::Autopilot(command));
-        }
-        if let Some(command) = crate::routines::Command::parse(name) {
-            return Some(Action::Routines(command));
         }
         Some(match name {
             "prev-tab" => Action::PrevTab,
@@ -925,25 +913,22 @@ impl Action {
         }
     }
 
+    /// The key a part's command is bound to by default: the views', the
+    /// diff's, Notes' and the rest's own; autopilot's, routines', updates'
+    /// and your files' commands are the palette's alone.
+    pub fn default_key(&self) -> Option<&'static str> {
+        match self {
+            Action::View(c) => c.key(),
+            Action::Diff(c) => c.key(),
+            Action::Notes(c) => c.key(),
+            Action::Extra(c) => c.key(),
+            _ => None,
+        }
+    }
+
     /// The commands no key is bound to by default, which the palette lists
     /// with none (tmux.conf's `palette` key table).
     pub fn palette_only() -> Vec<Action> {
-        let views = crate::views::Command::ALL
-            .into_iter()
-            .filter(|c| c.key().is_none())
-            .map(Action::View);
-        let diff = crate::diff::Command::ALL
-            .into_iter()
-            .filter(|c| c.key().is_none())
-            .map(Action::Diff);
-        let notes = crate::notes::serve::Command::ALL
-            .into_iter()
-            .filter(|c| c.key().is_none())
-            .map(Action::Notes);
-        let extras = crate::extras::Command::all()
-            .into_iter()
-            .filter(|c| c.key().is_none())
-            .map(Action::Extra);
         [
             Action::ResetTips,
             Action::ChoosePicture,
@@ -974,14 +959,13 @@ impl Action {
             Action::KeepAwake,
         ]
         .into_iter()
-        .chain(views)
-        .chain(diff)
-        .chain(notes)
-        .chain(extras)
-        .chain(crate::update::Command::ALL.map(Action::Update))
-        .chain(crate::files::serve::Command::ALL.map(Action::Files))
-        .chain(crate::autopilot::Command::ALL.map(Action::Autopilot))
-        .chain(crate::routines::Command::ALL.map(Action::Routines))
+        // The parts' commands no key is bound to by default.
+        .chain(
+            super::part::commands()
+                .iter()
+                .map(|(_, a)| a.clone())
+                .filter(|a| a.default_key().is_none()),
+        )
         .collect()
     }
 }
@@ -1052,24 +1036,10 @@ impl Default for Bindings {
         bind("M-j", FindTab);
         bind("M-o", ReviveWorktree);
         bind("M-T", ReopenLastTab);
-        for command in crate::views::Command::ALL {
-            if let Some(k) = command.key() {
-                bind(k, View(command));
-            }
-        }
-        for command in crate::diff::Command::ALL {
-            if let Some(k) = command.key() {
-                bind(k, Diff(command));
-            }
-        }
-        for command in crate::notes::serve::Command::ALL {
-            if let Some(k) = command.key() {
-                bind(k, Notes(command));
-            }
-        }
-        for command in crate::extras::Command::all() {
-            if let Some(k) = command.key() {
-                bind(k, Extra(command));
+        // The parts' commands their keys bind by default (src/mux/part/).
+        for (_, action) in super::part::commands() {
+            if let Some(k) = action.default_key() {
+                bind(k, action.clone());
             }
         }
         let mut prefix = HashMap::new();

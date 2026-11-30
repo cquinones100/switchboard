@@ -5,7 +5,7 @@
 //! it gathers what new-tab.zsh, wt-open.zsh, wtb-open.zsh, wtpr-open.zsh
 //! and wtn-open.zsh each did for themselves.
 //!
-//! On the server, `Server::open_work_tab` opens every work tab, whoever
+//! On the server, `StartWork::open_work_tab` opens every work tab, whoever
 //! asks (the workspace's keys, mission control's menus, the Extras view,
 //! autopilot, and the phone app through `open_work_tab_in`), from a `Work`,
 //! whose `command` is also what `wt-batch` asks the server's `new-tab` to
@@ -23,13 +23,15 @@
 //! besides (the target they land on, what the branch records, the tab
 //! autopilot opened them in) is here too.
 
+use crate::cmd::work::StartWork;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
 use crate::autopilot::mode::{Mode, Sources};
 use crate::mux::TabId;
-use crate::mux::server::{ClientId, Opened, Server};
+use crate::mux::part::Ctx;
+use crate::mux::server::{ClientId, Opened};
 use crate::paths;
 use crate::worktree::{self, Given, Purpose};
 
@@ -113,21 +115,22 @@ impl Work {
     }
 }
 
-impl Server {
+impl StartWork {
     /// Opens a tab for `work` at the end of the client's session, in `dir`,
     /// in front or behind as `opened` says; says why when it can't.
     pub fn open_work_tab(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         dir: &Path,
         work: Work,
         opened: Opened,
     ) -> Option<TabId> {
-        let session = self.clients.get(&client)?.session.clone();
-        match self.open_work_tab_in(&session, dir, work, opened) {
+        let session = ctx.clients().get(&client)?.session.clone();
+        match self.open_work_tab_in(ctx, &session, dir, work, opened) {
             Ok(tab) => Some(tab),
             Err(e) => {
-                self.say(Some(client), &e);
+                ctx.say(Some(client), &e);
                 None
             }
         }
@@ -141,12 +144,13 @@ impl Server {
     /// (src/tabs/names.rs).
     pub fn open_work_tab_in(
         &mut self,
+        ctx: &mut dyn Ctx,
         session: &str,
         dir: &Path,
         work: Work,
         opened: Opened,
     ) -> Result<TabId, String> {
-        let (tab, _) = self
+        let (tab, _) = ctx
             .new_tab(
                 session,
                 Some(dir.to_path_buf()),
@@ -155,15 +159,15 @@ impl Server {
                 opened,
             )
             .map_err(|e| format!("Couldn't open a tab: {e}"))?;
-        self.tab_to_end(tab);
+        self.tab_to_end(ctx, tab);
         if let Work::Item { note, text, .. } = work
-            && let Some(t) = self.tabs.get_mut(&tab)
+            && let Some(t) = ctx.tab_mut(tab)
         {
             t.opts
                 .insert("@tab_name".into(), crate::tabs::title::short_name(&text));
             t.opts.insert("@tab_title".into(), text);
             t.opts.insert("@tab_note".into(), note);
-            self.dirty_tab(tab);
+            ctx.dirty_tab(tab);
         }
         Ok(tab)
     }

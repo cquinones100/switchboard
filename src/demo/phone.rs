@@ -1,6 +1,6 @@
 //! The phone app's made-up tabs, for `switchboard phone preview`
 //! (`phone::preview`): Claude tabs in every group the sidebar has, as the
-//! server's `watch` lists them (`phone::serve`'s `phone_snapshot`), each
+//! server's `watch` lists them (`phone::serve`'s `Phone::snapshot`), each
 //! made a sidebar tab and placed, marked and worded by the same
 //! `phone::drawer` the server's go through, and a few turns each, as
 //! `phone::turns` reads them from a transcript. One waits on a question
@@ -1315,7 +1315,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
     ]
 }
 
-/// Autopilot's run as `Server::autopilot_board` answers it, made up:
+/// Autopilot's run as `Autopilot::board` answers it, made up:
 /// three tabs at once, $4.10 of a $20 limit spent, done by about two
 /// hours from now; paused since now when `paused`.
 pub fn autopilot_run(now_ms: i64, paused: bool) -> Value {

@@ -333,13 +333,15 @@ impl SearchBox {
         let Some(asked) = &self.asked else {
             return;
         };
-        let _ = self.tx.send(Event::Views(ViewsEvent::Ask {
-            client: self.client,
-            search: asked.id,
-            query: asked.query.clone(),
-            sources,
-            pane: self.pane,
-        }));
+        let _ = self
+            .tx
+            .send(Event::to::<crate::views::Views>(ViewsEvent::Ask {
+                client: self.client,
+                search: asked.id,
+                query: asked.query.clone(),
+                sources,
+                pane: self.pane,
+            }));
     }
 
     /// The chips the person set, kept for the next M-F.
@@ -350,7 +352,9 @@ impl SearchBox {
             .copied()
             .filter(|s| !self.lit.contains(s))
             .collect();
-        let _ = self.tx.send(Event::Views(ViewsEvent::Chips { off }));
+        let _ = self
+            .tx
+            .send(Event::to::<crate::views::Views>(ViewsEvent::Chips { off }));
     }
 
     /// Enter in the field: asks the lit sources for what is typed, unless
@@ -1488,11 +1492,14 @@ mod tests {
     fn sent(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Vec<String> {
         let mut out = Vec::new();
         while let Ok(e) = rx.try_recv() {
-            match e {
-                Event::Views(ViewsEvent::Ask { query, sources, .. }) => {
+            let Event::Part(_, event) = e else {
+                continue;
+            };
+            match event.downcast::<ViewsEvent>().map(|e| *e) {
+                Ok(ViewsEvent::Ask { query, sources, .. }) => {
                     out.push(format!("ask {query} {sources:?}"))
                 }
-                Event::Views(ViewsEvent::Chips { off }) => out.push(format!("off {off:?}")),
+                Ok(ViewsEvent::Chips { off }) => out.push(format!("off {off:?}")),
                 _ => {}
             }
         }

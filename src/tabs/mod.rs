@@ -27,7 +27,7 @@ pub mod git;
 pub mod label;
 pub mod names;
 pub mod prs;
-mod serve;
+pub mod serve;
 pub mod title;
 
 use std::collections::HashMap;

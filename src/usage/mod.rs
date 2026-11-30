@@ -39,7 +39,7 @@ use crate::mux::procinfo::{ProcUsage, System};
 pub use serve::{ViewKind, WANT_FOR};
 
 /// What the work done off the server's task answers with
-/// (`Event::Usage`).
+/// (its `Event::Part`).
 #[derive(Debug)]
 pub enum UsageEvent {
     /// Which pane runs which Claude session, as the session files say.

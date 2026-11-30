@@ -1,5 +1,5 @@
 //! Every link Switchboard opens says where it is going while the browser
-//! comes up (src/links.rs): the server's through `Server::open_link`, the
+//! comes up (src/links.rs): the server's through `Views::open_link`, the
 //! notes app's (asked of its host, src/notes/host.rs) and the pager's on
 //! their message lines, mission control's under its busy box. So nothing
 //! else opens one with the plain calls.
@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The files that may open a link without `Server::open_link`, since they
+/// The files that may open a link without `Views::open_link`, since they
 /// say the words themselves or are where it is done.
 const ALLOWED: &[&str] = &[
     "src/links.rs",
@@ -60,7 +60,7 @@ fn only_the_places_that_say_so_open_a_link() {
             PLAIN
                 .iter()
                 .find(|call| names(&text, call))
-                .map(|call| format!("{name} calls {call}; open a link through Server::open_link"))
+                .map(|call| format!("{name} calls {call}; open a link through Views::open_link"))
         })
         .collect();
     assert!(offending.is_empty(), "{}", offending.join("\n"));

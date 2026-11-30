@@ -124,7 +124,7 @@ pub const AUTOPILOT_ORDER: [&str; 7] = [
 /// The Autopilot view as the phone's stream carries it (board 200): the
 /// view `view_json` made, its groups already its columns in
 /// `AUTOPILOT_ORDER` (`groups`), with `run`, the run itself as
-/// `Server::autopilot_board` answers it (on, paused, limited, its tabs at
+/// `Autopilot::board` answers it (on, paused, limited, its tabs at
 /// once, its spend and limit, when it should be done), for the card over
 /// them; its Pause or Resume is among the view's own options.
 pub fn autopilot_json(mut view: Value, run: Value) -> Value {

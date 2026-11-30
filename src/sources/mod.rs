@@ -42,7 +42,7 @@ pub mod prs;
 pub mod queues;
 pub mod repo;
 pub mod schedule;
-mod serve;
+pub mod serve;
 pub mod setup;
 pub mod tickets;
 

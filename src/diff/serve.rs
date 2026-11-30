@@ -25,7 +25,8 @@ use std::path::PathBuf;
 use super::in_place::IN_PLACE;
 use super::{Command, ahead};
 use crate::mux::keys::Action;
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::server::ClientId;
 use crate::mux::{PaneId, TabId};
 use crate::{paths, settings, util};
 
@@ -43,20 +44,59 @@ fn exe() -> String {
         .unwrap_or_else(|| "switchboard".into())
 }
 
-impl Server {
+/// The diff and lazygit on the server: their keys and the tick that
+/// follows the diff's settings.
+#[derive(Default)]
+pub struct Diff;
+
+impl Part for Diff {
+    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
+    fn commands(&self) -> Vec<crate::mux::keys::Action> {
+        crate::diff::Command::ALL
+            .into_iter()
+            .map(crate::mux::keys::Action::Diff)
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: crate::mux::server::ClientId,
+        action: crate::mux::keys::Action,
+        _pane: Option<crate::mux::PaneId>,
+    ) {
+        if let crate::mux::keys::Action::Diff(command) = action {
+            self.command(ctx, client, command);
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "the diff"
+    }
+
+    fn stateless() -> Option<Self> {
+        Some(Diff)
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.tick(ctx);
+    }
+}
+
+impl Diff {
     /// A diff command, from its key or the palette.
-    pub fn diff_command(&mut self, client: ClientId, command: Command) {
+    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, command: Command) {
         match command {
-            Command::Diff => self.toggle_diff(client, false),
-            Command::WorkingTree => self.toggle_diff(client, true),
-            Command::Side => self.tool_beside(client, true),
-            Command::Full => self.tool_beside(client, false),
+            Command::Diff => self.toggle_diff(ctx, client, false),
+            Command::WorkingTree => self.toggle_diff(ctx, client, true),
+            Command::Side => ctx.tool_beside(client, true),
+            Command::Full => ctx.tool_beside(client, false),
             // Pressed in the diff after C-\ C-n, which takes it back to its
             // own keys from a box being typed in, as tmux.conf's palette
             // entries pressed them in Neovim.
-            Command::CopyStory => self.press_in_diff(client, b"\x1c\x0eyS"),
-            Command::Lazygit => self.toggle_lazygit(client),
-            Command::ClearCache => self.clear_diff_cache(client),
+            Command::CopyStory => self.press_in_diff(ctx, client, b"\x1c\x0eyS"),
+            Command::Lazygit => self.toggle_lazygit(ctx, client),
+            Command::ClearCache => self.clear_diff_cache(ctx, client),
         }
     }
 
@@ -64,18 +104,18 @@ impl Server {
     /// keeps of the tab's branch removed (`clear`), off the server's task,
     /// in the directory the tab is named from, so Notes beside it clears
     /// the tab's work, and said in a box.
-    fn clear_diff_cache(&mut self, client: ClientId) {
-        let tab = self
-            .clients
+    fn clear_diff_cache(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let tab = ctx
+            .clients()
             .get(&client)
-            .and_then(|c| self.session(&c.session))
+            .and_then(|c| ctx.session(&c.session))
             .map(|s| s.current);
         let dir = tab
-            .and_then(|t| self.tab_path(t))
+            .and_then(|t| ctx.tab_path(t))
             .map(std::path::Path::to_path_buf)
-            .or_else(|| self.current_pane(client).and_then(|p| self.pane_dir(p)))
+            .or_else(|| ctx.current_pane(client).and_then(|p| ctx.pane_dir(p)))
             .unwrap_or_else(paths::home);
-        self.ask(
+        ctx.ask(
             client,
             crate::ui::Confirm::new("Clear this tab's diff cache?"),
             move |server, client, yes| {
@@ -99,52 +139,52 @@ impl Server {
 
     /// The pane of tool `name` for the pane a client is in: itself, or the
     /// tool standing in for it beside it.
-    fn tool_here(&self, client: ClientId, name: &str) -> Option<PaneId> {
-        let pane = self.current_pane(client)?;
-        let tool = self.tool_for(pane)?;
-        (self.panes.get(&tool)?.opts.get(IN_PLACE)? == name).then_some(tool)
+    fn tool_here(&self, ctx: &dyn Ctx, client: ClientId, name: &str) -> Option<PaneId> {
+        let pane = ctx.current_pane(client)?;
+        let tool = ctx.tool_for(pane)?;
+        (ctx.pane(tool)?.opts.get(IN_PLACE)? == name).then_some(tool)
     }
 
     /// The diff's pane for the pane a client is in.
-    pub(crate) fn diff_here(&self, client: ClientId) -> Option<PaneId> {
-        self.tool_here(client, TOOL)
+    pub(crate) fn here(&self, ctx: &dyn Ctx, client: ClientId) -> Option<PaneId> {
+        self.tool_here(ctx, client, TOOL)
     }
 
     /// lazygit in place of the pane, or quit with its own C-c, whether the
     /// server put it there or it was started in the pane by hand, as
     /// tmux.conf's binding checked the pane's command too.
-    fn toggle_lazygit(&mut self, client: ClientId) {
-        let by_hand = self.current_pane(client).filter(|p| {
-            self.panes
+    fn toggle_lazygit(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let by_hand = ctx.current_pane(client).filter(|p| {
+            ctx.panes()
                 .get(p)
                 .and_then(|s| s.pane.foreground_command())
                 .is_some_and(|c| c == LAZYGIT)
         });
-        if let Some(lazygit) = self.tool_here(client, LAZYGIT).or(by_hand) {
-            if let Some(slot) = self.panes.get_mut(&lazygit) {
+        if let Some(lazygit) = self.tool_here(ctx, client, LAZYGIT).or(by_hand) {
+            if let Some(slot) = ctx.pane_mut(lazygit) {
                 let _ = slot.pane.write(b"\x03");
             }
             return;
         }
         if util::which(LAZYGIT).is_none() {
-            self.say(
+            ctx.say(
                 Some(client),
                 "lazygit isn't installed.\n\nIt is at github.com/jesseduffield/lazygit (brew install lazygit on a Mac), and opens here once it is on your PATH.",
             );
             return;
         }
-        let Some(pane) = self.current_pane(client) else {
+        let Some(pane) = ctx.current_pane(client) else {
             return;
         };
         // lazygit runs the repository's own commands (its hooks, its
         // config's), so never on a worktree of someone else's PR, which
         // the review tab is about: known by its path alone, on the
         // server's task (src/trust.rs).
-        if let Some(dir) = self
+        if let Some(dir) = ctx
             .pane_dir(pane)
             .filter(|d| crate::trust::in_review_dir(d))
         {
-            self.say(
+            ctx.say(
                 Some(client),
                 &format!(
                     "{} holds a PR wtpr --untrusted set up, so lazygit isn't opened there: it would run the repository's own commands.\n\nM-d shows its diff.",
@@ -153,36 +193,36 @@ impl Server {
             );
             return;
         }
-        if let Err(e) = self.open_in_place(
+        if let Err(e) = ctx.open_in_place(
             pane,
             LAZYGIT,
             crate::setup::lazygit::command(),
             Some(client),
         ) {
-            self.say(Some(client), &format!("Couldn't open lazygit: {e}"));
+            ctx.say(Some(client), &format!("Couldn't open lazygit: {e}"));
         }
     }
 
     /// Mission control's "Its diff" and "lazygit" on a tab: the tab gone
     /// to, and the tool put in its pane's place, unless it is there
     /// already.
-    pub fn tool_in_tab(&mut self, client: ClientId, tab: TabId, lazygit: bool) {
-        self.mission_go(client, tab);
-        self.tool_in_front(client, lazygit);
+    pub fn tool_in_tab(&mut self, ctx: &mut dyn Ctx, client: ClientId, tab: TabId, lazygit: bool) {
+        ctx.mission_go(client, tab);
+        self.tool_in_front(ctx, client, lazygit);
     }
 
     /// The diff or lazygit in the place of the pane in front, unless it is
     /// there already: what mission control's menu on a tab and the
     /// sidebar's `d` and `L` do once at the tab.
-    pub fn tool_in_front(&mut self, client: ClientId, lazygit: bool) {
+    pub fn tool_in_front(&mut self, ctx: &mut dyn Ctx, client: ClientId, lazygit: bool) {
         let name = if lazygit { LAZYGIT } else { TOOL };
-        if self.tool_here(client, name).is_some() {
+        if self.tool_here(ctx, client, name).is_some() {
             return;
         }
         if lazygit {
-            self.toggle_lazygit(client);
+            self.toggle_lazygit(ctx, client);
         } else {
-            self.toggle_diff(client, false);
+            self.toggle_diff(ctx, client, false);
         }
     }
 
@@ -190,11 +230,11 @@ impl Server {
     /// for the diff (`#diffview`) only while its pane has the diff in it,
     /// as palette.sh's filter listed them, and "side" and "full" only where a tool stands in for a pane. Any
     /// other action is listed.
-    pub fn diff_palette(&self, client: ClientId) -> impl Fn(&Action) -> bool + use<> {
-        let diff = self.diff_here(client).is_some();
-        let tool = self
+    pub fn palette(&self, ctx: &dyn Ctx, client: ClientId) -> impl Fn(&Action) -> bool + use<> {
+        let diff = self.here(ctx, client).is_some();
+        let tool = ctx
             .current_pane(client)
-            .and_then(|p| self.tool_for(p))
+            .and_then(|p| ctx.tool_for(p))
             .is_some();
         move |action| match action {
             Action::Diff(Command::CopyStory) => diff,
@@ -203,40 +243,40 @@ impl Server {
         }
     }
 
-    fn press_in_diff(&mut self, client: ClientId, keys: &[u8]) {
-        match self.diff_here(client) {
+    fn press_in_diff(&mut self, ctx: &mut dyn Ctx, client: ClientId, keys: &[u8]) {
+        match self.here(ctx, client) {
             Some(pane) => {
-                if let Some(slot) = self.panes.get_mut(&pane) {
+                if let Some(slot) = ctx.pane_mut(pane) {
                     let _ = slot.pane.write(keys);
                 }
             }
-            None => self.say(Some(client), "No diff in this pane: M-d opens one"),
+            None => ctx.say(Some(client), "No diff in this pane: M-d opens one"),
         }
     }
 
     /// M-d: the branch's diff in place of the pane, or closed; with
     /// `working`, the working tree's changes instead (M-p's command).
-    fn toggle_diff(&mut self, client: ClientId, working: bool) {
-        if let Some(diff) = self.diff_here(client) {
-            self.kill_pane(diff);
+    fn toggle_diff(&mut self, ctx: &mut dyn Ctx, client: ClientId, working: bool) {
+        if let Some(diff) = self.here(ctx, client) {
+            ctx.kill_pane(diff);
             return;
         }
-        let Some(pane) = self.current_pane(client) else {
+        let Some(pane) = ctx.current_pane(client) else {
             return;
         };
-        let mut dir = self.pane_dir(pane).unwrap_or_else(paths::home);
+        let mut dir = ctx.pane_dir(pane).unwrap_or_else(paths::home);
         // A PR you picked among the tab's (src/tabs/prs.rs) opens where its
         // branch is checked out; where it isn't, the tab's own work opens,
         // and a box says why.
-        let tab = self.panes.get(&pane).map(|slot| slot.tab);
-        if let Some(pr) = tab.and_then(|t| self.tab_picked_pr_elsewhere(t)) {
-            match self.checkout_of_pr(&pr) {
+        let tab = ctx.pane(pane).map(|slot| slot.tab);
+        if let Some(pr) = tab.and_then(|t| ctx.tab_picked_pr_elsewhere(t)) {
+            match ctx.checkout_of_pr(&pr) {
                 Ok(there) => dir = there,
-                Err(why) => self.say(Some(client), &format!("{why}; this tab's own diff instead")),
+                Err(why) => ctx.say(Some(client), &format!("{why}; this tab's own diff instead")),
             }
         }
         if crate::tabs::git::locate(&dir).is_none() {
-            self.say(
+            ctx.say(
                 Some(client),
                 &format!("Not in a git repository: {}", paths::tilde(&dir)),
             );
@@ -248,23 +288,23 @@ impl Server {
         }
         // The keys bound to moving a pane's divider left or right, which
         // set its file list's width while the list has the keys.
-        command.extend(self.diff_resize_flags());
-        if tab.is_some_and(|t| self.tab_prs(t).len() > 1) {
+        command.extend(self.resize_flags(ctx));
+        if tab.is_some_and(|t| ctx.tab_prs(t).len() > 1) {
             command.push("--several".into());
         }
         command.push(dir.to_string_lossy().into_owned());
-        if let Err(e) = self.open_in_place(pane, TOOL, command, Some(client)) {
-            self.say(Some(client), &format!("Couldn't open the diff: {e}"));
+        if let Err(e) = ctx.open_in_place(pane, TOOL, command, Some(client)) {
+            ctx.say(Some(client), &format!("Couldn't open the diff: {e}"));
         }
     }
 
     /// `--resize-key <key> <columns>` for each key bound, without the
     /// prefix, to moving a pane's divider left or right (left negative), in
     /// the keys' order, for every way the server starts a diff.
-    pub(crate) fn diff_resize_flags(&self) -> Vec<String> {
+    pub(crate) fn resize_flags(&self, ctx: &dyn Ctx) -> Vec<String> {
         use crate::mux::Direction;
-        let mut keys: Vec<(String, i32)> = self
-            .bindings
+        let mut keys: Vec<(String, i32)> = ctx
+            .bindings()
             .root
             .iter()
             .filter_map(|(key, action)| match action {
@@ -285,10 +325,10 @@ impl Server {
     /// when the settings want it, and not while you're away (the daemon's
     /// `whenHere`). A tab's directory each, in the tabs' order, as
     /// story-ahead.js walked `tab.path`.
-    pub fn diff_tick(&mut self) {
+    fn tick(&mut self, ctx: &mut dyn Ctx) {
         if !ahead::due()
             || !ahead::wanted()
-            || self.away()
+            || ctx.away()
             || tokio::runtime::Handle::try_current().is_err()
         {
             return;
@@ -300,16 +340,16 @@ impl Server {
         // diff_story_plan setting lets the story read it.
         let with_plan = settings::is_on("diff_story_plan");
         let mut dirs: Vec<(PathBuf, String)> = Vec::new();
-        for s in &self.sessions {
+        for s in ctx.sessions() {
             for tab in &s.tabs {
                 // Not a worktree of someone else's PR: its story is told
                 // only when you open its diff and ask.
-                if let Some(dir) = self.tab_path(*tab).map(PathBuf::from)
+                if let Some(dir) = ctx.tab_path(*tab).map(PathBuf::from)
                     && !crate::trust::in_review_dir(&dir)
                     && !dirs.iter().any(|(d, _)| *d == dir)
                 {
                     let plan = with_plan
-                        .then(|| self.tab_opt(*tab, crate::notes::serve::PLAN_NOTE))
+                        .then(|| ctx.tab_opt(*tab, crate::notes::serve::PLAN_NOTE))
                         .flatten()
                         .unwrap_or_default();
                     dirs.push((dir, plan));

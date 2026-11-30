@@ -25,9 +25,9 @@
 //! found from the files under `.git` alone, so the list starts no process.
 //!
 //! What has to read the disk, the clipboard or git is done off the server's
-//! task and comes back as `Event::Work`, so a slow clipboard or a large
+//! task and comes back as `Event::Run`, so a slow clipboard or a large
 //! cache never holds up drawing. Each work tab opens through
-//! `Server::open_work_tab` (src/cmd/work_tab.rs), where the scripts typed
+//! `StartWork::open_work_tab` (src/cmd/work_tab.rs), where the scripts typed
 //! the command into the new tab's shell; the tabs go at the end, in the
 //! order asked for, and the first is brought to the front.
 
@@ -45,7 +45,8 @@ use crate::cmd::work_tab::Work;
 use crate::cmd::{work_recent, worktree_from_note};
 use crate::integrations::github;
 use crate::mux::keys::Action;
-use crate::mux::server::{ClientId, Event, Opened, Server};
+use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::server::{ClientId, Opened};
 use crate::mux::{PaneId, TabId};
 use crate::ui::picker::TYPED;
 use crate::ui::{Confirm, Menu, MenuOption, Outcome, PickItem, Picker};
@@ -65,16 +66,6 @@ fn keep_note_repo(key: String, repo: &Path) {
     work_recent::in_background(move || work_recent::pick_note_repo(&key, &repo));
 }
 
-/// The rest of a key's work, run back on the server's task.
-type Then = Box<dyn FnOnce(&mut Server, ClientId) + Send>;
-
-/// What comes back from work done off the server's task: the rest of what
-/// a key does, given the server and the client it was pressed in.
-pub struct WorkEvent {
-    client: ClientId,
-    then: Then,
-}
-
 /// What a directory is wanted for: any directory (a new tab, shaping), or
 /// a repository's main clone (the commands that make a worktree).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -87,7 +78,7 @@ enum Wanted {
 /// the notes directory, its text, its key for the repository kept), the
 /// item, the repositories offered and the note's last one, and a tab on
 /// the item already.
-struct ItemOpen {
+pub struct ItemOpen {
     note: String,
     line: usize,
     item: worktree_from_note::Item,
@@ -105,7 +96,7 @@ struct ItemOpen {
 
 /// What a key found before its first box: the directories to offer, the
 /// one it was pressed in, and the first line of the clipboard.
-struct Found {
+pub struct Found {
     here: PathBuf,
     dirs: Vec<PathBuf>,
     clipboard: String,
@@ -357,57 +348,50 @@ fn branches(repo: &Path) -> Vec<(String, String)> {
 
 // ── On the server ───────────────────────────────────────────────────────────
 
-impl Server {
+/// Starting work on the server: the keys that open a tab for a ticket,
+/// a branch, a PR or a note's item, and shaping.
+#[derive(Default)]
+pub struct StartWork;
+
+impl Part for StartWork {
+    fn name(&self) -> &'static str {
+        "starting work"
+    }
+
+    fn stateless() -> Option<Self> {
+        Some(StartWork)
+    }
+}
+
+impl StartWork {
     /// Moves a tab to the end of its session's tabs, so tabs opened one
     /// after another keep the order they were asked for in and no open tab
     /// is renumbered: M-1 to M-9 reach tabs by number.
-    pub fn tab_to_end(&mut self, tab: TabId) {
-        let Some(name) = self.session_of_tab(tab).map(|s| s.name.clone()) else {
+    pub fn tab_to_end(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
+        let Some(name) = ctx.session_of_tab(tab).map(|s| s.name.clone()) else {
             return;
         };
-        if let Some(s) = self.session_mut(&name) {
+        if let Some(s) = ctx.session_mut(&name) {
             s.tabs.retain(|t| *t != tab);
             s.tabs.push(tab);
         }
-        self.notices_last(&name);
-        self.dirty_session(&name);
-    }
-
-    /// The rest of a key's work, back from off the task.
-    pub fn work_event(&mut self, event: WorkEvent) {
-        if self.clients.contains_key(&event.client) {
-            (event.then)(self, event.client);
-        }
-    }
-
-    /// Runs `work` off the server's task and `then` with what it gives,
-    /// back on it.
-    pub(crate) fn off_task<T: Send + 'static>(
-        &self,
-        client: ClientId,
-        work: impl FnOnce() -> T + Send + 'static,
-        then: impl FnOnce(&mut Server, ClientId, T) + Send + 'static,
-    ) {
-        if tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        let tx = self.tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let found = work();
-            let _ = tx.send(Event::Work(WorkEvent {
-                client,
-                then: Box::new(move |server, client| then(server, client, found)),
-            }));
-        });
+        ctx.notices_last(&name);
+        ctx.dirty_session(&name);
     }
 
     /// One of the keys that start work, pressed in a client whose current
     /// pane is `pane`.
-    pub fn work_action(&mut self, client: ClientId, action: Action, pane: Option<PaneId>) {
+    pub fn action(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        action: Action,
+        pane: Option<PaneId>,
+    ) {
         let here = pane
-            .and_then(|p| self.pane_own_dir(p))
+            .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
-        let panes = self.pane_dirs();
+        let panes = self.pane_dirs(ctx);
         let wanted = match action {
             Action::NewClaudeTab | Action::ContinueShaping => Wanted::Any,
             _ => Wanted::Repo,
@@ -416,7 +400,7 @@ impl Server {
             action,
             Action::WorkOnTickets | Action::WorkOnPr | Action::ContinueShaping
         );
-        self.off_task(
+        ctx.off_task(
             client,
             move || Found {
                 dirs: offered_from(&here, &panes, wanted),
@@ -431,40 +415,83 @@ impl Server {
             },
             move |server, client, found| match action {
                 Action::NewClaudeTab => {
-                    server.ask_dir(client, "New tab", found, Wanted::Any, |s, c, dir, _| {
-                        s.open_claude_tab(c, &dir)
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                        this.ask_dir(
+                            ctx,
+                            client,
+                            "New tab",
+                            found,
+                            Wanted::Any,
+                            |s, c, dir, _| {
+                                s.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                                    this.open_claude_tab(ctx, c, &dir)
+                                })
+                            },
+                        )
                     })
                 }
                 Action::WorkOnTickets => server.work_on_tickets(client, found),
-                Action::WorkOnBranch => server.ask_dir(
-                    client,
-                    "Work on a branch: the repository",
-                    found,
-                    Wanted::Repo,
-                    |s, c, dir, _| s.ask_branch(c, dir),
-                ),
-                Action::WorkOnTask => server.ask_dir(
-                    client,
-                    "Work on a task: the repository",
-                    found,
-                    Wanted::Repo,
-                    |s, c, dir, _| s.ask_task(c, dir),
-                ),
+                Action::WorkOnBranch => {
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                        this.ask_dir(
+                            ctx,
+                            client,
+                            "Work on a branch: the repository",
+                            found,
+                            Wanted::Repo,
+                            |s, c, dir, _| {
+                                s.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                                    this.ask_branch(ctx, c, dir)
+                                })
+                            },
+                        )
+                    })
+                }
+                Action::WorkOnTask => server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.ask_dir(
+                        ctx,
+                        client,
+                        "Work on a task: the repository",
+                        found,
+                        Wanted::Repo,
+                        |s, c, dir, _| {
+                            s.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                                this.ask_task(ctx, c, dir)
+                            })
+                        },
+                    )
+                }),
                 Action::WorkOnPr => server.ask_pr(client, found),
-                Action::WorkOnNote => server.ask_dir(
-                    client,
-                    "Work on a note's items: the repository",
-                    found,
-                    Wanted::Repo,
-                    |s, c, dir, _| s.ask_note(c, dir),
-                ),
-                Action::WorkOnIssue => server.ask_dir(
-                    client,
-                    "Work on a GitHub issue: the repository",
-                    found,
-                    Wanted::Repo,
-                    |s, c, dir, _| s.ask_issue(c, dir),
-                ),
+                Action::WorkOnNote => server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.ask_dir(
+                        ctx,
+                        client,
+                        "Work on a note's items: the repository",
+                        found,
+                        Wanted::Repo,
+                        |s, c, dir, _| {
+                            s.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                                this.ask_note(ctx, c, dir)
+                            })
+                        },
+                    )
+                }),
+                Action::WorkOnIssue => {
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                        this.ask_dir(
+                            ctx,
+                            client,
+                            "Work on a GitHub issue: the repository",
+                            found,
+                            Wanted::Repo,
+                            |s, c, dir, _| {
+                                s.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                                    this.ask_issue(ctx, c, dir)
+                                })
+                            },
+                        )
+                    })
+                }
                 Action::ContinueShaping => server.ask_shaping(client, found),
                 _ => {}
             },
@@ -473,15 +500,15 @@ impl Server {
 
     /// Every pane's own directory, for the directory list a tab starts in
     /// (never a tab's `@tab_dir`, someone else's PR).
-    fn pane_dirs(&self) -> Vec<PathBuf> {
-        self.panes
+    fn pane_dirs(&self, ctx: &dyn Ctx) -> Vec<PathBuf> {
+        ctx.panes()
             .iter()
             .filter(|(_, s)| {
                 s.opts
                     .get("@sidebar")
                     .is_none_or(|v| v.is_empty() || v == "0")
             })
-            .filter_map(|(p, _)| self.pane_own_dir(*p))
+            .filter_map(|(p, _)| ctx.pane_own_dir(*p))
             .collect()
     }
 
@@ -490,29 +517,31 @@ impl Server {
     /// (src/notes/serve/tab.rs) asks this way, as new-tab.zsh did for it.
     pub(crate) fn pick_dir_for(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         title: &str,
-        then: impl FnOnce(&mut Server, ClientId, PathBuf) + Send + 'static,
+        then: impl FnOnce(&mut dyn Ctx, ClientId, PathBuf) + Send + 'static,
     ) {
-        self.pick_dir_or_back(client, title, then, said);
+        self.pick_dir_or_back(ctx, client, title, then, said);
     }
 
     /// `pick_dir_for`, with `back` given what happened when no directory
     /// came of it: `None` for Esc, else why (no such directory).
     pub(crate) fn pick_dir_or_back(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         title: &str,
-        then: impl FnOnce(&mut Server, ClientId, PathBuf) + Send + 'static,
-        back: impl FnOnce(&mut Server, ClientId, Option<String>) + Send + 'static,
+        then: impl FnOnce(&mut dyn Ctx, ClientId, PathBuf) + Send + 'static,
+        back: impl FnOnce(&mut dyn Ctx, ClientId, Option<String>) + Send + 'static,
     ) {
-        let here = self
+        let here = ctx
             .current_pane(client)
-            .and_then(|p| self.pane_own_dir(p))
+            .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
-        let panes = self.pane_dirs();
+        let panes = self.pane_dirs(ctx);
         let title = title.to_string();
-        self.off_task(
+        ctx.off_task(
             client,
             move || Found {
                 dirs: offered_from(&here, &panes, Wanted::Any),
@@ -520,14 +549,17 @@ impl Server {
                 clipboard: String::new(),
             },
             move |server, client, found| {
-                server.ask_dir_or_back(
-                    client,
-                    &title,
-                    found,
-                    Wanted::Any,
-                    |s, c, dir, _| then(s, c, dir),
-                    back,
-                )
+                server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.ask_dir_or_back(
+                        ctx,
+                        client,
+                        &title,
+                        found,
+                        Wanted::Any,
+                        |s, c, dir, _| then(s, c, dir),
+                        back,
+                    )
+                })
             },
         );
     }
@@ -537,25 +569,28 @@ impl Server {
     /// clipboard's first line, and the pick is kept for next time.
     fn ask_dir(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         title: &str,
         found: Found,
         wanted: Wanted,
-        then: impl FnOnce(&mut Server, ClientId, PathBuf, String) + Send + 'static,
+        then: impl FnOnce(&mut dyn Ctx, ClientId, PathBuf, String) + Send + 'static,
     ) {
-        self.ask_dir_or_back(client, title, found, wanted, then, said);
+        self.ask_dir_or_back(ctx, client, title, found, wanted, then, said);
     }
 
     /// `ask_dir`, with `back` given what happened when no directory came
     /// of it, as `pick_dir_or_back` says.
+    #[allow(clippy::too_many_arguments)]
     fn ask_dir_or_back(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         title: &str,
         found: Found,
         wanted: Wanted,
-        then: impl FnOnce(&mut Server, ClientId, PathBuf, String) + Send + 'static,
-        back: impl FnOnce(&mut Server, ClientId, Option<String>) + Send + 'static,
+        then: impl FnOnce(&mut dyn Ctx, ClientId, PathBuf, String) + Send + 'static,
+        back: impl FnOnce(&mut dyn Ctx, ClientId, Option<String>) + Send + 'static,
     ) {
         let items: Vec<PickItem> = found
             .dirs
@@ -573,7 +608,7 @@ impl Server {
             .order(Box::new(|_, matched| matched.to_vec()));
         let clipboard = found.clipboard;
         let here = found.here;
-        self.pick(client, picker, move |server, client, picked| {
+        ctx.pick(client, picker, move |server, client, picked| {
             let Some(picked) = picked else {
                 return back(server, client, None);
             };
@@ -611,13 +646,14 @@ impl Server {
     /// `command`, in front or behind as `opened` says. Says why when it can't.
     pub(crate) fn tab_at_end(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         dir: &Path,
         command: Vec<String>,
         opened: Opened,
     ) -> Option<TabId> {
-        let session = self.clients.get(&client)?.session.clone();
-        match self.new_tab(
+        let session = ctx.clients().get(&client)?.session.clone();
+        match ctx.new_tab(
             &session,
             Some(dir.to_path_buf()),
             Some(command),
@@ -625,45 +661,48 @@ impl Server {
             opened,
         ) {
             Ok((tab, _)) => {
-                self.tab_to_end(tab);
+                self.tab_to_end(ctx, tab);
                 Some(tab)
             }
             Err(e) => {
-                self.say(Some(client), &format!("Couldn't open a tab: {e}"));
+                ctx.say(Some(client), &format!("Couldn't open a tab: {e}"));
                 None
             }
         }
     }
 
     /// Brings the first of the tabs just opened to the front.
-    pub(crate) fn front(&mut self, client: ClientId, tabs: &[TabId]) {
+    pub(crate) fn front(&mut self, ctx: &mut dyn Ctx, client: ClientId, tabs: &[TabId]) {
         let (Some(first), Some(session)) = (
             tabs.first(),
-            self.clients.get(&client).map(|c| c.session.clone()),
+            ctx.clients().get(&client).map(|c| c.session.clone()),
         ) else {
             return;
         };
-        self.select_tab(&session, *first);
+        ctx.select_tab(&session, *first);
     }
 
     /// M-t and M-n: a new tab in `dir` running a new Claude, from an
     /// interactive shell of yours for your PATH, left at that shell when
     /// Claude exits.
-    fn open_claude_tab(&mut self, client: ClientId, dir: &Path) {
+    fn open_claude_tab(&mut self, ctx: &mut dyn Ctx, client: ClientId, dir: &Path) {
         // Never in a worktree of someone else's PR, whose project settings
         // and hooks Claude would load: known by its path alone, since this
         // runs on the server's task (src/trust.rs).
         if crate::trust::in_review_dir(dir) {
             let refusal = crate::trust::refusal(dir);
-            self.say(Some(client), &refusal);
+            ctx.say(Some(client), &refusal);
             return;
         }
         let command = worktree::tab_command("claude", "claude", &[]);
-        if let Some(tab) = self.tab_at_end(client, dir, command, Opened::Front) {
-            self.front(client, &[tab]);
+        if let Some(tab) = self.tab_at_end(ctx, client, dir, command, Opened::Front) {
+            self.front(ctx, client, &[tab]);
             // Then what to call it, as new-tab.zsh ended in tab-name.zsh.
             if settings::is_on("name_new_tabs") {
-                self.ask_tab_name(client, tab, dir.to_path_buf());
+                let dir = dir.to_path_buf();
+                ctx.with(|e: &mut crate::extras::Extras, ctx| {
+                    e.ask_tab_name(ctx, client, tab, dir)
+                });
             }
         }
     }
@@ -673,7 +712,7 @@ impl Server {
     /// `linear` first; else the repository first, then its open work from
     /// where it keeps it (`ask_work`). Every ticket is checked before any
     /// tab opens, so a typo in one leaves none half-started.
-    fn work_on_tickets(&mut self, client: ClientId, found: Found) {
+    pub(crate) fn on_tickets(&mut self, ctx: &mut dyn Ctx, client: ClientId, found: Found) {
         // Linear's tickets are taken only while its setting is on.
         let given = if settings::is_on("linear") {
             tickets_on(&found.clipboard)
@@ -682,11 +721,14 @@ impl Server {
         };
         if given.is_empty() {
             self.ask_dir(
+                ctx,
                 client,
                 "Work on tickets: the repository",
                 found,
                 Wanted::Repo,
-                |s, c, dir, _| s.ask_work(c, dir),
+                |s, c, dir, _| {
+                    s.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_work(ctx, c, dir))
+                },
             );
             return;
         }
@@ -698,7 +740,7 @@ impl Server {
         .prompt("Tickets: ")
         .free()
         .query(&given);
-        self.pick(client, picker, move |server, client, picked| {
+        ctx.pick(client, picker, move |server, client, picked| {
             let Some(picked) = picked else {
                 return;
             };
@@ -718,25 +760,40 @@ impl Server {
             found
                 .dirs
                 .sort_by_key(|d| tickets::kept_known(d) != Some(Kept::In(Source::Linear)));
-            server.ask_dir(
-                client,
-                "Work on tickets: the repository",
-                found,
-                Wanted::Repo,
-                move |s, c, dir, _| s.open_ticket_tabs(c, &dir, &tickets),
-            );
+            server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                this.ask_dir(
+                    ctx,
+                    client,
+                    "Work on tickets: the repository",
+                    found,
+                    Wanted::Repo,
+                    move |s, c, dir, _| s.open_ticket_tabs(c, &dir, &tickets),
+                )
+            });
         });
     }
 
     /// A tab running `wt` on each ticket, in the repository `repo`.
-    fn open_ticket_tabs(&mut self, client: ClientId, repo: &Path, tickets: &[String]) {
+    pub(crate) fn open_ticket_tabs(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        repo: &Path,
+        tickets: &[String],
+    ) {
         let tabs: Vec<TabId> = tickets
             .iter()
             .filter_map(|t| {
-                self.open_work_tab(client, repo, Work::Ticket(t.clone()), Opened::Background)
+                self.open_work_tab(
+                    ctx,
+                    client,
+                    repo,
+                    Work::Ticket(t.clone()),
+                    Opened::Background,
+                )
             })
             .collect();
-        self.front(client, &tabs);
+        self.front(ctx, client, &tabs);
     }
 
     /// M-W, once the repository is picked: its open work from where its
@@ -744,12 +801,12 @@ impl Server {
     /// tickets assigned to you, its GitHub issues, or a note's items as M-I
     /// lists them; where `tickets` isn't set, which first when more than one
     /// source is set up (`worktree_from_ticket::sources_offered`).
-    fn ask_work(&mut self, client: ClientId, repo: PathBuf) {
+    fn ask_work(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
         let offered = match tickets::kept_known(&repo) {
             // A source is offered only while its setting is on.
             Some(Kept::In(source)) if !source.is_on() => {
                 let service = source.name();
-                self.say(
+                ctx.say(
                     Some(client),
                     &format!(
                         "{service} is off in Settings, and this repository keeps its work there."
@@ -760,22 +817,32 @@ impl Server {
             Some(kept) => vec![kept],
             None => crate::cmd::worktree_from_ticket::sources_offered(&repo),
         };
-        let go = move |server: &mut Server, client: ClientId, kept: Kept, repo: PathBuf| match kept
+        let go = move |server: &mut dyn Ctx, client: ClientId, kept: Kept, repo: PathBuf| match kept
         {
-            Kept::In(Source::Github) => server.ask_issue(client, repo),
-            Kept::In(Source::Linear) => server.ask_linear(client, repo),
-            Kept::Notes => server.ask_note(client, repo),
+            Kept::In(Source::Github) => {
+                server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.ask_issue(ctx, client, repo)
+                })
+            }
+            Kept::In(Source::Linear) => {
+                server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.ask_linear(ctx, client, repo)
+                })
+            }
+            Kept::Notes => server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                this.ask_note(ctx, client, repo)
+            }),
         };
         match offered.as_slice() {
             [] => {
-                self.say(
+                ctx.say(
                     Some(client),
                     "Nothing to start work from: Linear and GitHub are off in Settings (or the repository isn't on GitHub), and there is no notes directory.",
                 );
                 return;
             }
             [one] => {
-                go(self, client, *one, repo);
+                go(ctx, client, *one, repo);
                 return;
             }
             _ => {}
@@ -784,7 +851,7 @@ impl Server {
             .iter()
             .map(|s| MenuOption::new(crate::cmd::worktree_from_ticket::source_words(*s)))
             .collect();
-        self.choose(
+        ctx.choose(
             client,
             Menu::new("Work on what?", options),
             move |server, client, chose| {
@@ -799,8 +866,8 @@ impl Server {
     /// assigned to you, the newest first, Tab marking several, or IDs and
     /// links typed in, separated by commas or spaces (Alt-Enter takes what is
     /// typed when it matches a row).
-    fn ask_linear(&mut self, client: ClientId, repo: PathBuf) {
-        self.off_task(
+    fn ask_linear(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
+        ctx.off_task(
             client,
             move || {
                 tokio::runtime::Handle::current()
@@ -854,15 +921,15 @@ impl Server {
     /// "Start work on a task", once the repository is picked: what to do,
     /// typed in, which `wtb --prompt` names a new branch after and gives the
     /// tab's Claude as its first prompt.
-    fn ask_task(&mut self, client: ClientId, repo: PathBuf) {
+    fn ask_task(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
         let ask = crate::mission::ask::Ask::new(
             "Work on a task",
             "What should Claude do? The branch is named after it.",
         );
-        self.open(
+        ctx.open(
             client,
             Box::new(ask),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
+            Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
                 let Outcome::Picked(picked) = outcome else {
                     return;
                 };
@@ -886,9 +953,9 @@ impl Server {
     /// M-B, once the repository is picked: its branches, the most recently
     /// committed first; a name no branch matches is a new branch, as is the
     /// name typed with Alt-Enter.
-    fn ask_branch(&mut self, client: ClientId, repo: PathBuf) {
+    fn ask_branch(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
         let at = repo.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || branches(&at),
             move |server, client, found| {
@@ -937,7 +1004,7 @@ impl Server {
     /// clipboard's when it holds one. A URL names its own repository, which
     /// wtpr finds a clone of, so the tab starts where the key was pressed; a
     /// bare number then asks which repository it is a PR of.
-    fn ask_pr(&mut self, client: ClientId, found: Found) {
+    pub(crate) fn ask_pr(&mut self, ctx: &mut dyn Ctx, client: ClientId, found: Found) {
         let prefill = if parse_pr(&found.clipboard).is_some() {
             found.clipboard.trim().to_string()
         } else {
@@ -948,7 +1015,7 @@ impl Server {
             .prompt("PR: ")
             .free()
             .query(&prefill);
-        self.pick(client, picker, move |server, client, picked| {
+        ctx.pick(client, picker, move |server, client, picked| {
             let Some(picked) = picked else {
                 return;
             };
@@ -960,21 +1027,26 @@ impl Server {
                         server.front(client, &[tab]);
                     }
                 }
-                Some(PrAsked::Number(number)) => server.ask_dir(
-                    client,
-                    &format!("PR #{number} of which repository"),
-                    found,
-                    Wanted::Repo,
-                    move |s, c, dir, _| {
-                        let work = Work::Pr {
-                            url: number.to_string(),
-                            prompt: None,
-                        };
-                        if let Some(tab) = s.open_work_tab(c, &dir, work, Opened::Front) {
-                            s.front(c, &[tab]);
-                        }
-                    },
-                ),
+                Some(PrAsked::Number(number)) => {
+                    server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                        this.ask_dir(
+                            ctx,
+                            client,
+                            &format!("PR #{number} of which repository"),
+                            found,
+                            Wanted::Repo,
+                            move |s, c, dir, _| {
+                                let work = Work::Pr {
+                                    url: number.to_string(),
+                                    prompt: None,
+                                };
+                                if let Some(tab) = s.open_work_tab(c, &dir, work, Opened::Front) {
+                                    s.front(c, &[tab]);
+                                }
+                            },
+                        )
+                    })
+                }
                 None => server.say(
                     Some(client),
                     &format!("Not a PR number or GitHub PR URL: {}", picked.value.trim()),
@@ -988,17 +1060,17 @@ impl Server {
     /// recently updated first, the drafts after the rest, dimmed and not
     /// taken (a number typed taken too, but not a draft's), then the PR's
     /// review tab (`review_tab`). Never in the PR's own worktree.
-    pub(crate) fn review_pr(&mut self, client: ClientId, pane: Option<PaneId>) {
-        let here = pane.and_then(|p| self.pane_dir(p));
+    pub(crate) fn review_pr(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
+        let here = pane.and_then(|p| ctx.pane_dir(p));
         let Some(repo) = here.as_deref().and_then(review_repo) else {
-            self.say(
+            ctx.say(
                 Some(client),
                 "Review a contributor's PR works in a repository with a review-pr skill of its own (.claude/skills/review-pr)",
             );
             return;
         };
         let at = repo.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 tokio::runtime::Handle::current().block_on(async {
@@ -1114,9 +1186,9 @@ impl Server {
     /// the newest first (a number typed taken too), then a tab running
     /// `wt --issue <owner>/<repo>#<number>`, which asks GitHub about the
     /// issue again as it starts.
-    fn ask_issue(&mut self, client: ClientId, repo: PathBuf) {
+    fn ask_issue(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
         let at = repo.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 tokio::runtime::Handle::current().block_on(async {
@@ -1192,8 +1264,8 @@ impl Server {
 
     /// Says PR `number` is a draft, which "Review a contributor's PR"
     /// doesn't take.
-    fn say_draft(&mut self, client: ClientId, number: u64) {
-        self.say(
+    pub(crate) fn say_draft(&mut self, ctx: &mut dyn Ctx, client: ClientId, number: u64) {
+        ctx.say(
             Some(client),
             &format!("#{number} is a draft: it can be reviewed once it is ready"),
         );
@@ -1207,13 +1279,20 @@ impl Server {
     /// show the PR's. It is named "Review PR" and the PR's `title` from the
     /// list it was picked from, without control characters; a number typed
     /// that isn't in the list has no title, so just "Review PR".
-    fn review_tab(&mut self, client: ClientId, repo: PathBuf, number: u64, title: Option<String>) {
-        self.say(
+    pub(crate) fn review_tab(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        repo: PathBuf,
+        number: u64,
+        title: Option<String>,
+    ) {
+        ctx.say(
             Some(client),
             &format!("Checking out PR #{number} to review…"),
         );
         let root = repo.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let handle = tokio::runtime::Handle::current();
@@ -1236,7 +1315,7 @@ impl Server {
                     &[format!("/review-pr {number}")],
                 );
                 if let Some(tab) = server.tab_at_end(client, &repo, command, Opened::Front)
-                    && let Some(t) = server.tabs.get_mut(&tab)
+                    && let Some(t) = server.tab_mut(tab)
                 {
                     let name = match title.as_deref().map(str::trim) {
                         Some(title) if !title.is_empty() => format!("Review PR {title}"),
@@ -1259,17 +1338,17 @@ impl Server {
     /// then which of its unticked items no worktree has yet, each marked
     /// when its plan still needs a choice. fzf took several with Tab; here
     /// the first row takes every item listed, and any other row one.
-    fn ask_note(&mut self, client: ClientId, repo: PathBuf) {
+    fn ask_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
         let notes = worktree_from_note::notes_dir();
         if !notes.is_dir() {
-            self.say(
+            ctx.say(
                 Some(client),
                 &format!("No notes directory at {}.", paths::tilde(&notes)),
             );
             return;
         }
         let dir = notes.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || worktree_from_note::notes_newest_first(&dir),
             move |server, client, names| {
@@ -1298,10 +1377,17 @@ impl Server {
         );
     }
 
-    fn ask_items(&mut self, client: ClientId, repo: PathBuf, notes: PathBuf, note: String) {
+    pub(crate) fn ask_items(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        repo: PathBuf,
+        notes: PathBuf,
+        note: String,
+    ) {
         let file = notes.join(&note);
         let (at, name) = (repo.clone(), note.clone());
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -1380,21 +1466,23 @@ impl Server {
                     // "Land on:", as autopilot's setup asks it, the default
                     // branch first so Enter lands there as before.
                     let at = repo.clone();
-                    server.autopilot_pick_target(client, at, move |server, client, target| {
-                        keep_note_repo(key, &repo);
-                        let tabs: Vec<TabId> = chosen
-                            .iter()
-                            .filter_map(|item| {
-                                let work = Work::Item {
-                                    note: note.clone(),
-                                    line: item.line,
-                                    text: item.text.clone(),
-                                    target: target.clone(),
-                                };
-                                server.open_work_tab(client, &repo, work, Opened::Background)
-                            })
-                            .collect();
-                        server.front(client, &tabs);
+                    server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
+                        this.pick_target(ctx, client, at, move |server, client, target| {
+                            keep_note_repo(key, &repo);
+                            let tabs: Vec<TabId> = chosen
+                                .iter()
+                                .filter_map(|item| {
+                                    let work = Work::Item {
+                                        note: note.clone(),
+                                        line: item.line,
+                                        text: item.text.clone(),
+                                        target: target.clone(),
+                                    };
+                                    server.open_work_tab(client, &repo, work, Opened::Background)
+                                })
+                                .collect();
+                            server.front(client, &tabs);
+                        })
                     });
                 });
             },
@@ -1407,35 +1495,35 @@ impl Server {
     /// which repository, the one this note's items were last started in
     /// first, then "Land on:", and a tab working on it, as M-I's picker opens
     /// one, brought to the front.
-    pub fn work_on_item(&mut self, client: ClientId, note: String, line: usize) {
-        let here = self
+    pub fn on_item(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: String, line: usize) {
+        let here = ctx
             .current_pane(client)
-            .and_then(|p| self.pane_own_dir(p))
+            .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
-        let panes = self.pane_dirs();
+        let panes = self.pane_dirs(ctx);
         let file = worktree_from_note::notes_dir().join(&note);
         let name = note.clone();
         // The tabs linked to the note, never Notes' own, with what names
         // their item: `@tab_title` (M-I's and these tabs), `@autopilot_item`,
         // else their directory's branch, read off the task (a tab /wt
         // opened sets neither option).
-        let linked: Vec<(TabId, Option<String>, Option<PathBuf>)> = self
-            .sessions
+        let linked: Vec<(TabId, Option<String>, Option<PathBuf>)> = ctx
+            .sessions()
             .iter()
             .flat_map(|s| s.tabs.iter().copied())
             .filter(|t| {
-                self.tab_opt(*t, "@tab_note").as_deref() == Some(note.as_str())
-                    && self.tab_opt(*t, "@notes").as_deref() != Some("1")
+                ctx.tab_opt(*t, "@tab_note").as_deref() == Some(note.as_str())
+                    && ctx.tab_opt(*t, "@notes").as_deref() != Some("1")
             })
             .map(|t| {
-                let named = self
+                let named = ctx
                     .tab_opt(t, "@tab_title")
-                    .or_else(|| self.tab_opt(t, "@autopilot_item"))
+                    .or_else(|| ctx.tab_opt(t, "@autopilot_item"))
                     .filter(|v| !v.is_empty());
-                (t, named, self.tab_path(t).map(Path::to_path_buf))
+                (t, named, ctx.tab_path(t).map(Path::to_path_buf))
             })
             .collect();
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let text = std::fs::read_to_string(&file).ok()?;
@@ -1476,7 +1564,7 @@ impl Server {
                 };
                 let linked = tabs
                     .iter()
-                    .find(|(t, named)| *named == item.text && server.tabs.contains_key(t))
+                    .find(|(t, named)| *named == item.text && server.tabs().contains_key(t))
                     .map(|(t, _)| *t);
                 let open = ItemOpen {
                     note,
@@ -1501,7 +1589,13 @@ impl Server {
     /// the repository read off the task: its branches and the one last
     /// picked, how it lands, whether a worktree has the item, the item's
     /// plan.
-    fn work_item_box(&mut self, client: ClientId, open: ItemOpen, chosen: Option<usize>) {
+    pub(crate) fn item_box(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        open: ItemOpen,
+        chosen: Option<usize>,
+    ) {
         let chosen = chosen
             .or_else(|| {
                 open.note_repo
@@ -1512,12 +1606,12 @@ impl Server {
             .min(open.repos.len().saturating_sub(1));
         let Some(repo) = open.repos.get(chosen).cloned() else {
             // None offered: one typed in, as "Another directory…" asks.
-            self.work_item_other(client, open);
+            self.item_other(ctx, client, open);
             return;
         };
         let (name, text, item) = (open.note.clone(), open.text.clone(), open.item.clone());
         let line = open.line;
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let common = crate::tabs::git::locate(&repo).map(|p| p.common_dir);
@@ -1577,7 +1671,7 @@ impl Server {
                     .unwrap_or(1);
                 let linked = open
                     .linked
-                    .filter(|t| server.tabs.contains_key(t))
+                    .filter(|t| server.tabs().contains_key(t))
                     .map(|t| {
                         let waits = server.tab_agent(t) == Some(crate::agent::State::Waiting);
                         (server.tab_number(t), server.tab_label(t), waits)
@@ -1627,7 +1721,7 @@ impl Server {
                 // About the tab Notes is in, which the box is opened from.
                 let Some(here) = server
                     .current_pane(client)
-                    .and_then(|p| server.panes.get(&p))
+                    .and_then(|p| server.pane(p))
                     .map(|slot| slot.tab)
                 else {
                     return;
@@ -1636,12 +1730,14 @@ impl Server {
                     s.open(
                         client,
                         Box::new(boxed),
-                        Some(Box::new(move |server: &mut Server, client, outcome| {
+                        Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
                             let Some((index, picked)) = crate::ui::form::read::<Chosen>(&outcome)
                             else {
                                 return;
                             };
-                            server.work_item_chosen(client, open, index, picked, default);
+                            server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                                this.item_chosen(ctx, client, open, index, picked, default)
+                            });
                         })),
                     )
                 });
@@ -1652,8 +1748,9 @@ impl Server {
     /// What the "Work on this item" box closed with: the item started on
     /// the repository and branch chosen, put next in autopilot's queue, the
     /// box opened again on another repository, or the tab on it gone to.
-    fn work_item_chosen(
+    fn item_chosen(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         mut open: ItemOpen,
         index: usize,
@@ -1663,16 +1760,16 @@ impl Server {
         match index {
             work_item_box::REPO => {
                 open.reopened = true;
-                self.work_item_box(client, open, Some(picked.repo));
+                self.item_box(ctx, client, open, Some(picked.repo));
             }
-            work_item_box::OTHER => self.work_item_other(client, open),
+            work_item_box::OTHER => self.item_other(ctx, client, open),
             work_item_box::GO_TO => {
                 if let Some(tab) = open.linked {
-                    self.go_to_tab(client, tab);
+                    ctx.go_to_tab(client, tab);
                 }
             }
             work_item_box::NEXT => {
-                self.autopilot_put_next(client, open.note, open.line, Some(open.item.text))
+                ctx.autopilot_put_next(client, open.note, open.line, Some(open.item.text))
             }
             work_item_box::START => {
                 let Some(repo) = open.repos.get(picked.repo).cloned() else {
@@ -1681,7 +1778,7 @@ impl Server {
                 let (note, item, key) = (open.note, open.item, open.key);
                 let (name, text, line) = (note.clone(), open.text, open.line);
                 let at = repo.clone();
-                self.off_task(
+                ctx.off_task(
                     client,
                     move || {
                         worktree_from_note::unclaimed(&at, &name, &text)
@@ -1701,26 +1798,29 @@ impl Server {
                             return;
                         }
                         let at = repo.clone();
-                        server.landing_target(
-                            client,
-                            at,
-                            picked.target,
-                            default,
-                            move |server, client, target| {
-                                keep_note_repo(key, &repo);
-                                let work = Work::Item {
-                                    note,
-                                    line: item.line,
-                                    text: item.text,
-                                    target,
-                                };
-                                if let Some(tab) =
-                                    server.open_work_tab(client, &repo, work, Opened::Front)
-                                {
-                                    server.front(client, &[tab]);
-                                }
-                            },
-                        );
+                        server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                            this.landing_target(
+                                ctx,
+                                client,
+                                at,
+                                picked.target,
+                                default,
+                                move |server, client, target| {
+                                    keep_note_repo(key, &repo);
+                                    let work = Work::Item {
+                                        note,
+                                        line: item.line,
+                                        text: item.text,
+                                        target,
+                                    };
+                                    if let Some(tab) =
+                                        server.open_work_tab(client, &repo, work, Opened::Front)
+                                    {
+                                        server.front(client, &[tab]);
+                                    }
+                                },
+                            )
+                        });
                     },
                 );
             }
@@ -1731,7 +1831,7 @@ impl Server {
     /// "Another directory…" in the "Work on this item" box: a repository
     /// picked or typed in as `gw` asked it before the box, the box opened
     /// again on it, first among those offered.
-    fn work_item_other(&mut self, client: ClientId, mut open: ItemOpen) {
+    fn item_other(&mut self, ctx: &mut dyn Ctx, client: ClientId, mut open: ItemOpen) {
         let short = crate::tabs::title::short_name(&open.item.text);
         let found = Found {
             here: open.here.clone(),
@@ -1740,6 +1840,7 @@ impl Server {
         };
         let ask = format!("Work on “{short}”: the repository");
         self.ask_dir(
+            ctx,
             client,
             &ask,
             found,
@@ -1754,17 +1855,18 @@ impl Server {
     }
 
     /// `branch` checked as the branch an item lands on in `repo`, as
-    /// "Land on:" checks it (`autopilot_pick_target`): the default branch
+    /// "Land on:" checks it (`Autopilot::pick_target`): the default branch
     /// (empty, or typed by name) always, another only where the repository
     /// lands straight on a branch; kept as the one last picked, and `then`
     /// given it (empty for the default branch). Why not, said otherwise.
     pub(crate) fn landing_target(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         repo: PathBuf,
         branch: String,
         default: Option<String>,
-        then: impl FnOnce(&mut Server, ClientId, String) + Send + 'static,
+        then: impl FnOnce(&mut dyn Ctx, ClientId, String) + Send + 'static,
     ) {
         let branch = if default.as_deref() == Some(branch.as_str()) {
             String::new()
@@ -1783,14 +1885,14 @@ impl Server {
         };
         if branch.is_empty() {
             keep(branch.clone());
-            then(self, client, branch);
+            then(ctx, client, branch);
             return;
         }
         if crate::autopilot::mode::typed_branch(&branch).is_none() {
-            self.say(Some(client), &format!("Not a branch name: {branch}"));
+            ctx.say(Some(client), &format!("Not a branch name: {branch}"));
             return;
         }
-        self.off_task(
+        ctx.off_task(
             client,
             move || crate::repos::landing_carrying(&repo).map(|l| (l, repo)),
             move |server, client, landing| match landing {
@@ -1813,18 +1915,19 @@ impl Server {
     /// picked, which is kept as the note's.
     fn ask_note_repo(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         note: String,
         ask: String,
-        then: impl FnOnce(&mut Server, ClientId, PathBuf) + Send + 'static,
+        then: impl FnOnce(&mut dyn Ctx, ClientId, PathBuf) + Send + 'static,
     ) {
-        let here = self
+        let here = ctx
             .current_pane(client)
-            .and_then(|p| self.pane_own_dir(p))
+            .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
-        let panes = self.pane_dirs();
+        let panes = self.pane_dirs(ctx);
         let file = worktree_from_note::notes_dir().join(&note);
-        self.off_task(
+        ctx.off_task(
             client,
             move || {
                 let text = std::fs::read_to_string(&file).ok()?;
@@ -1844,16 +1947,19 @@ impl Server {
                     server.say(Some(client), "No such note.");
                     return;
                 };
-                server.ask_dir(
-                    client,
-                    &ask,
-                    found,
-                    Wanted::Repo,
-                    move |server, client, repo, _| {
-                        keep_note_repo(key, &repo);
-                        then(server, client, repo);
-                    },
-                );
+                server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                    this.ask_dir(
+                        ctx,
+                        client,
+                        &ask,
+                        found,
+                        Wanted::Repo,
+                        move |server, client, repo, _| {
+                            keep_note_repo(key, &repo);
+                            then(server, client, repo);
+                        },
+                    )
+                });
             },
         );
     }
@@ -1863,11 +1969,17 @@ impl Server {
     /// the item's words, whose Claude
     /// runs `/shape --notes <text>`, which adds the item to the note and writes
     /// its plan; the text its argument, never typed.
-    pub fn plan_new_item(&mut self, client: ClientId, note: String, text: String) {
+    pub fn plan_new_item(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        note: String,
+        text: String,
+    ) {
         let short = crate::tabs::title::short_name(&text);
         let ask = format!("Plan “{short}”: the repository");
         let name = note.clone();
-        self.ask_note_repo(client, note, ask, move |server, client, repo| {
+        self.ask_note_repo(ctx, client, note, ask, move |server, client, repo| {
             if crate::trust::in_review_dir(&repo) {
                 let refusal = crate::trust::refusal(&repo);
                 server.say(Some(client), &refusal);
@@ -1881,7 +1993,7 @@ impl Server {
             let Some(tab) = server.tab_at_end(client, &repo, command, Opened::Front) else {
                 return;
             };
-            if let Some(t) = server.tabs.get_mut(&tab) {
+            if let Some(t) = server.tab_mut(tab) {
                 t.opts.insert("@tab_name".into(), format!("Plan: {short}"));
                 // Its full title the item's words, by which Notes' o and
                 // chips find the tab on the item once /shape adds it.
@@ -1898,20 +2010,20 @@ impl Server {
     /// in mission control; working another, asked whether to switch to this
     /// one, its counts, spend limit and landing kept; off, in the
     /// repository its items are worked in, asked first.
-    pub fn work_note(&mut self, client: ClientId, note: String) {
+    pub fn note(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: String) {
         if !settings::is_on("autopilot") {
-            self.say(Some(client), "Autopilot is off in Settings (Autopilot)");
+            ctx.say(Some(client), "Autopilot is off in Settings (Autopilot)");
             return;
         }
         let mode = crate::autopilot::Mode::read(&paths::state_dir());
         let named = |note: &str| format!("“{}”", crate::autopilot::mode::note_title(note));
         if mode.on && mode.note == note {
-            self.open_mission(client, crate::autopilot::opening());
-            self.mission_note(
+            ctx.open_mission(client, crate::autopilot::opening());
+            ctx.mission_note(
                 client,
                 format!("Autopilot is already working {}", named(&note)),
             );
-            self.autopilot_menu(client);
+            ctx.autopilot_menu(client);
             return;
         }
         if mode.on {
@@ -1920,7 +2032,7 @@ impl Server {
                 named(&mode.note),
                 named(&note)
             ));
-            self.ask(client, question, move |server, client, yes| {
+            ctx.ask(client, question, move |server, client, yes| {
                 if yes {
                     server.autopilot_switch_note(client, note);
                 }
@@ -1930,7 +2042,7 @@ impl Server {
         let title = note.strip_suffix(".md").unwrap_or(&note).to_string();
         let ask = format!("Work “{title}”: the repository");
         let name = note.clone();
-        self.ask_note_repo(client, note, ask, move |server, client, repo| {
+        self.ask_note_repo(ctx, client, note, ask, move |server, client, repo| {
             server.autopilot_work_note(client, &repo, name);
         });
     }
@@ -1939,7 +2051,7 @@ impl Server {
     /// clipboard's when it holds only tickets, then which directory to shape
     /// them in, which must be in a repository so `shape` has code to read; a
     /// tab each running `shape --continue <ID>`.
-    fn ask_shaping(&mut self, client: ClientId, found: Found) {
+    pub(crate) fn ask_shaping(&mut self, ctx: &mut dyn Ctx, client: ClientId, found: Found) {
         let picker = Picker::new(
             "Linear ticket IDs or URLs, to carry on shaping each in a new tab",
             Vec::new(),
@@ -1948,7 +2060,7 @@ impl Server {
         .prompt("Tickets: ")
         .free()
         .query(&tickets_on(&found.clipboard));
-        self.pick(client, picker, move |server, client, picked| {
+        ctx.pick(client, picker, move |server, client, picked| {
             let Some(picked) = picked else {
                 return;
             };
@@ -1964,7 +2076,7 @@ impl Server {
                 }
             };
             let title = format!("Shape {} ticket(s) here", tickets.len());
-            server.ask_dir(client, &title, found, Wanted::Any, move |s, c, dir, _| {
+            server.with(|this: &mut crate::cmd::work::StartWork, ctx| this.ask_dir(ctx, client, &title, found, Wanted::Any, move |s, c, dir, _| {
                 if main_clone(&dir).is_none() {
                     s.say(
                         Some(c),
@@ -1976,22 +2088,19 @@ impl Server {
                     return;
                 }
                 let script = format!("{} --continue \"$@\"", worktree::self_command("shape"));
-                let tabs: Vec<TabId> = tickets
-                    .iter()
-                    .filter_map(|t| {
+                let tabs: Vec<TabId> = tickets.iter().filter_map(|t| {
                         let command = worktree::tab_command(&script, "shape", std::slice::from_ref(t));
                         s.tab_at_end(c, &dir, command, Opened::Background)
-                    })
-                    .collect();
+                    }).collect();
                 s.front(c, &tabs);
-            });
+            }));
         });
     }
 }
 
 /// What a directory question does when no directory came of it: says why,
 /// if anything, and nothing on Esc.
-fn said(server: &mut Server, client: ClientId, why: Option<String>) {
+fn said(server: &mut dyn Ctx, client: ClientId, why: Option<String>) {
     if let Some(why) = why {
         server.say(Some(client), &why);
     }

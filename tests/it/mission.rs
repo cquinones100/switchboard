@@ -2151,7 +2151,14 @@ fn the_slack_views_sections_choose_the_messages_beside_them() {
     client.type_text("j");
     let screen = client.wait_text("ops newer");
     let all = screen.join("\n");
-    let at = |s: &str| all.find(s).unwrap_or_else(|| panic!("{s} in\n{all}"));
+    // The order is the messages' column's: the pane beside it may show
+    // the chosen message too, higher up.
+    let messages: String = screen
+        .iter()
+        .map(|l| l.split('│').take(3).collect::<Vec<_>>().join("│"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let at = |s: &str| messages.find(s).unwrap_or_else(|| panic!("{s} in\n{all}"));
     assert!(at("ops older") < at("ops newer"), "oldest first: {all}");
     // l gives the messages the focus, on the newest; k moves up within
     // them, and stops at the section's top.

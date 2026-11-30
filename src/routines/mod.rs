@@ -23,7 +23,7 @@ pub mod form;
 pub mod headless;
 pub mod routine;
 pub mod schedule;
-mod serve;
+pub mod serve;
 pub mod starters;
 pub mod view;
 
@@ -107,7 +107,7 @@ impl Routines {
 }
 
 /// What the work done off the server's task answers with
-/// (`Event::Routines`).
+/// (its `Event::Part`).
 #[derive(Debug)]
 pub enum RoutinesEvent {
     /// Whether a run's directory is marked as holding someone else's PR

@@ -29,7 +29,7 @@ pub mod model;
 pub mod notices;
 pub mod peek;
 pub mod render;
-mod serve;
+pub mod serve;
 pub mod walk;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -51,11 +51,6 @@ pub use serve::{KEYS, filed_state};
 pub enum SidebarEvent {
     /// Time for the spinner to turn.
     Spin,
-    /// The notifications' history read from its files as the server
-    /// started.
-    HistoryRead(std::collections::BTreeMap<String, Vec<history::Entry>>),
-    /// The history's changed days written.
-    HistoryWritten,
 }
 
 /// What was read for one pane at the last refresh: the Claude conversation
@@ -257,10 +252,6 @@ pub struct Sidebar {
     tips_asked: HashSet<&'static str>,
     /// The interruption each pane was last handed back after (ms).
     handed_back: HashMap<PaneId, i64>,
-    /// Every notification of the last two weeks, by day.
-    pub history: history::History,
-    /// A write of the history's days is under way.
-    history_writing: bool,
 }
 
 impl Sidebar {

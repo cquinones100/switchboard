@@ -15,20 +15,28 @@
 //! saved every name, so a skill that sets or clears it (`/shape`, `/wt`)
 //! takes them over.
 
+use crate::extras::Extras;
 use std::path::PathBuf;
 
 use super::{TicketTyped, ticket_typed};
 use crate::integrations::linear;
 use crate::mission::ask::Ask;
 use crate::mux::TabId;
-use crate::mux::server::{ClientId, Server};
+use crate::mux::part::{Ctx, CtxExt};
+use crate::mux::server::ClientId;
 use crate::tickets::{self, Source, Ticket};
 use crate::ui::{Menu, MenuOption, Outcome};
 use crate::util;
 
-impl Server {
+impl Extras {
     /// Asks what to call `tab`, a new tab opened in `dir`.
-    pub(crate) fn ask_tab_name(&mut self, client: ClientId, tab: TabId, dir: PathBuf) {
+    pub(crate) fn ask_tab_name(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        tab: TabId,
+        dir: PathBuf,
+    ) {
         let mut options = vec![MenuOption::new("Type a name").key('n')];
         // An issue's branch names itself with GitHub on, as a ticket's does
         // with Linear on.
@@ -43,7 +51,7 @@ impl Server {
         options.push(MenuOption::new("Shaping a ticket").key('s'));
         let menu = Menu::new("Name the tab", options)
             .body("Optional: Esc leaves it named after its directory.");
-        self.about_tab(client, tab, move |s| {
+        ctx.about_tab(client, tab, move |s| {
             s.choose(client, menu, move |server, client, chose| {
                 let shaping = match (chose, titled) {
                     (Some(0), _) => return server.rename_tab(client, tab),
@@ -57,31 +65,46 @@ impl Server {
                     } else {
                         String::new()
                     };
-                    return server.set_tab_name(tab, &name);
+                    return server.with(|p: &mut crate::extras::Extras, ctx| {
+                        p.set_tab_name(ctx, tab, &name)
+                    });
                 }
                 match tickets::linear::id_for_dir(&dir) {
-                    Some(id) => server.name_after_ticket(client, tab, id, true, shaping),
-                    None => server.ask_ticket_for_name(client, tab, dir, shaping),
+                    Some(id) => server.with(|p: &mut crate::extras::Extras, ctx| {
+                        p.name_after_ticket(ctx, client, tab, id, true, shaping)
+                    }),
+                    None => server.with(|p: &mut crate::extras::Extras, ctx| {
+                        p.ask_ticket_for_name(ctx, client, tab, dir, shaping)
+                    }),
                 }
             })
         });
     }
 
     /// The ticket a tab is named after, when its branch names none.
-    fn ask_ticket_for_name(&mut self, client: ClientId, tab: TabId, dir: PathBuf, shaping: bool) {
+    fn ask_ticket_for_name(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        tab: TabId,
+        dir: PathBuf,
+        shaping: bool,
+    ) {
         let ask = Ask::new("Ticket", "Its ID, like ABC-123, or its Linear link.");
-        self.about_tab(client, tab, move |s| {
+        ctx.about_tab(client, tab, move |s| {
             s.open(
                 client,
                 Box::new(ask),
-                Some(Box::new(move |server: &mut Server, client, outcome| {
+                Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
                     let Outcome::Picked(p) = outcome else {
                         return;
                     };
                     let branch = tickets::linear::id_for_dir(&dir);
                     match ticket_typed(&p.value, branch.as_deref()) {
                         Ok(TicketTyped::Id(id) | TicketTyped::Url { id, .. }) => {
-                            server.name_after_ticket(client, tab, id, false, shaping)
+                            server.with(|p: &mut crate::extras::Extras, ctx| {
+                                p.name_after_ticket(ctx, client, tab, id, false, shaping)
+                            })
                         }
                         Err(why) => server.say(Some(client), &why),
                     }
@@ -95,6 +118,7 @@ impl Server {
     /// once Linear has confirmed the ticket, so the tab shows it by itself.
     fn name_after_ticket(
         &mut self,
+        ctx: &mut dyn Ctx,
         client: ClientId,
         tab: TabId,
         id: String,
@@ -102,12 +126,12 @@ impl Server {
         shaping: bool,
     ) {
         if shaping {
-            self.set_tab_name(tab, &format!("Shaping: {id}"));
+            self.set_tab_name(ctx, tab, &format!("Shaping: {id}"));
             return;
         }
-        self.say(Some(client), "Reaching out to Linear...");
+        ctx.say(Some(client), "Reaching out to Linear...");
         let asked = id.clone();
-        self.off_task(
+        ctx.off_task(
             client,
             move || util::block_on(linear::ticket(&asked, "name the tab")),
             move |server, client, found| match found {
@@ -118,7 +142,8 @@ impl Server {
                     } else {
                         format!("{}: {}", t.identifier, t.title)
                     };
-                    server.set_tab_name(tab, &name);
+                    server
+                        .with(|p: &mut crate::extras::Extras, ctx| p.set_tab_name(ctx, tab, &name));
                 }
                 Ok(_) => server.say(
                     Some(client),
@@ -136,8 +161,8 @@ impl Server {
 
     /// Sets the tab's `@tab_name` (empty takes it away) and names it again
     /// at once, rather than on the next tick.
-    fn set_tab_name(&mut self, tab: TabId, name: &str) {
-        let Some(t) = self.tabs.get_mut(&tab) else {
+    fn set_tab_name(&mut self, ctx: &mut dyn Ctx, tab: TabId, name: &str) {
+        let Some(t) = ctx.tab_mut(tab) else {
             return;
         };
         t.name.clear();
@@ -149,8 +174,8 @@ impl Server {
         } else {
             t.opts.insert("@tab_name".into(), name.to_string());
         }
-        self.name_tab(tab);
-        self.dirty_tab(tab);
-        self.mission_redraw();
+        ctx.name_tab(tab);
+        ctx.dirty_tab(tab);
+        ctx.mission_redraw();
     }
 }

@@ -366,8 +366,6 @@ pub struct Upgrade {
     /// else redraws.
     pub frame: usize,
     ticking: bool,
-    /// Whether main has moved past this build (src/mux/behind.rs).
-    pub behind: super::behind::Behind,
 }
 
 struct Pending {
@@ -400,9 +398,6 @@ pub enum UpgradeEvent {
     /// M-p's build for the terminal that asked: the binary to restart on,
     /// `None` when there is nothing new, or why the build failed.
     Built(Option<ClientId>, Result<super::latest::Brought, String>),
-    /// The commits main has that this build lacks, and main's commit
-    /// (src/mux/behind.rs).
-    Behind(Option<(usize, String)>),
     /// The commits a restart brought in, read off the server's task, for
     /// its done message.
     Brought(Box<Done>, Vec<ListRow>),
@@ -760,10 +755,6 @@ impl Server {
                 }
                 return;
             }
-            UpgradeEvent::Behind(found) => {
-                self.behind_counted(found);
-                return;
-            }
             UpgradeEvent::Brought(done, list) => {
                 self.restart_done(*done, list);
                 return;
@@ -1016,8 +1007,8 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
     for slot in server.panes.values_mut() {
         panes.push(slot.pane.hand_over());
     }
-    let given_links = server.views.given.records();
-    let handover = Handover {
+    let given_links = server.part_mut::<crate::views::Views>().given.records();
+    let mut handover = Handover {
         version: VERSION,
         from: crate::update::version_line(),
         from_commit: super::behind::built_from().unwrap_or_default(),
@@ -1033,7 +1024,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         agents: server.agents.records(),
         next_pane: server.next_pane,
         next_tab: server.next_tab,
-        images: server.sixel.hand_over(),
+        images: Vec::new(),
         asked_cell: server.terminal.asked_cell,
         given: given_links
             .iter()
@@ -1043,17 +1034,12 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
             })
             .collect(),
         given_links,
-        awake_by_hand: server.awake.by_hand,
-        slots: server.slots.clone(),
+        awake_by_hand: false,
+        slots: Default::default(),
         written_panes: super::persist::written_panes(server),
-        coordinator: server.coordinator.pane,
-        coordinator_state: server.coordinator.handed(),
-        phone_looks: server
-            .phone
-            .looks
-            .iter()
-            .map(|(pane, kept)| (*pane, kept.clone()))
-            .collect(),
+        coordinator: None,
+        coordinator_state: Default::default(),
+        phone_looks: Vec::new(),
         clients: held
             .iter()
             .filter_map(|(id, held)| {
@@ -1074,6 +1060,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
             })
             .collect(),
     };
+    server.parts_hand_over(&mut handover);
     let mut fds: Vec<RawFd> = vec![handover.listener];
     fds.extend(handover.lock);
     fds.extend(handover.asker);
@@ -1092,7 +1079,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
                 handover.clients.len()
             );
             // `caffeinate -w` would wait on this pid for the new build too.
-            server.awake_hand_over();
+            server.parts_before_exec();
             let opened = fds.iter().all(|fd| pty::set_cloexec(*fd, false).is_ok());
             let failed = if opened {
                 exec(&binary, &file)
@@ -1187,7 +1174,7 @@ async fn fail(
 /// then each program is told its size again, and whoever asked is told how
 /// it went. A pane that can't be taken up is said in the log and to whoever
 /// asked, and its terminal is left open, so its program isn't hung up.
-pub fn adopt(server: &mut Server, handover: Handover) {
+pub fn adopt(server: &mut Server, mut handover: Handover) {
     let mut lost: Vec<String> = Vec::new();
     let opts: std::collections::HashMap<PaneId, _> = handover
         .layout
@@ -1199,7 +1186,7 @@ pub fn adopt(server: &mut Server, handover: Handover) {
         .collect();
     let extended_keys = settings::is_on("extended_keys");
     server.terminal.cell = handover.cell;
-    for handed in handover.panes {
+    for handed in std::mem::take(&mut handover.panes) {
         let id = handed.id;
         let taken = adopt_pane(server, handed, extended_keys);
         match taken {
@@ -1225,24 +1212,17 @@ pub fn adopt(server: &mut Server, handover: Handover) {
     server.next_pane = server.next_pane.max(handover.next_pane);
     server.next_tab = server.next_tab.max(handover.next_tab);
     server.terminal.asked_cell = handover.asked_cell;
-    let taken: std::collections::HashSet<PaneId> = server.panes.keys().copied().collect();
-    server.sixel.take_up(handover.images, &taken);
     // The coordinator's pane is held out of the layout, which would give a
     // pane no tab holds a tab of its own, and put back as its (src/coordinator).
     let coordinator = handover
         .coordinator
         .and_then(|p| Some((p, server.panes.remove(&p)?)));
-    super::persist::adopt_layout(server, handover.layout);
-    match coordinator {
-        Some((pane, mut slot)) => {
-            slot.tab = crate::coordinator::TAB;
-            server.panes.insert(pane, slot);
-            server.coordinator_adopted(Some(pane), handover.coordinator_state.clone());
-        }
-        // Its pane down (between restarts) or lost: what waits still goes
-        // to the one started next.
-        None => server.coordinator_adopted(None, handover.coordinator_state.clone()),
+    super::persist::adopt_layout(server, handover.layout.clone());
+    if let Some((pane, mut slot)) = coordinator {
+        slot.tab = crate::coordinator::TAB;
+        server.panes.insert(pane, slot);
     }
+    server.parts_take_up(&handover);
     for (id, agent) in handover.agents {
         if server.panes.contains_key(&id) {
             server.agents.put(id, agent);
@@ -1251,24 +1231,21 @@ pub fn adopt(server: &mut Server, handover: Handover) {
     if handover.given_links.is_empty() {
         for (id, links) in handover.given {
             if server.panes.contains_key(&id) {
-                server.views.given.put_untimed(id, links);
+                server
+                    .part_mut::<crate::views::Views>()
+                    .given
+                    .put_untimed(id, links);
             }
         }
     }
     for (id, links) in handover.given_links {
         if server.panes.contains_key(&id) {
-            server.views.given.put(id, links);
+            server
+                .part_mut::<crate::views::Views>()
+                .given
+                .put(id, links);
         }
     }
-    for (id, kept) in handover.phone_looks {
-        if server.panes.contains_key(&id) {
-            server.phone.looks.insert(id, kept);
-        }
-    }
-    server.awake.by_hand = handover.awake_by_hand;
-    server.slots = handover.slots;
-    let panes: std::collections::HashSet<PaneId> = server.panes.keys().copied().collect();
-    server.slots.keep_panes(|p| panes.contains(&p));
     super::persist::take_written_panes(server, handover.written_panes);
     // The one used longest ago first, so the one used last sizes its
     // session, as it did.
@@ -1327,7 +1304,7 @@ pub fn adopt(server: &mut Server, handover: Handover) {
     }
     eprintln!("switchboard server: {text}");
     server.restarted();
-    server.phone_after_upgrade();
+    crate::phone::serve::Phone::after_upgrade(server);
     let asker = handover.asker.filter(|fd| pty::is_open(*fd)).map(|fd| {
         let _ = pty::set_cloexec(fd, true);
         // SAFETY: handed over open, and owned by nothing else here.
