@@ -35,7 +35,8 @@
 //! `origin` and tracking it, in place of a new one, recording the issue and
 //! its start on it as on a new branch, `trust::branch_yours_or_listed`
 //! checking its commits, and the prompt naming the PR for /queue-and-clean
-//! to land on, never opening another. A fork's, someone else's or none
+//! to land on, never opening another. A fork's, someone else's, one whose
+//! branch records another issue, or none
 //! cuts `issue/<number>-<slug>` as above, and several of yours do too, the
 //! prompt naming them for Claude to ask which to continue. No setting: a
 //! second branch beside the issue's own open PR is never wanted.
@@ -177,9 +178,17 @@ pub fn run(given: &Given, number: &str, made: &mut bool) -> Result<ExitCode, Str
     }
     // An open PR of yours already closing the issue is where its work goes
     // on; a request that fails fails the start, as the issue's own does.
-    let on = issues::wait_for(closing_prs(&repo, number))
+    let mut on = issues::wait_for(closing_prs(&repo, number))
         .map(|(me, prs)| on_pr(prs, &me))
         .map_err(|e| e.to_string())?;
+    // A PR closing several issues is the work of the one its branch was
+    // started for: another of them starts a branch of its own, as before.
+    if let OnPr::Continue(pr) = &on
+        && issue_of_branch(&root, &pr.head)
+            .is_some_and(|other| !other.eq_ignore_ascii_case(&issue.reference()))
+    {
+        on = OnPr::New;
+    }
     let slug = slug_of(&issue.title);
     let name = if slug.is_empty() {
         number.to_string()
@@ -427,8 +436,6 @@ pub struct ClosingPr {
     pub from_fork: bool,
     /// Its author's login.
     pub author: String,
-    /// When its head commit was committed (seconds), 0 when unknown.
-    pub committed_at: i64,
 }
 
 /// Where an issue's work starts, from its open closing PRs.
@@ -462,20 +469,14 @@ const CLOSING_PRS: &str = "query($owner: String!, $name: String!, $number: Int!)
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
       closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
-        nodes {
-          url state headRefName isCrossRepository author { login }
-          commits(last: 1) { nodes { commit { committedDate } } }
-        }
+        nodes { url state headRefName isCrossRepository author { login } }
       }
     }
   }
 }";
 
 /// Who asks, and the open PRs that close issue `number` of `repo`.
-pub(crate) async fn closing_prs(
-    repo: &github::Repo,
-    number: u64,
-) -> anyhow::Result<(String, Vec<ClosingPr>)> {
+async fn closing_prs(repo: &github::Repo, number: u64) -> anyhow::Result<(String, Vec<ClosingPr>)> {
     let data = github::graphql(
         CLOSING_PRS,
         serde_json::json!({ "owner": repo.owner, "name": repo.name, "number": number }),
@@ -516,11 +517,6 @@ fn closing_prs_of(data: &serde_json::Value) -> (String, Vec<ClosingPr>) {
                 .get("author")
                 .map(|a| text(a, "login"))
                 .unwrap_or_default(),
-            committed_at: n
-                .pointer("/commits/nodes/0/commit/committedDate")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|d| d.parse::<jiff::Timestamp>().ok())
-                .map_or(0, |t| t.as_second()),
         })
         .collect();
     (me, prs)
@@ -671,7 +667,6 @@ mod tests {
             head: head.into(),
             from_fork,
             author: author.into(),
-            committed_at: 0,
         }
     }
 
@@ -698,8 +693,7 @@ mod tests {
     fn the_answer_keeps_the_open_prs_with_a_head_branch() {
         let data = serde_json::json!({ "viewer": { "login": "me" }, "repository": { "issue": {
             "closedByPullRequestsReferences": { "nodes": [
-                { "url": "u5", "state": "OPEN", "headRefName": "fix-it", "isCrossRepository": false, "author": { "login": "me" },
-                  "commits": { "nodes": [{ "commit": { "committedDate": "1970-01-01T00:01:40Z" } }] } },
+                { "url": "u5", "state": "OPEN", "headRefName": "fix-it", "isCrossRepository": false, "author": { "login": "me" } },
                 { "url": "u6", "state": "MERGED", "headRefName": "old", "isCrossRepository": false, "author": { "login": "me" } },
                 { "url": "u7", "state": "OPEN", "headRefName": "f", "isCrossRepository": true, "author": null }
             ] } } } });
@@ -707,13 +701,7 @@ mod tests {
         assert_eq!(me, "me");
         assert_eq!(
             prs,
-            vec![
-                ClosingPr {
-                    committed_at: 100,
-                    ..pr("u5", "fix-it", false, "me")
-                },
-                pr("u7", "f", true, "")
-            ]
+            vec![pr("u5", "fix-it", false, "me"), pr("u7", "f", true, "")]
         );
         assert_eq!(
             closing_prs_of(&serde_json::json!({})),

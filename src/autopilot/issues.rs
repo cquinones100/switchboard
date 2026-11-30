@@ -638,12 +638,8 @@ pub fn own_claim_id() -> Result<Option<String>> {
     Ok(Some(id))
 }
 
-/// Whether `branch` of `repo` has had a push since `since` (seconds):
-/// it is on GitHub with its head committed then or later. A branch on GitHub
-/// before the claim, as an issue's open PR's is, counts only once its head
-/// moves past the claim; one whose head's date can't be read counts as
-/// pushed, as being on GitHub did before.
-async fn branch_pushed(repo: &Repo, branch: &str, since: i64) -> Result<bool> {
+/// Whether `branch` of `repo` is on GitHub, which a claim's push puts it.
+async fn branch_pushed(repo: &Repo, branch: &str) -> Result<bool> {
     if branch.is_empty()
         || !branch
             .chars()
@@ -659,32 +655,10 @@ async fn branch_pushed(repo: &Repo, branch: &str, since: i64) -> Result<bool> {
     )
     .await
     {
-        Ok(found) => Ok(head_since(&found, since)),
+        Ok(_) => Ok(true),
         Err(e) if crate::net::kind_of(&e) == Some(&crate::net::ErrorKind::NotFound) => Ok(false),
         Err(e) => Err(e),
     }
-}
-
-/// Whether a branch GitHub answered with has its head committed at
-/// `since` or later, true when its date can't be read.
-fn head_since(branch: &Value, since: i64) -> bool {
-    branch
-        .pointer("/commit/commit/committer/date")
-        .and_then(Value::as_str)
-        .and_then(|d| d.parse::<jiff::Timestamp>().ok())
-        .is_none_or(|t| t.as_second() >= since)
-}
-
-/// Whether an open PR of yours in `repo` that closes issue `number` has
-/// its head committed at `since` or later.
-async fn closing_pr_pushed(repo: &Repo, number: u64, since: i64) -> Result<bool> {
-    let (me, prs) = crate::cmd::worktree_from_issue::closing_prs(repo, number).await?;
-    Ok(prs.iter().any(|p| {
-        !p.from_fork
-            && !me.is_empty()
-            && p.author.eq_ignore_ascii_case(&me)
-            && p.committed_at >= since
-    }))
 }
 
 /// Whether a claim made at `at` is old enough to be stale, by `now`
@@ -693,15 +667,9 @@ pub fn old_claim(claim: &Claim, now: i64) -> bool {
     now - claim.at >= STALE_SECS
 }
 
-/// A claim on issue `number` marked stale when it is old and nothing was
-/// pushed since on its branch, nor on an open PR of yours that closes the
-/// issue, which its tab may have gone on with in place of its own branch
-/// (`wt --issue` with several such PRs).
-async fn mark_stale(repo: &Repo, number: u64, claim: &mut Claim, now: i64) -> Result<()> {
-    if old_claim(claim, now)
-        && !branch_pushed(repo, &claim.branch, claim.at).await?
-        && !closing_pr_pushed(repo, number, claim.at).await?
-    {
+/// A claim marked stale when it is old and nothing was pushed on its branch.
+async fn mark_stale(repo: &Repo, claim: &mut Claim, now: i64) -> Result<()> {
+    if old_claim(claim, now) && !branch_pushed(repo, &claim.branch).await? {
         claim.stale = true;
     }
     Ok(())
@@ -732,7 +700,7 @@ pub async fn live_claim(repo: &Repo, number: u64, now: i64) -> Result<Option<Cla
     let Some(mut c) = current_claim(repo, number).await? else {
         return Ok(None);
     };
-    mark_stale(repo, number, &mut c, now).await?;
+    mark_stale(repo, &mut c, now).await?;
     Ok((!c.stale).then_some(c))
 }
 
@@ -761,7 +729,7 @@ pub async fn claim(repo: &Repo, number: u64, id: &str, branch: &str, now: i64) -
         // This computer's own is made again below, so the six hours start
         // with this tab and another computer doesn't find it stale.
         if c.id != id {
-            mark_stale(repo, number, &mut c, now).await?;
+            mark_stale(repo, &mut c, now).await?;
             if !c.stale {
                 return Err(held(&c));
             }
@@ -940,7 +908,7 @@ pub async fn fetch_judged(repo: &Repo, label: &str) -> Result<(Vec<Issue>, Vec<(
         // A branch that can't be asked about leaves its claim holding, and
         // the other issues read.
         if let Some(c) = issue.claim.as_mut()
-            && let Err(e) = mark_stale(repo, issue.number, c, now).await
+            && let Err(e) = mark_stale(repo, c, now).await
         {
             eprintln!(
                 "autopilot: couldn't tell whether {}'s claim is stale: {e}",
@@ -1885,16 +1853,6 @@ mod tests {
         );
         assert!(!old_claim(&claim, claim.at + STALE_SECS - 1));
         assert!(old_claim(&claim, claim.at + STALE_SECS));
-        // A branch on GitHub before the claim, as an open PR's is, counts
-        // as pushed only once its head is committed after it.
-        let at = |date: &str| json!({ "commit": { "commit": { "committer": { "date": date } } } });
-        let claimed = "2026-01-01T12:00:00Z"
-            .parse::<jiff::Timestamp>()
-            .unwrap()
-            .as_second();
-        assert!(!head_since(&at("2026-01-01T11:59:59Z"), claimed));
-        assert!(head_since(&at("2026-01-01T12:00:00Z"), claimed));
-        assert!(head_since(&json!({}), claimed));
         assert_eq!(
             claim_of(&node(json!([{ "name": "autopilot" }])), "me"),
             None
