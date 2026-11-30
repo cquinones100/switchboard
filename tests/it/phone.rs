@@ -3516,6 +3516,11 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
   page.cameBack();
   await settle();
   console.log("again=" + openNow(page));
+  // Told once a worker controlled the page, the worker kept nothing, so the
+  // page after another reload opens nothing again.
+  page = newPage();
+  await settle();
+  console.log("next page=" + openNow(page));
 
   // No new build: the worker's kept tap.
   await tap("7");
@@ -3577,6 +3582,7 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
             "reloaded at=#7",
             "after reload=7",
             "again=9",
+            "next page=9",
             "no build=7",
             "closed=null",
             "closed under it=null",

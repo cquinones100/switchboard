@@ -124,14 +124,24 @@ const worker = {
   postMessage(data, ports) {
     const port = ports && ports[0];
     if (data.took) {
-      if (keptTap && keptTap.at === data.took) keptTap = null;
+      const isTheTapTaken = !!keptTap && (keptTap.at === data.took || (keptTap.tab === data.tab && keptTap.at <= data.took));
+      if (isTheTapTaken) keptTap = null;
     } else if (data.build && port) {
-      fetch("/api/me").then((r) => r.json()).then((me) => port.postMessage({ build: me.build }), () => port.postMessage({}));
+      answerBuild(port);
     } else if (data.tapped && port) {
       port.postMessage(keptTap || {});
     }
   },
 };
+
+async function answerBuild(port) {
+  try {
+    const me = await (await fetch("/api/me")).json();
+    port.postMessage({ build: me.build });
+  } catch (_) {
+    port.postMessage({});
+  }
+}
 
 // Put in as the page's controller, and the page told a worker took over, so
 // it asks the stand-in its build.

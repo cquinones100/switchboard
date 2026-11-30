@@ -128,9 +128,8 @@ function serverBuildIs(build) {
 // finding the server's build differs (as it comes back, or from the
 // stream), it asks the browser for the new worker, which takes over as it
 // installs (sw.js), and then reloads on the tab it had open, its panel or
-// view closed. With no worker controlling the page (the preview serves
-// none), or its worker already the server's build, it reloads without
-// one. The reload waits while something would be lost (`busy`). The build
+// view closed. With no worker controlling the page, or its worker already
+// the server's build, it reloads without one. The reload waits while something would be lost (`busy`). The build
 // it reloaded for is kept for the page's session, so a reload that brought
 // the old page back says the app is behind rather than reloading again.
 const RELOADED = "switchboard-reloaded-for";
@@ -272,6 +271,7 @@ function reloadIfFree() {
 // page has asked the computer anything.
 if (typeof navigator !== "undefined" && navigator.serviceWorker) {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
+    tellWorkerTook();
     workerTookOver();
     askWorkerBuild().catch(() => {});
     readServerBuild();
@@ -3886,10 +3886,13 @@ async function openTapped(posted) {
   // answer).
   const tapped = kept.tab ? kept : posted || {};
   if (!tapped.tab) return;
-  // Taken off what the worker keeps only now, so an answer that came too late
-  // leaves it for the next ask.
-  if (worker) worker.postMessage({ took: tapped.at });
   const tab = String(tapped.tab);
+  // Taken off what the worker keeps only now, so an answer that came too late
+  // leaves it for the next ask: that tap, or one for the same tab from
+  // before it, which the page's own record of a tap stands for; told once a
+  // worker controls the page when none does yet.
+  tookUntold = { took: tapped.at, tab };
+  tellWorkerTook();
   const isFresh = Date.now() - tapped.at <= TAPPED_MS;
   // The page's own record of a tap (its address, or one carried through a
   // reload) has a time of its own, so a tap for the tab the page took one
@@ -3928,6 +3931,15 @@ function setAddress(tab) {
   ownAddress = String(tab);
   addressSeen = null;
   history.replaceState({ own: true }, "", "#" + ownAddress);
+}
+
+// The tap the page took that the worker controlling it hasn't been told of.
+let tookUntold = null; // { took, tab }
+function tellWorkerTook() {
+  const worker = navigator.serviceWorker && navigator.serviceWorker.controller;
+  if (!worker || !tookUntold) return;
+  worker.postMessage(tookUntold);
+  tookUntold = null;
 }
 
 // The tab the address names when something other than the page put it

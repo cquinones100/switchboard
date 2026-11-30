@@ -671,9 +671,12 @@ async fn control(State(preview): State<Arc<Preview>>, UrlPath(what): UrlPath<Str
             said("A new build is waiting")
         }
         "reset" => preview.change(|d| {
-            let resets = d.resets + 1;
+            // The build stays as it is, so the app isn't sent back to an
+            // older one.
+            let (resets, newer) = (d.resets + 1, d.newer);
             *d = Data::new();
             d.resets = resets;
+            d.newer = newer;
             said("The made-up tabs are as they started")
         }),
         _ => (StatusCode::NOT_FOUND, "Not here").into_response(),

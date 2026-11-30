@@ -137,13 +137,16 @@ const readTapped = () =>
   });
 
 // Forgotten once the page says it took it, so it opens once, and an answer
-// the page gave up waiting for leaves it for the next ask.
-const forgetTapped = (at) =>
+// the page gave up waiting for leaves it for the next ask. A page that took
+// the tap from its own record of it (the address the worker sent it to)
+// names its tab and a time no earlier than the tap's.
+const forgetTapped = (at, tab) =>
   inTurn(async () => {
     const cache = await caches.open(TAPPED);
     const kept = await cache.match(TAPPED_KEY);
     const tapped = kept ? await kept.json().catch(() => null) : null;
-    if (!tapped || tapped.at === at) await cache.delete(TAPPED_KEY);
+    const isTheTapTaken = !!tapped && (tapped.at === at || (!!tab && String(tapped.tab) === tab && tapped.at <= at));
+    if (!tapped || isTheTapTaken) await cache.delete(TAPPED_KEY);
   });
 
 self.addEventListener("notificationclick", (event) => {
@@ -174,7 +177,7 @@ self.addEventListener("notificationclick", (event) => {
 // saying it took it.
 self.addEventListener("message", (event) => {
   const data = event.data || {};
-  if (data.took) return event.waitUntil(forgetTapped(data.took).catch(() => {}));
+  if (data.took) return event.waitUntil(forgetTapped(data.took, data.tab).catch(() => {}));
   const port = event.ports[0];
   if (data.build && port) return port.postMessage({ build: BUILD });
   if (!data.tapped || !port) return;
