@@ -649,8 +649,6 @@ fn short_of(
     }
 }
 
-/// The category Settings lists each repository under, its way first
-/// (board 191).
 /// The paired phones' row: its detail, its value, the devices and whether
 /// any is paired.
 #[cfg(feature = "phone")]
@@ -672,6 +670,8 @@ fn phones_row(about: &str) -> (String, String, String, bool) {
     (detail, short, words, !paired.is_empty())
 }
 
+/// The category Settings lists each repository under, its way first
+/// (board 191).
 pub const REPOSITORIES: &str = "Repositories";
 
 /// Settings' rows for `~/.config/switchboard/repos.json` (src/repos.rs), as

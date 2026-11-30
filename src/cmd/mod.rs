@@ -652,7 +652,17 @@ mod tests {
             });
         let mut checked = 0;
         for (name, text) in shipped.chain(own) {
-            let missing = skill_path::missing_commands(&text);
+            // Without the merge queue, its commands stay missing on purpose
+            // (`skill_path::left_out`).
+            let missing: Vec<String> = skill_path::missing_commands(&text)
+                .into_iter()
+                .filter(|m| {
+                    cfg!(feature = "merge-queue")
+                        || !["queue-pr", "dequeue-pr", "move-pr", "pr-status", "pr-queue"]
+                            .iter()
+                            .any(|sub| *m == format!("land-lock {sub}"))
+                })
+                .collect();
             assert!(missing.is_empty(), "{name} names {missing:?}");
             checked += 1;
         }

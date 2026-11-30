@@ -309,6 +309,7 @@ pub struct Try {
 pub const TRIES: &[Try] = &[
     // On by default; suggested to one who turned it off and keeps setting
     // reminders to come back to the same work.
+    #[cfg(feature = "routines")]
     Try {
         key: Key::ROUTINES,
         keys: &["@palette remind-tab"],
@@ -737,6 +738,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "routines")]
     #[test]
     fn a_feature_that_is_off_is_suggested_once_what_it_helps_with_is_done_often() {
         let now = now();
