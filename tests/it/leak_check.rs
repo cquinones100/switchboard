@@ -333,6 +333,10 @@ fn made_up_ids_pass_in_tests_and_the_docs_placeholders_anywhere() {
         "public security advisories"
     );
     assert!(
+        kinds("Only the AVX-512 backend is affected", false).is_empty(),
+        "CPU instruction sets"
+    );
+    assert!(
         kinds(
             ".a { color: #202124; } .b { background: \"#000000\" }",
             false
