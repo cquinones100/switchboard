@@ -322,6 +322,10 @@ async function request(path, body) {
 }
 
 const number = (tab) => String(tab.pane || "").replace(/^%/, "");
+
+// The computer's name (phone.json's `name`, else its host name) in its own
+// color, which tells this computer's app from another's on the phone.
+const computerName = () => el("span", { class: "where computer" }, (state.me && state.me.computer) || "");
 const hue = (tab) => "n" + (((Number(tab.index) || 1) - 1) % 11 + 1);
 
 function ago(ms) {
@@ -460,7 +464,7 @@ async function pair() {
     el(
       "div",
       { class: "screen" },
-      el("div", { class: "head" }, el("span", { class: "title" }, "Switchboard ", el("span", { class: "where" }, computer))),
+      el("div", { class: "head" }, el("span", { class: "title" }, "Switchboard ", computerName())),
       el(
         "div",
         { class: "center" },
@@ -1263,6 +1267,71 @@ function ask(n) {
   if (yes.focus) yes.focus();
 }
 
+// The drawer's ⋯: what concerns this phone itself rather than a tab.
+function phoneMenu() {
+  state.menu = { pane: null, asking: false };
+  document.addEventListener("keydown", menuKeys);
+  const options = [el("button", { class: "menu-option r", role: "menuitem", onclick: () => askDisconnect() }, "Disconnect this phone")];
+  layer(el("div", { class: "box", role: "menu", "aria-label": "This phone" }, boxHead("This phone"), options));
+  if (options[0].focus) options[0].focus();
+}
+
+// The question Disconnect this phone asks first, as Close tab's does: No at
+// the left, Disconnect lit at the right; only Disconnect unpairs it, and the
+// pairing screen follows, its Pair again waiting for a tap.
+function askDisconnect() {
+  state.menu = { pane: null, asking: true };
+  const computer = state.me.computer;
+  const yes = el("button", { class: "option lit", onclick: () => disconnect() }, "Disconnect");
+  const box = el(
+    "div",
+    { class: "box ask", role: "alertdialog", "aria-label": "Disconnect this phone" },
+    boxHead("Disconnect this phone"),
+    el("div", { class: "question" }, el("b", {}, "Disconnect this phone from " + computer + "? "), el("span", { class: "dim" }, "[Y/n]")),
+    el("div", { class: "dim" }, "It is unpaired and its pushes stop; pairing again takes a code typed on " + computer + "."),
+    el("div", { class: "answers" }, el("button", { class: "option", onclick: () => closeMenu() }, "No"), yes),
+  );
+  layer(box);
+  if (yes.focus) yes.focus();
+}
+
+async function disconnect() {
+  closeMenu();
+  try {
+    const r = await api("/api/disconnect", { device: state.me.device });
+    toast(r.said);
+  } catch (e) {
+    return toast(String(e.message || e), true);
+  }
+  // Unpaired, the stream ends and nothing draws over the pairing screen,
+  // which waits for a tap: pairing by itself would open a box on the
+  // computer nobody asked for.
+  state.me.paired = false;
+  state.open = null;
+  if (source) source.close();
+  unpaired("This phone was disconnected");
+}
+
+// An unpaired phone's screen, after a disconnect or a revoke on the
+// computer (the cookie it still carries says so as the app opens again):
+// pairing starts only from its Pair again, so nothing opens a box on the
+// computer by itself.
+function unpaired(title) {
+  app.replaceChildren(
+    el(
+      "div",
+      { class: "screen" },
+      el(
+        "div",
+        { class: "center" },
+        el("h1", {}, title),
+        el("p", {}, "It is no longer paired with " + state.me.computer + ". Pair it again to carry on."),
+        el("button", { class: "big", onclick: () => pair() }, "Pair again"),
+      ),
+    ),
+  );
+}
+
 // The question the composer's ■ asks first, as Close tab's does: No at the
 // left, Stop lit at the right; only Stop stops the turn, as Esc does.
 function askStop(n) {
@@ -1560,9 +1629,10 @@ function drawerParts() {
   const box = search();
   box.show();
   const head = header(
-    el("span", { class: "title" }, "Switchboard ", el("span", { class: "where" }, state.me.computer)),
+    el("span", { class: "title" }, "Switchboard ", computerName()),
     el("button", { class: "repo-chip", "aria-haspopup": "dialog", "aria-label": "Filter by repository", onclick: () => repoSheet() }, el("span", { class: "chip" + (repoFilter ? " b" : "") }, repoFilter || "All repos")),
     state.newTab ? el("button", { class: "icon new-tab", "aria-label": "New tab", onclick: () => newTabSheet(null) }, "+") : null,
+    el("button", { class: "icon phone-menu", "aria-label": "This phone's menu", "aria-haspopup": "menu", onclick: () => phoneMenu() }, "⋯"),
   );
   const offline = el("div", { class: "offline-slot" }, state.live ? null : el("div", { class: "offline-line" }, reconnecting() ? "Reconnecting…" : "Last heard " + ago(state.lastHeard) + " · trying again"));
   return { box, head, offline, list: drawerList() };
@@ -2731,6 +2801,7 @@ function channelHead(tab) {
     "div",
     { class: "head" + (state.whole ? " whole" : "") },
     el("button", { class: "icon menu", "aria-label": "Tabs", onclick: () => slide(true, toDrawer) }, "☰"),
+    computerName(),
     follow(el("span", { class: "mark " + kind }, m), "head-mark:" + number(tab), tab.needs),
     title(tab),
     follow(el("span", { class: "chip " + chip[1] }, chip[0]), "head-chip:" + number(tab)),
@@ -4088,13 +4159,10 @@ async function start() {
     return;
   }
   state.unreached = false;
+  if (state.me.color) document.documentElement.style.setProperty("--computer", state.me.color);
   startedOn(state.me.build);
   if (!state.me.paired) {
-    if (state.me.revoked) {
-      refused("This phone was unpaired", "Its pairing was taken away on the computer. Pair it again to carry on.");
-      app.querySelector(".center").append(el("button", { class: "big", onclick: () => pair() }, "Pair again"));
-      return;
-    }
+    if (state.me.revoked) return unpaired("This phone was unpaired");
     return pair();
   }
   tabsFresh = false;

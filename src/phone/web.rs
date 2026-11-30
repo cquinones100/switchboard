@@ -12,7 +12,7 @@
 //! why. No response allows another origin (no CORS headers), and each
 //! carries a strict Content-Security-Policy.
 //!
-//! Nine things change anything, each asked of the server over its socket,
+//! Ten things change anything. Nine are asked of the server over its socket,
 //! which refuses a pane not running Claude: answering a tab's prompt,
 //! sending its Claude a message, marking it seen, setting or clearing its
 //! reminder, pinning or unpinning it, stopping its working Claude's turn and
@@ -20,7 +20,10 @@
 //! the phone shows (`phone::mission`), which the server refuses for one
 //! the phone leaves out; and opening a tab running Claude in one of the
 //! places `remote::places` lists (asked about first in the app), which
-//! the server refuses for a place not listed. A pane is
+//! the server refuses for a place not listed. The tenth is the phone
+//! disconnecting itself (asked about first in the app): its own pairing and
+//! push subscriptions taken away here, as `switchboard phone revoke` does,
+//! and never another device's. A pane is
 //! taken only when the server's own `watch` lists it as a Claude tab. An
 //! image from the phone's photo library is kept on the computer first
 //! (`images`, for that tab alone, under a name made here), and the message
@@ -55,6 +58,7 @@ use tokio_rustls::rustls::{self, ServerConfig};
 
 use super::build::Noted;
 use super::guard::{self, Refusal, Rules, WhoisCache};
+use super::identity;
 use super::pairing;
 use super::push;
 use super::tailnet::{Peer, Status, peer_from};
@@ -78,8 +82,6 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-
 pub struct App {
     /// The app's own origin, which a write must name.
     origin: String,
-    /// The computer's name before its tailnet's, for the page's header.
-    computer: String,
     whois: Mutex<WhoisCache>,
     /// The Claude tabs as the server last sent them, and whether it can be
     /// reached (`live`).
@@ -186,7 +188,6 @@ pub async fn serve(status: Status, config: super::config::Config) -> Result<()> 
     tokio::spawn(follow(tx, push_key.clone()));
     let app = Arc::new(App {
         origin: origin(&status.name, config.port),
-        computer: status.name.split('.').next().unwrap_or("").to_string(),
         whois: Mutex::new(WhoisCache::default()),
         tabs: rx,
         push_key,
@@ -248,14 +249,12 @@ fn routes(app: Arc<App>) -> Router {
         .route("/mermaid.min.js", get(|| file("mermaid.min.js")))
         .route("/app.css", get(|| file("app.css")))
         .route("/sw.js", get(|| file("sw.js")))
-        .route(
-            "/manifest.webmanifest",
-            get(|| file("manifest.webmanifest")),
-        )
-        .route("/icon.svg", get(|| file("icon.svg")))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/icon.svg", get(svg_icon))
         .route("/icon-180.png", get(|| png(ICON_180)))
         .route("/icon-192.png", get(|| png(ICON_192)))
         .route("/icon-512.png", get(|| png(ICON_512)))
+        .route("/api/disconnect", post(disconnect))
         .route("/api/me", get(me))
         .route("/api/pair", post(pair_start).get(pair_look))
         .route("/api/tabs", get(tabs))
@@ -474,23 +473,59 @@ const ICON_180: &[u8] = include_bytes!("../../assets/phone/icon-180.png");
 const ICON_192: &[u8] = include_bytes!("../../assets/phone/icon-192.png");
 const ICON_512: &[u8] = include_bytes!("../../assets/phone/icon-512.png");
 
+/// The computer's name in the app: phone.json's, else its host name.
+fn computer() -> String {
+    super::config::read()
+        .map(|c| c.name)
+        .unwrap_or_else(|_| platform::host_name())
+}
+
+/// An icon tinted in the computer's color, off the async threads.
 async fn png(bytes: &'static [u8]) -> Response {
-    ([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
+    let tinted = tokio::task::spawn_blocking(move || identity::png(bytes, &computer()))
+        .await
+        .unwrap_or_else(|_| bytes.to_vec());
+    ([(header::CONTENT_TYPE, "image/png")], tinted).into_response()
+}
+
+async fn svg_icon() -> Response {
+    let art = assets::text(
+        "phone/icon.svg",
+        include_str!("../../assets/phone/icon.svg"),
+    );
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml")],
+        identity::svg(&art, &computer()),
+    )
+        .into_response()
+}
+
+async fn manifest() -> Response {
+    let template = assets::text(
+        "phone/manifest.webmanifest",
+        include_str!("../../assets/phone/manifest.webmanifest"),
+    );
+    (
+        [(header::CONTENT_TYPE, "application/manifest+json")],
+        identity::manifest(&template, &computer()),
+    )
+        .into_response()
 }
 
 async fn page() -> Response {
-    file("index.html").await
+    let template = assets::text(
+        "phone/index.html",
+        include_str!("../../assets/phone/index.html"),
+    );
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        identity::page(&template, &computer()),
+    )
+        .into_response()
 }
 
 async fn file(name: &'static str) -> Response {
     let (text, kind) = match name {
-        "index.html" => (
-            assets::text(
-                "phone/index.html",
-                include_str!("../../assets/phone/index.html"),
-            ),
-            "text/html; charset=utf-8",
-        ),
         "app.js" | "sw.js" => {
             let text = if name == "app.js" {
                 assets::text("phone/app.js", include_str!("../../assets/phone/app.js"))
@@ -522,23 +557,9 @@ async fn file(name: &'static str) -> Response {
             ),
             "text/javascript; charset=utf-8",
         ),
-        "app.css" => (
+        _ => (
             assets::text("phone/app.css", include_str!("../../assets/phone/app.css")),
             "text/css; charset=utf-8",
-        ),
-        "manifest.webmanifest" => (
-            assets::text(
-                "phone/manifest.webmanifest",
-                include_str!("../../assets/phone/manifest.webmanifest"),
-            ),
-            "application/manifest+json",
-        ),
-        _ => (
-            assets::text(
-                "phone/icon.svg",
-                include_str!("../../assets/phone/icon.svg"),
-            ),
-            "image/svg+xml",
         ),
     };
     ([(header::CONTENT_TYPE, kind)], text.into_owned()).into_response()
@@ -550,11 +571,7 @@ fn device_of(req_device: Option<axum::Extension<Device>>) -> String {
 
 /// Whether this device is paired, for the page to show the drawer or the
 /// pairing; `revoked` when it carries a cookie that no longer counts.
-async fn me(
-    State(app): State<Arc<App>>,
-    device: Option<axum::Extension<Device>>,
-    headers: HeaderMap,
-) -> Response {
+async fn me(device: Option<axum::Extension<Device>>, headers: HeaderMap) -> Response {
     let device = device_of(device);
     let cookie = headers.get(header::COOKIE).and_then(|c| c.to_str().ok());
     let paired = guard::paired(&pairing::devices(), &device, cookie).is_ok();
@@ -566,11 +583,14 @@ async fn me(
     {
         super::tap::log_in(&super::config::state_dir(), &device, tap);
     }
+    let computer = computer();
     axum::Json(json!({
         "paired": paired,
         "revoked": revoked,
         "device": device,
-        "computer": app.computer,
+        "computer": computer,
+        // The computer's own color, for the header (`identity`).
+        "color": identity::color(&computer),
         // What the drawer tells a page or worker behind by.
         "build": served_build(),
     }))
@@ -639,6 +659,36 @@ async fn pair_look(device: Option<axum::Extension<Device>>) -> Response {
         axum::Json(json!({"state": "paired"})),
     )
         .into_response()
+}
+
+/// The phone asking unpaired at its own request ("Disconnect this phone",
+/// asked first in the app): its pairing and push subscriptions taken away,
+/// so its next request gets the pairing screen. Its cookie is left, no
+/// longer counting, so the app opened again says it was unpaired and waits
+/// for a tap to pair rather than asking the computer by itself. Refused for
+/// any device but the one asking.
+async fn disconnect(
+    device: Option<axum::Extension<Device>>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    let asking = device_of(device);
+    let named = text_of(&body, "device");
+    let dir = super::config::state_dir();
+    let done = {
+        let (asking, named) = (asking.clone(), named.clone());
+        tokio::task::spawn_blocking(move || pairing::disconnect_in(&dir, &asking, &named)).await
+    };
+    match done {
+        Ok(Ok(_)) => {
+            super::log::line(&format!("{asking} disconnected itself"));
+            axum::Json(json!({"said": format!("Disconnected from {}", computer())})).into_response()
+        }
+        Ok(Err(why)) => {
+            super::log::line(&format!("refused {asking} disconnecting {named}: {why}"));
+            (StatusCode::FORBIDDEN, axum::Json(json!({"error": why}))).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 async fn tabs(State(app): State<Arc<App>>) -> Response {
@@ -1232,10 +1282,10 @@ async fn follow_once(
                 {
                     continue;
                 }
-                let title = format!(
-                    "Tab {} · {}",
-                    tab["index"],
-                    tab["name"].as_str().unwrap_or("")
+                let title = identity::push_title(
+                    &computer(),
+                    &tab["index"],
+                    tab["name"].as_str().unwrap_or(""),
                 );
                 let body = if kind == Kind::Notices {
                     "Reminder"

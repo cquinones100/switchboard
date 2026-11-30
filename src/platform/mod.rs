@@ -340,3 +340,18 @@ pub fn tailscale_cert(domain: &str) -> Result<String> {
 pub fn tailscale_whois(ip: &str) -> Result<serde_json::Value> {
     Ok(serde_json::from_str(&tailscale(&["whois", "--json", ip])?)?)
 }
+
+/// The computer's host name without its domain ("studio" for
+/// "studio.local"), or "" when the system names none. `gethostname` is
+/// POSIX, so both systems answer it the same way.
+pub fn host_name() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is writable for its whole length, which is passed.
+    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
+    if !ok {
+        return String::new();
+    }
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    let name = String::from_utf8_lossy(&buf[..end]);
+    name.split('.').next().unwrap_or("").trim().to_string()
+}

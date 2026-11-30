@@ -5155,3 +5155,176 @@ console.log(out.join("\n"));
         "{stdout}"
     );
 }
+
+/// The computer's name and color (src/phone/identity.rs): the manifest,
+/// the page and the icons served with phone.json's `name`, one color a
+/// name, and the name in front of every push's title.
+#[test]
+fn the_manifest_names_the_computer_in_its_own_color() {
+    use switchboard::phone::identity;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/phone");
+    let template = std::fs::read_to_string(root.join("manifest.webmanifest")).unwrap();
+    let manifest: Value = serde_json::from_str(&identity::manifest(&template, "work")).unwrap();
+    assert_eq!(manifest["name"], "Switchboard · work");
+    assert_eq!(manifest["short_name"], "work");
+    assert_eq!(manifest["theme_color"], identity::background("work"));
+    assert_eq!(manifest["start_url"], "/", "the rest kept");
+    // One color a name, always the same, and two names two colors.
+    assert_eq!(identity::color("work"), identity::color("work"));
+    assert_ne!(identity::color("work"), identity::color("home"));
+    assert_ne!(identity::background("work"), identity::background("home"));
+    assert!(identity::HUES.contains(&identity::color("work")));
+    // The page's title and home-screen title.
+    let page = identity::page(
+        &std::fs::read_to_string(root.join("index.html")).unwrap(),
+        "work",
+    );
+    assert!(page.contains("<title>Switchboard · work</title>"), "{page}");
+    assert!(page.contains(r#"<meta name="apple-mobile-web-app-title" content="work">"#));
+    // The icons tinted, at their size, a name's the same each time.
+    let art = std::fs::read(root.join("icon-192.png")).unwrap();
+    let work = identity::png(&art, "work");
+    let home = identity::png(&art, "home");
+    assert_ne!(work, art);
+    assert_ne!(work, home);
+    assert_eq!(work, identity::png(&art, "work"));
+    let size = |png: &[u8]| {
+        let img = image::load_from_memory(png).unwrap();
+        (img.width(), img.height())
+    };
+    assert_eq!(size(&work), size(&art));
+    let svg = std::fs::read_to_string(root.join("icon.svg")).unwrap();
+    assert!(identity::svg(&svg, "work").contains(&identity::background("work")));
+    // Every push's title starts with the computer's name.
+    assert_eq!(
+        identity::push_title("work", &json!(3), "Fix the build"),
+        "work · Tab 3 · Fix the build"
+    );
+    assert!(identity::test_title("work").starts_with("work · "));
+}
+
+/// Disconnect this phone (src/phone/pairing.rs's `disconnect_in`): the
+/// device asking loses its pairing and its push subscriptions, so its
+/// cookie no longer passes the guard, another phone keeps both, and a
+/// phone naming any device but itself is refused with nothing changed.
+#[test]
+fn a_phone_disconnects_itself_and_no_other() {
+    use switchboard::phone::{guard, pairing};
+    let dir = common::TempDir::new("phone-disconnect");
+    let device = |name: &str, token: &str| json!({"device": name, "token": pairing::token_hash(token), "paired": 1});
+    std::fs::write(
+        dir.path().join("devices.json"),
+        json!([device("my-phone", "mine"), device("my-tablet", "theirs")]).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("push.json"),
+        json!([
+            {"device": "my-phone", "endpoint": "https://push.example/a"},
+            {"device": "my-tablet", "endpoint": "https://push.example/b"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let cookie = |token: &str| format!("{}={token}", guard::COOKIE);
+    let devices = || pairing::devices_in(dir.path());
+    let pushes = || -> Vec<String> {
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("push.json")).unwrap())
+                .unwrap();
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["device"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // Another device's name: refused, nothing changed.
+    assert!(pairing::disconnect_in(dir.path(), "my-phone", "my-tablet").is_err());
+    assert!(pairing::disconnect_in(dir.path(), "", "").is_err());
+    assert_eq!(devices().len(), 2);
+    assert_eq!(pushes(), ["my-phone", "my-tablet"]);
+
+    assert_eq!(
+        pairing::disconnect_in(dir.path(), "my-phone", "My-Phone"),
+        Ok(true)
+    );
+    assert_eq!(
+        devices()
+            .iter()
+            .map(|d| d.device.as_str())
+            .collect::<Vec<_>>(),
+        ["my-tablet"]
+    );
+    assert_eq!(pushes(), ["my-tablet"]);
+    assert!(guard::paired(&devices(), "my-phone", Some(&cookie("mine"))).is_err());
+    assert!(guard::paired(&devices(), "my-tablet", Some(&cookie("theirs"))).is_ok());
+}
+
+/// Disconnect this phone in the drawer's ⋯ (assets/phone/app.js), run in
+/// Node over a page made of plain objects: the header names the computer,
+/// the menu asks first with No at the left and Disconnect lit at the right,
+/// No sends nothing, Disconnect sends the phone's own name and leaves the
+/// pairing screen waiting for a tap, as does the app opened again; skipped
+/// without Node.
+#[test]
+fn disconnect_this_phone_asks_first_and_names_the_phone_itself() {
+    let script = PRELUDE.to_string()
+        + r#"vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+const sent = [];
+ctx.fetch = (path, opts) => {
+  if (opts && opts.method === "POST") { sent.push(path + " " + opts.body); return Promise.resolve({ ok: true, status: 200, json: async () => ({ said: "Disconnected from work" }) }); }
+  return new Promise(() => {});
+};
+vm.runInContext(`
+  state.me = { paired: true, computer: "work", device: "my-phone" };
+  state.tabs = [];
+  render();
+`, ctx);
+const button = (root, label) => root.all((x) => x.tag === "button" && (x.text === label || x.attrs["aria-label"] === label))[0];
+const out = [];
+(async () => {
+  out.push("header=" + app.all((x) => x.className === "where computer").map((x) => x.text).join());
+  button(app, "This phone's menu").fire("click");
+  out.push("menu=" + body.all((x) => x.attrs.role === "menuitem").map((x) => x.text).join());
+  button(body, "Disconnect this phone").fire("click");
+  out.push("asks=" + body.text.includes("Disconnect this phone from work? [Y/n]"));
+  const answers = body.all((x) => x.className === "answers")[0].kids.map((k) => k.text + (k.className.includes("lit") ? "*" : ""));
+  out.push("answers=" + answers.join(","));
+  button(body, "No").fire("click");
+  out.push("no=" + sent.length + " menu=" + vm.runInContext("state.menu", ctx));
+  button(app, "This phone's menu").fire("click");
+  button(body, "Disconnect this phone").fire("click");
+  button(body, "Disconnect").fire("click");
+  await new Promise((r) => setImmediate(r));
+  out.push("sent=" + sent.join(","));
+  out.push("screen=" + app.text);
+  // Opened again, its cookie no longer counting: the same screen, nothing asked.
+  ctx.fetch = (path, opts) => {
+    if (opts && opts.method === "POST") { sent.push(path); return new Promise(() => {}); }
+    if (path === "/api/me") return Promise.resolve({ ok: true, status: 200, json: async () => ({ paired: false, revoked: true, computer: "work", device: "my-phone" }) });
+    return new Promise(() => {});
+  };
+  await vm.runInContext("start()", ctx);
+  out.push("reopened=" + app.text + " sent=" + sent.length);
+  console.log(out.join("\n"));
+})();
+"#;
+    let Some(out) = run_app_js(&script) else {
+        return;
+    };
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "header=work",
+            "menu=Disconnect this phone",
+            "asks=true",
+            "answers=No,Disconnect*",
+            "no=0 menu=null",
+            r#"sent=/api/disconnect {"device":"my-phone"}"#,
+            "screen=This phone was disconnectedIt is no longer paired with work. Pair it again to carry on.Pair again",
+            "reopened=This phone was unpairedIt is no longer paired with work. Pair it again to carry on.Pair again sent=1",
+        ],
+        "{out}"
+    );
+}
