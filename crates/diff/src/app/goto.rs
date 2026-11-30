@@ -190,9 +190,10 @@ impl App {
         {
             self.message = None;
         }
-        // Answered only while nothing else has the keys: a box or the
-        // search line opened while the files were read keeps them.
+        // Answered only while nothing else has the keys: a box, the list's
+        // filter or the search line opened while the files were read keeps them.
         let free = self.prompt.is_none()
+            && !self.filtering
             && self.menu.is_none()
             && self.settings.is_none()
             && self.history.is_none();

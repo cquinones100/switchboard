@@ -2936,7 +2936,10 @@ impl App {
         }
         // The Story view has pairs of its own, and no file under a cursor.
         if self.on_story() {
+            // The count typed before the pair, for gg in the column.
+            self.count = counted.then_some(count);
             self.story_pair(first, c);
+            self.count = None;
             self.read_if_reading();
             return Act::Redraw;
         }

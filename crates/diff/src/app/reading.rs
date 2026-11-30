@@ -2802,6 +2802,11 @@ impl App {
             KeyCode::Enter | KeyCode::Char('o' | ' ') if !outline && !ctrl => {
                 self.act_on_line(None)
             }
+            // Home and End the column's first and last line, as in a file.
+            KeyCode::Home if !outline => {
+                return Some(self.story_vim_keys(&[super::ch('g'), super::ch('g')], None));
+            }
+            KeyCode::End if !outline => return Some(self.story_vim_keys(&[super::ch('G')], None)),
             // The rest of the column's keys are the shared Vim's.
             _ if !outline && let Some(k) = Key::of_crossterm(&key) => {
                 return Some(self.story_vim_keys(&[k], (count > 1).then_some(count as usize)));

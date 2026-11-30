@@ -241,11 +241,12 @@ impl App {
             if self.runs_shown() {
                 keys.push(("←→", "what runs"));
             }
-            keys.extend([
-                ("↵", "a change's menu"),
-                ("m", "view actions"),
-                ("tab", "outline"),
-            ]);
+            keys.push(("↵", "a change's menu"));
+            // In the column m sets Vim's mark; the outline's opens the menu.
+            if self.focus == Focus::List {
+                keys.push(("m", "view actions"));
+            }
+            keys.push(("tab", "outline"));
             keys
         } else if self.focus == Focus::List {
             vec![("↑↓", "move"), ("↵", "read"), ("esc", "close")]
