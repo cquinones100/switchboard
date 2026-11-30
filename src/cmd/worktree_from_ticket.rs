@@ -417,7 +417,7 @@ fn start(given: &Given, trusted: bool, made: &mut bool) -> Result<ExitCode, Stri
             return Ok(usage());
         }
         in_a_repository()?;
-        return super::worktree_from_issue::run(given, number, made);
+        return super::worktree_from_issue::run(given, number, trusted, made);
     }
     if let Some(note_name) = given.last("--note") {
         if given.positional.len() > 1 {
@@ -463,7 +463,7 @@ fn start(given: &Given, trusted: bool, made: &mut bool) -> Result<ExitCode, Stri
         Some(Asked::Ticket(ticket)) => linear_ticket(&rest, &ticket, trusted),
         Some(Asked::Issue(issue)) => {
             in_a_repository()?;
-            super::worktree_from_issue::run(&rest, &issue, made)
+            super::worktree_from_issue::run(&rest, &issue, trusted, made)
         }
         Some(Asked::Number(n)) => {
             let root = in_a_repository()?;
@@ -497,7 +497,7 @@ fn by_provider(
     let name = name_of(root);
     match tickets::kept_at(root)? {
         Some(Kept::In(Source::Github)) => {
-            super::worktree_from_issue::run(rest, &n.to_string(), made)
+            super::worktree_from_issue::run(rest, &n.to_string(), trusted, made)
         }
         Some(Kept::In(Source::Linear)) => {
             let team = util::read_json(crate::files::file("linear.json"))
@@ -632,7 +632,7 @@ fn picked(rest: &Given, root: &Path, trusted: bool, made: &mut bool) -> Result<E
             None => Ok(ExitCode::from(1)),
         },
         Kept::In(Source::Github) => match pick_issue(root)? {
-            Some(issue) => super::worktree_from_issue::run(rest, &issue, made),
+            Some(issue) => super::worktree_from_issue::run(rest, &issue, trusted, made),
             None => Ok(ExitCode::from(1)),
         },
         Kept::Notes => {

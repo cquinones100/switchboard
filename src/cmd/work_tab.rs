@@ -378,20 +378,22 @@ pub(crate) fn target_of<'a>(given: &'a Given, root: &Path) -> Result<Option<&'a 
 
 /// The worktree at `path` on `branch`, cut from `start` (`start_point`),
 /// for `wt`'s work, `work` saying what it is (`item`, `issue`) for git's
-/// messages.
+/// messages, tracking `tracks` (a remote and its branch) when it names one,
+/// as an issue's open PR's branch does.
 pub(crate) fn make_worktree(
     root: &Path,
     path: &Path,
     branch: &str,
     work: &'static str,
     start: &str,
+    tracks: Option<(&str, &str)>,
 ) -> Result<(), String> {
     let purpose = Purpose {
         work,
         command: "wt",
         start: worktree::Start {
             at: Some(start),
-            tracks: None,
+            tracks,
         },
     };
     worktree::ensure_worktree(root, path, branch, &purpose)
