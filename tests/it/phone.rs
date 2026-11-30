@@ -3533,6 +3533,15 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
   page.cameBack();
   await settle();
   console.log("closed under it=" + openNow(page));
+  // Going back to a step the page wrote itself is no tap either.
+  vm.runInContext(`openTab("9")`, page);
+  page.history.state = { own: true };
+  location.hash = "#7";
+  page.cameBack();
+  await settle();
+  page.history.state = null;
+  location.hash = "#9";
+  console.log("back a step=" + openNow(page));
   vm.runInContext(`openTab("9")`, page);
   await tap("7");
   ahead = 61000;
@@ -3571,6 +3580,7 @@ fn a_push_tapped_in_the_background_opens_its_tab_through_a_reload_and_is_logged(
             "no build=7",
             "closed=null",
             "closed under it=null",
+            "back a step=9",
             "old=9 at #9",
             "old again=9",
             "old reload=9",

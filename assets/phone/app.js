@@ -3919,22 +3919,25 @@ async function openTapped(posted) {
 }
 
 // The address the page put there itself (the one it opened at, then each
-// it wrote), and its history step put back to it with no view over it.
+// it wrote), and its history step put back to it with no view over it,
+// marked as the page's own, so going back to it is never a tap.
 const addressOf = (hash) => decodeURIComponent((hash || "").replace(/^#/, ""));
 let ownAddress = typeof location === "undefined" ? "" : addressOf(location.hash);
 let addressSeen = null; // { tab, at }: a tap's address, from when it was first seen
 function setAddress(tab) {
   ownAddress = String(tab);
   addressSeen = null;
-  history.replaceState(null, "", "#" + ownAddress);
+  history.replaceState({ own: true }, "", "#" + ownAddress);
 }
 
 // The tab the address names when something other than the page put it
-// there, which is the service worker sending it to a tapped push's tab.
-// The time it was first seen stands for the tap's.
+// there, which is the service worker sending it to a tapped push's tab, on
+// a history step of its own (a step the page wrote, gone back to, is the
+// page's). The time it was first seen stands for the tap's.
 function addressTap() {
   const tab = addressOf(location.hash);
-  if (!tab || tab === ownAddress || tab === (state.open || "")) return null;
+  const isPagesOwnStep = !!history.state && (!!history.state.own || !!history.state.view);
+  if (!tab || isPagesOwnStep || tab === ownAddress || tab === (state.open || "")) return null;
   if (!addressSeen || addressSeen.tab !== tab) addressSeen = { tab, at: Date.now() };
   return addressSeen;
 }
