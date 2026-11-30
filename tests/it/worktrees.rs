@@ -3031,6 +3031,7 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         ("fork", closing(true, "me"), false),
         ("theirs", closing(false, "them"), false),
         ("yours", closing(false, "me"), true),
+        ("held", closing(false, "me"), true),
     ] {
         let answer = move |request: &http::Request| {
             if request.path() == "/graphql" {
@@ -3059,6 +3060,23 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         w.git(&clone, &["switch", "-q", "main"]);
         w.git(&clone, &["branch", "-q", "-D", "fix-widget"]);
         let main = w.git(&clone, &["rev-parse", "main"]);
+        // Held: the branch checked out here already, behind the PR's head,
+        // whose worktree is reused and brought up to it.
+        let held = w.path("held");
+        if case == "held" {
+            w.git(
+                &clone,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    "fix-widget",
+                    held.to_str().unwrap(),
+                    "main",
+                ],
+            );
+        }
 
         let cd = w.path("cd");
         w.ok(
@@ -3080,6 +3098,12 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         let names_pr = prompt.contains(
             "This worktree is on fix-widget, the branch of https://github.com/o/r/pull/5, your open PR",
         );
+        if case == "held" {
+            assert_eq!(
+                std::fs::canonicalize(&worktree).unwrap(),
+                std::fs::canonicalize(&held).unwrap()
+            );
+        }
         if continues {
             assert_eq!(branch, "fix-widget", "{case}");
             assert_eq!(at, head, "{case}: at the PR's head");

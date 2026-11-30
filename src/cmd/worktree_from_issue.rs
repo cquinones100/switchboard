@@ -255,7 +255,23 @@ pub fn run(given: &Given, number: &str, made: &mut bool) -> Result<ExitCode, Str
                     pr.head, pr.url
                 ));
             }
-            format!("refs/remotes/origin/{}", pr.head)
+            let fetched = format!("refs/remotes/origin/{}", pr.head);
+            // A local copy of the branch is brought up to the PR's head
+            // once the worktree is made; one that has diverged from it (the
+            // PR force-pushed since) can't be, so it is refused now.
+            let local = format!("refs/heads/{}", pr.head);
+            let ancestor =
+                |a: &str, b: &str| worktree::git_ok(&root, &["merge-base", "--is-ancestor", a, b]);
+            if worktree::git_ok(&root, &["rev-parse", "--verify", "--quiet", &local])
+                && !ancestor(&local, &fetched)
+                && !ancestor(&fetched, &local)
+            {
+                return Err(format!(
+                    "{} here has diverged from origin's, the branch of {}; reset it to origin/{} or push it, then start the issue again",
+                    pr.head, pr.url, pr.head
+                ));
+            }
+            fetched
         }
         _ => start_at.clone(),
     };
@@ -341,6 +357,25 @@ pub fn run(given: &Given, number: &str, made: &mut bool) -> Result<ExitCode, Str
     *made = true;
     let on_its_pr = matches!(on, OnPr::Continue(_));
     let recorded = (|| {
+        // A worktree that held the PR's branch already is at its own
+        // commit, brought up to the PR's head and tracking it as a new one
+        // starts there.
+        if on_its_pr
+            && !(worktree::git_ok(&path, &["merge", "--ff-only", "--quiet", &cut_from])
+                && worktree::git_ok(
+                    &path,
+                    &[
+                        "branch",
+                        "--quiet",
+                        &format!("--set-upstream-to=origin/{branch}"),
+                    ],
+                ))
+        {
+            return Err(format!(
+                "couldn't bring {} up to origin's {branch}, the PR's head; commit or put aside what is in the way there, then start the issue again",
+                path.display()
+            ));
+        }
         // A branch of that name made before, or the PR's, holding someone
         // else's commits, would have Claude load what they put there; one
         // cut now from the default branch has only what its start has.
@@ -392,6 +427,8 @@ pub struct ClosingPr {
     pub from_fork: bool,
     /// Its author's login.
     pub author: String,
+    /// When its head commit was committed (seconds), 0 when unknown.
+    pub committed_at: i64,
 }
 
 /// Where an issue's work starts, from its open closing PRs.
@@ -425,14 +462,20 @@ const CLOSING_PRS: &str = "query($owner: String!, $name: String!, $number: Int!)
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
       closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
-        nodes { url state headRefName isCrossRepository author { login } }
+        nodes {
+          url state headRefName isCrossRepository author { login }
+          commits(last: 1) { nodes { commit { committedDate } } }
+        }
       }
     }
   }
 }";
 
 /// Who asks, and the open PRs that close issue `number` of `repo`.
-async fn closing_prs(repo: &github::Repo, number: u64) -> anyhow::Result<(String, Vec<ClosingPr>)> {
+pub(crate) async fn closing_prs(
+    repo: &github::Repo,
+    number: u64,
+) -> anyhow::Result<(String, Vec<ClosingPr>)> {
     let data = github::graphql(
         CLOSING_PRS,
         serde_json::json!({ "owner": repo.owner, "name": repo.name, "number": number }),
@@ -473,6 +516,11 @@ fn closing_prs_of(data: &serde_json::Value) -> (String, Vec<ClosingPr>) {
                 .get("author")
                 .map(|a| text(a, "login"))
                 .unwrap_or_default(),
+            committed_at: n
+                .pointer("/commits/nodes/0/commit/committedDate")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|d| d.parse::<jiff::Timestamp>().ok())
+                .map_or(0, |t| t.as_second()),
         })
         .collect();
     (me, prs)
@@ -623,6 +671,7 @@ mod tests {
             head: head.into(),
             from_fork,
             author: author.into(),
+            committed_at: 0,
         }
     }
 
@@ -649,7 +698,8 @@ mod tests {
     fn the_answer_keeps_the_open_prs_with_a_head_branch() {
         let data = serde_json::json!({ "viewer": { "login": "me" }, "repository": { "issue": {
             "closedByPullRequestsReferences": { "nodes": [
-                { "url": "u5", "state": "OPEN", "headRefName": "fix-it", "isCrossRepository": false, "author": { "login": "me" } },
+                { "url": "u5", "state": "OPEN", "headRefName": "fix-it", "isCrossRepository": false, "author": { "login": "me" },
+                  "commits": { "nodes": [{ "commit": { "committedDate": "1970-01-01T00:01:40Z" } }] } },
                 { "url": "u6", "state": "MERGED", "headRefName": "old", "isCrossRepository": false, "author": { "login": "me" } },
                 { "url": "u7", "state": "OPEN", "headRefName": "f", "isCrossRepository": true, "author": null }
             ] } } } });
@@ -657,7 +707,13 @@ mod tests {
         assert_eq!(me, "me");
         assert_eq!(
             prs,
-            vec![pr("u5", "fix-it", false, "me"), pr("u7", "f", true, "")]
+            vec![
+                ClosingPr {
+                    committed_at: 100,
+                    ..pr("u5", "fix-it", false, "me")
+                },
+                pr("u7", "f", true, "")
+            ]
         );
         assert_eq!(
             closing_prs_of(&serde_json::json!({})),

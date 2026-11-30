@@ -675,15 +675,33 @@ fn head_since(branch: &Value, since: i64) -> bool {
         .is_none_or(|t| t.as_second() >= since)
 }
 
+/// Whether an open PR of yours in `repo` that closes issue `number` has
+/// its head committed at `since` or later.
+async fn closing_pr_pushed(repo: &Repo, number: u64, since: i64) -> Result<bool> {
+    let (me, prs) = crate::cmd::worktree_from_issue::closing_prs(repo, number).await?;
+    Ok(prs.iter().any(|p| {
+        !p.from_fork
+            && !me.is_empty()
+            && p.author.eq_ignore_ascii_case(&me)
+            && p.committed_at >= since
+    }))
+}
+
 /// Whether a claim made at `at` is old enough to be stale, by `now`
 /// (seconds), its branch still to be asked about.
 pub fn old_claim(claim: &Claim, now: i64) -> bool {
     now - claim.at >= STALE_SECS
 }
 
-/// A claim marked stale when it is old and nothing was pushed on its branch.
-async fn mark_stale(repo: &Repo, claim: &mut Claim, now: i64) -> Result<()> {
-    if old_claim(claim, now) && !branch_pushed(repo, &claim.branch, claim.at).await? {
+/// A claim on issue `number` marked stale when it is old and nothing was
+/// pushed since on its branch, nor on an open PR of yours that closes the
+/// issue, which its tab may have gone on with in place of its own branch
+/// (`wt --issue` with several such PRs).
+async fn mark_stale(repo: &Repo, number: u64, claim: &mut Claim, now: i64) -> Result<()> {
+    if old_claim(claim, now)
+        && !branch_pushed(repo, &claim.branch, claim.at).await?
+        && !closing_pr_pushed(repo, number, claim.at).await?
+    {
         claim.stale = true;
     }
     Ok(())
@@ -714,7 +732,7 @@ pub async fn live_claim(repo: &Repo, number: u64, now: i64) -> Result<Option<Cla
     let Some(mut c) = current_claim(repo, number).await? else {
         return Ok(None);
     };
-    mark_stale(repo, &mut c, now).await?;
+    mark_stale(repo, number, &mut c, now).await?;
     Ok((!c.stale).then_some(c))
 }
 
@@ -743,7 +761,7 @@ pub async fn claim(repo: &Repo, number: u64, id: &str, branch: &str, now: i64) -
         // This computer's own is made again below, so the six hours start
         // with this tab and another computer doesn't find it stale.
         if c.id != id {
-            mark_stale(repo, &mut c, now).await?;
+            mark_stale(repo, number, &mut c, now).await?;
             if !c.stale {
                 return Err(held(&c));
             }
@@ -922,7 +940,7 @@ pub async fn fetch_judged(repo: &Repo, label: &str) -> Result<(Vec<Issue>, Vec<(
         // A branch that can't be asked about leaves its claim holding, and
         // the other issues read.
         if let Some(c) = issue.claim.as_mut()
-            && let Err(e) = mark_stale(repo, c, now).await
+            && let Err(e) = mark_stale(repo, issue.number, c, now).await
         {
             eprintln!(
                 "autopilot: couldn't tell whether {}'s claim is stale: {e}",
