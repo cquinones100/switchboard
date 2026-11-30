@@ -1501,7 +1501,8 @@ fn review_rules(root: &Path, merge_base: &str) -> String {
 /// Whether the review_rules setting is on, read from the settings file
 /// itself.
 fn rules_on() -> bool {
-    util::read_json(settings::settings_file()).and_then(|v| v.get("review_rules").cloned())
+    util::read_json(settings::settings_file())
+        .and_then(|v| v.get(settings::Key::REVIEW_RULES.as_str()).cloned())
         != Some(Value::Bool(false))
 }
 
