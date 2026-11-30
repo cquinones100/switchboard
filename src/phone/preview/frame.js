@@ -4,6 +4,9 @@
 // that change the made-up tabs, and the app reloaded, on the same tab, as
 // its files are saved. The keyboard opens as a field in the app takes the
 // focus and closes as it lets go, as a phone's does, or by its switch.
+// A stand-in for the service worker (the preview serves none) keeps a
+// tapped push's tab, as sw.js's notificationclick does, for the buttons
+// that tap a push with the app in the background.
 "use strict";
 
 // Each phone's screen in CSS pixels, its insets with the keyboard down, and
@@ -60,6 +63,7 @@ keyboard.addEventListener("change", lay);
 frame.addEventListener("load", () => {
   insets();
   followFocus();
+  standInWorker();
 });
 lay();
 
@@ -110,3 +114,71 @@ reloads.onmessage = (event) => {
   frame.contentWindow.location.reload();
   say("Reloaded after " + (event.data || "a change"));
 };
+
+// ── A tapped push, as iOS delivers one to the app in the background ──
+// The stand-in worker keeps the tap's tab until the page says it took it,
+// answers its build as the computer's (as a worker that took up a new
+// build does), and its message to the page is lost, as a frozen page's is.
+let keptTap = null; // { tab, at }
+const worker = {
+  postMessage(data, ports) {
+    const port = ports && ports[0];
+    if (data.took) {
+      if (keptTap && keptTap.at === data.took) keptTap = null;
+    } else if (data.build && port) {
+      fetch("/api/me").then((r) => r.json()).then((me) => port.postMessage({ build: me.build }), () => port.postMessage({}));
+    } else if (data.tapped && port) {
+      port.postMessage(keptTap || {});
+    }
+  },
+};
+
+// Put in as the page's controller, and the page told a worker took over, so
+// it asks the stand-in its build.
+function standInWorker() {
+  const sw = frame.contentWindow.navigator.serviceWorker;
+  if (!sw) return;
+  Object.defineProperty(sw, "controller", { configurable: true, get: () => worker });
+  sw.dispatchEvent(new Event("controllerchange"));
+}
+
+// The page hidden or shown, as switching away from the app and back does.
+function setHidden(hidden) {
+  const doc = frame.contentDocument;
+  Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+  Object.defineProperty(doc, "hidden", { configurable: true, get: () => hidden });
+  doc.dispatchEvent(new Event("visibilitychange"));
+}
+
+const settle = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A push for a made-up tab other than the one open, tapped with the page in
+// the background: hidden, then (with `newer`) a new build waiting, then
+// sw.js's notificationclick (the tap kept, its message lost, the page sent
+// to /#<tab>), then shown. What the page reported of it is said after.
+async function tapInBackground(newer) {
+  try {
+    const { tabs } = await (await fetch("/api/tabs")).json();
+    const open = decodeURIComponent(frame.contentWindow.location.hash.slice(1));
+    const tab = tabs.map((t) => String(t.pane).replace(/^%/, "")).find((n) => n !== open);
+    if (!tab) return say("No other tab to tap a push for", true);
+    const before = (await (await fetch("/preview/taps")).json()).taps.length;
+    setHidden(true);
+    await settle(300);
+    if (newer) await fetch("/preview/newer", { method: "POST" });
+    keptTap = { tab, at: Date.now() };
+    frame.contentWindow.location.hash = "#" + tab;
+    setHidden(false);
+    say("Tapped a push for tab " + tab + (newer ? ", a new build waiting" : ""));
+    for (let i = 0; i < 20; i++) {
+      await settle(250);
+      const { taps } = await (await fetch("/preview/taps")).json();
+      if (taps.length > before) return say(taps[taps.length - 1].replace(/^preview tapped a push for /, "Tapped "));
+    }
+    say("The page reported nothing of the tap", true);
+  } catch (e) {
+    say("The preview isn't running", true);
+  }
+}
+document.getElementById("tap").addEventListener("click", () => tapInBackground(false));
+document.getElementById("tap-newer").addEventListener("click", () => tapInBackground(true));

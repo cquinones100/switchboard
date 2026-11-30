@@ -559,6 +559,14 @@ async fn me(
     let cookie = headers.get(header::COOKIE).and_then(|c| c.to_str().ok());
     let paired = guard::paired(&pairing::devices(), &device, cookie).is_ok();
     let revoked = !paired && guard::cookie(cookie, guard::COOKIE).is_some();
+    // What a tapped push led to, which the page says here once a tap.
+    if let Some(tap) = headers
+        .get(super::tap::HEADER)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| super::tap::line(&device, h))
+    {
+        super::log::line(&tap);
+    }
     axum::Json(json!({
         "paired": paired,
         "revoked": revoked,

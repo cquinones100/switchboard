@@ -20,6 +20,7 @@ pub mod push;
 pub mod serve;
 pub mod tab_views;
 pub mod tailnet;
+pub mod tap;
 pub mod turns;
 pub mod views;
 #[cfg(feature = "net")]
