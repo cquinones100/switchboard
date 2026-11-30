@@ -663,8 +663,10 @@ async fn pair_look(device: Option<axum::Extension<Device>>) -> Response {
 
 /// The phone asking unpaired at its own request ("Disconnect this phone",
 /// asked first in the app): its pairing and push subscriptions taken away,
-/// and its cookie with them, so its next request gets the pairing screen.
-/// Refused for any device but the one asking.
+/// so its next request gets the pairing screen. Its cookie is left, no
+/// longer counting, so the app opened again says it was unpaired and waits
+/// for a tap to pair rather than asking the computer by itself. Refused for
+/// any device but the one asking.
 async fn disconnect(
     device: Option<axum::Extension<Device>>,
     axum::Json(body): axum::Json<Value>,
@@ -679,15 +681,7 @@ async fn disconnect(
     match done {
         Ok(Ok(_)) => {
             super::log::line(&format!("{asking} disconnected itself"));
-            let cookie = format!(
-                "{}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0",
-                guard::COOKIE
-            );
-            (
-                [(header::SET_COOKIE, cookie)],
-                axum::Json(json!({"said": format!("Disconnected from {}", computer())})),
-            )
-                .into_response()
+            axum::Json(json!({"said": format!("Disconnected from {}", computer())})).into_response()
         }
         Ok(Err(why)) => {
             super::log::line(&format!("refused {asking} disconnecting {named}: {why}"));

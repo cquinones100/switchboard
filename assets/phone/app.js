@@ -1309,6 +1309,14 @@ async function disconnect() {
   state.me.paired = false;
   state.open = null;
   if (source) source.close();
+  unpaired("This phone was disconnected");
+}
+
+// An unpaired phone's screen, after a disconnect or a revoke on the
+// computer (the cookie it still carries says so as the app opens again):
+// pairing starts only from its Pair again, so nothing opens a box on the
+// computer by itself.
+function unpaired(title) {
   app.replaceChildren(
     el(
       "div",
@@ -1316,7 +1324,7 @@ async function disconnect() {
       el(
         "div",
         { class: "center" },
-        el("h1", {}, "This phone was disconnected"),
+        el("h1", {}, title),
         el("p", {}, "It is no longer paired with " + state.me.computer + ". Pair it again to carry on."),
         el("button", { class: "big", onclick: () => pair() }, "Pair again"),
       ),
@@ -4154,11 +4162,7 @@ async function start() {
   if (state.me.color) document.documentElement.style.setProperty("--computer", state.me.color);
   startedOn(state.me.build);
   if (!state.me.paired) {
-    if (state.me.revoked) {
-      refused("This phone was unpaired", "Its pairing was taken away on the computer. Pair it again to carry on.");
-      app.querySelector(".center").append(el("button", { class: "big", onclick: () => pair() }, "Pair again"));
-      return;
-    }
+    if (state.me.revoked) return unpaired("This phone was unpaired");
     return pair();
   }
   tabsFresh = false;

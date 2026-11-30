@@ -5264,7 +5264,8 @@ fn a_phone_disconnects_itself_and_no_other() {
 /// Disconnect this phone in the drawer's ⋯ (assets/phone/app.js), run in
 /// Node over a page made of plain objects: the header names the computer,
 /// the menu asks first with No at the left and Disconnect lit at the right,
-/// No sends nothing, and Disconnect sends the phone's own name; skipped
+/// No sends nothing, Disconnect sends the phone's own name and leaves the
+/// pairing screen waiting for a tap, as does the app opened again; skipped
 /// without Node.
 #[test]
 fn disconnect_this_phone_asks_first_and_names_the_phone_itself() {
@@ -5298,6 +5299,14 @@ const out = [];
   await new Promise((r) => setImmediate(r));
   out.push("sent=" + sent.join(","));
   out.push("screen=" + app.text);
+  // Opened again, its cookie no longer counting: the same screen, nothing asked.
+  ctx.fetch = (path, opts) => {
+    if (opts && opts.method === "POST") { sent.push(path); return new Promise(() => {}); }
+    if (path === "/api/me") return Promise.resolve({ ok: true, status: 200, json: async () => ({ paired: false, revoked: true, computer: "work", device: "my-phone" }) });
+    return new Promise(() => {});
+  };
+  await vm.runInContext("start()", ctx);
+  out.push("reopened=" + app.text + " sent=" + sent.length);
   console.log(out.join("\n"));
 })();
 "#;
@@ -5314,6 +5323,7 @@ const out = [];
             "no=0 menu=null",
             r#"sent=/api/disconnect {"device":"my-phone"}"#,
             "screen=This phone was disconnectedIt is no longer paired with work. Pair it again to carry on.Pair again",
+            "reopened=This phone was unpairedIt is no longer paired with work. Pair it again to carry on.Pair again sent=1",
         ],
         "{out}"
     );
