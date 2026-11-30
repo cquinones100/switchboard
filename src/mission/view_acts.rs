@@ -20,7 +20,7 @@ use serde_json::Value;
 use super::choices::Do;
 use super::slack_board;
 use super::views::ViewId;
-use crate::items::{Item, Target};
+use crate::items::Item;
 use crate::mux::TabId;
 use crate::mux::keys::Action;
 use crate::relay::sending::Preset;
@@ -54,6 +54,8 @@ pub enum Whole {
 pub struct Facts {
     pub github: bool,
     pub linear: bool,
+    /// The ticket sources whose setting is on.
+    pub sources: crate::tickets::Set,
     /// Settings' `slack_background`: the server looks at Slack itself.
     pub slack_background: bool,
     /// Whether Claude Code's Slack connector is down.
@@ -72,10 +74,7 @@ pub struct Facts {
 impl Facts {
     /// Whether `source`'s setting is on.
     fn on(&self, source: Source) -> bool {
-        match source {
-            Source::Github => self.github,
-            Source::Linear => self.linear,
-        }
+        self.sources.has(source)
     }
 }
 
@@ -185,21 +184,11 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 );
             }
             // Where the source lists its tickets, while it is on.
-            match source.filter(|s| f.on(*s)) {
-                Some(Source::Linear) => {
-                    if let Some(url) = linear_inbox(items) {
-                        add("Open your Linear inbox", Whole::Do(Do::Open(url)));
-                    }
-                }
-                Some(Source::Github) => {
-                    if let Some(repo) = &f.repo {
-                        add(
-                            &format!("Open {repo}'s issues on GitHub"),
-                            Whole::Do(Do::Open(format!("https://github.com/{repo}/issues"))),
-                        );
-                    }
-                }
-                None => {}
+            if let Some((label, url)) = source
+                .filter(|s| f.on(*s))
+                .and_then(|s| s.tickets_link(items, f.repo.as_deref()))
+            {
+                add(&label, Whole::Do(Do::Open(url)));
             }
         }
         _ => {}
@@ -278,20 +267,10 @@ fn repo_of_github(url: &str) -> Option<String> {
     (!owner.is_empty() && !name.is_empty()).then(|| format!("{owner}/{name}"))
 }
 
-/// Your Linear inbox, in the workspace the Tickets view's tickets link to.
-fn linear_inbox(items: &[Item]) -> Option<String> {
-    items.iter().find_map(|i| {
-        let Target::Url(url) = &i.target else {
-            return None;
-        };
-        let workspace = url.strip_prefix("https://linear.app/")?.split('/').next()?;
-        (!workspace.is_empty()).then(|| format!("https://linear.app/{workspace}/inbox"))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::items::Target;
     use serde_json::json;
 
     fn labels(list: &[(String, Whole)]) -> Vec<&str> {
@@ -302,11 +281,12 @@ mod tests {
         Facts {
             github: true,
             linear: true,
+            sources: crate::tickets::Set::all(),
             slack_background: true,
             slack_mark_read: true,
             dir: Some(PathBuf::from("/code/app")),
             repo: Some("acme/app".into()),
-            tickets: Some(Kept::In(Source::Linear)),
+            tickets: Some(Kept::In(Source::LINEAR)),
             ..Facts::default()
         }
     }
@@ -384,6 +364,7 @@ mod tests {
         let f = Facts {
             github: false,
             linear: false,
+            sources: crate::tickets::Set::default(),
             ..on()
         };
         for id in [ViewId::PRS, ViewId::CI, ViewId::LANDING, ViewId::TICKETS] {

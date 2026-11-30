@@ -1310,7 +1310,7 @@ impl Usage {
             let (name, source, options) = (p.name.clone(), p.source.clone(), p.options.clone());
             let tx = ctx.queue();
             tokio::spawn(async move {
-                let result = plugins::run(source, options).await;
+                let result = plugins::run(name.clone(), source, options).await;
                 let _ = tx.send(Event::to::<Usage>(UsageEvent::Plugin { name, result }));
             });
         }

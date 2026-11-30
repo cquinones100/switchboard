@@ -18,7 +18,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use switchboard_plugin_api::{Action, Answer, Env, Folders, Host, Pr};
+use switchboard_plugin_api::{Action, Answer, Env, Folders, Host, Pr, ask};
 
 use crate::mux::socket;
 use crate::notes;
@@ -98,7 +98,7 @@ const READ_FRESH: [&str; 5] = [
 impl Host for Core {
     fn ask(&self, action: Action) -> Answer {
         match action {
-            Action::Setting { key } => {
+            Action::Settings(ask::Settings::Value { key }) => {
                 // Asked as a story is told: read fresh, so one changed
                 // while the diff is open counts.
                 if READ_FRESH.contains(&key.as_str()) {
@@ -109,61 +109,61 @@ impl Host for Core {
                     None => Answer::None,
                 }
             }
-            Action::Folders => Answer::Folders {
+            Action::Workspace(ask::Workspace::Folders) => Answer::Folders {
                 folders: Folders {
                     state: paths::state_dir(),
                     cache: paths::cache_dir(),
                 },
             },
-            Action::InPane => Answer::Flag {
+            Action::Workspace(ask::Workspace::InPane) => Answer::Flag {
                 on: socket::in_pane(),
             },
-            Action::Command { args } => {
+            Action::Workspace(ask::Workspace::Command { args }) => {
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 match socket::ask(&args) {
                     Ok((code, out, err)) => Answer::Ran { code, out, err },
                     Err(_) => Answer::None,
                 }
             }
-            Action::Copy { text } => {
+            Action::Desktop(ask::Desktop::Copy { text }) => {
                 let _ = crate::platform::copy(&text);
                 Answer::Done
             }
-            Action::Pr { dir } => match pr_of(&dir) {
+            Action::Code(ask::Code::Pr { dir }) => match pr_of(&dir) {
                 Some(pr) => Answer::Pr { pr },
                 None => Answer::None,
             },
-            Action::ReviewedPr { dir } => {
+            Action::Code(ask::Code::ReviewedPr { dir }) => {
                 match crate::integrations::github::pr_number_from_dir(&dir) {
                     Some(number) => Answer::Number { number },
                     None => Answer::None,
                 }
             }
-            Action::Untrusted { dir } => Answer::Flag {
+            Action::Code(ask::Code::Untrusted { dir }) => Answer::Flag {
                 on: crate::trust::is_untrusted(&dir),
             },
-            Action::Request {
+            Action::Audit(ask::Audit::Request {
                 service,
                 protocol,
                 source,
-            } => {
+            }) => {
                 crate::requests::count(&service, &protocol, &source);
                 Answer::Done
             }
-            Action::Fetch {
+            Action::Audit(ask::Audit::Fetch {
                 dir,
                 remote,
                 source,
-            } => {
+            }) => {
                 crate::worktree::count_fetch(&dir, &remote, &source);
                 Answer::Done
             }
-            Action::HeadlessClaude => {
+            Action::Claude(ask::Claude::Headless) => {
                 let mut changes = Changes::default();
                 crate::setup::plugin::headless(&mut changes);
                 Answer::Env { env: changes.0 }
             }
-            Action::Plan { plan } => {
+            Action::Claude(ask::Claude::Plan { plan }) => {
                 // Read fresh, so a plan turned off since the diff opened
                 // is never sent.
                 settings::reload_settings();
@@ -181,7 +181,7 @@ impl Host for Core {
             }
             // Whether a button's rounded ends are drawn, for the diff's row
             // of buttons.
-            Action::Draws => Answer::Text {
+            Action::Terminal(ask::Terminal::Draws) => Answer::Text {
                 text: if crate::mux::graphics::apps_round_ends() {
                     "round".into()
                 } else {
@@ -192,7 +192,7 @@ impl Host for Core {
             // pane (`Server::pointer_at`); only a shape it knows. The pane
             // is named, so a diff whose pane has just gone (it is told to
             // end, and gives the beam back as it does) changes no other's.
-            Action::Pointer { shape } => {
+            Action::Terminal(ask::Terminal::Pointer { shape }) => {
                 use crate::ui::pointer::{PANE_OPTION, Pointer};
                 // A pane's id (`%<n>`), never a tab's.
                 let Some(pane) = std::env::var("SWITCHBOARD_PANE")
@@ -224,7 +224,7 @@ impl Host for Core {
             // The tab the diff's pane is in marked as needing you, which the
             // server does only while that tab isn't in front
             // (`Server::cmd_ready`).
-            Action::Ready { what } => {
+            Action::Workspace(ask::Workspace::Ready { what }) => {
                 let Some(pane) = std::env::var("SWITCHBOARD_PANE")
                     .ok()
                     .filter(|p| p.starts_with('%'))
@@ -239,17 +239,17 @@ impl Host for Core {
             }
             // What Notes alone asks is answered where it is loaded
             // (src/notes/host.rs), which hands the rest on to here.
-            Action::Settings { .. }
-            | Action::Paste
-            | Action::PasteImage { .. }
-            | Action::Preview { .. }
-            | Action::LinkWords { .. }
-            | Action::OpenLink { .. }
-            | Action::Picture { .. }
-            | Action::PictureGone { .. }
-            | Action::ItemClaim { .. }
-            | Action::Queued
-            | Action::Item { .. } => Answer::None,
+            Action::Settings(ask::Settings::Values { .. })
+            | Action::Desktop(ask::Desktop::Paste)
+            | Action::Desktop(ask::Desktop::PasteImage { .. })
+            | Action::Desktop(ask::Desktop::Preview { .. })
+            | Action::Desktop(ask::Desktop::LinkWords { .. })
+            | Action::Desktop(ask::Desktop::OpenLink { .. })
+            | Action::Terminal(ask::Terminal::Picture { .. })
+            | Action::Terminal(ask::Terminal::PictureGone { .. })
+            | Action::Work(ask::Work::ItemClaim { .. })
+            | Action::Work(ask::Work::Queued)
+            | Action::Work(ask::Work::Item { .. }) => Answer::None,
         }
     }
 }

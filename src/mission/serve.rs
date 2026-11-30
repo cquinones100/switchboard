@@ -4457,6 +4457,7 @@ impl Server {
         super::view_acts::Facts {
             github: settings::is_on("github"),
             linear: settings::is_on("linear"),
+            sources: crate::tickets::Set::of(|s| s.is_on()),
             slack_background: settings::is_on("slack_background"),
             slack_down: crate::connector::connector_down("Slack").is_some(),
             slack_mark_read: settings::is_on("slack_mark_read")

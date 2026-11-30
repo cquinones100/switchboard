@@ -9,7 +9,7 @@
 //! lazygit.yml) are gone with those dotfiles; keys.json, which changes the
 //! bindings, takes their place.
 
-use crate::tickets::{Kept, Source};
+use crate::tickets::Kept;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -758,15 +758,10 @@ pub fn landing_rows(
             "tickets",
             "  Tickets".into(),
             key.unwrap_or("not set").to_string(),
-            match tickets {
-                Some(Kept::In(Source::Github)) => "Its work is kept in its GitHub issues: /shape files one, wt <number> starts one, M-i opens the branch's, and autopilot takes those carrying its issue label".to_string(),
-                Some(Kept::Notes) => "Its work is kept in a note's checklist: /shape adds an item and its plan, wt starts one, and autopilot works the note chosen in its settings".to_string(),
-                Some(Kept::In(Source::Linear)) => "Its work is kept in Linear: /shape files a ticket, wt <ticket> starts one, M-i opens the branch's; autopilot can't take it".to_string(),
-                None => "Where its work is kept, GitHub issues, Linear or a note's checklist, which /shape files new work in, wt <number> starts it from, M-i opens a branch's ticket from and autopilot takes it from; not set, each of them refuses".to_string(),
-            },
+            Kept::words(tickets).to_string(),
             json!(key.unwrap_or("unset")),
         ));
-        if tickets == Some(Kept::In(Source::Github)) {
+        if Kept::by_label(tickets) {
             let label = crate::repos::issue_label_of(&crate::repos::entry_of(&data, repo));
             items.push(row(
                 "issueLabel",

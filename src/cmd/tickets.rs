@@ -20,8 +20,7 @@ use std::process::ExitCode;
 pub fn lines(tickets: Option<&str>, label: Option<&str>) -> Option<Vec<String>> {
     let tickets = tickets?;
     let mut out = vec![tickets.to_string()];
-    let issues = crate::tickets::Kept::parse(tickets)
-        == Some(crate::tickets::Kept::In(crate::tickets::Source::Github));
+    let issues = crate::tickets::Kept::by_label(crate::tickets::Kept::parse(tickets));
     if let (Some(label), true) = (label, issues) {
         out.push(format!("autopilot-label {label}"));
     }

@@ -81,11 +81,12 @@ const FORGET: Duration = Duration::from_secs(3600);
 /// The settings the names follow, as last read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Switches {
-    /// `github`: PR numbers and GitHub issues' titles.
+    /// `github`: PR numbers.
     pub github: bool,
-    /// `linear`: Linear tickets' titles.
-    pub linear: bool,
-    /// `tab_lookups`: either of them in tab names.
+    /// The ticket sources whose setting is on, whose tickets' titles name
+    /// tabs.
+    pub tickets: tickets::Set,
+    /// `tab_lookups`: PRs and tickets in tab names.
     pub lookups: bool,
     /// `tab_colors`.
     pub colors: TabColors,
@@ -95,7 +96,7 @@ impl Default for Switches {
     fn default() -> Switches {
         Switches {
             github: true,
-            linear: true,
+            tickets: tickets::Set::all(),
             lookups: true,
             colors: TabColors::default(),
         }
@@ -110,7 +111,7 @@ impl Switches {
         let on = |key: &str| all.iter().find(|o| o.key == key).is_none_or(|o| o.is_on());
         Switches {
             github: on("github"),
-            linear: on("linear"),
+            tickets: tickets::Set::of(|s| on(s.key())),
             lookups: on("tab_lookups"),
             colors: TabColors::of(all.iter().find(|o| o.key == "tab_colors").map(|o| &o.value)),
         }
@@ -122,11 +123,7 @@ impl Switches {
 
     /// Whether a ticket of `source`'s (`Ticket::source`) is named.
     fn tickets_of(self, source: Source) -> bool {
-        self.lookups
-            && match source {
-                Source::Github => self.github,
-                Source::Linear => self.linear,
-            }
+        self.lookups && self.tickets.has(source)
     }
 }
 
@@ -375,8 +372,7 @@ impl Names {
         // key: a branch that only looks like a ticket is harmless, Linear
         // having no such ticket, and the name is used as usual.
         let ticket = place.filter(|p| p.on_branch()).and_then(|p| {
-            Source::ALL
-                .into_iter()
+            Source::all()
                 .filter(|s| switches.tickets_of(*s))
                 .find_map(|s| tickets::titled_by_branch(dir, &p.common_dir, &p.branch, s))
         });
@@ -425,13 +421,15 @@ impl Names {
         // PR's; a Linear ID read from the branch's name may be no ticket at
         // all (`patch-1`), so the PR's title names the tab until Linear
         // confirms it.
-        let issue_pending = matches!(ticket, Some(Ticket::Issue { .. })) && title.is_none();
+        let issue_pending =
+            ticket.as_ref().is_some_and(Ticket::named_before_its_title) && title.is_none();
         let named_by_ticket = ticket.is_some() && title.is_some();
         let untitled =
             (!named_by_ticket && !issue_pending).then(|| label::facts_label(&window, None));
+        let number = ticket.as_ref().and_then(Ticket::number);
         let label = match (&ticket, &title, &pr_title) {
-            (Some(Ticket::Issue { number, .. }), Some(title), _) => {
-                label::issue_label(*number, title)
+            (Some(_), Some(title), _) if let Some(number) = number => {
+                label::issue_label(number, title)
             }
             (Some(t), Some(title), _) => {
                 label::facts_label(&window, Some((t.short().as_str(), title.as_str())))
@@ -946,6 +944,7 @@ mod tests {
         // With GitHub off, no issue and nothing asked of it.
         let (mut off, now) = names(Switches {
             github: false,
+            tickets: tickets::Set::of(|s| s != Source::GITHUB),
             ..Switches::default()
         });
         let (facts, asks) = off.facts(&dir, now);
@@ -1005,6 +1004,7 @@ mod tests {
     fn names_with_github_off() -> (Names, Instant) {
         names(Switches {
             github: false,
+            tickets: tickets::Set::of(|s| s != Source::GITHUB),
             ..Switches::default()
         })
     }
@@ -1094,7 +1094,7 @@ mod tests {
         for switches in [
             Switches {
                 github: false,
-                linear: false,
+                tickets: tickets::Set::default(),
                 ..Switches::default()
             },
             Switches {
@@ -1111,6 +1111,7 @@ mod tests {
         // Only GitHub off: the title is still asked for, the PR not.
         let (mut names, now) = names(Switches {
             github: false,
+            tickets: tickets::Set::of(|s| s != Source::GITHUB),
             ..Switches::default()
         });
         assert_eq!(

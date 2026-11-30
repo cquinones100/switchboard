@@ -3,65 +3,198 @@
 //! the Tickets view's menu, `/shape`'s label, autopilot) asks it here
 //! rather than naming a service itself.
 //!
-//! A source is a `Source`, one of the services repos.json's `tickets` can
-//! name (`Kept`, which adds a note's checklist, `notes`, kept apart since
-//! its items have no ID, state or link to read), and a ticket is a `Ticket`,
-//! the service that keeps it given by `Ticket::source`. What differs by
-//! source is a method of `Source` or `Ticket` that matches on it once, and
-//! the source's own module (`github`, `linear`) holds what it does:
-//! recognizing a ticket in text, a branch or a tab's name, listing the
-//! tickets you'd choose a tab's from, and the link to open. Reading the
-//! service itself goes through `integrations`, behind each source's setting
-//! (`Source::key`, the same word as repos.json's `tickets`), so the request
-//! audit and `integrations::run_by_you` apply as they always did.
+//! A source is a `Provider`, one of the services repos.json's `tickets` can
+//! name, held as a `Source` (`Kept`, which adds a note's checklist, `notes`,
+//! kept apart since its items have no ID, state or link to read), and a
+//! ticket is a `Ticket`, the service that keeps it given by
+//! `Ticket::source`. What differs by source is a method of `Provider`, and
+//! the source's own module (`github`, `linear`) implements it: recognizing
+//! a ticket in text, a branch or a tab's name, listing the tickets you'd
+//! choose a tab's from, the words each part says of it, and how `wt` and
+//! M-W start work from one. Reading the service itself goes through
+//! `integrations`, behind each source's setting (`Provider::key`, the same
+//! word as repos.json's `tickets`), so the request audit and
+//! `integrations::run_by_you` apply as they always did.
 //!
-//! A new source is a variant of `Source` (its key, a setting of that name
-//! in `assets/settings.json`, and its words, listed by hand in `Source::ALL`
-//! and `Source::OFFERED`, which no compiler check covers), a module here with what it
-//! recognizes and lists, its service under `integrations`, and the arms the
-//! compiler then asks for: the views of its tickets, and how `wt` starts
-//! work from one.
+//! A new source is a module here implementing `Provider`, its entry in
+//! `SOURCES`, a setting of its key in `assets/settings.json`, its service
+//! under `integrations`, and, for tickets of a new shape, a `Ticket`
+//! variant with its arms in this module; no part outside it matches on a
+//! source.
 
 pub mod github;
 pub mod linear;
 
-use std::path::Path;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::process::ExitCode;
 
 use crate::integrations::github::Repo;
+use crate::items::Item;
+use crate::mux::part::Ctx;
+use crate::mux::server::ClientId;
+use crate::worktree::Given;
 
-/// A service a repository's tickets can be kept in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Source {
-    Github,
-    Linear,
-}
+/// Every source, in the order they are looked through for a branch's or a
+/// name's ticket: a new source is its module and its line here.
+const SOURCES: &[Source] = &[Source::GITHUB, Source::LINEAR];
 
-impl Source {
-    pub const ALL: [Source; 2] = [Source::Github, Source::Linear];
-    /// The order `wt` and M-W offer them in, where the repository's
-    /// `tickets` isn't set.
-    pub const OFFERED: [Source; 2] = [Source::Linear, Source::Github];
-
+/// What a ticket source does, each of its words and ways that differ from
+/// another's.
+pub trait Provider: Sync {
     /// Its key: the setting that turns it on and off, and what repos.json's
     /// `tickets` says for it.
-    pub fn key(self) -> &'static str {
-        match self {
-            Source::Github => "github",
-            Source::Linear => "linear",
-        }
+    fn key(&self) -> &'static str;
+
+    /// How it is named to you.
+    fn name(&self) -> &'static str;
+
+    /// Its place among the sources `wt` and M-W offer where the
+    /// repository's `tickets` isn't set, the lowest first.
+    fn offered_rank(&self) -> u8;
+
+    /// What `wt` and M-W's question of where to start work from call it.
+    fn offered_words(&self) -> &'static str;
+
+    /// Whether work can start from its tickets in the repository at
+    /// `root`. Files alone.
+    fn offered_at(&self, _root: &Path) -> bool {
+        true
+    }
+
+    /// How Settings' Tickets row offers it.
+    fn kept_label(&self) -> &'static str;
+
+    /// What Settings' Tickets row says of a repository that keeps its work
+    /// there.
+    fn kept_words(&self) -> &'static str;
+
+    /// "Shape a new ticket…" naming it.
+    fn shape_label(&self) -> &'static str;
+
+    /// The Shape a new ticket box's title, naming it.
+    fn shape_title(&self) -> &'static str;
+
+    /// What choosing a tab's ticket from its tickets says.
+    fn choosing(&self) -> Choosing;
+
+    /// The tickets the branch checked out in `dir` was started for, from
+    /// git's own files, `branch` its name, in the order they count.
+    fn of_branch(&self, dir: &Path, common_dir: &Path, branch: &str) -> Vec<Ticket>;
+
+    /// The ticket a tab is titled after, from the branch checked out in
+    /// `dir`: a branch that only looks like a ticket is harmless, the
+    /// source having no such ticket.
+    fn titled_by_branch(&self, dir: &Path, common_dir: &Path, branch: &str) -> Option<Ticket>;
+
+    /// Whether a new tab in `dir` can be named after its ticket, as the
+    /// box that names it offers.
+    fn names_tab_at(&self, dir: &Path) -> bool;
+
+    /// The ticket the branch checked out in `dir` was started for, when
+    /// the branch names the tab after it with nothing asked of the
+    /// service, as the box that names a tab takes it.
+    fn names_itself(&self, _dir: &Path) -> Option<Ticket> {
+        None
+    }
+
+    /// The ticket a branch's name alone gives, as a tab names it short, for
+    /// the drawing path, which reads no file.
+    fn short_in_branch(&self, branch: &str) -> Option<String>;
+
+    /// The ticket a branch's name leads with, as a worktree's row names it.
+    fn leading_in_branch(&self, branch: &str) -> Option<String>;
+
+    /// The ticket of its kind a name gives (a tab's label, "Shaping
+    /// ABC-123: ..."), when its tickets are named by an ID a name can hold.
+    fn in_name(&self, _name: &str) -> Option<Ticket> {
+        None
+    }
+
+    /// What M-i and "Choose this tab's ticket or project…" say each time
+    /// in a repository whose tickets it keeps while it is off, when they
+    /// say more than its tip.
+    fn off_said(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// What the ticket view says finding none of its tickets in a branch.
+    fn none_in_branch_words(&self) -> &'static str;
+
+    /// The tickets to choose a tab's from, for the repository at `dir`.
+    /// Asks the service, so off the server's task.
+    fn yours<'a>(
+        &'a self,
+        dir: Option<&'a Path>,
+    ) -> Pin<Box<dyn Future<Output = Result<Lists, String>> + Send + 'a>>;
+
+    /// Where the Tickets view's menu opens its tickets, while it is on:
+    /// the option's label and its link, from the view's `items` and the
+    /// front pane's repository on GitHub.
+    fn tickets_link(&self, items: &[Item], repo: Option<&str>) -> Option<(String, String)>;
+
+    /// Whether autopilot takes its tickets that carry the repository's
+    /// issue label (repos.json's `issueLabel`), which Settings then lists.
+    fn autopilot_by_label(&self) -> bool {
+        false
+    }
+
+    /// M-W's next question in `repo`, for one of its tickets.
+    fn ask_work(
+        &self,
+        this: &mut crate::cmd::work::StartWork,
+        ctx: &mut dyn Ctx,
+        client: ClientId,
+        repo: PathBuf,
+    );
+
+    /// `wt` alone in the repository at `root`: one of its tickets picked,
+    /// and its work started.
+    fn wt_pick(
+        &self,
+        given: &Given,
+        root: &Path,
+        trusted: bool,
+        made: &mut bool,
+    ) -> Result<ExitCode, String>;
+
+    /// `wt <n>` in a repository that keeps its work here, `name` the
+    /// repository as said.
+    fn wt_number(
+        &self,
+        given: &Given,
+        name: &str,
+        n: u64,
+        trusted: bool,
+        made: &mut bool,
+    ) -> Result<ExitCode, String>;
+}
+
+/// A service a repository's tickets can be kept in, one of `SOURCES`.
+#[derive(Clone, Copy)]
+pub struct Source(&'static dyn Provider);
+
+impl Source {
+    pub const GITHUB: Source = Source(&github::GitHub);
+    pub const LINEAR: Source = Source(&linear::Linear);
+
+    /// Every source, in `SOURCES`' order.
+    pub fn all() -> impl Iterator<Item = Source> {
+        SOURCES.iter().copied()
+    }
+
+    /// The order `wt` and M-W offer them in, where the repository's
+    /// `tickets` isn't set.
+    pub fn offered() -> Vec<Source> {
+        let mut all: Vec<Source> = Source::all().collect();
+        all.sort_by_key(|s| s.offered_rank());
+        all
     }
 
     /// `key`'s inverse.
     pub fn parse(key: &str) -> Option<Source> {
-        Source::ALL.into_iter().find(|s| s.key() == key)
-    }
-
-    /// How it is named to you.
-    pub fn name(self) -> &'static str {
-        match self {
-            Source::Github => "GitHub",
-            Source::Linear => "Linear",
-        }
+        Source::all().find(|s| s.key() == key)
     }
 
     /// Whether its setting is on.
@@ -69,116 +202,60 @@ impl Source {
         crate::settings::is_on(self.key())
     }
 
-    /// What `wt` and M-W's question of where to start work from call it.
-    pub fn offered_words(self) -> &'static str {
-        match self {
-            Source::Github => "A GitHub issue",
-            Source::Linear => "A Linear ticket assigned to you",
-        }
+    /// Its place in `SOURCES`.
+    fn index(self) -> usize {
+        SOURCES.iter().position(|s| *s == self).unwrap_or(0)
+    }
+}
+
+impl std::ops::Deref for Source {
+    type Target = dyn Provider;
+
+    fn deref(&self) -> &(dyn Provider + 'static) {
+        self.0
+    }
+}
+
+impl PartialEq for Source {
+    fn eq(&self, other: &Source) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Source {}
+
+impl std::hash::Hash for Source {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
+}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.key())
+    }
+}
+
+/// Some of the sources, such as those whose setting is on, held where the
+/// settings are read once (the tabs' names, the Tickets view's menu).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Set(u32);
+
+impl Set {
+    /// The sources `on` takes.
+    pub fn of(on: impl Fn(Source) -> bool) -> Set {
+        Set(Source::all()
+            .filter(|s| on(*s))
+            .fold(0, |bits, s| bits | 1 << s.index()))
     }
 
-    /// Whether work can start from its tickets in the repository at
-    /// `root`: GitHub's only for a repository on GitHub. Files alone.
-    pub fn offered_at(self, root: &Path) -> bool {
-        match self {
-            Source::Github => crate::sources::repo::origin_of(root).is_some(),
-            Source::Linear => true,
-        }
+    /// Every source.
+    pub fn all() -> Set {
+        Set::of(|_| true)
     }
 
-    /// "Shape a new ticket…" naming it.
-    pub fn shape_label(self) -> &'static str {
-        match self {
-            Source::Github => "Shape a new ticket as a GitHub issue…",
-            Source::Linear => "Shape a new ticket in Linear…",
-        }
-    }
-
-    /// What choosing a tab's ticket from its tickets says.
-    pub fn choosing(self) -> Choosing {
-        match self {
-            Source::Github => Choosing {
-                getting: "Getting the repository's open issues…",
-                none: "GitHub has no open issues in this repository.",
-                list: "the open issues",
-                one: "issue",
-            },
-            Source::Linear => Choosing {
-                getting: "Getting your tickets…",
-                none: "Linear has no tickets or projects of yours.",
-                list: "your tickets",
-                one: "ticket or project",
-            },
-        }
-    }
-
-    /// The tickets the branch checked out in `dir` was started for, from
-    /// git's own files, `branch` its name, in the order they count.
-    fn of_branch(self, dir: &Path, common_dir: &Path, branch: &str) -> Vec<Ticket> {
-        match self {
-            Source::Github => github::of_branch(dir, common_dir, branch),
-            Source::Linear => linear::in_branch(branch).into_iter().collect(),
-        }
-    }
-
-    /// The ticket a branch's name alone gives, as a tab names it short, for
-    /// the drawing path, which reads no file.
-    pub fn short_in_branch(self, branch: &str) -> Option<String> {
-        match self {
-            Source::Github => github::issue_number_of_branch(branch).map(|n| format!("#{n}")),
-            Source::Linear => linear::in_branch(branch).map(|t| t.short()),
-        }
-    }
-
-    /// The ticket a branch's name leads with, as a worktree's row names it:
-    /// an issue's branch's `#12`, a Linear ticket's ID at its start.
-    pub fn leading_in_branch(self, branch: &str) -> Option<String> {
-        match self {
-            Source::Github => github::issue_number_of_branch(branch).map(|n| format!("#{n}")),
-            Source::Linear => linear::leading_in_branch(branch),
-        }
-    }
-
-    /// The ticket of its kind a name gives (a tab's label, "Shaping
-    /// ABC-123: ..."), when its tickets are named by an ID a name can hold.
-    pub fn in_name(self, name: &str) -> Option<Ticket> {
-        match self {
-            Source::Github => None,
-            Source::Linear => linear::in_name(name),
-        }
-    }
-
-    /// What M-i and "Choose this tab's ticket or project…" say each time
-    /// in a repository whose tickets it keeps while it is off, when they
-    /// say more than its tip: GitHub's, since the key still works for
-    /// Linear's tickets elsewhere and would otherwise do nothing without a
-    /// word.
-    pub fn off_said(self) -> Option<&'static str> {
-        match self {
-            Source::Github => Some(
-                "This repository keeps its tickets as GitHub issues, and GitHub is off in Settings.",
-            ),
-            Source::Linear => None,
-        }
-    }
-
-    /// What the ticket view says finding none of its tickets in a branch.
-    fn none_in_branch_words(self) -> &'static str {
-        match self {
-            Source::Github => "No GitHub issue for this branch.",
-            Source::Linear => "No Linear ticket in this branch or tab name.",
-        }
-    }
-
-    /// The tickets to choose a tab's from, for the repository at `dir`,
-    /// none of a repository's own with none known. Asks the service, so
-    /// off the server's task.
-    pub async fn yours(self, dir: Option<&Path>) -> Result<Lists, String> {
-        match (self, dir) {
-            (Source::Github, Some(dir)) => github::open_issues_at(dir).await,
-            (Source::Github, None) => Ok(Lists::default()),
-            (Source::Linear, _) => linear::yours().await,
-        }
+    pub fn has(self, source: Source) -> bool {
+        self.0 & 1 << source.index() != 0
     }
 }
 
@@ -193,8 +270,7 @@ pub enum Kept {
 impl Kept {
     /// Every value `tickets` takes: each source, then a note's checklist.
     pub fn all() -> impl Iterator<Item = Kept> {
-        Source::ALL
-            .into_iter()
+        Source::all()
             .map(Kept::In)
             .chain(std::iter::once(Kept::Notes))
     }
@@ -215,10 +291,30 @@ impl Kept {
     /// How Settings' Tickets row offers it.
     pub fn label(self) -> &'static str {
         match self {
-            Kept::In(Source::Github) => "GitHub issues",
-            Kept::In(Source::Linear) => "Linear",
+            Kept::In(source) => source.kept_label(),
             Kept::Notes => "A note's checklist, with a plan note each",
         }
+    }
+
+    /// What Settings' Tickets row says of a repository that keeps its work
+    /// here.
+    pub fn words(kept: Option<Kept>) -> &'static str {
+        match kept {
+            Some(Kept::In(source)) => source.kept_words(),
+            Some(Kept::Notes) => {
+                "Its work is kept in a note's checklist: /shape adds an item and its plan, wt starts one, and autopilot works the note chosen in its settings"
+            }
+            None => {
+                "Where its work is kept, GitHub issues, Linear or a note's checklist, which /shape files new work in, wt <number> starts it from, M-i opens a branch's ticket from and autopilot takes it from; not set, each of them refuses"
+            }
+        }
+    }
+
+    /// Whether autopilot takes its tickets carrying the repository's issue
+    /// label.
+    pub fn by_label(kept: Option<Kept>) -> bool {
+        kept.and_then(Kept::source)
+            .is_some_and(|s| s.autopilot_by_label())
     }
 
     /// The service it names, `None` for a note's checklist.
@@ -232,8 +328,7 @@ impl Kept {
     /// The Shape a new ticket box's title, naming where it is filed.
     pub fn shape_title(kept: Option<Kept>) -> &'static str {
         match kept {
-            Some(Kept::In(Source::Github)) => "Shape a new GitHub issue",
-            Some(Kept::In(Source::Linear)) => "Shape a new Linear ticket",
+            Some(Kept::In(source)) => source.shape_title(),
             Some(Kept::Notes) => "Shape a new note item",
             None => "Shape a new ticket",
         }
@@ -335,8 +430,73 @@ impl Ticket {
     /// The service that keeps it.
     pub fn source(&self) -> Source {
         match self {
-            Ticket::Issue { .. } => Source::Github,
-            Ticket::Linear(_) | Ticket::Project(_) => Source::Linear,
+            Ticket::Issue { .. } => Source::GITHUB,
+            Ticket::Linear(_) | Ticket::Project(_) => Source::LINEAR,
+        }
+    }
+
+    /// Linear ticket's ID, `None` for any other ticket.
+    pub fn linear_id(self) -> Option<String> {
+        match self {
+            Ticket::Linear(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The number the tab's label names it by, `#12 <title>`: an issue's.
+    pub fn number(&self) -> Option<u64> {
+        match self {
+            Ticket::Issue { number, .. } => Some(*number),
+            _ => None,
+        }
+    }
+
+    /// Whether a tab started for it keeps its directory's name until its
+    /// title is known, never taking the PR's: an issue's, which is known
+    /// to be one, while a Linear ID read from a branch may be none.
+    pub fn named_before_its_title(&self) -> bool {
+        matches!(self, Ticket::Issue { .. })
+    }
+
+    /// It as read from `copy`, the copy its view last read or a lookup
+    /// holds (a Linear ticket's fields, a project's, or a GitHub issue's).
+    pub fn read(&self, copy: Option<&serde_json::Value>) -> Read {
+        let text = |k: &str| {
+            copy.and_then(|c| c.get(k))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+        match self {
+            Ticket::Issue { number, .. } => Read {
+                heading: format!("Issue #{number}"),
+                state: copy.and_then(github::state_of),
+                body: text("body"),
+                url: text("html_url").or_else(|| self.url()),
+            },
+            // A project's copy is the project view's: its name and status.
+            Ticket::Project(_) => Read {
+                heading: self.shown(),
+                state: copy.and_then(|c| {
+                    linear::state_of(&serde_json::json!({ "state": c.get("status") }))
+                }),
+                body: text("content").or_else(|| text("description")),
+                url: text("url"),
+            },
+            Ticket::Linear(_) => Read {
+                heading: self.shown(),
+                state: copy.and_then(linear::state_of),
+                body: text("description"),
+                url: text("url"),
+            },
+        }
+    }
+
+    /// Its view, `switchboard ticket-view` run on this terminal.
+    pub fn view(self) -> ExitCode {
+        match self {
+            Ticket::Issue { repo, number } => crate::views::issue::main(repo, number),
+            Ticket::Project(id) => crate::views::project::main(id),
+            Ticket::Linear(id) => crate::views::ticket::main(Some(id)),
         }
     }
 
@@ -434,12 +594,7 @@ pub fn titled_by_branch(
     branch: &str,
     source: Source,
 ) -> Option<Ticket> {
-    match source {
-        Source::Github => github::of_branch(dir, common_dir, branch)
-            .into_iter()
-            .next(),
-        Source::Linear => linear::id_in_branch(branch).map(Ticket::Linear),
-    }
+    source.titled_by_branch(dir, common_dir, branch)
 }
 
 /// What a reader of a tab's ticket in `dir` says finding none: that the
@@ -455,7 +610,7 @@ pub fn none_words(dir: &Path, otherwise: &str) -> String {
 /// The source whose tickets M-i's picker offers, by where the repository
 /// keeps its work: its own source, else Linear's tickets and projects.
 pub fn picks_from(kept: Option<Kept>) -> Source {
-    kept.and_then(Kept::source).unwrap_or(Source::Linear)
+    kept.and_then(Kept::source).unwrap_or(Source::LINEAR)
 }
 
 /// What the ticket view says finding no ticket for a branch of a
@@ -465,7 +620,7 @@ pub fn none_in_branch_words(kept: Option<Kept>) -> &'static str {
         Some(Kept::In(source)) => source.none_in_branch_words(),
         Some(Kept::Notes) => "No ticket: this repository keeps its work in a note's checklist.",
         // Before there were other sources, a branch's ticket was Linear's.
-        None => Source::Linear.none_in_branch_words(),
+        None => Source::LINEAR.none_in_branch_words(),
     }
 }
 
@@ -484,7 +639,26 @@ pub fn first_on(found: Vec<Ticket>) -> Option<Ticket> {
 /// The ticket a name you gave a tab names, whatever the repository's
 /// source, since you named it: the first any source finds.
 pub fn in_name(name: &str) -> Option<Ticket> {
-    Source::ALL.into_iter().find_map(|s| s.in_name(name))
+    Source::all().find_map(|s| s.in_name(name))
+}
+
+/// A ticket as its copy reads: what to head it with, its state, its text
+/// and its link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub heading: String,
+    pub state: Option<(String, Standing)>,
+    pub body: Option<String>,
+    pub url: Option<String>,
+}
+
+/// Where a ticket stands, whatever its source calls it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Open,
+    Working,
+    Done,
+    Dropped,
 }
 
 /// The words of choosing a tab's ticket from a source's.
@@ -551,7 +725,7 @@ mod tests {
 
     #[test]
     fn each_source_and_where_work_is_kept_read_back_from_their_keys() {
-        for source in Source::ALL {
+        for source in Source::all() {
             assert_eq!(Source::parse(source.key()), Some(source));
         }
         for kept in Kept::all() {
@@ -575,8 +749,8 @@ mod tests {
 
     #[test]
     fn a_branch_s_ticket_is_its_issue_or_its_linear_ticket_as_the_provider_says() {
-        let github = Some(Kept::In(Source::Github));
-        let linear = Some(Kept::In(Source::Linear));
+        let github = Some(Kept::In(Source::GITHUB));
+        let linear = Some(Kept::In(Source::LINEAR));
         let origin = "[remote \"origin\"]\n\turl = git@github.com:acme/widgets.git\n";
         let dir = checkout("issue/12-eng-7-fix", origin);
         let issue = Ticket::Issue {

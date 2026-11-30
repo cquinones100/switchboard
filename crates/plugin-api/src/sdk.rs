@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 
-use crate::{Action, Answer, Folders, Host};
+use crate::{Action, Answer, Folders, Host, ask};
 
 /// A plugin answering for the workspace itself, with none running (its
 /// binary alone): its settings are its defaults with what you saved over
@@ -52,18 +52,21 @@ impl<T: AloneHost> Host for T {
             return answer;
         }
         match action {
-            Action::Setting { key } => {
+            Action::Settings(ask::Settings::Value { key }) => {
                 match saved_over_default(self.saved(&key), self.default_of(&key)) {
                     Some(value) => Answer::Value { value },
                     None => Answer::None,
                 }
             }
-            Action::Folders => Answer::Folders {
+            Action::Workspace(ask::Workspace::Folders) => Answer::Folders {
                 folders: self.own_folders(),
             },
-            Action::InPane | Action::Untrusted { .. } => Answer::Flag { on: false },
+            Action::Workspace(ask::Workspace::InPane)
+            | Action::Code(ask::Code::Untrusted { .. }) => Answer::Flag { on: false },
             // The terminal's own clipboard (OSC 52) is the plugin's to write.
-            Action::Copy { .. } | Action::Request { .. } | Action::Fetch { .. } => Answer::Done,
+            Action::Desktop(ask::Desktop::Copy { .. })
+            | Action::Audit(ask::Audit::Request { .. })
+            | Action::Audit(ask::Audit::Fetch { .. }) => Answer::Done,
             _ => Answer::None,
         }
     }
@@ -546,4 +549,25 @@ pub fn git_isolated(dir: &Path) -> Command {
 /// what git said when it fails.
 pub fn git_scratch(dir: &Path, args: &[&str]) -> String {
     git_text(git_isolated(dir).args(args)).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+}
+
+/// A JSON value as JavaScript's `String(value)` writes it, for the values
+/// these files hold: a string as it is, a number or boolean as written,
+/// null as "null".
+pub fn js_string(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => "null".into(),
+        Value::Number(n) => n
+            .as_f64()
+            .map(|f| {
+                if f.fract() == 0.0 && f.abs() < 1e21 {
+                    format!("{}", f as i64)
+                } else {
+                    n.to_string()
+                }
+            })
+            .unwrap_or_else(|| n.to_string()),
+        other => other.to_string(),
+    }
 }

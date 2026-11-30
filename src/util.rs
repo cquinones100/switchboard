@@ -14,8 +14,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 pub use switchboard_plugin_api::sdk::{
-    base64, exe, is_alive, json_compact, json_pretty, make_dirs, make_private, now_ms, now_secs,
-    output_of, read_json, read_json_object, read_text, run, run_command, try_run, which,
+    base64, exe, is_alive, js_string, json_compact, json_pretty, make_dirs, make_private, now_ms,
+    now_secs, output_of, read_json, read_json_object, read_text, run, run_command, try_run, which,
     write_atomic,
 };
 
@@ -173,27 +173,6 @@ pub fn truthy(value: &Value) -> bool {
         Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
         Value::String(s) => !s.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
-/// A JSON value as JavaScript's `String(value)` writes it, for the values
-/// these files hold: a string as it is, a number or boolean as written,
-/// null as "null".
-pub fn js_string(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => "null".into(),
-        Value::Number(n) => n
-            .as_f64()
-            .map(|f| {
-                if f.fract() == 0.0 && f.abs() < 1e21 {
-                    format!("{}", f as i64)
-                } else {
-                    n.to_string()
-                }
-            })
-            .unwrap_or_else(|| n.to_string()),
-        other => other.to_string(),
     }
 }
 

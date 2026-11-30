@@ -168,7 +168,7 @@ pub fn repositories(here: &Path, linear_first: bool) -> Vec<PathBuf> {
     let mut repos = offered_from(here, &[], Wanted::Repo);
     if linear_first {
         // Stable, so each group keeps the list's order.
-        repos.sort_by_key(|r| tickets::kept_known(r) != Some(Kept::In(Source::Linear)));
+        repos.sort_by_key(|r| tickets::kept_known(r) != Some(Kept::In(Source::LINEAR)));
     }
     repos
 }
@@ -759,7 +759,7 @@ impl StartWork {
             // Stable, so each group keeps the list's order.
             found
                 .dirs
-                .sort_by_key(|d| tickets::kept_known(d) != Some(Kept::In(Source::Linear)));
+                .sort_by_key(|d| tickets::kept_known(d) != Some(Kept::In(Source::LINEAR)));
             server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
                 this.ask_dir(
                     ctx,
@@ -819,16 +819,9 @@ impl StartWork {
         };
         let go = move |server: &mut dyn Ctx, client: ClientId, kept: Kept, repo: PathBuf| match kept
         {
-            Kept::In(Source::Github) => {
-                server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
-                    this.ask_issue(ctx, client, repo)
-                })
-            }
-            Kept::In(Source::Linear) => {
-                server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
-                    this.ask_linear(ctx, client, repo)
-                })
-            }
+            Kept::In(source) => server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
+                source.ask_work(this, ctx, client, repo)
+            }),
             Kept::Notes => server.with(|this: &mut crate::cmd::work::StartWork, ctx| {
                 this.ask_note(ctx, client, repo)
             }),
@@ -866,7 +859,7 @@ impl StartWork {
     /// assigned to you, the newest first, Tab marking several, or IDs and
     /// links typed in, separated by commas or spaces (Alt-Enter takes what is
     /// typed when it matches a row).
-    fn ask_linear(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
+    pub(crate) fn ask_linear(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
         ctx.off_task(
             client,
             move || {
@@ -1186,7 +1179,7 @@ impl StartWork {
     /// the newest first (a number typed taken too), then a tab running
     /// `wt --issue <owner>/<repo>#<number>`, which asks GitHub about the
     /// issue again as it starts.
-    fn ask_issue(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
+    pub(crate) fn ask_issue(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
         let at = repo.clone();
         ctx.off_task(
             client,

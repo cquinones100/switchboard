@@ -61,7 +61,7 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use switchboard_plugin_api::{Event, Host, Manifest, PROTOCOL_VERSION, Plugin, Setting};
+use switchboard_plugin_api::{Event, Host, Manifest, Plugin, Setting};
 
 pub mod app;
 pub mod diagram;
@@ -129,11 +129,20 @@ pub struct Notes;
 /// its default (the same as `switchboard`'s `assets/settings.json` lists it
 /// with, which a test there keeps so).
 pub fn manifest() -> Manifest {
-    Manifest {
-        protocol: PROTOCOL_VERSION,
-        name: "notes".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
-        settings: vec![
+    Manifest::new("notes", env!("CARGO_PKG_VERSION"))
+        .command(
+            "notes",
+            "The notes app: your notes in $NOTES_DIR or ~/Notes, drawn as Notes shows them and edited with Vim's keys",
+        )
+        .key(
+            "M-N",
+            "Go to Notes, wherever it is open, or open it in its own tab",
+        )
+        .key(
+            "M-e",
+            "Open this tab's Notes in a pane to the right, or close it",
+        )
+        .settings(vec![
             Setting::new("notes_toolbar", true),
             Setting::new("notes_palette", true),
             Setting::new("notes_ctrl_v_image", true),
@@ -148,8 +157,7 @@ pub fn manifest() -> Manifest {
             Setting::new("palette_button", true),
             Setting::new("pane_arrows", true),
             Setting::new("notes_resize", true),
-        ],
-    }
+        ])
 }
 
 impl Plugin for Notes {

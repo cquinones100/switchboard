@@ -26,7 +26,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use serde_json::Value;
 use switchboard_plugin_api::sdk::{self, AloneHost, home_join};
-use switchboard_plugin_api::{Action, Answer, Folders, Host};
+use switchboard_plugin_api::{Action, Answer, Folders, Host, ask};
 
 static HOST: RwLock<Option<Arc<dyn Host>>> = RwLock::new(None);
 
@@ -131,7 +131,7 @@ impl AloneHost for Alone {
     // Several settings at once are read as they are now, since the app runs
     // on while they change.
     fn exception(&self, action: &Action) -> Option<Answer> {
-        let Action::Settings { keys } = action else {
+        let Action::Settings(ask::Settings::Values { keys }) = action else {
             return None;
         };
         let saved = self.yours.then(saved).unwrap_or_default();
@@ -363,7 +363,7 @@ pub(crate) mod tests {
     impl Host for Stand {
         fn ask(&self, action: Action) -> Answer {
             match action {
-                Action::LinkWords { url } => Answer::Text {
+                Action::Desktop(ask::Desktop::LinkWords { url }) => Answer::Text {
                     text: format!(
                         "Opening {} in your browser…",
                         url.split("://")
@@ -372,18 +372,18 @@ pub(crate) mod tests {
                             .unwrap_or("the link")
                     ),
                 },
-                Action::Picture {
+                Action::Terminal(ask::Terminal::Picture {
                     id,
                     cols,
                     rows,
                     png,
-                } => Answer::Text {
+                }) => Answer::Text {
                     text: format!("<picture {id} {cols}x{rows} {}>", png.display()),
                 },
-                Action::PictureGone { id } => Answer::Text {
+                Action::Terminal(ask::Terminal::PictureGone { id }) => Answer::Text {
                     text: format!("<picture {id} gone>"),
                 },
-                Action::Item { text, line } => {
+                Action::Work(ask::Work::Item { text, line }) => {
                     let at = line.checked_sub(1).and_then(|i| text.split('\n').nth(i));
                     match at {
                         Some(l) if l.starts_with("- [ ] ") => Answer::Done,

@@ -1,37 +1,34 @@
-//! Plugins bring in things from outside the workspace, from any service with
-//! an API: a plugin fetches a list of items, which mission control shows as
-//! a view of its own and the sidebar, if the plugin asks, as a short list
-//! under the tabs.
+//! The feeds: plugins that bring in things from outside the workspace,
+//! from any service with an API. A feed gives a list of items, which
+//! mission control shows as a view of its own and the sidebar, if its
+//! manifest or its options ask, as a short list under the tabs.
 //!
-//! A plugin was a CommonJS module the daemon loaded; with no Node, it is now
-//! an executable, `~/.config/switchboard/sidebar-plugins/<name>`, in any
-//! language. It is run on its interval, given its options as JSON on stdin,
-//! and prints its items as JSON on stdout: a list of items, or an object
-//! with `items` and, optionally, `title`, `sidebar` and `intervalSeconds`:
+//! A feed speaks the plugin API (`switchboard_plugin_api::feed`), as every
+//! plugin does: the built-in ones in this process (`github`,
+//! `github_plugin.rs`), and an executable of yours,
+//! `~/.config/switchboard/sidebar-plugins/<name>`, in any language, through
+//! `Exec`, this process's stand-in for it. An executable is run on its
+//! interval, given its options as JSON on stdin and the protocol in its
+//! environment, and prints its feed as JSON on stdout (`feed::read`). Every
+//! run is off the server's task, and one that takes over `TIMEOUT` is
+//! given up on (an executable killed); one that fails keeps the items the
+//! last good one gave, with its error's first line shown above them.
 //!
-//! ```json
-//! { "title": "Deploys", "items": [
-//!   { "id": "1", "title": "api", "detail": "rolling out", "state": "active",
-//!     "url": "https://…", "time": 1762400000000 } ] }
-//! ```
-//!
-//! `state` is `attention`, `active` or `idle`; Enter opens an item's `url`.
-//! A run that takes over `TIMEOUT` is killed, and one that fails keeps the
-//! items the last good one gave, with its error's first line shown above
-//! them. Every run is off the server's task.
-//!
-//! Only plugins named in `~/.config/switchboard/sidebar.json`'s `plugins` are
+//! Only feeds named in `~/.config/switchboard/sidebar.json`'s `plugins` are
 //! loaded, each given what the config holds under its name as its options
-//! (`true` for none, `false` to leave it out; `intervalSeconds` and `sidebar`
-//! there win over the plugin's own). A name is looked for among your
-//! executables first, then among the built-in ones (`github`, `github.rs`).
+//! (`true` for none, `false` to leave it out; `title`, `intervalSeconds`
+//! and `sidebar` there win over the feed's own). A name is looked for among
+//! your executables first, then among the built-in ones.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use serde_json::{Map, Value};
+use switchboard_plugin_api::feed::{self, Feed};
+use switchboard_plugin_api::{self as api, Manifest, PROTOCOL_VERSION};
 use tokio::io::AsyncWriteExt;
 
 use crate::items::{Item, State, Target, ViewData};
@@ -43,19 +40,83 @@ pub const INTERVAL: u64 = 300;
 /// Output past this is cut off, as the daemon's `maxBuffer` did.
 const MAX_OUTPUT: usize = 16 * 1024 * 1024;
 
-/// Where a plugin comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Where a feed comes from.
+#[derive(Clone)]
 pub enum Source {
     /// An executable of yours.
     Exec(PathBuf),
-    /// One built in (`github`).
-    Builtin(&'static str),
+    /// One built in.
+    Builtin(&'static dyn api::Plugin),
 }
 
-/// The built-in plugins, by name, and the title each gives its view.
-pub const BUILT_IN: &[(&str, &str)] = &[("github", super::github_plugin::TITLE)];
+impl Source {
+    fn named(&self) -> String {
+        match self {
+            Source::Exec(path) => path.display().to_string(),
+            Source::Builtin(plugin) => format!("built-in {}", plugin.manifest().name),
+        }
+    }
+}
 
-/// One loaded plugin and what it last gave.
+impl PartialEq for Source {
+    fn eq(&self, other: &Source) -> bool {
+        self.named() == other.named()
+    }
+}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.named())
+    }
+}
+
+/// The built-in feeds.
+const BUILT_IN: &[&dyn api::Plugin] = &[&super::github_plugin::GitHub];
+
+impl Source {
+    /// The plugin it is: a built-in one, or the stand-in for an executable.
+    pub fn plugin(&self, name: &str) -> Arc<dyn api::Plugin> {
+        match self {
+            Source::Exec(path) => Arc::new(Exec {
+                name: name.to_string(),
+                path: path.clone(),
+            }),
+            Source::Builtin(builtin) => Arc::new(Builtin(*builtin)),
+        }
+    }
+}
+
+/// A built-in feed, held as any other plugin is.
+struct Builtin(&'static dyn api::Plugin);
+
+impl api::Plugin for Builtin {
+    fn manifest(&self) -> Manifest {
+        self.0.manifest()
+    }
+
+    fn feed(&self, view: &str, options: &Value) -> Result<Feed, String> {
+        self.0.feed(view, options)
+    }
+}
+
+/// The stand-in for an executable feed: one view, named after it, none of
+/// it in the sidebar unless it or its options say.
+pub struct Exec {
+    name: String,
+    path: PathBuf,
+}
+
+impl api::Plugin for Exec {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(&self.name, "").view(&self.name, &self.name, 0)
+    }
+
+    fn feed(&self, _view: &str, options: &Value) -> Result<Feed, String> {
+        wait_for(run_exec(&self.path, options, TIMEOUT)).map_err(|e| format!("{e:#}"))
+    }
+}
+
+/// One loaded feed and what it last gave.
 #[derive(Clone, Debug)]
 pub struct Plugin {
     pub name: String,
@@ -100,10 +161,10 @@ impl Plugin {
 
     /// Takes in a run's answer: new items, or the error kept beside the
     /// items it had.
-    pub fn answered(&mut self, result: Result<Output, String>, now: Instant, at: i64) {
+    pub fn answered(&mut self, result: Result<Feed, String>, now: Instant, at: i64) {
         match result {
             Ok(out) => {
-                self.items = out.items;
+                self.items = out.items.into_iter().map(item_of).collect();
                 self.error = None;
                 if let Some(t) = out.title.filter(|_| !self.set_title) {
                     self.title = t;
@@ -111,7 +172,7 @@ impl Plugin {
                 if let Some(s) = out.sidebar.filter(|_| !self.set_sidebar) {
                     self.sidebar = s;
                 }
-                if let Some(i) = out.interval.filter(|_| !self.set_interval) {
+                if let Some(i) = out.interval_seconds.filter(|_| !self.set_interval) {
                     self.interval = Duration::from_secs(i.max(1));
                 }
             }
@@ -122,6 +183,24 @@ impl Plugin {
         self.fetched_at = Some(now);
         self.at = Some(at);
     }
+}
+
+/// A feed's item as the views hold one.
+fn item_of(f: feed::Item) -> Item {
+    let state = match f.state {
+        feed::State::Attention => State::Attention,
+        feed::State::Active => State::Active,
+        feed::State::Idle => State::Idle,
+    };
+    let mut item = Item::new(f.id, f.title)
+        .state(state)
+        .detail(f.detail)
+        .data(f.data);
+    if let Some(url) = f.url {
+        item.target = Target::Url(url);
+    }
+    item.time = f.time;
+    item
 }
 
 /// Whether a name may be a plugin's: no path in it.
@@ -138,7 +217,7 @@ fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// The plugins sidebar.json names, from `user_dir`, else built in, and what
+/// The feeds sidebar.json names, from `user_dir`, else built in, and what
 /// couldn't be loaded, in words for the server's log.
 pub fn load(config: &Value, user_dir: &Path) -> (Vec<Plugin>, Vec<String>) {
     let mut plugins = Vec::new();
@@ -153,8 +232,8 @@ pub fn load(config: &Value, user_dir: &Path) -> (Vec<Plugin>, Vec<String>) {
         let own = user_dir.join(name);
         let source = if is_executable(&own) {
             Source::Exec(own)
-        } else if let Some((builtin, _)) = BUILT_IN.iter().find(|(n, _)| n == name) {
-            Source::Builtin(builtin)
+        } else if let Some(builtin) = BUILT_IN.iter().find(|p| p.manifest().name == *name) {
+            Source::Builtin(*builtin)
         } else {
             problems.push(format!(
                 "plugin {name}: no executable {name} in {}, and none built in",
@@ -166,10 +245,9 @@ pub fn load(config: &Value, user_dir: &Path) -> (Vec<Plugin>, Vec<String>) {
             Value::Object(map) => Value::Object(map.clone()),
             _ => Value::Object(Map::new()),
         };
-        let builtin_title = match &source {
-            Source::Builtin(n) => BUILT_IN.iter().find(|(b, _)| b == n).map(|(_, t)| *t),
-            Source::Exec(_) => None,
-        };
+        // What its manifest says of its view, which its options win over.
+        let manifest = source.plugin(name).manifest();
+        let view = manifest.views.first();
         let title = options.get("title").and_then(Value::as_str);
         let interval = options.get("intervalSeconds").and_then(Value::as_u64);
         let sidebar = options.get("sidebar").and_then(Value::as_u64);
@@ -177,15 +255,16 @@ pub fn load(config: &Value, user_dir: &Path) -> (Vec<Plugin>, Vec<String>) {
             name: name.clone(),
             title: title
                 .map(str::to_string)
-                .or(builtin_title.map(str::to_string))
+                .or(view.map(|v| v.title.clone()))
                 .unwrap_or_else(|| name.clone()),
-            interval: Duration::from_secs(interval.unwrap_or(INTERVAL).max(1)),
-            sidebar: sidebar.map_or(
-                if matches!(source, Source::Builtin(_)) {
-                    3
-                } else {
-                    0
-                },
+            interval: Duration::from_secs(
+                interval
+                    .or(view.and_then(|v| v.interval_seconds))
+                    .unwrap_or(INTERVAL)
+                    .max(1),
+            ),
+            sidebar: sidebar.map_or_else(
+                || view.map_or(0, |v| manifest.sidebar_rows(&v.id)),
                 |s| s as usize,
             ),
             set_title: title.is_some(),
@@ -204,92 +283,11 @@ pub fn load(config: &Value, user_dir: &Path) -> (Vec<Plugin>, Vec<String>) {
     (plugins, problems)
 }
 
-/// What a run gave.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Output {
-    pub items: Vec<Item>,
-    pub title: Option<String>,
-    pub sidebar: Option<usize>,
-    pub interval: Option<u64>,
-}
-
-/// One item as a plugin prints it.
-pub fn item_of(v: &Value, at: usize) -> Option<Item> {
-    let title = crate::util::js_string(v.get("title")?);
-    let id = match v.get("id") {
-        Some(Value::Null) | None => v
-            .get("url")
-            .and_then(Value::as_str)
-            .map_or_else(|| format!("{at}"), str::to_string),
-        Some(id) => crate::util::js_string(id),
-    };
-    let state = match v.get("state").and_then(Value::as_str) {
-        Some("attention") => State::Attention,
-        Some("active") => State::Active,
-        _ => State::Idle,
-    };
-    let mut item = Item::new(id, title).state(state);
-    if let Some(d) = v.get("detail").filter(|d| !d.is_null()) {
-        item.detail = crate::util::js_string(d);
-    }
-    // Only a web link opens, as the daemon opened only http(s).
-    if let Some(url) = v
-        .get("url")
-        .and_then(Value::as_str)
-        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-    {
-        item.target = Target::Url(url.to_string());
-    }
-    if let Some(t) = v
-        .get("time")
-        .and_then(Value::as_f64)
-        .filter(|t| t.is_finite())
-    {
-        item.time = Some(t as i64);
-    }
-    item.data = v.clone();
-    Some(item)
-}
-
-/// A run's stdout read as its items.
-pub fn parse_output(stdout: &str) -> Result<Output> {
-    let value: Value =
-        serde_json::from_str(stdout.trim()).map_err(|e| anyhow!("its output isn't JSON: {e}"))?;
-    let (list, rest) = match &value {
-        Value::Array(list) => (list.clone(), None),
-        Value::Object(map) => (
-            map.get("items")
-                .and_then(Value::as_array)
-                .cloned()
-                .ok_or_else(|| anyhow!("its output has no \"items\" list"))?,
-            Some(map),
-        ),
-        _ => return Err(anyhow!("its output is neither a list nor an object")),
-    };
-    Ok(Output {
-        items: list
-            .iter()
-            .enumerate()
-            .filter_map(|(i, v)| item_of(v, i))
-            .collect(),
-        title: rest
-            .and_then(|m| m.get("title"))
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        sidebar: rest
-            .and_then(|m| m.get("sidebar"))
-            .and_then(Value::as_u64)
-            .map(|s| s as usize),
-        interval: rest
-            .and_then(|m| m.get("intervalSeconds"))
-            .and_then(Value::as_u64),
-    })
-}
-
-/// Runs an executable plugin: its options on stdin, its output read as
-/// items, killed after `timeout`. Never through a shell.
-pub async fn run_exec(path: &Path, options: &Value, timeout: Duration) -> Result<Output> {
+/// Runs an executable feed: its options on stdin, its output read as its
+/// feed, killed after `timeout`. Never through a shell.
+pub async fn run_exec(path: &Path, options: &Value, timeout: Duration) -> Result<Feed> {
     let mut child = tokio::process::Command::new(path)
+        .env(feed::PROTOCOL_ENV, PROTOCOL_VERSION.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -323,26 +321,30 @@ pub async fn run_exec(path: &Path, options: &Value, timeout: Duration) -> Result
         });
     }
     let stdout = &output.stdout[..output.stdout.len().min(MAX_OUTPUT)];
-    parse_output(&String::from_utf8_lossy(stdout))
+    // Output that doesn't read says why in its own words; one of a newer
+    // protocol says so.
+    feed::read(&String::from_utf8_lossy(stdout)).map_err(|e| match e {
+        api::Refused::Unreadable(why) => anyhow!(why),
+        newer => anyhow!("{newer}"),
+    })
 }
 
-/// Runs a plugin, whichever kind.
-pub async fn run(source: Source, options: Value) -> Result<Output, String> {
-    let result = match source {
-        Source::Exec(path) => run_exec(&path, &options, TIMEOUT).await,
-        Source::Builtin(name) => match name {
-            "github" => tokio::time::timeout(TIMEOUT, super::github_plugin::fetch(&options))
-                .await
-                .map_err(|_| anyhow!("it took over {}s", TIMEOUT.as_secs()))
-                .and_then(|r| r)
-                .map(|items| Output {
-                    items,
-                    ..Output::default()
-                }),
-            other => Err(anyhow!("no built-in plugin {other}")),
-        },
-    };
-    result.map_err(|e| format!("{e:#}"))
+/// Runs `future` to its end from a feed's blocking thread: on the runtime
+/// the thread belongs to, so a feed shares the server's HTTPS client, else
+/// on one of its own.
+pub fn wait_for<F: std::future::Future>(future: F) -> F::Output {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(future),
+        Err(_) => crate::util::block_on(future),
+    }
+}
+
+/// Runs a feed, whichever kind, off the server's task.
+pub async fn run(name: String, source: Source, options: Value) -> Result<Feed, String> {
+    let plugin = source.plugin(&name);
+    tokio::task::spawn_blocking(move || plugin.feed(&name, &options))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -388,7 +390,10 @@ mod tests {
         assert_eq!(plugins[0].source, Source::Exec(dir.join("demo")));
         assert_eq!(plugins[0].sidebar, 2);
         assert_eq!(plugins[0].options, json!({ "word": "hello", "sidebar": 2 }));
-        assert_eq!(plugins[1].source, Source::Builtin("github"));
+        assert_eq!(
+            plugins[1].source,
+            Source::Builtin(&super::super::github_plugin::GitHub)
+        );
         assert_eq!(plugins[1].title, "Pull requests");
         assert!(problems.iter().any(|p| p.contains("missing")));
         assert!(
@@ -414,7 +419,11 @@ printf '{"title":"Demo","sidebar":2,"items":[{"id":1,"title":"first %s","state":
         let (mut plugins, _) = load(&json!({ "plugins": { "demo": { "word": "hello" } } }), &dir);
         let plugin = &mut plugins[0];
         assert!(plugin.due(Instant::now()));
-        let first = crate::util::block_on(run(plugin.source.clone(), plugin.options.clone()));
+        let first = crate::util::block_on(run(
+            plugin.name.clone(),
+            plugin.source.clone(),
+            plugin.options.clone(),
+        ));
         plugin.answered(first, Instant::now(), 1);
         assert_eq!(plugin.items[0].title, "first hello");
         assert_eq!(plugin.items[0].id, "1");
@@ -426,7 +435,11 @@ printf '{"title":"Demo","sidebar":2,"items":[{"id":1,"title":"first %s","state":
         assert_eq!(plugin.title, "Demo");
         assert_eq!(plugin.sidebar, 2);
         assert!(!plugin.due(Instant::now()), "not again before its interval");
-        let second = crate::util::block_on(run(plugin.source.clone(), plugin.options.clone()));
+        let second = crate::util::block_on(run(
+            plugin.name.clone(),
+            plugin.source.clone(),
+            plugin.options.clone(),
+        ));
         plugin.answered(second, Instant::now(), 2);
         assert_eq!(plugin.error.as_deref(), Some("it exited 3: service down"));
         assert_eq!(plugin.items.len(), 2, "the items it had are kept");
@@ -452,14 +465,13 @@ printf '{"title":"Demo","sidebar":2,"items":[{"id":1,"title":"first %s","state":
     }
 
     #[test]
-    fn output_is_a_list_or_an_object_with_items() {
-        let out =
-            parse_output(r#"[{"title":"a","time":5,"url":"file:///x"},{"no":"title"}]"#).unwrap();
-        assert_eq!(out.items.len(), 1);
-        assert_eq!(out.items[0].id, "file:///x");
-        assert_eq!(out.items[0].time, Some(5));
-        assert_eq!(out.items[0].target, Target::None, "only a web link opens");
-        assert!(parse_output("{}").is_err());
-        assert!(parse_output("nope").is_err());
+    fn only_a_web_link_opens() {
+        let out = feed::read(
+            r#"[{"title":"a","url":"file:///x"},{"title":"b","url":"https://x.example/b"}]"#,
+        )
+        .unwrap();
+        let items: Vec<Item> = out.items.into_iter().map(item_of).collect();
+        assert_eq!(items[0].target, Target::None);
+        assert_eq!(items[1].target, Target::Url("https://x.example/b".into()));
     }
 }

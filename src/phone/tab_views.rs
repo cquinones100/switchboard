@@ -11,7 +11,7 @@
 use serde_json::{Value, json};
 
 use crate::facts::{Merge, PrFacts, PrState};
-use crate::tickets::Ticket;
+use crate::tickets::{Standing, Ticket};
 use crate::ui::kit::{Mark, Tone};
 
 use super::drawer::tone_name;
@@ -271,35 +271,23 @@ pub fn pr_json(
     })
 }
 
-/// A Linear ticket's state in words and its mark, from its `state`.
-fn linear_state(issue: &Value) -> Option<(String, Mark)> {
-    let name = issue.pointer("/state/name").and_then(Value::as_str)?;
-    let mark = match issue.pointer("/state/type").and_then(Value::as_str) {
-        Some("completed") => Mark::Passed,
-        Some("canceled") => Mark::Failed,
-        Some("started") => Mark::Working,
-        _ => Mark::Comment,
+/// Where a ticket stands, as its mark.
+fn mark_of((words, standing): (String, Standing)) -> (String, Mark) {
+    let mark = match standing {
+        Standing::Open => Mark::Comment,
+        Standing::Working => Mark::Working,
+        Standing::Done => Mark::Passed,
+        Standing::Dropped => Mark::Failed,
     };
-    Some((name.to_string(), mark))
-}
-
-/// A GitHub issue's state in words and its mark: open, closed as done or
-/// as not planned, as the ticket view says it.
-fn issue_state(issue: &Value) -> Option<(String, Mark)> {
-    let state = issue.get("state").and_then(Value::as_str)?;
-    let reason = issue.get("state_reason").and_then(Value::as_str);
-    Some(match (state, reason) {
-        ("open", _) => ("open".into(), Mark::Comment),
-        (_, Some("not_planned")) => ("closed: not planned".into(), Mark::Failed),
-        _ => ("closed".into(), Mark::Passed),
-    })
+    (words, mark)
 }
 
 /// The tab's ticket as a row of the panel's list: `Ticket #163` or
 /// `Ticket ENG-42`, its state when the Tickets view's lookup holds it.
 pub fn ticket_row(short: &str, held: Option<&Value>) -> Value {
     let (line, mark) = held
-        .and_then(linear_state)
+        .and_then(crate::tickets::linear::state_of)
+        .map(mark_of)
         .unwrap_or((String::new(), Mark::Comment));
     row(Kind::Ticket, format!("Ticket {short}"), line, mark)
 }
@@ -314,27 +302,8 @@ pub fn ticket_json(ticket: &Ticket, copy: Option<&Value>) -> Value {
             .and_then(Value::as_str)
             .map(str::to_string)
     };
-    let (heading, state, body, url) = match ticket {
-        Ticket::Issue { number, .. } => (
-            format!("Issue #{number}"),
-            copy.and_then(issue_state),
-            text("body"),
-            text("html_url").or_else(|| ticket.url()),
-        ),
-        // A project's copy is the project view's: its name and status.
-        Ticket::Project(_) => (
-            ticket.shown(),
-            copy.and_then(|c| linear_state(&json!({ "state": c.get("status") }))),
-            text("content").or_else(|| text("description")),
-            text("url"),
-        ),
-        _ => (
-            ticket.shown(),
-            copy.and_then(linear_state),
-            text("description"),
-            text("url"),
-        ),
-    };
+    let read = ticket.read(copy);
+    let (heading, state, body, url) = (read.heading, read.state.map(mark_of), read.body, read.url);
     json!({
         "heading": heading,
         "title": text("title").or_else(|| text("name")).unwrap_or_default(),

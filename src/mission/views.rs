@@ -994,8 +994,7 @@ static ISSUE_FRONT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^issue/\d+")
 /// The ticket a worktree's branch leads with, as its row shows it, from
 /// the first source `on` takes that finds one (`Source::leading_in_branch`).
 fn ticket_of_branch(branch: &str, on: impl Fn(Source) -> bool) -> Option<String> {
-    Source::ALL
-        .into_iter()
+    Source::all()
         .filter(|s| on(*s))
         .find_map(|s| s.leading_in_branch(branch))
 }
@@ -1272,7 +1271,7 @@ pub fn work_map(
             .max_by_key(|(_, w)| w.path.as_os_str().len())
             .map(|(i, _)| i)
     };
-    let sources_on: Vec<Source> = Source::ALL.into_iter().filter(|s| s.is_on()).collect();
+    let sources_on: Vec<Source> = Source::all().filter(|s| s.is_on()).collect();
     let mut rows: Vec<Placed> = Vec::new();
     let mut taken: Vec<crate::mux::TabId> = Vec::new();
     for (i, w) in all.iter().enumerate() {
@@ -1812,7 +1811,7 @@ mod tests {
             "an issue's branch leads with its number"
         );
         assert_eq!(
-            ticket_of_branch("issue/12-fix-it", |s| s != Source::Github),
+            ticket_of_branch("issue/12-fix-it", |s| s != Source::GITHUB),
             None
         );
         assert_eq!(

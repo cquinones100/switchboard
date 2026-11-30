@@ -871,7 +871,7 @@ The newest 200 closings are kept in `~/.local/state/switchboard/closed.jsonl`, a
 
 ### Plugins
 
-Anything with an API can be a view of its own in mission control: a plugin fetches a list of items, and Enter on one opens its link. A plugin is an executable in any language (no longer a JavaScript module), `~/.config/switchboard/sidebar-plugins/<name>` (a name of lowercase letters, digits and dashes), and only the plugins named under `plugins` in `~/.config/switchboard/sidebar.json` load, each with the options given under its name (`true` for none, `false` to leave it out):
+Anything with an API can be a view of its own in mission control: a plugin fetches a list of items, and Enter on one opens its link. A plugin of this kind, a feed, speaks Switchboard's plugin API (`crates/plugin-api`'s `feed`), as the diff and Notes do. It is an executable in any language (no longer a JavaScript module), `~/.config/switchboard/sidebar-plugins/<name>` (a name of lowercase letters, digits and dashes), and only the plugins named under `plugins` in `~/.config/switchboard/sidebar.json` load, each with the options given under its name (`true` for none, `false` to leave it out):
 
 ```json
 {
@@ -882,7 +882,7 @@ Anything with an API can be a view of its own in mission control: a plugin fetch
 }
 ```
 
-It is run every `intervalSeconds` (five minutes when nothing says), never through a shell, with its options as JSON on its input, and prints its items as JSON: a list, or an object with `items` and, if it likes, `title`, `intervalSeconds` and `sidebar`, which the config's own win over. `sidebar` is how many of its items the sidebar lists under the tabs (none when nothing says): its title in capitals with how many items it has and how many need you ("DEPLOYS 3 ! 1"), its error when its last run failed, and its first items, each marked by its state. Each item has a `title`, and may have an `id`, a `detail` line, a `state` (`attention` marks it as needing you, `active`, or `idle`), a `url` (an `http` or `https` link, which Enter opens) and a `time` in milliseconds:
+It is run every `intervalSeconds` (five minutes when nothing says), never through a shell, with its options as JSON on its input and the version of the protocol it is spoken to in `SWITCHBOARD_PLUGIN_PROTOCOL`, and prints its items as JSON: a list, or an object with `items` and, if it likes, `title`, `intervalSeconds` and `sidebar`, which the config's own win over, or the same object wrapped as the protocol's messages are, `{"protocol": 2, "body": {...}}`, which a build of an older protocol refuses rather than misreads. `sidebar` is how many of its items the sidebar lists under the tabs (none when nothing says): its title in capitals with how many items it has and how many need you ("DEPLOYS 3 ! 1"), its error when its last run failed, and its first items, each marked by its state. Each item has a `title`, and may have an `id`, a `detail` line, a `state` (`attention` marks it as needing you, `active`, or `idle`), a `url` (an `http` or `https` link, which Enter opens) and a `time` in milliseconds:
 
 ```python
 #!/usr/bin/env python3
@@ -901,7 +901,7 @@ print(json.dumps({"title": "Deploys", "items": [
 
 `switchboard platform secret <service>` prints a secret stored with `switchboard platform secret-set <service>`, so no token sits in the config. A run that takes over 30 seconds is killed, and one that fails keeps the items the last good one gave, with its error's first line above them. `r` in a plugin's view asks it again at once. The config is read again whenever it changes.
 
-`github`, built in, lists your open pull requests and the ones waiting on your review, with the GitHub token mission control uses, marking as needing you a review requested of you, or a pull request of yours whose checks failed or that has changes requested; drafts are idle. Its `query` option adds search terms to both searches, such as `org:your-org`.
+`github`, built in and held as any other plugin, lists your open pull requests and the ones waiting on your review, with the GitHub token mission control uses, marking as needing you a review requested of you, or a pull request of yours whose checks failed or that has changes requested; drafts are idle. Its `query` option adds search terms to both searches, such as `org:your-org`.
 
 ## Reading beside your work
 
