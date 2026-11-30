@@ -223,7 +223,11 @@ pub fn run(
     // The PR's branch checked out already (a worktree `wtb` made, or one an
     // earlier title named) is that worktree's work, reused rather than
     // refused by git once the issue is claimed; in the main clone it is
-    // refused here, before anything is written on GitHub.
+    // refused here, before anything is written on GitHub. One whose folder
+    // was deleted is pruned first, so git doesn't refuse its name later.
+    if matches!(on, OnPr::Continue(_)) {
+        worktree::git_ok(&root, &["worktree", "prune"]);
+    }
     if let OnPr::Continue(pr) = &on
         && let Some(held) = worktree::holding_branch(&root, &pr.head)
     {
