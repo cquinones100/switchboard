@@ -70,7 +70,6 @@ impl ViewId {
     pub const AUTOPILOT: ViewId = ViewId("autopilot");
     pub const TICKETS: ViewId = ViewId("tickets");
     pub const INBOX: ViewId = ViewId("inbox");
-    pub const RESOURCES: ViewId = ViewId("resources");
     pub const USAGE: ViewId = ViewId("usage");
     pub const KEYS: ViewId = ViewId("keys");
     pub const SETTINGS: ViewId = ViewId("settings");
@@ -190,7 +189,7 @@ impl ViewId {
         crate::routines::mission_view::ID,
         ViewId::TICKETS,
         ViewId::INBOX,
-        ViewId::RESOURCES,
+        crate::usage::resources_view::ID,
         ViewId::USAGE,
         ViewId::KEYS,
         ViewId::SETTINGS,
@@ -216,7 +215,6 @@ impl ViewId {
             ViewId::AUTOPILOT => "Autopilot",
             ViewId::TICKETS => "Tickets",
             ViewId::INBOX => "Inbox",
-            ViewId::RESOURCES => "Resources",
             ViewId::USAGE => "Usage",
             ViewId::KEYS => "Keys",
             ViewId::SETTINGS => "Settings",
@@ -271,7 +269,6 @@ impl ViewId {
             ViewId::AUTOPILOT => "the note autopilot works, a card for each item",
             ViewId::TICKETS => "your Linear issues by state",
             ViewId::INBOX => "your unread Linear mentions, comments and assignments",
-            ViewId::RESOURCES => "the CPU and memory each tab uses",
             ViewId::USAGE => "today's Claude spend and the rate limits",
             ViewId::KEYS => "every key, by what it is about",
             ViewId::SETTINGS => "turn the workspace's options on and off",
@@ -323,9 +320,6 @@ impl ViewId {
             ViewId::INBOX => {
                 "Newest first, each in the sidebar's notifications too; status changes are left out. Enter offers what the Tickets board does, and marks it read in Linear. Needs Linear; Settings' \"Inbox\" (view_inbox)."
             }
-            ViewId::RESOURCES => {
-                "Every process under a tab's panes counted, the heaviest tab first, read every three seconds only while the view is in front. Enter goes to the tab. Settings' \"Resources\" (view_resources)."
-            }
             ViewId::USAGE => {
                 "Spend at API prices as Claude Code estimates it, interactive sessions only, and when each limit resets; below, today's requests to services outside the computer, then each open Claude session's context, model and age, the fullest first. Settings' \"Usage\" (usage)."
             }
@@ -359,7 +353,6 @@ impl ViewId {
             ViewId::AUTOPILOT => &["mission", "autopilot"],
             ViewId::TICKETS => &["mission", "linear", "ticket"],
             ViewId::INBOX => &["mission", "linear", "inbox"],
-            ViewId::RESOURCES => &["mission", "cpu", "memory", "processes"],
             ViewId::USAGE => &["mission", "claude", "usage", "cost"],
             ViewId::KEYS => &["mission", "help", "keys"],
             ViewId::SETTINGS => &["mission", "settings"],
@@ -407,7 +400,6 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::INBOX => (Group::Day, 4),
         ViewId::NOTIFICATIONS => (Group::Day, 5),
         ViewId::USAGE => (Group::System, 0),
-        ViewId::RESOURCES => (Group::System, 1),
         ViewId::SETTINGS => (Group::System, 2),
         ViewId::KEYS => (Group::System, 3),
         _ => (Group::System, 4),

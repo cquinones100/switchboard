@@ -9,7 +9,7 @@ use super::Routines;
 use super::view;
 use crate::items::{Item, ViewData};
 use crate::mission::Mission;
-use crate::mission::choices::{Choice, Do};
+use crate::mission::choices::{Choice, Ctx, Do};
 use crate::mission::mission_view::{Canvas, MissionView};
 use crate::mission::views::{self, Group, View, ViewId};
 use crate::mux::input::{Key, KeyCode};
@@ -113,7 +113,7 @@ impl MissionView for RoutinesView {
     /// Allowing what its last run needed and running it again, first while
     /// there is something; its last session opened in a tab, once it has
     /// one; run it now, edit, pause or resume, delete.
-    fn item_choices(&self, item: &Item) -> Vec<Choice> {
+    fn item_choices(&self, item: &Item, _ctx: &Ctx<'_>) -> Vec<Choice> {
         let Some(id) = view::id_of(item).map(str::to_string) else {
             return Vec::new();
         };

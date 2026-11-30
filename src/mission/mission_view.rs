@@ -10,7 +10,7 @@
 //! served by the code that names their `ViewId`; each such place asks
 //! `of` first.
 
-use super::choices::Choice;
+use super::choices::{Choice, Ctx};
 use super::views::{Group, View, ViewId};
 use super::{HitBox, Mission};
 use crate::items::{Item, ViewData};
@@ -93,6 +93,12 @@ pub trait MissionView: Sync {
     fn follows_chosen(&self) -> bool {
         false
     }
+    /// Its items put in the order a client shows them, by what that
+    /// client chose (after the `/` filter).
+    fn order(&self, _m: &Mission, _items: &mut [Item]) {}
+    /// What it asks for while a client shows it, such as a reading only
+    /// it needs.
+    fn while_shown(&self, _s: &mut Server) {}
     fn draw(&self, view: &View, m: &Mission, c: Canvas<'_>);
     /// What `i` does on a screen too narrow for its pane beside the list,
     /// in its menu's words, while the pane isn't already in the list's
@@ -105,8 +111,8 @@ pub trait MissionView: Sync {
     ) -> Option<&'static str> {
         None
     }
-    /// Its items' menus.
-    fn item_choices(&self, item: &Item) -> Vec<Choice>;
+    /// Its items' menus, with the tabs and settings they offer from.
+    fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice>;
     /// Whether a notification from it shows its whole text in its menu.
     fn notice_whole(&self) -> bool {
         false
@@ -123,7 +129,8 @@ pub trait MissionView: Sync {
     fn view_acts(&self, _m: &Mission) -> Vec<(&'static str, &'static str)> {
         Vec::new()
     }
-    /// What an option of its `m` menu does (`view_acts`).
+    /// What an option of its `m` menu does (`view_acts`), mission control
+    /// taking the view again after.
     fn view_act(&self, _s: &mut Server, _client: ClientId, _act: &str) {}
     /// A key of its own while it is in front; true when it took it.
     fn key(&self, _s: &mut Server, _client: ClientId, _m: &mut Mission, _k: Key) -> bool {
@@ -133,7 +140,10 @@ pub trait MissionView: Sync {
 
 /// Every view with a module of its own.
 pub fn all() -> &'static [&'static dyn MissionView] {
-    &[&crate::routines::mission_view::RoutinesView]
+    &[
+        &crate::routines::mission_view::RoutinesView,
+        &crate::usage::resources_view::ResourcesView,
+    ]
 }
 
 /// The module of view `id`, once it has one.

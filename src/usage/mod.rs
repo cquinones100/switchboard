@@ -1,8 +1,9 @@
 //! What Switchboard knows of how it is used, on this computer alone: the
 //! keys and commands you use (`habits`, and the `report` of them), what each
-//! tab costs the computer (`resources`), each Claude session's context and
-//! the day's spend and requests (`sessions`, and what UX 2.0's Usage board
-//! draws, `charts`), the tabs that closed (`closed`, with their last
+//! tab costs the computer (`resources`, and mission control's view of it,
+//! `resources_view`), each Claude session's context and the day's spend
+//! and requests (`sessions`, and what UX 2.0's Usage board draws,
+//! `charts`), the tabs that closed (`closed`, with their last
 //! screens, `shots`) and the Reopen view of them and the past Claude
 //! sessions (`reopen`), the settings kept in your own files (`own`), and the views
 //! plugins bring in (`plugins`, with the built-in `github_plugin`).
@@ -25,6 +26,7 @@ pub mod plugins;
 pub mod reopen;
 pub mod report;
 pub mod resources;
+pub mod resources_view;
 pub mod serve;
 pub mod sessions;
 pub mod shots;

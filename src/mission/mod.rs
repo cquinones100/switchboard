@@ -62,9 +62,6 @@
 //! - `reply_box`: the Slack view's reply box (board 108).
 //! - `remind_box`: the reminder's box (board 34): when, what
 //!   for, and the reminder set now.
-//! - `resources_board`: the Resources view as a board: the
-//!   whole computer, each tab's figures and sparklines, the chosen one's
-//!   process tree.
 //! - `relay_board`: the Slack relay view (board 53): which of the relay's
 //!   messages reach you, a choice switch a kind, the presets.
 //! - `settings_board`: the Settings view as a board: the
@@ -97,7 +94,6 @@ pub mod reminders;
 pub mod render;
 pub mod reopen_board;
 pub mod reply_box;
-pub mod resources_board;
 pub mod serve;
 pub mod settings_board;
 pub mod slack_board;
@@ -501,8 +497,8 @@ pub struct Mission {
     /// since: the Notifications view by source then puts it on its newest
     /// notification, under the first heading, as its rows come.
     pub at_top: bool,
-    /// What the Resources view sorts its tabs by (`s`).
-    pub resources_sort: resources_board::Sort,
+    /// What the Resources view sorts its tabs by (its `m` menu).
+    pub resources_sort: crate::usage::resources_view::Sort,
     /// The day the Calendar view shows (YYYY-MM-DD), `h` and `l` moving
     /// it; `None` is today.
     pub calendar_day: Option<String>,
@@ -637,7 +633,7 @@ impl Mission {
             notice_kind: 1,
             unfolded: HashSet::new(),
             at_top: false,
-            resources_sort: resources_board::Sort::default(),
+            resources_sort: crate::usage::resources_view::Sort::default(),
             calendar_day: None,
             slack_clicked: None,
             slack_shown: None,
