@@ -113,7 +113,6 @@ pub struct Day {
     /// The connection taking Slack messages as they're posted, while
     /// `slack_live::wanted`; whether it is up, and why it last went down.
     slack_live: Option<tokio::task::JoinHandle<()>>,
-    slack_live_started: i64,
     /// The sign-in file's modified time as the connection started, so a
     /// token stored anew starts it again.
     slack_live_signed: Option<std::time::SystemTime>,
@@ -1372,12 +1371,10 @@ impl Day {
         // Closed while you're away, as the lookups pause; coming back opens
         // it and catches up.
         let wanted = slack_live::wanted(&dirs.state) && !ctx.away();
-        let now = util::now_ms();
         // One that ended (no app-level token could be read, or it is the
-        // relay's app's) starts again a minute on, so a token stored since
-        // is taken up.
-        let ended = self.slack_live.as_ref().is_some_and(|t| t.is_finished())
-            && now - self.slack_live_started >= MINUTE_MS;
+        // relay's app's) stays ended, asking the Keychain no more, until the
+        // sign-in is stored again, the setting turned off and on, or you
+        // come back from away.
         let signed = std::fs::metadata(slack_user::sign_in_file(&dirs.state))
             .and_then(|m| m.modified())
             .ok();
@@ -1390,10 +1387,9 @@ impl Day {
             self.slack_live_up = false;
             self.slack_live_down = None;
         }
-        let open = self.slack_live.is_some() && !ended;
+        let open = self.slack_live.is_some();
         match (open, wanted) {
             (false, true) => {
-                self.slack_live_started = now;
                 self.slack_live_signed = signed;
                 let tx = ctx.queue();
                 self.slack_live = Some(tokio::spawn(slack_live::run(dirs.clone(), move |live| {
