@@ -172,9 +172,7 @@ pub fn entries(
         add(action, None, false);
     }
     by_action.extend(plugins.iter().map(|p| {
-        let action = Action::Extra(crate::extras::Command::Mission(ViewId::Plugin(
-            p.name.clone(),
-        )));
+        let action = Action::Extra(crate::extras::Command::Mission(ViewId::plugin(&p.name)));
         let (_, tags) = action.palette_note().unwrap_or_default();
         Entry {
             words: format!("Mission control: {}, a sidebar plugin's view", p.title),
@@ -570,13 +568,13 @@ mod tests {
         let all = entries(&Bindings::default(), true, true, &[plugin]);
         let mission = |id: ViewId| Action::Extra(crate::extras::Command::Mission(id));
         for id in ViewId::BUILT_IN.into_iter().filter(|v| v.shows()) {
-            let entry = all.iter().find(|e| e.action == mission(id.clone()));
+            let entry = all.iter().find(|e| e.action == mission(id));
             assert!(entry.is_some(), "no entry for {}", id.title());
             assert!(entry.unwrap().tags.contains("#mission"));
         }
         let deploys = all
             .iter()
-            .find(|e| e.action == mission(ViewId::Plugin("deploys".into())))
+            .find(|e| e.action == mission(ViewId::plugin("deploys")))
             .unwrap();
         assert_eq!(
             deploys.words,

@@ -1758,7 +1758,7 @@ fn board_cards(
     lines: &mut Vec<Line>,
     hits: &mut Vec<HitBox>,
 ) -> Vec<Picture> {
-    let tickets = view.id == ViewId::Tickets;
+    let tickets = view.id == ViewId::TICKETS;
     let (columns, week) = columns.split_at(columns.len().saturating_sub(1));
     let in_group = |group: &str| -> Vec<(usize, &Item)> {
         view.data
@@ -2481,12 +2481,12 @@ pub fn description_beside(m: &Mission) -> Option<(&str, &'static str)> {
 pub fn item_beside(m: &Mission) -> Option<(&Item, &'static str, &'static str)> {
     let view = m.current()?;
     let (field, place, board_at) = match view.id {
-        ViewId::Prs => ("body", crate::views::pr::PLACE, 0),
-        ViewId::Tickets => ("description", crate::views::ticket::PLACE, 0),
-        ViewId::Autopilot => ("plan", PLAN_PLACE, PILOT_BOARD_AT),
+        ViewId::PRS => ("body", crate::views::pr::PLACE, 0),
+        ViewId::TICKETS => ("description", crate::views::ticket::PLACE, 0),
+        ViewId::AUTOPILOT => ("plan", PLAN_PLACE, PILOT_BOARD_AT),
         _ => return None,
     };
-    let is_a_board = view.columns().is_some() || view.id == ViewId::Autopilot;
+    let is_a_board = view.columns().is_some() || view.id == ViewId::AUTOPILOT;
     let board_with_the_pane =
         is_a_board && view.data.setup.is_none() && view.loaded && m.laid().0 as usize >= board_at;
     if !board_with_the_pane {
@@ -2776,7 +2776,7 @@ fn list(
         .head
         .get("note")
         .and_then(serde_json::Value::as_str)
-        .filter(|_| view.id == ViewId::Slack)
+        .filter(|_| view.id == ViewId::SLACK)
     {
         for w in text::wrap(note, cols.saturating_sub(4)) {
             lines.push(
@@ -2797,7 +2797,7 @@ fn list(
         return;
     }
     if let Some(counts) = snap.notice_counts.as_ref()
-        && view.id == ViewId::Notifications
+        && view.id == ViewId::NOTIFICATIONS
     {
         notice_board(view, counts, cols, rows, m, top_row, lines, hits);
         return;
@@ -2805,7 +2805,7 @@ fn list(
     if data.items.is_empty() {
         if data.error.is_none() {
             let empty = data.empty.clone().unwrap_or_else(|| match view.id {
-                ViewId::WorkMap => views::work_map_empty(),
+                ViewId::WORK_MAP => views::work_map_empty(),
                 _ => "Nothing here.".into(),
             });
             for w in text::wrap(&empty, cols.saturating_sub(4)) {
@@ -2820,8 +2820,8 @@ fn list(
         return;
     }
     // `i`'s output over the list, whether the board or the list is drawn.
-    if view.id == ViewId::Landing
-        && m.alone.contains(&ViewId::Landing)
+    if view.id == ViewId::LANDING
+        && m.alone.contains(&ViewId::LANDING)
         && cols < LANDING_OUTPUT_AT
         && let Some(landing) = m
             .chosen_item()
@@ -2832,7 +2832,7 @@ fn list(
         lines.extend(landing_output_over(landing, cols, budget, m));
         return;
     }
-    if view.id == ViewId::Landing && stage_board_fits(view, cols, snap.now_secs * 1000) {
+    if view.id == ViewId::LANDING && stage_board_fits(view, cols, snap.now_secs * 1000) {
         stage_rows(view, cols, rows, m, top_row, lines, hits);
         return;
     }
@@ -2978,7 +2978,7 @@ fn list(
     let now = jiff::Timestamp::from_second(snap.now_secs)
         .unwrap_or_default()
         .to_zoned(snap.tz.clone());
-    let when_w = if view.id == ViewId::Notifications {
+    let when_w = if view.id == ViewId::NOTIFICATIONS {
         shown
             .iter()
             .map(|(_, i)| width(&notice_when(i, &now, cols >= DATED_FROM)))
@@ -3019,7 +3019,7 @@ fn list(
         let mut row = Row::default();
         // A source's heading in the Notifications view, open or folded,
         // and a sub-heading under one.
-        if view.id == ViewId::Notifications
+        if view.id == ViewId::NOTIFICATIONS
             && (super::history::group_heading(item).is_some() || super::history::is_part(item))
         {
             let count = item
@@ -3159,7 +3159,7 @@ fn list(
         row.put(item.title.clone(), name)
             .put("  ", Style::new())
             .put(detail, fg(theme.dim));
-        let at = if view.id == ViewId::Notifications {
+        let at = if view.id == ViewId::NOTIFICATIONS {
             notice_when(item, &now, cols >= DATED_FROM)
         } else {
             when(item, snap.now_secs)
@@ -3865,7 +3865,7 @@ fn landing_detail(
             let parsed = footer_key(key);
             let pointed = parsed
                 .is_some_and(|k| m.hover == Some(Spot::Key(k)) || m.focus == Some(Focus::Key(k)));
-            let lit = pointed || (key == "i" && m.alone.contains(&ViewId::Landing));
+            let lit = pointed || (key == "i" && m.alone.contains(&ViewId::LANDING));
             spans.extend(kit::keycap(key, what, lit, m.snap.caps, theme));
             if let Some(k) = parsed {
                 hits.push(HitBox {
@@ -4264,7 +4264,7 @@ fn stage_rows(
 /// Whether the Keys view is drawn as UX 2.0's board (`keys_board`): with
 /// UX 2.0, room for it and a key to show.
 pub fn keys_board_shown(m: &Mission, v: &View, cols: usize) -> bool {
-    v.id == ViewId::Keys
+    v.id == ViewId::KEYS
         && cols >= super::keys_board::BOARD_AT
         && v.data.items.iter().any(|i| !views::is_header(i))
         && super::keys_board::fits(&v.data.items, m.laid().1 as usize)
@@ -4287,7 +4287,7 @@ const PLAN_PLACE: &str = "its plan note in Notes";
 /// sections, the footer's keys and `h`/`l` all ask this, so none of them
 /// treats the list as the board.
 pub fn pilot_board_shown(v: &View, cols: usize) -> bool {
-    v.id == ViewId::Autopilot
+    v.id == ViewId::AUTOPILOT
         && cols >= PILOT_BOARD_AT
         && v.loaded
         && v.data.setup.is_none()
@@ -4297,7 +4297,7 @@ pub fn pilot_board_shown(v: &View, cols: usize) -> bool {
 /// Whether the Slack view is drawn as its board: once
 /// something is saved.
 pub fn slack_board_shown(v: &View) -> bool {
-    v.id == ViewId::Slack && v.loaded && v.data.at.is_some()
+    v.id == ViewId::SLACK && v.loaded && v.data.at.is_some()
 }
 
 /// Whether the Settings view is drawn as its board: with the screen
@@ -5480,7 +5480,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         &[("tab", "next view")]
     };
     let close: &[(&str, &str)] = &[("?", "keys"), ("esc", "close")];
-    let panel = view.is_some_and(|v| v.id == ViewId::Settings) && settings_board_shown(m);
+    let panel = view.is_some_and(|v| v.id == ViewId::SETTINGS) && settings_board_shown(m);
     let with = |first: &[(&str, &str)]| {
         let mut out = pairs(first);
         if beside {
@@ -5509,7 +5509,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
     const VIEW: &str = "view actions";
     let filter: &[(&str, &str)] = &[("/", "filter")];
     match m.pane_now() {
-        super::Pane::Panel if view.is_some_and(|v| v.id == ViewId::Slack) => {
+        super::Pane::Panel if view.is_some_and(|v| v.id == ViewId::SLACK) => {
             return with(&[("jk", "section"), ("l", "its messages"), ("m", VIEW)]);
         }
         super::Pane::Panel => return with(&[("jk", "category"), ("Enter", "its options")]),
@@ -5526,24 +5526,27 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
     let Some(view) = view else {
         return with_acts(&[("hjkl", "move")], ACTS, VIEW, filter);
     };
+    if let Some(own) = super::mission_view::of(view.id) {
+        let h = own.hints();
+        return with_acts(h.moves, h.enter, h.menu, h.rest);
+    }
     match view.id {
-        ViewId::Reminders => with_acts(super::reminders::hints(), ACTS, VIEW, &[]),
-        ViewId::Routines => with_acts(&[("jk", "move")], ACTS, VIEW, filter),
-        ViewId::Settings if settings_board_shown(m) => with_acts(
+        ViewId::REMINDERS => with_acts(super::reminders::hints(), ACTS, VIEW, &[]),
+        ViewId::SETTINGS if settings_board_shown(m) => with_acts(
             &[("hl", "category"), ("jk", "option")],
             "its choices",
             VIEW,
             &[("/", "search every category")],
         ),
-        ViewId::Settings => with_acts(&[("jk", "move")], "its choices", VIEW, &[("/", "search")]),
-        ViewId::Relay => with_acts(&[("jk", "move")], "its choices", VIEW, &[("/", "search")]),
-        ViewId::Keys if keys_board_shown(m, view, m.laid().0 as usize) => with_acts(
+        ViewId::SETTINGS => with_acts(&[("jk", "move")], "its choices", VIEW, &[("/", "search")]),
+        ViewId::RELAY => with_acts(&[("jk", "move")], "its choices", VIEW, &[("/", "search")]),
+        ViewId::KEYS if keys_board_shown(m, view, m.laid().0 as usize) => with_acts(
             &[("hl", "group"), ("jk", "key")],
             ACTS,
             VIEW,
             &[("/", "filter keys, words, tags")],
         ),
-        ViewId::Slack if slack_board_shown(view) => {
+        ViewId::SLACK if slack_board_shown(view) => {
             let mut keys = Vec::new();
             let threads = crate::settings::is_on("slack_threads");
             if threads && !super::slack_board::beside(m.laid().0 as usize) {
@@ -5557,12 +5560,12 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             };
             with_acts(&[("jk", "move"), hl], ACTS, VIEW, &keys)
         }
-        ViewId::Landing => {
+        ViewId::LANDING => {
             let narrow = (m.laid().0 as usize) < LANDING_OUTPUT_AT;
             let output = m
                 .chosen_item()
                 .is_some_and(|i| i.data["landing"]["record"]["output"].is_object());
-            let rest: &[(&str, &str)] = match (narrow && output, m.alone.contains(&ViewId::Landing))
+            let rest: &[(&str, &str)] = match (narrow && output, m.alone.contains(&ViewId::LANDING))
             {
                 (true, true) => &[("i", "back to the list")],
                 (true, false) => &[("i", "its last output")],
@@ -5570,14 +5573,14 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             };
             with_acts(&[("jk", "move")], ACTS, VIEW, rest)
         }
-        ViewId::Calendar => with_acts(&[("jk", "events"), ("hl", "day")], ACTS, VIEW, &[]),
-        ViewId::Autopilot if pilot_board_shown(view, m.laid().0 as usize) => with_acts(
+        ViewId::CALENDAR => with_acts(&[("jk", "events"), ("hl", "day")], ACTS, VIEW, &[]),
+        ViewId::AUTOPILOT if pilot_board_shown(view, m.laid().0 as usize) => with_acts(
             &[("hl", "column"), ("jk", "move")],
             ACTS,
             "view actions: its settings, pause",
             &[],
         ),
-        ViewId::Autopilot => with_acts(
+        ViewId::AUTOPILOT => with_acts(
             &[("jk", "move")],
             ACTS,
             "view actions: its settings, pause",
@@ -5585,25 +5588,25 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         ),
         // No letter keys (boards 18, 22): `i` still shows the chosen row's
         // pane on a narrow screen, as the view's menu does.
-        ViewId::Inbox if super::inbox_board::shown(view) => {
+        ViewId::INBOX if super::inbox_board::shown(view) => {
             with_acts(&[("jk", "move")], "actions, marks read", VIEW, filter)
         }
-        ViewId::Reopen if super::reopen_board::shown(view) => with_acts(
+        ViewId::REOPEN if super::reopen_board::shown(view) => with_acts(
             &[("jk", "move")],
             "reopen, forget",
             "view actions: tabs or sessions only",
             filter,
         ),
-        ViewId::Resources => with_acts(
+        ViewId::RESOURCES => with_acts(
             &[("jk", "move")],
             "actions: go to the tab, end a process",
             VIEW,
             filter,
         ),
-        ViewId::Prs | ViewId::Tickets => {
+        ViewId::PRS | ViewId::TICKETS => {
             with_acts(&[("hl", "column"), ("jk", "move")], ACTS, VIEW, &[])
         }
-        ViewId::Usage if m.laid().0 as usize >= super::usage_board::BOARD_AT => {
+        ViewId::USAGE if m.laid().0 as usize >= super::usage_board::BOARD_AT => {
             with_acts(&[("jk", "tab or service")], ACTS, VIEW, filter)
         }
         _ => with_acts(&[("jk", "move")], ACTS, VIEW, filter),
@@ -6080,6 +6083,8 @@ fn tabs_words(tabs: &[TabModel], r: &Rules) -> String {
 /// filter takes a click.
 struct Bar {
     counts: Vec<Span<'static>>,
+    /// Whether the counts are the view's own words, said after its name.
+    own_counts: bool,
     filter: Vec<Span<'static>>,
     filter_hit: bool,
 }
@@ -6109,10 +6114,7 @@ fn header(m: &Mission, mut bar: Bar, cols: usize, lines: &mut Vec<Line>, hits: &
             format!(" · {gridded} views at once"),
             Tone::Dim.style(theme),
         );
-    } else if !bar.counts.is_empty()
-        && m.current()
-            .is_some_and(|v| matches!(v.id, ViewId::Reminders | ViewId::Routines))
-    {
+    } else if !bar.counts.is_empty() && bar.own_counts {
         head.put("   ", Style::new());
         head.spans.extend(std::mem::take(&mut bar.counts));
     }
@@ -6201,20 +6203,16 @@ pub(super) fn bar(m: &Mission, cols: usize, hits: &mut Vec<HitBox>) -> Vec<Line>
             reverse(fg(theme.dim), filter_lit),
         ));
     }
-    // With the Reminders view in front, the bar's right counts them.
-    // And with Routines, them and when the next runs.
-    let counts = match view.filter(|v| matches!(v.id, ViewId::Reminders | ViewId::Routines)) {
-        Some(v) if v.id == ViewId::Routines => {
-            let now = jiff::Timestamp::from_second(snap.now_secs)
-                .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-                .to_zoned(snap.tz.clone());
-            vec![Span::styled(
-                crate::routines::view::bar_words(v, &now),
-                fg(theme.dim),
-            )]
+    // With the Reminders view in front, the bar's right counts them; a
+    // view of its own says its own words.
+    let own_words = view.and_then(|v| super::mission_view::of(v.id)?.header_words(v, m));
+    let own_counts = own_words.is_some() || view.is_some_and(|v| v.id == ViewId::REMINDERS);
+    let counts = match (own_words, view) {
+        (Some(words), _) => vec![Span::styled(words, fg(theme.dim))],
+        (None, Some(v)) if v.id == ViewId::REMINDERS => {
+            vec![Span::styled(super::reminders::bar_words(v), fg(theme.dim))]
         }
-        Some(v) => vec![Span::styled(super::reminders::bar_words(v), fg(theme.dim))],
-        None => vec![Span::styled(
+        _ => vec![Span::styled(
             tabs_words(&snap.tabs, &snap.rules),
             Tone::Dim.style(theme),
         )],
@@ -6222,6 +6220,7 @@ pub(super) fn bar(m: &Mission, cols: usize, hits: &mut Vec<HitBox>) -> Vec<Line>
     let mut lines = Vec::new();
     let bar = Bar {
         counts,
+        own_counts,
         filter,
         filter_hit: filter_stop || (m.filter.is_some() && snap.tab_focus),
     };
@@ -6270,18 +6269,27 @@ pub(super) fn body(
         }
         Some(v) => {
             let pilot_board_shown = pilot_board_shown(v, cols);
-            let ci_shown = v.id == ViewId::Ci
+            let ci_shown = v.id == ViewId::CI
                 && v.loaded
                 && v.data.setup.is_none()
                 && !v.data.items.is_empty();
             let settings_shown =
-                v.id == ViewId::Settings && cols >= super::settings_board::BOARD_AT && v.loaded;
-            let relay_shown = v.id == ViewId::Relay && cols >= super::relay_board::BOARD_AT;
-            let resources_shown = v.id == ViewId::Resources
+                v.id == ViewId::SETTINGS && cols >= super::settings_board::BOARD_AT && v.loaded;
+            let relay_shown = v.id == ViewId::RELAY && cols >= super::relay_board::BOARD_AT;
+            let resources_shown = v.id == ViewId::RESOURCES
                 && cols >= super::resources_board::BOARD_AT
                 && v.loaded
                 && !v.data.items.is_empty();
-            if pilot_board_shown {
+            if let Some(own) = super::mission_view::of(v.id) {
+                let canvas = super::mission_view::Canvas {
+                    cols,
+                    rows,
+                    lines,
+                    hits,
+                    meters,
+                };
+                own.draw(v, m, canvas);
+            } else if pilot_board_shown {
                 pictures = pilot_board(v, cols, rows, m, lines, hits, meters);
             } else if settings_shown {
                 super::settings_board::board(v, m, cols, rows, lines, hits, meters);
@@ -6307,13 +6315,13 @@ pub(super) fn body(
                     }
                     let top = lines.len();
                     let room = rows.saturating_sub(1 + top);
-                    if matches!(v.id, ViewId::Prs | ViewId::Tickets) {
+                    if matches!(v.id, ViewId::PRS | ViewId::TICKETS) {
                         pictures = board_cards(v, columns, cols, room, m, theme, top, lines, hits);
                     } else {
                         board(v, columns, cols, room, m, theme, top, lines, hits);
                     }
                 }
-            } else if v.id == ViewId::Usage
+            } else if v.id == ViewId::USAGE
                 && cols >= super::usage_board::BOARD_AT
                 && super::usage_board::board(v, m, cols, rows, lines, hits, meters)
             {
@@ -6344,7 +6352,7 @@ pub(super) fn body(
                         &snap.all_tabs
                     },
                     side_top: m.side_top(),
-                    thread_open: m.alone.contains(&ViewId::Slack),
+                    thread_open: m.alone.contains(&ViewId::SLACK),
                     failed: snap.slack_thread_failed.as_deref(),
                     files_failed: &snap.slack_files_failed,
                     files_kept: &snap.slack_files_kept,
@@ -6364,11 +6372,9 @@ pub(super) fn body(
                 lines.extend(board);
                 hits.extend(at);
                 meters.extend(images);
-            } else if v.id == ViewId::Reminders {
+            } else if v.id == ViewId::REMINDERS {
                 super::reminders::month(v, m, cols, rows, lines, hits);
-            } else if v.id == ViewId::Routines {
-                crate::routines::view::board(v, m, cols, rows, lines, hits);
-            } else if v.id == ViewId::Calendar && super::calendar::is_day(v) {
+            } else if v.id == ViewId::CALENDAR && super::calendar::is_day(v) {
                 let look = super::calendar::Look {
                     cols,
                     rows: rows.saturating_sub(1 + lines.len()),
@@ -6468,7 +6474,7 @@ pub(super) fn finish(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A Landing view's section heading for a repository landing `way`.
@@ -6589,7 +6595,7 @@ mod tests {
         assert!(then_words(&landing).contains("resolve the merge"));
     }
 
-    fn tab(n: u32, name: &str) -> TabModel {
+    pub(crate) fn tab(n: u32, name: &str) -> TabModel {
         let mut t = TabModel::new(TabId(n), n as usize, name);
         t.claude = Some(SessionRef {
             session_id: "s".into(),
@@ -6599,7 +6605,7 @@ mod tests {
         t
     }
 
-    fn mission(tabs: Vec<TabModel>, views: Vec<View>) -> Mission {
+    pub(crate) fn mission(tabs: Vec<TabModel>, views: Vec<View>) -> Mission {
         let mut m = Mission::new();
         m.snap = Snapshot {
             tabs,
@@ -6639,7 +6645,7 @@ mod tests {
         m
     }
 
-    fn texts(lines: &[Line]) -> Vec<String> {
+    pub(crate) fn texts(lines: &[Line]) -> Vec<String> {
         lines
             .iter()
             .map(|l| l.text().trim_end().to_string())
@@ -7496,7 +7502,7 @@ mod tests {
         far.remind_at = Some(now + 60 * 86_400);
         let tabs = vec![api, web, far];
         let items = crate::mission::reminders::items(&tabs, &rules());
-        let view = list_view(ViewId::Reminders, "Reminders", items);
+        let view = list_view(ViewId::REMINDERS, "Reminders", items);
         let draw_at = |cols: usize, rows: usize| {
             let mut m = mission(tabs.clone(), vec![view.clone()]);
             m.snap.all_tabs = tabs.clone();
@@ -7607,31 +7613,28 @@ mod tests {
             let pairs = hints(&m, None, false, false);
             assert!(has(&pairs, "Enter", "actions") && has(&pairs, "m", "view actions"));
             for id in [
-                ViewId::Reopen,
-                ViewId::Calendar,
-                ViewId::Settings,
-                ViewId::Keys,
-                ViewId::Notifications,
-                ViewId::Inbox,
-                ViewId::Landing,
-                ViewId::Resources,
-                ViewId::Usage,
-                ViewId::WorkMap,
-                ViewId::Ci,
-                ViewId::Prs,
-                ViewId::Slack,
-                ViewId::Reminders,
+                ViewId::REOPEN,
+                ViewId::CALENDAR,
+                ViewId::SETTINGS,
+                ViewId::KEYS,
+                ViewId::NOTIFICATIONS,
+                ViewId::INBOX,
+                ViewId::LANDING,
+                ViewId::RESOURCES,
+                ViewId::USAGE,
+                ViewId::WORK_MAP,
+                ViewId::CI,
+                ViewId::PRS,
+                ViewId::SLACK,
+                ViewId::REMINDERS,
             ] {
-                let mut m = mission(
-                    vec![tab(1, "one")],
-                    vec![list_view(id.clone(), "V", Vec::new())],
-                );
+                let mut m = mission(vec![tab(1, "one")], vec![list_view(id, "V", Vec::new())]);
                 m.view = 1;
                 let pairs = hints(&m, m.current(), false, false);
                 let enter = pairs
                     .iter()
                     .any(|(k, w)| k == "Enter" && w.starts_with("actions"))
-                    || (id == ViewId::Settings && has(&pairs, "Enter", "its choices"));
+                    || (id == ViewId::SETTINGS && has(&pairs, "Enter", "its choices"));
                 assert!(
                     enter
                         && pairs
@@ -7649,277 +7652,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn the_routines_view_draws_its_rows_week_and_pane_at_any_width() {
-        use crate::routines::routine::{Outcome, Routine, Run};
-        use crate::routines::schedule::{Days, Schedule};
-        use std::collections::HashMap;
-        let now_secs = rules().now_secs();
-        let now = jiff::Timestamp::from_second(now_secs)
-            .unwrap()
-            .to_zoned(jiff::tz::TimeZone::UTC);
-        let routine = |id: &str, name: &str, schedule| Routine {
-            id: id.into(),
-            name: name.into(),
-            dir: "/work/api".into(),
-            when: String::new(),
-            schedule,
-            when_missed: crate::routines::WhenMissed::OnWaking,
-            prompt: "Read the new issues and sort them by area.".into(),
-            model: String::new(),
-            tools: vec!["Read".into(), "Glob".into(), "Grep".into()],
-            needs: Vec::new(),
-            paused: false,
-            session: "s1".into(),
-            session_dir: "/work/api".into(),
-            handled: now_secs - 60,
-        };
-        let triage = routine(
-            "r1",
-            "Morning triage",
-            Schedule::Days {
-                days: Days::ALL,
-                at: 8 * 60 + 45,
-            },
-        );
-        let once = routine(
-            "r2",
-            "Ship notes",
-            Schedule::Once {
-                at: now_secs + 7200,
-            },
-        );
-        let runs = HashMap::from([(
-            "r1".to_string(),
-            vec![
-                Run {
-                    due: now_secs - 600,
-                    ran: now_secs - 600,
-                    tab: "9".into(),
-                    secs: 95,
-                    cost: 0.12,
-                    outcome: Outcome::Ran,
-                    words: "Sorted four new issues".into(),
-                },
-                Run {
-                    due: now_secs - 300,
-                    ran: 0,
-                    tab: String::new(),
-                    secs: 0,
-                    cost: 0.0,
-                    outcome: Outcome::Missed,
-                    words: "asleep past 8:45 AM, so skipped".into(),
-                },
-            ],
-        )]);
-        let live = HashMap::new();
-        let facts = crate::routines::view::Facts {
-            now,
-            live: &live,
-            runs: &runs,
-        };
-        let items = crate::routines::view::items(&[triage, once], &facts);
-        let view = list_view(ViewId::Routines, "Routines", items);
-        let mut nine = tab(9, "Morning triage");
-        nine.index = 9;
-        let draw = |cols: usize, pane: bool| {
-            let mut m = mission(vec![nine.clone()], vec![view.clone()]);
-            m.snap.all_tabs = vec![nine.clone()];
-            m.view = 1;
-            m.size = (cols as u16, 44);
-            if pane {
-                m.alone.insert(ViewId::Routines);
-            }
-            let (lines, hits, _, _) = drawn(&m, cols, 44);
-            (texts(&lines).join("\n"), hits)
-        };
-        let (text, hits) = draw(240, false);
-        for want in [
-            "RECURRING",
-            "ONCE",
-            "Morning triage",
-            "Every day at 8:45 AM",
-            "Read, Glob, Grep",
-            "THIS WEEK",
-            "PROMPT",
-            "added to Claude's system prompt",
-            "run now, edit, pause or delete it",
-            "ALLOWED TOOLS",
-            "another tool fails the run, naming it",
-            "HOW IT RUNS",
-            "A headless Claude in its directory, opening no tab.",
-            "RUNS TODAY",
-            "Sorted four new issues",
-            "1m  $0.12",
-            "2 routines · next at",
-            "– missed or still running, so skipped",
-        ] {
-            assert!(text.contains(want), "{want}: {text}");
-        }
-        assert!(
-            text.lines()
-                .any(|l| l.contains("AM  │") || l.contains("PM  │")),
-            "when it runs next at the list's right edge: {text}"
-        );
-        assert!(hits.iter().any(|h| matches!(h.spot, Spot::Index(0))));
-        assert!(hits.iter().any(|h| matches!(h.spot, Spot::Key(_))));
-
-        assert!(
-            hits.iter().any(|h| matches!(h.spot, Spot::Side(_))),
-            "the pane scrolls"
-        );
-
-        // Many routines: the chosen one's rows stay in sight.
-        let many: Vec<Routine> = (0..20)
-            .map(|i| {
-                routine(
-                    &format!("m{i:02}"),
-                    &format!("Routine {i:02}"),
-                    Schedule::Days {
-                        days: Days::ALL,
-                        at: 9 * 60 + i,
-                    },
-                )
-            })
-            .collect();
-        let items = crate::routines::view::items(&many, &facts);
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(ViewId::Routines, "Routines", items)],
-        );
-        m.view = 1;
-        m.size = (240, 30);
-        m.cursor = 19;
-        let (lines, _, _, _) = drawn(&m, 240, 30);
-        let text = texts(&lines).join("\n");
-        assert!(text.contains("▌↻  Routine 19"), "{text}");
-        assert!(
-            text.contains("THIS WEEK"),
-            "the last chosen shows the week: {text}"
-        );
-
-        assert!(!text.contains("tab 9"), "no run names a tab: {text}");
-
-        // Under 160: the rows' schedule goes.
-        let (text, _) = draw(150, false);
-        assert!(text.contains("1m  $0.12"), "{text}");
-        assert!(!text.contains("Every day at 8:45 AM  "), "{text}");
-        assert!(text.contains("PROMPT"), "{text}");
-
-        // Under 140 the pane is behind i.
-        let (text, _) = draw(120, false);
-        assert!(!text.contains("PROMPT"), "{text}");
-        assert!(
-            !text.contains("i the chosen routine"),
-            "no letter keys: {text}"
-        );
-        let (text, _) = draw(120, true);
-        assert!(
-            text.contains("PROMPT") && text.contains("run now, edit, pause or delete it"),
-            "{text}"
-        );
-        assert!(!text.contains("THIS WEEK"), "{text}");
-
-        // A run that reached for a tool off its list: failed, naming it, in
-        // the row's chip, the pane's runs and Enter's keycap (board 29).
-        let mut needing = routine(
-            "r1",
-            "Morning triage",
-            Schedule::Days {
-                days: Days::ALL,
-                at: 8 * 60 + 45,
-            },
-        );
-        needing.needs = vec!["Bash".into()];
-        // A long list of tools, as the starters have, leaves room for it.
-        needing.tools = (0..10)
-            .map(|i| format!("mcp__claude_ai_Slack__slack_tool_{i}"))
-            .collect();
-        let failed = HashMap::from([(
-            "r1".to_string(),
-            vec![Run {
-                due: now_secs - 600,
-                ran: now_secs - 600,
-                tab: String::new(),
-                secs: 22,
-                cost: 0.02,
-                outcome: Outcome::Failed,
-                words: "needs Bash".into(),
-            }],
-        )]);
-        let facts = crate::routines::view::Facts {
-            now: facts.now.clone(),
-            live: &live,
-            runs: &failed,
-        };
-        let items = crate::routines::view::items(&[needing], &facts);
-        let view = list_view(ViewId::Routines, "Routines", items);
-        let mut m = mission(vec![nine.clone()], vec![view]);
-        m.view = 1;
-        m.size = (240, 44);
-        let (lines, _, _, _) = drawn(&m, 240, 44);
-        let text = texts(&lines).join("\n");
-        assert!(
-            text.contains("· failed: needs Bash"),
-            "the row's chip: {text}"
-        );
-        assert!(
-            text.contains("✕ failed: needs Bash"),
-            "the pane's run: {text}"
-        );
-        assert!(
-            text.contains("actions: allow Bash and run it again first"),
-            "{text}"
-        );
-    }
-
-    /// The Reopen view: a closed tab that landed, chosen, with
-    /// its last screen and 41 turns, and a past session.
-    fn reopen_mission() -> (Mission, i64) {
-        use crate::usage::closed::Closing;
-        use crate::usage::shots::{Shot, ShotLine};
-        let now = 1_700_000_000_000;
-        let closing = Closing {
-            at: now - 60_000,
-            name: "api".into(),
-            kind: "closed".into(),
-            path: Some("/w/api".into()),
-            session: Some("s1".into()),
-            lived: 3_600_000,
-            prompt: "make the api answer faster".into(),
-            outcome: "landed a3f1c2e".into(),
-            panes: 2,
-            screen: Some("1-1.json".into()),
-            ..Closing::default()
-        };
-        let sessions = vec![crate::cmd::wt_revive::SessionRow {
-            id: "s1".into(),
-            dir: "/w/api".into(),
-            when: (now - 120_000) / 1000,
-            prompt: String::new(),
-            turns: 41,
-            resume: String::new(),
-        }];
-        let items = crate::usage::reopen::items(
-            &[("s1".into(), closing)],
-            &sessions,
-            &Default::default(),
-            &Default::default(),
-            now,
-            &|_| "today".into(),
-        );
-        let mut m = mission(Vec::new(), vec![list_view(ViewId::Reopen, "Reopen", items)]);
-        m.snap.now_secs = now / 1000;
-        m.snap.reopen_shot = Some(std::sync::Arc::new(Shot {
-            lines: vec![ShotLine {
-                text: "$ cargo test".into(),
-            }],
-        }));
-        m.view = 1;
-        m.cursor = 1;
-        (m, now)
     }
 
     #[test]
@@ -8049,7 +7781,7 @@ mod tests {
             "no letter keys: {:?}",
             t.last()
         );
-        m.alone.insert(ViewId::Reopen);
+        m.alone.insert(ViewId::REOPEN);
         let (lines, _, images, _) = drawn(&m, 120, 40);
         let t = texts(&lines);
         assert!(t.iter().any(|l| l.contains("Reopening brings back")));
@@ -8071,7 +7803,54 @@ mod tests {
         );
     }
 
-    fn list_view(id: ViewId, title: &str, items: Vec<Item>) -> View {
+    /// The Reopen view: a closed tab that landed, chosen, with
+    /// its last screen and 41 turns, and a past session.
+    fn reopen_mission() -> (Mission, i64) {
+        use crate::usage::closed::Closing;
+        use crate::usage::shots::{Shot, ShotLine};
+        let now = 1_700_000_000_000;
+        let closing = Closing {
+            at: now - 60_000,
+            name: "api".into(),
+            kind: "closed".into(),
+            path: Some("/w/api".into()),
+            session: Some("s1".into()),
+            lived: 3_600_000,
+            prompt: "make the api answer faster".into(),
+            outcome: "landed a3f1c2e".into(),
+            panes: 2,
+            screen: Some("1-1.json".into()),
+            ..Closing::default()
+        };
+        let sessions = vec![crate::cmd::wt_revive::SessionRow {
+            id: "s1".into(),
+            dir: "/w/api".into(),
+            when: (now - 120_000) / 1000,
+            prompt: String::new(),
+            turns: 41,
+            resume: String::new(),
+        }];
+        let items = crate::usage::reopen::items(
+            &[("s1".into(), closing)],
+            &sessions,
+            &Default::default(),
+            &Default::default(),
+            now,
+            &|_| "today".into(),
+        );
+        let mut m = mission(Vec::new(), vec![list_view(ViewId::REOPEN, "Reopen", items)]);
+        m.snap.now_secs = now / 1000;
+        m.snap.reopen_shot = Some(std::sync::Arc::new(Shot {
+            lines: vec![ShotLine {
+                text: "$ cargo test".into(),
+            }],
+        }));
+        m.view = 1;
+        m.cursor = 1;
+        (m, now)
+    }
+
+    pub(crate) fn list_view(id: ViewId, title: &str, items: Vec<Item>) -> View {
         View {
             id,
             title: title.into(),
@@ -8121,7 +7900,7 @@ mod tests {
             ),
             progress("p", "#13 Docs", "passing", "9/9", 13),
         ]);
-        list_view(ViewId::Ci, "CI", items)
+        list_view(ViewId::CI, "CI", items)
     }
 
     #[test]
@@ -8150,7 +7929,7 @@ mod tests {
                 "branch": "ci/train-5", "landing": "Switchboard's merge queue",
             } }));
         let items = views::ci_sections(&[failing, github, train, stuck]);
-        let mut m = mission(Vec::new(), vec![list_view(ViewId::Ci, "CI", items)]);
+        let mut m = mission(Vec::new(), vec![list_view(ViewId::CI, "CI", items)]);
         m.view = 1;
         let text = texts(&screen(&m, 200, 30).0);
         let line = |words: &str| {
@@ -8310,9 +8089,9 @@ mod tests {
         let mut m = mission(
             vec![tab(1, "api")],
             vec![
-                list_view(ViewId::WorkMap, "Work map", vec![]),
-                list_view(ViewId::Prs, "PRs", vec![]),
-                list_view(ViewId::Settings, "Settings", vec![]),
+                list_view(ViewId::WORK_MAP, "Work map", vec![]),
+                list_view(ViewId::PRS, "PRs", vec![]),
+                list_view(ViewId::SETTINGS, "Settings", vec![]),
             ],
         );
         m.view = 2;
@@ -8338,11 +8117,11 @@ mod tests {
 
     fn work_views() -> Vec<View> {
         vec![
-            list_view(ViewId::Landing, "Landing", vec![]),
-            list_view(ViewId::Autopilot, "Autopilot", vec![]),
-            list_view(ViewId::Routines, "Routines", vec![]),
-            list_view(ViewId::WorkMap, "Work map", vec![]),
-            list_view(ViewId::Reopen, "Reopen", vec![]),
+            list_view(ViewId::LANDING, "Landing", vec![]),
+            list_view(ViewId::AUTOPILOT, "Autopilot", vec![]),
+            list_view(crate::routines::mission_view::ID, "Routines", vec![]),
+            list_view(ViewId::WORK_MAP, "Work map", vec![]),
+            list_view(ViewId::REOPEN, "Reopen", vec![]),
         ]
     }
 
@@ -8351,10 +8130,10 @@ mod tests {
         let mut m = mission(
             vec![tab(1, "api")],
             vec![
-                list_view(ViewId::WorkMap, "Work map", vec![]),
-                list_view(ViewId::Prs, "PRs", vec![]),
-                list_view(ViewId::Settings, "Settings", vec![]),
-                list_view(ViewId::Keys, "Keys", vec![]),
+                list_view(ViewId::WORK_MAP, "Work map", vec![]),
+                list_view(ViewId::PRS, "PRs", vec![]),
+                list_view(ViewId::SETTINGS, "Settings", vec![]),
+                list_view(ViewId::KEYS, "Keys", vec![]),
             ],
         );
         let text = |m: &Mission| {
@@ -8401,7 +8180,7 @@ mod tests {
         let items = super::super::relay_board::items(&[], None);
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Relay, "Slack relay", items)],
+            vec![list_view(ViewId::RELAY, "Slack relay", items)],
         );
         m.view = 1;
         let text = texts(&screen(&m, 79, 30).0).join("\n");
@@ -8417,7 +8196,7 @@ mod tests {
         let items = views::settings_items(&[]);
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Settings, "Settings", items)],
+            vec![list_view(ViewId::SETTINGS, "Settings", items)],
         );
         m.view = 1;
         let (lines, _) = screen(&m, 100, 20);
@@ -8448,7 +8227,7 @@ mod tests {
             .unwrap();
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Settings, "Settings", items.clone())],
+            vec![list_view(ViewId::SETTINGS, "Settings", items.clone())],
         );
         m.view = 1;
         m.size = (160, 48);
@@ -8556,7 +8335,7 @@ mod tests {
             item(2, "In review", "failure"),
             item(3, "Approved", "pending"),
         ];
-        let mut m = mission(Vec::new(), vec![list_view(ViewId::Prs, "PRs", items)]);
+        let mut m = mission(Vec::new(), vec![list_view(ViewId::PRS, "PRs", items)]);
         m.view = 1;
         m.cursor = 1;
         let (lines, hits) = screen(&m, 180, 30);
@@ -8614,7 +8393,7 @@ mod tests {
         let item = Item::new("1", "#1 PR 1")
             .group("In review")
             .data(serde_json::json!({ "pr": { "number": 1 }, "author": "ana", "body": body }));
-        let mut m = mission(vec![], vec![list_view(ViewId::Prs, "PRs", vec![item])]);
+        let mut m = mission(vec![], vec![list_view(ViewId::PRS, "PRs", vec![item])]);
         m.view = 1;
         m.cursor = 0;
         m.size = (160, 20);
@@ -8695,7 +8474,7 @@ mod tests {
             item(2040, "train 3 · CI 6m", "switchboard-queue"),
             item(208, "GitHub's · 3rd", "github-queue"),
         ];
-        let mut m = mission(Vec::new(), vec![list_view(ViewId::Prs, "PRs", items)]);
+        let mut m = mission(Vec::new(), vec![list_view(ViewId::PRS, "PRs", items)]);
         m.view = 1;
         m.cursor = 1;
         let mut lines = Vec::new();
@@ -8742,7 +8521,7 @@ mod tests {
         ];
         let mut working = tab(3, "settings");
         working.pr = Some(1);
-        let mut m = mission(vec![working], vec![list_view(ViewId::Prs, "PRs", items)]);
+        let mut m = mission(vec![working], vec![list_view(ViewId::PRS, "PRs", items)]);
         m.view = 1;
         m.cursor = 1;
         let columns = crate::sources::prboard::COLUMNS;
@@ -8843,7 +8622,7 @@ mod tests {
         ];
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Tickets, "Tickets", items)],
+            vec![list_view(ViewId::TICKETS, "Tickets", items)],
         );
         m.snap.side_keys = "C-M-S-h C-M-S-l".into();
         m.view = 1;
@@ -9015,7 +8794,7 @@ mod tests {
             }));
         for (id, title, item, columns, head, edge) in [
             (
-                ViewId::Prs,
+                ViewId::PRS,
                 "PRs",
                 pr,
                 crate::sources::prboard::COLUMNS,
@@ -9023,7 +8802,7 @@ mod tests {
                 "╭ #1  ",
             ),
             (
-                ViewId::Tickets,
+                ViewId::TICKETS,
                 "Tickets",
                 ticket,
                 crate::sources::tickets::COLUMNS,
@@ -9116,7 +8895,7 @@ mod tests {
         ];
         let mut m = mission(
             vec![tab(4, "AB-2")],
-            vec![list_view(ViewId::Tickets, "Tickets", items)],
+            vec![list_view(ViewId::TICKETS, "Tickets", items)],
         );
         m.view = 1;
         m.cursor = 0;
@@ -9207,7 +8986,7 @@ mod tests {
             i
         };
         let items = vec![item(1, "In review"), item(2, "Merged"), item(3, "Merged")];
-        let mut m = mission(Vec::new(), vec![list_view(ViewId::Prs, "PRs", items)]);
+        let mut m = mission(Vec::new(), vec![list_view(ViewId::PRS, "PRs", items)]);
         m.cursor = 2;
         let columns = crate::sources::prboard::COLUMNS;
         let (mut lines, mut hits) = (Vec::new(), Vec::new());
@@ -9266,7 +9045,7 @@ mod tests {
         let columns = crate::sources::prboard::COLUMNS;
         let last = columns[columns.len() - 2];
         let items = vec![item(1, columns[0]), item(2, last)];
-        let mut m = mission(Vec::new(), vec![list_view(ViewId::Prs, "PRs", items)]);
+        let mut m = mission(Vec::new(), vec![list_view(ViewId::PRS, "PRs", items)]);
         let draw = |m: &Mission| {
             let (mut l, mut h) = (Vec::new(), Vec::new());
             board_cards(
@@ -9341,7 +9120,7 @@ mod tests {
     fn a_table_heads_its_columns_and_totals_them_at_the_bottom() {
         let mut row = Item::new("@1", "1 build").target(crate::items::Target::Tab(TabId(1)));
         row.cells = vec!["1 build".into(), "93.0".into(), "1.2G".into(), "14".into()];
-        let mut view = list_view(ViewId::Resources, "Resources", vec![row]);
+        let mut view = list_view(ViewId::RESOURCES, "Resources", vec![row]);
         view.data.columns = crate::usage::resources::columns();
         view.data.footer = vec!["All tabs".into(), "93.0".into(), "1.2G".into(), "14".into()];
         let mut m = mission(Vec::new(), vec![view]);
@@ -9422,7 +9201,7 @@ mod tests {
         let tab_of = |p: PaneId| Some((TabId(p.0), p.0 as usize, format!("tab {}", p.0)));
         resources::with_slots(&mut data, &board.kinds(|_| 1), tab_of, now);
         let view = View {
-            id: ViewId::Resources,
+            id: ViewId::RESOURCES,
             title: "Resources".into(),
             data,
             loaded: true,
@@ -9525,7 +9304,7 @@ mod tests {
         };
         let data = resources::view(&tabs, Some(&list), Some(1), &history, Some(&top));
         let view = View {
-            id: ViewId::Resources,
+            id: ViewId::RESOURCES,
             title: "Resources".into(),
             data,
             loaded: true,
@@ -9666,7 +9445,7 @@ mod tests {
             .unwrap();
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Autopilot, "Autopilot", list)],
+            vec![list_view(ViewId::AUTOPILOT, "Autopilot", list)],
         );
         m.view = 1;
         m.cursor = last as isize;
@@ -9701,7 +9480,7 @@ mod tests {
         );
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Autopilot, "Autopilot", list)],
+            vec![list_view(ViewId::AUTOPILOT, "Autopilot", list)],
         );
         m.snap.now_secs = now;
         m.view = 1;
@@ -9748,7 +9527,7 @@ mod tests {
             .unwrap();
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Autopilot, "Autopilot", list)],
+            vec![list_view(ViewId::AUTOPILOT, "Autopilot", list)],
         );
         m.view = 1;
         m.cursor = chosen as isize;
@@ -9789,7 +9568,7 @@ mod tests {
         );
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Autopilot, "Autopilot", list)],
+            vec![list_view(ViewId::AUTOPILOT, "Autopilot", list)],
         );
         m.view = 1;
         let text = texts(&drawn(&m, 200, 30).0);
@@ -9853,7 +9632,7 @@ mod tests {
         let (no_plan, plan_missing) = (at_title("Port the PR board"), at_title("1. Third"));
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Autopilot, "Autopilot", list)],
+            vec![list_view(ViewId::AUTOPILOT, "Autopilot", list)],
         );
         m.view = 1;
         m.size = (200, 30);
@@ -9988,7 +9767,7 @@ mod tests {
         );
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Autopilot, "Autopilot", list)],
+            vec![list_view(ViewId::AUTOPILOT, "Autopilot", list)],
         );
         m.view = 1;
         m.size = (200, 30);
@@ -10031,7 +9810,7 @@ mod tests {
             .unwrap();
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Autopilot, "Autopilot", list)],
+            vec![list_view(ViewId::AUTOPILOT, "Autopilot", list)],
         );
         m.view = 1;
         m.size = (200, 40);
@@ -10147,7 +9926,7 @@ mod tests {
         ];
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Notifications, "Notifications", items)],
+            vec![list_view(ViewId::NOTIFICATIONS, "Notifications", items)],
         );
         m.view = 1;
         let text = texts(&screen(&m, 80, 12).0);
@@ -10203,7 +9982,7 @@ mod tests {
         let mut m = mission(
             Vec::new(),
             vec![list_view(
-                ViewId::Notifications,
+                ViewId::NOTIFICATIONS,
                 "Notifications",
                 rows(None),
             )],
@@ -10295,7 +10074,7 @@ mod tests {
         let mut m = mission(
             Vec::new(),
             vec![list_view(
-                ViewId::Notifications,
+                ViewId::NOTIFICATIONS,
                 "Notifications",
                 rows(&["Inbox"]),
             )],
@@ -10375,7 +10154,7 @@ mod tests {
         let last = items.len() - 1;
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Landing, "Landing", items)],
+            vec![list_view(ViewId::LANDING, "Landing", items)],
         );
         m.view = 1;
         m.cursor = last as isize;
@@ -10407,7 +10186,7 @@ mod tests {
         let last = items.len() - 1;
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Landing, "Landing", items)],
+            vec![list_view(ViewId::LANDING, "Landing", items)],
         );
         m.view = 1;
         m.cursor = last as isize;
@@ -10548,7 +10327,7 @@ mod tests {
         ];
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Landing, "Landing", items)],
+            vec![list_view(ViewId::LANDING, "Landing", items)],
         );
         m.view = 1;
         m.cursor = 1;
@@ -10678,7 +10457,7 @@ mod tests {
             !text.contains("test line 30") && text.contains("i  its last output here"),
             "{text}"
         );
-        m.alone.insert(ViewId::Landing);
+        m.alone.insert(ViewId::LANDING);
         let text = texts(&screen(&m, 130, 50).0).join("\n");
         assert!(
             text.contains("test line 30 ... ok") && !text.contains("leak check"),
@@ -10690,7 +10469,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::Landing)
+            .find(|v| v.id == ViewId::LANDING)
             .unwrap();
         landing.data.items[1].data["landing"]["record"]["output"]["of"] = "tests".into();
         let text = texts(&screen(&t, 160, 50).0).join("\n");
@@ -10712,7 +10491,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::Landing)
+            .find(|v| v.id == ViewId::LANDING)
             .unwrap();
         let root = crate::paths::home().join("code/api/.claude/worktrees/stable-ids");
         landing.data.items[1].data["landing"]["root"] = root.to_string_lossy().into();
@@ -10743,7 +10522,7 @@ mod tests {
         ];
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Landing, "Landing", items)],
+            vec![list_view(ViewId::LANDING, "Landing", items)],
         );
         m.view = 1;
         let (lines, _) = screen(&m, 140, 20);
@@ -10819,7 +10598,7 @@ mod tests {
         ];
         let mut f = mission(
             Vec::new(),
-            vec![list_view(ViewId::Landing, "Landing", more)],
+            vec![list_view(ViewId::LANDING, "Landing", more)],
         );
         f.view = 1;
         let (flines, _) = screen(&f, 140, 30);
@@ -10888,7 +10667,7 @@ mod tests {
         let mut m = mission(
             Vec::new(),
             vec![list_view(
-                ViewId::Landing,
+                ViewId::LANDING,
                 "Landing",
                 vec![ours, in_train, merging, stuck, waiting, landed],
             )],
@@ -10952,7 +10731,7 @@ mod tests {
             }));
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Tickets, "Tickets", vec![item])],
+            vec![list_view(ViewId::TICKETS, "Tickets", vec![item])],
         );
         m.view = 1;
         m.size = (160, 20);
@@ -10991,7 +10770,7 @@ mod tests {
             }));
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Tickets, "Tickets", vec![item])],
+            vec![list_view(ViewId::TICKETS, "Tickets", vec![item])],
         );
         m.snap.rules.scroll_bars = true;
         m.view = 1;
@@ -11051,7 +10830,7 @@ mod tests {
             .unwrap();
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Autopilot, "Autopilot", list)],
+            vec![list_view(ViewId::AUTOPILOT, "Autopilot", list)],
         );
         m.view = 1;
         m.size = (160, 30);
@@ -11226,7 +11005,7 @@ mod tests {
         let items = charts::items(base, &model);
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::Usage, "Usage", items.clone())],
+            vec![list_view(ViewId::USAGE, "Usage", items.clone())],
         );
         m.view = 1;
         m.size = (160, 40);
@@ -11401,7 +11180,7 @@ mod tests {
             easy: false,
         };
         let items = keymap::items(&bindings, shown, &counts);
-        let mut view = list_view(ViewId::Keys, "Keys", items.clone());
+        let mut view = list_view(ViewId::KEYS, "Keys", items.clone());
         view.data.head = keymap::head(&counts, true);
         let mut m = mission(Vec::new(), vec![view]);
         m.view = 1;
@@ -11474,7 +11253,7 @@ mod tests {
             easy: false,
         };
         let items = keymap::items(&bindings, shown, &counts);
-        let mut view = list_view(ViewId::Keys, "Keys", items.clone());
+        let mut view = list_view(ViewId::KEYS, "Keys", items.clone());
         view.data.head = keymap::head(&counts, true);
         let mut m = mission(Vec::new(), vec![view]);
         m.view = 1;

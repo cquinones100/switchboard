@@ -672,7 +672,7 @@ mod tests {
         let items = views::settings_items(&own);
         let last = items.iter().rposition(|i| !views::is_header(i)).unwrap();
         let view = View {
-            id: views::ViewId::Settings,
+            id: views::ViewId::SETTINGS,
             title: "Settings".into(),
             data: crate::items::ViewData {
                 items: items.clone(),
@@ -700,7 +700,7 @@ mod tests {
             .position(|i| i.id == "setting:slack_reply")
             .unwrap();
         let view = View {
-            id: views::ViewId::Settings,
+            id: views::ViewId::SETTINGS,
             title: "Settings".into(),
             data: crate::items::ViewData {
                 items: items.clone(),

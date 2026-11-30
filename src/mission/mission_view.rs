@@ -1,0 +1,147 @@
+//! A mission control view as a module of its own: what it is called and
+//! where the list of views puts it, the data it shows, how it is drawn,
+//! what the list says of it, its items' menus and its own `m` menu, and
+//! what those do, all in the one `MissionView` it implements, which
+//! `all` lists. The rest of mission control (`render`, `serve`, `choices`,
+//! `nav`) asks the view in front through it rather than naming the view,
+//! so a view comes and goes with its module, a plugin's included.
+//!
+//! The views not yet moved to a module of their own are still drawn and
+//! served by the code that names their `ViewId`; each such place asks
+//! `of` first.
+
+use super::choices::Choice;
+use super::views::{Group, View, ViewId};
+use super::{HitBox, Mission};
+use crate::items::{Item, ViewData};
+
+use super::render::Image;
+use crate::mux::input::Key;
+use crate::mux::server::{ClientId, Server};
+use crate::sidebar::render::Line;
+use crate::ui::kit::Tone;
+
+/// Where a view is drawn: the screen's size, the lines above it already
+/// there, and what it adds.
+pub struct Canvas<'a> {
+    pub cols: usize,
+    pub rows: usize,
+    pub lines: &'a mut Vec<Line>,
+    pub hits: &'a mut Vec<HitBox>,
+    pub meters: &'a mut Vec<Image>,
+}
+
+/// The keys mission control's footer names on a view's list, in the
+/// canvas's words: those that move, what Enter and `m` open, and the rest.
+pub struct Hints {
+    pub moves: &'static [(&'static str, &'static str)],
+    pub enter: &'static str,
+    pub menu: &'static str,
+    pub rest: &'static [(&'static str, &'static str)],
+}
+
+impl Default for Hints {
+    fn default() -> Self {
+        Hints {
+            moves: &[("jk", "move")],
+            enter: "actions",
+            menu: "view actions",
+            rest: &[("/", "filter")],
+        }
+    }
+}
+
+/// One view of mission control.
+pub trait MissionView: Sync {
+    fn id(&self) -> ViewId;
+    /// Its name in the list of views and the header.
+    fn title(&self) -> &'static str;
+    /// M-p's words for it, after "Mission control: <title>, ".
+    fn about(&self) -> &'static str;
+    /// More on it than `about`, for the palette's preview.
+    fn detail(&self) -> &'static str;
+    /// Its tags in M-p: `#github` and `#linear` take it out while that
+    /// service is off.
+    fn tags(&self) -> &'static [&'static str];
+    /// Its group in the list of views and its place there.
+    fn place(&self) -> (Group, u8);
+    /// What it shows, from what the server already holds; `None` while
+    /// it is off.
+    fn data(&self, s: &Server) -> Option<ViewData>;
+    /// What the list of views says of it: how many, and in what tone (0
+    /// says nothing).
+    fn nav(&self, view: &View) -> (usize, Tone);
+    /// What the header says of it after its name.
+    fn header_words(&self, _view: &View, _m: &Mission) -> Option<String> {
+        None
+    }
+    /// The keys the footer names on its list.
+    fn hints(&self) -> Hints {
+        Hints::default()
+    }
+    /// The notifications' source whose notifications are its items
+    /// (`notices::view_of`).
+    fn notices(&self) -> Option<&'static str> {
+        None
+    }
+    /// Whether its sections stand side by side, where Tab goes section to
+    /// section.
+    fn side_by_side(&self) -> bool {
+        false
+    }
+    /// Whether the cursor follows the chosen item as its rows move.
+    fn follows_chosen(&self) -> bool {
+        false
+    }
+    fn draw(&self, view: &View, m: &Mission, c: Canvas<'_>);
+    /// What `i` does on a screen too narrow for its pane beside the list,
+    /// in its menu's words, while the pane isn't already in the list's
+    /// place.
+    fn alone_label(
+        &self,
+        _m: &Mission,
+        _cols: usize,
+        _chosen: Option<&Item>,
+    ) -> Option<&'static str> {
+        None
+    }
+    /// Its items' menus.
+    fn item_choices(&self, item: &Item) -> Vec<Choice>;
+    /// Whether a notification from it shows its whole text in its menu.
+    fn notice_whole(&self) -> bool {
+        false
+    }
+    /// What the notifications' history says an option of an item's menu
+    /// led to, when not the option's own words.
+    fn said(&self, _act: &str) -> Option<&'static str> {
+        None
+    }
+    /// What an option of an item's menu does (`Do::View`), with what to
+    /// say after.
+    fn act(&self, s: &mut Server, client: ClientId, item: &str, act: &str) -> Option<String>;
+    /// Its own options in its `m` menu: each label and what it does.
+    fn view_acts(&self, _m: &Mission) -> Vec<(&'static str, &'static str)> {
+        Vec::new()
+    }
+    /// What an option of its `m` menu does (`view_acts`).
+    fn view_act(&self, _s: &mut Server, _client: ClientId, _act: &str) {}
+    /// A key of its own while it is in front; true when it took it.
+    fn key(&self, _s: &mut Server, _client: ClientId, _m: &mut Mission, _k: Key) -> bool {
+        false
+    }
+}
+
+/// Every view with a module of its own.
+pub fn all() -> &'static [&'static dyn MissionView] {
+    &[&crate::routines::mission_view::RoutinesView]
+}
+
+/// The module of view `id`, once it has one.
+pub fn of(id: ViewId) -> Option<&'static dyn MissionView> {
+    all().iter().copied().find(|v| v.id() == id)
+}
+
+/// The module whose items are the notifications of `source`.
+pub fn of_notices(source: &str) -> Option<&'static dyn MissionView> {
+    all().iter().copied().find(|v| v.notices() == Some(source))
+}

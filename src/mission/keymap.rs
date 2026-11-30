@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn a_filter_matches_a_key_or_a_tag_and_leaves_out_the_empty_headings() {
         let view = View {
-            id: ViewId::Keys,
+            id: ViewId::KEYS,
             title: "Keys".into(),
             data: ViewData {
                 items: items(&Bindings::default(), ALL, &HashMap::new()),

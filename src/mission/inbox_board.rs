@@ -58,7 +58,7 @@ const FOOT: &str = "Read, archived and snoozed ones stay in Linear.";
 
 /// Whether the board draws the view: UX 2.0's, read, with notifications.
 pub fn shown(view: &View) -> bool {
-    view.id == ViewId::Inbox
+    view.id == ViewId::INBOX
         && view.loaded
         && view.data.setup.is_none()
         && !view.data.items.is_empty()
@@ -736,7 +736,7 @@ pub fn board(
     };
     let chosen = m.chosen_item();
     // Under PANE_AT the ticket shows in the list's place while `i` holds it.
-    let ticket_alone = !wide && m.alone.contains(&ViewId::Inbox) && chosen.is_some();
+    let ticket_alone = !wide && m.alone.contains(&ViewId::INBOX) && chosen.is_some();
     if ticket_alone {
         hits.push(HitBox::in_place(top));
     }
@@ -871,7 +871,7 @@ mod tests {
         m.snap.rules = rules();
         m.snap.now_secs = NOW_MS / 1000;
         m.snap.views = vec![View {
-            id: ViewId::Inbox,
+            id: ViewId::INBOX,
             title: "Inbox".into(),
             data: ViewData {
                 items,
@@ -1074,7 +1074,7 @@ mod tests {
         );
         assert!(line_with(&texts, "ABC-140").contains("Ana assigned"));
         assert!(!line_with(&texts, "ABC-140").contains("to you by"));
-        m.alone.insert(ViewId::Inbox);
+        m.alone.insert(ViewId::INBOX);
         let (texts, _, _) = draw(&m, 120);
         assert!(
             !texts.iter().any(|l| l.contains("TODAY")),

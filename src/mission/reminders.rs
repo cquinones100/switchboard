@@ -477,7 +477,7 @@ pub fn month(
         } else {
             cols.saturating_sub(2)
         },
-        beside || m.alone.contains(&ViewId::Reminders),
+        beside || m.alone.contains(&ViewId::REMINDERS),
     );
     let mut out: Vec<GridRow> = Vec::new();
     if pane_w > 0 {

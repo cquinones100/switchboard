@@ -1269,10 +1269,10 @@ pub fn views(now_ms: i64) -> Vec<Value> {
         views::view_json(&view, &options, acts)
     };
     vec![
-        made(ViewId::Landing, "Landing", landing, vec![]),
+        made(ViewId::LANDING, "Landing", landing, vec![]),
         views::autopilot_json(
             made(
-                ViewId::Autopilot,
+                ViewId::AUTOPILOT,
                 "Autopilot",
                 autopilot,
                 vec![(views::PAUSE, views::pause_kind(true))],
@@ -1280,7 +1280,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             autopilot_run(now_ms, false),
         ),
         made(
-            ViewId::Prs,
+            ViewId::PRS,
             "PRs",
             prs,
             vec![
@@ -1292,7 +1292,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             ],
         ),
         made(
-            ViewId::Ci,
+            ViewId::CI,
             "CI",
             ci,
             vec![
@@ -1306,7 +1306,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             ],
         ),
         made(
-            ViewId::Notifications,
+            ViewId::NOTIFICATIONS,
             "Notifications",
             notifications,
             vec![],
@@ -1384,7 +1384,7 @@ fn usage(now_ms: i64) -> Value {
         ..Model::default()
     };
     let view = View {
-        id: ViewId::Usage,
+        id: ViewId::USAGE,
         title: "Usage".into(),
         data: ViewData {
             items: charts::items(vec![Item::new("spent", "$14.20 today")], &model),

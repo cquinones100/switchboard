@@ -33,12 +33,12 @@ use crate::usage::sessions::{self, LIMIT_FULL};
 /// would list it for a client with no view kept in front, but Autopilot,
 /// listed while autopilot is stopped too, as one kept in front is.
 pub const SHOWN: [ViewId; 6] = [
-    ViewId::Landing,
-    ViewId::Autopilot,
-    ViewId::Prs,
-    ViewId::Ci,
-    ViewId::Notifications,
-    ViewId::Usage,
+    ViewId::LANDING,
+    ViewId::AUTOPILOT,
+    ViewId::PRS,
+    ViewId::CI,
+    ViewId::NOTIFICATIONS,
+    ViewId::USAGE,
 ];
 
 /// How many of today's tabs by spend the Usage view lists.
@@ -178,7 +178,7 @@ pub struct Group<'a> {
 /// (Autopilot's heading) left out, as the phone's list says it.
 pub fn groups(view: &View) -> Vec<Group<'_>> {
     let items = view.data.items.iter().filter(|i| !views::is_summary(i));
-    let columns = if view.id == ViewId::Autopilot {
+    let columns = if view.id == ViewId::AUTOPILOT {
         Some(&AUTOPILOT_ORDER[..])
     } else {
         view.columns()
@@ -245,7 +245,7 @@ pub fn groups(view: &View) -> Vec<Group<'_>> {
 /// where they stand, Landing's in its own tone and what landed passed,
 /// else by its state.
 pub fn mark(view: &ViewId, item: &Item) -> (&'static str, &'static str) {
-    if *view == ViewId::Ci {
+    if *view == ViewId::CI {
         return match views::ci_state(item) {
             "running" => ("⠹", "working"),
             "passing" => ("✓", "passed"),
@@ -254,8 +254,8 @@ pub fn mark(view: &ViewId, item: &Item) -> (&'static str, &'static str) {
     }
     match item.state {
         State::Attention => ("●", "needs"),
-        State::Active if *view == ViewId::Landing => ("▲", "landing"),
-        State::Idle if *view == ViewId::Landing => ("✓", "passed"),
+        State::Active if *view == ViewId::LANDING => ("▲", "landing"),
+        State::Idle if *view == ViewId::LANDING => ("✓", "passed"),
         State::Active => ("●", "working"),
         State::Idle => ("○", "idle"),
     }
@@ -581,7 +581,7 @@ mod tests {
             }
         }
         items.extend(tabs);
-        let v = view(ViewId::Autopilot, items);
+        let v = view(ViewId::AUTOPILOT, items);
         let made = view_json(&v, &|_| Vec::new(), Vec::new());
         let run = json!({ "on": true, "paused": false, "slots": 3 });
         let out = autopilot_json(made, run.clone());
@@ -598,7 +598,7 @@ mod tests {
     #[test]
     fn items_go_under_their_headings_and_columns() {
         let ci = view(
-            ViewId::Ci,
+            ViewId::CI,
             views::ci_sections(&[
                 Item::new("a", "#92").data(json!({"ci": {"state": "passing"}})),
                 Item::new("b", "#90")
@@ -612,10 +612,10 @@ mod tests {
         assert_eq!(g[0].items[0].id, "b");
         assert_eq!(g[1].title, "Passing");
         assert_eq!(line(&ci), "1 failing · 1 passing");
-        assert_eq!(mark(&ViewId::Ci, g[0].items[0]), ("✕", "failed"));
+        assert_eq!(mark(&ViewId::CI, g[0].items[0]), ("✕", "failed"));
         let columns = crate::sources::prboard::COLUMNS;
         let prs = view(
-            ViewId::Prs,
+            ViewId::PRS,
             vec![
                 Item::new("late", "#2").group(columns[columns.len() - 1]),
                 Item::new("early", "#1").group(columns[0]),
@@ -629,7 +629,7 @@ mod tests {
                 empty: Some("Nothing is landing.".into()),
                 ..ViewData::default()
             },
-            ..view(ViewId::Landing, Vec::new())
+            ..view(ViewId::LANDING, Vec::new())
         };
         assert_eq!(line(&empty), "Nothing is landing.");
     }
@@ -666,7 +666,7 @@ mod tests {
         let items = charts::items(vec![Item::new("spent", "$14.20 today")], &model);
         View {
             loaded: true,
-            ..view(ViewId::Usage, items)
+            ..view(ViewId::USAGE, items)
         }
     }
 
@@ -732,7 +732,7 @@ mod tests {
         assert_eq!(limits[2]["tone"], "passed");
         let loading = View {
             loaded: false,
-            ..view(ViewId::Usage, Vec::new())
+            ..view(ViewId::USAGE, Vec::new())
         };
         let u = usage_json(&loading, 1_000, &none);
         assert_eq!(u["line"], "Loading…");

@@ -440,8 +440,8 @@ fn draw_cell(
         // were left on, the board's own way of showing where it is.
         let view = m.snap.views.get(at.wrapping_sub(1));
         let boarded = view.is_some_and(|v| match v.id {
-            ViewId::Settings => render::settings_board_shown(m),
-            ViewId::Keys => render::keys_board_shown(m, v, w),
+            ViewId::SETTINGS => render::settings_board_shown(m),
+            ViewId::KEYS => render::keys_board_shown(m, v, w),
             _ => false,
         });
         m.cursor = if boarded { saved } else { -100 };
@@ -455,10 +455,10 @@ fn draw_cell(
         let mut hits = Vec::new();
         let mut meters = Vec::new();
         match view {
-            Some(v) if v.id == ViewId::Usage && v.loaded => {
+            Some(v) if v.id == ViewId::USAGE && v.loaded => {
                 usage(m, v, w, h, &mut lines, &mut hits, &mut meters)
             }
-            Some(v) if v.id == ViewId::Calendar && super::calendar::is_day(v) => {
+            Some(v) if v.id == ViewId::CALENDAR && super::calendar::is_day(v) => {
                 calendar(m, v, w, h, &mut lines, &mut hits)
             }
             _ => {
@@ -506,7 +506,7 @@ fn label(m: &Mission, view: Option<&View>, w: usize, focused: bool) -> Line {
     let mut title = view.map_or("Tabs", views::bar_title).to_uppercase();
     // The Calendar on another day than today names it.
     if let Some(day) = view
-        .filter(|v| v.id == ViewId::Calendar)
+        .filter(|v| v.id == ViewId::CALENDAR)
         .and(m.calendar_day.as_deref())
         .and_then(|d| d.parse::<jiff::civil::Date>().ok())
     {
@@ -514,7 +514,7 @@ fn label(m: &Mission, view: Option<&View>, w: usize, focused: bool) -> Line {
         title = format!("{title} · {day}");
     }
     // Another day than today counts its events, none of them "left".
-    let other_day = m.calendar_day.is_some() && view.is_some_and(|v| v.id == ViewId::Calendar);
+    let other_day = m.calendar_day.is_some() && view.is_some_and(|v| v.id == ViewId::CALENDAR);
     let words = match view.filter(|_| other_day) {
         Some(v) => {
             let n = v
@@ -563,15 +563,15 @@ fn dim_line(text: &str, w: usize, theme: &Theme) -> Line {
 pub fn hidden(view: &View, item: &crate::items::Item, rows: usize, today: bool) -> bool {
     match view.id {
         // A board with no room for a card shows none of its items.
-        ViewId::Prs | ViewId::Tickets if !render::cards_fit(rows) => true,
-        ViewId::Prs | ViewId::Tickets if !render::week_row_fits(rows) => view
+        ViewId::PRS | ViewId::TICKETS if !render::cards_fit(rows) => true,
+        ViewId::PRS | ViewId::TICKETS if !render::week_row_fits(rows) => view
             .columns()
             .and_then(|c| c.last())
             .is_some_and(|week| item.group.as_deref() == Some(*week)),
-        ViewId::Calendar if super::calendar::is_day(view) => {
+        ViewId::CALENDAR if super::calendar::is_day(view) => {
             (today && item.state == State::Idle) || item.group.as_deref() == Some("All day")
         }
-        ViewId::Usage if view.loaded => {
+        ViewId::USAGE if view.loaded => {
             let session = crate::usage::sessions::is_session_row(item);
             !session && (!item.id.starts_with("tab:") || item.detail == "nothing today")
         }
@@ -1074,7 +1074,7 @@ mod tests {
         m.snap.now_secs = 1_767_268_800; // 2026-01-01 12:00 UTC
         m.snap.views = vec![
             view(
-                ViewId::Calendar,
+                ViewId::CALENDAR,
                 "Calendar",
                 vec![
                     event(
@@ -1108,17 +1108,17 @@ mod tests {
                 ],
             ),
             view(
-                ViewId::Slack,
+                ViewId::SLACK,
                 "Slack",
                 (1..=5).map(|n| message(n, n == 3)).collect(),
             ),
             view(
-                ViewId::Inbox,
+                ViewId::INBOX,
                 "Inbox",
                 vec![Item::new("a", "Fix the build"), Item::new("b", "Ship it")],
             ),
             view(
-                ViewId::Usage,
+                ViewId::USAGE,
                 "Usage",
                 vec![
                     Item::new("spent", "Spent today $8.41").data(json!({ "model": model })),
@@ -1235,7 +1235,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::Calendar)
+            .find(|v| v.id == ViewId::CALENDAR)
             .unwrap();
         calendar.data.error = Some("Out of date: the feed failed".into());
         let (lines, ..) = drawn(&mut stale, 125, 24);
@@ -1256,7 +1256,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::Usage)
+            .find(|v| v.id == ViewId::USAGE)
             .unwrap();
         usage.data.items.retain(|i| i.id != "tab:tab:2");
         let (lines, ..) = drawn(&mut filtered, 125, 24);
@@ -1280,7 +1280,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::Inbox)
+            .find(|v| v.id == ViewId::INBOX)
             .unwrap();
         inbox.data.items.reverse();
         m.next_cell(1);
@@ -1315,7 +1315,7 @@ mod tests {
         assert!(!m.passes_over(&items[1]), "a tab's row");
         // A heading Enter acts on (the Work map's) stays a row to rest on.
         m.snap.views.push(View {
-            id: ViewId::WorkMap,
+            id: ViewId::WORK_MAP,
             title: "Work map".into(),
             data: crate::items::ViewData {
                 items: vec![views::header("repo:app", "app", 1)],
@@ -1330,7 +1330,7 @@ mod tests {
         assert_eq!(m.place_of("work-map"), Some(m.snap.views.len()));
         // A board's week row, which a short cell leaves out, is no stop.
         let board = View {
-            id: ViewId::Prs,
+            id: ViewId::PRS,
             title: "PRs".into(),
             data: crate::items::ViewData::default(),
             loaded: true,
@@ -1377,7 +1377,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::Usage)
+            .find(|v| v.id == ViewId::USAGE)
             .unwrap();
         let mut model: Model =
             serde_json::from_value(usage.data.items[0].data["model"].clone()).unwrap();

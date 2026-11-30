@@ -831,7 +831,7 @@ mod tests {
 
     fn view(items: Vec<Item>) -> View {
         View {
-            id: views::ViewId::Relay,
+            id: views::ViewId::RELAY,
             title: "Slack relay".into(),
             data: crate::items::ViewData {
                 items,

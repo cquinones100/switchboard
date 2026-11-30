@@ -21,6 +21,7 @@
 
 pub mod form;
 pub mod headless;
+pub mod mission_view;
 pub mod routine;
 pub mod schedule;
 pub mod serve;
@@ -131,20 +132,6 @@ pub enum RoutinesEvent {
         started: i64,
         answer: Result<headless::Reply, String>,
     },
-}
-
-/// What a routine's menu does (`mission::choices::Do::Routine`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Act {
-    RunNow,
-    /// Its session opened in a tab, `claude --resume`.
-    OpenSession,
-    /// The tools its last run needed added to its own, and run again.
-    AllowNeeded,
-    Edit,
-    Pause,
-    Resume,
-    Delete,
 }
 
 /// The commands for the palette, `mux::keys::Action::Routines`.

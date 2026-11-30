@@ -69,13 +69,15 @@ pub const ORDER: [&str; 14] = [
 /// that a view lists names its view here and lists no choices of its own.
 /// The kinds no view lists as an item are `NO_VIEW`'s.
 pub fn view_of(source: &str) -> Option<ViewId> {
+    if let Some(own) = crate::mission::mission_view::of_notices(source) {
+        return Some(own.id());
+    }
     match source {
-        "slack" => Some(ViewId::Slack),
-        "inbox" => Some(ViewId::Inbox),
-        "meeting" => Some(ViewId::Calendar),
-        "ci" => Some(ViewId::Ci),
-        "prs" => Some(ViewId::Prs),
-        "routines" => Some(ViewId::Routines),
+        "slack" => Some(ViewId::SLACK),
+        "inbox" => Some(ViewId::INBOX),
+        "meeting" => Some(ViewId::CALENDAR),
+        "ci" => Some(ViewId::CI),
+        "prs" => Some(ViewId::PRS),
         _ => None,
     }
 }
@@ -801,7 +803,7 @@ mod tests {
         );
         assert_eq!(
             view_of("ci"),
-            Some(ViewId::Ci),
+            Some(ViewId::CI),
             "a failing default branch is the CI view's"
         );
         // Every kind says whose item it is, or that it is no view's.

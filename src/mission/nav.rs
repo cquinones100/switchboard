@@ -115,37 +115,32 @@ fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
     // A view of things to deal with says how many; one of settings,
     // figures or keys says nothing.
     let (n, tone) = match view.id {
-        ViewId::Ci => (
+        id if let Some(v) = super::mission_view::of(id) => v.nav(view),
+        ViewId::CI => (
             items.filter(|i| views::ci_state(i) == "failing").count(),
             Tone::Failed,
         ),
-        ViewId::Reminders => (items.count(), Tone::Needs),
+        ViewId::REMINDERS => (items.count(), Tone::Needs),
         // By source, its notifications whatever is folded or split.
-        ViewId::Notifications => (
+        ViewId::NOTIFICATIONS => (
             super::history::held(&view.data.items).unwrap_or_else(|| items.count()),
             Tone::Accent,
         ),
-        ViewId::Inbox | ViewId::Slack => (items.count(), Tone::Accent),
-        ViewId::WorkMap
-        | ViewId::Reopen
-        | ViewId::Prs
-        | ViewId::Landing
-        | ViewId::Autopilot
-        | ViewId::Routines
-        | ViewId::Tickets => (items.count(), Tone::Dim),
-        ViewId::Calendar
-        | ViewId::Relay
-        | ViewId::Resources
-        | ViewId::Usage
-        | ViewId::Keys
-        | ViewId::Settings
-        | ViewId::Plugin(_) => (0, Tone::Dim),
+        ViewId::INBOX | ViewId::SLACK => (items.count(), Tone::Accent),
+        ViewId::WORK_MAP
+        | ViewId::REOPEN
+        | ViewId::PRS
+        | ViewId::LANDING
+        | ViewId::AUTOPILOT
+        | ViewId::TICKETS => (items.count(), Tone::Dim),
+        // Calendar, the relay, Resources, Usage, Keys, Settings, a plugin's.
+        _ => (0, Tone::Dim),
     };
     if n == 0 {
         return None;
     }
     let words = match view.id {
-        ViewId::Ci if !short => format!("{n} failing"),
+        ViewId::CI if !short => format!("{n} failing"),
         _ => n.to_string(),
     };
     Some((words, tone))

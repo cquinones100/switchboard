@@ -85,8 +85,8 @@ impl Facts {
 pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
     let mut out: Vec<(String, Whole)> = Vec::new();
     let mut add = |label: &str, act: Whole| out.push((label.to_string(), act));
-    match id {
-        None | Some(ViewId::WorkMap) => {
+    match id.copied() {
+        None | Some(ViewId::WORK_MAP) => {
             if !f.merged.is_empty() {
                 add(
                     "Close every merged tab…",
@@ -98,7 +98,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 Whole::Do(Do::Press(Action::NextNeedsYou)),
             );
         }
-        Some(ViewId::Slack) => {
+        Some(ViewId::SLACK) => {
             let messages: Vec<Item> = shown
                 .iter()
                 .filter(|i| i.data.get("message").is_some())
@@ -124,7 +124,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 );
             }
         }
-        Some(ViewId::Relay) => {
+        Some(ViewId::RELAY) => {
             for (label, preset) in [
                 ("Send everything", Preset::Everything),
                 ("Send only what needs me", Preset::NeedsMe),
@@ -133,7 +133,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 add(label, Whole::Do(Do::RelayPreset(preset)));
             }
         }
-        Some(ViewId::Prs) if f.github => {
+        Some(ViewId::PRS) if f.github => {
             add(
                 "Read every PR again now",
                 Whole::Refresh(crate::sources::PRS),
@@ -143,14 +143,14 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 Whole::Do(Do::Open("https://github.com/pulls/review-requested".into())),
             );
         }
-        Some(ViewId::Ci) if f.github => {
+        Some(ViewId::CI) if f.github => {
             add("Read CI again now", Whole::Refresh(crate::sources::CI));
             let runs = main_runs(items);
             if !runs.is_empty() {
                 add("Re-run main's failed jobs…", Whole::RerunMain(runs));
             }
         }
-        Some(ViewId::Landing) if f.github => {
+        Some(ViewId::LANDING) if f.github => {
             let mut queues: Vec<&str> = items
                 .iter()
                 .filter_map(|i| i.data.pointer("/queue/queueUrl")?.as_str())
@@ -166,7 +166,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 add(&label, Whole::Do(Do::Open(url.to_string())));
             }
         }
-        Some(ViewId::Tickets) => {
+        Some(ViewId::TICKETS) => {
             if f.linear {
                 add(
                     "Read tickets again now",
@@ -339,7 +339,7 @@ mod tests {
         );
         let shown = [message("a", "C1", "1.0")];
         assert_eq!(
-            labels(&of(Some(&ViewId::Slack), &shown, &shown, &f)),
+            labels(&of(Some(&ViewId::SLACK), &shown, &shown, &f)),
             [
                 "Dismiss every message shown",
                 "Mark every message shown read in Slack",
@@ -347,11 +347,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(&of(Some(&ViewId::Relay), &[], &[], &f)),
+            labels(&of(Some(&ViewId::RELAY), &[], &[], &f)),
             ["Send everything", "Send only what needs me", "Quiet"]
         );
         assert_eq!(
-            labels(&of(Some(&ViewId::Prs), &[], &[], &f)),
+            labels(&of(Some(&ViewId::PRS), &[], &[], &f)),
             [
                 "Read every PR again now",
                 "Open the PRs waiting on your review on GitHub"
@@ -359,18 +359,18 @@ mod tests {
         );
         let ci = [main_ci("acme/app", "77")];
         assert_eq!(
-            labels(&of(Some(&ViewId::Ci), &ci, &ci, &f)),
+            labels(&of(Some(&ViewId::CI), &ci, &ci, &f)),
             ["Read CI again now", "Re-run main's failed jobs…"]
         );
         let landing = [Item::new("q", "q")
             .data(json!({ "queue": { "queueUrl": "https://github.com/acme/app/queue/main" } }))];
         assert_eq!(
-            labels(&of(Some(&ViewId::Landing), &landing, &landing, &f)),
+            labels(&of(Some(&ViewId::LANDING), &landing, &landing, &f)),
             ["Open the merge queue on GitHub"]
         );
         let tickets = [ticket()];
         assert_eq!(
-            labels(&of(Some(&ViewId::Tickets), &tickets, &tickets, &f)),
+            labels(&of(Some(&ViewId::TICKETS), &tickets, &tickets, &f)),
             [
                 "Read tickets again now",
                 "Shape a new ticket in Linear…",
@@ -386,7 +386,7 @@ mod tests {
             linear: false,
             ..on()
         };
-        for id in [ViewId::Prs, ViewId::Ci, ViewId::Landing, ViewId::Tickets] {
+        for id in [ViewId::PRS, ViewId::CI, ViewId::LANDING, ViewId::TICKETS] {
             let items = [main_ci("acme/app", "77"), ticket()];
             assert!(
                 of(Some(&id), &items, &items, &f).is_empty(),
@@ -400,7 +400,7 @@ mod tests {
             ..f
         };
         assert_eq!(
-            labels(&of(Some(&ViewId::Tickets), &[], &[], &notes)),
+            labels(&of(Some(&ViewId::TICKETS), &[], &[], &notes)),
             ["Shape a new ticket as a note's item…"]
         );
     }
@@ -417,7 +417,7 @@ mod tests {
         }));
         let other = message("c", "C2", "5.0");
         let shown = [row.clone(), other.clone()];
-        let list = of(Some(&ViewId::Slack), &shown, &shown, &f);
+        let list = of(Some(&ViewId::SLACK), &shown, &shown, &f);
         let Whole::Do(Do::SlackDismiss(dismissed)) = &list[0].1 else {
             panic!("{list:?}");
         };
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(list[2].1, Whole::CheckSlack { down: false });
         f.slack_down = true;
         f.slack_mark_read = false;
-        let list = of(Some(&ViewId::Slack), &[], &[], &f);
+        let list = of(Some(&ViewId::SLACK), &[], &[], &f);
         assert_eq!(labels(&list), ["Check Slack again"]);
         assert_eq!(list[0].1, Whole::CheckSlack { down: true });
     }
@@ -446,7 +446,7 @@ mod tests {
             main_ci("acme/lib", "9"),
             Item::new("pr", "a PR").data(json!({ "ci": { "checks": [{ "run": "5" }] } })),
         ];
-        let list = of(Some(&ViewId::Ci), &items, &items, &on());
+        let list = of(Some(&ViewId::CI), &items, &items, &on());
         assert_eq!(
             list[1].1,
             Whole::RerunMain(vec![
@@ -456,7 +456,7 @@ mod tests {
         );
         // Nothing of main's failing: nothing to run again.
         assert_eq!(
-            labels(&of(Some(&ViewId::Ci), &items[3..], &[], &on())),
+            labels(&of(Some(&ViewId::CI), &items[3..], &[], &on())),
             ["Read CI again now"]
         );
     }
@@ -482,7 +482,7 @@ mod tests {
                 ..on()
             };
             let items = [ticket()];
-            let list = of(Some(&ViewId::Tickets), &items, &items, &f);
+            let list = of(Some(&ViewId::TICKETS), &items, &items, &f);
             assert_eq!(list[1].0, label);
             assert_eq!(
                 list[1].1,
@@ -496,7 +496,7 @@ mod tests {
         // With no front pane in a repository, nothing to shape in.
         let f = Facts { dir: None, ..on() };
         assert_eq!(
-            labels(&of(Some(&ViewId::Tickets), &[], &[], &f)),
+            labels(&of(Some(&ViewId::TICKETS), &[], &[], &f)),
             ["Read tickets again now"]
         );
     }
