@@ -137,6 +137,21 @@ pub fn open_issue_rows(repo: &github::Repo, issues: Vec<github::OpenIssue>) -> V
         .collect()
 }
 
+/// An issue's state in words and where it stands: open, closed as done
+/// or as not planned, as the ticket view says it.
+pub fn state_of(issue: &serde_json::Value) -> Option<(String, super::Standing)> {
+    use super::Standing;
+    let state = issue.get("state").and_then(serde_json::Value::as_str)?;
+    let reason = issue
+        .get("state_reason")
+        .and_then(serde_json::Value::as_str);
+    Some(match (state, reason) {
+        ("open", _) => ("open".into(), Standing::Open),
+        (_, Some("not_planned")) => ("closed: not planned".into(), Standing::Dropped),
+        _ => ("closed".into(), Standing::Done),
+    })
+}
+
 /// GitHub issues, as the source they are.
 pub struct GitHub;
 

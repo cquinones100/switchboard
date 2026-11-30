@@ -30,7 +30,7 @@ impl Plugin for GitHub {
 
     fn feed(&self, _view: &str, options: &Value) -> Result<Feed, String> {
         let timeout = super::plugins::TIMEOUT;
-        crate::util::block_on(async {
+        super::plugins::wait_for(async {
             tokio::time::timeout(timeout, fetch(options))
                 .await
                 .map_err(|_| anyhow!("it took over {}s", timeout.as_secs()))?

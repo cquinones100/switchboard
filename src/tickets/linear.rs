@@ -369,6 +369,19 @@ fn assigned_of(data: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A Linear ticket's state, by its name, and where it stands, by its type.
+pub fn state_of(issue: &Value) -> Option<(String, super::Standing)> {
+    use super::Standing;
+    let name = issue.pointer("/state/name").and_then(Value::as_str)?;
+    let standing = match issue.pointer("/state/type").and_then(Value::as_str) {
+        Some("completed") => Standing::Done,
+        Some("canceled") => Standing::Dropped,
+        Some("started") => Standing::Working,
+        _ => Standing::Open,
+    };
+    Some((name.to_string(), standing))
+}
+
 /// Linear, as the source it is.
 pub struct Linear;
 

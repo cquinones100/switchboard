@@ -421,13 +421,15 @@ impl Names {
         // PR's; a Linear ID read from the branch's name may be no ticket at
         // all (`patch-1`), so the PR's title names the tab until Linear
         // confirms it.
-        let issue_pending = matches!(ticket, Some(Ticket::Issue { .. })) && title.is_none();
+        let issue_pending =
+            ticket.as_ref().is_some_and(Ticket::named_before_its_title) && title.is_none();
         let named_by_ticket = ticket.is_some() && title.is_some();
         let untitled =
             (!named_by_ticket && !issue_pending).then(|| label::facts_label(&window, None));
+        let number = ticket.as_ref().and_then(Ticket::number);
         let label = match (&ticket, &title, &pr_title) {
-            (Some(Ticket::Issue { number, .. }), Some(title), _) => {
-                label::issue_label(*number, title)
+            (Some(_), Some(title), _) if let Some(number) = number => {
+                label::issue_label(number, title)
             }
             (Some(t), Some(title), _) => {
                 label::facts_label(&window, Some((t.short().as_str(), title.as_str())))

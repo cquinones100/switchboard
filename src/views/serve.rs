@@ -551,10 +551,6 @@ impl Views {
         tab: TabId,
         dir: &std::path::Path,
     ) -> Option<String> {
-        let linear = |t: Ticket| match t {
-            Ticket::Linear(id) => Some(id),
-            _ => None,
-        };
         let names = || {
             let t = ctx.tab(tab)?;
             t.opts
@@ -564,7 +560,7 @@ impl Views {
                 .or_else(|| tickets::linear::id_in_name(&ctx.tab_label_without_pr_title(tab)))
         };
         tickets::linear::id_for_dir(dir)
-            .or_else(|| Self::chosen_ticket(ctx, tab).and_then(linear))
+            .or_else(|| Self::chosen_ticket(ctx, tab).and_then(Ticket::linear_id))
             .or_else(names)
     }
 

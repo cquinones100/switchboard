@@ -435,6 +435,62 @@ impl Ticket {
         }
     }
 
+    /// Linear ticket's ID, `None` for any other ticket.
+    pub fn linear_id(self) -> Option<String> {
+        match self {
+            Ticket::Linear(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The number the tab's label names it by, `#12 <title>`: an issue's.
+    pub fn number(&self) -> Option<u64> {
+        match self {
+            Ticket::Issue { number, .. } => Some(*number),
+            _ => None,
+        }
+    }
+
+    /// Whether a tab started for it keeps its directory's name until its
+    /// title is known, never taking the PR's: an issue's, which is known
+    /// to be one, while a Linear ID read from a branch may be none.
+    pub fn named_before_its_title(&self) -> bool {
+        matches!(self, Ticket::Issue { .. })
+    }
+
+    /// It as read from `copy`, the copy its view last read or a lookup
+    /// holds (a Linear ticket's fields, a project's, or a GitHub issue's).
+    pub fn read(&self, copy: Option<&serde_json::Value>) -> Read {
+        let text = |k: &str| {
+            copy.and_then(|c| c.get(k))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+        match self {
+            Ticket::Issue { number, .. } => Read {
+                heading: format!("Issue #{number}"),
+                state: copy.and_then(github::state_of),
+                body: text("body"),
+                url: text("html_url").or_else(|| self.url()),
+            },
+            // A project's copy is the project view's: its name and status.
+            Ticket::Project(_) => Read {
+                heading: self.shown(),
+                state: copy.and_then(|c| {
+                    linear::state_of(&serde_json::json!({ "state": c.get("status") }))
+                }),
+                body: text("content").or_else(|| text("description")),
+                url: text("url"),
+            },
+            Ticket::Linear(_) => Read {
+                heading: self.shown(),
+                state: copy.and_then(linear::state_of),
+                body: text("description"),
+                url: text("url"),
+            },
+        }
+    }
+
     /// Its view, `switchboard ticket-view` run on this terminal.
     pub fn view(self) -> ExitCode {
         match self {
@@ -584,6 +640,25 @@ pub fn first_on(found: Vec<Ticket>) -> Option<Ticket> {
 /// source, since you named it: the first any source finds.
 pub fn in_name(name: &str) -> Option<Ticket> {
     Source::all().find_map(|s| s.in_name(name))
+}
+
+/// A ticket as its copy reads: what to head it with, its state, its text
+/// and its link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub heading: String,
+    pub state: Option<(String, Standing)>,
+    pub body: Option<String>,
+    pub url: Option<String>,
+}
+
+/// Where a ticket stands, whatever its source calls it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Open,
+    Working,
+    Done,
+    Dropped,
 }
 
 /// The words of choosing a tab's ticket from a source's.

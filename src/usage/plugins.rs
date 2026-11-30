@@ -112,7 +112,7 @@ impl api::Plugin for Exec {
     }
 
     fn feed(&self, _view: &str, options: &Value) -> Result<Feed, String> {
-        crate::util::block_on(run_exec(&self.path, options, TIMEOUT)).map_err(|e| format!("{e:#}"))
+        wait_for(run_exec(&self.path, options, TIMEOUT)).map_err(|e| format!("{e:#}"))
     }
 }
 
@@ -321,7 +321,22 @@ pub async fn run_exec(path: &Path, options: &Value, timeout: Duration) -> Result
         });
     }
     let stdout = &output.stdout[..output.stdout.len().min(MAX_OUTPUT)];
-    feed::read(&String::from_utf8_lossy(stdout)).map_err(|e| anyhow!("{e}"))
+    // Output that doesn't read says why in its own words; one of a newer
+    // protocol says so.
+    feed::read(&String::from_utf8_lossy(stdout)).map_err(|e| match e {
+        api::Refused::Unreadable(why) => anyhow!(why),
+        newer => anyhow!("{newer}"),
+    })
+}
+
+/// Runs `future` to its end from a feed's blocking thread: on the runtime
+/// the thread belongs to, so a feed shares the server's HTTPS client, else
+/// on one of its own.
+pub fn wait_for<F: std::future::Future>(future: F) -> F::Output {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(future),
+        Err(_) => crate::util::block_on(future),
+    }
 }
 
 /// Runs a feed, whichever kind, off the server's task.
