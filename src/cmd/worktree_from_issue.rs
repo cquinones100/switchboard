@@ -185,26 +185,25 @@ pub fn run(
     }
     // An open PR of yours already closing the issue is where its work goes
     // on; a request that fails fails the start, as the issue's own does.
-    let mut on = issues::wait_for(closing_prs(&repo, number))
-        .map(|(me, prs)| on_pr(prs, &me))
-        .map_err(|e| e.to_string())?;
+    let (me, mut prs) = issues::wait_for(closing_prs(&repo, number)).map_err(|e| e.to_string())?;
     // A PR closing several issues is the work of the one its branch was
     // started for, as this clone recorded it or its `issue/<number>-` name
-    // says: another of them starts a branch of its own, as before.
-    if let OnPr::Continue(pr) = &on
-        && (issue_of_branch(&root, &pr.head)
+    // says, never this one's to continue.
+    prs.retain(|pr| {
+        let for_another = issue_of_branch(&root, &pr.head)
             .is_some_and(|other| !other.eq_ignore_ascii_case(&issue.reference()))
             || crate::tickets::github::issue_number_of_branch(&pr.head)
-                .is_some_and(|n| n != number))
-    {
-        on = OnPr::New;
-    }
-    // The PR's branch is fetched from, tracks and is pushed to `origin`,
-    // so where origin is another repository (a fork's clone, the issue the
+                .is_some_and(|n| n != number);
+        !for_another
+    });
+    // A PR's branch is fetched from, tracks and is pushed to `origin`, so
+    // where origin is another repository (a fork's clone, the issue the
     // project's), a branch of its own starts, as before.
-    if matches!(on, OnPr::Continue(_)) && !origin_is(&root, &repo) {
-        on = OnPr::New;
-    }
+    let on = if origin_is(&root, &repo) {
+        on_pr(prs, &me)
+    } else {
+        OnPr::New
+    };
     let slug = slug_of(&issue.title);
     let name = if slug.is_empty() {
         number.to_string()
@@ -230,12 +229,14 @@ pub fn run(
     {
         let held = worktree::normalize(&held);
         if held == worktree::normalize(&root) {
-            return Err(format!(
+            let why = format!(
                 "{}, the branch of {}, is checked out in the main clone ({}); switch the main clone off it, then start the issue again",
                 pr.head,
                 pr.url,
                 paths::tilde(&root)
-            ));
+            );
+            refused_in_autopilot(&why);
+            return Err(why);
         }
         // One a Claude works in is that Claude's, refused before the claim.
         if !worktree::live_sessions_in(&held).is_empty() {
@@ -307,10 +308,12 @@ pub fn run(
                 && !ancestor(&local, &fetched)
                 && !ancestor(&fetched, &local)
             {
-                return Err(format!(
+                let why = format!(
                     "{} here has diverged from origin's, the branch of {}; reset it to origin/{} or push it, then start the issue again",
                     pr.head, pr.url, pr.head
-                ));
+                );
+                refused_in_autopilot(&why);
+                return Err(why);
             }
             // A worktree holding it behind the PR's head with changes not
             // committed may not take the fast-forward, so it is refused now,
@@ -321,11 +324,13 @@ pub fn run(
                     .unwrap_or_default()
                     .is_empty();
             if behind_and_dirty {
-                return Err(format!(
+                let why = format!(
                     "{} holds {} behind the PR's head with changes not committed; commit or put them aside there, then start the issue again",
                     path.display(),
                     pr.head
-                ));
+                );
+                refused_in_autopilot(&why);
+                return Err(why);
             }
             // Someone else's commits on it refuse it before the claim and
             // before the local branch moves, as wt refuses any such branch,
@@ -589,15 +594,16 @@ fn closing_prs_of(data: &serde_json::Value, repo: &github::Repo) -> (String, Vec
     (me, prs)
 }
 
-/// Whether the clone's `origin` is `repo`: as `gh repo set-default` named
-/// it there, else by its URL.
+/// Whether the clone's `origin` is `repo`: by its URL as configured
+/// (before any `insteadOf`), or as `gh repo set-default` marking origin
+/// itself (`base`) says; a repository named there may be a fork's parent.
 fn origin_is(root: &Path, repo: &github::Repo) -> bool {
     let resolved =
         worktree::git(root, &["config", "--get", "remote.origin.gh-resolved"]).unwrap_or_default();
-    if resolved == "base" || resolved.eq_ignore_ascii_case(&repo.to_string()) {
+    if resolved == "base" {
         return true;
     }
-    worktree::git(root, &["remote", "get-url", "origin"])
+    worktree::git(root, &["config", "--get", "remote.origin.url"])
         .ok()
         .and_then(|url| github::parse_remote(&url))
         .is_some_and(|origin| origin.same(repo))
