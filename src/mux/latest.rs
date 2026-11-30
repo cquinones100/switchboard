@@ -84,7 +84,7 @@ use crate::paths;
 
 /// The setting that turns the build off, leaving the restart on what is on
 /// disk.
-pub const SETTING: &str = "build_before_restart";
+pub const SETTING: crate::settings::Key = crate::settings::Key::BUILD_BEFORE_RESTART;
 
 /// Which file a path names, and as it was then.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -651,7 +651,7 @@ fn refresh(checkout: &Checkout, report: &dyn Fn(Report)) -> Result<String, Strin
     let dir = &checkout.dir;
     let git = |args: &[&str]| crate::worktree::git(dir, args).ok();
     may_build(dir)?;
-    let fetch = crate::integrations::ensure_on("github", "GitHub").is_ok();
+    let fetch = crate::integrations::ensure_on(crate::settings::Key::GITHUB, "GitHub").is_ok();
     let started = Instant::now();
     let before = git(&["rev-parse", "HEAD"]);
     let not_fetched = update(dir, fetch)?;

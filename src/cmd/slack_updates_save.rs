@@ -21,6 +21,7 @@
 //! kept for the Slack board while Settings' `slack_threads` is on
 //! (`day::slack_thread::save_found`).
 
+use crate::settings::Key;
 use std::io::Read;
 use std::process::ExitCode;
 
@@ -61,7 +62,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
                 .get("threads")
                 .and_then(Value::as_array)
                 .unwrap_or(&none);
-            let board = crate::settings::is_on("slack_threads");
+            let board = crate::settings::is_on(Key::SLACK_THREADS);
             if !board {
                 println!("{said}");
                 return ExitCode::SUCCESS;

@@ -34,7 +34,7 @@ use crate::ui::when::{Said, ago};
 use crate::util;
 
 /// The setting that turns the section off.
-pub const SETTING: &str = "relay_autopilot";
+pub const SETTING: crate::settings::Key = crate::settings::Key::RELAY_AUTOPILOT;
 
 /// How long the board read is kept before it is read again.
 pub const EVERY_MS: i64 = 60_000;

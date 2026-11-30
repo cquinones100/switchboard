@@ -308,7 +308,7 @@ impl Remote {
         pane: PaneId,
         from: &str,
     ) -> Result<Reply, String> {
-        if !crate::settings::is_on("phone_close_tabs") {
+        if !crate::settings::is_on(settings::Key::PHONE_CLOSE_TABS) {
             return Err("closing tabs from the phone is off in Settings".into());
         }
         self.claude_pane(ctx, pane)?;
@@ -412,7 +412,7 @@ impl Remote {
         note: &str,
         from: Option<&str>,
     ) -> Result<Reply, String> {
-        if !settings::is_on("reminders") {
+        if !settings::is_on(settings::Key::REMINDERS) {
             return Err("reminders are off in Settings".into());
         }
         self.claude_pane(ctx, pane)?;
@@ -500,7 +500,7 @@ impl Remote {
                 return;
             }
         };
-        if asked.from == "phone" && !settings::is_on("phone_new_tab") {
+        if asked.from == "phone" && !settings::is_on(settings::Key::PHONE_NEW_TAB) {
             let _ = reply.send(Answer::Reply(Reply::fail(
                 "opening tabs from the phone is off in Settings",
             )));

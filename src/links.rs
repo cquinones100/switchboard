@@ -34,6 +34,7 @@
 //! message lines. Nothing else calls `open_url` or `open_in_background`
 //! (tests/it/links.rs checks).
 
+use crate::settings::Key;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -178,7 +179,7 @@ pub fn destination(url: &str) -> Destination {
         url.trim(),
         &config,
         profiles.as_deref(),
-        settings::is_on("chrome_profiles"),
+        settings::is_on(Key::CHROME_PROFILES),
     )
 }
 
@@ -210,7 +211,7 @@ pub fn opening_words(url: &str) -> String {
 /// read from the file each time, since the notes app and the pager run on
 /// while it changes.
 pub fn says_it() -> bool {
-    settings::setting("link_opening_message") != Some(Value::Bool(false))
+    settings::setting(Key::LINK_OPENING_MESSAGE) != Some(Value::Bool(false))
 }
 
 /// How long opening a link waits for the browser to come to the front, and,
@@ -265,7 +266,7 @@ pub fn open_url_as(url: &str, as_site: Option<&str>) -> Result<()> {
     let config = util::read_json(browser_file()).unwrap_or(Value::Null);
     let profiles = platform::chrome_local_state().and_then(|f| profiles_in(&f));
     let chosen_by = as_site.map(|site| format!("https://{site}/"));
-    let profiles_on = settings::is_on("chrome_profiles");
+    let profiles_on = settings::is_on(Key::CHROME_PROFILES);
     match choose(
         chosen_by.as_deref().unwrap_or(url),
         &config,
@@ -365,7 +366,9 @@ pub fn main(args: Vec<String>) -> std::process::ExitCode {
         let mut to = destination(chosen_by.as_deref().unwrap_or(url));
         // As open_url_as opens it: the AWS login with no profile named for
         // it in Chrome, in the profile Chrome picks.
-        if as_site.is_some() && to.browser == Browser::Default && settings::is_on("chrome_profiles")
+        if as_site.is_some()
+            && to.browser == Browser::Default
+            && settings::is_on(Key::CHROME_PROFILES)
         {
             to.browser = Browser::Chrome(String::new());
         }

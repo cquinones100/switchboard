@@ -10,6 +10,7 @@
 //! every tool call, since most tool calls change nothing.
 
 use crate::mux::part::CtxExt;
+use crate::settings::Key;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -26,7 +27,7 @@ pub const TAB_READY: &str = "@tab_ready";
 /// The notifications of those tabs, by their source.
 pub const READY_SOURCE: &str = "ready";
 /// The setting that turns it off.
-pub const READY_SETTING: &str = "diff_ready_needs_you";
+pub const READY_SETTING: crate::settings::Key = crate::settings::Key::DIFF_READY_NEEDS_YOU;
 
 /// How long a place must stay in front to count as visited: for a tab's
 /// finished mark to count as seen (agent-state.sh's `AGENT_SEEN_DELAY`), and
@@ -42,11 +43,11 @@ const SWEEP_EVERY: Duration = Duration::from_secs(1);
 /// An option's value, read from the file now rather than from the cache:
 /// these are read on rare events (a notification, a session starting, a
 /// look at a tab), so a change made by hand applies at once.
-fn setting(key: &str) -> Value {
+fn setting(key: Key) -> Value {
     settings::setting(key).unwrap_or(Value::Null)
 }
 
-fn setting_on(key: &str) -> bool {
+fn setting_on(key: Key) -> bool {
     setting(key) != Value::Bool(false)
 }
 
@@ -121,7 +122,7 @@ impl Server {
         }
         // Which hooks came, in what order and for which call, can't be read
         // back from anything else once a tab shows the wrong state.
-        if settings::cached("hook_log") == Some(Value::Bool(true)) {
+        if settings::cached(Key::HOOK_LOG) == Some(Value::Bool(true)) {
             eprintln!(
                 "agent hook {} {} {} call={} agent={} kind={}",
                 hook.event,
@@ -187,7 +188,7 @@ impl Server {
         // plugin is watched until its statusline speaks (`statusline_tick`).
         if hook.agent.is_empty() {
             match hook.event.as_str() {
-                "SessionStart" if hook.source != "compact" && setting_on("pane_statusline") => {
+                "SessionStart" if hook.source != "compact" && setting_on(Key::PANE_STATUSLINE) => {
                     self.agents.watch_statusline(pane);
                 }
                 "Stop" => self.agents.statusline_turn_ended(pane, util::now_ms()),
@@ -280,7 +281,7 @@ impl Server {
         if hook.event == "SessionStart" && hook.source != "compact" {
             // The first Claude to start in a worktree brings the tip on its
             // PR's keys, with GitHub on (agent-state.sh's SessionStart).
-            if setting_on("github") && !self.tip_was_seen("worktree") {
+            if setting_on(Key::GITHUB) && !self.tip_was_seen("worktree") {
                 let dir = payload
                     .get("cwd")
                     .and_then(Value::as_str)
@@ -290,7 +291,7 @@ impl Server {
                     self.tip("worktree", None);
                 }
             }
-            if setting_on("one_claude_per_tab") {
+            if setting_on(Key::ONE_CLAUDE_PER_TAB) {
                 self.one_claude(pane);
             }
         }
@@ -314,7 +315,8 @@ impl Server {
         use crate::autopilot::{AUTOLAND, HANDS_FREE, LEFT, MERGED, NUDGED, PUSHED};
         let t = self.tabs.get_mut(&tab)?;
         // The setting read at the hook too, so turning it off counts at once.
-        if t.opts.get(HANDS_FREE).is_none_or(|v| v != "1") || !setting_on("autopilot_handsfree") {
+        if t.opts.get(HANDS_FREE).is_none_or(|v| v != "1") || !setting_on(Key::AUTOPILOT_HANDSFREE)
+        {
             return None;
         }
         // Never once landed: pushed (`@autopilot_pushed`, or
@@ -482,7 +484,7 @@ impl Server {
     pub fn statusline_tick(&mut self) {
         // Kept until someone is attached to be told, and while the settings
         // don't want it.
-        if self.latest_client().is_none() || !settings::is_on("pane_statusline") {
+        if self.latest_client().is_none() || !settings::is_on(Key::PANE_STATUSLINE) {
             return;
         }
         let newly = self.agents.statusline_overdue(util::now_ms());
@@ -613,7 +615,7 @@ impl Server {
     /// its finished panes, unless the done_clears setting keeps the mark
     /// until the next prompt, and a reminder come due is done with.
     pub fn mark_seen(&mut self, tab: TabId) {
-        if setting("done_clears") != "prompt" {
+        if setting(Key::DONE_CLEARS) != "prompt" {
             let panes = self.tab_panes(tab);
             if self.agents.seen(&panes) {
                 self.redraw_tab(tab);
@@ -759,7 +761,7 @@ impl Server {
     /// none with the notifications setting off. Sent off the server task,
     /// since macOS's takes a process.
     fn banner(&self, tab: TabId, message: &str) {
-        if !setting_on("notifications") {
+        if !setting_on(Key::NOTIFICATIONS) {
             return;
         }
         if self.session_of_tab(tab).is_none() {
@@ -831,7 +833,7 @@ impl Server {
     /// M-A: the next idle tab, in the sidebar's Idle order (src/sidebar has
     /// the walk); with the idle_walk setting off, the key reaches the pane.
     pub fn next_idle(&mut self, client: ClientId) {
-        if !settings::is_on("idle_walk") {
+        if !settings::is_on(Key::IDLE_WALK) {
             self.with(|p: &mut crate::extras::Extras, ctx| {
                 p.key_back_to_pane(ctx, client, &crate::mux::keys::Action::NextIdle)
             });
@@ -879,7 +881,7 @@ impl Server {
     /// has no Claude or no reply yet. With the copy_reply setting off, the
     /// key reaches the pane.
     pub fn copy_reply(&mut self, client: ClientId, tab: TabId) {
-        if !settings::is_on("copy_reply") {
+        if !settings::is_on(Key::COPY_REPLY) {
             self.with(|p: &mut crate::extras::Extras, ctx| {
                 p.key_back_to_pane(ctx, client, &crate::mux::keys::Action::CopyReply)
             });

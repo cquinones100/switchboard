@@ -63,7 +63,7 @@ impl MissionView for RoutinesView {
     }
 
     fn data(&self, s: &Server) -> Option<ViewData> {
-        settings::is_on("routines").then(|| ViewData {
+        settings::is_on(settings::Key::ROUTINES).then(|| ViewData {
             items: s.part::<Routines>().items(),
             empty: Some(view::EMPTY.into()),
             at: Some(1),

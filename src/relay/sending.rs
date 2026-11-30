@@ -16,6 +16,7 @@ use crate::remote::notify::{self, Front, text};
 pub use crate::remote::notify::{
     AUTOPILOT, Kind, QUIET, QUIET_FROM, QUIET_PROMPTS, QUIET_TO, Send, chosen, in_quiet, send_as,
 };
+use crate::settings::Key;
 use crate::util;
 
 /// Where a message goes now, by the computer's clock, with the relay's
@@ -156,8 +157,8 @@ impl Preset {
     }
 
     /// The settings it writes.
-    pub fn values(self) -> Vec<(String, &'static str)> {
-        let mut out: Vec<(String, &'static str)> = Kind::ALL
+    pub fn values(self) -> Vec<(Key, &'static str)> {
+        let mut out: Vec<(Key, &'static str)> = Kind::ALL
             .into_iter()
             .map(|k| {
                 let send = match self {
@@ -177,7 +178,7 @@ impl Preset {
             })
             .collect();
         out.push((
-            AUTOPILOT.to_string(),
+            AUTOPILOT,
             if self == Preset::NeedsMe {
                 "landings"
             } else {
@@ -188,12 +189,12 @@ impl Preset {
     }
 
     /// The preset the settings match, if any.
-    pub fn matching(settings: &dyn Fn(&str) -> Option<Value>) -> Option<Preset> {
+    pub fn matching(settings: &dyn Fn(Key) -> Option<Value>) -> Option<Preset> {
         Preset::ALL.into_iter().find(|p| {
             p.values().iter().all(|(key, value)| {
                 let now = match Kind::ALL.into_iter().find(|k| k.key() == *key) {
                     Some(k) => chosen(settings, k).value().to_string(),
-                    None => text(settings, key).unwrap_or_else(|| "same".into()),
+                    None => text(settings, *key).unwrap_or_else(|| "same".into()),
                 };
                 now == *value
             })
@@ -207,13 +208,13 @@ pub fn apply(preset: Preset) -> anyhow::Result<Vec<(String, String)>> {
     let current = crate::settings::read_settings();
     let mut changed = Vec::new();
     for (key, value) in preset.values() {
-        let Some(option) = current.iter().find(|o| o.key == key) else {
+        let Some(option) = current.iter().find(|o| o.key == key.as_str()) else {
             continue;
         };
         if option.value == Value::String(value.to_string()) {
             continue;
         }
-        crate::settings::write_setting(&key, Value::String(value.to_string()))?;
+        crate::settings::write_setting(key, Value::String(value.to_string()))?;
         let words = option
             .choices
             .iter()
@@ -230,12 +231,9 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    fn with(pairs: &[(&str, Value)]) -> impl Fn(&str) -> Option<Value> + use<> {
-        let map: HashMap<String, Value> = pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.clone()))
-            .collect();
-        move |k: &str| map.get(k).cloned()
+    fn with(pairs: &[(Key, Value)]) -> impl Fn(Key) -> Option<Value> + use<> {
+        let map: HashMap<Key, Value> = pairs.iter().cloned().collect();
+        move |k: Key| map.get(&k).cloned()
     }
 
     fn s(v: &str) -> Value {
@@ -262,7 +260,7 @@ mod tests {
         for k in Kind::ALL {
             let o = schema
                 .iter()
-                .find(|o| o.key == k.key())
+                .find(|o| o.key == k.key().as_str())
                 .unwrap_or_else(|| panic!("{}", k.key()));
             assert_eq!(o.default, s(k.default().value()), "{}", k.key());
             let values: Vec<&str> = o
@@ -274,16 +272,13 @@ mod tests {
             let ours: Vec<&str> = k.choices().iter().map(|c| c.value()).collect();
             assert_eq!(values, ours, "{}", k.key());
         }
-        for key in [AUTOPILOT, QUIET, QUIET_FROM, QUIET_TO, QUIET_PROMPTS] {
-            assert!(schema.iter().any(|o| o.key == key), "{key}");
-        }
     }
 
     #[test]
     fn a_prompt_set_off_by_hand_still_reaches_its_thread() {
-        let off = with(&[("relay_send_prompts", s("off"))]);
+        let off = with(&[(Key::RELAY_SEND_PROMPTS, s("off"))]);
         assert_eq!(send_as(&off, Kind::Prompts, false, 12), Send::Thread);
-        let thread = with(&[("relay_send_notices", s("thread"))]);
+        let thread = with(&[(Key::RELAY_SEND_NOTICES, s("thread"))]);
         assert_eq!(send_as(&thread, Kind::Notices, false, 12), Send::Notify);
     }
 
@@ -329,17 +324,13 @@ mod tests {
     fn a_preset_is_lit_only_when_every_setting_matches_it() {
         assert_eq!(Preset::matching(&with(&[])), None);
         for p in Preset::ALL {
-            let pairs: Vec<(&str, Value)> = p
-                .values()
-                .iter()
-                .map(|(k, v)| (&*k.clone().leak(), s(v)))
-                .collect();
+            let pairs: Vec<(Key, Value)> = p.values().iter().map(|(k, v)| (*k, s(v))).collect();
             assert_eq!(Preset::matching(&with(&pairs)), Some(p));
         }
         let needs = Preset::NeedsMe.values();
-        assert!(needs.contains(&("relay_send_finished".into(), "off")));
-        assert!(needs.contains(&("relay_send_failures".into(), "notify")));
-        assert!(needs.contains(&(AUTOPILOT.into(), "landings")));
+        assert!(needs.contains(&(Key::RELAY_SEND_FINISHED, "off")));
+        assert!(needs.contains(&(Key::RELAY_SEND_FAILURES, "notify")));
+        assert!(needs.contains(&(AUTOPILOT, "landings")));
     }
 
     #[test]

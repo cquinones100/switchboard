@@ -39,6 +39,33 @@ use serde_json::{Map, Value};
 use crate::paths;
 use crate::util;
 
+/// A setting's key, one of `assets/settings.json`'s: `Key::GITHUB` and the
+/// rest are written by build.rs from the schema, so every setting is read
+/// and written through one, and a key the schema lacks fails to compile. A
+/// key that comes as text (`switchboard setting <key>`, a row of Settings)
+/// becomes one through `Key::named`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Key(&'static str);
+
+include!(concat!(env!("OUT_DIR"), "/setting_keys.rs"));
+
+impl Key {
+    /// The setting the schema lists by this name.
+    pub fn named(name: &str) -> Option<Key> {
+        Key::ALL.iter().copied().find(|k| k.0 == name)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Choice {
     pub value: Value,
@@ -318,27 +345,27 @@ pub fn settings_file() -> PathBuf {
 /// computer only, the hardware, and whether your files come from a
 /// repository, since that says where the rest are read from. A test keeps
 /// this the same as the schema's.
-pub const COMPUTER: &[&str] = &[
-    "github",
-    "linear",
-    "view_slack",
-    "view_calendar",
-    "meeting_notes",
-    "chrome_profiles",
-    "autopilot",
-    "view_relay",
-    "phone",
-    "slot_queue",
-    "slots_build",
-    "slots_tests",
-    "slots_js",
-    "keep_awake",
-    "worktree_clone_build",
+pub const COMPUTER: &[Key] = &[
+    Key::GITHUB,
+    Key::LINEAR,
+    Key::VIEW_SLACK,
+    Key::VIEW_CALENDAR,
+    Key::MEETING_NOTES,
+    Key::CHROME_PROFILES,
+    Key::AUTOPILOT,
+    Key::VIEW_RELAY,
+    Key::PHONE,
+    Key::SLOT_QUEUE,
+    Key::SLOTS_BUILD,
+    Key::SLOTS_TESTS,
+    Key::SLOTS_JS,
+    Key::KEEP_AWAKE,
+    Key::WORKTREE_CLONE_BUILD,
     crate::files::SETTING,
 ];
 
 /// Whether an option is this computer's own.
-pub fn is_computer(key: &str) -> bool {
+pub fn is_computer(key: Key) -> bool {
     COMPUTER.contains(&key)
 }
 
@@ -349,31 +376,31 @@ pub fn is_computer(key: &str) -> bool {
 /// computer (`found_here`: gh's sign-in, a Linear key, Chrome's profiles,
 /// a meeting's notes, your own Slack sign-in) or read there (the
 /// calendar's feed).
-pub const SERVICES: &[(&str, Option<&str>)] = &[
-    ("github", None),
-    ("linear", None),
-    ("view_slack", Some("Slack")),
-    ("view_calendar", Some("Google Calendar")),
-    ("meeting_notes", Some("Fathom")),
-    ("chrome_profiles", None),
+pub const SERVICES: &[(Key, Option<&str>)] = &[
+    (Key::GITHUB, None),
+    (Key::LINEAR, None),
+    (Key::VIEW_SLACK, Some("Slack")),
+    (Key::VIEW_CALENDAR, Some("Google Calendar")),
+    (Key::MEETING_NOTES, Some("Fathom")),
+    (Key::CHROME_PROFILES, None),
 ];
 
 /// A service setting's default in words, on a computer where it isn't set:
 /// off until what turns it on, as board 183 draws it.
-pub fn default_here(key: &str) -> Option<&'static str> {
+pub fn default_here(key: Key) -> Option<&'static str> {
     Some(match key {
-        "github" => "off until gh signs in here",
-        "linear" => "off until a Linear key is stored here",
-        "view_slack" => "off until Slack answers here",
-        "view_calendar" => "off until your calendar is read here",
-        "meeting_notes" => "off until Fathom's notes are written here",
-        "chrome_profiles" => "off until Chrome has a profile here",
+        Key::GITHUB => "off until gh signs in here",
+        Key::LINEAR => "off until a Linear key is stored here",
+        Key::VIEW_SLACK => "off until Slack answers here",
+        Key::VIEW_CALENDAR => "off until your calendar is read here",
+        Key::MEETING_NOTES => "off until Fathom's notes are written here",
+        Key::CHROME_PROFILES => "off until Chrome has a profile here",
         _ => return None,
     })
 }
 
 /// The setting that says whether a connector's service is used here.
-pub fn setting_of_connector(service: &str) -> Option<&'static str> {
+pub fn setting_of_connector(service: &str) -> Option<Key> {
     SERVICES
         .iter()
         .find(|(_, s)| *s == Some(service))
@@ -392,15 +419,15 @@ pub fn connector_used_here(service: &str) -> bool {
 /// the computer's own (off until a service works, or turned on where you
 /// want it) were before: what a computer that already ran Switchboard
 /// keeps, as `carry_over` writes it.
-const DEFAULT_BEFORE: &[(&str, bool)] = &[
-    ("github", true),
-    ("linear", true),
-    ("view_slack", true),
-    ("view_calendar", true),
-    ("meeting_notes", true),
-    ("chrome_profiles", true),
-    ("autopilot", true),
-    ("view_relay", true),
+const DEFAULT_BEFORE: &[(Key, bool)] = &[
+    (Key::GITHUB, true),
+    (Key::LINEAR, true),
+    (Key::VIEW_SLACK, true),
+    (Key::VIEW_CALENDAR, true),
+    (Key::MEETING_NOTES, true),
+    (Key::CHROME_PROFILES, true),
+    (Key::AUTOPILOT, true),
+    (Key::VIEW_RELAY, true),
 ];
 
 /// This computer's own settings file: `settings_file` unless your files
@@ -426,12 +453,12 @@ fn bak_file() -> PathBuf {
 }
 
 /// The file an option is kept in.
-fn file_of(key: &str) -> PathBuf {
+fn file_of(key: Key) -> PathBuf {
     file_among(key, settings_file(), local_settings_file())
 }
 
 /// The file an option is kept in, of the synced file and this computer's.
-fn file_among(key: &str, synced: PathBuf, own: PathBuf) -> PathBuf {
+fn file_among(key: Key, synced: PathBuf, own: PathBuf) -> PathBuf {
     if is_computer(key) { own } else { synced }
 }
 
@@ -453,16 +480,16 @@ pub fn schema() -> Vec<Setting> {
 /// Gives a setting its default back: a computer setting unset in this
 /// computer's file, so a service's turns on again once it works here, any
 /// other written as its default.
-pub fn reset_setting(key: &str) -> Result<()> {
+pub fn reset_setting(key: Key) -> Result<()> {
     if !is_computer(key) {
-        let Some(option) = schema().into_iter().find(|o| o.key == key) else {
+        let Some(option) = schema().into_iter().find(|o| o.key == key.as_str()) else {
             bail!("no setting named {key}");
         };
         return write_setting(key, option.default);
     }
     let file = file_of(key);
     let mut mine = read_to_change(&file)?;
-    if mine.shift_remove(key).is_some() {
+    if mine.shift_remove(key.as_str()).is_some() {
         write_whole(&file, mine)?;
     }
     Ok(())
@@ -492,9 +519,9 @@ fn saved() -> Map<String, Value> {
 /// doesn't set it, whatever the synced file says.
 fn with_computer_s(mut synced: Map<String, Value>, own: &Map<String, Value>) -> Map<String, Value> {
     for key in COMPUTER {
-        match own.get(*key) {
+        match own.get(key.as_str()) {
             Some(value) => synced.insert(key.to_string(), value.clone()),
-            None => synced.shift_remove(*key),
+            None => synced.shift_remove(key.as_str()),
         };
     }
     synced
@@ -535,15 +562,15 @@ pub fn read_settings() -> Vec<Setting> {
 /// a choice made, though one that matches the default is kept only when
 /// written by hand, since `write_setting` keeps the file to what differs
 /// (a computer setting kept whatever its value).
-pub fn is_set(key: &str) -> bool {
-    saved().contains_key(key)
+pub fn is_set(key: Key) -> bool {
+    saved().contains_key(key.as_str())
 }
 
 /// One option's value now, or `None` for an option that isn't listed.
-pub fn setting(key: &str) -> Option<Value> {
+pub fn setting(key: Key) -> Option<Value> {
     read_settings()
         .into_iter()
-        .find(|o| o.key == key)
+        .find(|o| o.key == key.as_str())
         .map(|o| o.value)
 }
 
@@ -590,32 +617,32 @@ pub fn reload_settings() -> Vec<Setting> {
 
 /// Whether an on/off option is on, from the cache. An option that isn't
 /// listed counts as on, as `isOn` did.
-pub fn is_on(key: &str) -> bool {
+pub fn is_on(key: Key) -> bool {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let settings = cache.get_or_insert_with(read_settings);
     settings
         .iter()
-        .find(|o| o.key == key)
+        .find(|o| o.key == key.as_str())
         .is_none_or(|o| o.value != Value::Bool(false))
 }
 
 /// One option's value from the cache.
-pub fn cached(key: &str) -> Option<Value> {
+pub fn cached(key: Key) -> Option<Value> {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let settings = cache.get_or_insert_with(read_settings);
     settings
         .iter()
-        .find(|o| o.key == key)
+        .find(|o| o.key == key.as_str())
         .map(|o| o.value.clone())
 }
 
 /// The folder a folder option names, from the cache, while it is one
 /// (`new_tab_home`): `None` while it is left at its default, or names
 /// something that isn't a folder.
-pub fn folder(key: &str) -> Option<PathBuf> {
+pub fn folder(key: Key) -> Option<PathBuf> {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let settings = cache.get_or_insert_with(read_settings);
-    let option = settings.iter().find(|o| o.key == key)?;
+    let option = settings.iter().find(|o| o.key == key.as_str())?;
     option
         .typed
         .as_ref()?
@@ -629,7 +656,7 @@ pub fn folder(key: &str) -> Option<PathBuf> {
 /// defaults it lists, which a test here keeps the same as the schema's.
 pub fn share_with_ui() {
     switchboard_ui::settings::install(switchboard_ui::settings::Source {
-        cached,
+        cached: |key| Key::named(key).and_then(cached),
         fresh: |keys| {
             let all = read_settings();
             keys.iter()
@@ -646,8 +673,8 @@ pub fn share_with_ui() {
 /// it. A file that is there but can't be read as a JSON object is never
 /// written over, since starting from nothing would lose every other setting in
 /// it; the version before each write is kept beside it as `settings.json.bak`.
-pub fn write_setting(key: &str, value: Value) -> Result<()> {
-    let Some(option) = schema().into_iter().find(|o| o.key == key) else {
+pub fn write_setting(key: Key, value: Value) -> Result<()> {
+    let Some(option) = schema().into_iter().find(|o| o.key == key.as_str()) else {
         bail!("not a value for {key}: {}", util::json_compact(&value));
     };
     if !option.valid(&value) {
@@ -657,7 +684,7 @@ pub fn write_setting(key: &str, value: Value) -> Result<()> {
     let mut mine = read_to_change(&file)?;
     // A choice of `tab_colors` is the one that counts from now, over what
     // the settings it took in said.
-    if key == "tab_colors" {
+    if key == Key::TAB_COLORS {
         for old in MERGED {
             mine.shift_remove(*old);
         }
@@ -665,7 +692,7 @@ pub fn write_setting(key: &str, value: Value) -> Result<()> {
     // A computer setting is kept even at its default, since one left unset
     // is a service not yet seen working here (`turn_on_where_it_works`).
     if value == option.default && !is_computer(key) {
-        mine.shift_remove(key);
+        mine.shift_remove(key.as_str());
     } else {
         mine.insert(key.to_string(), value);
     }
@@ -707,14 +734,14 @@ fn write_whole(file: &std::path::Path, mine: Map<String, Value>) -> Result<()> {
 /// Turns on a service's setting on this computer once the service has
 /// worked here, unless this computer's file already says whether it is
 /// used, which is then left as you set it.
-pub fn turn_on_where_it_works(key: &str) {
+pub fn turn_on_where_it_works(key: Key) {
     // Not before the carry-over, which may yet bring this computer's own
     // value for it from the synced file.
     if cfg!(test) || !SERVICES.iter().any(|(k, _)| *k == key) || !carried_marker().exists() {
         return;
     }
     let file = local_settings_file();
-    if util::read_json_object(&file).contains_key(key) {
+    if util::read_json_object(&file).contains_key(key.as_str()) {
         return;
     }
     // Quietly, as a hook may run it: one that fails is tried again on the
@@ -734,7 +761,7 @@ pub fn connector_worked(service: &str) {
 /// minute: gh signed in, a Linear key in the environment or linear.json,
 /// a Chrome with profiles. A Linear key in the Keychain is found as it is
 /// stored (`switchboard platform secret-set`) or first read.
-pub fn found_here() -> Vec<&'static str> {
+pub fn found_here() -> Vec<Key> {
     let env = |name: &str| std::env::var(name).is_ok_and(|v| !v.trim().is_empty());
     // Where gh keeps its sign-in, as gh looks for it.
     let var = |name: &str| {
@@ -760,11 +787,11 @@ pub fn found_here() -> Vec<&'static str> {
     // Your own Slack sign-in, which the Slack view reads with.
     let slack = crate::day::slack_user::signed_in(&paths::state_dir()).is_some();
     [
-        ("github", gh),
-        ("linear", linear),
-        ("chrome_profiles", chrome),
-        ("meeting_notes", fathom),
-        ("view_slack", slack),
+        (Key::GITHUB, gh),
+        (Key::LINEAR, linear),
+        (Key::CHROME_PROFILES, chrome),
+        (Key::MEETING_NOTES, fathom),
+        (Key::VIEW_SLACK, slack),
     ]
     .into_iter()
     .filter(|(_, found)| *found)
@@ -824,7 +851,9 @@ pub fn carry_over() -> Result<()> {
     if carry_into(&mut wanted, &synced, ran_before) {
         let mut mine = read_to_change(&file)?;
         for key in COMPUTER {
-            if let (false, Some(value)) = (mine.contains_key(*key), wanted.get(*key)) {
+            if let (false, Some(value)) =
+                (mine.contains_key(key.as_str()), wanted.get(key.as_str()))
+            {
                 mine.insert(key.to_string(), value.clone());
             }
         }
@@ -848,17 +877,17 @@ fn carry_into(own: &mut Map<String, Value>, synced: &Map<String, Value>, ran_bef
     let schema = schema();
     let mut changed = false;
     for key in COMPUTER {
-        if own.contains_key(*key) {
+        if own.contains_key(key.as_str()) {
             continue;
         }
-        let valid = |v: &&Value| schema.iter().any(|o| o.key == *key && o.valid(v));
+        let valid = |v: &&Value| schema.iter().any(|o| o.key == key.as_str() && o.valid(v));
         let before = DEFAULT_BEFORE
             .iter()
             .find(|(k, _)| k == key)
             .filter(|_| ran_before)
             .map(|(_, v)| Value::Bool(*v));
         let theirs = synced
-            .get(*key)
+            .get(key.as_str())
             .filter(valid)
             .filter(|_| ran_before)
             .cloned();
@@ -1135,7 +1164,7 @@ mod tests {
     #[test]
     fn each_service_says_what_turns_it_on() {
         for (key, _) in SERVICES {
-            assert!(default_here(key).is_some(), "{key}");
+            assert!(default_here(*key).is_some(), "{key}");
         }
     }
 
@@ -1146,16 +1175,19 @@ mod tests {
             .filter(|o| o.scope == Scope::Computer)
             .map(|o| o.key)
             .collect();
-        let mut listed: Vec<&str> = COMPUTER.to_vec();
+        let mut listed: Vec<&str> = COMPUTER.iter().map(|k| k.as_str()).collect();
         listed.sort();
         let mut sorted: Vec<&str> = marked.iter().map(String::as_str).collect();
         sorted.sort();
         assert_eq!(sorted, listed);
         for (key, _) in SERVICES
             .iter()
-            .chain(&[("autopilot", None), ("view_relay", None)])
+            .chain(&[(Key::AUTOPILOT, None), (Key::VIEW_RELAY, None)])
         {
-            let o = schema().into_iter().find(|o| o.key == *key).unwrap();
+            let o = schema()
+                .into_iter()
+                .find(|o| o.key == key.as_str())
+                .unwrap();
             assert_eq!(
                 o.default,
                 json!(false),
@@ -1163,7 +1195,7 @@ mod tests {
             );
             let before = DEFAULT_BEFORE.iter().find(|(k, _)| k == key).unwrap().1;
             let raw: Vec<Setting> = serde_json::from_str(SCHEMA).unwrap();
-            let listed = raw.iter().find(|o| o.key == *key).unwrap();
+            let listed = raw.iter().find(|o| o.key == key.as_str()).unwrap();
             assert_eq!(
                 listed.default,
                 json!(before),
@@ -1186,9 +1218,9 @@ mod tests {
     #[test]
     fn a_computer_setting_is_written_to_the_computer_s_file() {
         let (synced, own) = (PathBuf::from("synced.json"), PathBuf::from("own.json"));
-        assert_eq!(file_among("tips", synced.clone(), own.clone()), synced);
+        assert_eq!(file_among(Key::TIPS, synced.clone(), own.clone()), synced);
         for key in COMPUTER {
-            assert_eq!(file_among(key, synced.clone(), own.clone()), own, "{key}");
+            assert_eq!(file_among(*key, synced.clone(), own.clone()), own, "{key}");
         }
     }
 

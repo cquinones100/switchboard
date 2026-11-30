@@ -164,7 +164,7 @@ async fn send_accepting(
     source: &str,
     accept: &str,
 ) -> Result<(Response, Credential)> {
-    ensure_on("github", SERVICE)?;
+    ensure_on(crate::settings::Key::GITHUB, SERVICE)?;
     let credential = credential().await?;
     let response = request(
         method,
@@ -294,7 +294,7 @@ pub fn tightest_limit() -> Option<Limit> {
 /// sent. The answer whatever its status, for the caller to read.
 pub async fn get_public(path: &str, source: &str) -> Result<Response> {
     let url = format!("{}/{}", api_url(), path.trim_start_matches('/'));
-    let credential = match ensure_on("github", SERVICE) {
+    let credential = match ensure_on(crate::settings::Key::GITHUB, SERVICE) {
         Ok(()) => credential().await.ok(),
         Err(_) => None,
     };

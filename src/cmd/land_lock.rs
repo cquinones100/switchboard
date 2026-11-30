@@ -151,6 +151,7 @@
 //! nudged, and `TMUX_SIDEBAR_STATE_DIR` went with the nudge. The phase is
 //! set on the caller's pane through the server, in place of `tmux set -p`.
 
+use crate::settings::Key;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -477,7 +478,7 @@ pub(crate) fn landed(args: &[String]) -> ExitCode {
     // on, each brought up to date in a tab of its own.
     let default = crate::tabs::git::default_branch(&clone.common_dir);
     if default.as_deref() == Some(branch)
-        && crate::settings::is_on("target_follows_default")
+        && crate::settings::is_on(Key::TARGET_FOLLOWS_DEFAULT)
         && let Some(root) = clone.common_dir.parent()
     {
         crate::cmd::update_target::follow_from_pane(root, branch);
@@ -630,7 +631,7 @@ pub(crate) fn say_autolanded(
     let words = onto.map(|onto| format!("Landed {hash} on {onto} without asking: {item}"));
     landed::add(&state, landing)?;
     if let Some(words) = words
-        && crate::settings::is_on("autopilot_landing_notices")
+        && crate::settings::is_on(Key::AUTOPILOT_LANDING_NOTICES)
     {
         // The relay not running is no failure: the notifications have it.
         let paths = crate::relay::Paths::current();

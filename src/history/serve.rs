@@ -4,6 +4,7 @@
 //! view kept current as it is drawn (`before_draw`), and the transcript read
 //! off the server's task (`HistoryEvent`).
 
+use crate::settings::Key;
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -35,7 +36,7 @@ pub enum HistoryEvent {
 }
 
 fn on() -> bool {
-    settings::is_on("tab_history")
+    settings::is_on(Key::TAB_HISTORY)
 }
 
 impl Part for Histories {

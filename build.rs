@@ -11,6 +11,10 @@
 //! landed there is live with no rebuild, and falls back to what this table
 //! carries.
 //!
+//! It writes a `Key` constant for each setting `assets/settings.json` lists
+//! (`$OUT_DIR/setting_keys.rs`, included by src/settings.rs), so a setting
+//! is read by a key the compiler checks.
+//!
 //! It also names the commit the binary is built from, for `switchboard
 //! --version` and so a release can be traced to its source (`commit`), and,
 //! in a build that isn't a release, the checkout and target directory it is
@@ -43,8 +47,38 @@ fn main() {
     table.push_str("];\n");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     fs::write(out.join("skills.rs"), table).expect("the table written");
+    setting_keys();
     commit();
     checkout();
+}
+
+/// A constant for each setting `assets/settings.json` lists, as `Key::<KEY>`
+/// in `$OUT_DIR/setting_keys.rs` for src/settings.rs to include, so code
+/// reads a setting through one of them and a key the schema lacks fails to
+/// compile; `Key::ALL` lists them in the schema's order.
+fn setting_keys() {
+    println!("cargo:rerun-if-changed=assets/settings.json");
+    let schema = fs::read_to_string(manifest_dir().join("assets/settings.json"))
+        .expect("assets/settings.json read");
+    let all: Vec<serde_json::Value> = serde_json::from_str(&schema).expect("the schema a list");
+    let keys: Vec<&str> = all
+        .iter()
+        .map(|o| o["key"].as_str().expect("each setting has a key"))
+        .collect();
+    let mut out = String::from("impl Key {\n");
+    for key in &keys {
+        out.push_str(&format!(
+            "    pub const {}: Key = Key({key:?});\n",
+            key.to_uppercase()
+        ));
+    }
+    out.push_str("    /// Every setting, in the schema's order.\n    pub const ALL: &[Key] = &[\n");
+    for key in &keys {
+        out.push_str(&format!("        Key::{},\n", key.to_uppercase()));
+    }
+    out.push_str("    ];\n}\n");
+    let dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    fs::write(dir.join("setting_keys.rs"), out).expect("the keys written");
 }
 
 /// The checkout and the target directory this build is in, as

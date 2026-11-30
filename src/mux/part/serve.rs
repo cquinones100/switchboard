@@ -7,6 +7,7 @@ use super::*;
 use crate::agent::State;
 use crate::mux::server::{Client, ClientId, Event, Opened, PaneSlot, Server, Session, Tab};
 use crate::mux::upgrade::Handover;
+use crate::settings::Key;
 use crate::tabs::prs::TabPr;
 use crate::ui::Overlay;
 use std::any::{Any, TypeId};
@@ -440,7 +441,7 @@ impl Ctx for Server {
     fn autopilot_open_tabs(&self) -> usize {
         let autopilot = self.part::<crate::autopilot::Autopilot>();
         let mode = &autopilot.mode;
-        if crate::settings::is_on("autopilot") && mode.on && !mode.paused {
+        if crate::settings::is_on(Key::AUTOPILOT) && mode.on && !mode.paused {
             autopilot.pilot.counts.1
         } else {
             0

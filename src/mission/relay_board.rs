@@ -58,8 +58,8 @@ pub struct Running {
 }
 
 /// The settings below the kinds, in the order they show.
-const AUTOPILOT_ROWS: [&str; 1] = [sending::AUTOPILOT];
-const QUIET_ROWS: [&str; 4] = [
+const AUTOPILOT_ROWS: [settings::Key; 1] = [sending::AUTOPILOT];
+const QUIET_ROWS: [settings::Key; 4] = [
     sending::QUIET,
     sending::QUIET_FROM,
     sending::QUIET_TO,
@@ -87,7 +87,7 @@ fn setting_row(o: &settings::Setting, sent: &[Sent]) -> Item {
             json!({ "value": false, "label": "Off", "short": "Off" }),
         ],
     };
-    let kind = Kind::ALL.into_iter().find(|k| k.key() == o.key);
+    let kind = Kind::ALL.into_iter().find(|k| k.key().as_str() == o.key);
     let mut data = json!({
         "relay_setting": o.key,
         "parts": parts,
@@ -176,7 +176,11 @@ pub(crate) fn items_of(
         "search": "relay running stop start",
     }));
     let mut out = vec![status];
-    let value_of = |key: &str| all.iter().find(|o| o.key == key).map(|o| o.value.clone());
+    let value_of = |key: settings::Key| {
+        all.iter()
+            .find(|o| o.key == key.as_str())
+            .map(|o| o.value.clone())
+    };
     let lit = Preset::matching(&value_of);
     out.push(views::header("presets", "Presets", Preset::ALL.len()));
     for p in Preset::ALL {
@@ -203,10 +207,10 @@ pub(crate) fn items_of(
         }
     };
     // Which finished turns are sent sits under Finished turns.
-    let mut kinds: Vec<String> = Kind::ALL.iter().map(|k| k.key()).collect();
+    let mut kinds: Vec<String> = Kind::ALL.iter().map(|k| k.key().to_string()).collect();
     let finished = kinds
         .iter()
-        .position(|k| *k == Kind::Finished.key())
+        .position(|k| *k == Kind::Finished.key().as_str())
         .map_or(kinds.len(), |at| at + 1);
     kinds.insert(finished, crate::relay::alerts::OTHER_TURNS.to_string());
     out.push(views::header("kinds", "What reaches you", kinds.len()));
@@ -216,9 +220,9 @@ pub(crate) fn items_of(
         "Autopilot's tabs",
         AUTOPILOT_ROWS.len(),
     ));
-    rows(AUTOPILOT_ROWS.map(str::to_string).to_vec(), &mut out);
+    rows(AUTOPILOT_ROWS.map(|k| k.to_string()).to_vec(), &mut out);
     out.push(views::header("quiet", "Quiet hours", QUIET_ROWS.len()));
-    rows(QUIET_ROWS.map(str::to_string).to_vec(), &mut out);
+    rows(QUIET_ROWS.map(|k| k.to_string()).to_vec(), &mut out);
     out
 }
 
@@ -862,7 +866,7 @@ mod tests {
             sent(Kind::Prompts, 3, false, false),
             sent(Kind::Prompts, 3, false, true),
         ];
-        let pairs: Vec<(String, &str)> = Preset::Quiet.values();
+        let pairs = Preset::Quiet.values();
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), *v)).collect();
         let items = items_of(&schema_with(&pairs), &log, None);
         let finished = items
@@ -899,10 +903,10 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(
-            at(crate::relay::alerts::OTHER_TURNS),
+            at(crate::relay::alerts::OTHER_TURNS.as_str()),
             at("relay_send_finished") + 1
         );
-        let other = &items[at(crate::relay::alerts::OTHER_TURNS)];
+        let other = &items[at(crate::relay::alerts::OTHER_TURNS.as_str())];
         assert_eq!(parts(other).len(), 2);
         assert!(other.data.get("today").is_none());
         let (key, value, label) = part_value(finished, 2).unwrap();

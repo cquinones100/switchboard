@@ -50,6 +50,7 @@
 //! unless `--trusted` says it is yours to open
 //! (`trust::branch_yours_or_listed`).
 
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
@@ -793,7 +794,7 @@ fn pick_item(root: &Path, note_name: &str) -> Result<Option<usize>, String> {
             "every unticked item of {title} has a worktree already"
         ));
     }
-    let previews = if crate::settings::is_on("wt_item_preview") {
+    let previews = if crate::settings::is_on(Key::WT_ITEM_PREVIEW) {
         items
             .iter()
             .map(|i| note::item_text(&text, i.line))

@@ -62,7 +62,7 @@ Shared by every part:
 |---|---|
 | `paths` | Where things are, all through `~` (`$HOME`), so a test or a try can give a run a home of its own |
 | `util` | Time, files written whole (`write_atomic`), commands with their output, a runtime for short async work |
-| `settings` | The workspace's options: the schema in `assets/settings.json`, what you changed in `~/.config/switchboard/settings.json`; the ones marked `"scope": "computer"` (`COMPUTER`) only in this computer's own file, never the synced one, carried over once (`carry_over`), a service's turned on once it works here (`turn_on_where_it_works`) |
+| `settings` | The workspace's options: the schema in `assets/settings.json`, each key read and written as a `Key` constant build.rs writes from it (`Key::GITHUB`, `Key::named` for a key that comes as text), what you changed in `~/.config/switchboard/settings.json`; the ones marked `"scope": "computer"` (`COMPUTER`) only in this computer's own file, never the synced one, carried over once (`carry_over`), a service's turned on once it works here (`turn_on_where_it_works`) |
 | `requests` | The request audit: every request to a service outside the computer counted as it is made |
 | `net` | HTTPS through one client per runtime (reqwest on rustls), each request counted |
 | `platform` | What differs between macOS and Linux: secrets, clipboard, notifications, presence, keeping the computer awake (`caffeinate`, a logind inhibitor; held by the Slack relay while it runs and by `awake` while tabs work), opening a file or link, and the sandbox a sealed try runs in (`sandbox`: its rules, as macOS's `sandbox-exec` reads them; Linux has none) |
@@ -127,7 +127,7 @@ The workspace:
 | What setup writes for Claude Code | `~/.local/share/switchboard/`: `claude/plugin/` (Switchboard's plugin: `.claude-plugin/plugin.json`, `hooks/hooks.json` made from `assets/claude-settings.json`'s hooks but the tool call's three and listing `hooks/switchboard.js`, the one hooks module Claude Code runs a plugin, which imports `hooks/statusline.js`, which layers its statusline over Claude Code's settings in memory, `hooks/permissions.js`, which hooks its permission decision, and `hooks/agent.js`, which sends the tool call's hooks to the server's socket over HTTP, `skills/`; written by setup and by the server as it starts, unless it has a state directory of its own), `claude-md/` (the clone of your rules' repository), `setup-build` (the build whose parts were last put in place) |
 | `/oncall`'s state | `~/.local/state/oncall/state.md`, kept by the skill |
 | Claude Code | `~/.claude/settings.json` (nothing of Switchboard's: what an earlier version added taken out), `~/.claude/CLAUDE.md` (importing your rules), `~/.claude/skills/` (the skills an earlier version wrote taken out); the panes' `CLAUDE_CODE_PLUGIN_DIRS` names the plugin |
-| The settings schema, Claude's settings, Switchboard's part of CLAUDE.md, the skills | `assets/`, compiled into the binary (`include_str!`, and `build.rs` for the skills), so the binary needs no clone; a build from a clone reads the clone's copy first (`src/assets.rs`) |
+| The settings schema, Claude's settings, Switchboard's part of CLAUDE.md, the skills | `assets/`, compiled into the binary (`include_str!`, and `build.rs` for the skills and the settings' keys), so the binary needs no clone; a build from a clone reads the clone's copy first (`src/assets.rs`) |
 
 ## Tests
 

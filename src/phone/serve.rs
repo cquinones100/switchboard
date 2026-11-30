@@ -14,6 +14,7 @@
 //! out a moment after anything happens (`SETTLE`), at most that often, and
 //! sent only when it differs from the last, so a burst of hooks costs one.
 
+use crate::settings::Key;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -170,7 +171,7 @@ pub(crate) fn pair_ask(ctx: &mut dyn Ctx, device: &str) -> Result<Reply, String>
 /// Whether the phone shows a tab's views: within mission control's on
 /// the phone, while both settings are on.
 fn tab_views_on() -> bool {
-    settings::is_on("phone_views") && settings::is_on("phone_tab_views")
+    settings::is_on(Key::PHONE_VIEWS) && settings::is_on(Key::PHONE_TAB_VIEWS)
 }
 
 impl Part for Phone {
@@ -213,7 +214,7 @@ impl Phone {
     /// into its images folder off the server's task (none from a PR's
     /// untrusted worktree), and kept on the tab's Claude pane.
     pub(crate) fn look(ctx: &dyn Ctx, tab: Option<TabId>, files: Vec<PathBuf>, before_after: bool) {
-        if !settings::is_on("phone") || !settings::is_on("phone_look_pictures") {
+        if !settings::is_on(Key::PHONE) || !settings::is_on(Key::PHONE_LOOK_PICTURES) {
             return;
         }
         let Some(pane) = tab.and_then(|t| ctx.tab_claude_pane(t)) else {
@@ -281,7 +282,7 @@ impl Phone {
     fn views(&mut self, ctx: &mut dyn Ctx) -> Option<Value> {
         if let Some((at, kept)) = &self.views
             && at.elapsed() < super::mission::VIEWS_EVERY
-            && settings::is_on("phone_views")
+            && settings::is_on(Key::PHONE_VIEWS)
         {
             return Some(kept.clone());
         }
@@ -297,7 +298,7 @@ impl Phone {
     /// from this one. One outside its tab, or with Settings' "Phone app"
     /// off, is left as it is.
     pub(crate) fn after_upgrade(ctx: &mut dyn Ctx) {
-        if !settings::is_on("phone") {
+        if !settings::is_on(Key::PHONE) {
             return;
         }
         let Some(app) = cli::running_app() else {
@@ -430,7 +431,7 @@ impl Phone {
     /// `phone_views` is off.
     fn snapshot(&self, ctx: &dyn Ctx, views: Option<Value>) -> Value {
         let r = Rules::now();
-        let looks_on = settings::is_on("phone_look_pictures");
+        let looks_on = settings::is_on(Key::PHONE_LOOK_PICTURES);
         let tabs: Vec<_> = ctx
             .sidebar_all_tabs()
             .into_iter()
@@ -499,10 +500,10 @@ impl Phone {
         json!({
             "tabs": tabs,
             "views": views,
-            "close": crate::settings::is_on("phone_close_tabs"),
-            "new_tab": crate::settings::is_on("phone_new_tab"),
-            "haptics": crate::settings::is_on("phone_haptics"),
-            "mermaid": crate::settings::is_on("phone_mermaid"),
+            "close": crate::settings::is_on(Key::PHONE_CLOSE_TABS),
+            "new_tab": crate::settings::is_on(Key::PHONE_NEW_TAB),
+            "haptics": crate::settings::is_on(Key::PHONE_HAPTICS),
+            "mermaid": crate::settings::is_on(Key::PHONE_MERMAID),
             "reminders": r.reminders,
             "remind_times": remind_times(&util::local_now()),
         })
@@ -521,7 +522,7 @@ impl Phone {
         let mut rows = Vec::new();
         if let Some(pr) = ctx
             .tab_current_pr(tab)
-            .filter(|_| settings::is_on("github"))
+            .filter(|_| settings::is_on(Key::GITHUB))
         {
             rows.push(tab_views::pr_row(pr.number, Self::pr_facts(ctx, tab, &pr)));
         }
@@ -546,7 +547,7 @@ impl Phone {
 
     /// The tab's note as M-e finds it, while the phone may show it.
     fn tab_note(ctx: &dyn Ctx, tab: TabId) -> Option<String> {
-        settings::is_on("phone_tab_note")
+        settings::is_on(Key::PHONE_TAB_NOTE)
             .then(|| ctx.note_for(tab))
             .flatten()
     }
@@ -587,7 +588,7 @@ impl Phone {
         kind: &str,
         pane: PaneId,
     ) -> Result<Box<dyn FnOnce() -> Result<Value, String> + Send>, String> {
-        if !settings::is_on("phone") {
+        if !settings::is_on(Key::PHONE) {
             return Err("The phone app is off.".into());
         }
         if !tab_views_on() {
@@ -608,7 +609,7 @@ impl Phone {
             tab_views::Kind::Pr => {
                 let pr = ctx
                     .tab_current_pr(tab)
-                    .filter(|_| settings::is_on("github"))
+                    .filter(|_| settings::is_on(Key::GITHUB))
                     .ok_or("This tab has no PR.")?;
                 let facts = Self::pr_facts(ctx, tab, &pr).cloned();
                 let url = facts.as_ref().map(|f| f.url.clone()).unwrap_or_default();
@@ -649,7 +650,7 @@ impl Phone {
                 }))
             }
             tab_views::Kind::Note => {
-                if !settings::is_on("phone_tab_note") {
+                if !settings::is_on(Key::PHONE_TAB_NOTE) {
                     return Err("A tab's note on the phone is off.".into());
                 }
                 let note = Self::tab_note(ctx, tab).ok_or("This tab has no note.")?;

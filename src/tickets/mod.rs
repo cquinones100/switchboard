@@ -43,9 +43,12 @@ const SOURCES: &[Source] = &[Source::GITHUB, Source::LINEAR];
 /// What a ticket source does, each of its words and ways that differ from
 /// another's.
 pub trait Provider: Sync {
-    /// Its key: the setting that turns it on and off, and what repos.json's
-    /// `tickets` says for it.
+    /// Its key: what repos.json's `tickets` says for it, and its setting's
+    /// name.
     fn key(&self) -> &'static str;
+
+    /// The setting that turns it on and off.
+    fn setting(&self) -> crate::settings::Key;
 
     /// How it is named to you.
     fn name(&self) -> &'static str;
@@ -199,7 +202,7 @@ impl Source {
 
     /// Whether its setting is on.
     pub fn is_on(self) -> bool {
-        crate::settings::is_on(self.key())
+        crate::settings::is_on(self.setting())
     }
 
     /// Its place in `SOURCES`.

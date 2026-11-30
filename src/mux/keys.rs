@@ -869,7 +869,11 @@ impl Action {
                 "Go to a tab by number (M-1 to M-9, then more digits for a tab past 9)".to_string()
             }
             Action::SelectTab(_) => return None,
-            Action::TabStatus if !crate::settings::is_on("tab_status_by_hand") => return None,
+            Action::TabStatus
+                if !crate::settings::is_on(crate::settings::Key::TAB_STATUS_BY_HAND) =>
+            {
+                return None;
+            }
             Action::Extra(command) if !command.in_palette() => return None,
             _ => self.about(),
         };
@@ -889,12 +893,12 @@ impl Action {
         use crate::extras::Command as Extra;
         match self {
             // Off, the Keys view's key goes on to the pane instead.
-            Action::Extra(Extra::Keys) => crate::settings::is_on("view_keys"),
+            Action::Extra(Extra::Keys) => crate::settings::is_on(crate::settings::Key::VIEW_KEYS),
             // A view is a place on the trail: a step decides whether it
             // closes (onto a tab), as M-{, M-} and M-Tab do over it. Off,
             // they go to a tab beside, closing it first.
             Action::TabBack | Action::TabForward | Action::LastTab => {
-                crate::settings::is_on("tab_back_forward")
+                crate::settings::is_on(crate::settings::Key::TAB_BACK_FORWARD)
             }
             _ => matches!(
                 self,

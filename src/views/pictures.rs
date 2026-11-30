@@ -35,6 +35,7 @@
 //! (`markdown::Line::ansi`), so nothing in a PR or ticket can send the
 //! terminal a command of its own.
 
+use crate::settings::Key;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -81,7 +82,7 @@ const PHOTO_RETRY: Duration = Duration::from_secs(15 * 60);
 /// views give inline as it keeps a note's given by their path
 /// (src/mux/sixel/kitty.rs).
 pub fn on() -> bool {
-    settings::is_on("view_images") && crate::mux::graphics::apps_draw()
+    settings::is_on(Key::VIEW_IMAGES) && crate::mux::graphics::apps_draw()
 }
 
 /// An image's id: the top bit of its 24 clear, as a note's are, and the
@@ -125,7 +126,9 @@ pub(crate) fn integration_of(host: &str) -> Option<&'static str> {
 /// Whether a host may be reached for a picture, a redirect's included:
 /// any but one of an integration turned off.
 pub(crate) fn reachable(host: &str) -> bool {
-    integration_of(host).is_none_or(settings::is_on)
+    integration_of(host)
+        .and_then(settings::Key::named)
+        .is_none_or(settings::is_on)
 }
 
 /// The header that signs a request for `url` in, if any: your GitHub token
@@ -413,7 +416,7 @@ pub fn draw_diagrams(
     let renderer = Renderer {
         chrome: render::find_chrome(),
         work: private_dir(std::process::id()),
-        cache: settings::is_on("image_cache").then(Cache::here),
+        cache: settings::is_on(Key::IMAGE_CACHE).then(Cache::here),
     };
     for source in sources {
         got(source, diagram(source, light, &renderer).map(shrunk));
@@ -467,7 +470,7 @@ impl Pictures {
     pub fn new(tx: Sender<Got>, fetch: bool) -> Pictures {
         let pid = std::process::id();
         let light = crate::status::theme::light();
-        let kept = settings::is_on("image_cache").then(Cache::here);
+        let kept = settings::is_on(Key::IMAGE_CACHE).then(Cache::here);
         std::thread::spawn(|| remove_dead_dirs(&std::env::temp_dir()));
         if let Some(c) = kept.clone() {
             std::thread::spawn(move || prune(Some(&c)));
@@ -498,7 +501,7 @@ impl Pictures {
     /// another, since each is a run of Chrome.
     pub fn ask(&mut self, wanted: Vec<Wanted>) {
         let mut diagrams = Vec::new();
-        let photos = settings::is_on("photos");
+        let photos = settings::is_on(Key::PHOTOS);
         for w in wanted {
             if !asked_for(&w, self.fetch, photos) || !self.asked.insert(w.key()) {
                 continue;
@@ -666,7 +669,7 @@ impl Pictures {
                 return;
             }
             let shown_in_place = crate::mux::socket::in_pane()
-                && settings::is_on("picture_full_size")
+                && settings::is_on(Key::PICTURE_FULL_SIZE)
                 && file
                     .to_str()
                     .is_some_and(|f| crate::mux::socket::ask_ok(&["picture", f]).is_ok());

@@ -17,6 +17,7 @@
 //!   platform front-app                 the app in front; blank when unknown
 //!   platform chrome-local-state        where Chrome lists its profiles
 
+use crate::settings::Key;
 use std::io::Read;
 use std::process::ExitCode;
 
@@ -68,9 +69,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
                 Ok(where_) => {
                     eprintln!("Stored in {where_}.");
                     match service.as_str() {
-                        "linear-api-key" => crate::settings::turn_on_where_it_works("linear"),
+                        "linear-api-key" => crate::settings::turn_on_where_it_works(Key::LINEAR),
                         crate::day::calendar::SECRET => {
-                            crate::settings::turn_on_where_it_works("view_calendar")
+                            crate::settings::turn_on_where_it_works(Key::VIEW_CALENDAR)
                         }
                         _ => {}
                     }

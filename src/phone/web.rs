@@ -31,6 +31,7 @@
 //! server-sent events, and a tab starting to wait, or a tab's reminder
 //! coming due, sends a Web Push naming it.
 
+use crate::settings::Key;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -380,7 +381,7 @@ async fn gate(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Resp
         Err(refusal) => return refuse(refusal, Some(ip), &path),
     };
     // Off, said only to a device it would answer.
-    if settings::setting("phone") != Some(Value::Bool(true)) {
+    if settings::setting(Key::PHONE) != Some(Value::Bool(true)) {
         super::log::line(&format!(
             "refused {path} from {ip}: the phone app is off in Settings"
         ));
@@ -650,7 +651,7 @@ async fn tabs(State(app): State<Arc<App>>) -> Response {
 /// update, so turning the app off, taking a device out of phone.json or
 /// unpairing a phone ends what it is sent.
 fn still_allowed(device: &str, cookie: Option<&str>) -> bool {
-    settings::setting("phone") == Some(Value::Bool(true))
+    settings::setting(Key::PHONE) == Some(Value::Bool(true))
         && listed(device)
         && guard::paired(&pairing::devices(), device, cookie).is_ok()
 }
@@ -1024,7 +1025,7 @@ async fn tab_view(
 /// "value"}]}]}`, refused while Settings' `phone_new_tab` is off.
 async fn places_list() -> Response {
     // Read fresh, as this process keeps no settings it would be told of.
-    if settings::setting("phone_new_tab") == Some(Value::Bool(false)) {
+    if settings::setting(Key::PHONE_NEW_TAB) == Some(Value::Bool(false)) {
         return (
             StatusCode::CONFLICT,
             axum::Json(json!({"error": "opening tabs from the phone is off in Settings"})),

@@ -53,6 +53,7 @@
 //! respawn`), since that ends the session, which writes its final line
 //! from what this prints first.
 
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -386,7 +387,7 @@ fn close_issue(
     }
     // The look for a merged PR runs with the setting off (`main`'s
     // run_by_you), but the issue is changed only while it is on.
-    if !crate::settings::is_on("github") {
+    if !crate::settings::is_on(Key::GITHUB) {
         return format!("left open: {repo}#{number}: GitHub is turned off in Settings");
     }
     use crate::cmd::leak_check;

@@ -180,7 +180,7 @@ fn searches_panes(m: &Mission, text: &str) -> bool {
     m.picker
         && m.scope == Some(Scope::Tabs)
         && !text.is_empty()
-        && settings::is_on("tab_search_panes")
+        && settings::is_on(settings::Key::TAB_SEARCH_PANES)
 }
 
 fn autopilot_label() -> &'static str {
@@ -253,6 +253,7 @@ fn settings_file_of(item: Option<&Item>) -> (PathBuf, String) {
             || i.data
                 .get("setting")
                 .and_then(serde_json::Value::as_str)
+                .and_then(settings::Key::named)
                 .is_some_and(settings::is_computer)
     });
     let path = if computer {
@@ -515,8 +516,11 @@ impl Server {
             m.side_widths = super::side_widths();
             // Its first opening says how to get around it, in its own
             // footer (a tip's corner box would sit over its bar).
-            if how == Opening::Tabs && settings::is_on("tips") && !self.tip_was_seen("mission") {
-                m.note = Some(if settings::is_on("tab_focus") {
+            if how == Opening::Tabs
+                && settings::is_on(settings::Key::TIPS)
+                && !self.tip_was_seen("mission")
+            {
+                m.note = Some(if settings::is_on(settings::Key::TAB_FOCUS) {
                     "Tip: [ ] switch views · Tab moves focus · Enter acts on it · m on the view · ? every key".into()
                 } else {
                     "Tip: Tab and [ ] switch views · Enter acts on it · m on the view · ? every key"
@@ -944,7 +948,7 @@ impl Server {
         };
         // An attendee's photo sends their address to Linear or Slack, so
         // only with its own setting on.
-        if settings::is_on("calendar_photos") {
+        if settings::is_on(settings::Key::CALENDAR_PHOTOS) {
             for who in super::calendar::people(&event) {
                 if let Some(photo) =
                     self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
@@ -1029,7 +1033,7 @@ impl Server {
         );
         // Its thread beside the list, or in its place: opened once it has
         // shown a moment.
-        let pane_shown = settings::is_on("slack_threads")
+        let pane_shown = settings::is_on(settings::Key::SLACK_THREADS)
             && (super::slack_board::beside(m.laid().0 as usize)
                 || m.alone.contains(&ViewId::SLACK));
         self.part_mut::<crate::day::Day>()
@@ -1463,7 +1467,7 @@ impl Server {
                 if v.id == ViewId::SLACK {
                     super::slack_board::in_order(
                         &mut v.data.items,
-                        settings::is_on("slack_threads"),
+                        settings::is_on(settings::Key::SLACK_THREADS),
                     );
                 }
                 v
@@ -1500,7 +1504,7 @@ impl Server {
                 // (Not while its filter is typed, each letter of which
                 // starts the list again from the first row it finds.)
                 || *id == ViewId::NOTIFICATIONS
-                    && settings::is_on("notices_grouped")
+                    && settings::is_on(settings::Key::NOTICES_GROUPED)
                     && !typing_filter
         };
         // The Reminders view's chosen reminder, moved to another day, takes
@@ -1571,10 +1575,11 @@ impl Server {
                     .get(&client)
                     .is_some_and(crate::mux::server::Client::truecolor),
             ),
-            tab_focus: settings::is_on("tab_focus"),
-            nav_follow: settings::is_on("mission_nav_follow"),
+            tab_focus: settings::is_on(settings::Key::TAB_FOCUS),
+            nav_follow: settings::is_on(settings::Key::MISSION_NAV_FOLLOW),
             side_keys: super::side_keys(&self.bindings),
-            close: settings::is_on("easy_keys") && settings::is_on("menu_mouse"),
+            close: settings::is_on(settings::Key::EASY_KEYS)
+                && settings::is_on(settings::Key::MENU_MOUSE),
             now_secs: now.div_euclid(1000),
             tz: jiff::tz::TimeZone::system(),
             frame,
@@ -1592,11 +1597,11 @@ impl Server {
             cell: self
                 .clients
                 .get(&client)
-                .filter(|_| settings::is_on("view_images"))
+                .filter(|_| settings::is_on(settings::Key::VIEW_IMAGES))
                 .and_then(|c| self.graphics_of(c))
                 .map(|g| g.cell),
             diagrams: self.mission.diagrams.ready(crate::status::theme::light()),
-            notices_grouped: settings::is_on("notices_grouped"),
+            notices_grouped: settings::is_on(settings::Key::NOTICES_GROUPED),
             notice_counts: Self::notice_history_on().then(|| {
                 super::history::counts(
                     &self.notice_history.newest_first(),
@@ -1621,7 +1626,7 @@ impl Server {
         m.left = left;
         // Its groups and views in a column of its own, beside the tabs
         // sidebar, or where there is no sidebar to list them in.
-        m.own_column = settings::is_on("mission_keep_tabs_sidebar") || left <= 1;
+        m.own_column = settings::is_on(settings::Key::MISSION_KEEP_TABS_SIDEBAR) || left <= 1;
         m.size = (cols.saturating_sub(m.view_left()), rows);
         if m.view > m.snap.views.len() {
             m.view = 0;
@@ -1772,7 +1777,7 @@ impl Server {
         // closings whenever mission control is open, for its count on the
         // bar, its past sessions only while it shows (below) or M-o's
         // picker lists it.
-        if settings::is_on("view_reopen") || picker {
+        if settings::is_on(settings::Key::VIEW_REOPEN) || picker {
             self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Reopen));
         }
         if picker
@@ -1806,7 +1811,7 @@ impl Server {
                     self.mission_worktrees(false);
                     self.mission_revived(false);
                 }
-                ViewId::SLACK if settings::is_on("slack_background") => {
+                ViewId::SLACK if settings::is_on(settings::Key::SLACK_BACKGROUND) => {
                     self.part_mut::<crate::day::Day>().connector_shown("Slack")
                 }
                 ViewId::WORK_MAP => {
@@ -1911,7 +1916,7 @@ impl Server {
             let tz = jiff::tz::TimeZone::system();
             let today = util::local_now().date();
             let kind = crate::sidebar::history::Kind::of_key(look.kind);
-            let items = if settings::is_on("notices_grouped") {
+            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
                 super::history::grouped(
                     look.matches(
                         entries
@@ -1960,7 +1965,7 @@ impl Server {
                 ..ViewData::default()
             };
             out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
-        } else if on("sidebar_notifications") {
+        } else if on(settings::Key::SIDEBAR_NOTIFICATIONS) {
             // One by one, in the order of their kinds, as the sidebar and
             // the Notifications window have them.
             let me = &*self;
@@ -1975,7 +1980,7 @@ impl Server {
                     })
                 })
                 .collect();
-            let items = if settings::is_on("notices_grouped") {
+            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
                 super::history::grouped(
                     look.matches(items),
                     &self.mission.notice_folded,
@@ -1994,7 +1999,7 @@ impl Server {
         }
         // The Work map's gathering: M-j's picker lists its open tabs, and
         // Reopen its worktrees no tab has open.
-        let reopen = on("view_reopen") || picker;
+        let reopen = on(settings::Key::VIEW_REOPEN) || picker;
         let map = (picker || reopen).then(|| {
             let tabs = self.sidebar_all_tabs();
             let trees: Vec<views::Worktree> =
@@ -2020,12 +2025,12 @@ impl Server {
                 out.push(view(own.id(), own.title(), data, true));
             }
         }
-        if on("view_calendar") {
+        if on(settings::Key::VIEW_CALENDAR) {
             let d = self.part_mut::<crate::day::Day>().calendar.clone();
             let loaded = views::loaded(&d);
             out.push(view(ViewId::CALENDAR, "Calendar", d, loaded));
         }
-        if on("reminders") {
+        if on(settings::Key::REMINDERS) {
             let rules = crate::sidebar::model::Rules::now();
             let data = ViewData {
                 items: super::reminders::items(&self.sidebar_all_tabs(), &rules),
@@ -2035,12 +2040,12 @@ impl Server {
             };
             out.push(view(ViewId::REMINDERS, "Reminders", data, true));
         }
-        if on("view_slack") {
+        if on(settings::Key::VIEW_SLACK) {
             let d = self.part_mut::<crate::day::Day>().slack.clone();
             let loaded = views::loaded(&d);
             out.push(view(ViewId::SLACK, "Slack", d, loaded));
         }
-        if on("view_relay") {
+        if on(settings::Key::VIEW_RELAY) {
             let (sent, set_up) = self.mission_relay_sent();
             let running = self.relay_running();
             let mut items = super::relay_board::items(&sent, running.as_ref());
@@ -2073,7 +2078,7 @@ impl Server {
                         .flatten()
                         .filter(|w| !w.main && path.starts_with(&w.path))
                         .max_by_key(|w| w.path.as_os_str().len())?;
-                    let url = settings::is_on("github")
+                    let url = settings::is_on(settings::Key::GITHUB)
                         .then(|| {
                             let (n, repo) = (self.tab_pr(t.id)?, self.tab_pr_repo(t.id)?);
                             Some(format!("https://github.com/{repo}/pull/{n}"))
@@ -2143,16 +2148,16 @@ impl Server {
             }
         }
         // Every key, from the bindings the server holds (M-/).
-        if on("view_keys") {
+        if on(settings::Key::VIEW_KEYS) {
             let shown = super::keymap::Shown {
-                github: on("github"),
-                linear: on("linear"),
-                easy: on("easy_keys"),
+                github: on(settings::Key::GITHUB),
+                linear: on(settings::Key::LINEAR),
+                easy: on(settings::Key::EASY_KEYS),
             };
             let counts = self.part::<crate::usage::Usage>().keys_week();
             let data = ViewData {
                 items: super::keymap::items(&self.bindings, shown, &counts),
-                head: super::keymap::head(&counts, on("habits")),
+                head: super::keymap::head(&counts, on(settings::Key::HABITS)),
                 at: Some(1),
                 ..ViewData::default()
             };
@@ -2288,7 +2293,10 @@ impl Server {
 
     /// A Slack relay setting written, taken up at once and said.
     fn relay_set(&mut self, client: ClientId, key: &str, value: Value, label: &str) {
-        if let Err(e) = settings::write_setting(key, value) {
+        if let Err(e) = settings::Key::named(key)
+            .ok_or_else(|| anyhow::anyhow!("no setting named {key}"))
+            .and_then(|key| settings::write_setting(key, value))
+        {
             self.say(Some(client), &format!("Couldn't save it: {e}"));
             return;
         }
@@ -2699,12 +2707,12 @@ impl Server {
     /// is done with once you have typed in that session since, as going to
     /// it would have done.
     fn announce_reminders(&mut self) {
-        if !settings::is_on("reminders") {
+        if !settings::is_on(settings::Key::REMINDERS) {
             return;
         }
         let r = Rules::now();
         let tabs = self.sidebar_all_tabs();
-        let notify = settings::is_on("notifications");
+        let notify = settings::is_on(settings::Key::NOTIFICATIONS);
         let latest = self.latest_client();
         for t in tabs.iter().filter(|t| model::reminder_due(t, &r)) {
             let at = t.remind_at.unwrap_or(0);
@@ -2833,7 +2841,7 @@ impl Server {
             && m.grid.is_none()
             && m.calendar_day.is_none()
             && m.filter.as_ref().is_none_or(|f| f.typed().is_empty())
-            && settings::is_on("calendar_changes")
+            && settings::is_on(settings::Key::CALENDAR_CHANGES)
             && self.notices.contains_key("calendar");
         if looked {
             self.with(|p: &mut crate::day::Day, ctx| p.calendar_looked_at(ctx));
@@ -2914,7 +2922,7 @@ impl Server {
                 | crate::mux::keys::Action::LastTab),
             ) => {
                 let a = a.clone();
-                if !settings::is_on("tab_back_forward") {
+                if !settings::is_on(settings::Key::TAB_BACK_FORWARD) {
                     self.mission_close_from(client, m);
                     self.act(client, a);
                     return;
@@ -3014,7 +3022,10 @@ impl Server {
         if waited && window_key(m, k) {
             return;
         }
-        if k.code == KeyCode::Char('w') && k.mods == Mods::CTRL && settings::is_on("ctrl_w_panes") {
+        if k.code == KeyCode::Char('w')
+            && k.mods == Mods::CTRL
+            && settings::is_on(settings::Key::CTRL_W_PANES)
+        {
             m.window_key = Some(now);
             return;
         }
@@ -3301,7 +3312,7 @@ impl Server {
     /// off in Settings show nothing.
     fn slack_play(&mut self, client: ClientId, m: &mut Mission, item: Option<Item>) {
         let clicked = m.slack_clicked.take();
-        if !settings::is_on("slack_threads") {
+        if !settings::is_on(settings::Key::SLACK_THREADS) {
             return;
         }
         let Some(item) = item.or_else(|| m.chosen_item().cloned()) else {
@@ -3478,8 +3489,9 @@ impl Server {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        let lines =
-            super::pane_search::lines_setting(settings::cached("tab_search_lines").as_ref());
+        let lines = super::pane_search::lines_setting(
+            settings::cached(settings::Key::TAB_SEARCH_LINES).as_ref(),
+        );
         let mut copies = Vec::new();
         let mut kept = std::collections::HashMap::new();
         for (id, slot) in self.searchable_panes() {
@@ -3894,8 +3906,8 @@ impl Server {
             tab,
             &all,
             waiter.as_ref(),
-            settings::is_on("reminders"),
-            settings::is_on("tab_title"),
+            settings::is_on(settings::Key::REMINDERS),
+            settings::is_on(settings::Key::TAB_TITLE),
         );
         let (cols, rows) = self
             .clients
@@ -4201,15 +4213,15 @@ impl Server {
                 .map(|(_, c)| c.clone())
                 .unwrap_or_default()
         };
-        let shows = |v: &ViewId| settings::is_on("notice_shows_in_view") && v.shows();
+        let shows = |v: &ViewId| settings::is_on(settings::Key::NOTICE_SHOWS_IN_VIEW) && v.shows();
         let ctx = Ctx {
             tabs: &tabs,
             repos_of: &repos_of,
             home: paths::home(),
             habit: &habit,
-            to_tab: settings::is_on("notice_to_tab"),
-            to_tab_submits: settings::is_on("send_to_tab_submits"),
-            slack_reply: settings::is_on("slack_reply"),
+            to_tab: settings::is_on(settings::Key::NOTICE_TO_TAB),
+            to_tab_submits: settings::is_on(settings::Key::SEND_TO_TAB_SUBMITS),
+            slack_reply: settings::is_on(settings::Key::SLACK_REPLY),
             shows: &shows,
         };
         if *view == ViewId::SETTINGS {
@@ -4241,7 +4253,7 @@ impl Server {
             _ => None,
         };
         let playable = message.filter(|m| {
-            settings::is_on("slack_threads")
+            settings::is_on(settings::Key::SLACK_THREADS)
                 && !self
                     .part::<crate::day::Day>()
                     .slack_playable(m, None)
@@ -4363,7 +4375,7 @@ impl Server {
                     }
                     if mode.hands_free {
                         add("Ask me again: hands-free off", ViewAct::Pilot(Act::AskMe));
-                    } else if settings::is_on("autopilot_handsfree") {
+                    } else if settings::is_on(settings::Key::AUTOPILOT_HANDSFREE) {
                         add("Hands-free: decide for me", ViewAct::Pilot(Act::HandsFree));
                     }
                     if mode.skipped_here().next().is_some() {
@@ -4455,12 +4467,12 @@ impl Server {
             .and_then(|p| self.pane_dir(p))
             .and_then(|d| crate::work::serve::main_clone(&d));
         super::view_acts::Facts {
-            github: settings::is_on("github"),
-            linear: settings::is_on("linear"),
+            github: settings::is_on(settings::Key::GITHUB),
+            linear: settings::is_on(settings::Key::LINEAR),
             sources: crate::tickets::Set::of(|s| s.is_on()),
-            slack_background: settings::is_on("slack_background"),
+            slack_background: settings::is_on(settings::Key::SLACK_BACKGROUND),
             slack_down: crate::connector::connector_down("Slack").is_some(),
-            slack_mark_read: settings::is_on("slack_mark_read")
+            slack_mark_read: settings::is_on(settings::Key::SLACK_MARK_READ)
                 && crate::day::slack_user::signed_in(&crate::day::Dirs::here().state).is_some(),
             merged,
             repo: dir
@@ -4764,7 +4776,7 @@ impl Server {
     /// (its history lists what the sidebar shows only once written).
     pub(crate) fn mission_on_notice(&mut self, client: ClientId, source: &str, id: &str) {
         // Its source unfolded, so the view lists it.
-        if settings::is_on("notices_grouped")
+        if settings::is_on(settings::Key::NOTICES_GROUPED)
             && self
                 .mission
                 .notice_folded
@@ -4892,8 +4904,8 @@ impl Server {
         }
         let (source, _) = choices::notice_of(item);
         let service = match source.as_str() {
-            "prs" | "ci" => Some("github"),
-            "inbox" => Some("linear"),
+            "prs" | "ci" => Some(settings::Key::GITHUB),
+            "inbox" => Some(settings::Key::LINEAR),
             _ => None,
         };
         if service.is_some_and(|key| !settings::is_on(key)) {
@@ -5011,8 +5023,8 @@ impl Server {
     fn notice_service_off(&mut self, client: ClientId, item: &Item) -> bool {
         let (source, _) = choices::notice_of(item);
         let (key, name) = match source.as_str() {
-            "prs" | "ci" => ("github", "GitHub"),
-            "inbox" => ("linear", "Linear"),
+            "prs" | "ci" => (settings::Key::GITHUB, "GitHub"),
+            "inbox" => (settings::Key::LINEAR, "Linear"),
             _ => return false,
         };
         if settings::is_on(key) {
@@ -5223,15 +5235,15 @@ impl Server {
     fn find_key(&mut self, client: ClientId) {
         let on = settings::is_on;
         let shown = super::keymap::Shown {
-            github: on("github"),
-            linear: on("linear"),
-            easy: on("easy_keys"),
+            github: on(settings::Key::GITHUB),
+            linear: on(settings::Key::LINEAR),
+            easy: on(settings::Key::EASY_KEYS),
         };
         let counts = self.part::<crate::usage::Usage>().keys_week();
         let lookup = super::find_key::Lookup {
             rows: super::keymap::items(&self.bindings, shown, &counts),
             bindings: self.bindings.clone(),
-            counts: on("habits").then_some(counts),
+            counts: on(settings::Key::HABITS).then_some(counts),
         };
         let caps = self
             .clients
@@ -6831,7 +6843,7 @@ impl Server {
 
     /// `remind_tab`, with `typed` in the box's When to start with.
     pub(crate) fn remind_tab_with(&mut self, client: ClientId, tab: TabId, typed: &str) {
-        if !settings::is_on("reminders") {
+        if !settings::is_on(settings::Key::REMINDERS) {
             self.say(Some(client), "Reminders are off in Settings.");
             return;
         }
@@ -6909,7 +6921,7 @@ impl Server {
             .get("setting")
             .and_then(Value::as_str)
             .is_some_and(|k| k.starts_with("relay_send_") || k.starts_with("relay_quiet"));
-        if relay_kind && settings::is_on("view_relay") {
+        if relay_kind && settings::is_on(settings::Key::VIEW_RELAY) {
             out.push(Choice {
                 key: 'v',
                 label: "Open the Slack relay view".into(),
@@ -7006,7 +7018,10 @@ impl Server {
     /// A setting set to `value`, written to the settings file and taken up
     /// at once; what went wrong, if anything.
     fn set_setting(&mut self, key: &str, value: Value) -> Option<String> {
-        if let Err(e) = settings::write_setting(key, value) {
+        if let Err(e) = settings::Key::named(key)
+            .ok_or_else(|| anyhow::anyhow!("no setting named {key}"))
+            .and_then(|key| settings::write_setting(key, value))
+        {
             return Some(format!("Couldn't save it: {e}"));
         }
         settings::reload_settings();
@@ -7510,7 +7525,8 @@ impl Server {
     /// Repositories row's ✓ or ✗, kept in the state directory; only with the
     /// github setting on, each at most once a day and every `LANDING_RETRY`.
     fn work_out_landing(&mut self) {
-        if !settings::is_on("github") || tokio::runtime::Handle::try_current().is_err() {
+        if !settings::is_on(settings::Key::GITHUB) || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
         let file = crate::repos::setup_file();
@@ -7910,7 +7926,7 @@ fn resize_key(bindings: &crate::mux::keys::Bindings, m: &mut Mission, key: Key) 
     let Some(crate::mux::keys::Action::Resize(dir, cells)) = bindings.root.get(&key) else {
         return false;
     };
-    if m.side_shown().is_none() || !settings::is_on("resize_side_panes") {
+    if m.side_shown().is_none() || !settings::is_on(settings::Key::RESIZE_SIDE_PANES) {
         return false;
     }
     let cells = *cells as isize;
@@ -7948,7 +7964,8 @@ fn nav_resize_key(bindings: &crate::mux::keys::Bindings, m: &Mission, key: Key) 
     }
     let typing = m.nav_filter.as_ref().is_some_and(|f| f.is_open());
     let list_has_the_keys = typing || matches!(m.focus, Some(Focus::View(_) | Focus::Group(_)));
-    if !m.nav_in_sidebar() || !list_has_the_keys || !settings::is_on("sidebar_resize") {
+    if !m.nav_in_sidebar() || !list_has_the_keys || !settings::is_on(settings::Key::SIDEBAR_RESIZE)
+    {
         return None;
     }
     Some(i32::from(*cells) * if *dir == Direction::Right { 1 } else { -1 })
@@ -8316,7 +8333,7 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
 /// screen, the chosen message alone.
 fn slack_shown(m: &Mission, view: &View) -> Vec<usize> {
     let thread_alone = m.alone.contains(&ViewId::SLACK)
-        && settings::is_on("slack_threads")
+        && settings::is_on(settings::Key::SLACK_THREADS)
         && !super::slack_board::beside(m.laid().0 as usize);
     if thread_alone {
         usize::try_from(m.cursor)
@@ -8590,7 +8607,7 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
         ViewId::SLACK
             if super::render::slack_board_shown(v)
                 && !super::slack_board::beside(cols)
-                && settings::is_on("slack_threads") =>
+                && settings::is_on(settings::Key::SLACK_THREADS) =>
         {
             Some("Show the chosen thread")
         }

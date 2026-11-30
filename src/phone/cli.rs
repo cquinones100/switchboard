@@ -25,6 +25,7 @@
 //! `start`, `stop` and `test` take `--say`, for the palette: what goes wrong goes
 //! in a box on the screen. Its tab is marked `@phone_app`.
 
+use crate::settings::Key;
 use std::process::ExitCode;
 
 use serde_json::Value;
@@ -113,7 +114,7 @@ pub(crate) fn tab_command() -> Vec<String> {
 /// What has to be so before it starts: the setting on, phone.json, and
 /// Tailscale running with certificates on. Gives what it serves on.
 fn ready() -> Result<(config::Config, tailnet::Status), String> {
-    if settings::setting("phone") != Some(Value::Bool(true)) {
+    if settings::setting(Key::PHONE) != Some(Value::Bool(true)) {
         return Err("the phone app is off: turn on Settings' \"Phone app\" (phone)".into());
     }
     let config = config::read()?;

@@ -7,6 +7,7 @@
 //! (`Server::tab_digit_input`). With no tab whose number is longer and starts
 //! with them, nothing waits, so with tabs 1 to 9 `M-1` goes at once.
 
+use crate::settings::Key;
 use std::time::Duration;
 
 /// How long to wait for the next digit when Settings' `tab_digit_delay`
@@ -24,7 +25,7 @@ pub fn could_grow(digits: &str, open: impl IntoIterator<Item = usize>) -> bool {
 
 /// How long to wait for the next digit: Settings' `tab_digit_delay`.
 pub fn delay() -> Duration {
-    let ms = crate::settings::cached("tab_digit_delay")
+    let ms = crate::settings::cached(Key::TAB_DIGIT_DELAY)
         .and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or(v.as_u64()))
         .unwrap_or(DEFAULT_DELAY);
     Duration::from_millis(ms)

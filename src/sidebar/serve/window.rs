@@ -92,7 +92,7 @@ impl Server {
         // By source, each source's newest first, so the one its line in
         // the sidebar names is its first here and Tab from the line goes
         // through them all.
-        if settings::is_on("notices_grouped") {
+        if settings::is_on(settings::Key::NOTICES_GROUPED) {
             let mut sources: Vec<&'static str> = Vec::new();
             let mut keyed: Vec<(usize, i64, (Owner, Item))> = entries
                 .into_iter()
@@ -139,7 +139,7 @@ impl Server {
                 entries.iter().position(|(e, _)| e == o).or_else(|| {
                     // (By source, where the sidebar's cursor is put
                     // on the same one, `notice_line_now`.)
-                    settings::is_on("notices_grouped")
+                    settings::is_on(settings::Key::NOTICES_GROUPED)
                         .then(|| entries.iter().position(|(e, _)| e.same_row(o)))
                         .flatten()
                 })
@@ -354,7 +354,7 @@ impl Server {
         match k.code {
             // Tab and Shift-Tab go round "‹ tabs", each notification, then
             // the footer's "m view actions", as on a webpage.
-            KeyCode::Tab | KeyCode::BackTab if settings::is_on("tab_focus") => {
+            KeyCode::Tab | KeyCode::BackTab if settings::is_on(settings::Key::TAB_FOCUS) => {
                 // Where the focus is: "‹ tabs" (-1), a notification by its
                 // place, or the footer (past the last).
                 let n = entries.len() as isize;
@@ -507,7 +507,7 @@ impl Server {
         let spot = self.notice_spot(&session, pane, col, row);
         match (m.kind, m.button) {
             (MouseKind::Move, _) => {
-                let lit = spot.filter(|_| settings::is_on("hover_highlight"));
+                let lit = spot.filter(|_| settings::is_on(settings::Key::HOVER_HIGHLIGHT));
                 let had = self.sidebar.windows.hover.get(&client).copied();
                 if had != lit {
                     match lit {
@@ -538,7 +538,9 @@ impl Server {
             // A notification's menu on it, the window's on its empty part;
             // nothing on "‹ tabs" or the footer. It follows Settings' "Click
             // in menus", since it opens one.
-            (MouseKind::Press, MouseButton::Right) if settings::is_on("menu_mouse") => {
+            (MouseKind::Press, MouseButton::Right)
+                if settings::is_on(settings::Key::MENU_MOUSE) =>
+            {
                 if self.current_pane(client) != Some(pane) {
                     self.focus_pane(pane);
                 }

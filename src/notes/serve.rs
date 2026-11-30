@@ -64,6 +64,7 @@
 //! Notes' own tab, or opens one there. A note open in one app is locked to
 //! it (`Store::lock_note`), so another shows it read-only.
 
+use crate::settings::Key;
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
@@ -190,7 +191,7 @@ fn is_on(value: Option<&String>) -> bool {
 /// An app in each tab, rather than one Notes moving between them
 /// (Settings' notes_per_tab).
 pub fn per_tab() -> bool {
-    settings::is_on("notes_per_tab")
+    settings::is_on(Key::NOTES_PER_TAB)
 }
 
 /// The note Notes shows, as it records it: `.notes.json`'s last.
@@ -581,7 +582,7 @@ impl Notes {
             self.ask_note_if_none(ctx, here_tab, client);
             self.open_with_note(ctx, here_tab);
             self.note_arrived(ctx, here_tab);
-            let list = !settings::is_on("notes_hide_sidebar");
+            let list = !settings::is_on(Key::NOTES_HIDE_SIDEBAR);
             match ctx.split(
                 here,
                 Direction::Right,
@@ -706,7 +707,7 @@ impl Notes {
         let picked = self.note_and_why(ctx, tab);
         let note = picked.as_ref().map(|(n, _)| n.as_str());
         let said = picked.as_ref().and_then(|(_, why)| why.said());
-        let list = own_tab || !settings::is_on("notes_hide_sidebar");
+        let list = own_tab || !settings::is_on(Key::NOTES_HIDE_SIDEBAR);
         match ctx.split(
             here,
             Direction::Right,
@@ -891,12 +892,12 @@ impl Notes {
     fn note_and_why(&self, ctx: &dyn Ctx, tab: TabId) -> Option<(String, Why)> {
         let dir = store::notes_dir();
         let mode = ctx.autopilot_mode();
-        let working = (settings::is_on("autopilot") && mode.on && !mode.note.is_empty())
+        let working = (settings::is_on(Key::AUTOPILOT) && mode.on && !mode.note.is_empty())
             .then_some(mode.note.as_str());
         by_precedence(
             |name| ctx.tab_opt(tab, name),
             working,
-            settings::is_on("note_by_precedence"),
+            settings::is_on(Key::NOTE_BY_PRECEDENCE),
             |rel| dir.join(rel).is_file(),
         )
     }
@@ -911,7 +912,8 @@ impl Notes {
         let Some(t) = ctx.tab(tab) else {
             return;
         };
-        let wanted = settings::is_on("note_by_precedence") || settings::is_on("diff_story_plan");
+        let wanted =
+            settings::is_on(Key::NOTE_BY_PRECEDENCE) || settings::is_on(Key::DIFF_STORY_PLAN);
         if t.opts.contains_key(PLAN_NOTE) || !wanted {
             return;
         }
@@ -1025,7 +1027,7 @@ impl Notes {
     /// The app's list shown, or put away; with notes_hide_sidebar off,
     /// always shown.
     fn list(&mut self, ctx: &mut dyn Ctx, show: bool) {
-        let show = show || !settings::is_on("notes_hide_sidebar");
+        let show = show || !settings::is_on(Key::NOTES_HIDE_SIDEBAR);
         let socket = self
             .marked_notes_pane(ctx)
             .map_or_else(super::socket::path, socket_of);
@@ -1039,7 +1041,7 @@ impl Notes {
     /// before, is asked which is its, until told to keep what is open, with
     /// the ask_tab_note setting on.
     fn ask_note_if_none(&mut self, ctx: &mut dyn Ctx, tab: TabId, client: Option<ClientId>) {
-        if !settings::is_on("ask_tab_note")
+        if !settings::is_on(Key::ASK_TAB_NOTE)
             || self.note_for(ctx, tab).is_some()
             || ctx.tab_opt(tab, "@tab_note_asked").is_some()
             || ctx.tab_opt(tab, "@notes").as_deref() == Some("1")

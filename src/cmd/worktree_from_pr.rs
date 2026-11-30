@@ -47,6 +47,7 @@
 //! PR's newest commit. Its title isn't printed: the author wrote it, and a
 //! terminal reads escape sequences in it.
 
+use crate::settings::Key;
 use std::collections::BTreeSet;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -544,7 +545,7 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
         }
         checked_against = Some(against);
     }
-    let wanted = settings::setting("wtpr_prompt") != Some(serde_json::Value::Bool(false));
+    let wanted = settings::setting(Key::WTPR_PROMPT) != Some(serde_json::Value::Bool(false));
     let me = if wanted {
         util::block_on(worktree::viewer_login(SOURCE))
     } else {

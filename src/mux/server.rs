@@ -32,6 +32,7 @@ use super::pane::{Pane, PaneSpawn, PaneView};
 use super::proto::{self, ClientMsg, ServerMsg};
 use super::trail::{Place, Trail};
 use super::{Direction, PaneEvent, PaneId, TabId, TermNotice, socket};
+use crate::settings;
 use crate::ui::when::{self, Said};
 use crate::{paths, util};
 
@@ -482,7 +483,8 @@ impl Client {
     /// client's terminal (crates/ui/src/pointer.rs): one that takes the shapes
     /// (src/mux/graphics.rs), with the `hover_highlight` setting on.
     pub fn takes_pointer(&self) -> bool {
-        super::graphics::pointer_shapes(&self.term) && crate::settings::is_on("hover_highlight")
+        super::graphics::pointer_shapes(&self.term)
+            && crate::settings::is_on(settings::Key::HOVER_HIGHLIGHT)
     }
 
     /// Whether its terminal draws truecolor, so the dark theme is drawn in
@@ -1531,7 +1533,7 @@ impl Server {
         self.with(|p: &mut crate::phone::serve::Phone, ctx| p.changed(ctx));
         // The tabs opened for work follow "Land without asking" as it
         // changes, a tab's own menu deciding for it meanwhile.
-        let land = crate::settings::is_on("land_without_asking");
+        let land = crate::settings::is_on(settings::Key::LAND_WITHOUT_ASKING);
         if self.land_setting.is_some_and(|was| was != land) {
             let work: Vec<TabId> = self
                 .tabs
@@ -1653,7 +1655,7 @@ impl Server {
     /// client, which counts for a client on another computer, whose keys the
     /// desktop never sees (src/presence.rs).
     pub fn away(&self) -> bool {
-        crate::settings::is_on("pause_when_away") && self.away_now()
+        crate::settings::is_on(settings::Key::PAUSE_WHEN_AWAY) && self.away_now()
     }
 
     /// Whether you're away, whatever `pause_when_away` says, for what the
@@ -1889,7 +1891,7 @@ impl Server {
             cols: cols.max(1),
             rows: rows.max(1),
             scrollback: HISTORY,
-            extended_keys: crate::settings::is_on("extended_keys"),
+            extended_keys: crate::settings::is_on(settings::Key::EXTENDED_KEYS),
         };
         let mut pane = Pane::spawn(spec, self.pane_tx.clone())?;
         if let Some(cell) = self.terminal.cell {
@@ -1930,7 +1932,7 @@ impl Server {
         let dir = in_place_of_home(
             Some(dir),
             &paths::home(),
-            crate::settings::folder("new_tab_home"),
+            crate::settings::folder(settings::Key::NEW_TAB_HOME),
         );
         let pane = self.spawn_pane(tab, dir, None, area.width, area.height)?;
         self.tabs.insert(tab, new_tab(tab, pane));
@@ -1946,7 +1948,7 @@ impl Server {
     /// changes, and as an autopilot tab becomes yours; marked a work tab
     /// (`LAND_WORK`) so the setting's changes reach it.
     pub fn land_as_set(&mut self, tab: TabId) {
-        let on = crate::settings::is_on("land_without_asking");
+        let on = crate::settings::is_on(settings::Key::LAND_WITHOUT_ASKING);
         if let Some(t) = self.tabs.get_mut(&tab) {
             t.opts.insert(LAND_WORK.into(), "1".into());
             if on {
@@ -2049,7 +2051,7 @@ impl Server {
             in_place_of_home(
                 self.pane_own_dir(target),
                 &paths::home(),
-                crate::settings::folder("new_tab_home"),
+                crate::settings::folder(settings::Key::NEW_TAB_HOME),
             )
         });
         let area = self
@@ -3003,7 +3005,7 @@ impl Server {
             .panes
             .get(&pane)
             .is_some_and(|s| s.copy.is_none() && s.pane.scrolled() == 0);
-        if has_focus && live && crate::settings::is_on("pane_clipboard") {
+        if has_focus && live && crate::settings::is_on(settings::Key::PANE_CLIPBOARD) {
             self.to_clipboard(client, text);
         }
     }
@@ -3501,7 +3503,10 @@ impl Server {
                 self.select_tab_key(id, n);
                 return;
             }
-            self.act(id, action.pressed(crate::settings::is_on("reopen_tab_key")));
+            self.act(
+                id,
+                action.pressed(crate::settings::is_on(settings::Key::REOPEN_TAB_KEY)),
+            );
             return;
         }
         // While a box holds the keys (a picture chosen beside the pane,
@@ -3550,8 +3555,12 @@ impl Server {
     pub fn act(&mut self, id: ClientId, action: Action) {
         // Off in Settings, M-{ and M-} go to the tab on either side.
         let action = match action {
-            Action::TabBack if !crate::settings::is_on("tab_back_forward") => Action::PrevTab,
-            Action::TabForward if !crate::settings::is_on("tab_back_forward") => Action::NextTab,
+            Action::TabBack if !crate::settings::is_on(settings::Key::TAB_BACK_FORWARD) => {
+                Action::PrevTab
+            }
+            Action::TabForward if !crate::settings::is_on(settings::Key::TAB_BACK_FORWARD) => {
+                Action::NextTab
+            }
             other => other,
         };
         let Some(session) = self.clients.get(&id).map(|c| c.session.clone()) else {
@@ -3600,7 +3609,7 @@ impl Server {
                     self.select_tab(&session, *t);
                 }
             }
-            Action::LastTab if crate::settings::is_on("tab_back_forward") => {
+            Action::LastTab if crate::settings::is_on(settings::Key::TAB_BACK_FORWARD) => {
                 self.trail_settle(id);
                 // The place before, tab or view, as a visit, so pressed
                 // again it comes back; the tab before when that view is
@@ -3654,7 +3663,7 @@ impl Server {
                 let cwd = in_place_of_home(
                     pane.and_then(|p| self.pane_own_dir(p)),
                     &paths::home(),
-                    crate::settings::folder("new_tab_home"),
+                    crate::settings::folder(settings::Key::NEW_TAB_HOME),
                 );
                 if let Err(e) = self.new_tab(&session, cwd, None, None, Opened::Front) {
                     self.say(Some(id), &format!("Couldn't open a tab: {e}"));
@@ -4064,7 +4073,7 @@ impl Server {
             .find(|(r, _)| m.row == r.y && m.col >= r.x && m.col < r.right())
             .copied();
         if m.kind == MouseKind::Move {
-            let lit = header_hit.filter(|_| crate::settings::is_on("hover_highlight"));
+            let lit = header_hit.filter(|_| crate::settings::is_on(settings::Key::HOVER_HIGHLIGHT));
             if c.header_hover != lit
                 && let Some(c) = self.clients.get_mut(&id)
             {
@@ -4081,7 +4090,7 @@ impl Server {
             // control's views, as on the sidebar's.
             if m.kind == MouseKind::Press
                 && m.button == MouseButton::Right
-                && crate::settings::is_on("menu_mouse")
+                && crate::settings::is_on(settings::Key::MENU_MOUSE)
             {
                 let session = self
                     .clients
@@ -4696,7 +4705,7 @@ impl Server {
     /// front, where a box about the tab goes as a pane (Settings'
     /// `boxes_beside_narrow_pane`).
     fn boxes_beside(&self, session: &str) -> Option<Rect> {
-        if !crate::settings::is_on("boxes_beside_narrow_pane") {
+        if !crate::settings::is_on(settings::Key::BOXES_BESIDE_NARROW_PANE) {
             return None;
         }
         let s = self.session(session)?;
@@ -4831,7 +4840,7 @@ impl Server {
                 // A box about the tab hides them, since it opens in these
                 // columns as a pane.
                 let boxed = c.overlays.layers.iter().any(|l| l.about.is_some())
-                    && crate::settings::is_on("boxes_beside_narrow_pane");
+                    && crate::settings::is_on(settings::Key::BOXES_BESIDE_NARROW_PANE);
                 // So do pictures shown there (`switchboard look`).
                 let boxed = boxed
                     || c.overlays.layers.iter().any(|l| {
@@ -4840,11 +4849,12 @@ impl Server {
                             .downcast_ref::<crate::ui::pictures::Pictures>()
                             .is_some_and(|p| p.area.is_some())
                     });
-                if crate::settings::is_on("spare_hints")
+                if crate::settings::is_on(settings::Key::SPARE_HINTS)
                     && !boxed
                     && let Some(spare) = super::beside::spare_of(spread, area)
                 {
-                    let pr = crate::settings::is_on("github") && self.tab_pr(s.current).is_some();
+                    let pr = crate::settings::is_on(settings::Key::GITHUB)
+                        && self.tab_pr(s.current).is_some();
                     let ticket = self
                         .part::<crate::views::Views>()
                         .ticket_known(self, s.current);
@@ -4990,14 +5000,14 @@ impl Server {
             opened: self
                 .tabs
                 .get(&tab)
-                .filter(|_| crate::settings::is_on("tab_age"))
+                .filter(|_| crate::settings::is_on(settings::Key::TAB_AGE))
                 .and_then(|t| crate::tabs::age(&t.opts, crate::util::now_secs()))
                 .unwrap_or_default(),
             color: self.tab_color(tab).map(Into::into),
             shown,
             next: self.sidebar_needs_next(tab),
-            commands: crate::settings::is_on("palette_button"),
-            history: crate::settings::is_on("tab_history"),
+            commands: crate::settings::is_on(settings::Key::PALETTE_BUTTON),
+            history: crate::settings::is_on(settings::Key::TAB_HISTORY),
             history_open: false,
             viewing: None,
             context: self.tab_context(tab).map(|c| c.used),

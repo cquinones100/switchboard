@@ -28,6 +28,7 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
 use crate::items::Item;
+use crate::settings::Key;
 use crate::util;
 
 /// Days of counts kept.
@@ -238,12 +239,12 @@ pub fn forget(state: &Path) {
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub title: &'static str,
-    pub key: &'static str,
-    pub needs: Option<&'static str>,
+    pub key: Key,
+    pub needs: Option<Key>,
     pub lookups: bool,
 }
 
-const fn view(title: &'static str, key: &'static str) -> View {
+const fn view(title: &'static str, key: Key) -> View {
     View {
         title,
         key,
@@ -252,7 +253,7 @@ const fn view(title: &'static str, key: &'static str) -> View {
     }
 }
 
-const fn service_view(title: &'static str, key: &'static str, needs: &'static str) -> View {
+const fn service_view(title: &'static str, key: Key, needs: Key) -> View {
     View {
         title,
         key,
@@ -262,37 +263,37 @@ const fn service_view(title: &'static str, key: &'static str, needs: &'static st
 }
 
 pub const VIEWS: &[View] = &[
-    view("Calendar", "view_calendar"),
-    view("Slack", "view_slack"),
-    view("Slack relay", "view_relay"),
-    view("Reopen", "view_reopen"),
-    view("Routines", "routines"),
-    service_view("PRs", "pr_board", "github"),
-    service_view("CI", "view_ci", "github"),
+    view("Calendar", Key::VIEW_CALENDAR),
+    view("Slack", Key::VIEW_SLACK),
+    view("Slack relay", Key::VIEW_RELAY),
+    view("Reopen", Key::VIEW_REOPEN),
+    view("Routines", Key::ROUTINES),
+    service_view("PRs", Key::PR_BOARD, Key::GITHUB),
+    service_view("CI", Key::VIEW_CI, Key::GITHUB),
     View {
         title: "Landing",
-        key: "view_landing",
+        key: Key::VIEW_LANDING,
         needs: None,
         lookups: true,
     },
     View {
         title: "Autopilot",
-        key: "view_autopilot",
-        needs: Some("autopilot"),
+        key: Key::VIEW_AUTOPILOT,
+        needs: Some(Key::AUTOPILOT),
         lookups: false,
     },
-    service_view("Tickets", "ticket_board", "linear"),
-    service_view("Inbox", "view_inbox", "linear"),
-    view("Resources", "view_resources"),
-    view("Usage", "usage"),
-    view("Keys", "view_keys"),
+    service_view("Tickets", Key::TICKET_BOARD, Key::LINEAR),
+    service_view("Inbox", Key::VIEW_INBOX, Key::LINEAR),
+    view("Resources", Key::VIEW_RESOURCES),
+    view("Usage", Key::USAGE),
+    view("Keys", Key::VIEW_KEYS),
 ];
 
 /// A feature off (by default, or as an earlier install left it), suggested
 /// once what you do within a week says it would help: `keys` pressed (or
 /// picked in M-p) at least `times` together.
 pub struct Try {
-    pub key: &'static str,
+    pub key: Key,
     pub keys: &'static [&'static str],
     pub times: u64,
     pub title: &'static str,
@@ -307,7 +308,7 @@ pub const TRIES: &[Try] = &[
     // On by default; suggested to one who turned it off and keeps setting
     // reminders to come back to the same work.
     Try {
-        key: "routines",
+        key: Key::ROUTINES,
         keys: &["@palette remind-tab"],
         times: 5,
         title: "Turn Routines back on?",
@@ -322,7 +323,7 @@ pub const TRIES: &[Try] = &[
 /// The setting a suggestion changes, and its menu's words for doing it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
-    pub key: String,
+    pub key: Key,
     pub value: Value,
     pub label: String,
 }
@@ -345,7 +346,7 @@ impl Suggestion {
         let setting = self
             .setting
             .as_ref()
-            .map(|c| json!({ "key": c.key, "value": c.value, "label": c.label }));
+            .map(|c| json!({ "key": c.key.as_str(), "value": c.value, "label": c.label }));
         Item::new(self.id.clone(), self.title.clone())
             .detail(self.body.clone())
             .data(json!({ "kind": "habit", "setting": setting }))
@@ -402,19 +403,19 @@ pub struct Inputs<'a> {
     pub month: &'a Tally,
     pub fortnight: &'a Tally,
     pub week: &'a Tally,
-    pub value: &'a dyn Fn(&str) -> Option<Value>,
+    pub value: &'a dyn Fn(Key) -> Option<Value>,
     pub notes: &'a IndexMap<String, String>,
     pub dismissed: &'a HashMap<String, i64>,
     pub now: i64,
 }
 
 /// Whether a setting is off, as `value(key) === false` read.
-fn off(value: &dyn Fn(&str) -> Option<Value>, key: &str) -> bool {
+fn off(value: &dyn Fn(Key) -> Option<Value>, key: Key) -> bool {
     value(key) == Some(Value::Bool(false))
 }
 
 /// Whether a view is on, and its service with it.
-pub fn view_on(v: &View, value: &dyn Fn(&str) -> Option<Value>) -> bool {
+pub fn view_on(v: &View, value: &dyn Fn(Key) -> Option<Value>) -> bool {
     !off(value, v.key) && v.needs.is_none_or(|n| !off(value, n))
 }
 
@@ -447,7 +448,7 @@ pub fn suggestions_from(i: &Inputs) -> Vec<Suggestion> {
                     }
                 ),
                 setting: Some(Change {
-                    key: v.key.to_string(),
+                    key: v.key,
                     value: Value::Bool(false),
                     label: "Turn it off".into(),
                 }),
@@ -481,7 +482,7 @@ pub fn suggestions_from(i: &Inputs) -> Vec<Suggestion> {
             title: t.title.to_string(),
             body: (t.body)(n),
             setting: Some(Change {
-                key: t.key.to_string(),
+                key: t.key,
                 value: Value::Bool(true),
                 label: "Turn it on".into(),
             }),
@@ -498,7 +499,7 @@ pub fn suggestions_from(i: &Inputs) -> Vec<Suggestion> {
 /// The suggestions now, from the files in `state`.
 pub fn suggestions(
     state: &Path,
-    value: &dyn Fn(&str) -> Option<Value>,
+    value: &dyn Fn(Key) -> Option<Value>,
     notes: &IndexMap<String, String>,
     now: i64,
 ) -> Vec<Suggestion> {
@@ -541,7 +542,7 @@ mod tests {
             .as_millisecond()
     }
 
-    fn on(_: &str) -> Option<Value> {
+    fn on(_: Key) -> Option<Value> {
         Some(Value::Bool(true))
     }
 
@@ -676,7 +677,7 @@ mod tests {
             .collect();
         let notes = notes();
         let none = HashMap::new();
-        let run = |tracked: i64, value: &dyn Fn(&str) -> Option<Value>| {
+        let run = |tracked: i64, value: &dyn Fn(Key) -> Option<Value>| {
             let month = Tally {
                 counts: opened.clone().into_iter().collect(),
                 tracked,
@@ -701,7 +702,7 @@ mod tests {
         assert_eq!(
             off[0].setting,
             Some(Change {
-                key: "view_calendar".into(),
+                key: Key::VIEW_CALENDAR,
                 value: Value::Bool(false),
                 label: "Turn it off".into()
             })
@@ -715,7 +716,7 @@ mod tests {
                 .body
                 .contains("stops what it looks up in the background")
         );
-        let no_github = |k: &str| Some(Value::Bool(k != "github"));
+        let no_github = |k: Key| Some(Value::Bool(k != Key::GITHUB));
         assert_eq!(
             run(30, &no_github)
                 .iter()
@@ -724,7 +725,7 @@ mod tests {
             vec!["off:view_calendar"],
             "the PRs view isn't shown with GitHub off"
         );
-        let no_calendar = |k: &str| Some(Value::Bool(k != "view_calendar"));
+        let no_calendar = |k: Key| Some(Value::Bool(k != Key::VIEW_CALENDAR));
         assert_eq!(
             run(30, &no_calendar)
                 .iter()
@@ -737,11 +738,11 @@ mod tests {
     #[test]
     fn a_feature_that_is_off_is_suggested_once_what_it_helps_with_is_done_often() {
         let now = now();
-        let value = |k: &str| Some(Value::Bool(k != "routines"));
+        let value = |k: Key| Some(Value::Bool(k != Key::ROUTINES));
         let empty = Tally::of(&[], 3);
         let notes = IndexMap::new();
         let none = HashMap::new();
-        let run = |week: &[(&str, u64)], value: &dyn Fn(&str) -> Option<Value>| {
+        let run = |week: &[(&str, u64)], value: &dyn Fn(Key) -> Option<Value>| {
             let week = Tally::of(week, 3);
             suggestions_from(&Inputs {
                 month: &empty,
@@ -759,13 +760,13 @@ mod tests {
         assert_eq!(
             routines[0].setting,
             Some(Change {
-                key: "routines".into(),
+                key: Key::ROUTINES,
                 value: Value::Bool(true),
                 label: "Turn it on".into()
             })
         );
         assert!(routines[0].body.contains("set a reminder 5 times"));
-        let on = |_: &str| Some(Value::Bool(true));
+        let on = |_: Key| Some(Value::Bool(true));
         assert!(
             run(&[("palette\t@palette remind-tab", 5)], &on).is_empty(),
             "not once it is on"

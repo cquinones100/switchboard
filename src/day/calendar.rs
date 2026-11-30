@@ -23,6 +23,7 @@
 //! connector, as Google's own buttons answer it, with the calendar_rsvp
 //! setting on; only an event from the feed, which has its Google ID.
 
+use crate::settings::Key;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -820,7 +821,7 @@ impl Rsvp {
 /// off, for an event not from the feed (no Google ID), or for one of your
 /// own; else every answer but the one already given.
 pub fn rsvp_choices(e: &CalEvent) -> Vec<Rsvp> {
-    if !settings::is_on("calendar_rsvp") || e.id.is_none() || e.you == "yours" {
+    if !settings::is_on(Key::CALENDAR_RSVP) || e.id.is_none() || e.you == "yours" {
         return Vec::new();
     }
     [Rsvp::Yes, Rsvp::Maybe, Rsvp::No]

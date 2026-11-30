@@ -24,6 +24,7 @@
 //! is written under the same lock, so nothing the server drew arrives after
 //! the terminal is restored.
 
+use crate::settings::Key;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
@@ -170,7 +171,7 @@ pub fn attach(session: Option<String>) -> Result<ExitCode> {
         Signals::install().context("couldn't set up the signal handlers")?;
     let size = measure(libc::STDOUT_FILENO);
     let term = attaching_as(|name| std::env::var(name).ok());
-    let keys = crate::settings::is_on("extended_keys");
+    let keys = crate::settings::is_on(Key::EXTENDED_KEYS);
     POINTER.store(super::graphics::pointer_shapes(&term), Ordering::Relaxed);
     let terminal = Terminal::enter(libc::STDIN_FILENO, libc::STDOUT_FILENO, keys)
         .context("couldn't set up the terminal")?;

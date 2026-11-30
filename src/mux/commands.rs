@@ -102,6 +102,7 @@
 //! ```
 
 use crate::mux::part::Ctx;
+use crate::settings;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -988,7 +989,7 @@ impl Server {
         cwd: &Path,
         caller: Option<PaneId>,
     ) -> Result<Reply, String> {
-        if !crate::settings::is_on("sidebar_repo_filter") {
+        if !crate::settings::is_on(settings::Key::SIDEBAR_REPO_FILTER) {
             return Err(
                 "the sidebar repository filter is off in Settings (sidebar_repo_filter)".into(),
             );

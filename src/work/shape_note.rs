@@ -32,6 +32,7 @@
 //! to read the disk is done off the server's task, as the keys that start
 //! work do (src/work/serve.rs).
 
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -230,7 +231,7 @@ impl StartWork {
             self.ask_new_ticket(ctx, client, shape_box(kept, ""), false);
             return;
         }
-        if !settings::is_on("linear") {
+        if !settings::is_on(Key::LINEAR) {
             ctx.with(|v: &mut crate::views::Views, ctx| v.service_off(ctx, client, "linear"));
             return;
         }
@@ -507,7 +508,7 @@ impl StartWork {
                 let only_ids =
                     !words.is_empty() && words.iter().all(|w| worktree::looks_like_ticket(w));
                 let source = if only_ids {
-                    if !settings::is_on("linear") {
+                    if !settings::is_on(Key::LINEAR) {
                         let why = "Linear is off in Settings, so the Linear tickets typed can't be shaped.".to_string();
                         return again(server, kept, why);
                     }

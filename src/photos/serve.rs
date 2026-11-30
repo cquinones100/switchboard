@@ -7,6 +7,7 @@
 //! shown meanwhile; a load that failed with nothing kept is tried again
 //! after `RETRY_MS`, not on every draw.
 
+use crate::settings::Key;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -53,7 +54,7 @@ impl Photos {
     /// Someone's photo for an avatar, `None` until it has loaded, for
     /// someone without one, and while the `photos` setting is off.
     pub fn photo(&mut self, ctx: &mut dyn Ctx, who: &Who) -> Option<Arc<RgbaImage>> {
-        if !settings::is_on("photos") {
+        if !settings::is_on(Key::PHOTOS) {
             return None;
         }
         let now = util::now_ms();

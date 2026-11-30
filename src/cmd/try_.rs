@@ -945,9 +945,9 @@ impl Try {
                 .iter()
                 .filter(|k| **k != crate::files::SETTING)
             {
-                match own.get(*key) {
+                match own.get(key.as_str()) {
                     Some(value) => settings.insert(key.to_string(), value.clone()),
-                    None => settings.shift_remove(*key),
+                    None => settings.shift_remove(key.as_str()),
                 };
             }
         }

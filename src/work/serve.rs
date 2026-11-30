@@ -31,6 +31,7 @@
 //! the command into the new tab's shell; the tabs go at the end, in the
 //! order asked for, and the first is brought to the front.
 
+use crate::settings::Key;
 use crate::tickets::{self, Kept, Source};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -703,7 +704,7 @@ impl StartWork {
         if let Some(tab) = self.tab_at_end(ctx, client, dir, command, Opened::Front) {
             self.front(ctx, client, &[tab]);
             // Then what to call it, as new-tab.zsh ended in tab-name.zsh.
-            if settings::is_on("name_new_tabs") {
+            if settings::is_on(Key::NAME_NEW_TABS) {
                 let dir = dir.to_path_buf();
                 ctx.with(|e: &mut crate::extras::Extras, ctx| {
                     e.ask_tab_name(ctx, client, tab, dir)
@@ -719,7 +720,7 @@ impl StartWork {
     /// tab opens, so a typo in one leaves none half-started.
     pub(crate) fn on_tickets(&mut self, ctx: &mut dyn Ctx, client: ClientId, found: Found) {
         // Linear's tickets are taken only while its setting is on.
-        let given = if settings::is_on("linear") {
+        let given = if settings::is_on(Key::LINEAR) {
             tickets_on(&found.clipboard)
         } else {
             String::new()
@@ -1395,7 +1396,7 @@ impl StartWork {
                 let items = worktree_from_note::unclaimed(&at, &name, &text);
                 // Each item whole, for the list's lower half, with the
                 // wt_item_preview setting (wtn-open.zsh's `item`).
-                let wholes: Vec<String> = if settings::is_on("wt_item_preview") {
+                let wholes: Vec<String> = if settings::is_on(Key::WT_ITEM_PREVIEW) {
                     items
                         .iter()
                         .map(|i| worktree_from_note::item_text(&text, i.line))
@@ -2011,7 +2012,7 @@ impl StartWork {
     /// one, its counts, spend limit and landing kept; off, in the
     /// repository its items are worked in, asked first.
     pub fn note(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: String) {
-        if !settings::is_on("autopilot") {
+        if !settings::is_on(Key::AUTOPILOT) {
             ctx.say(Some(client), "Autopilot is off in Settings (Autopilot)");
             return;
         }

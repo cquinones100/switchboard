@@ -14,13 +14,13 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use super::{Choosing, Lists, Ticket, Yours};
-use crate::work::serve::StartWork;
 use crate::cmd::worktree_from_ticket;
 use crate::integrations::linear;
 use crate::items::{Item, Target};
 use crate::mux::part::Ctx;
 use crate::mux::server::ClientId;
 use crate::util;
+use crate::work::serve::StartWork;
 use crate::worktree::Given;
 
 static ID: LazyLock<Regex> =
@@ -388,6 +388,10 @@ pub struct Linear;
 impl super::Provider for Linear {
     fn key(&self) -> &'static str {
         "linear"
+    }
+
+    fn setting(&self) -> crate::settings::Key {
+        crate::settings::Key::LINEAR
     }
 
     fn name(&self) -> &'static str {

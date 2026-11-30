@@ -20,6 +20,7 @@
 //! notion-fetch, or Drive's read_file_content, the page shown as the
 //! connector gave it, unless the link_view_docs setting is off.
 
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
@@ -91,7 +92,7 @@ pub fn kind_of(url: &str, notes: &Path) -> Result<Kind, String> {
                 .map_err(|_| "That PR's number is too big.".to_string())?,
         });
     }
-    if (NOTION.is_match(url) || GOOGLE.is_match(url)) && settings::is_on("link_view_docs") {
+    if (NOTION.is_match(url) || GOOGLE.is_match(url)) && settings::is_on(Key::LINK_VIEW_DOCS) {
         return Ok(Kind::Doc);
     }
     if crate::links::host_of(url).is_some() {

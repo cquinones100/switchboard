@@ -37,6 +37,7 @@ use super::{Focus, HitBox, Mission, Spot};
 use crate::items::{Item, State};
 use crate::mux::input::{Key, KeyCode, Mods};
 use crate::repos::Way;
+use crate::settings;
 use crate::sidebar::model::{self, Rules, TabModel, TabState};
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{self, Badge, width};
@@ -1922,7 +1923,7 @@ fn pane_beside(
         return Vec::new();
     };
     // Its edge, which a drag moves, lit under the mouse and while dragged.
-    let resizable = crate::settings::is_on("resize_side_panes");
+    let resizable = crate::settings::is_on(settings::Key::RESIZE_SIDE_PANES);
     hits.extend((0..body).filter(|_| resizable).map(|i| HitBox {
         y: (top_row + i) as u16,
         x0: board_w as u16,
@@ -2371,7 +2372,7 @@ pub fn side_width(m: &Mission, key: &str, cols: usize) -> usize {
         return 0;
     }
     match m.side_widths.get(key) {
-        Some(&w) if crate::settings::is_on("resize_side_panes") => {
+        Some(&w) if crate::settings::is_on(settings::Key::RESIZE_SIDE_PANES) => {
             w.min(cols.saturating_sub(board_min)).max(SIDE_MIN)
         }
         _ => beside_w(cols, at, share),
@@ -5440,7 +5441,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             ("Enter", "actions"),
             ("m", "view actions"),
         ]);
-        if beside && crate::settings::is_on("ctrl_w_panes") {
+        if beside && crate::settings::is_on(settings::Key::CTRL_W_PANES) {
             out.extend(pairs(&[("C-w h l", "panes")]));
         }
         if resizes && !m.snap.side_keys.is_empty() {
@@ -5486,7 +5487,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         if beside {
             out.extend(pairs(&[("J K", "scroll")]));
         }
-        if (beside || panel) && crate::settings::is_on("ctrl_w_panes") {
+        if (beside || panel) && crate::settings::is_on(settings::Key::CTRL_W_PANES) {
             out.extend(pairs(&[("C-w h l", "panes")]));
         }
         if resizes && !m.snap.side_keys.is_empty() {
@@ -5548,7 +5549,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         ),
         ViewId::SLACK if slack_board_shown(view) => {
             let mut keys = Vec::new();
-            let threads = crate::settings::is_on("slack_threads");
+            let threads = crate::settings::is_on(settings::Key::SLACK_THREADS);
             if threads && !super::slack_board::beside(m.laid().0 as usize) {
                 keys.push(("i", "thread"));
             }
@@ -6342,7 +6343,7 @@ pub(super) fn body(
                     now_ms: snap.now_secs * 1000,
                     tz: &snap.tz,
                     thread: snap.slack_thread.as_ref(),
-                    threads_on: crate::settings::is_on("slack_threads"),
+                    threads_on: crate::settings::is_on(settings::Key::SLACK_THREADS),
                     pictures: &snap.slack_pictures,
                     graphics: snap.cell.is_some(),
                     work: &snap.slack_work,

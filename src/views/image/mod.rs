@@ -30,6 +30,7 @@
 //! gives the pane back. A resize lays the pages out again for the new size,
 //! once the resizes stop, and shows the page holding what was at the top.
 
+use crate::settings::Key;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -480,7 +481,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
         .as_ref()
         .and_then(util::read_json)
         .and_then(|v: Value| serde_json::from_value(v).ok());
-    let kept = settings::is_on("image_cache").then(Cache::here);
+    let kept = settings::is_on(Key::IMAGE_CACHE).then(Cache::here);
     let work =
         Work(std::env::temp_dir().join(format!("switchboard-pr-image-{}", std::process::id())));
     // For checking the drawing without a terminal: the pages as PNGs, and out.
@@ -664,12 +665,12 @@ impl Views {
     /// the pane it stands in for, as tmux.conf's binding checked
     /// `@in_place` first.
     pub fn image_view(&mut self, ctx: &mut dyn Ctx, client: ClientId, ticket: bool) {
-        let (tool, service) = if ticket {
-            (TICKET_TOOL, "linear")
+        let (tool, service, key) = if ticket {
+            (TICKET_TOOL, "linear", settings::Key::LINEAR)
         } else {
-            (PR_TOOL, "github")
+            (PR_TOOL, "github", settings::Key::GITHUB)
         };
-        if !settings::is_on(service) {
+        if !settings::is_on(key) {
             self.service_off(ctx, client, service);
             return;
         }

@@ -5,6 +5,7 @@
 //! `caffeinate`; M-p's "Keep the computer awake until I say"; `list`'s
 //! `awake`; and the hold let go before an upgrade's exec.
 
+use crate::settings::Key;
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -83,7 +84,7 @@ impl Awake {
     /// computer awake counted, and the hold taken or let go.
     fn check(&mut self, ctx: &mut dyn Ctx) {
         let by_hand = self.by_hand;
-        let counted = settings::is_on("keep_awake") && !by_hand;
+        let counted = settings::is_on(Key::KEEP_AWAKE) && !by_hand;
         let working = if counted { working(ctx) } else { 0 };
         let autopilot = if counted {
             ctx.autopilot_open_tabs()
@@ -114,7 +115,7 @@ impl Awake {
         self.check(ctx);
         let text = if self.by_hand {
             "Keeping the computer awake until you say; the same command in M-p lets it sleep again. The display still sleeps."
-        } else if settings::is_on("keep_awake") {
+        } else if settings::is_on(Key::KEEP_AWAKE) {
             "The computer stays awake only while tabs work again, and sleeps two minutes after they're idle."
         } else {
             "The computer sleeps on its own schedule again."

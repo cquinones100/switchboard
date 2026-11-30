@@ -313,7 +313,7 @@ fn update(check: bool, force: bool, tag: Option<&str>) -> Result<ExitCode> {
 
 /// The setting that has `switchboard update` offer the running workspace a
 /// restart on the release it put in place.
-pub const OFFER_UPGRADE: &str = "upgrade_after_update";
+pub const OFFER_UPGRADE: crate::settings::Key = crate::settings::Key::UPGRADE_AFTER_UPDATE;
 
 /// After a release is put in place: a workspace running asks whether to
 /// restart its server on it now, keeping every tab and what runs in it

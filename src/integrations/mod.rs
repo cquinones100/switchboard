@@ -27,6 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::Result;
 
 use crate::net::{ErrorKind, ServiceError};
+use crate::settings::Key;
 use crate::{platform, settings, util};
 
 // Set for the whole of a program someone runs themselves, never in the server.
@@ -43,17 +44,17 @@ pub fn run_by_you() {
 /// in Settings, so one that works with either (M-i, the tab's ticket) is
 /// refused only with both off and decides the rest itself; `None` to run.
 pub fn tagged_off(tags: &[&str]) -> Option<&'static str> {
-    let services: Vec<&'static str> = ["github", "linear"]
+    let services: Vec<(&'static str, Key)> = [("github", Key::GITHUB), ("linear", Key::LINEAR)]
         .into_iter()
-        .filter(|s| tags.contains(s))
+        .filter(|(s, _)| tags.contains(s))
         .collect();
-    let off = !services.is_empty() && services.iter().all(|s| !settings::is_on(s));
-    off.then(|| services[0])
+    let off = !services.is_empty() && services.iter().all(|(_, k)| !settings::is_on(*k));
+    off.then(|| services[0].0)
 }
 
 /// Fails with `ErrorKind::Off` while the on/off setting `key` is off, unless
 /// this is a program someone runs themselves (`run_by_you`).
-pub(crate) fn ensure_on(key: &str, service: &str) -> Result<()> {
+pub(crate) fn ensure_on(key: Key, service: &str) -> Result<()> {
     if RUN_BY_YOU.load(Ordering::Relaxed) || settings::is_on(key) {
         return Ok(());
     }

@@ -107,6 +107,7 @@ use std::rc::Rc;
 use futures_util::future::{LocalBoxFuture, Shared};
 use serde_json::Value;
 
+use crate::settings::Key;
 pub use config::Paths;
 pub use state::State;
 
@@ -139,7 +140,7 @@ pub struct Relay {
 pub type Cx = Rc<Relay>;
 
 /// How the relay reads a setting; the tests give it settings of their own.
-pub type Settings = Box<dyn Fn(&str) -> Option<Value>>;
+pub type Settings = Box<dyn Fn(Key) -> Option<Value>>;
 
 /// A tab's home thread being started, which every ask for it waits on.
 /// It gives the thread, or why Slack refused to start it.
@@ -178,7 +179,7 @@ impl Relay {
 
     /// A setting that is off only when set to false, as `setting(key) ===
     /// false` read.
-    pub fn setting_off(&self, key: &str) -> bool {
+    pub fn setting_off(&self, key: Key) -> bool {
         (self.settings)(key) == Some(Value::Bool(false))
     }
 }

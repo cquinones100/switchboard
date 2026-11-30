@@ -36,7 +36,12 @@ pub fn main(args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let Some(option) = settings::schema().into_iter().find(|o| o.key == key) else {
+    let Some((key, option)) = settings::Key::named(key).and_then(|key| {
+        let option = settings::schema()
+            .into_iter()
+            .find(|o| o.key == key.as_str())?;
+        Some((key, option))
+    }) else {
         eprintln!("switchboard setting: no setting named {key}");
         return ExitCode::from(2);
     };

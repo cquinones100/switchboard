@@ -112,7 +112,7 @@ pub use serve::{
 /// leading the Tabs view.
 pub fn has_view() -> bool {
     let on = crate::settings::is_on;
-    on("view_autopilot") && on("autopilot")
+    on(crate::settings::Key::VIEW_AUTOPILOT) && on(crate::settings::Key::AUTOPILOT)
 }
 
 /// Where mission control opens to show the mode: its own view while it has

@@ -33,7 +33,7 @@ use crate::util;
 use crate::worktree::git_safe;
 
 /// The setting that turns this sweep on.
-pub const SETTING: &str = "sweep_pr_reviews";
+pub const SETTING: crate::settings::Key = crate::settings::Key::SWEEP_PR_REVIEWS;
 
 /// The record of when a tab was last in each checkout, in the state folder.
 pub const RECORD: &str = "pr-reviews.json";

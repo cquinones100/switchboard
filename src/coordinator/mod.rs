@@ -39,13 +39,13 @@ use crate::mux::server::ClientId;
 use crate::mux::{PaneId, TabId};
 
 /// The setting that turns it on, off by default.
-pub const SETTING: &str = "coordinator";
+pub const SETTING: crate::settings::Key = crate::settings::Key::COORDINATOR;
 /// The model its session runs on.
-pub const MODEL: &str = "coordinator_model";
+pub const MODEL: crate::settings::Key = crate::settings::Key::COORDINATOR_MODEL;
 /// The model of the subagent it hands shaping to.
-pub const SHAPE_MODEL: &str = "coordinator_shape_model";
+pub const SHAPE_MODEL: crate::settings::Key = crate::settings::Key::COORDINATOR_SHAPE_MODEL;
 /// Its note's title.
-pub const NOTE: &str = "coordinator_note";
+pub const NOTE: crate::settings::Key = crate::settings::Key::COORDINATOR_NOTE;
 /// The tab its pane is filed under, which the server never holds.
 pub const TAB: TabId = TabId(u32::MAX);
 /// The prompt a session started fresh is given: its skill.

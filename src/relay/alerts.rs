@@ -286,7 +286,7 @@ pub async fn alert_tabs(cx: &Cx, tabs: &[Tab], events: &[Event]) {
 
 /// Whether a finished turn another tab's message or a background task
 /// started, or one that wrote no reply, is posted in its tab's thread.
-pub const OTHER_TURNS: &str = "relay_send_other_turns";
+pub const OTHER_TURNS: crate::settings::Key = crate::settings::Key::RELAY_SEND_OTHER_TURNS;
 
 /// What becomes of a finished turn: posted, counted as reported without a
 /// post, or left for a later tick while its transcript catches up.

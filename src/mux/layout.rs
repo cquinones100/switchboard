@@ -24,6 +24,7 @@
 //!   keep the proportions instead, and a resize by cells writes the shares
 //!   that give exactly those cells in the area it was asked in.
 
+use crate::settings::Key;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +33,7 @@ use super::{Direction, PaneId};
 /// The widest a lone pane gets (Settings' `lone_pane_width`), in columns;
 /// none when it is off, as it is unless someone chooses a width.
 pub fn lone_width() -> Option<u16> {
-    let value = crate::settings::cached("lone_pane_width")?;
+    let value = crate::settings::cached(Key::LONE_PANE_WIDTH)?;
     value
         .as_u64()
         .and_then(|n| u16::try_from(n).ok())

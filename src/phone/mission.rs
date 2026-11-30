@@ -82,7 +82,7 @@ impl Server {
     /// has it open. Autopilot is kept while it is stopped, as mission
     /// control keeps it in front, so its card says it is off (board 200).
     fn phone_shown_views(&mut self) -> Option<Vec<View>> {
-        if !settings::is_on("phone_views") {
+        if !settings::is_on(settings::Key::PHONE_VIEWS) {
             return None;
         }
         self.with(|p: &mut crate::usage::Usage, ctx| {
@@ -159,20 +159,21 @@ impl Server {
     fn phone_view_options(&self, view: &View) -> Vec<(Offered, ViewOption)> {
         let mode = &self.autopilot_mode();
         let pilot =
-            (view.id == ViewId::AUTOPILOT && settings::is_on("autopilot") && mode.on).then(|| {
-                let pause = !mode.paused;
-                let label = if pause { views::PAUSE } else { views::RESUME };
-                (
-                    Offered {
-                        label: label.to_string(),
-                        kind: views::pause_kind(pause),
-                    },
-                    ViewOption::Pause(pause),
-                )
-            });
+            (view.id == ViewId::AUTOPILOT && settings::is_on(settings::Key::AUTOPILOT) && mode.on)
+                .then(|| {
+                    let pause = !mode.paused;
+                    let label = if pause { views::PAUSE } else { views::RESUME };
+                    (
+                        Offered {
+                            label: label.to_string(),
+                            kind: views::pause_kind(pause),
+                        },
+                        ViewOption::Pause(pause),
+                    )
+                });
         let facts = view_acts::Facts {
-            github: settings::is_on("github"),
-            linear: settings::is_on("linear"),
+            github: settings::is_on(settings::Key::GITHUB),
+            linear: settings::is_on(settings::Key::LINEAR),
             sources: crate::tickets::Set::of(|s| s.is_on()),
             ..view_acts::Facts::default()
         };
@@ -265,7 +266,7 @@ impl Server {
                 Reply::fail("phone-item and phone-view come from the phone app alone"),
             );
         }
-        if !settings::is_on("phone") {
+        if !settings::is_on(settings::Key::PHONE) {
             return answer(reply, Reply::fail("The phone app is off."));
         }
         let Some(shown) = self.phone_shown_views() else {

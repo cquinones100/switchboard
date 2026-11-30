@@ -27,6 +27,7 @@
 //! mode.
 
 use crate::autopilot::Autopilot;
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -202,7 +203,7 @@ fn autopilot_left(
     queue: &[Item],
     held: &[Item],
 ) -> super::eta::Left {
-    if !settings::is_on("autopilot_eta") {
+    if !settings::is_on(Key::AUTOPILOT_ETA) {
         return super::eta::Left::default();
     }
     let text = std::fs::read_to_string(notes.join(&job.note)).unwrap_or_default();
@@ -288,7 +289,7 @@ fn source_words(repo: &Path) -> Result<String, String> {
     let main = main_clone(repo).unwrap_or_else(|| repo.to_path_buf());
     match mode::source_of(&main)? {
         Sources::Note => Ok("works the note, as the repository's tickets in repos.json say".into()),
-        Sources::Issues if !settings::is_on("github") => Err(super::pilot::ISSUES_OFF.into()),
+        Sources::Issues if !settings::is_on(Key::GITHUB) => Err(super::pilot::ISSUES_OFF.into()),
         Sources::Issues => Ok(format!(
             "takes its GitHub issues labeled {}, as its tickets in repos.json say",
             crate::repos::issue_label_known(&main).unwrap_or_default()
@@ -376,7 +377,7 @@ fn box_context(mode: &Mode, fields: &Fields, notes: &Path) -> Context {
         repos,
         branches,
         needs_choice,
-        offer_hands_free: settings::is_on("autopilot_handsfree"),
+        offer_hands_free: settings::is_on(Key::AUTOPILOT_HANDSFREE),
         source: source.clone().unwrap_or_default(),
         source_problem: source.err().unwrap_or_default(),
         problem: String::new(),
@@ -498,7 +499,7 @@ impl FieldsCheck {
             mode_repo: mode.repo,
             mode_target: mode.target,
             notes: worktree_from_note::notes_dir(),
-            github: settings::is_on("github"),
+            github: settings::is_on(Key::GITHUB),
         }
     }
 
@@ -652,7 +653,7 @@ impl Autopilot {
                     .and_then(|p| ctx.pane(p))
                     .and_then(|s| s.pane.cwd())
                     .unwrap_or_else(paths::home);
-                let off = !settings::is_on("autopilot");
+                let off = !settings::is_on(Key::AUTOPILOT);
                 ctx.when_back::<Autopilot>(move |ctx| {
                     ctx.open_mission(client, super::opening());
                     if off {
@@ -1166,7 +1167,7 @@ impl Autopilot {
             );
             return;
         }
-        if !settings::is_on("autopilot") {
+        if !settings::is_on(Key::AUTOPILOT) {
             answer(
                 reply,
                 fail("Autopilot is off in Settings (Autopilot)".into()),
@@ -1208,7 +1209,7 @@ impl Autopilot {
             answer(reply, fail(problem));
             return;
         }
-        if fields.hands_free && !mode.hands_free && !settings::is_on("autopilot_handsfree") {
+        if fields.hands_free && !mode.hands_free && !settings::is_on(Key::AUTOPILOT_HANDSFREE) {
             answer(
                 reply,
                 fail("Hands-free is off in Settings (Autopilot's hands-free mode)".into()),
@@ -1276,14 +1277,14 @@ impl Autopilot {
         let mode = Mode::read(&paths::state_dir());
         let close = settings::current_settings()
             .into_iter()
-            .find(|o| o.key == "autopilot_close")
+            .find(|o| o.key == Key::AUTOPILOT_CLOSE.as_str())
             .map(|o| o.value_words())
             .unwrap_or_default();
         let list = line::choices(
             &mode,
             &self.pilot.next.text,
             &close,
-            settings::is_on("autopilot_handsfree"),
+            settings::is_on(Key::AUTOPILOT_HANDSFREE),
         );
         let options = list
             .iter()
@@ -1326,17 +1327,17 @@ impl Autopilot {
             Act::CycleClose => {
                 let Some(option) = settings::read_settings()
                     .into_iter()
-                    .find(|o| o.key == "autopilot_close")
+                    .find(|o| o.key == Key::AUTOPILOT_CLOSE.as_str())
                 else {
                     return;
                 };
-                if let Err(e) = settings::write_setting("autopilot_close", option.next_value()) {
+                if let Err(e) = settings::write_setting(Key::AUTOPILOT_CLOSE, option.next_value()) {
                     ctx.mission_note(client, format!("Couldn't save it: {e}"));
                     return;
                 }
                 let now = settings::reload_settings()
                     .into_iter()
-                    .find(|o| o.key == "autopilot_close")
+                    .find(|o| o.key == Key::AUTOPILOT_CLOSE.as_str())
                     .map(|o| o.value_words())
                     .unwrap_or_default();
                 ctx.mission_note(client, format!("Landed tabs close: {now}"));
@@ -1531,7 +1532,7 @@ impl Autopilot {
     /// view of its own (src/autopilot/view.rs) to say it in instead.
     pub fn summary(&self, ctx: &dyn Ctx) -> Option<Summary> {
         let mode = &self.mode;
-        (settings::is_on("autopilot") && mode.on && !super::has_view()).then(|| Summary {
+        (settings::is_on(Key::AUTOPILOT) && mode.on && !super::has_view()).then(|| Summary {
             failing: ctx.sources().main_failing(),
             way: self.way(ctx),
             ..self.pilot.summary(mode, Self::autopilot_away(ctx))
@@ -1705,7 +1706,7 @@ impl Autopilot {
                     .weekly
                     .is_some_and(|(used, _)| used >= f64::from(summary.weekly_limit)));
         // Stopped, it starts nothing more, so it has nothing to estimate.
-        let eta = if settings::is_on("autopilot_eta") && mode.on {
+        let eta = if settings::is_on(Key::AUTOPILOT_ETA) && mode.on {
             super::view::eta(
                 rows,
                 &mode.landed,
@@ -1732,7 +1733,7 @@ impl Autopilot {
     pub fn board(&mut self, ctx: &mut dyn Ctx) -> serde_json::Value {
         use serde_json::json;
         let mode = self.mode.clone();
-        if !settings::is_on("autopilot") || !mode.on {
+        if !settings::is_on(Key::AUTOPILOT) || !mode.on {
             return json!({ "on": false });
         }
         let landing = ctx.landing_view(false).map(|d| d.items).unwrap_or_default();
@@ -1826,7 +1827,7 @@ impl Autopilot {
     /// which a tab needs to open in, and while you're away
     /// (`Server::away_now`) only with the autopilot_while_away setting off.
     fn autopilot_away(ctx: &dyn Ctx) -> bool {
-        ctx.clients().is_empty() || (ctx.away_now() && !settings::is_on("autopilot_while_away"))
+        ctx.clients().is_empty() || (ctx.away_now() && !settings::is_on(Key::AUTOPILOT_WHILE_AWAY))
     }
 
     /// Every tick: the mode read again, its tabs marked, and the next item
@@ -1837,9 +1838,9 @@ impl Autopilot {
         let state = paths::state_dir();
         let mut mode = Mode::read(&state);
         // Hands-free counts only while its setting allows it.
-        mode.hands_free &= settings::is_on("autopilot_handsfree");
+        mode.hands_free &= settings::is_on(Key::AUTOPILOT_HANDSFREE);
         self.autopilot_notices(ctx, &mode);
-        let on = settings::is_on("autopilot");
+        let on = settings::is_on(Key::AUTOPILOT);
         let repo = mode
             .repo
             .canonicalize()
@@ -1865,7 +1866,7 @@ impl Autopilot {
             .flatten();
         let away = Self::autopilot_away(ctx);
         let counts = self.pilot.counts;
-        let close = settings::cached("autopilot_close")
+        let close = settings::cached(Key::AUTOPILOT_CLOSE)
             .and_then(|v| v.as_str().and_then(super::pilot::close_after));
         self.pilot.source = mode.source();
         self.pilot.label = mode.issue_label().unwrap_or_default();
@@ -2471,7 +2472,9 @@ impl Autopilot {
             return;
         };
         // The settings that allow issue writes at all, not where its work comes from.
-        let allowed = ["autopilot", "github"].iter().all(|k| settings::is_on(k));
+        let allowed = [Key::AUTOPILOT, Key::GITHUB]
+            .into_iter()
+            .all(settings::is_on);
         if !allowed || tokio::runtime::Handle::try_current().is_err() {
             return;
         }
@@ -2929,7 +2932,8 @@ impl Autopilot {
     /// meanwhile: in the session used last, in the background, marked as
     /// the mode's.
     fn autopilot_open(&mut self, ctx: &mut dyn Ctx, mode: &Mode, item: Item) {
-        if !settings::is_on("autopilot") || !mode.on || mode.paused || Self::autopilot_away(ctx) {
+        if !settings::is_on(Key::AUTOPILOT) || !mode.on || mode.paused || Self::autopilot_away(ctx)
+        {
             return;
         }
         let Some(client) = ctx.latest_client() else {
@@ -2974,7 +2978,7 @@ impl Autopilot {
                 t.opts.insert(LAND.into(), "1".into());
             }
             // Marked at once, so its wt and its first question find it so.
-            if mode.hands_free && settings::is_on("autopilot_handsfree") {
+            if mode.hands_free && settings::is_on(Key::AUTOPILOT_HANDSFREE) {
                 t.opts.insert(HANDS_FREE.into(), "1".into());
             }
             if !mode.note_id.is_empty() {
@@ -3076,8 +3080,8 @@ impl Autopilot {
     /// out of their files, never shown in the sidebar: the Autopilot view's
     /// Landed column keeps them from its own list.
     fn autopilot_notices(&mut self, ctx: &mut dyn Ctx, mode: &Mode) {
-        let on = settings::is_on("autopilot");
-        let quiet = !settings::is_on("autopilot_landing_notices");
+        let on = settings::is_on(Key::AUTOPILOT);
+        let quiet = !settings::is_on(Key::AUTOPILOT_LANDING_NOTICES);
         let items = if on && !mode.said.is_empty() {
             vec![crate::items::Item::new("said", &mode.said).detail("autopilot")]
         } else {
@@ -3149,7 +3153,7 @@ impl Autopilot {
     /// next.
     pub fn works(&self, note: &str) -> bool {
         let mode = &self.mode;
-        settings::is_on("autopilot")
+        settings::is_on(Key::AUTOPILOT)
             && mode.on
             && mode.note == note
             && mode.source() == Ok(Sources::Note)

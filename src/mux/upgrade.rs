@@ -46,6 +46,7 @@
 //! it can take up, says in its log and to whoever asked what it couldn't,
 //! and never ends a program it took up.
 
+use crate::settings::Key;
 use std::ffi::CString;
 use std::io::{self, Write as _};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -1184,7 +1185,7 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
         .flat_map(|t| t.panes.iter())
         .map(|p| (p.id, p.opts.clone()))
         .collect();
-    let extended_keys = settings::is_on("extended_keys");
+    let extended_keys = settings::is_on(Key::EXTENDED_KEYS);
     server.terminal.cell = handover.cell;
     for handed in std::mem::take(&mut handover.panes) {
         let id = handed.id;

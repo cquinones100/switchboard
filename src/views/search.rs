@@ -36,6 +36,7 @@
 //! each link once (`merge`), so the list doesn't reshuffle under the cursor
 //! as a slow source arrives the way fzf's appended rows could.
 
+use crate::settings::Key;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -336,8 +337,8 @@ pub fn available() -> Vec<Source> {
         .into_iter()
         .filter(|s| match s {
             Source::Tabs | Source::Notes => true,
-            Source::Linear => settings::is_on("linear"),
-            Source::GitHub => settings::is_on("github"),
+            Source::Linear => settings::is_on(Key::LINEAR),
+            Source::GitHub => settings::is_on(Key::GITHUB),
             Source::Slack => asks_slack(),
         })
         .collect()
@@ -1014,7 +1015,7 @@ fn readable(text: &str) -> String {
 
 /// Whether search everything asks Slack (the search_slack setting).
 pub fn asks_slack() -> bool {
-    settings::is_on("search_slack")
+    settings::is_on(Key::SEARCH_SLACK)
 }
 
 #[cfg(test)]

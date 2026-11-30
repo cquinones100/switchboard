@@ -36,6 +36,7 @@
 //! once wrote an empty one as an object) is none, as is a `closed` or
 //! `landed` that isn't.
 
+use crate::settings::Key;
 use crate::tickets::Kept;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -451,7 +452,7 @@ impl Mode {
     /// and github settings on. Off, issues take nothing.
     pub fn issues_on(&self) -> bool {
         let on = crate::settings::is_on;
-        on("autopilot") && on("github")
+        on(crate::settings::Key::AUTOPILOT) && on(crate::settings::Key::GITHUB)
     }
 
     /// Where it takes its work in its repository (`source_of`).
@@ -487,7 +488,7 @@ impl Mode {
     /// repository whose main clone is `clone`, while autopilot is on there
     /// and takes that repository's work from the other source.
     pub fn refusal(&self, clone: &Path, source: Sources) -> Option<&'static str> {
-        let refused = crate::settings::is_on("autopilot")
+        let refused = crate::settings::is_on(Key::AUTOPILOT)
             && self.on
             && self.works_in(clone)
             && self.source().is_ok_and(|s| s != source);

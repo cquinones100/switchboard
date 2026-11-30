@@ -25,6 +25,7 @@
 use crate::mux::part::CtxExt;
 use crate::mux::server::Server;
 use crate::mux::{PaneId, TabId};
+use crate::settings::Key;
 
 /// The tab option keeping what a new tab opened beside its pane.
 pub const OPTION: &str = "@tab_beside";
@@ -92,7 +93,7 @@ impl Server {
     /// A tab just opened: marked to open a view beside its pane, the choice
     /// made once whoever opened it has set its options.
     pub(crate) fn beside_on_open(&mut self, tab: TabId) {
-        if !crate::settings::is_on("tab_opens_beside") {
+        if !crate::settings::is_on(Key::TAB_OPENS_BESIDE) {
             return;
         }
         if let Some(t) = self.tabs.get_mut(&tab) {
@@ -149,7 +150,7 @@ impl Server {
         let choosing = left_as_set
             && !opened_by_hand
             && !in_place
-            && crate::settings::is_on("tab_opens_beside");
+            && crate::settings::is_on(Key::TAB_OPENS_BESIDE);
         // A tab with no room as it opens is left as it is, not opened later.
         let room = matches!(state, Some(State::Opened(..))) || self.spare_beside(tab).is_some();
         let (Some(pane), true, true) = (pane, choosing, room) else {
@@ -165,7 +166,7 @@ impl Server {
             .map(std::path::Path::to_path_buf)
             .or_else(|| self.pane_dir(pane));
         let mut has = Vec::new();
-        if self.tab_current_pr(tab).is_some() && crate::settings::is_on("github") {
+        if self.tab_current_pr(tab).is_some() && crate::settings::is_on(Key::GITHUB) {
             has.push(Kind::Pr);
         }
         let ticket = dir

@@ -447,7 +447,8 @@ fn home_choices(cx: &Cx, tab: &Tab) -> Vec<Button> {
 /// held up.
 pub async fn dashboard_rows(cx: &Cx, quick: bool) -> (Vec<Row>, usize) {
     let mut tabs = tabs::claude_tabs(cx);
-    let lists_reminders = (cx.settings)("relay_home_reminders") == Some(Value::Bool(true));
+    let lists_reminders =
+        (cx.settings)(crate::settings::Key::RELAY_HOME_REMINDERS) == Some(Value::Bool(true));
     let all = tabs.len();
     if !lists_reminders {
         tabs.retain(|t| t.stage.as_ref().is_none_or(|s| s.key != "later"));

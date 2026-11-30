@@ -60,6 +60,7 @@
 //! (`carry_over_in`). Ported from
 //! lib/repos.js and bin/apply-actions' `entry`.
 
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -1082,7 +1083,7 @@ pub fn check(way: Way, setup: Option<&Setup>, entry: &Map<String, Value>) -> Che
     let Some(s) = setup else {
         return Check {
             ok: None,
-            words: if settings::is_on("github") {
+            words: if settings::is_on(Key::GITHUB) {
                 "not checked yet: Settings asks GitHub while it is open".into()
             } else {
                 "not checked: the github setting is off".into()
@@ -1396,7 +1397,7 @@ pub fn old_settings(repo: &str, landing: &str) -> Result<(bool, Option<Setup>), 
     if let Some(known) = setup_in(&setup_file(), repo) {
         return with(Some(known));
     }
-    if !settings::is_on("github") {
+    if !settings::is_on(Key::GITHUB) {
         return Err("the github setting is off, so how it can land can't be told".into());
     }
     match ask_setup(repo, util::now_ms()) {
@@ -1624,11 +1625,11 @@ pub fn migrate_lands() -> Option<String> {
     let mut asked = std::collections::HashMap::new();
     // With GitHub not to be asked, how a repository can land through a PR
     // can't be told, so all but `direct` waits until it can.
-    if !settings::is_on("github") {
+    if !settings::is_on(Key::GITHUB) {
         direct_now(&path, &data, &guessed);
         return None;
     }
-    if settings::is_on("github") {
+    if settings::is_on(Key::GITHUB) {
         let now = util::now_ms();
         // Only those whose way hangs on GitHub's answer: no way set yet,
         // and not direct, set or guessed.
@@ -1917,7 +1918,7 @@ pub fn main_branch(dir: &Path) -> Option<String> {
         wait_for(github::default_branch(&repo, source)).ok()
     };
     repo_at(dir)
-        .filter(|_| settings::is_on("github"))
+        .filter(|_| settings::is_on(Key::GITHUB))
         .and_then(on_github)
         .or_else(|| {
             let (_, common) = crate::sources::landing::git_of(&dir.canonicalize().ok()?)?;

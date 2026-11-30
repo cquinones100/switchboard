@@ -545,7 +545,7 @@ fn sends_writes_a_presets_settings_and_setting_changes_one_kind() {
     let (code, _, err) = in_home(home.path(), &["setting", "relay_send_finished", "notify"]);
     assert_eq!(code, 0, "{err}");
     let written = read();
-    let settings = |k: &str| written.get(k).cloned();
+    let settings = |k: switchboard::settings::Key| written.get(k.as_str()).cloned();
     use switchboard::relay::sending::{Kind, Send, send_as};
     assert_eq!(send_as(&settings, Kind::Finished, false, 12), Send::Notify);
     assert_eq!(send_as(&settings, Kind::Finished, true, 12), Send::Off);

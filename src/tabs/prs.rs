@@ -32,7 +32,7 @@ pub const MADE: &str = "@tab_prs_made";
 /// The one picked as current, `<owner>/<name>#<n>`.
 pub const CURRENT: &str = "@tab_pr_current";
 /// Settings' switch.
-pub const SETTING: &str = "tab_prs";
+pub const SETTING: crate::settings::Key = crate::settings::Key::TAB_PRS;
 
 /// One PR a tab follows. Its repository is known for every PR the session
 /// opened; only the branch's may lack it (a `wtpr` directory's number),

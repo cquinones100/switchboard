@@ -40,7 +40,7 @@ use crate::settings;
 use crate::worktree::git;
 
 /// The setting that turns the notification off.
-pub const SETTING: &str = "build_behind_notice";
+pub const SETTING: crate::settings::Key = crate::settings::Key::BUILD_BEHIND_NOTICE;
 /// The notifications' source it is listed under.
 pub const SOURCE: &str = "behind";
 /// How often the count is made again with nothing landing,
@@ -210,7 +210,8 @@ impl Behind {
             return;
         }
         self.counting = true;
-        let fetching = crate::integrations::ensure_on("github", "GitHub").is_ok();
+        let fetching =
+            crate::integrations::ensure_on(crate::settings::Key::GITHUB, "GitHub").is_ok();
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             if fetching {

@@ -20,6 +20,7 @@
 //! `switchboard notes` run outside a pane is answered here too: with no
 //! server to ask, a server command has no answer.
 
+use crate::settings::Key;
 use std::sync::Arc;
 
 use serde_json::json;
@@ -58,7 +59,7 @@ fn draws() -> String {
 /// The items autopilot works next, of the note it works, while it is on.
 fn queued(state: &std::path::Path) -> Option<serde_json::Value> {
     let mode = crate::autopilot::mode::Mode::read(state);
-    (mode.on && settings::is_on("autopilot"))
+    (mode.on && settings::is_on(Key::AUTOPILOT))
         .then(|| json!({"note": mode.note_id, "items": mode.next_here()}))
 }
 

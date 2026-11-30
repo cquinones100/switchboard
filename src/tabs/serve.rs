@@ -8,6 +8,7 @@
 //! network or starts a process.
 
 use crate::mux::part::CtxExt;
+use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -385,7 +386,7 @@ impl Server {
             .tabs
             .get(&tab)
             .and_then(|t| t.opts.get(prs::LIST))
-            .filter(|_| crate::settings::is_on(prs::SETTING) && crate::settings::is_on("github"))
+            .filter(|_| crate::settings::is_on(prs::SETTING) && crate::settings::is_on(Key::GITHUB))
             .map(|v| prs::read(v))
             .unwrap_or_default();
         prs::joined(branch.as_ref(), &opened)
@@ -551,7 +552,7 @@ impl Server {
     pub fn follow_tab_prs(&mut self, tab: TabId, opened: Vec<crate::agent::prs::Opened>) {
         if opened.is_empty()
             || !crate::settings::is_on(prs::SETTING)
-            || !crate::settings::is_on("github")
+            || !crate::settings::is_on(Key::GITHUB)
         {
             return;
         }
@@ -798,7 +799,7 @@ impl Server {
     /// branch, directory, PR and ticket, with Copy the title and Close; with
     /// the tab_title setting off, it says so.
     pub fn show_tab_title(&mut self, client: ClientId, tab: TabId) {
-        if !crate::settings::is_on("tab_title") {
+        if !crate::settings::is_on(Key::TAB_TITLE) {
             self.say(
                 Some(client),
                 "Showing a tab's full title is off in Settings (Show a tab's full title)",
