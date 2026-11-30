@@ -50,9 +50,25 @@ pub struct Key(&'static str);
 include!(concat!(env!("OUT_DIR"), "/setting_keys.rs"));
 
 impl Key {
-    /// The setting the schema lists by this name.
+    /// The setting the schema lists by this name: one of `ALL`, or one the
+    /// clone's newer schema lists that this build doesn't (`schema`, read
+    /// from the clone while `assets_from_checkout` is on), so a skill read
+    /// from the clone can read a setting it added before the build catches
+    /// up. Such a key is kept for the rest of the run, once a name.
     pub fn named(name: &str) -> Option<Key> {
-        Key::ALL.iter().copied().find(|k| k.0 == name)
+        if let Some(key) = Key::ALL.iter().copied().find(|k| k.0 == name) {
+            return Some(key);
+        }
+        static NEWER: Mutex<Vec<Key>> = Mutex::new(Vec::new());
+        let mut newer = NEWER.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(key) = newer.iter().copied().find(|k| k.0 == name) {
+            return Some(key);
+        }
+        schema().iter().any(|o| o.key == name).then(|| {
+            let key = Key(Box::leak(name.to_string().into_boxed_str()));
+            newer.push(key);
+            key
+        })
     }
 
     pub fn as_str(self) -> &'static str {

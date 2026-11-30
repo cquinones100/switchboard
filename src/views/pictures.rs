@@ -110,14 +110,14 @@ fn parsed(url: &str) -> Option<url::Url> {
 
 /// The integration whose service a host belongs to, whose setting decides
 /// whether the view reaches it: GitHub's hosts and Linear's.
-pub(crate) fn integration_of(host: &str) -> Option<&'static str> {
+pub(crate) fn integration_of(host: &str) -> Option<settings::Key> {
     if host == "github.com"
         || host.ends_with(".github.com")
         || host.ends_with(".githubusercontent.com")
     {
-        Some("github")
+        Some(settings::Key::GITHUB)
     } else if host == "linear.app" || host.ends_with(".linear.app") {
-        Some("linear")
+        Some(settings::Key::LINEAR)
     } else {
         None
     }
@@ -126,9 +126,7 @@ pub(crate) fn integration_of(host: &str) -> Option<&'static str> {
 /// Whether a host may be reached for a picture, a redirect's included:
 /// any but one of an integration turned off.
 pub(crate) fn reachable(host: &str) -> bool {
-    integration_of(host)
-        .and_then(settings::Key::named)
-        .is_none_or(settings::is_on)
+    integration_of(host).is_none_or(settings::is_on)
 }
 
 /// The header that signs a request for `url` in, if any: your GitHub token
@@ -793,13 +791,19 @@ mod tests {
         );
         assert!(parsed("https://me:pw@uploads.linear.app/a.png").is_none());
         assert!(parsed("http://uploads.linear.app/a.png").is_none());
-        assert_eq!(integration_of("uploads.linear.app"), Some("linear"));
+        assert_eq!(
+            integration_of("uploads.linear.app"),
+            Some(settings::Key::LINEAR)
+        );
         assert_eq!(
             integration_of("private-user-images.githubusercontent.com"),
-            Some("github")
+            Some(settings::Key::GITHUB)
         );
-        assert_eq!(integration_of("github.com"), Some("github"));
-        assert_eq!(integration_of("api.github.com"), Some("github"));
+        assert_eq!(integration_of("github.com"), Some(settings::Key::GITHUB));
+        assert_eq!(
+            integration_of("api.github.com"),
+            Some(settings::Key::GITHUB)
+        );
         assert_eq!(integration_of("uploads.linear.app.example.com"), None);
         let none = |url: &str| crate::util::block_on(sign_in(&parsed(url).unwrap())).is_none();
         assert!(none("https://example.com/user-attachments/x.png"));
