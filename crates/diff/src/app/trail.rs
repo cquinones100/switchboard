@@ -97,6 +97,9 @@ impl App {
         let column_vim = self.on_story()
             && self.focus != Focus::List
             && self.pending.is_none()
+            && self.menu.is_none()
+            && self.settings.is_none()
+            && self.history.is_none()
             && (self.prompt.is_some()
                 || !matches!(
                     key.code,

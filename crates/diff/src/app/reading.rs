@@ -2929,6 +2929,9 @@ impl App {
             }
             Hit::Line(l) => {
                 self.focus = Focus::New;
+                // The column's Vim cursor where the click is on the line.
+                let x0 = self.column_rect().x + 1;
+                self.reader.col = usize::from(self.up_at.0.saturating_sub(x0));
                 if l == self.reader.cur {
                     self.open_on_up = Some(hit);
                 } else {
