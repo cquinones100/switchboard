@@ -454,13 +454,12 @@ pub(crate) fn say_facts(facts: &[(&str, String)]) {
 }
 
 /// The one check of a worktree's branch for someone else's commits before
-/// Claude starts there, whose CLAUDE.md, settings and hooks it would load
-/// (src/trust.rs decides whose they are): none with `--trusted` or the
-/// worktree listed in trusted-dirs. `fetch_first` brings the default branch
-/// the commits are read against up to date first (the start's own fetch;
-/// offline, it is read as last fetched). A worktree partway through
-/// bringing in other commits is refused too, and a refusal is set in an
-/// autopilot tab (`refused_in_autopilot`), so autopilot skips the work.
+/// Claude starts there, whose CLAUDE.md, settings and hooks it would load,
+/// as `trust::branch_yours_or_listed` decides: none with `--trusted`.
+/// `fetch_first` brings the default branch the commits are read against up
+/// to date first (the start's own fetch; offline, it is read as last
+/// fetched), and a refusal is set in an autopilot tab
+/// (`refused_in_autopilot`), so autopilot skips the work.
 pub(crate) fn check_branch(
     trusted: bool,
     path: &Path,
@@ -471,22 +470,7 @@ pub(crate) fn check_branch(
         return Ok(());
     }
     fetch_first();
-    let checked = (|| {
-        if crate::trust::listed(&paths::home(), path) {
-            return Ok(());
-        }
-        crate::trust::midway_refusal(path)?;
-        let others = crate::trust::others_on(path, "HEAD", None)?;
-        if others.is_empty() {
-            return Ok(());
-        }
-        Err(format!(
-            "{}'s branch has commits beyond the default branch by someone else ({}), whose CLAUDE.md, settings and hooks Claude would load, so Claude isn't started there.\n\
-             Read them, then run it again with --trusted to open it as your own.",
-            paths::tilde(path),
-            others.join(", ")
-        ))
-    })();
+    let checked = crate::trust::branch_yours_or_listed(&paths::home(), path);
     if checked.is_err() {
         refused_in_autopilot(&format!("{branch} holds someone else's commits"));
     }
