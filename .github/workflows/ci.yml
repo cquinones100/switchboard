@@ -223,7 +223,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Clippy without the net feature
-        run: cargo clippy --locked --all-targets --no-default-features --features phone,merge-queue,routines -- -D warnings
+        run: cargo clippy --locked --all-targets --no-default-features --features phone,merge-queue,routines,coordinator -- -D warnings
       - name: Clippy with every plugin left out
         run: cargo clippy --locked --all-targets --no-default-features --features net -- -D warnings
       - name: Clippy for macOS's paths
@@ -236,7 +236,7 @@ jobs:
         if: needs.changes.outputs.kind == 'linux' || github.ref == 'refs/heads/main'
         run: |
           rustup target add aarch64-apple-darwin
-          cargo clippy --locked --all-targets --no-default-features --features phone,merge-queue,routines --target aarch64-apple-darwin -- -D warnings
+          cargo clippy --locked --all-targets --no-default-features --features phone,merge-queue,routines,coordinator --target aarch64-apple-darwin -- -D warnings
 
   test-linux:
     name: Tests (Linux x86_64)
@@ -308,7 +308,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Clippy without the net feature
-        run: cargo clippy --locked --all-targets --no-default-features --features phone,merge-queue,routines -- -D warnings
+        run: cargo clippy --locked --all-targets --no-default-features --features phone,merge-queue,routines,coordinator -- -D warnings
       - name: Clippy with every plugin left out
         run: cargo clippy --locked --all-targets --no-default-features --features net -- -D warnings
       - name: Build the test binaries into an archive

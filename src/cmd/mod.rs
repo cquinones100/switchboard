@@ -17,6 +17,7 @@ pub mod claude_plugin_dirs;
 pub mod claude_reply;
 pub mod clone_build;
 pub mod codex_review;
+#[cfg(feature = "coordinator")]
 pub mod coordinator;
 pub mod demo;
 pub mod diff_story;
@@ -136,11 +137,13 @@ pub const COMMANDS: &[Command] = &[
         run: claude_context::main,
         about: "Switchboard's instructions for Claude, as a session starts (run by Claude Code's hooks)",
     },
+    #[cfg(feature = "coordinator")]
     Command {
         name: "coordinator-order",
         run: coordinator::order_main,
         about: "The coordinator setting the order autopilot takes issues in: those named priority 1 and first in its queue in that order, those after --left priority 4 and out of it, on repositories you can push to",
     },
+    #[cfg(feature = "coordinator")]
     Command {
         name: "coordinator-post",
         run: coordinator::post_main,

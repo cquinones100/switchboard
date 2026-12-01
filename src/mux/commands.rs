@@ -804,10 +804,19 @@ impl Server {
     /// The tab a pane is in; the coordinator's is in none
     /// (src/coordinator), so a command it runs names its tab with `-t`.
     fn tab_of_pane(&self, pane: PaneId) -> Result<TabId, String> {
+        #[cfg(feature = "coordinator")]
         if self.part::<crate::coordinator::Coordinator>().is(pane) {
             return Err("the coordinator is in no tab: name the tab with -t".into());
         }
         Ok(self.panes[&pane].tab)
+    }
+
+    /// The coordinator's pane for `show`, null in a build without it.
+    fn coordinator_json(&self) -> serde_json::Value {
+        #[cfg(feature = "coordinator")]
+        return self.part::<crate::coordinator::Coordinator>().json(self);
+        #[cfg(not(feature = "coordinator"))]
+        serde_json::Value::Null
     }
 
     #[cfg(feature = "phone")]
@@ -959,7 +968,7 @@ impl Server {
             // Whether the computer is held awake, and what holds it (src/awake).
             "awake": self.part::<crate::awake::Awake>().json(),
             // The coordinator's pane, which no tab holds (src/coordinator).
-            "coordinator": self.part::<crate::coordinator::Coordinator>().json(self),
+            "coordinator": self.coordinator_json(),
         })
     }
 

@@ -928,7 +928,11 @@ impl Server {
         }
         // The sidebar or the coordinator taken into has the keys, so a
         // chosen picture gives them up.
-        let keys_elsewhere = self.part::<crate::coordinator::Coordinator>().focused(id)
+        #[cfg(feature = "coordinator")]
+        let coordinator_has_keys = self.part::<crate::coordinator::Coordinator>().focused(id);
+        #[cfg(not(feature = "coordinator"))]
+        let coordinator_has_keys = false;
+        let keys_elsewhere = coordinator_has_keys
             || self
                 .clients
                 .get(&id)
@@ -1060,6 +1064,7 @@ impl Server {
         {
             self.sidebar_leave(&session);
         }
+        #[cfg(feature = "coordinator")]
         self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.unfocus(ctx, client));
     }
 
