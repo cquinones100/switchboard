@@ -1309,12 +1309,7 @@ impl Server {
             .filter(|s| s.focused)
             .is_some_and(|s| s.filter.is_some());
         let frozen = side.and_then(|s| s.frozen.as_ref());
-        // The health light's mark on the top line first, while it shows: not
-        // while searching, nor in select mode, whose chip takes the line.
-        let selecting = side.is_some_and(|s| s.select.is_some());
-        let health =
-            (!searching && !selecting && !self.health.problems.is_empty()).then_some(Owner::Health);
-        let groups = model::grouped(&tabs, frozen, &Rules::now())
+        model::grouped(&tabs, frozen, &Rules::now())
             .into_iter()
             .flat_map(|g| {
                 let heading = (!searching).then_some(Owner::Group(g.stage));
@@ -1324,19 +1319,27 @@ impl Server {
                     g.tabs.iter().map(|t| Owner::Tab(t.id)).collect()
                 };
                 heading.into_iter().chain(shown)
-            });
-        health.into_iter().chain(groups).collect()
+            })
+            .collect()
+    }
+
+    /// Whether the health light's mark is a Tab stop in a session's
+    /// sidebar: while it shows on the top line, which a / search and select
+    /// mode's chip take. It is no row of the list, so only Tab and Shift-Tab
+    /// reach it, before the first stop; the list's own moves never do.
+    fn sidebar_health_stop(&self, session: &str) -> bool {
+        let side = self.sidebar.sides.get(session);
+        !self.health.problems.is_empty()
+            && side.is_none_or(|s| s.filter.is_none() && s.select.is_none())
     }
 
     /// What half a page (C-d, C-u, the wheel) lands on: the stops but an
-    /// open group's heading and the health light's mark, so it always lands on a tab or a folded line.
+    /// open group's heading, so it always lands on a tab or a folded line.
     fn sidebar_page_stops(&self, session: &str) -> Vec<Owner> {
         self.sidebar_stops(session)
             .into_iter()
             .filter(|o| match o {
                 Owner::Group(stage) => self.sidebar_group_folded(session, *stage),
-                // The health light's mark is no row of the list.
-                Owner::Health => false,
                 _ => true,
             })
             .collect()
@@ -2124,6 +2127,12 @@ impl Server {
         self.dirty_session(session);
     }
 
+    /// The sidebar's cursor onto the health light's mark.
+    fn sidebar_to_health(&mut self, session: &str) {
+        self.sidebar.side(session).cursor = Some(Owner::Health);
+        self.dirty_session(session);
+    }
+
     /// Goes to a tab from the sidebar, the focus into its pane.
     fn sidebar_go(&mut self, session: &str, tab: TabId) {
         // A tab of a folded group gone to (a / search's match) unfolds
@@ -2162,9 +2171,12 @@ impl Server {
         };
         let on_fold = on_heading.filter(|stage| self.sidebar_group_folded(session, *stage));
         let at = match on_notice {
-            Some(i) => stops + i,
-            None => stop_list.iter().position(|o| *o == cursor).unwrap_or(0),
-        } as isize;
+            Some(i) => (stops + i) as isize,
+            // On the health light's mark, just before the first stop, so j
+            // and k go onto that stop.
+            None if cursor == Owner::Health => -1,
+            None => stop_list.iter().position(|o| *o == cursor).unwrap_or(0) as isize,
+        };
         let k = key.normalized();
         let none = k.mods.is_empty();
         let ctrl = k.mods == Mods::CTRL;
@@ -2367,7 +2379,12 @@ impl Server {
                     Some(i) => i + 1 >= notices.len(),
                     None => at + 1 >= stops as isize && notices.is_empty(),
                 };
-                if last {
+                // Round from the last stop to the health light's mark, while
+                // it shows, and from it to the first.
+                let health = self.sidebar_health_stop(session);
+                if last && health && cursor != Owner::Health {
+                    self.sidebar_to_health(session);
+                } else if last || cursor == Owner::Health {
                     self.sidebar_move(session, 0);
                 } else if by_item {
                     self.sidebar_notice_step(session, stops, &cursor, 1);
@@ -2384,7 +2401,9 @@ impl Server {
                 let entries = self.notice_entries();
                 if by_item {
                     self.sidebar_notice_step(session, stops, &cursor, -1);
-                } else if on_notice.is_some() || at != 0 {
+                } else if on_notice.is_none() && at == 0 && self.sidebar_health_stop(session) {
+                    self.sidebar_to_health(session);
+                } else if on_notice.is_some() || at > 0 {
                     self.sidebar_move(session, at - 1);
                 } else {
                     // From the first tab round to the last notification,
@@ -2907,9 +2926,6 @@ impl Server {
     /// group's line.
     fn sidebar_cursor_back(&mut self, session: &str) {
         let stops = self.sidebar_stops(session);
-        // The health light's mark is no row of the list: with nothing else
-        // listed the sidebar is as empty, and the cursor goes back to a row.
-        let rows: Vec<&Owner> = stops.iter().filter(|o| **o != Owner::Health).collect();
         // With every tab left out for its reminder, the cursor goes onto a
         // notification, or with none, the sidebar gives the focus back.
         // A search matching nothing isn't that: it keeps the focus.
@@ -2918,7 +2934,7 @@ impl Server {
             .sides
             .get(session)
             .is_some_and(|s| s.filter.is_some());
-        if rows.is_empty() && !searching && self.sidebar.focused(session) {
+        if stops.is_empty() && !searching && self.sidebar.focused(session) {
             let notices = self.sidebar_notice_stops(session);
             let cursor = self.sidebar.side(session).cursor.clone();
             let on_notice = cursor
@@ -2953,8 +2969,9 @@ impl Server {
         }
         let gone = match cursor.as_ref() {
             Some(Owner::Tab(t)) => filtered && !stops.contains(&Owner::Tab(*t)),
-            // A group's heading, or the health light's mark once all is well.
-            Some(stop @ (Owner::Group(_) | Owner::Health)) => !stops.contains(stop),
+            Some(group @ Owner::Group(_)) => !stops.contains(group),
+            // The health light's mark once all is well.
+            Some(Owner::Health) => !self.sidebar_health_stop(session),
             // A notification the Notifications window kept, while they are
             // folded.
             Some(Owner::Notice { .. }) => self
@@ -2972,7 +2989,7 @@ impl Server {
         let back = here
             .clone()
             .filter(|h| stops.contains(h))
-            .or_else(|| rows.first().map(|o| (*o).clone()))
+            .or_else(|| stops.first().cloned())
             .or(here);
         // Onto another tab than the one in front, it comes to the front, as
         // j and k bring one, so the cursor and the pane agree.
@@ -3108,13 +3125,7 @@ impl Server {
                     (Some(here), Some(edge)) => here > edge,
                     _ => false,
                 };
-                // The wheel stays on the list: up from its first row it goes
-                // no further onto the health light's mark.
-                let onto_the_mark = !down
-                    && stops.first() == Some(&Owner::Health)
-                    && self.sidebar.side(&session).cursor.as_ref().and_then(at_of) == Some(1);
-                if onto_the_mark {
-                } else if half_page && on_tab_short_of_the_edge {
+                if half_page && on_tab_short_of_the_edge {
                     self.sidebar_scroll_click(client, &session, down);
                 } else {
                     self.sidebar_step_by_mouse(client, &session, down);
