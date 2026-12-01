@@ -343,6 +343,9 @@ pub trait Ctx {
     fn autopilot_mode(&self) -> crate::autopilot::Mode;
     /// What GitHub and Linear's lookups last said (src/sources).
     fn sources(&self) -> &crate::sources::Sources;
+    /// How long saving the layout has been stopped at `now`, for the
+    /// health light (src/mux/persist.rs's `stopped`).
+    fn save_stopped(&self, now: std::time::Instant) -> Option<std::time::Duration>;
     /// What the tabs' names were last made from (src/tabs).
     fn tab_names(&self) -> &crate::tabs::TabNames;
     fn tabs(&self) -> &HashMap<TabId, Tab>;
@@ -1227,6 +1230,7 @@ pub fn registry() -> Parts {
     #[cfg(feature = "coordinator")]
     parts.add(crate::coordinator::Coordinator::default());
     parts.add(crate::awake::Awake::default());
+    parts.add(crate::health::Health::default());
     parts.add(crate::photos::Photos::default());
     parts.add(crate::day::slack_emoji::SlackEmojis::default());
     parts.add(crate::files::serve::Files::default());

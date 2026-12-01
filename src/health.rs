@@ -18,10 +18,11 @@
 //! - GitHub: under `schedule::LOW` of its hour's limit left, as
 //!   `GitHub: N% of the hour left`, until it resets.
 //!
-//! It is checked on the server's tick, which reads `connectors.json` (a file
-//! of a few lines) and GitHub's last limit, and keeps the problems on
-//! `Server`, which the sidebar and the header draw from, so nothing on the
-//! drawing path reads a file or waits. With Settings' `health_light` off it
+//! It is a part of the server (`Health`), checked on its tick, which reads
+//! `connectors.json` (a file of a few lines) and GitHub's last limit and
+//! asks the core for the saves and the lookups (`Ctx::save_stopped`,
+//! `Ctx::sources`), keeping the problems the sidebar and the header draw
+//! from, so nothing on the drawing path reads a file or waits. With Settings' `health_light` off it
 //! checks nothing and nothing is shown; the parts keep their own records
 //! either way.
 
@@ -29,10 +30,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Server};
 use crate::settings::{self, Key};
 use crate::sources::schedule;
 use crate::ui::menu::{Menu, MenuOption};
+use crate::ui::when;
 use crate::{connector, integrations::github, paths, util};
 
 /// The kind of the box of what stopped, which the tick finds open by.
@@ -61,7 +64,8 @@ impl Problem {
     }
 }
 
-/// The problems as the last tick found them, empty while all is well.
+/// The health light, a part of the server ticked with the rest: the
+/// problems as the last tick found them, empty while all is well.
 #[derive(Default)]
 pub struct Health {
     pub problems: Vec<Problem>,
@@ -82,15 +86,12 @@ impl Health {
 
 /// Saving, stopped for `stopped` (`Persist::stopped`).
 pub fn saves(stopped: Option<Duration>) -> Option<Problem> {
-    let stopped = stopped?;
+    let span = when::span(stopped?.as_secs() as i64);
     let log = paths::tilde(paths::state_dir().join("server.log"));
     Some(Problem::new(
         "saves",
-        format!("saves {}m old", stopped.as_secs() / 60),
-        format!(
-            "The layout's last save landed {}m ago; why the next didn't is in {log}",
-            stopped.as_secs() / 60
-        ),
+        format!("saves {span} old"),
+        format!("The layout's last save landed {span} ago; why the next didn't is in {log}"),
     ))
 }
 
@@ -103,8 +104,8 @@ pub fn lookups(labels: &[&str], after: Duration) -> Vec<Problem> {
                 label,
                 format!("{label} not updating"),
                 format!(
-                    "Its lookup has waited over {}m for an answer; the view shows what it last had",
-                    after.as_secs().div_ceil(60)
+                    "Its lookup has waited over {} for an answer; the view shows what it last had",
+                    when::span(after.as_secs() as i64)
                 ),
             )
         })
@@ -138,43 +139,48 @@ pub fn connectors(status: &Map<String, Value>, now_ms: i64) -> Vec<Problem> {
 
 /// GitHub's hour's limit, from its tightest reading, while under
 /// `schedule::LOW` is left.
-pub fn github_limit(limit: Option<github::Limit>, now_secs: i64) -> Option<Problem> {
+pub fn github_limit(limit: Option<github::Limit>, now_ms: i64) -> Option<Problem> {
     let limit = limit?;
     let left = limit.left();
     (left < schedule::LOW).then(|| {
-        let minutes = (limit.reset - now_secs).max(0).div_euclid(60) + 1;
         Problem::new(
             "GitHub",
             format!("GitHub: {}% of the hour left", (left * 100.0).floor()),
-            format!("Its lookups slow down until the limit resets, in {minutes}m"),
+            format!(
+                "Its lookups slow down until the limit resets, {}",
+                when::until(limit.reset, now_ms)
+            ),
         )
     })
 }
 
-impl Server {
-    /// The health light's part of the server's tick: every problem found
-    /// now, kept for what draws it, every client drawn again when they
-    /// change.
-    pub fn health_tick(&mut self) {
+impl Part for Health {
+    fn name(&self) -> &'static str {
+        "health"
+    }
+
+    /// Every problem found now, kept for what draws it, every client drawn
+    /// again when they change.
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
         let problems = if settings::is_on(Key::HEALTH_LIGHT) {
             let now = Instant::now();
             let after = schedule::stuck_after();
-            saves(crate::mux::persist::stopped(self, now))
+            saves(ctx.save_stopped(now))
                 .into_iter()
-                .chain(lookups(&self.sources.stuck(now, after), after))
+                .chain(lookups(&ctx.sources().stuck(now, after), after))
                 .chain(connectors(&connector::read_status(), util::now_ms()))
-                .chain(github_limit(github::tightest_limit(), util::now_secs()))
+                .chain(github_limit(github::tightest_limit(), util::now_ms()))
                 .collect()
         } else {
             Vec::new()
         };
-        if problems == self.health.problems {
+        if problems == self.problems {
             return;
         }
         let sources = |list: &[Problem]| list.iter().map(|p| p.source.clone()).collect::<Vec<_>>();
-        let changed = sources(&problems) != sources(&self.health.problems);
-        self.health.problems = problems;
-        self.redraw_everywhere();
+        let changed = sources(&problems) != sources(&self.problems);
+        self.problems = problems;
+        ctx.redraw_everywhere();
         if !changed {
             return;
         }
@@ -182,9 +188,9 @@ impl Server {
         // well, else drawn again with what stopped now while it is the box
         // in front, so one opened over it stays there. A count of minutes
         // going up alone leaves it, its cursor and its search, as it is.
-        let well = self.health.problems.is_empty();
-        let open: Vec<(ClientId, bool)> = self
-            .clients
+        let well = self.problems.is_empty();
+        let open: Vec<(ClientId, bool)> = ctx
+            .clients()
             .iter()
             .filter(|(_, c)| c.overlays.layers.iter().any(|l| l.overlay.kind() == BOX))
             .map(|(id, c)| {
@@ -198,30 +204,31 @@ impl Server {
             .collect();
         for (client, on_top) in open {
             if well || on_top {
-                self.close_overlays(client, BOX);
+                ctx.close_overlays(client, BOX);
             }
             if !well && on_top {
-                self.health_box(client);
+                self.open_box(ctx, client);
             }
         }
     }
+}
 
+impl Health {
     /// The box listing each problem and where to look (board 203), from a
     /// click on the mark, its Tab stop or the palette: each problem an
     /// option, where to look under the options for the one chosen, as a
     /// menu shows what an option is.
-    pub fn health_box(&mut self, client: ClientId) {
-        if self.health.problems.is_empty() {
+    pub fn open_box(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        if self.problems.is_empty() {
             let words = if settings::is_on(Key::HEALTH_LIGHT) {
                 "Nothing has stopped."
             } else {
                 "The health light is off in Settings (health_light)."
             };
-            self.say(Some(client), words);
+            ctx.say(Some(client), words);
             return;
         }
         let options = self
-            .health
             .problems
             .iter()
             .map(|p| {
@@ -229,11 +236,18 @@ impl Server {
                     .about("Where to look", vec![(String::new(), p.look.clone())])
             })
             .collect();
-        self.choose(
+        ctx.choose(
             client,
             Menu::new("Health", options).named(BOX),
             |_, _, _| {},
         );
+    }
+}
+
+impl Server {
+    /// The box of what stopped, from the sidebar, the header or M-p.
+    pub fn health_box(&mut self, client: ClientId) {
+        self.with(|h: &mut Health, ctx| h.open_box(ctx, client));
     }
 }
 
@@ -291,10 +305,10 @@ mod tests {
             limit: 5000,
             reset: 1_000 + 30 * 60,
         };
-        assert_eq!(github_limit(None, 1_000), None);
-        assert_eq!(github_limit(Some(limit(1000)), 1_000), None);
-        let p = github_limit(Some(limit(600)), 1_000).unwrap();
+        assert_eq!(github_limit(None, 1_000_000), None);
+        assert_eq!(github_limit(Some(limit(1000)), 1_000_000), None);
+        let p = github_limit(Some(limit(600)), 1_000_000).unwrap();
         assert_eq!(p.what, "GitHub: 12% of the hour left");
-        assert!(p.look.contains("31m"), "{}", p.look);
+        assert!(p.look.ends_with("in 30m"), "{}", p.look);
     }
 }

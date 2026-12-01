@@ -297,6 +297,10 @@ impl Ctx for Server {
         &self.sources
     }
 
+    fn save_stopped(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        crate::mux::persist::stopped(self, now)
+    }
+
     fn autopilot_mode(&self) -> crate::autopilot::Mode {
         match self.parts.try_get::<crate::autopilot::Autopilot>() {
             Some(autopilot) => autopilot.mode.clone(),

@@ -1330,7 +1330,7 @@ impl Server {
     /// reach it, before the first stop; the list's own moves never do.
     fn sidebar_health_stop(&self, session: &str) -> bool {
         let side = self.sidebar.sides.get(session);
-        !self.health.problems.is_empty()
+        !self.part::<crate::health::Health>().problems.is_empty()
             && side.is_none_or(|s| {
                 s.select.is_none() && s.filter.as_ref().is_none_or(|f| !f.is_open())
             })
@@ -1456,7 +1456,9 @@ impl Server {
             .collect();
         let build = self.build_row();
         let buttons = Some(self.sidebar_buttons(s, client, &r));
-        let health = self.health.words();
+        let health_light = self.part::<crate::health::Health>();
+        let health = health_light.words();
+        let health_count = health_light.problems.len();
         let view = View {
             focused,
             cursor: side.and_then(|x| x.cursor.as_ref()),
@@ -1484,7 +1486,7 @@ impl Server {
             coordinator: self.part::<crate::coordinator::Coordinator>().row(self),
             #[cfg(not(feature = "coordinator"))]
             coordinator: None,
-            health: health.as_deref().map(|w| (w, self.health.problems.len())),
+            health: health.as_deref().map(|w| (w, health_count)),
         };
         let out = render::sidebar_lines(
             &tabs,

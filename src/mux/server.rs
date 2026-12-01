@@ -573,8 +573,6 @@ pub struct Server {
     /// What GitHub and Linear say for the views, and the lookups behind
     /// `facts` (src/sources).
     pub sources: crate::sources::Sources,
-    /// What the health light names as stopped (src/health.rs).
-    pub health: crate::health::Health,
     pub(super) next_tab: u32,
     pub(super) next_pane: u32,
     pub quit: bool,
@@ -1286,7 +1284,6 @@ impl Server {
             notice_history_writing: false,
             tab_names: Default::default(),
             sources: Default::default(),
-            health: Default::default(),
             opening_beside: false,
             plans_looked_for: Default::default(),
             next_tab: 1,
@@ -1440,7 +1437,6 @@ impl Server {
                 self.sources_tick();
                 self.sidebar_tick();
                 super::persist::tick(self);
-                self.health_tick();
                 self.mission_tick();
                 self.statusline_tick();
                 self.unprompted_tick();
@@ -5004,7 +5000,7 @@ impl Server {
             context: self.tab_context(tab).map(|c| c.used),
             prs: self.tab_pr_place(tab),
             nav: None,
-            health: self.health.words(),
+            health: self.part::<crate::health::Health>().words(),
         }
     }
 

@@ -77,7 +77,7 @@ fn a_save_that_fails_is_named_until_one_lands() {
     wait_mark(&mut client, Some(1));
     server.ok(&["press", "health"]);
     client.wait_text("Where to look");
-    client.wait_text("● saves 0m old");
+    client.wait_text("● saves <1m old");
     client.wait_text("server.log");
     // Out of the way, the next save lands, and the box left open closes
     // itself as the mark goes.

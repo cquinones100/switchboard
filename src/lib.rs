@@ -17,7 +17,7 @@
 //!   runs go at once.
 //! - `connector`: one call to a Claude connector.
 //! - `health`: the health light, naming what quietly stopped (saves, a
-//!   lookup, a connector, GitHub's limit) on the sidebar's top line.
+//!   lookup, a connector, GitHub's limit) on the sidebar's top line, as a part.
 //! - `worktree`: what the worktree commands share.
 //! - `net`: HTTPS requests, each counted in the request audit.
 //! - `integrations`: GitHub and Linear over their APIs.
