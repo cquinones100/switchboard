@@ -1346,11 +1346,12 @@ pub fn decided_comment(lines: &[String]) -> String {
 }
 
 /// What `switchboard leak-check` would find in a decision's lines, with the
-/// words of its list: each hit's kind and text.
+/// words of its list: each hit's kind and text, a `#<number>` left out,
+/// since the lines are posted on an issue of the same repository.
 pub fn leaks_in(lines: &[String], words: &[String]) -> Vec<String> {
     lines
         .iter()
-        .flat_map(|l| crate::cmd::leak_check::hits_in(l, false, words))
+        .flat_map(|l| crate::cmd::leak_check::hits_on_own_issue(l, words))
         .map(|(kind, text)| format!("{kind} {text}"))
         .collect()
 }
@@ -1948,5 +1949,16 @@ mod tests {
             !leaks_in(&named, &["acmecorp".to_string()]).is_empty(),
             "a listed word"
         );
+        let own = vec![format!(
+            "Decided hands-free: Fold #{} into #{}? → Yes",
+            481, 482
+        )];
+        assert_eq!(leaks_in(&own, &[]), Vec::<String>::new());
+        // Built here, so the made-up numbers are no hit of the repository's own.
+        let ticket = vec![format!(
+            "Decided hands-free: Follow #{} and {}-123? → Yes",
+            481, "WID"
+        )];
+        assert_eq!(leaks_in(&ticket, &[]), [format!("ticket ID {}-123", "WID")]);
     }
 }

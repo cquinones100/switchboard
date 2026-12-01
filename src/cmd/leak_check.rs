@@ -229,6 +229,16 @@ pub fn hits_in(text: &str, test: bool, words: &[String]) -> Vec<(&'static str, S
         .collect()
 }
 
+/// What text Switchboard posts on an issue of the repository it is checked
+/// for holds: `hits_in`'s, but a `#<number>`, which there names that
+/// repository's own issues and PRs.
+pub fn hits_on_own_issue(text: &str, words: &[String]) -> Vec<(&'static str, String)> {
+    hits_in(text, false, words)
+        .into_iter()
+        .filter(|(kind, _)| *kind != "PR number")
+        .collect()
+}
+
 /// Each hit's kind, the text shown and the whole match (a token's shown
 /// cut short).
 fn found_in(text: &str, lines: Lines, words: &[String]) -> Vec<(&'static str, String, String)> {
