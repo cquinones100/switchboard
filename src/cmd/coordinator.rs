@@ -240,7 +240,7 @@ fn post_args(args: &[String]) -> Option<(Post, PathBuf, PathBuf)> {
 fn hits_kept(name: &str, text: &str, words: &[String]) -> Vec<String> {
     crate::cmd::leak_check::file_hits(name, text, words)
         .into_iter()
-        .filter(|h| h.kind != "PR number")
+        .filter(|h| h.kind != crate::cmd::leak_check::PR_NUMBER)
         .map(|h| h.shown)
         .collect()
 }

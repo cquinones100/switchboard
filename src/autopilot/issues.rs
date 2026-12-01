@@ -1361,7 +1361,8 @@ pub fn leaks_in(lines: &[String], words: &[String]) -> Vec<String> {
 /// them; nothing when the body has them all already, the issue is closed,
 /// or `still` (the source turned off meanwhile) is false. Claude wrote the
 /// lines, so in Switchboard's clone (`scan`, src/dev.rs) they are checked as
-/// a push is (`leaks_in`) and refused, nothing written, when they hold
+/// a push is but for a `#<number>`, which names the repository's own issues
+/// and PRs there (`leaks_in`), and refused, nothing written, when they hold
 /// anything that may identify you.
 pub async fn write_decided(
     repo: &Repo,

@@ -367,8 +367,9 @@ fn run(given: &Given, notes: &Path, close: Close, merged: Merged) -> Result<Vec<
 
 /// Step 3: the issue closed with the `Done:` line `done` as its comment, when
 /// asked to (`--close-issue`) and, in Switchboard's clone
-/// (`dev::is_switchboard_clone`), leak-check's scan finds nothing in it,
-/// since it is public; the line saying what became of it.
+/// (`dev::is_switchboard_clone`), leak-check's scan finds nothing in it but a
+/// `#<number>`, which names the repository's own issues and PRs there, since
+/// it is public; the line saying what became of it.
 #[allow(clippy::too_many_arguments)]
 fn close_issue(
     given: &Given,
