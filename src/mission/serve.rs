@@ -60,9 +60,7 @@ use crate::{paths, settings, util};
 /// How often the worktrees of the tabs' repositories are read again while
 /// Reopen (or M-j's picker) is wanted.
 const WORKTREES_EVERY: Duration = Duration::from_secs(60);
-/// The key Reopen's merged worktrees are shown under in a client's
-/// `Folds::merged_open`, beside the Work map's repositories.
-const REOPEN_MERGED: &str = "reopen";
+
 /// How long `wt-revive --json` may take before the look is given up.
 const REVIVED_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long your own files' Settings rows are kept before they are read
@@ -185,8 +183,7 @@ enum ViewAct {
     Autopilot,
     /// A change to autopilot as a whole, as its menu's option would make.
     Pilot(crate::autopilot::Act),
-    /// The Reopen view's rows narrowed to tabs, to sessions, or both.
-    ReopenKind(crate::usage::reopen::Kind),
+
     /// The view's pane beside shown in the list's place, or put away, as
     /// `i` does.
     Alone,
@@ -567,7 +564,7 @@ impl Server {
             Opening::Tabs => 0,
             Opening::Settings => find(&m, &|v| v.id == ViewId::SETTINGS),
             Opening::View(slug) => find(&m, &|v| v.slug() == *slug),
-            Opening::Picker(Scope::Reopen) => find(&m, &|v| v.id == ViewId::REOPEN),
+            Opening::Picker(Scope::Reopen) => find(&m, &|v| v.id == crate::usage::reopen_view::ID),
             Opening::Picker(_) => find(&m, &|v| v.id == ViewId::WORK_MAP),
         };
         // The view opened starts on its list.
@@ -739,7 +736,15 @@ impl Server {
             self.mission_prepare(client);
         }
         self.mission_diagrams(client);
-        self.work_map_count(client);
+        let front = self
+            .clients
+            .get(&client)
+            .and_then(|c| c.overlays.find::<Mission>())
+            .and_then(|m| m.current())
+            .and_then(|v| mission_view::of(v.id));
+        if let Some(own) = front {
+            own.before_draw(self, client);
+        }
     }
 
     /// Asks, off the server's task, for the Mermaid diagrams of the
@@ -992,34 +997,6 @@ impl Server {
         m.snap.slack_pictures = pictures;
     }
 
-    /// The Reopen view's chosen row's last screen, read from its small file
-    /// once and kept while it stays chosen.
-    fn reopen_extras(&mut self, m: &mut Mission) {
-        let name = m
-            .current()
-            .filter(|v| v.id == ViewId::REOPEN)
-            .and_then(|_| m.chosen_item())
-            .and_then(crate::usage::reopen::of)
-            .and_then(|r| r["screen"].as_str())
-            .map(str::to_string);
-        let Some(name) = name else {
-            m.snap.reopen_shot = None;
-            return;
-        };
-        let kept = self
-            .mission
-            .reopen_shot
-            .as_ref()
-            .filter(|(n, _)| *n == name)
-            .map(|(_, shot)| shot.clone());
-        let shot = kept.or_else(|| {
-            let shot = std::sync::Arc::new(crate::usage::shots::read(&paths::state_dir(), &name)?);
-            self.mission.reopen_shot = Some((name, shot.clone()));
-            Some(shot)
-        });
-        m.snap.reopen_shot = shot;
-    }
-
     /// Puts together what a client's mission control shows, and does what
     /// bringing a view to the front does.
     pub(crate) fn mission_prepare(&mut self, client: ClientId) {
@@ -1164,18 +1141,7 @@ impl Server {
                 if let Some(own) = mission_view::of(v.id) {
                     own.order(&m, &mut v.data.items);
                 }
-                if v.id == ViewId::REOPEN {
-                    // A filter shows the merged worktrees it matches, as
-                    // the Work map unfolded its matches while filtering.
-                    let merged = m.folds.merged_open.contains(REOPEN_MERGED) || !text.is_empty();
-                    crate::usage::reopen::fold_merged(&mut v.data.items, merged);
-                    crate::usage::reopen::keep(&mut v.data.items, m.reopen_kind);
-                    // M-o's picker lists rows to pick, with no day's
-                    // heading for Enter to land on.
-                    if m.picker {
-                        v.data.items.retain(|i| !views::is_header(i));
-                    }
-                }
+
                 // The Slack board lists its messages by section, so each
                 // section's are together, oldest to newest.
                 if v.id == ViewId::SLACK {
@@ -1209,7 +1175,7 @@ impl Server {
                     | ViewId::CI
 
                     | ViewId::LANDING
-                    | ViewId::REOPEN
+
             ) || *id == ViewId::SLACK
                 // By source, a new notification reorders the sources: the
                 // cursor stays on its heading or its notification.
@@ -1439,7 +1405,7 @@ impl Server {
         }
 
         self.slack_board_extras(&mut m);
-        self.reopen_extras(&mut m);
+
         self.search_panes(client, &mut m, &text);
         m.taken_at = Some(self.mission.changes);
         // The view brought to the front: counted, and its source told.
@@ -1490,17 +1456,8 @@ impl Server {
         // closings whenever mission control is open, for its count on the
         // bar, its past sessions only while it shows (below) or M-o's
         // picker lists it.
-        if settings::is_on(settings::Key::VIEW_REOPEN) || picker {
-            self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Reopen));
-        }
-        if picker
-            && now_view
-                .as_ref()
-                .is_some_and(|(id, _)| *id == ViewId::REOPEN)
-        {
-            self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
-            self.mission_worktrees(false);
-            self.mission_revived(false);
+        for own in mission_view::all() {
+            own.while_open(self, picker);
         }
         // A view shown beside the one in front is kept up to date as it is.
         let mut shown_ids = grid_ids;
@@ -1513,11 +1470,6 @@ impl Server {
             match id {
                 id if let Some(own) = mission_view::of(id) => own.while_shown(self),
 
-                ViewId::REOPEN => {
-                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
-                    self.mission_worktrees(false);
-                    self.mission_revived(false);
-                }
                 ViewId::SLACK if settings::is_on(settings::Key::SLACK_BACKGROUND) => {
                     self.part_mut::<crate::day::Day>().connector_shown("Slack")
                 }
@@ -1549,10 +1501,7 @@ impl Server {
                 self.mission_revived(true);
                 self.work_out_landing();
             }
-            ViewId::REOPEN => {
-                self.mission_worktrees(true);
-                self.mission_revived(true);
-            }
+
             _ => {}
         }
     }
@@ -1707,24 +1656,10 @@ impl Server {
             };
             out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
         }
-        // The Work map's gathering: M-j's picker lists its open tabs, and
-        // Reopen its worktrees no tab has open.
-        let reopen = on(settings::Key::VIEW_REOPEN) || picker;
-        let map = (picker || reopen).then(|| {
-            let tabs = self.sidebar_all_tabs();
-            let trees: Vec<views::Worktree> =
-                self.mission.worktrees.values().flatten().cloned().collect();
-            let pr_of = |p: &Path| self.sources.untabbed_pr(p).cloned();
-            let facts = views::MapFacts {
-                landings: self.mission.landings.clone(),
-                counts: self.mission.counts.clone(),
-                now_secs: util::now_ms() / 1000,
-            };
-            views::work_map(&tabs, &trees, &self.mission.revived, &pr_of, &facts)
-        });
-        if picker && let Some(items) = &map {
+        // M-j's picker lists the Work map's open tabs.
+        if picker {
             let data = ViewData {
-                items: items.clone(),
+                items: self.work_map_rows(),
                 at: Some(1),
                 ..ViewData::default()
             };
@@ -1748,38 +1683,7 @@ impl Server {
             let loaded = views::loaded(&d);
             out.push(view(ViewId::SLACK, "Slack", d, loaded));
         }
-        // M-o's picker lists it with the view turned off too.
-        if reopen {
-            let mut d = self.part::<crate::usage::Usage>().view(ViewKind::Reopen);
-            d.items.extend(crate::usage::reopen::worktrees(
-                map.as_deref().unwrap_or(&[]),
-            ));
-            // The worktrees a tab has open, with its PR's address.
-            let tabbed: Vec<(PathBuf, Option<String>)> = self
-                .sidebar_all_tabs()
-                .into_iter()
-                .filter_map(|t| {
-                    let path = t.path.as_ref()?;
-                    let tree = self
-                        .mission
-                        .worktrees
-                        .values()
-                        .flatten()
-                        .filter(|w| !w.main && path.starts_with(&w.path))
-                        .max_by_key(|w| w.path.as_os_str().len())?;
-                    let url = settings::is_on(settings::Key::GITHUB)
-                        .then(|| {
-                            let (n, repo) = (self.tab_pr(t.id)?, self.tab_pr_repo(t.id)?);
-                            Some(format!("https://github.com/{repo}/pull/{n}"))
-                        })
-                        .flatten();
-                    Some((tree.path.clone(), url))
-                })
-                .collect();
-            let pr_of = |p: &Path| self.sources.untabbed_pr(p).map(|pr| pr.url.clone());
-            crate::usage::reopen::mark_sessions(&mut d.items, &tabbed, &pr_of);
-            out.push(view(ViewId::REOPEN, "Reopen", d, true));
-        }
+
         for (id, name, title) in [
             (ViewId::PRS, crate::sources::PRS, "PRs"),
             (ViewId::CI, crate::sources::CI, "CI"),
@@ -1831,6 +1735,21 @@ impl Server {
             out.push(view(ViewId::plugin(&p.name), &p.title, p.data, p.loaded));
         }
         out
+    }
+
+    /// The Work map's rows: every open tab and every worktree of the tabs'
+    /// repositories, with where its PR stands.
+    pub(crate) fn work_map_rows(&self) -> Vec<Item> {
+        let tabs = self.sidebar_all_tabs();
+        let trees: Vec<views::Worktree> =
+            self.mission.worktrees.values().flatten().cloned().collect();
+        let pr_of = |p: &Path| self.sources.untabbed_pr(p).cloned();
+        let facts = views::MapFacts {
+            landings: self.mission.landings.clone(),
+            counts: self.mission.counts.clone(),
+            now_secs: util::now_ms() / 1000,
+        };
+        views::work_map(&tabs, &trees, &self.mission.revived, &pr_of, &facts)
     }
 
     /// Your own files' Settings rows, each repository's landing first (from
@@ -2852,49 +2771,6 @@ impl Server {
         }
     }
 
-    /// Counts, in the background, the branch of Reopen's chosen worktree
-    /// against its default branch and its upstream, for its commits' chip
-    /// and its pane: only with Reopen in front, once
-    /// for each commit it is at (read from git's files, so moving back to
-    /// a row counted starts nothing), one count at a time, so the cursor
-    /// running down the rows counts the one it settles on.
-    fn work_map_count(&mut self, client: ClientId) {
-        if self.mission.counting.is_some() || tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        let Some(m) = self
-            .clients
-            .get(&client)
-            .and_then(|c| c.overlays.find::<Mission>())
-        else {
-            return;
-        };
-        if m.current().is_none_or(|v| v.id != ViewId::REOPEN) {
-            return;
-        }
-        let Some(tree) = m
-            .chosen_item()
-            .filter(|i| crate::usage::reopen::kind_of(i) == crate::usage::reopen::WORKTREE)
-            .and_then(crate::usage::reopen::dir_of)
-            .map(Path::to_path_buf)
-        else {
-            return;
-        };
-        let Some(head) = crate::tabs::git::head_commit(&tree) else {
-            return;
-        };
-        let upstream_at = |r: &str| watched_at(&tree, r);
-        if !views::needs_count(&self.mission.counts, &tree, &head, &upstream_at) {
-            return;
-        }
-        self.mission.counting = Some(tree.clone());
-        let tx = self.tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let counts = count_branch(&tree, head);
-            let _ = tx.send(Event::Mission(MissionEvent::Counted(tree, counts)));
-        });
-    }
-
     /// Searches what the open tabs' panes show for M-j's picker's filter
     /// (`tab_search_panes`), off the server's task: each pane's screen and
     /// the last `tab_search_lines` of its scrollback copied as plain lines
@@ -3778,18 +3654,6 @@ impl Server {
                 }
             }
 
-            Some(ViewId::REOPEN) => {
-                use crate::usage::reopen::Kind;
-                for (label, kind) in [
-                    ("Show only tabs", Kind::Tabs),
-                    ("Show only sessions", Kind::Sessions),
-                    ("Show both tabs and sessions", Kind::Both),
-                ] {
-                    if m.reopen_kind != kind {
-                        add(label, ViewAct::ReopenKind(kind));
-                    }
-                }
-            }
             Some(id) if let Some(name) = id.plugin_name() => {
                 add("Ask it again", ViewAct::AskAgain(name.to_string()));
             }
@@ -4043,10 +3907,6 @@ impl Server {
         match act {
             ViewAct::Kind(key) => choose_kind(&mut m, key),
 
-            ViewAct::ReopenKind(kind) => {
-                m.reopen_kind = kind;
-                m.cursor = 0;
-            }
             ViewAct::Alone => toggle_alone(&mut m),
 
             ViewAct::FoldGroup(group, fold) => {
@@ -5096,7 +4956,7 @@ impl Server {
                 let Some(mut m) = self.take_mission(client) else {
                     return;
                 };
-                m.folds.merged(REOPEN_MERGED);
+                m.folds.merged(crate::usage::reopen_view::MERGED_OPEN);
                 m.taken_at = None;
                 self.put_mission(client, m);
                 self.mission_prepare(client);
@@ -6935,65 +6795,6 @@ enum Then {
     Part(usize),
 }
 
-/// What a count with no upstream watches: the repository's config file.
-const CONFIG: &str = "config";
-
-/// Where what a count watches for a push is now: when the repository's
-/// config file last changed, which a push setting an upstream or a changed
-/// upstream writes, and the commit its upstream's ref is at, read from
-/// git's files (none for `CONFIG`, no upstream).
-fn watched_at(tree: &Path, watched: &str) -> String {
-    let config = crate::tabs::git::locate(tree)
-        .and_then(|p| std::fs::metadata(p.common_dir.join("config")).ok())
-        .and_then(|m| m.modified().ok())
-        .map(|t| format!("{t:?}"))
-        .unwrap_or_default();
-    let at = match watched {
-        "" | CONFIG => String::new(),
-        r => crate::tabs::git::ref_at(tree, r).unwrap_or_default(),
-    };
-    format!("{config} {at}")
-}
-
-/// A worktree's branch counted at `head`: commits ahead of the default
-/// branch (on origin when it is there) and not on its upstream, with git;
-/// what git can't count is `None`, kept as the answer for that commit.
-fn count_branch(tree: &Path, head: String) -> views::Counts {
-    let counted = count_with_git(tree);
-    let upstream = counted.as_ref().map(|c| c.3.clone()).unwrap_or_default();
-    views::Counts {
-        head,
-        default: counted.as_ref().map(|c| c.0.clone()).unwrap_or_default(),
-        ahead: counted.as_ref().map(|c| c.1),
-        to_push: counted.as_ref().and_then(|c| c.2),
-        upstream_at: watched_at(tree, &upstream),
-        upstream,
-    }
-}
-
-/// The default branch, the commits ahead of it, those not on the upstream
-/// (`None` with none), and what to watch for a push: the upstream's ref as
-/// git names it, however the config says it, else the repository's config
-/// (`CONFIG`), which a push setting one writes.
-fn count_with_git(tree: &Path) -> Option<(String, u32, Option<u32>, String)> {
-    let git = |args: &[&str]| crate::worktree::git(tree, args).ok();
-    let place = crate::tabs::git::locate(tree)?;
-    let default = crate::tabs::git::default_branch(&place.common_dir)?;
-    let against = [format!("origin/{default}"), default.clone()]
-        .into_iter()
-        .find(|r| git(&["rev-parse", "--verify", "--quiet", r]).is_some())?;
-    let right = |range: &str| -> Option<u32> {
-        let out = git(&["rev-list", "--left-right", "--count", range])?;
-        out.split_whitespace().nth(1)?.parse().ok()
-    };
-    let ahead = right(&format!("{against}...HEAD"))?;
-    // With no upstream, the repository's config alone is watched, which the
-    // push that sets one writes, whatever remote it goes to.
-    let upstream =
-        git(&["rev-parse", "--symbolic-full-name", "@{upstream}"]).unwrap_or_else(|| CONFIG.into());
-    Some((default, ahead, right("@{upstream}...HEAD"), upstream))
-}
-
 /// Whether `key` is a pane resize key taken by the pane beside a board,
 /// whose left edge it moves as it moves a divider: left widening it, right
 /// narrowing it, nothing at its least or most. With no pane there, the key
@@ -7604,12 +7405,7 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
         {
             Some("Show its last output")
         }
-        ViewId::REOPEN
-            if cols < super::reopen_board::PANE_AT
-                && chosen.is_some_and(|i| crate::usage::reopen::of(i).is_some()) =>
-        {
-            Some("Show what reopening it brings back")
-        }
+
         _ => None,
     }
 }
@@ -7720,11 +7516,7 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     }) {
         return false;
     }
-    // So does the Inbox's chosen notification, with its ticket, and the
-    // Reopen board's chosen row, with its last screen.
-    if m.current().is_some_and(super::reopen_board::shown) {
-        return false;
-    }
+
     if nav::step(k).is_some() {
         return true;
     }
@@ -8732,7 +8524,7 @@ mod tests {
 
     fn list(title: &str, n: usize) -> View {
         View {
-            id: ViewId::REOPEN,
+            id: crate::usage::reopen_view::ID,
             title: title.into(),
             data: ViewData {
                 items: (0..n)
@@ -9402,7 +9194,7 @@ mod tests {
     #[test]
     fn v_in_a_grid_focuses_a_view_shown_and_leaves_it_for_another() {
         let views = vec![
-            view(ViewId::REOPEN, "Reopen"),
+            view(crate::usage::reopen_view::ID, "Reopen"),
             view(ViewId::LANDING, "Merge queues"),
             view(crate::mission::inbox_view::ID, "Inbox"),
         ];
@@ -10211,7 +10003,7 @@ mod tests {
             i
         };
         let view = View {
-            id: ViewId::REOPEN,
+            id: crate::usage::reopen_view::ID,
             title: "Reopen".into(),
             data: ViewData {
                 items: vec![

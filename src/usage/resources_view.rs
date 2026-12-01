@@ -98,7 +98,7 @@ impl MissionView for ResourcesView {
     }
 
     /// The heaviest tab first, by what its `m` menu sorts by.
-    fn order(&self, m: &Mission, items: &mut [Item]) {
+    fn order(&self, m: &Mission, items: &mut Vec<Item>) {
         m.resources_sort.sort(items);
     }
 

@@ -3184,7 +3184,7 @@ pub(crate) fn list(
 }
 
 /// A tone by the name src/mission/views.rs gives it.
-pub(super) fn tone_named(name: &str) -> Tone {
+pub(crate) fn tone_named(name: &str) -> Tone {
     match name {
         "needs" => Tone::Needs,
         "working" => Tone::Working,
@@ -5144,12 +5144,6 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             filter,
         ),
 
-        ViewId::REOPEN if super::reopen_board::shown(view) => with_acts(
-            &[("jk", "move")],
-            "reopen, forget",
-            "view actions: tabs or sessions only",
-            filter,
-        ),
         ViewId::PRS | ViewId::TICKETS => {
             with_acts(&[("hl", "column"), ("jk", "move")], ACTS, VIEW, &[])
         }
@@ -5853,8 +5847,6 @@ pub(super) fn body(
                         board(v, columns, cols, room, m, theme, top, lines, hits);
                     }
                 }
-            } else if super::reopen_board::shown(v) {
-                super::reopen_board::board(v, cols, rows, m, lines, hits, meters);
             } else if slack_board_shown(v) {
                 let look = super::slack_board::Look {
                     cols,
@@ -7075,7 +7067,7 @@ pub(crate) mod tests {
             let pairs = hints(&m, None, false, false);
             assert!(has(&pairs, "Enter", "actions") && has(&pairs, "m", "view actions"));
             for id in [
-                ViewId::REOPEN,
+                crate::usage::reopen_view::ID,
                 crate::day::calendar_view::ID,
                 ViewId::SETTINGS,
                 crate::mission::keys_view::ID,
@@ -7243,7 +7235,7 @@ pub(crate) mod tests {
             "no letter keys: {:?}",
             t.last()
         );
-        m.alone.insert(ViewId::REOPEN);
+        m.alone.insert(crate::usage::reopen_view::ID);
         let (lines, _, images, _) = drawn(&m, 120, 40);
         let t = texts(&lines);
         assert!(t.iter().any(|l| l.contains("Reopening brings back")));
@@ -7300,7 +7292,10 @@ pub(crate) mod tests {
             now,
             &|_| "today".into(),
         );
-        let mut m = mission(Vec::new(), vec![list_view(ViewId::REOPEN, "Reopen", items)]);
+        let mut m = mission(
+            Vec::new(),
+            vec![list_view(crate::usage::reopen_view::ID, "Reopen", items)],
+        );
         m.snap.now_secs = now / 1000;
         m.snap.reopen_shot = Some(std::sync::Arc::new(Shot {
             lines: vec![ShotLine {
@@ -7584,7 +7579,7 @@ pub(crate) mod tests {
             #[cfg(feature = "routines")]
             list_view(crate::routines::mission_view::ID, "Routines", vec![]),
             list_view(ViewId::WORK_MAP, "Work map", vec![]),
-            list_view(ViewId::REOPEN, "Reopen", vec![]),
+            list_view(crate::usage::reopen_view::ID, "Reopen", vec![]),
         ]
     }
 

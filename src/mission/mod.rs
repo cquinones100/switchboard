@@ -89,7 +89,7 @@ pub mod remind;
 pub mod remind_box;
 pub mod reminders;
 pub mod render;
-pub mod reopen_board;
+
 pub mod reply_box;
 pub mod serve;
 pub mod settings_board;

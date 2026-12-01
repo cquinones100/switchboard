@@ -750,7 +750,7 @@ pub fn tab_naming<'a>(tabs: &'a [TabModel], ticket: &str) -> Option<&'a TabModel
     tabs.iter().find(|t| names(t, &regex::escape(ticket)))
 }
 
-fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
+pub(crate) fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
     v.pointer(pointer).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -1187,7 +1187,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         // session resumed in a new tab, a worktree no tab has open opened
         // in a tab, or the merged worktrees' fold line shown; then what
         // else each offers; what removes or forgets last, asking first.
-        ViewId::REOPEN => out = reopen_choices(item),
+
         // A row of the Work map: its tab, or a tab opened there resuming
         // its Claude, then its diff and lazygit (in the tab's pane's place,
         // or for work no tab is in, in a tab of their own there), removing
@@ -1238,140 +1238,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         // A setting's are the server's, which reads the settings file.
         ViewId::SETTINGS => {}
         _ => out = target_choices(item, ctx),
-    }
-    out
-}
-
-/// A Reopen row's menu, by its kind (boards 71 to 74).
-fn reopen_choices(item: &Item) -> Vec<Choice> {
-    use crate::usage::reopen::{self, MERGED, SESSION, WORKTREE};
-    let r = reopen::of(item).cloned().unwrap_or_default();
-    let dir = reopen::dir_of(item).map(Path::to_path_buf);
-    let copy_dir = |out: &mut Vec<Choice>| {
-        if let Some(d) = &dir {
-            out.push(choice(
-                'y',
-                "Copy its directory",
-                Do::Copy(d.to_string_lossy().into_owned()),
-            ));
-        }
-    };
-    let tool = |lazygit| dir.clone().map(|dir| Do::ToolIn { dir, lazygit });
-    let mut out = Vec::new();
-    match reopen::kind_of(item) {
-        SESSION => {
-            out.push(choice(
-                'r',
-                "Resume it in a new tab",
-                Do::ResumeSession(item.id.clone()),
-            ));
-            // Its diff in the worktree it ended in (`mark_sessions`, only
-            // one git still lists), which may not be the folder it resumes
-            // from; else in that folder.
-            let ended = r["diffDir"].as_str().filter(|d| !d.is_empty());
-            let diff = match ended {
-                Some(d) => Some(Do::ToolIn {
-                    dir: PathBuf::from(d),
-                    lazygit: false,
-                }),
-                None => tool(false),
-            };
-            if let Some(diff) = diff {
-                out.push(choice('d', "Open its diff in a tab", diff));
-            }
-            if let Some(url) = r["prUrl"].as_str() {
-                out.push(choice(
-                    'p',
-                    "Open its PR here",
-                    Do::ReadHere(url.to_string()),
-                ));
-            }
-            out.push(choice(
-                's',
-                "Copy its session ID",
-                Do::Copy(item.id.clone()),
-            ));
-            copy_dir(&mut out);
-            if let Some(tree) = r["worktree"].as_str() {
-                out.push(choice(
-                    'x',
-                    "Remove its worktree…",
-                    Do::RemoveWorktree(PathBuf::from(tree)),
-                ));
-            }
-        }
-        WORKTREE => {
-            if let Some(d) = &dir {
-                out.push(choice(
-                    'o',
-                    "Open a tab here and resume its Claude",
-                    Do::OpenHere(d.clone()),
-                ));
-            }
-            if let (Some(diff), Some(lazygit)) = (tool(false), tool(true)) {
-                out.push(choice('d', "Open its diff in a tab", diff));
-                out.push(choice('L', "Open lazygit in a tab", lazygit));
-            }
-            copy_dir(&mut out);
-            if let Some(d) = &dir {
-                out.push(choice(
-                    'x',
-                    "Remove the worktree…",
-                    Do::RemoveWorktree(d.clone()),
-                ));
-            }
-        }
-        MERGED => {
-            let trees: Vec<PathBuf> = r["trees"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|t| t.as_str().map(PathBuf::from))
-                .collect();
-            let label = if r["shown"].as_bool() == Some(true) {
-                "Hide them"
-            } else {
-                "Show them"
-            };
-            out.push(choice('s', label, Do::ShowMerged));
-            let n = trees.len();
-            let label = if n == 1 {
-                "Remove it…".to_string()
-            } else {
-                format!("Remove all {n}…")
-            };
-            out.push(choice('x', label, Do::RemoveWorktrees(trees)));
-        }
-        _ => {
-            let key = text(&item.data, "/closed/key");
-            let key = if key.is_empty() {
-                item.id.as_str()
-            } else {
-                key
-            };
-            let shell = item.data.get("session").is_none_or(Value::is_null);
-            let sealed = text(&item.data, "/reopen/sealed");
-            out.push(choice(
-                'r',
-                if !sealed.is_empty() {
-                    "Reopen it, resuming its Claude, with a sealed try"
-                } else if shell {
-                    "Reopen it, with a shell"
-                } else {
-                    "Reopen it, resuming its Claude"
-                },
-                Do::Reopen(key.to_string()),
-            ));
-            if let Some(note) = r["note"].as_str().filter(|n| !n.is_empty()) {
-                out.push(choice(
-                    'n',
-                    "Open its note",
-                    Do::OpenTabNote(note.to_string()),
-                ));
-            }
-            copy_dir(&mut out);
-            out.push(choice('x', "Forget it…", Do::RemoveClosed(key.to_string())));
-        }
     }
     out
 }
@@ -2626,7 +2492,7 @@ mod tests {
         let repo = |_: &Path| Vec::new();
         let c = ctx(&tabs, &repo);
         let labels = |item: &Item| -> Vec<String> {
-            item_choices(&ViewId::REOPEN, item, &[], &c)
+            item_choices(&crate::usage::reopen_view::ID, item, &[], &c)
                 .into_iter()
                 .map(|c| c.label)
                 .collect()
@@ -2645,7 +2511,7 @@ mod tests {
                 "Remove the worktree…"
             ]
         );
-        let choices = item_choices(&ViewId::REOPEN, &worktree, &[], &c);
+        let choices = item_choices(&crate::usage::reopen_view::ID, &worktree, &[], &c);
         assert_eq!(choices[0].act, Do::OpenHere(dir.clone()));
         assert_eq!(choices[4].act, Do::RemoveWorktree(dir.clone()));
         let session = Item::new("7c2e", "note-full-titles")
@@ -2668,7 +2534,7 @@ mod tests {
                 "Remove its worktree…"
             ]
         );
-        let choices = item_choices(&ViewId::REOPEN, &session, &[], &c);
+        let choices = item_choices(&crate::usage::reopen_view::ID, &session, &[], &c);
         assert_eq!(
             choices[1].act,
             Do::ToolIn {
@@ -2700,7 +2566,7 @@ mod tests {
         } }));
         assert_eq!(labels(&fold), ["Show them", "Remove all 3…"]);
         assert_eq!(
-            item_choices(&ViewId::REOPEN, &fold, &[], &c)[1].act,
+            item_choices(&crate::usage::reopen_view::ID, &fold, &[], &c)[1].act,
             Do::RemoveWorktrees(vec!["/w/a".into(), "/w/b".into(), "/w/c".into()])
         );
     }

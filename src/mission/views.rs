@@ -58,8 +58,7 @@ impl ViewId {
     pub const WORK_MAP: ViewId = ViewId("work-map");
 
     pub const SLACK: ViewId = ViewId("slack");
-    /// The tabs closed and the past Claude sessions (src/usage/reopen.rs).
-    pub const REOPEN: ViewId = ViewId("reopen");
+
     pub const PRS: ViewId = ViewId("prs");
     pub const CI: ViewId = ViewId("ci");
     pub const LANDING: ViewId = ViewId("landing");
@@ -175,7 +174,7 @@ impl ViewId {
         crate::day::calendar_view::ID,
         crate::mission::reminders::ID,
         ViewId::SLACK,
-        ViewId::REOPEN,
+        crate::usage::reopen_view::ID,
         ViewId::PRS,
         ViewId::CI,
         ViewId::LANDING,
@@ -201,7 +200,7 @@ impl ViewId {
             ViewId::WORK_MAP => "Work map",
 
             ViewId::SLACK => "Slack",
-            ViewId::REOPEN => "Reopen",
+
             ViewId::PRS => "PRs",
             ViewId::CI => "CI",
             ViewId::LANDING => "Landing",
@@ -249,7 +248,7 @@ impl ViewId {
             ViewId::WORK_MAP => "every piece of work in your repositories",
 
             ViewId::SLACK => "what is new for you on Slack",
-            ViewId::REOPEN => "closed tabs, past sessions and worktrees with no tab",
+
             ViewId::PRS => "your pull requests by where they stand",
             ViewId::CI => "your pull requests failing, running and passing",
             ViewId::LANDING => {
@@ -277,9 +276,6 @@ impl ViewId {
 
             ViewId::SLACK => {
                 "From the last day: direct messages and mentions first, then replies in your threads and the channels in slack-updates.json; with your own Slack sign-in (switchboard setup slack-user), your reminders that are due too. Enter opens one in Slack or a tab for its thread, or marks a reminder complete. Settings' \"Slack\" (view_slack)."
-            }
-            ViewId::REOPEN => {
-                "The tabs closed and the Claude sessions of the last two weeks no tab runs, one row a conversation, newest first by day, with what became of the work and the chosen one's last screen; then the worktrees no tab has open, a line each with where its PR stands, the merged ones folded. Enter opens the row's menu: reopen a tab where it was, resume a session in a new tab, or open a tab in a worktree, and remove a worktree after asking; m shows only tabs or only sessions. Settings' \"Reopen\" (view_reopen)."
             }
             ViewId::PRS => {
                 "Columns Draft, In review, Changes asked, Approved, Landing (each PR's place in its repository's way) and Merged in the last 7 days, from the repositories your tabs are in, with checks and reviews. Needs GitHub; Settings' \"PR board\" (pr_board)."
@@ -315,7 +311,7 @@ impl ViewId {
             ViewId::WORK_MAP => &["mission", "worktree"],
 
             ViewId::SLACK => &["mission", "slack"],
-            ViewId::REOPEN => &["mission", "tabs", "claude", "reopen"],
+
             ViewId::PRS => &["mission", "github", "pr"],
             ViewId::CI => &["mission", "github", "ci"],
             ViewId::LANDING => &["mission", "queue", "landing"],
@@ -356,7 +352,7 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::LANDING => (Group::Work, 1),
         ViewId::AUTOPILOT => (Group::Work, 2),
         ViewId::WORK_MAP => (Group::Work, 4),
-        ViewId::REOPEN => (Group::Work, 5),
+
         ViewId::PRS => (Group::Code, 0),
         ViewId::TICKETS => (Group::Code, 1),
         ViewId::CI => (Group::Code, 2),
@@ -458,7 +454,6 @@ pub fn grouped(id: &ViewId) -> bool {
                 | ViewId::AUTOPILOT
                 | ViewId::CI
                 | ViewId::NOTIFICATIONS
-                | ViewId::REOPEN
         )
 }
 
@@ -1657,7 +1652,7 @@ mod tests {
             v(ViewId::NOTIFICATIONS, "Notifications"),
             v(ViewId::WORK_MAP, "Work map"),
             v(crate::day::calendar_view::ID, "Calendar"),
-            v(ViewId::REOPEN, "Reopen"),
+            v(crate::usage::reopen_view::ID, "Reopen"),
             v(ViewId::LANDING, "Landing"),
             v(ViewId::SETTINGS, "Settings"),
             v(ViewId::plugin("p"), "Plugin"),

@@ -120,7 +120,7 @@ pub trait MissionView: Sync {
     }
     /// Its items put in the order a client shows them, by what that
     /// client chose (after the `/` filter).
-    fn order(&self, _m: &Mission, _items: &mut [Item]) {}
+    fn order(&self, _m: &Mission, _items: &mut Vec<Item>) {}
     /// What it keeps of the client's choice as mission control takes its
     /// rows again (`after_prepare` gets it back).
     fn before_prepare(&self, _m: &Mission) -> Kept {
@@ -147,6 +147,11 @@ pub trait MissionView: Sync {
     /// What it asks for while a client shows it, such as a reading only
     /// it needs.
     fn while_shown(&self, _s: &mut Server) {}
+    /// What it asks for whenever mission control is open (`picker` M-j's
+    /// or M-o's), shown or not.
+    fn while_open(&self, _s: &mut Server, _picker: bool) {}
+    /// What it asks for before a client showing it in front is drawn.
+    fn before_draw(&self, _s: &mut Server, _client: ClientId) {}
     /// What going to it asks again of its source.
     fn came_to(&self, _s: &mut Server) {}
     /// What it shows a client in place of what every client shares, by
@@ -225,6 +230,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &super::reminders::RemindersView,
         &crate::day::calendar_view::CalendarView,
         &super::inbox_view::InboxView,
+        &crate::usage::reopen_view::ReopenView,
     ]
 }
 
