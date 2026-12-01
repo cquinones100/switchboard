@@ -941,7 +941,7 @@ impl Server {
                                 .iter()
                                 .map(crate::tabs::prs::TabPr::key)
                                 .collect::<Vec<_>>(),
-                            "facts": self.facts.get(id),
+                            "facts": self.part::<crate::sources::Sources>().facts.get(id),
                             "current": *id == s.current,
                             "zoomed": tab.zoomed,
                             "options": tab.opts,
@@ -981,12 +981,13 @@ impl Server {
         // relay folds into the desktop's reading as the server's own `away`
         // does (src/presence.rs); since the server started, and `typed`
         // false, until one has been.
-        let idle_ms = u64::try_from(self.last_input.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let w = self.part::<crate::presence::Watch>();
+        let idle_ms = u64::try_from(w.last_input.elapsed().as_millis()).unwrap_or(u64::MAX);
         json!({
             "sessions": sessions,
             "clients": clients,
             "idle_ms": idle_ms,
-            "typed": self.typed,
+            "typed": w.typed,
             // Whether the computer is held awake, and what holds it (src/awake).
             "awake": self.part::<crate::awake::Awake>().json(),
             // The coordinator's pane, which no tab holds (src/coordinator).

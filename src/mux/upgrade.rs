@@ -518,7 +518,8 @@ impl Server {
             note: String::new(),
             say_too: false,
         };
-        if self.upgrade.pending.is_some() || self.upgrade.handing || self.upgrade.building {
+        let u = self.part::<Upgrade>();
+        if u.pending.is_some() || u.handing || u.building {
             self.upgrade_refused(pending, "it is restarting on the new build already");
             return;
         }
@@ -526,14 +527,14 @@ impl Server {
             self.upgrade_refused(pending, "the binary it was started from isn't known");
             return;
         };
-        self.upgrade.pending = Some(pending);
+        self.part_mut::<Upgrade>().pending = Some(pending);
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let checked = check(&binary);
-            let _ = tx.send(Event::to::<Restart>(UpgradeEvent::Checked(checked)));
+            let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Checked(checked)));
         });
     }
 
@@ -565,7 +566,8 @@ impl Server {
                 }
                 None => server.say(client, text),
             };
-        if self.upgrade.pending.is_some() || self.upgrade.handing || self.upgrade.building {
+        let u = self.part::<Upgrade>();
+        if u.pending.is_some() || u.handing || u.building {
             let Some(client) = client.filter(|_| asker.is_none()) else {
                 refuse(
                     self,
@@ -576,7 +578,7 @@ impl Server {
             };
             // A second press shows the build's steps, where they can show,
             // and a third takes them away again.
-            if matches!(self.upgrade.shown, Some(Shown::Building(_))) {
+            if matches!(self.part_mut::<Upgrade>().shown, Some(Shown::Building(_))) {
                 if self.build_steps_shown(client) {
                     self.build_steps_hide(client);
                 } else {
@@ -602,7 +604,7 @@ impl Server {
         if build_first && let Some(checkout) = super::latest::checkout() {
             // The build row appearing is the answer; where it can't show,
             // a box says it is under way, as before the row.
-            self.upgrade.shown = Some(Shown::Building(Build::new(
+            self.part_mut::<Upgrade>().shown = Some(Shown::Building(Build::new(
                 checkout.main_clone,
                 Instant::now(),
             )));
@@ -621,16 +623,16 @@ impl Server {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        self.upgrade.building = true;
-        self.upgrade.latest_asker = asker;
+        let u = self.part_mut::<Upgrade>();
+        (u.building, u.latest_asker) = (true, asker);
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let report = |report: super::latest::Report| {
-                let _ = tx.send(Event::to::<Restart>(UpgradeEvent::Progress(report)));
+                let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Progress(report)));
             };
             let result =
                 super::latest::bring_up_to_date(&paths::home(), &binary, build_first, &report);
-            let _ = tx.send(Event::to::<Restart>(UpgradeEvent::Built(client, result)));
+            let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Built(client, result)));
         });
     }
 
@@ -640,7 +642,7 @@ impl Server {
     /// call timed out during a long build), which its connection can't
     /// tell.
     fn latest_answered(&mut self, text: String, ok: bool) {
-        let Some(asker) = self.upgrade.latest_asker.take() else {
+        let Some(asker) = self.part_mut::<Upgrade>().latest_asker.take() else {
             return;
         };
         let reply = match ok {
@@ -659,18 +661,21 @@ impl Server {
 
     /// The build row as of now, for the sidebar.
     pub fn build_row(&self) -> Option<super::build_row::Row> {
-        self.upgrade.shown.as_ref()?.row(Instant::now())
+        self.part::<Upgrade>().shown.as_ref()?.row(Instant::now())
     }
 
     /// What the build row shows changed: every client drawn again, the
     /// steps boxes up showing it too.
     fn build_changed(&mut self) {
         let working = self.build_row().is_some_and(|r| r.spins());
-        if working && !self.upgrade.ticking && tokio::runtime::Handle::try_current().is_ok() {
-            self.upgrade.ticking = true;
-            self.send_later(BUILD_TICK, Event::to::<Restart>(UpgradeEvent::Tick));
+        if working
+            && !self.part_mut::<Upgrade>().ticking
+            && tokio::runtime::Handle::try_current().is_ok()
+        {
+            self.part_mut::<Upgrade>().ticking = true;
+            self.send_later(BUILD_TICK, Event::to::<Upgrade>(UpgradeEvent::Tick));
         }
-        let shown = self.upgrade.shown.clone();
+        let shown = self.part_mut::<Upgrade>().shown.clone();
         for c in self.clients.values_mut() {
             c.dirty = true;
             if let (Some(steps), Some(shown)) = (c.overlays.find_mut::<Steps>(), &shown) {
@@ -683,14 +688,14 @@ impl Server {
     /// on it, or a second press of the restart). A failure's row goes once
     /// its steps have shown why.
     pub fn build_steps_open(&mut self, client: ClientId) {
-        let Some(shown) = self.upgrade.shown.clone() else {
+        let Some(shown) = self.part_mut::<Upgrade>().shown.clone() else {
             return;
         };
         if matches!(shown, Shown::Restarted { .. }) {
             return;
         }
         if matches!(shown, Shown::Failed { .. }) {
-            self.upgrade.shown = None;
+            self.part_mut::<Upgrade>().shown = None;
             self.build_changed();
         }
         let at = self
@@ -733,14 +738,14 @@ impl Server {
     /// dismissed for a restart you made yourself.
     fn restarted(&mut self) {
         let hash = env!("SWITCHBOARD_COMMIT").to_string();
-        self.upgrade.shown = Some(Shown::Restarted {
+        self.part_mut::<Upgrade>().shown = Some(Shown::Restarted {
             hash,
             until: Instant::now() + super::build_row::RESTARTED_FOR,
         });
         if tokio::runtime::Handle::try_current().is_ok() {
             self.send_later(
                 super::build_row::RESTARTED_FOR + Duration::from_millis(50),
-                Event::to::<Restart>(UpgradeEvent::RestartedDue),
+                Event::to::<Upgrade>(UpgradeEvent::RestartedDue),
             );
         }
     }
@@ -749,9 +754,11 @@ impl Server {
         let checked = match event {
             UpgradeEvent::Checked(checked) => checked,
             UpgradeEvent::Progress(report) => {
-                if let Some(Shown::Building(build)) = self.upgrade.shown.as_mut() {
+                if let Some(Shown::Building(build)) = self.part_mut::<Upgrade>().shown.as_mut() {
                     match report {
-                        super::latest::Report::Failed(lines) => self.upgrade.failed = lines,
+                        super::latest::Report::Failed(lines) => {
+                            self.part_mut::<Upgrade>().failed = lines
+                        }
                         report => build.take(report, Instant::now()),
                     }
                     self.build_changed();
@@ -763,40 +770,41 @@ impl Server {
                 return;
             }
             UpgradeEvent::Tick => {
-                self.upgrade.ticking = false;
-                self.upgrade.frame = self.upgrade.frame.wrapping_add(1);
+                let u = self.part_mut::<Upgrade>();
+                u.ticking = false;
+                u.frame = u.frame.wrapping_add(1);
                 self.build_changed();
                 return;
             }
             UpgradeEvent::RestartedDue => {
-                if let Some(Shown::Restarted { until, .. }) = self.upgrade.shown
+                if let Some(Shown::Restarted { until, .. }) = self.part_mut::<Upgrade>().shown
                     && Instant::now() >= until
                 {
-                    self.upgrade.shown = None;
+                    self.part_mut::<Upgrade>().shown = None;
                 }
                 self.build_changed();
                 return;
             }
             UpgradeEvent::Built(client, result) => {
-                self.upgrade.building = false;
+                self.part_mut::<Upgrade>().building = false;
                 self.build_steps_close();
-                let build = match self.upgrade.shown.take() {
+                let build = match self.part_mut::<Upgrade>().shown.take() {
                     Some(Shown::Building(build)) => Some(build),
                     _ => None,
                 };
-                let lines = std::mem::take(&mut self.upgrade.failed);
+                let lines = std::mem::take(&mut self.part_mut::<Upgrade>().failed);
                 match result {
                     Ok(super::latest::Brought {
                         on: Some(on), note, ..
                     }) => {
-                        let asker = self.upgrade.latest_asker.take();
+                        let asker = self.part_mut::<Upgrade>().latest_asker.take();
                         let by_command = asker.is_some();
                         self.upgrade_asked(asker, client, Some(on));
-                        if let Some(pending) = self.upgrade.pending.as_mut() {
+                        if let Some(pending) = self.part_mut::<Upgrade>().pending.as_mut() {
                             pending.note = note;
                             pending.say_too = by_command;
                             // Restarting, until the new build takes over.
-                            self.upgrade.shown = build.map(|mut b| {
+                            self.part_mut::<Upgrade>().shown = build.map(|mut b| {
                                 b.restarting = true;
                                 Shown::Building(b)
                             });
@@ -818,7 +826,7 @@ impl Server {
                     Err(why) => {
                         // A command's failure leaves the row as M-p's does,
                         // in every sidebar, as well as answering it.
-                        let by_command = self.upgrade.latest_asker.is_some();
+                        let by_command = self.part_mut::<Upgrade>().latest_asker.is_some();
                         let mut text =
                             format!("Switchboard didn't build: {why}. It goes on as it was.");
                         for line in &lines {
@@ -838,7 +846,8 @@ impl Server {
                         // its steps say why: kept for a command whether or
                         // not a sidebar shows it now.
                         if let Some(build) = build.filter(|_| row_seen || by_command) {
-                            self.upgrade.shown = Some(Shown::Failed { build, why, lines })
+                            self.part_mut::<Upgrade>().shown =
+                                Some(Shown::Failed { build, why, lines })
                         }
                     }
                 }
@@ -846,13 +855,13 @@ impl Server {
                 return;
             }
         };
-        let Some(pending) = self.upgrade.pending.as_mut() else {
+        let Some(pending) = self.part_mut::<Upgrade>().pending.as_mut() else {
             return;
         };
         match checked {
             Ok(()) => pending.checked = true,
             Err(why) => {
-                if let Some(pending) = self.upgrade.pending.take() {
+                if let Some(pending) = self.part_mut::<Upgrade>().pending.take() {
                     self.upgrade_refused(pending, &why);
                 }
             }
@@ -861,14 +870,16 @@ impl Server {
 
     /// Whether the handover is due: asked for, and the new binary checked.
     pub(super) fn upgrade_ready(&self) -> bool {
-        self.upgrade.pending.as_ref().is_some_and(|p| p.checked)
+        let upgrade = self.parts.try_get::<Upgrade>();
+        upgrade.is_some_and(|u| u.pending.as_ref().is_some_and(|p| p.checked))
     }
 
     fn upgrade_refused(&mut self, pending: Pending, why: &str) {
         // The row goes with the restart M-p's build asked for; one asked
         // while that build still runs leaves it as it is.
-        if !self.upgrade.building && matches!(self.upgrade.shown, Some(Shown::Building(_))) {
-            self.upgrade.shown = None;
+        let u = self.part_mut::<Upgrade>();
+        if !u.building && matches!(u.shown, Some(Shown::Building(_))) {
+            u.shown = None;
             self.build_changed();
         }
         let text =
@@ -960,12 +971,13 @@ async fn answer(stream: OwnedFd, reply: Reply) {
 /// process's place. Returns only when that couldn't be done, with
 /// everything going on as before.
 pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
-    let Some(pending) = server.upgrade.pending.take() else {
+    let upgrade = server.parts.try_get_mut::<Upgrade>();
+    let Some(pending) = upgrade.and_then(|u| u.pending.take()) else {
         return;
     };
     let binary = pending.on.clone();
     let pending_note = pending.note.clone();
-    server.upgrade.handing = true;
+    server.part_mut::<Upgrade>().handing = true;
     let client = pending.client;
     let say_too = pending.say_too;
     let asker = match pending.asker {
@@ -973,7 +985,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         None => None,
     };
     let Some(listener) = lp.acceptor.stop().await else {
-        server.upgrade.handing = false;
+        server.part_mut::<Upgrade>().handing = false;
         lp.acceptor.restart(None);
         fail(
             server,
@@ -1134,7 +1146,7 @@ fn resume(
     listener: std::os::unix::net::UnixListener,
     held: Vec<(ClientId, Held)>,
 ) {
-    server.upgrade.handing = false;
+    server.part_mut::<Upgrade>().handing = false;
     for slot in server.panes.values() {
         slot.pane.resume();
     }
@@ -1157,8 +1169,8 @@ async fn fail(
     say_too: bool,
     why: String,
 ) {
-    if matches!(server.upgrade.shown, Some(Shown::Building(_))) {
-        server.upgrade.shown = None;
+    if matches!(server.part_mut::<Upgrade>().shown, Some(Shown::Building(_))) {
+        server.part_mut::<Upgrade>().shown = None;
         server.build_changed();
     }
     let text = format!("Switchboard can't restart on the new build: {why}. It goes on as it was.");
@@ -1339,7 +1351,7 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
                 let list = super::latest::checkout()
                     .map(|c| brought(&c.dir, &old, &new))
                     .unwrap_or_default();
-                let _ = tx.send(Event::to::<Restart>(UpgradeEvent::Brought(
+                let _ = tx.send(Event::to::<Upgrade>(UpgradeEvent::Brought(
                     Box::new(done),
                     list,
                 )));
@@ -1425,27 +1437,7 @@ fn adopt_pane(server: &Server, handed: HandedPane, extended_keys: bool) -> Resul
     Ok(pane)
 }
 
-/// The restart's part: it hears the check of the build, the build's
-/// progress and the restart's timers (`UpgradeEvent`), while the restart's
-/// state stays the multiplexer's (`Server::upgrade`), which hands itself
-/// over.
-pub struct Restart;
-
-impl super::part::Part for Restart {
-    fn name(&self) -> &'static str {
-        "the restart on a new build"
-    }
-
-    fn on_event(&mut self, ctx: &mut dyn super::part::Ctx, event: Box<dyn std::any::Any + Send>) {
-        if let Ok(event) = event.downcast::<UpgradeEvent>() {
-            ctx.upgrade_event(*event);
-        }
-    }
-
-    fn stateless() -> Option<Self> {
-        Some(Restart)
-    }
-}
+super::part::core_part!(Upgrade, "the restart on a new build", UpgradeEvent => upgrade_event);
 
 #[cfg(test)]
 mod tests {

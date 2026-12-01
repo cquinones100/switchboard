@@ -88,10 +88,6 @@ impl Part for Extras {
     fn name(&self) -> &'static str {
         "the rest of the keys"
     }
-
-    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
-        self.reload_keys_if_changed(ctx);
-    }
 }
 
 impl Extras {
@@ -195,7 +191,7 @@ impl Extras {
 
     /// Reads keys.json again when it has changed (or gone) since it was
     /// last read, and says what of it couldn't be used.
-    fn reload_keys_if_changed(&mut self, ctx: &mut dyn Ctx) {
+    pub fn reload_keys_if_changed(&mut self, ctx: &mut dyn Ctx) {
         let seen = keys_modified();
         if seen == self.keys_seen {
             return;

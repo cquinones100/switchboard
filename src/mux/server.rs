@@ -530,27 +530,14 @@ pub struct Server {
     pub bindings: Bindings,
     /// What each pane's Claude is doing (src/agent).
     pub agents: crate::agent::Agents,
-    /// What GitHub and the landing queue say of each tab (src/facts.rs),
-    /// written by the sources, read by the sidebar.
-    pub facts: crate::facts::Facts,
     pub(super) next_tab: u32,
     pub(super) next_pane: u32,
     pub quit: bool,
-    /// When a key was last pressed in any client, for telling whether you're
-    /// here when the desktop can't see it: where it can't say, or the client
-    /// is on another computer. The server's start until one is pressed.
-    pub last_input: Instant,
-    /// Whether a key has been pressed in a client since the server started:
-    /// until one has, `last_input` is no key, and counts only where the
-    /// desktop can't say how long you've been idle.
-    pub typed: bool,
     /// The parts, ticked and handed their events in order (src/mux/part.rs).
     pub parts: super::part::Parts,
     /// What the terminal attached last says of itself: its cell's size
     /// (src/mux/terminal.rs).
     pub terminal: super::terminal::Terminal,
-    /// A restart on a new build under way (src/mux/upgrade.rs).
-    pub(super) upgrade: super::upgrade::Upgrade,
 }
 
 /// Reads the settings again when their files change (or go), so
@@ -572,7 +559,15 @@ impl super::part::Part for SettingsReload {
         "the settings"
     }
 
+    /// Settings read again when their files changed, then keys.json.
     fn on_tick(&mut self, ctx: &mut dyn super::part::Ctx) {
+        self.reload(ctx);
+        ctx.with(|p: &mut crate::extras::Extras, ctx| p.reload_keys_if_changed(ctx));
+    }
+}
+
+impl SettingsReload {
+    fn reload(&mut self, ctx: &mut dyn super::part::Ctx) {
         let modified = |file: PathBuf| std::fs::metadata(file).and_then(|m| m.modified()).ok();
         let seen = [
             modified(settings::settings_file()),
@@ -1253,17 +1248,13 @@ impl Server {
             clients: BTreeMap::new(),
             bindings: Bindings::default(),
             agents: crate::agent::Agents::default(),
-            facts: crate::facts::Facts::default(),
             opening_beside: false,
             plans_looked_for: Default::default(),
             next_tab: 1,
             next_pane: 1,
             quit: false,
-            last_input: Instant::now(),
-            typed: false,
             terminal: Default::default(),
             parts: super::part::registry(),
-            upgrade: Default::default(),
         }
     }
 
@@ -1561,9 +1552,9 @@ impl Server {
         if self.clients.is_empty() {
             return true;
         }
-        let since = self.last_input.elapsed().as_secs_f64() * 1000.0;
-        let desktop = &self.part::<crate::presence::Watch>().desktop;
-        crate::presence::away_by(&desktop.with_workspace(since, self.typed), AWAY_MS)
+        let w = self.part::<crate::presence::Watch>();
+        let since = w.last_input.elapsed().as_secs_f64() * 1000.0;
+        crate::presence::away_by(&w.desktop.with_workspace(since, w.typed), AWAY_MS)
     }
 
     /// The soonest a pane's held frame must be shown.
@@ -2912,8 +2903,8 @@ impl Server {
     // ── Input ────────────────────────────────────────────────────────────────
 
     fn input(&mut self, id: ClientId, bytes: &[u8]) {
-        self.last_input = Instant::now();
-        self.typed = true;
+        let w = self.part_mut::<crate::presence::Watch>();
+        (w.last_input, w.typed) = (Instant::now(), true);
         let parsed = match self.clients.get_mut(&id) {
             Some(c) => {
                 c.activity = Instant::now();

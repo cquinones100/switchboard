@@ -104,11 +104,30 @@ impl Desktop {
 }
 
 /// What the desktop says of whether you're at the computer, for the
-/// server: read again at most every `WATCH_EVERY`, off its task.
-#[derive(Default)]
+/// server: read again at most every `WATCH_EVERY`, off its task, with when
+/// a key was last pressed in a client.
 pub struct Watch {
     pub desktop: Desktop,
     asked: Option<Instant>,
+    /// When a key was last pressed in any client, for telling whether you're
+    /// here when the desktop can't see it: where it can't say, or the client
+    /// is on another computer. The server's start until one is pressed.
+    pub last_input: Instant,
+    /// Whether a key has been pressed in a client since the server started:
+    /// until one has, `last_input` is no key, and counts only where the
+    /// desktop can't say how long you've been idle.
+    pub typed: bool,
+}
+
+impl Default for Watch {
+    fn default() -> Watch {
+        Watch {
+            desktop: Desktop::default(),
+            asked: None,
+            last_input: Instant::now(),
+            typed: false,
+        }
+    }
 }
 
 /// How often the server reads the desktop's presence, as the sidebar daemon

@@ -1267,7 +1267,7 @@ pub fn registry() -> Parts {
     parts.add(crate::agent::serve::Claudes);
     parts.add(crate::sidebar::serve::Notices::default());
     parts.add(crate::ui::Ui::default());
-    parts.add(crate::mux::upgrade::Restart);
+    parts.add(crate::mux::upgrade::Upgrade::default());
     parts.add(crate::mux::sixel::Sixel::new());
     parts.add(crate::status::HeaderClock::default());
     parts.add(crate::mux::behind::Behind::default());

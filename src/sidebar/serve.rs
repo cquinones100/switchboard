@@ -1007,7 +1007,7 @@ impl Server {
         // What GitHub and the landing queue say of it, as prs.js's mergeOf
         // and landing.js's landingOf gave it; none of GitHub's with the
         // github setting off.
-        let facts = self.facts.get(&id);
+        let facts = self.part::<Sources>().facts.get(&id);
         if let Some(p) = facts
             .and_then(|f| f.pr.as_ref())
             .filter(|_| settings::is_on(settings::Key::GITHUB))

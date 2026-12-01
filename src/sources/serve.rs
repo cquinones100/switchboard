@@ -1,7 +1,7 @@
 //! The sources on the server: on every tick, the lookups `schedule` says are
 //! due are started off the server's task, each answering with
 //! its part's event; the answers are kept in `Sources`, each view's
-//! `ViewData` built from them, and every tab's facts (`Server.facts`) worked
+//! `ViewData` built from them, and every tab's facts (`Sources::facts`) worked
 //! out again from what is known, so the sidebar and mission control read
 //! only what is already here. The daemon's lookups (lib/sidebar/daemon.js's
 //! `merges`, `board`, `checks`, `mergeQueues`, `tickets` and `linearInbox`)
@@ -321,6 +321,7 @@ impl Server {
             let marked = |mark: &str| slot.opts.get(mark).is_some_and(|v| v == "1");
             let (mark, known) = if marked(crate::views::PR_VIEW) {
                 let known = self
+                    .part::<Sources>()
                     .facts
                     .get(&slot.tab)
                     .and_then(|facts| facts.pr.as_ref())
@@ -930,11 +931,11 @@ impl Server {
                 facts.insert(tab.id, TabFacts { pr, landing });
             }
         }
-        if facts != self.facts {
+        if facts != self.part::<Sources>().facts {
             // A tab's PR merged wakes the coordinator (src/coordinator).
             #[cfg(feature = "coordinator")]
             self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.facts(ctx, &facts));
-            self.facts = facts;
+            self.part_mut::<Sources>().facts = facts;
             self.redraw_everywhere();
         }
         let sources = self.part_mut::<Sources>();

@@ -214,7 +214,7 @@ impl Ctx for Server {
     }
 
     fn facts(&self) -> &crate::facts::Facts {
-        &self.facts
+        &self.part::<crate::sources::Sources>().facts
     }
 
     fn sidebar_row(&self, pane: PaneId) -> Option<&crate::sidebar::PaneRead> {
