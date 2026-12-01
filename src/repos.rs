@@ -1593,7 +1593,11 @@ pub fn keys_known(dir: &Path) -> impl Iterator<Item = String> {
 /// `lands`, or, not carried over yet, its old `landing`.
 pub fn direct_known(dir: &Path) -> bool {
     let data = read_safely();
-    keys_known(dir).any(|k| is_direct(&entry_of(&data, &k)))
+    // The first key with an entry, origin's first, as the landing reads it.
+    keys_known(dir)
+        .map(|k| entry_of(&data, &k))
+        .find(|e| !e.is_empty())
+        .is_some_and(|e| is_direct(&e))
 }
 
 /// Whether a repository's entry is still set to the retired direct landing:
