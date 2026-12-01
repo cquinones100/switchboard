@@ -35,8 +35,8 @@
 //! The PR view (M-v) and the code viewer open there even when something
 //! else is beside the pane already (the ticket, the note, a link read, the
 //! diff, lazygit, another view): `clear_beside` closes that, and the view
-//! takes its columns, the pane keeping the width it had (UX 2.0 boards 155
-//! and 156). lazygit does the same when exactly one view is there with
+//! takes its columns, the pane keeping the width it had, or its cap when
+//! the diff or lazygit had narrowed it (UX 2.0 boards 155 and 156). lazygit does the same when exactly one view is there with
 //! nothing parked behind it, asking `beside` first, which changes nothing,
 //! so a refusal closes nothing.
 
@@ -224,7 +224,8 @@ impl Server {
     /// now (a tool standing in beside it, Notes, a view, a link read, a CI
     /// log or landing output from mission control; never a split of yours)
     /// closed, as when the pane was alone, so the PR view takes its
-    /// columns. Gives the pane and the width it had, when the tab is one
+    /// columns. Gives the pane and the width it had (its cap when the diff or
+    /// lazygit, closed here, had narrowed it), when the tab is one
     /// such pane at its left, full height, with only those beside it, and at
     /// least `BESIDE_LEAST` columns would be spare beside it alone and are
     /// right of it now; nothing is closed otherwise.
@@ -302,9 +303,19 @@ impl Server {
         if !at_left || spread.width.saturating_sub(at.width + 1) < BESIDE_LEAST {
             return None;
         }
+        // The diff and lazygit narrow the pane to their share
+        // (`beside_width`), so with one of them closed the pane goes back
+        // to its cap, as it would have been beside any other view.
+        let took_a_share = views.iter().any(|p| {
+            self.panes.get(p).is_some_and(|s| {
+                s.opts.get(IN_PLACE).is_some_and(|tool| {
+                    tool == crate::diff::serve::TOOL || tool == crate::diff::serve::LAZYGIT
+                })
+            })
+        });
         Some(Beside {
             lone: *lone,
-            width: at.width,
+            width: if took_a_share { alone.width } else { at.width },
             views,
         })
     }

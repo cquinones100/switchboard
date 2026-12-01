@@ -415,7 +415,8 @@ impl Views {
 
     /// M-v: the PR view in Claude's place, or closed. Beside a narrow
     /// lone pane, it takes the place of whatever is beside the pane
-    /// (`clear_beside`), the pane keeping its width; closed, it leaves the
+    /// (`clear_beside`), the pane keeping its width (its cap after the diff or
+    /// lazygit); closed, it leaves the
     /// columns empty.
     fn toggle_pr_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         let Some((pane, tab, dir)) = Self::here(ctx, client) else {

@@ -1993,6 +1993,154 @@ mod tickets {
         assert_eq!(shown[0]["cols"], 80);
     }
 
+    /// A server asking a stand-in GitHub for PR 41 on `widgets`' branch,
+    /// its lone pane capped at 120 of 240 columns, with a change not
+    /// committed for the diff to show: gives it, its client and the pane.
+    fn capped_at_120_with_a_change() -> (TestServer, common::TestClient, String, Fake) {
+        let github = Fake::github("test-token", |request| {
+            if request.path() != "/graphql" {
+                return None;
+            }
+            let pr = json!({
+                "number": 41, "url": "https://github.com/acme/widgets/pull/41",
+                "title": "Blue widgets", "state": "OPEN", "isDraft": false,
+                "baseRefName": "main", "headRefName": "issue/12-make-it-blue",
+                "headRepositoryOwner": {"login": "acme"}, "author": {"login": "jo"},
+                "commits": {"totalCount": 1}, "changedFiles": 0, "body": "Why.",
+                "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY", "mergeQueueEntry": null
+            });
+            let answer = if request.text().contains("pullRequests") {
+                json!({"data": {"repository": {"pullRequests": {"nodes": [pr]}}}})
+            } else {
+                json!({"data": {"repository": {"pullRequest": pr}}})
+            };
+            Some(Reply::json(200, answer))
+        });
+        let server = TestServer::start_with_env_and_settings(
+            &[
+                ("GH_TOKEN", "test-token"),
+                ("SWITCHBOARD_GITHUB_GRAPHQL", &github.graphql_url()),
+                ("SWITCHBOARD_GITHUB_API", &github.url),
+            ],
+            &json!({"notifications": false, "tips": false, "linear": false,
+                "sidebar": false, "photos": false, "diff_story": false,
+                "lone_pane_width": "120", "diff_beside_share": "75"})
+            .to_string(),
+        );
+        let work = server.dir.path().join("widgets");
+        std::fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-q"]);
+        git(
+            &work,
+            &["symbolic-ref", "HEAD", "refs/heads/issue/12-make-it-blue"],
+        );
+        std::fs::write(work.join("a.txt"), "red\n").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-q", "-m", "first"]);
+        git(
+            &work,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/acme/widgets.git",
+            ],
+        );
+        std::fs::write(work.join("a.txt"), "blue\n").unwrap();
+        let mut client = server.attach(240, 36);
+        client.wait_text("$");
+        cd(&server, &mut client, &work);
+        let first = panes(&server)[0]["id"].as_str().unwrap().to_string();
+        wait_for_panes(&server, "the pane capped", |p| p[0]["cols"] == 120);
+        (server, client, first, github)
+    }
+
+    /// The panes once `done` holds of them.
+    fn wait_for_panes(
+        server: &TestServer,
+        what: &str,
+        done: impl Fn(&[Value]) -> bool,
+    ) -> Vec<Value> {
+        let deadline = common::deadline(Duration::from_secs(10));
+        loop {
+            let now = panes(server);
+            if done(&now) {
+                return now;
+            }
+            assert!(Instant::now() < deadline, "waiting for {what}: {now:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The diff beside the capped pane, at its 75% share of the spread.
+    fn diff_beside(server: &TestServer, client: &mut common::TestClient, first: &str) {
+        client.send(b"\x1bd");
+        let shown = wait_for_panes(server, "the diff beside", |p| {
+            p.len() == 2 && p[1]["options"]["@in_place"] == "diff"
+        });
+        assert_eq!(shown[0]["id"], first, "{shown:?}");
+        assert_eq!(shown[1]["cols"], 180, "{shown:?}");
+    }
+
+    #[test]
+    fn m_v_takes_the_diff_s_place_beside_a_narrow_lone_pane_from_either_pane() {
+        let (server, mut client, first, _github) = capped_at_120_with_a_change();
+        for focus_the_pane in [true, false] {
+            diff_beside(&server, &mut client, &first);
+            if focus_the_pane {
+                server.ok(&["select-pane", "-t", &first]);
+            }
+            client.send(b"\x1bv");
+            let shown = wait_for_panes(&server, "the PR beside", |p| {
+                p.len() == 2 && p[1]["options"]["@pr_view"] == "1"
+            });
+            assert_eq!(shown[0]["id"], first.as_str(), "{shown:?}");
+            assert_eq!(shown[0]["cols"], 120, "the pane capped: {shown:?}");
+            assert_eq!(shown[1]["cols"], 119, "the side panel's columns: {shown:?}");
+            assert!(
+                shown[0]["options"].get("@pane_parked").is_none(),
+                "{shown:?}"
+            );
+            assert!(
+                !shown.iter().any(|p| p["options"]["@in_place"] == "diff"),
+                "the diff closed: {shown:?}"
+            );
+            client.wait_text("✕ Conflicts with main");
+
+            // M-v again: one capped pane, nothing left behind.
+            client.send(b"\x1bv");
+            let shown = wait_for_panes(&server, "one pane", |p| p.len() == 1);
+            assert_eq!(shown[0]["id"], first.as_str());
+            assert_eq!(shown[0]["cols"], 120);
+            let all = server.list()["sessions"][0]["tabs"][0]["panes"].clone();
+            assert_eq!(all.as_array().map(Vec::len), Some(1), "{all:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_from_the_pane_takes_the_diff_s_place_in_the_side_panel() {
+        let (server, mut client, first, _github) = capped_at_120_with_a_change();
+        client.type_text("printf 'see a.txt'':1\\n'\r");
+        client.wait_for("the printed line", |s| {
+            s.iter().any(|l| l.starts_with("see a.txt:1"))
+        });
+        diff_beside(&server, &mut client, &first);
+        server.ok(&["select-pane", "-t", &first]);
+        server.ok(&["press", "open-code"]);
+        client.wait_text("Open a file from this pane");
+        client.type_text("\r");
+        let shown = wait_for_panes(&server, "the file beside", |p| {
+            p.len() == 2 && p[1]["options"]["@code_view"] == "1"
+        });
+        assert_eq!(shown[0]["id"], first.as_str(), "{shown:?}");
+        assert_eq!(shown[0]["cols"], 120, "the pane capped: {shown:?}");
+        assert_eq!(shown[1]["cols"], 119, "{shown:?}");
+        assert!(
+            !shown.iter().any(|p| p["options"]["@in_place"] == "diff"),
+            "the diff closed: {shown:?}"
+        );
+    }
+
     /// A tab on an issue's branch is named by the issue's number and title,
     /// its M-T box names the issue, and the copy commands copy `#12` and
     /// its link.
