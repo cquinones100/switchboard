@@ -1279,7 +1279,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             autopilot_run(now_ms, false),
         ),
         made(
-            ViewId::PRS,
+            crate::mission::board_view::PRS,
             "PRs",
             prs,
             vec![

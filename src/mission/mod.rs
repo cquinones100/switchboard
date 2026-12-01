@@ -72,6 +72,7 @@
 
 pub mod answer;
 pub mod ask;
+pub mod board_view;
 pub mod busy;
 pub mod calendar;
 pub mod choices;

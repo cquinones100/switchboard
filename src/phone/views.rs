@@ -35,7 +35,7 @@ use crate::usage::sessions::{self, LIMIT_FULL};
 pub const SHOWN: [ViewId; 6] = [
     crate::mission::landing_view::ID,
     crate::autopilot::mission_view::ID,
-    ViewId::PRS,
+    crate::mission::board_view::PRS,
     crate::mission::ci_view::ID,
     ViewId::NOTIFICATIONS,
     crate::usage::usage_view::ID,
@@ -609,7 +609,7 @@ mod tests {
         );
         let columns = crate::sources::prboard::COLUMNS;
         let prs = view(
-            ViewId::PRS,
+            crate::mission::board_view::PRS,
             vec![
                 Item::new("late", "#2").group(columns[columns.len() - 1]),
                 Item::new("early", "#1").group(columns[0]),

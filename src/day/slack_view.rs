@@ -69,7 +69,7 @@ impl MissionView for SlackView {
             all.iter()
                 .filter(|v| {
                     v.id == crate::day::calendar_view::ID
-                        || v.id == crate::mission::views::ViewId::TICKETS
+                        || v.id == crate::mission::board_view::TICKETS
                 })
                 .cloned()
                 .collect()

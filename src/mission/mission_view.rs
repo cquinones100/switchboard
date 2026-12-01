@@ -119,6 +119,10 @@ pub trait MissionView: Sync {
     fn stays_while_shown(&self) -> bool {
         false
     }
+    /// A board's columns, in their order (the PR and ticket boards).
+    fn columns(&self) -> Option<&'static [&'static str]> {
+        None
+    }
     /// Whether its rows sit under headings the cursor passes over, which a
     /// filter leaves out with nothing under them (`views::grouped`).
     fn grouped(&self) -> bool {
@@ -368,6 +372,8 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &super::ci_view::CiView,
         &super::landing_view::LandingView,
         &crate::autopilot::mission_view::AutopilotView,
+        &super::board_view::PrsView,
+        &super::board_view::TicketsView,
     ]
 }
 

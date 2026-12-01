@@ -1434,21 +1434,6 @@ impl Server {
             }
         }
 
-        for (id, name, title) in [
-            (ViewId::PRS, crate::sources::PRS, "PRs"),
-            (ViewId::TICKETS, crate::sources::TICKETS, "Tickets"),
-        ] {
-            if let Some(d) = self.sources.view(name) {
-                let mut d = d.clone();
-                if id == ViewId::PRS {
-                    d.items = self.landing_prs(d.items);
-                }
-
-                let loaded = views::loaded(&d);
-                out.push(view(id, title, d, loaded));
-            }
-        }
-
         for p in self.part::<crate::usage::Usage>().plugin_views() {
             out.push(view(ViewId::plugin(&p.name), &p.title, p.data, p.loaded));
         }
@@ -6253,7 +6238,7 @@ fn side_step(m: &Mission, by: isize) -> isize {
     // The PR and ticket boards draw their last group as a row
     // under the columns, where h and l go from card to card, h from its
     // first card to the columns.
-    let in_week_row = matches!(view.id, ViewId::PRS | ViewId::TICKETS) && at == columns.len() - 1;
+    let in_week_row = at == columns.len() - 1;
     if in_week_row {
         let next = row as isize + by;
         if next >= 0 && (next as usize) < counts[at] {
@@ -7105,7 +7090,7 @@ mod tests {
     fn tab_goes_column_to_column_on_a_board() {
         let item = |n: u32, column: &str| Item::new(n.to_string(), format!("#{n}")).group(column);
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![
@@ -7218,7 +7203,7 @@ mod tests {
 
     #[test]
     fn tab_stops_on_a_narrow_board_s_more_markers() {
-        let mut m = mission(1, vec![view(ViewId::PRS, "PRs")]);
+        let mut m = mission(1, vec![view(crate::mission::board_view::PRS, "PRs")]);
         m.view = 1;
         m.cursor = 0;
         m.focus = Some(Focus::Item);
@@ -7281,7 +7266,7 @@ mod tests {
                 view(ViewId::NOTIFICATIONS, "Notifications"),
                 view(ViewId::WORK_MAP, "Work map"),
                 view(crate::day::calendar_view::ID, "Calendar"),
-                view(ViewId::PRS, "PRs"),
+                view(crate::mission::board_view::PRS, "PRs"),
                 view(crate::mission::ci_view::ID, "CI"),
                 view(crate::mission::settings_view::ID, "Settings"),
             ],
@@ -7323,7 +7308,7 @@ mod tests {
             1,
             vec![
                 view(ViewId::WORK_MAP, "Work map"),
-                view(ViewId::PRS, "PRs"),
+                view(crate::mission::board_view::PRS, "PRs"),
                 view(crate::mission::settings_view::ID, "Settings"),
             ],
         );
@@ -7365,7 +7350,7 @@ mod tests {
             1,
             vec![
                 view(ViewId::WORK_MAP, "Work map"),
-                view(ViewId::PRS, "PRs"),
+                view(crate::mission::board_view::PRS, "PRs"),
                 view(crate::mission::settings_view::ID, "Settings"),
             ],
         );
@@ -7407,7 +7392,7 @@ mod tests {
 
     #[test]
     fn with_the_list_not_following_j_leaves_the_view_in_front() {
-        let mut m = mission(1, vec![view(ViewId::PRS, "PRs")]);
+        let mut m = mission(1, vec![view(crate::mission::board_view::PRS, "PRs")]);
         m.focus = Some(Focus::View(0));
         nav_key(&mut m, Key::new(KeyCode::Char('j'), Mods::NONE));
         assert_eq!((m.view, m.focus), (0, Some(Focus::View(1))));
@@ -7518,7 +7503,7 @@ mod tests {
     fn h_and_l_on_a_board_go_to_the_next_column_with_items_at_the_same_row() {
         let item = |n: u32, column: &str| Item::new(n.to_string(), format!("#{n}")).group(column);
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![
@@ -7546,7 +7531,7 @@ mod tests {
         let columns = crate::sources::prboard::COLUMNS;
         let week = columns[columns.len() - 1];
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![item(1, "In review"), item(2, week), item(3, week)],
@@ -7571,7 +7556,7 @@ mod tests {
         let columns = crate::sources::prboard::COLUMNS;
         let week = columns[columns.len() - 1];
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![item(1, columns[0]), item(2, week)],
@@ -7755,7 +7740,7 @@ mod tests {
             .group("Todo")
             .data(serde_json::json!({ "description": "Do it." }));
         let mut tickets = list("Tickets", 0);
-        tickets.id = ViewId::TICKETS;
+        tickets.id = crate::mission::board_view::TICKETS;
         tickets.data.items = vec![ticket];
         let mut m = mission(1, vec![tickets]);
         m.view = 1;

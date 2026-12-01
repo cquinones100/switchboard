@@ -119,7 +119,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 );
             }
         }
-        Some(ViewId::PRS) if f.github => {
+        Some(crate::mission::board_view::PRS) if f.github => {
             add(
                 "Read every PR again now",
                 Whole::Refresh(crate::sources::PRS),
@@ -148,7 +148,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 add(&label, Whole::Do(Do::Open(url.to_string())));
             }
         }
-        Some(ViewId::TICKETS) => {
+        Some(crate::mission::board_view::TICKETS) => {
             if f.linear {
                 add(
                     "Read tickets again now",
@@ -275,7 +275,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(&of(Some(&ViewId::PRS), &[], &[], &f)),
+            labels(&of(Some(&crate::mission::board_view::PRS), &[], &[], &f)),
             [
                 "Read every PR again now",
                 "Open the PRs waiting on your review on GitHub"
@@ -298,7 +298,12 @@ mod tests {
         );
         let tickets = [ticket()];
         assert_eq!(
-            labels(&of(Some(&ViewId::TICKETS), &tickets, &tickets, &f)),
+            labels(&of(
+                Some(&crate::mission::board_view::TICKETS),
+                &tickets,
+                &tickets,
+                &f
+            )),
             [
                 "Read tickets again now",
                 "Shape a new ticket in Linear…",
@@ -316,10 +321,10 @@ mod tests {
             ..on()
         };
         for id in [
-            ViewId::PRS,
+            crate::mission::board_view::PRS,
             crate::mission::ci_view::ID,
             crate::mission::landing_view::ID,
-            ViewId::TICKETS,
+            crate::mission::board_view::TICKETS,
         ] {
             let items = [main_ci("acme/app", "77"), ticket()];
             assert!(
@@ -334,7 +339,12 @@ mod tests {
             ..f
         };
         assert_eq!(
-            labels(&of(Some(&ViewId::TICKETS), &[], &[], &notes)),
+            labels(&of(
+                Some(&crate::mission::board_view::TICKETS),
+                &[],
+                &[],
+                &notes
+            )),
             ["Shape a new ticket as a note's item…"]
         );
     }
@@ -421,7 +431,12 @@ mod tests {
                 ..on()
             };
             let items = [ticket()];
-            let list = of(Some(&ViewId::TICKETS), &items, &items, &f);
+            let list = of(
+                Some(&crate::mission::board_view::TICKETS),
+                &items,
+                &items,
+                &f,
+            );
             assert_eq!(list[1].0, label);
             assert_eq!(
                 list[1].1,
@@ -435,7 +450,12 @@ mod tests {
         // With no front pane in a repository, nothing to shape in.
         let f = Facts { dir: None, ..on() };
         assert_eq!(
-            labels(&of(Some(&ViewId::TICKETS), &[], &[], &f)),
+            labels(&of(
+                Some(&crate::mission::board_view::TICKETS),
+                &[],
+                &[],
+                &f
+            )),
             ["Read tickets again now"]
         );
     }

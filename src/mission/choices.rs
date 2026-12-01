@@ -611,7 +611,7 @@ pub struct Ctx<'a> {
 
 /// Whether a tab's name has a ticket (or a pattern), and not one whose
 /// number only starts the same (AB-3 isn't AB-30).
-fn names(tab: &TabModel, pattern: &str) -> bool {
+pub(crate) fn names(tab: &TabModel, pattern: &str) -> bool {
     Regex::new(&format!("(?i)(^|[^A-Za-z0-9]){pattern}([^0-9]|$)"))
         .is_ok_and(|re| re.is_match(&tab.ticket_name))
 }
@@ -660,107 +660,6 @@ pub(crate) fn pr_places(ctx: &Ctx<'_>, number: u64, repo: &str) -> (Option<TabMo
     (tab, dir)
 }
 
-/// A PR's or ticket's menu, on a board or in the Inbox: the tab where it is
-/// open, work started on it in a new tab, closing a ticket, then opening it
-/// and copying it.
-pub fn board_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
-    let mut out = Vec::new();
-    let url = text(&item.data, "/url").to_string();
-    let url = if url.is_empty() {
-        match &item.target {
-            Target::Url(u) => u.clone(),
-            _ => String::new(),
-        }
-    } else {
-        url
-    };
-    let number = item.data.pointer("/pr/number").and_then(Value::as_u64);
-    let repo = text(&item.data, "/pr/repo");
-    if let Some(n) = number
-        && crate::worktree::PR_URL.is_match(&url)
-    {
-        let (tab, dir) = pr_places(ctx, n, repo);
-        if let Some(t) = tab {
-            out.push(choice(
-                't',
-                format!("Go to tab {}, where it is open", t.index),
-                Do::GoTo(t.id),
-            ));
-        }
-        out.push(choice(
-            'w',
-            "Work on it in a new tab (wtpr)",
-            Do::StartIn {
-                dir,
-                work: Work::Pr {
-                    url: url.clone(),
-                    prompt: None,
-                },
-            },
-        ));
-    }
-    let ticket = text(&item.data, "/ticket").to_string();
-    if crate::worktree::TICKET_ID.is_match(&ticket) {
-        if let Some(t) = tab_naming(ctx.tabs, &ticket) {
-            out.push(choice(
-                't',
-                format!("Go to tab {}, where it is open", t.index),
-                Do::GoTo(t.id),
-            ));
-        }
-        let team = ticket.split('-').next().unwrap_or("");
-        let dir = ctx
-            .tabs
-            .iter()
-            .filter(|t| t.path.is_some())
-            .find(|t| names(t, &format!("{}-\\d+", regex::escape(team))))
-            .and_then(|t| t.path.clone())
-            .unwrap_or_else(|| ctx.home.clone());
-        out.push(choice(
-            'w',
-            "Start work on it in a new tab (wt)",
-            Do::StartIn {
-                dir: dir.clone(),
-                work: Work::Ticket(ticket.clone()),
-            },
-        ));
-        out.push(choice(
-            's',
-            "Shape it in a new tab (shape)",
-            Do::StartIn {
-                dir,
-                work: Work::Shape(ticket.clone()),
-            },
-        ));
-        out.push(choice(
-            'D',
-            "Close it in Linear (its team's Done)",
-            Do::CloseTicket {
-                ticket: ticket.clone(),
-                title: item.title.clone(),
-            },
-        ));
-    }
-    if !url.is_empty() {
-        out.push(choice(
-            'v',
-            "Read it here, in a pane beside",
-            Do::ReadHere(url.clone()),
-        ));
-        out.push(choice('o', "Open it in the browser", Do::Open(url.clone())));
-    }
-    if !ticket.is_empty() {
-        out.push(choice(
-            'y',
-            format!("Copy its ID ({ticket})"),
-            Do::Copy(ticket),
-        ));
-    } else if !url.is_empty() {
-        out.push(choice('y', "Copy its link", Do::Copy(url)));
-    }
-    out
-}
-
 /// What an item's target offers when its source has nothing of its own.
 pub(crate) fn target_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
     match &item.target {
@@ -795,8 +694,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         return own.item_choices(item, ctx);
     }
     match *view {
-        ViewId::PRS | ViewId::TICKETS => return board_choices(item, ctx),
-
         // A row of Reopen (boards 71 to 74): a closed tab reopened where it
         // was (a sealed review with its sealed try beside it), a past
         // session resumed in a new tab, a worktree no tab has open opened
@@ -1036,7 +933,7 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
                 {
                     Some(body).filter(|b| !b.is_empty())
                 }
-                Some(ViewId::PRS) => Some(whole(item)).filter(|b| !b.is_empty()),
+
                 Some(view)
                     if super::mission_view::of(view).is_some_and(|own| own.notice_whole()) =>
                 {
@@ -1592,7 +1489,12 @@ mod tests {
         let item = Item::new("u", "#12 the fix")
             .target(Target::Url("https://github.com/acme/app/pull/12".into()))
             .data(json!({ "pr": { "number": 12, "repo": "acme/app" }, "url": "https://github.com/acme/app/pull/12" }));
-        let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repo));
+        let choices = item_choices(
+            &crate::mission::board_view::PRS,
+            &item,
+            &[],
+            &ctx(&tabs, &repo),
+        );
         assert_eq!(keys(&choices), "twvoy");
         assert_eq!(
             choices[2].act,
@@ -1624,7 +1526,12 @@ mod tests {
         let item = Item::new("u", "#41 the feature")
             .target(Target::Url(url.into()))
             .data(json!({ "pr": { "number": 41, "repo": "acme/app" }, "url": url }));
-        let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repos));
+        let choices = item_choices(
+            &crate::mission::board_view::PRS,
+            &item,
+            &[],
+            &ctx(&tabs, &repos),
+        );
         assert_eq!(choices[0].act, Do::GoTo(TabId(2)));
         // A tab on the fork's own #41 (its origin's, by its lookup or by
         // default) is no tab of upstream's #41, though its clone is in both.
@@ -1632,7 +1539,12 @@ mod tests {
             let mut fork_s = open.clone();
             fork_s.pr_repo = own;
             let tabs = vec![fork_s];
-            let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repos));
+            let choices = item_choices(
+                &crate::mission::board_view::PRS,
+                &item,
+                &[],
+                &ctx(&tabs, &repos),
+            );
             assert!(!choices.iter().any(|c| c.act == Do::GoTo(TabId(2))));
         }
     }

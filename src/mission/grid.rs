@@ -22,7 +22,7 @@ use ratatui::text::Span;
 use serde::{Deserialize, Serialize};
 
 use super::render::{self, Image, Picture, Shape};
-use super::views::{self, View, ViewId};
+use super::views::{self, View};
 use super::{HitBox, Mission, Spot};
 use crate::items::State;
 use crate::sidebar::render::Line;
@@ -561,11 +561,18 @@ fn dim_line(text: &str, w: usize, theme: &Theme) -> Line {
 pub fn hidden(view: &View, item: &crate::items::Item, rows: usize, today: bool) -> bool {
     match view.id {
         // A board with no room for a card shows none of its items.
-        ViewId::PRS | ViewId::TICKETS if !render::cards_fit(rows) => true,
-        ViewId::PRS | ViewId::TICKETS if !render::week_row_fits(rows) => view
-            .columns()
-            .and_then(|c| c.last())
-            .is_some_and(|week| item.group.as_deref() == Some(*week)),
+        crate::mission::board_view::PRS | crate::mission::board_view::TICKETS
+            if !super::board_view::cards_fit(rows) =>
+        {
+            true
+        }
+        crate::mission::board_view::PRS | crate::mission::board_view::TICKETS
+            if !super::board_view::week_row_fits(rows) =>
+        {
+            view.columns()
+                .and_then(|c| c.last())
+                .is_some_and(|week| item.group.as_deref() == Some(*week))
+        }
         crate::day::calendar_view::ID if super::calendar::is_day(view) => {
             (today && item.state == State::Idle) || item.group.as_deref() == Some("All day")
         }
@@ -1027,7 +1034,7 @@ mod tests {
         use crate::items::{Item, ViewData};
         use crate::usage::charts::{Limit, Model, SpanSpend, TabSpend};
         use serde_json::json;
-        let view = |id: ViewId, title: &str, items: Vec<Item>| View {
+        let view = |id: super::views::ViewId, title: &str, items: Vec<Item>| View {
             id,
             title: title.into(),
             data: ViewData {
@@ -1313,7 +1320,7 @@ mod tests {
         assert!(!m.passes_over(&items[1]), "a tab's row");
         // A heading Enter acts on (the Work map's) stays a row to rest on.
         m.snap.views.push(View {
-            id: ViewId::WORK_MAP,
+            id: super::views::ViewId::WORK_MAP,
             title: "Work map".into(),
             data: crate::items::ViewData {
                 items: vec![views::header("repo:app", "app", 1)],
@@ -1328,7 +1335,7 @@ mod tests {
         assert_eq!(m.place_of("work-map"), Some(m.snap.views.len()));
         // A board's week row, which a short cell leaves out, is no stop.
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: crate::items::ViewData::default(),
             loaded: true,

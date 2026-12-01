@@ -25,7 +25,8 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 use serde_json::Value;
 
-use super::choices::{self, Choice, Ctx, Do, add_hand_offs, board_choices, choice, handoff};
+use super::board_view::board_choices;
+use super::choices::{self, Choice, Ctx, Do, add_hand_offs, choice, handoff};
 use super::mission_view::{Asking, Canvas, Hints, MissionView};
 use super::render::Image;
 use super::views::{Group, View, ViewId};

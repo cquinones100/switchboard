@@ -85,7 +85,7 @@ pub fn view_of(source: &str) -> Option<ViewId> {
         "inbox" => Some(crate::mission::inbox_view::ID),
         "meeting" => Some(crate::day::calendar_view::ID),
         "ci" => Some(crate::mission::ci_view::ID),
-        "prs" => Some(ViewId::PRS),
+        "prs" => Some(crate::mission::board_view::PRS),
         _ => None,
     }
 }

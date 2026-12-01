@@ -123,11 +123,7 @@ fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
             Tone::Accent,
         ),
 
-        ViewId::WORK_MAP
-        | ViewId::PRS
-        | crate::mission::landing_view::ID
-        | crate::autopilot::mission_view::ID
-        | ViewId::TICKETS => (items.count(), Tone::Dim),
+        ViewId::WORK_MAP => (items.count(), Tone::Dim),
         // Calendar, the relay, Resources, Usage, Keys, Settings, a plugin's.
         _ => (0, Tone::Dim),
     };

@@ -57,10 +57,6 @@ impl ViewId {
     pub const NOTIFICATIONS: ViewId = ViewId("notifications");
     pub const WORK_MAP: ViewId = ViewId("work-map");
 
-    pub const PRS: ViewId = ViewId("prs");
-
-    pub const TICKETS: ViewId = ViewId("tickets");
-
     /// A view's key, for a view of its own (`MissionView::id`).
     pub const fn new(key: &'static str) -> ViewId {
         ViewId(key)
@@ -107,11 +103,7 @@ pub struct View {
 impl View {
     /// A board's columns, in their order (the PR and ticket boards).
     pub fn columns(&self) -> Option<&'static [&'static str]> {
-        match self.id {
-            ViewId::PRS => Some(crate::sources::prboard::COLUMNS),
-            ViewId::TICKETS => Some(crate::sources::tickets::COLUMNS),
-            _ => None,
-        }
+        super::mission_view::of(self.id)?.columns()
     }
 
     /// Whether it is drawn as a table (Resources).
@@ -168,13 +160,13 @@ impl ViewId {
         crate::mission::reminders::ID,
         crate::day::slack_view::ID,
         crate::usage::reopen_view::ID,
-        ViewId::PRS,
+        crate::mission::board_view::PRS,
         crate::mission::ci_view::ID,
         crate::mission::landing_view::ID,
         crate::autopilot::mission_view::ID,
         #[cfg(feature = "routines")]
         crate::routines::mission_view::ID,
-        ViewId::TICKETS,
+        crate::mission::board_view::TICKETS,
         crate::mission::inbox_view::ID,
         crate::usage::resources_view::ID,
         crate::usage::usage_view::ID,
@@ -191,10 +183,6 @@ impl ViewId {
         match *self {
             ViewId::NOTIFICATIONS => "Notifications",
             ViewId::WORK_MAP => "Work map",
-
-            ViewId::PRS => "PRs",
-
-            ViewId::TICKETS => "Tickets",
 
             id => id.plugin_name().unwrap_or(id.0),
         }
@@ -235,10 +223,6 @@ impl ViewId {
             ViewId::NOTIFICATIONS => "the sidebar's notifications, each one whole",
             ViewId::WORK_MAP => "every piece of work in your repositories",
 
-            ViewId::PRS => "your pull requests by where they stand",
-
-            ViewId::TICKETS => "your Linear issues by state",
-
             _ => "a sidebar plugin's view",
         };
         format!("Mission control: {}, {what}", self.title())
@@ -255,10 +239,10 @@ impl ViewId {
                 "M-j's picker: a row for each open tab, with its ticket and where its PR stands. Enter goes to it."
             }
 
-            ViewId::PRS => {
+            crate::mission::board_view::PRS => {
                 "Columns Draft, In review, Changes asked, Approved, Landing (each PR's place in its repository's way) and Merged in the last 7 days, from the repositories your tabs are in, with checks and reviews. Needs GitHub; Settings' \"PR board\" (pr_board)."
             }
-            ViewId::TICKETS => {
+            crate::mission::board_view::TICKETS => {
                 "Columns Todo, In progress, In review and Done, then the tickets canceled, in the last 7 days, an urgent one marked as needing you. Enter starts work or shapes it in a new tab. Needs Linear; Settings' \"Ticket board\" (ticket_board)."
             }
 
@@ -275,10 +259,6 @@ impl ViewId {
             id if let Some(v) = super::mission_view::of(id) => v.tags(),
             ViewId::NOTIFICATIONS => &["mission", "notifications"],
             ViewId::WORK_MAP => &["mission", "worktree"],
-
-            ViewId::PRS => &["mission", "github", "pr"],
-
-            ViewId::TICKETS => &["mission", "linear", "ticket"],
 
             _ => &["mission", "plugin"],
         }
@@ -312,9 +292,6 @@ fn place(id: &ViewId) -> (Group, u8) {
         id if let Some(v) = super::mission_view::of(id) => v.place(),
 
         ViewId::WORK_MAP => (Group::Work, 4),
-
-        ViewId::PRS => (Group::Code, 0),
-        ViewId::TICKETS => (Group::Code, 1),
 
         ViewId::NOTIFICATIONS => (Group::Day, 4),
 
@@ -2176,7 +2153,7 @@ mod tests {
         assert!(!shown(&off(&["sidebar_notifications"])).contains(&"Notifications"));
         assert!(ViewId::plugin("deploys").shows_with(|_| false));
         assert_eq!(ViewId::plugin("deploys").title(), "deploys");
-        assert!(ViewId::PRS.tags().contains(&"github"));
+        assert!(crate::mission::board_view::PRS.tags().contains(&"github"));
         assert!(crate::mission::inbox_view::ID.tags().contains(&"linear"));
         assert_eq!(ViewId::WORK_MAP.slug(), "work-map");
     }

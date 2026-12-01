@@ -28,11 +28,13 @@ pub fn from_of(id: &ViewId, item: &Item) -> String {
     let get = |k: &str| item.data.get(k).and_then(Value::as_str).unwrap_or("");
     match *id {
         crate::day::slack_view::ID => slack_from(get("where"), get("from")),
-        ViewId::PRS if item.data.pointer("/pr/number").is_some() => {
+        crate::mission::board_view::PRS if item.data.pointer("/pr/number").is_some() => {
             let n = item.data.pointer("/pr/number").and_then(Value::as_u64);
             format!("PR #{}", n.unwrap_or_default())
         }
-        ViewId::TICKETS if !get("ticket").is_empty() => get("ticket").to_string(),
+        crate::mission::board_view::TICKETS if !get("ticket").is_empty() => {
+            get("ticket").to_string()
+        }
         _ => crate::ui::draw::cut(item.title.trim(), 40),
     }
 }
@@ -257,7 +259,7 @@ mod tests {
                 "url": "https://github.com/o/r/pull/12",
                 "body": "Fixes [the bug](https://github.com/o/r/issues/3)",
             }));
-        let links = view(ViewId::PRS, vec![pr]).links(Some(0), Vec::new());
+        let links = view(crate::mission::board_view::PRS, vec![pr]).links(Some(0), Vec::new());
         assert_eq!(
             links,
             vec![
@@ -279,7 +281,7 @@ mod tests {
             "ticket": "ABC-1",
             "description": "Spec at https://docs.example/spec",
         }));
-        let links = view(ViewId::TICKETS, vec![ticket]).links(None, Vec::new());
+        let links = view(crate::mission::board_view::TICKETS, vec![ticket]).links(None, Vec::new());
         assert_eq!(links[0].text, "ABC-1");
         assert_eq!(links[0].url, "https://docs.example/spec");
     }
