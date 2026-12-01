@@ -1592,11 +1592,16 @@ pub fn keys_known(dir: &Path) -> impl Iterator<Item = String> {
 }
 
 /// Whether the repository at `dir` is still set to the retired direct
-/// landing, from the files alone, as `tickets_known` reads them.
+/// landing, from the files alone, as `tickets_known` reads them: its
+/// `lands`, or, not carried over yet, its old `landing`.
 pub fn direct_known(dir: &Path) -> bool {
     let data = read_safely();
-    keys_known(dir)
-        .any(|k| entry_of(&data, &k).get("lands").and_then(Value::as_str) == Some("direct"))
+    keys_known(dir).any(|k| {
+        let entry = entry_of(&data, &k);
+        let text = |key: &str| entry.get(key).and_then(Value::as_str);
+        text("lands") == Some("direct")
+            || (text("lands").is_none() && text("landing") == Some("direct"))
+    })
 }
 
 /// The label an issue of the repository at `dir` carries for autopilot to
