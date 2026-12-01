@@ -1,14 +1,22 @@
-//! The 1.0 refactor's guardrails: one way to do each thing, so a change
-//! that adds another copy of a helper the refactor is bringing down to one
-//! fails here. Each check has an allowlist of the copies there are today,
-//! every entry naming the refactor issue that removes it, and the issue
-//! empties its entries as it lands; nothing is added to one.
+//! The 1.0 refactor's guardrails. One way to do each thing: a change that
+//! adds another copy of a helper the refactor is bringing down to one fails
+//! here. Each of those checks has an allowlist of the copies there are
+//! today, every entry naming the refactor issue that removes it, and the
+//! issue empties its entries as it lands; nothing is added to one.
 //!
 //! - git's wrapper: `fn git(` only in plugin-api's `sdk`.
 //! - Claude's transcripts: read only by `agent::transcript` (issue 400
 //!   moved every reader onto it, so its list is empty).
 //! - Mission control: a view acts on an item through its menus, never a
 //!   key of its own (issue 396).
+//!
+//! Beside them, the long files: a file of `src/` or `crates/` over
+//! 1,500 lines before its tests fails unless it is on `LONG_FILES`, whose
+//! entries carry a line count rather than an issue. A listed file above
+//! its count fails too, so growing one raises its entry in a reviewed
+//! diff, while one that shrinks leaves its entry alone; a listed file at
+//! 1,500 lines or fewer, or gone, fails until its entry is taken out, so
+//! the list only shrinks.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,6 +52,46 @@ const MISSION_CTRL_KEYS: &str = "npcu";
 /// The functions whose keys act on a view's item today.
 const MISSION_ITEM_KEYS: &[(&str, &str, u32)] = &[("src/routines/mission_view.rs", "key", 396)];
 
+/// The most lines a file's code before its tests may have.
+const LONG_FILE_LINES: usize = 1500;
+
+/// The files over `LONG_FILE_LINES` today, each with the most lines its
+/// code before its tests may have.
+const LONG_FILES: &[(&str, usize)] = &[
+    ("crates/diff/src/app/reading.rs", 3459),
+    ("crates/diff/src/app/talk.rs", 2227),
+    ("crates/diff/src/story.rs", 2289),
+    ("crates/notes/src/app.rs", 5782),
+    ("crates/ui/src/input.rs", 1505),
+    ("crates/ui/src/kit.rs", 2080),
+    ("crates/ui/src/markdown.rs", 1862),
+    ("crates/ui/src/mermaid.rs", 1513),
+    ("crates/vim/src/editor.rs", 4038),
+    ("src/autopilot/issues.rs", 1575),
+    ("src/autopilot/serve.rs", 3286),
+    ("src/autopilot/settings_box.rs", 1654),
+    ("src/cmd/codex_review.rs", 3314),
+    ("src/day/serve.rs", 1673),
+    ("src/mission/choices.rs", 1868),
+    ("src/mission/mod.rs", 1873),
+    ("src/mission/render.rs", 6459),
+    ("src/mission/serve.rs", 9471),
+    ("src/mission/slack_board.rs", 2162),
+    ("src/mission/views.rs", 1567),
+    ("src/mux/commands.rs", 1505),
+    ("src/mux/pane.rs", 1588),
+    ("src/mux/persist.rs", 1628),
+    ("src/mux/server.rs", 5049),
+    ("src/repos.rs", 1929),
+    ("src/sidebar/claude.rs", 1737),
+    ("src/sidebar/serve.rs", 3597),
+    ("src/ui/images.rs", 1640),
+    ("src/ui/serve.rs", 2185),
+    ("src/views/pager.rs", 2321),
+    ("src/views/serve.rs", 2287),
+    ("src/work/serve.rs", 2109),
+];
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -75,6 +123,56 @@ fn sources() -> Vec<(String, String)> {
 fn before_tests(text: &str) -> &str {
     let tests = Regex::new(r"(?m)^#\[cfg\(test\)\]\s*\nmod ").unwrap();
     tests.find(text).map_or(text, |m| &text[..m.start()])
+}
+
+/// A file's lines before its first line starting `#[cfg(test)]`, as CI
+/// counted them: unlike `before_tests`, whatever follows that line.
+fn lines_before_tests(text: &str) -> usize {
+    text.lines()
+        .take_while(|line| !line.starts_with("#[cfg(test)]"))
+        .count()
+}
+
+/// Whether a file is a test's own, which the long-file check leaves out:
+/// one under a `tests` directory or named `tests.rs`.
+fn is_test_file(name: &str) -> bool {
+    name.split('/')
+        .any(|part| part == "tests" || part == "tests.rs")
+}
+
+/// The long files that break the rule, as lines for a failure: one over
+/// `LONG_FILE_LINES` and not on the list, one on it above its entry's
+/// count, and an entry whose file is no longer over the limit or is gone.
+fn long_files(files: &[(String, String)], list: &[(&str, usize)]) -> Vec<String> {
+    let counts: Vec<(&str, usize)> = files
+        .iter()
+        .filter(|(name, _)| !is_test_file(name))
+        .map(|(name, text)| (name.as_str(), lines_before_tests(text)))
+        .collect();
+    let mut bad = Vec::new();
+    for (name, count) in &counts {
+        match list.iter().find(|(listed, _)| listed == name) {
+            None if *count > LONG_FILE_LINES => bad.push(format!(
+                "{name}: {count} lines before its tests, over {LONG_FILE_LINES}; split it"
+            )),
+            Some((_, most)) if count > most => bad.push(format!(
+                "{name}: {count} lines before its tests, above its entry's {most}; shorten it, or raise its entry in LONG_FILES"
+            )),
+            _ => {}
+        }
+    }
+    for (listed, most) in list {
+        match counts.iter().find(|(name, _)| name == listed) {
+            None => bad.push(format!(
+                "{listed}: no longer exists, so take its entry ({most}) out of LONG_FILES"
+            )),
+            Some((_, count)) if *count <= LONG_FILE_LINES => bad.push(format!(
+                "{listed}: {count} lines before its tests, no longer over {LONG_FILE_LINES}, so take its entry ({most}) out of LONG_FILES"
+            )),
+            _ => {}
+        }
+    }
+    bad
 }
 
 fn allowed<'a>(list: impl IntoIterator<Item = &'a str>, name: &str) -> bool {
@@ -212,6 +310,12 @@ fn mission_views_act_through_menus() {
 }
 
 #[test]
+fn long_files_stay_capped() {
+    let bad = long_files(&sources(), LONG_FILES);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
 fn a_new_copy_fails() {
     let files = vec![
         ("src/new.rs".to_string(), "fn git(args: &[&str]) {}".to_string()),
@@ -234,4 +338,43 @@ fn a_new_copy_fails() {
     assert_eq!(git_copies(&files), ["src/new.rs"]);
     assert_eq!(transcript_copies(&files), ["src/agent/new.rs"]);
     assert_eq!(mission_item_keys(&files), ["src/mission/new.rs new_key"]);
+}
+
+#[test]
+fn a_new_long_file_fails() {
+    let lines = |n: usize| "x\n".repeat(n) + "#[cfg(test)]\nmod tests {}\n";
+    let files = vec![
+        ("src/new.rs".to_string(), lines(1501)),
+        ("src/grown.rs".to_string(), lines(1601)),
+        ("src/same.rs".to_string(), lines(1600)),
+        ("src/shorter.rs".to_string(), lines(1599)),
+        ("src/shrunk.rs".to_string(), lines(1500)),
+        ("src/tests/long.rs".to_string(), lines(2000)),
+        ("crates/x/src/tests.rs".to_string(), lines(2000)),
+    ];
+    let list = [
+        ("src/grown.rs", 1600),
+        ("src/same.rs", 1600),
+        ("src/shorter.rs", 1600),
+        ("src/shrunk.rs", 1600),
+        ("src/gone.rs", 1600),
+    ];
+    let bad = long_files(&files, &list);
+    assert_eq!(bad.len(), 4, "{bad:#?}");
+    assert!(bad[0].starts_with("src/new.rs: 1501 lines"), "{}", bad[0]);
+    assert!(
+        bad[1].starts_with("src/grown.rs: 1601 lines before its tests, above its entry's 1600"),
+        "{}",
+        bad[1]
+    );
+    assert!(
+        bad[2].starts_with("src/shrunk.rs: 1500 lines"),
+        "{}",
+        bad[2]
+    );
+    assert!(
+        bad[3].starts_with("src/gone.rs: no longer exists"),
+        "{}",
+        bad[3]
+    );
 }
