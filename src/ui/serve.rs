@@ -883,12 +883,9 @@ impl Server {
         if self.graphics_of(c).is_none() {
             return Spare::Gone("this terminal doesn't draw the workspace's images");
         }
-        // A zoomed pane covers the side panel until zoomed out again.
-        if t.zoomed {
-            return Spare::Hidden;
-        }
-        let pane = s.area_for(t);
-        let Some(room) = crate::mux::beside::spare_of(s.spread_for(t), pane)
+        // A zoomed pane covers the side panel the tab has once zoomed out.
+        let (spread, pane) = s.unzoomed_areas(t);
+        let Some(room) = crate::mux::beside::spare_of(spread, pane)
             .filter(|r| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT)
         else {
             return Spare::Gone(
@@ -896,7 +893,7 @@ impl Server {
             );
         };
         let covered = c.overlays.layers.iter().any(|l| l.overlay.covers_screen());
-        if s.current != tab || covered {
+        if s.current != tab || covered || t.zoomed {
             return Spare::Hidden;
         }
         Spare::At { room, pane }

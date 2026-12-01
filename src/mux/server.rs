@@ -298,6 +298,22 @@ impl Session {
         )
     }
 
+    /// A tab's spread and its panes' area as they are once it is zoomed
+    /// out, what holds its side panel's columns while a zoomed pane covers
+    /// them; the same as `spread_for` and `area_for` when it isn't zoomed.
+    pub fn unzoomed_areas(&self, tab: &Tab) -> (Rect, Rect) {
+        let spread = self.main_area_with(!self.headerless(tab));
+        let area = if tab.layout.one_column() {
+            super::layout::capped(
+                spread,
+                super::layout::width_of(tab.opts.get(super::layout::OWN_WIDTH).map(String::as_str)),
+            )
+        } else {
+            spread
+        };
+        (spread, area)
+    }
+
     fn area_in(spread: Rect, tab: &Tab, cap: Option<u16>) -> Rect {
         if tab.one_column() {
             super::layout::capped(spread, cap)

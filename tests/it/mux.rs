@@ -1738,6 +1738,22 @@ fn pictures_beside_stacked_panes_come_back_once_zoomed_out() {
 }
 
 #[test]
+fn look_from_a_zoomed_pane_with_no_side_panel_opens_the_desktops_viewer() {
+    let server = TestServer::start();
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("$");
+    client.type_text(&format!("{ALT}L"));
+    client.wait_for("two panes side by side", |_| {
+        widths(&server.list()).len() == 2
+    });
+    client.type_text(&format!("{ALT}="));
+    client.wait_for("the zoomed pane", |_| widths(&server.list()).contains(&240));
+    let shot = picture_at(&server, "shot.png");
+    server.ok(&["look", &shot]);
+    assert_eq!(wait_opened(&server, 1), std::slice::from_ref(&shot));
+}
+
+#[test]
 fn pictures_beside_a_pane_stay_up_through_the_keys_typed_into_it() {
     let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
     let mut client = server.attach_as("xterm-ghostty", 240, 40);
