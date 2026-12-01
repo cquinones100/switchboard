@@ -1024,6 +1024,7 @@ impl Server {
         }
         if facts != self.facts {
             // A tab's PR merged wakes the coordinator (src/coordinator).
+            #[cfg(feature = "coordinator")]
             self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.facts(ctx, &facts));
             self.facts = facts;
             self.redraw_everywhere();

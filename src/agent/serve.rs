@@ -107,6 +107,7 @@ impl Server {
             return Reply::ok("");
         };
         // The coordinator's session is no tab's (src/coordinator).
+        #[cfg(feature = "coordinator")]
         if self.part::<crate::coordinator::Coordinator>().is(pane) {
             return self.with(|c: &mut crate::coordinator::Coordinator, ctx| {
                 c.hook(ctx, pane, event, &payload)
@@ -253,6 +254,7 @@ impl Server {
         if changed {
             // A tab finished or waiting on you wakes the coordinator, by
             // the state the hook gave it.
+            #[cfg(feature = "coordinator")]
             if hook.agent.is_empty() {
                 let state = self.agents.state(pane);
                 self.with(|c: &mut crate::coordinator::Coordinator, ctx| {

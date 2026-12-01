@@ -1479,7 +1479,10 @@ impl Server {
                 .clients
                 .get(&client)
                 .is_some_and(|c| crate::mux::graphics::round_ends(&c.term)),
+            #[cfg(feature = "coordinator")]
             coordinator: self.part::<crate::coordinator::Coordinator>().row(self),
+            #[cfg(not(feature = "coordinator"))]
+            coordinator: None,
         };
         let out = render::sidebar_lines(
             &tabs,
@@ -3152,7 +3155,10 @@ impl Server {
                 Some(Owner::ScrollDown) => self.sidebar_scroll_click(client, &session, true),
                 // The filter's chip clears it; Other repos folds or unfolds.
                 Some(Owner::BuildRow) => self.build_steps_open(client),
-                Some(Owner::Coordinator) => {
+                // Drawn only while the coordinator runs.
+                Some(Owner::Coordinator) =>
+                {
+                    #[cfg(feature = "coordinator")]
                     self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.toggle(ctx, client))
                 }
                 Some(Owner::RepoChip) => {

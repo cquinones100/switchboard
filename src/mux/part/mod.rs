@@ -1213,6 +1213,7 @@ pub fn registry() -> Parts {
     parts.add(crate::mux::sixel::Sixel::new());
     parts.add(crate::status::HeaderClock::default());
     parts.add(crate::mux::behind::Behind::default());
+    #[cfg(feature = "coordinator")]
     parts.add(crate::coordinator::Coordinator::default());
     parts.add(crate::awake::Awake::default());
     parts.add(crate::photos::Photos::default());

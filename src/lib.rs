@@ -115,6 +115,7 @@ pub mod awake;
 pub mod cmd;
 pub mod code;
 pub mod connector;
+#[cfg(feature = "coordinator")]
 pub mod coordinator;
 pub mod day;
 pub mod demo;

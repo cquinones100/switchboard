@@ -193,6 +193,7 @@ pub struct Handover {
     pub coordinator: Option<PaneId>,
     /// The events still waiting to be typed into it and the tab it opened
     /// last.
+    #[cfg(feature = "coordinator")]
     #[serde(default)]
     pub coordinator_state: crate::coordinator::Handed,
     /// The pictures each Claude pane's Claude showed with `look`, for
@@ -1040,6 +1041,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         slots: Default::default(),
         written_panes: super::persist::written_panes(server),
         coordinator: None,
+        #[cfg(feature = "coordinator")]
         coordinator_state: Default::default(),
         #[cfg(feature = "phone")]
         phone_looks: Vec::new(),
@@ -1216,15 +1218,19 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
     server.next_tab = server.next_tab.max(handover.next_tab);
     server.terminal.asked_cell = handover.asked_cell;
     // The coordinator's pane is held out of the layout, which would give a
-    // pane no tab holds a tab of its own, and put back as its (src/coordinator).
+    // pane no tab holds a tab of its own, and put back as its (src/coordinator);
+    // a build without the coordinator closes it.
     let coordinator = handover
         .coordinator
         .and_then(|p| Some((p, server.panes.remove(&p)?)));
     super::persist::adopt_layout(server, handover.layout.clone());
+    #[cfg(feature = "coordinator")]
     if let Some((pane, mut slot)) = coordinator {
         slot.tab = crate::coordinator::TAB;
         server.panes.insert(pane, slot);
     }
+    #[cfg(not(feature = "coordinator"))]
+    drop(coordinator);
     server.parts_take_up(&handover);
     for (id, agent) in handover.agents {
         if server.panes.contains_key(&id) {
@@ -1547,6 +1553,7 @@ mod tests {
             },
             written_panes: Some(5),
             coordinator: None,
+            #[cfg(feature = "coordinator")]
             coordinator_state: Default::default(),
             #[cfg(feature = "phone")]
             phone_looks: vec![(
