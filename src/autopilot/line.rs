@@ -165,7 +165,7 @@ pub enum Act {
     Unskip(Option<String>),
     /// Only items with a settled plan, or those with none too.
     PlannedOnly(bool),
-    /// The note and the branch to land on asked for again, the counts kept.
+    /// The note asked for again, the counts kept.
     Change,
     /// How many of its tabs work at once, asked for alone.
     Slots,

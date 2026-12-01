@@ -197,8 +197,7 @@ pub(crate) fn start_point(root: &Path, target: Option<&str>) -> Result<String, S
 /// Points origin's `HEAD` in the clone at `default`, the default branch
 /// `switchboard landing --json` names (`repos::main_branch`), when it
 /// names another, fetching that branch first: the branch then starts where
-/// queue-and-clean lands it, and the push rule, read from the start, allows
-/// the push it makes. A fetch or update that fails stops it, since starting
+/// queue-and-clean opens its PR onto. A fetch or update that fails stops it, since starting
 /// from the branch `HEAD` still names would bring the mismatch back.
 pub(crate) fn point_origin_head_at(root: &Path, default: &str) -> Result<(), String> {
     let head = worktree::git(

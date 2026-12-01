@@ -129,7 +129,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             WORK_NOTE_CONTINUOUSLY,
             "Autopilot: work a note: keep tabs working through a note's checklist with wt, the next opened as each lands",
-            "Asked from a pane in the note's repository, it asks which note, the branch to land on, how many tabs work at once and a spend limit. Those are its settings box, which starts it. While it is on, it opens mission control on the mode's board and nothing over it: its menu (m) changes or stops it, and opens the settings box.",
+            "Asked from a pane in the note's repository, it asks which note, how many tabs work at once and a spend limit. Those are its settings box, which starts it. While it is on, it opens mission control on the mode's board and nothing over it: its menu (m) changes or stops it, and opens the settings box.",
             &["notes", "worktree", "autopilot"],
             None,
         )

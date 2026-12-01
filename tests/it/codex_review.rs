@@ -1064,17 +1064,6 @@ fn a_hands_free_branch_counts_its_rounds_across_loops() {
     assert_eq!(in_pane(&["--round", "stop"])["cap"], 30);
     assert!(!work.join(".git/review-loop-round").exists());
     assert_eq!(fs::read_to_string(&record).unwrap().trim(), "main 21 10");
-
-    // Landing the branch takes its count away.
-    let mut landed = Command::new(BIN);
-    landed
-        .args(["land-lock", "landed", "abc1234", "main"])
-        .current_dir(&work)
-        .stdin(Stdio::null());
-    env(&mut landed, home);
-    assert!(landed.status().unwrap().success());
-    assert!(!record.exists(), "a landing clears the count");
-    assert_eq!(round("start")["round"], 1);
 }
 
 // A review of another checkout (-C) keeps no count of rounds there.

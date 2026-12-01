@@ -1,6 +1,6 @@
 ---
 name: queue-and-clean
-description: Queue the current branch's PR for merge if it is not queued already, watch it in the background, fix what stops it merging (failing checks, conflicts, being dropped from the merge queue), and once it merges wait for it to deploy, test the feature in a real browser and record a video of the test, and once you approve the test make sure its Linear ticket is done and its item in your notes ticked, then remove this worktree and its local branch. It lands the one way `switchboard landing` says the repository lands, as Settings' Repositories sets it (Switchboard's merge queue, GitHub's merge queue, GitHub's auto-merge, a merge service, or straight on the default branch, with the steps it gives, one worktree at a time), and stops while none is set.
+description: Queue the current branch's PR for merge if it is not queued already, watch it in the background, fix what stops it merging (failing checks, conflicts, being dropped from the merge queue), and once it merges wait for it to deploy, test the feature in a real browser and record a video of the test, and once you approve the test make sure its Linear ticket is done and its item in your notes ticked, then remove this worktree and its local branch. It lands the one way `switchboard landing` says the repository lands, as Settings' Repositories sets it (Switchboard's merge queue, GitHub's merge queue, GitHub's auto-merge or a merge service, each through a PR), and stops while none is set.
 argument-hint: "[PR number]"
 disable-model-invocation: true
 allowed-tools:

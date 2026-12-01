@@ -571,7 +571,7 @@ pub const NOTE_KEYS: &[(&str, &str)] = &[
     ),
     (
         "gw",
-        "start work on the checklist item in a new tab: pick the repository and the branch to land on",
+        "start work on the checklist item in a new tab: pick the repository",
     ),
     (
         "Enter",
@@ -2587,7 +2587,7 @@ impl App {
 
     /// `gw`: work on the checklist item on the cursor's line in a new tab,
     /// asked of the workspace (`press work-on-item <note> <line>`), which
-    /// asks the repository and the branch to land on; on any other line,
+    /// asks the repository; on any other line,
     /// why not. The note is saved first, so the line the server reads is
     /// the one on screen.
     fn work_on_item(&mut self) {

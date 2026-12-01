@@ -201,6 +201,22 @@ pub const PRS: &[Pr] = &[
         hours_ago: 30,
     },
     Pr {
+        repo: "docs",
+        number: 58,
+        title: "Add a changelog page",
+        branch: "abc-19-changelog-page",
+        state: "OPEN",
+        draft: false,
+        review: "APPROVED",
+        checks: Checks::Passing,
+        queued: Some(2),
+        additions: 64,
+        deletions: 0,
+        reviewers: &["jonas"],
+        body: "A page listing each release's changes, newest first.\n\nCloses ABC-19.",
+        hours_ago: 4,
+    },
+    Pr {
         repo: "web",
         number: 338,
         title: "Fix the avatar upload on Safari",
@@ -233,11 +249,6 @@ pub const PRS: &[Pr] = &[
         hours_ago: 48,
     },
 ];
-
-/// The branches a tab works on that have no PR, each landing straight on
-/// main: (repository, branch, what it does).
-pub const BRANCHES: &[(&str, &str, &str)] =
-    &[("docs", "abc-19-changelog-page", "Add a changelog page")];
 
 /// A made-up ticket.
 pub struct Ticket {

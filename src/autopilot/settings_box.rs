@@ -7,9 +7,9 @@
 //!
 //! Under a status line (working, paused or off, its tabs working and open,
 //! today's spend against the limit), each setting is a row: the note (Enter
-//! picks another), the repository and the branch it lands on (each typed,
+//! picks another), the repository (typed,
 //! a suggestion dim after what is typed that → takes, how it lands under
-//! the branch), the tabs at once and the most open (steppers, − and + or ←
+//! it), the tabs at once and the most open (steppers, − and + or ←
 //! and →), the spend limit (dollars, with a meter of today's spend against
 //! it), the weekly limit (a stepper of percents, off then 50 to 100 by 5,
 //! with a meter of the week's use of Claude Code's weekly rate limit
