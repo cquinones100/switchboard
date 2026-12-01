@@ -536,7 +536,7 @@ impl Extras {
 
     /// Mission control on one of its views; said when that view is off.
     fn mission_view(&mut self, ctx: &mut dyn Ctx, client: ClientId, view: ViewId) {
-        if view == ViewId::SETTINGS {
+        if view == crate::mission::settings_view::ID {
             ctx.open_mission(client, Opening::Settings);
             return;
         }

@@ -62,7 +62,7 @@
 //! - `reply_box`: the Slack view's reply box (board 108).
 //! - `remind_box`: the reminder's box (board 34): when, what
 //!   for, and the reminder set now.
-//! - `settings_board`: the Settings view as a board: the
+//! - `settings_view`: the Settings view as a board: the
 //!   categories and your files at the left, the category in front's
 //!   options with their switches beside them.
 //! - `diagrams`: the Mermaid diagrams of the description beside the PR and
@@ -92,7 +92,8 @@ pub mod render;
 
 pub mod reply_box;
 pub mod serve;
-pub mod settings_board;
+pub mod settings_edit;
+pub mod settings_view;
 pub mod slack_board;
 pub mod summary;
 pub mod text_box;
@@ -1021,7 +1022,7 @@ impl Mission {
             return vec![Pane::List];
         }
         let panel = self.current().is_some_and(|v| {
-            v.id == ViewId::SETTINGS && render::settings_board_shown(self)
+            v.id == settings_view::ID && settings_view::board_shown(self)
                 || render::slack_board_shown(v)
                     && slack_board::column(self.laid().0 as usize)
                     && !v.data.items.is_empty()
@@ -1064,7 +1065,6 @@ impl Mission {
         let cols = self.laid().0 as usize;
         view.columns().is_some()
             || render::pilot_board_shown(view, cols)
-            || view.id == ViewId::SETTINGS && render::settings_board_shown(self)
             || render::slack_board_shown(view)
             || mission_view::of(view.id).is_some_and(|own| own.side_by_side(view, self))
     }

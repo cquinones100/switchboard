@@ -66,8 +66,6 @@ impl ViewId {
     pub const AUTOPILOT: ViewId = ViewId("autopilot");
     pub const TICKETS: ViewId = ViewId("tickets");
 
-    pub const SETTINGS: ViewId = ViewId("settings");
-
     /// A view's key, for a view of its own (`MissionView::id`).
     pub const fn new(key: &'static str) -> ViewId {
         ViewId(key)
@@ -186,7 +184,7 @@ impl ViewId {
         crate::usage::resources_view::ID,
         crate::usage::usage_view::ID,
         super::keys_view::ID,
-        ViewId::SETTINGS,
+        crate::mission::settings_view::ID,
     ];
 
     /// Its title in mission control; a plugin's view by the plugin's name,
@@ -207,7 +205,6 @@ impl ViewId {
             ViewId::AUTOPILOT => "Autopilot",
             ViewId::TICKETS => "Tickets",
 
-            ViewId::SETTINGS => "Settings",
             id => id.plugin_name().unwrap_or(id.0),
         }
     }
@@ -231,7 +228,7 @@ impl ViewId {
             ViewId::NOTIFICATIONS => on(Key::SIDEBAR_NOTIFICATIONS),
             crate::mission::reminders::ID => on(Key::REMINDERS),
             ViewId::AUTOPILOT => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
-            ViewId::SETTINGS => true,
+            crate::mission::settings_view::ID => true,
             id if id.plugin_name().is_some() => true,
             built_in => crate::usage::habits::VIEWS
                 .iter()
@@ -257,7 +254,6 @@ impl ViewId {
             ViewId::AUTOPILOT => "the note autopilot works, a card for each item",
             ViewId::TICKETS => "your Linear issues by state",
 
-            ViewId::SETTINGS => "turn the workspace's options on and off",
             _ => "a sidebar plugin's view",
         };
         format!("Mission control: {}, {what}", self.title())
@@ -293,9 +289,6 @@ impl ViewId {
                 "Columns Todo, In progress, In review and Done, then the tickets canceled, in the last 7 days, an urgent one marked as needing you. Enter starts work or shapes it in a new tab. Needs Linear; Settings' \"Ticket board\" (ticket_board)."
             }
 
-            ViewId::SETTINGS => {
-                "The same as M-p's \"Settings\": every option under its category, then your own files' settings."
-            }
             _ => {
                 "The items its source last answered, as sidebar.json and sidebar-plugins/ set it up; r looks again."
             }
@@ -318,7 +311,6 @@ impl ViewId {
             ViewId::AUTOPILOT => &["mission", "autopilot"],
             ViewId::TICKETS => &["mission", "linear", "ticket"],
 
-            ViewId::SETTINGS => &["mission", "settings"],
             _ => &["mission", "plugin"],
         }
     }
@@ -360,8 +352,6 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::SLACK => (Group::Day, 2),
 
         ViewId::NOTIFICATIONS => (Group::Day, 4),
-
-        ViewId::SETTINGS => (Group::System, 2),
 
         _ => (Group::System, 4),
     }
@@ -449,7 +439,7 @@ pub fn grouped(id: &ViewId) -> bool {
     super::mission_view::of(*id).is_some_and(|own| own.grouped())
         || matches!(
             *id,
-            ViewId::SETTINGS
+            crate::mission::settings_view::ID
                 | ViewId::LANDING
                 | ViewId::AUTOPILOT
                 | ViewId::CI
@@ -1654,7 +1644,7 @@ mod tests {
             v(crate::day::calendar_view::ID, "Calendar"),
             v(crate::usage::reopen_view::ID, "Reopen"),
             v(ViewId::LANDING, "Landing"),
-            v(ViewId::SETTINGS, "Settings"),
+            v(crate::mission::settings_view::ID, "Settings"),
             v(ViewId::plugin("p"), "Plugin"),
         ];
         assert_eq!(
@@ -1971,7 +1961,7 @@ mod tests {
         assert_eq!(items[1].id, "computer:github");
         assert!(["on", "off"].contains(&items[1].data["value"].as_str().unwrap()));
         let view = View {
-            id: ViewId::SETTINGS,
+            id: crate::mission::settings_view::ID,
             title: "Settings".into(),
             data: ViewData {
                 items,
@@ -2054,7 +2044,7 @@ mod tests {
     #[test]
     fn a_filter_finds_its_words_in_any_order() {
         let view = View {
-            id: ViewId::SETTINGS,
+            id: crate::mission::settings_view::ID,
             title: "Settings".into(),
             data: ViewData {
                 items: settings_items(&[]),

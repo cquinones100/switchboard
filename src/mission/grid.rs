@@ -439,10 +439,8 @@ fn draw_cell(
         // category or group of the row they are on, stay on the row they
         // were left on, the board's own way of showing where it is.
         let view = m.snap.views.get(at.wrapping_sub(1));
-        let boarded = view.is_some_and(|v| match v.id {
-            ViewId::SETTINGS => render::settings_board_shown(m),
-            id => super::mission_view::of(id).is_some_and(|own| own.boarded(v, m, w)),
-        });
+        let boarded = view
+            .is_some_and(|v| super::mission_view::of(v.id).is_some_and(|own| own.boarded(v, m, w)));
         m.cursor = if boarded { saved } else { -100 };
         m.focus = None;
         m.hover = None;

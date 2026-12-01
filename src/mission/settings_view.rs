@@ -22,10 +22,13 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 use serde_json::Value;
 
+use super::choices::{Choice, Ctx};
+use super::mission_view::{Asking, Canvas, Hints, MissionView};
 use super::render::{Image, Shape};
-use super::views::{self, View};
+use super::views::{self, Group, View, ViewId};
 use super::{HitBox, Mission, Pane, Spot};
-use crate::items::Item;
+use crate::items::{Item, ViewData};
+use crate::mux::server::{ClientId, Server};
 use crate::settings;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{cut, width, wrap};
@@ -36,6 +39,156 @@ use crate::usage::own::OWN_FILES;
 
 /// How wide the screen must be for the board; narrower, the plain list.
 pub const BOARD_AT: usize = 136;
+
+/// Turn the workspace's options on and off.
+pub const ID: ViewId = ViewId::new("settings");
+
+/// Its `m` menu's option: the chosen row's file in your editor.
+const EDIT_FILE: &str = "edit-file";
+
+pub struct SettingsView;
+
+impl MissionView for SettingsView {
+    fn id(&self) -> ViewId {
+        ID
+    }
+
+    fn title(&self) -> &'static str {
+        "Settings"
+    }
+
+    fn about(&self) -> &'static str {
+        "turn the workspace's options on and off"
+    }
+
+    fn detail(&self) -> &'static str {
+        "The same as M-p's \"Settings\": every option under its category, then your own files' settings."
+    }
+
+    fn tags(&self) -> &'static [&'static str] {
+        &["mission", "settings"]
+    }
+
+    fn place(&self) -> (Group, u8) {
+        (Group::System, 2)
+    }
+
+    /// Always: it is where the others are turned on again.
+    fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
+        let own = s.mission_own();
+        Some(ViewData {
+            items: views::settings_items(&own),
+            at: Some(1),
+            ..ViewData::default()
+        })
+    }
+
+    /// Settings, not things to deal with: nothing.
+    fn nav(&self, _view: &View) -> (usize, Tone) {
+        (0, Tone::Dim)
+    }
+
+    fn grouped(&self) -> bool {
+        true
+    }
+
+    /// Its categories in a panel, whatever the width it shows at.
+    fn boarded(&self, _v: &View, m: &Mission, _cols: usize) -> bool {
+        board_shown(m)
+    }
+
+    fn side_by_side(&self, _v: &View, m: &Mission) -> bool {
+        board_shown(m)
+    }
+
+    fn hints(&self, _v: &View, m: &Mission) -> Hints {
+        if board_shown(m) {
+            Hints {
+                moves: &[("hl", "category"), ("jk", "option")],
+                enter: "its choices",
+                rest: &[("/", "search every category")],
+                ..Hints::default()
+            }
+        } else {
+            Hints {
+                enter: "its choices",
+                rest: &[("/", "search")],
+                ..Hints::default()
+            }
+        }
+    }
+
+    fn panel_hint(&self, m: &Mission) -> bool {
+        board_shown(m)
+    }
+
+    fn panel_step(&self, v: &View, cursor: isize, by: isize) -> isize {
+        side_step(&v.data.items, cursor, by)
+    }
+
+    /// While a filter searches it, every category with a match shows, as
+    /// sections.
+    fn panel_chooses(&self, m: &Mission, _v: &View) -> bool {
+        let searching = m
+            .filter
+            .as_ref()
+            .is_some_and(|f| !f.typed().trim().is_empty());
+        board_shown(m) && !searching
+    }
+
+    fn side_step(&self, m: &Mission, v: &View, by: isize) -> Option<isize> {
+        board_shown(m).then(|| side_step(&v.data.items, m.cursor, by))
+    }
+
+    /// Space changes a setting, as Enter does.
+    fn space_is_enter(&self) -> bool {
+        true
+    }
+
+    fn offers_its_settings(&self) -> bool {
+        false
+    }
+
+    /// Each repository's way of landing, worked out again.
+    fn came_to(&self, s: &mut Server) {
+        s.work_out_landing();
+    }
+
+    fn draw(&self, v: &View, m: &Mission, c: Canvas<'_>) {
+        if c.cols >= BOARD_AT && v.loaded {
+            board(v, m, c.cols, c.rows, c.lines, c.hits, c.meters);
+        } else {
+            super::render::list(v, c.cols, c.rows, m, 0, c.lines, c.hits);
+        }
+    }
+
+    fn item_choices(&self, item: &Item, _ctx: &Ctx<'_>) -> Vec<Choice> {
+        Server::setting_choices(item)
+    }
+
+    fn act(&self, _s: &mut Server, _client: ClientId, _item: &str, _act: &str) -> Option<String> {
+        None
+    }
+
+    fn view_acts(&self, m: &Mission) -> Vec<(String, &'static str)> {
+        let (_, file) = super::settings_edit::settings_file_of(m.chosen_item());
+        vec![(format!("Open {file} in your editor"), EDIT_FILE)]
+    }
+
+    fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
+        if act != EDIT_FILE {
+            return;
+        }
+        let chosen = s.mission_mut(client).and_then(|m| m.chosen_item().cloned());
+        let (dir, file) = super::settings_edit::settings_file_of(chosen.as_ref());
+        s.edit_own_file(client, &dir, &file);
+    }
+}
+
+/// Whether the view is drawn as its board: with the screen wide enough.
+pub fn board_shown(m: &Mission) -> bool {
+    m.laid().0 as usize >= BOARD_AT
+}
 /// The categories' panel at most and at least: as wide as its longest
 /// name, its chip and count need, between the two.
 const SIDE_MAX: usize = 34;
@@ -672,7 +825,7 @@ mod tests {
         let items = views::settings_items(&own);
         let last = items.iter().rposition(|i| !views::is_header(i)).unwrap();
         let view = View {
-            id: views::ViewId::SETTINGS,
+            id: ID,
             title: "Settings".into(),
             data: crate::items::ViewData {
                 items: items.clone(),
@@ -700,7 +853,7 @@ mod tests {
             .position(|i| i.id == "setting:slack_reply")
             .unwrap();
         let view = View {
-            id: views::ViewId::SETTINGS,
+            id: ID,
             title: "Settings".into(),
             data: crate::items::ViewData {
                 items: items.clone(),

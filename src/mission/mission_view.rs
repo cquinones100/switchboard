@@ -163,6 +163,36 @@ pub trait MissionView: Sync {
     /// A key pressed with it in front, before anything takes the key.
     fn keyed(&self, _s: &mut Server, _m: &Mission) {}
     fn draw(&self, view: &View, m: &Mission, c: Canvas<'_>);
+    /// h and l on its board, where they move between its own sections (a
+    /// category, a column); `None` where they do what they do on any list.
+    fn side_step(&self, _m: &Mission, _v: &View, _by: isize) -> Option<isize> {
+        None
+    }
+    /// Whether it has a panel of its own the footer's `C-w h l` reaches.
+    fn panel_hint(&self, _m: &Mission) -> bool {
+        false
+    }
+    /// The keys the footer names while its panel has the keys.
+    fn panel_hints(&self) -> &'static [(&'static str, &'static str)] {
+        &[("jk", "category"), ("Enter", "its options")]
+    }
+    /// `j` and `k` in its panel: where the cursor goes.
+    fn panel_step(&self, _v: &View, cursor: isize, _by: isize) -> isize {
+        cursor
+    }
+    /// Whether its panel chooses the part of its list shown, which the
+    /// cursor names, so the list's stop for Tab is where the cursor is.
+    fn panel_chooses(&self, _m: &Mission, _v: &View) -> bool {
+        false
+    }
+    /// Whether Space does what Enter does on it, wherever Tab's focus is.
+    fn space_is_enter(&self) -> bool {
+        false
+    }
+    /// Whether its `m` menu offers "This view's settings".
+    fn offers_its_settings(&self) -> bool {
+        true
+    }
     /// What `i` says while its pane is in the list's place.
     fn back_label(&self) -> &'static str {
         "Back to the list"
@@ -231,6 +261,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &crate::day::calendar_view::CalendarView,
         &super::inbox_view::InboxView,
         &crate::usage::reopen_view::ReopenView,
+        &super::settings_view::SettingsView,
     ]
 }
 

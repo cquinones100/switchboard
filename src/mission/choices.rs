@@ -1235,8 +1235,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         }
         ViewId::NOTIFICATIONS => return notice_choices(item, shown, ctx),
 
-        // A setting's are the server's, which reads the settings file.
-        ViewId::SETTINGS => {}
         _ => out = target_choices(item, ctx),
     }
     out

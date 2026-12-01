@@ -24,7 +24,7 @@
 //!   with room, the Resources view's own board (`usage::resources_view`);
 //! - any other view, one row per item, a heading over each group, Settings'
 //!   rows as name, value and what the option does; with room,
-//!   Settings as the board `settings_board` draws.
+//!   Settings as the board `settings_view` draws.
 
 use std::sync::LazyLock;
 
@@ -3073,7 +3073,7 @@ pub(crate) fn list(
                 .put(" ", Style::new());
             if item.data["computer"] == true {
                 row.spans.extend(kit::chip(
-                    super::settings_board::COMPUTER_CHIP,
+                    super::settings_view::COMPUTER_CHIP,
                     Tone::Dim,
                     snap.caps,
                     theme,
@@ -3862,12 +3862,6 @@ pub fn pilot_board_shown(v: &View, cols: usize) -> bool {
 /// something is saved.
 pub fn slack_board_shown(v: &View) -> bool {
     v.id == ViewId::SLACK && v.loaded && v.data.at.is_some()
-}
-
-/// Whether the Settings view is drawn as its board: with the screen
-/// wide enough.
-pub fn settings_board_shown(m: &Mission) -> bool {
-    m.laid().0 as usize >= super::settings_board::BOARD_AT
 }
 
 /// An image atom (src/ui/images.rs) a board places once its lines are
@@ -5044,7 +5038,9 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         &[("tab", "next view")]
     };
     let close: &[(&str, &str)] = &[("?", "keys"), ("esc", "close")];
-    let panel = view.is_some_and(|v| v.id == ViewId::SETTINGS) && settings_board_shown(m);
+    let panel = view
+        .and_then(|v| super::mission_view::of(v.id))
+        .is_some_and(|own| own.panel_hint(m));
     let with = |first: &[(&str, &str)]| {
         let mut out = pairs(first);
         if beside {
@@ -5095,14 +5091,6 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         return with_acts(h.moves, h.enter, h.menu, h.rest);
     }
     match view.id {
-        ViewId::SETTINGS if settings_board_shown(m) => with_acts(
-            &[("hl", "category"), ("jk", "option")],
-            "its choices",
-            VIEW,
-            &[("/", "search every category")],
-        ),
-        ViewId::SETTINGS => with_acts(&[("jk", "move")], "its choices", VIEW, &[("/", "search")]),
-
         ViewId::SLACK if slack_board_shown(view) => {
             let mut keys = Vec::new();
             let threads = crate::settings::is_on(settings::Key::SLACK_THREADS);
@@ -5808,8 +5796,7 @@ pub(super) fn body(
                 && v.loaded
                 && v.data.setup.is_none()
                 && !v.data.items.is_empty();
-            let settings_shown =
-                v.id == ViewId::SETTINGS && cols >= super::settings_board::BOARD_AT && v.loaded;
+
             if let Some(own) = super::mission_view::of(v.id) {
                 let canvas = super::mission_view::Canvas {
                     cols,
@@ -5821,8 +5808,6 @@ pub(super) fn body(
                 own.draw(v, m, canvas);
             } else if pilot_board_shown {
                 pictures = pilot_board(v, cols, rows, m, lines, hits, meters);
-            } else if settings_shown {
-                super::settings_board::board(v, m, cols, rows, lines, hits, meters);
             } else if ci_shown {
                 ci_rows(v, cols, rows, m, lines, hits);
             } else if let Some(columns) = v.columns() {
@@ -7069,7 +7054,7 @@ pub(crate) mod tests {
             for id in [
                 crate::usage::reopen_view::ID,
                 crate::day::calendar_view::ID,
-                ViewId::SETTINGS,
+                crate::mission::settings_view::ID,
                 crate::mission::keys_view::ID,
                 ViewId::NOTIFICATIONS,
                 crate::mission::inbox_view::ID,
@@ -7088,7 +7073,8 @@ pub(crate) mod tests {
                 let enter = pairs
                     .iter()
                     .any(|(k, w)| k == "Enter" && w.starts_with("actions"))
-                    || (id == ViewId::SETTINGS && has(&pairs, "Enter", "its choices"));
+                    || (id == crate::mission::settings_view::ID
+                        && has(&pairs, "Enter", "its choices"));
                 assert!(
                     enter
                         && pairs
@@ -7548,7 +7534,7 @@ pub(crate) mod tests {
             vec![
                 list_view(ViewId::WORK_MAP, "Work map", vec![]),
                 list_view(ViewId::PRS, "PRs", vec![]),
-                list_view(ViewId::SETTINGS, "Settings", vec![]),
+                list_view(crate::mission::settings_view::ID, "Settings", vec![]),
             ],
         );
         m.view = 2;
@@ -7590,7 +7576,7 @@ pub(crate) mod tests {
             vec![
                 list_view(ViewId::WORK_MAP, "Work map", vec![]),
                 list_view(ViewId::PRS, "PRs", vec![]),
-                list_view(ViewId::SETTINGS, "Settings", vec![]),
+                list_view(crate::mission::settings_view::ID, "Settings", vec![]),
                 list_view(crate::mission::keys_view::ID, "Keys", vec![]),
             ],
         );
@@ -7638,7 +7624,11 @@ pub(crate) mod tests {
         let items = views::settings_items(&[]);
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::SETTINGS, "Settings", items)],
+            vec![list_view(
+                crate::mission::settings_view::ID,
+                "Settings",
+                items,
+            )],
         );
         m.view = 1;
         let (lines, _) = screen(&m, 100, 20);
@@ -7669,7 +7659,11 @@ pub(crate) mod tests {
             .unwrap();
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::SETTINGS, "Settings", items.clone())],
+            vec![list_view(
+                crate::mission::settings_view::ID,
+                "Settings",
+                items.clone(),
+            )],
         );
         m.view = 1;
         m.size = (160, 48);
