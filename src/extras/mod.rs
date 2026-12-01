@@ -97,9 +97,9 @@ pub fn manifest() -> Manifest {
         )
         .listed(When::Never);
     let formerly = |view: ViewId| match view {
-        ViewId::LANDING => &["mission-merge-queues"][..],
-        ViewId::REOPEN => &["mission-closed"],
-        ViewId::USAGE => &["mission-sessions"],
+        crate::mission::landing_view::ID => &["mission-merge-queues"][..],
+        crate::usage::reopen_view::ID => &["mission-closed"],
+        crate::usage::usage_view::ID => &["mission-sessions"],
         _ => &[],
     };
     let manifest = ViewId::BUILT_IN.iter().fold(manifest, |m, view| {
@@ -402,8 +402,8 @@ mod tests {
             view_named("mission-plugin:deploys"),
             Some(ViewId::plugin("deploys"))
         );
-        assert_eq!(ViewId::WORK_MAP.slug(), "work-map");
-        assert!(ViewId::PRS.tags().contains(&"github"));
+        assert_eq!(crate::mission::work_map_view::ID.slug(), "work-map");
+        assert!(crate::mission::board_view::PRS.tags().contains(&"github"));
         assert!(crate::mission::inbox_view::ID.tags().contains(&"linear"));
         let keyed: Vec<_> = manifest
             .palette

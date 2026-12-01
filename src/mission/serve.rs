@@ -2352,9 +2352,9 @@ impl Server {
                 more: prompt.more.clone(),
                 ..Default::default()
             };
-            super::tabs_view::ask_fits(tab, Some(&shown))
+            super::tab_card::ask_fits(tab, Some(&shown))
         } else {
-            super::tabs_view::ask_whole(tab, None)
+            super::tab_card::ask_whole(tab, None)
         };
         if prompt.multi || !whole {
             return Vec::new();

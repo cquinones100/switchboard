@@ -112,6 +112,7 @@ pub mod settings_edit;
 pub mod settings_view;
 pub mod slack_board;
 pub mod summary;
+pub mod tab_card;
 pub mod tabs_view;
 pub mod text_box;
 
