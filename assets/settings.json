@@ -143,7 +143,7 @@
     "key": "landing_queue",
     "category": "Sidebar",
     "label": "Show the landing queue",
-    "description": "Tabs whose PR is in a merge queue get a Landing group in the sidebar and mission control, in the queue's order; off, a tab whose PR is queued shows under In merge queue, and the queue still orders the landings",
+    "description": "Tabs whose PR is in a merge queue get a Landing group in the sidebar and mission control, in the queue's order; off, a tab whose PR is in GitHub's merge queue shows under In merge queue and one in Switchboard's where its Claude's work puts it, and the queue still orders the landings",
     "default": true
   },
   {
@@ -1542,7 +1542,7 @@
     "key": "land_without_asking",
     "category": "Safety",
     "label": "Land without asking",
-    "description": "Each tab /wt, wtb or autopilot opens is marked to land without asking (@land), and follows the setting as it changes, a tab's own menu deciding for it meanwhile: queue-and-clean opens its PR with no question once two review rounds of the change came back clean (the PR's CI then running its tests), or pushes its landing once its tests pass too, a push a CLAUDE.md says to ask about (a release's version bump) still asking, and once its PR merges it skips the deploy-test approval where the repository has no deploy or test to wait for; off, it asks before its first push and for that approval",
+    "description": "Each tab /wt, wtb or autopilot opens is marked to land without asking (@land), and follows the setting as it changes, a tab's own menu deciding for it meanwhile: queue-and-clean opens its PR with no question once two review rounds of the change came back clean (the PR's CI then running its tests), a push a CLAUDE.md says to ask about (a release's version bump) still asking, and once its PR merges it skips the deploy-test approval where the repository has no deploy or test to wait for; off, it asks before its first push and for that approval",
     "default": false
   },
   {
