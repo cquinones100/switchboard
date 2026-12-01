@@ -2945,7 +2945,8 @@ impl Server {
         }
         let gone = match cursor.as_ref() {
             Some(Owner::Tab(t)) => filtered && !stops.contains(&Owner::Tab(*t)),
-            Some(group @ Owner::Group(_)) => !stops.contains(group),
+            // A group's heading, or the health light's mark once all is well.
+            Some(stop @ (Owner::Group(_) | Owner::Health)) => !stops.contains(stop),
             // A notification the Notifications window kept, while they are
             // folded.
             Some(Owner::Notice { .. }) => self

@@ -123,9 +123,13 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
     client.send(b"\x1b");
     client.wait_for("the box closed", |s| !s.join("\n").contains("What stopped"));
 
-    // Connected again: gone.
+    // Connected again: gone, the cursor still on the mark going back to the
+    // tab in front.
     fathom(&server, true);
     wait_mark(&mut client, None);
+    client.wait_for("the cursor back on the tab", |s| {
+        s.iter().any(|l| l.starts_with("▌○ 1"))
+    });
 }
 
 #[test]
