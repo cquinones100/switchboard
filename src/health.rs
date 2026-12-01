@@ -44,13 +44,17 @@ pub const CONNECTOR_FOR_MS: i64 = 2 * 60 * 60 * 1000;
 /// One thing that stopped: what the mark says, and where to look.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
+    /// What stopped, whatever its words say of how long: `saves`, a
+    /// view's label, a service, `GitHub`.
+    pub source: String,
     pub what: String,
     pub look: String,
 }
 
 impl Problem {
-    fn new(what: impl Into<String>, look: impl Into<String>) -> Problem {
+    fn new(source: &str, what: impl Into<String>, look: impl Into<String>) -> Problem {
         Problem {
+            source: source.to_string(),
             what: what.into(),
             look: look.into(),
         }
@@ -81,6 +85,7 @@ pub fn saves(stopped: Option<Duration>) -> Option<Problem> {
     let stopped = stopped?;
     let log = paths::tilde(paths::state_dir().join("server.log"));
     Some(Problem::new(
+        "saves",
         format!("saves {}m old", stopped.as_secs() / 60),
         format!(
             "The layout's last save landed {}m ago; why the next didn't is in {log}",
@@ -95,6 +100,7 @@ pub fn lookups(labels: &[&str], after: Duration) -> Vec<Problem> {
         .iter()
         .map(|label| {
             Problem::new(
+                label,
                 format!("{label} not updating"),
                 format!(
                     "Its lookup has waited over {}m for an answer; the view shows what it last had",
@@ -125,7 +131,7 @@ pub fn connectors(status: &Map<String, Value>, now_ms: i64) -> Vec<Problem> {
                     || "Reconnect it with /mcp in a Claude tab".to_string(),
                     str::to_string,
                 );
-            Problem::new(format!("{service} not connected"), look)
+            Problem::new(service, format!("{service} not connected"), look)
         })
         .collect()
 }
@@ -138,6 +144,7 @@ pub fn github_limit(limit: Option<github::Limit>, now_secs: i64) -> Option<Probl
     (left < schedule::LOW).then(|| {
         let minutes = (limit.reset - now_secs).max(0).div_euclid(60) + 1;
         Problem::new(
+            "GitHub",
             format!("GitHub: {}% of the hour left", (left * 100.0).floor()),
             format!("Its lookups slow down until the limit resets, in {minutes}m"),
         )
@@ -161,22 +168,40 @@ impl Server {
         } else {
             Vec::new()
         };
-        if problems != self.health.problems {
-            self.health.problems = problems;
-            self.redraw_everywhere();
-            // An open box follows: drawn again with what stopped now, or
-            // closed once all is well (board 203).
-            let open: Vec<ClientId> = self
-                .clients
-                .iter()
-                .filter(|(_, c)| c.overlays.layers.iter().any(|l| l.overlay.kind() == BOX))
-                .map(|(id, _)| *id)
-                .collect();
-            for client in open {
+        if problems == self.health.problems {
+            return;
+        }
+        let sources = |list: &[Problem]| list.iter().map(|p| p.source.clone()).collect::<Vec<_>>();
+        let changed = sources(&problems) != sources(&self.health.problems);
+        self.health.problems = problems;
+        self.redraw_everywhere();
+        if !changed {
+            return;
+        }
+        // An open box follows what stopped (board 203): closed once all is
+        // well, else drawn again with what stopped now while it is the box
+        // in front, so one opened over it stays there. A count of minutes
+        // going up alone leaves it, its cursor and its search, as it is.
+        let well = self.health.problems.is_empty();
+        let open: Vec<(ClientId, bool)> = self
+            .clients
+            .iter()
+            .filter(|(_, c)| c.overlays.layers.iter().any(|l| l.overlay.kind() == BOX))
+            .map(|(id, c)| {
+                let on_top = c
+                    .overlays
+                    .layers
+                    .last()
+                    .is_some_and(|l| l.overlay.kind() == BOX);
+                (*id, on_top)
+            })
+            .collect();
+        for (client, on_top) in open {
+            if well || on_top {
                 self.close_overlays(client, BOX);
-                if !self.health.problems.is_empty() {
-                    self.health_box(client);
-                }
+            }
+            if !well && on_top {
+                self.health_box(client);
             }
         }
     }
