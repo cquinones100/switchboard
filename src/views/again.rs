@@ -1,0 +1,203 @@
+//! M-p's "Read this view again": the view in front, else the one view
+//! beside it in the tab, asked on its socket (`follow`) to read what its
+//! service sends now, as `r` asks it: `reread` alone, which the view says
+//! as it reads and, when the read fails, why, the copy shown staying until
+//! the new one is read.
+//!
+//! A pane counts while it has `@view_follows` (`VIEW_FOLLOWS`), which the
+//! server sets as it opens a view that follows (the PR and ticket views,
+//! the link reader on a web page, a GitHub PR or a Linear issue, the checks
+//! view, mission control's CI log and the PR or ticket as pictures), and
+//! which goes with the program (`respawn::PROGRAM_MARKS`), so nothing asks
+//! the view whether it is one. The palette lists the command only while
+//! there is exactly one such view to act on and its service is on, read
+//! from the panes' marks alone, so it never guesses between two and
+//! nothing on the palette's path waits.
+
+use super::Views;
+use super::follow;
+use super::image::{PR_TOOL, TICKET_TOOL};
+use super::page;
+use super::serve::{
+    CHECKS_VIEW, LINK_URL, LINK_VIEW, PR_VIEW, TICKET_ID, TICKET_VIEW, VIEW_FOLLOWS,
+};
+use crate::diff::in_place::IN_PLACE;
+use crate::mux::PaneId;
+use crate::mux::part::{Ctx, CtxExt};
+use crate::mux::server::ClientId;
+use crate::settings::{self, Key};
+
+/// Mission control's CI log read beside the pane (src/mission/serve.rs).
+pub const CI_LOG: &str = "@ci_log";
+
+/// The service a following view reads, by its marks: GitHub for the PR
+/// view, the checks view, the CI log, a PR link and the PR's pictures (and
+/// a ticket view on a GitHub issue), Linear for a Linear ticket, project or
+/// issue link and the ticket's pictures; none for a web page.
+fn service(opts: &std::collections::BTreeMap<String, String>) -> Option<Key> {
+    let marked = |mark: &str| opts.get(mark).is_some_and(|v| v == "1");
+    let tool = |name: &str| opts.get(IN_PLACE).is_some_and(|t| t == name);
+    if marked(TICKET_VIEW) {
+        return opts
+            .get(TICKET_ID)
+            .and_then(|arg| crate::tickets::Ticket::parse(arg))
+            .map(|ticket| ticket.source().setting());
+    }
+    if marked(PR_VIEW) || marked(CHECKS_VIEW) || marked(CI_LOG) || tool(PR_TOOL) {
+        return Some(Key::GITHUB);
+    }
+    if tool(TICKET_TOOL) {
+        return Some(Key::LINEAR);
+    }
+    let link = marked(LINK_VIEW)
+        .then(|| opts.get(LINK_URL))
+        .flatten()
+        .and_then(|url| page::kind_of(url, std::path::Path::new("")).ok());
+    match link {
+        Some(page::Kind::Pr { .. }) => Some(Key::GITHUB),
+        Some(page::Kind::Ticket(_)) => Some(Key::LINEAR),
+        _ => None,
+    }
+}
+
+/// Whether the pane with these options is a view that follows: marked so,
+/// or a PR or ticket view a build before the mark opened (kept over an
+/// upgrade or a restore), which has always listened on its socket.
+fn follows(opts: &std::collections::BTreeMap<String, String>) -> bool {
+    [VIEW_FOLLOWS, PR_VIEW, TICKET_VIEW]
+        .iter()
+        .any(|mark| opts.get(*mark).is_some_and(|v| v == "1"))
+}
+
+/// A service's name, as a box says it is off.
+fn named(service: Key) -> &'static str {
+    if service == Key::LINEAR {
+        "Linear"
+    } else {
+        "GitHub"
+    }
+}
+
+impl Views {
+    /// The view "Read this view again" acts on for `client`: the focused
+    /// pane when it is one, else the one such view in its tab, never one
+    /// of two, with the service it reads.
+    fn again_view(ctx: &dyn Ctx, client: ClientId) -> Option<(PaneId, Option<Key>)> {
+        let here = ctx.current_pane(client)?;
+        let slot = ctx.pane(here)?;
+        // A view beside whose service is off isn't one to act on, nor
+        // counts against another.
+        let counts = |opts: &std::collections::BTreeMap<String, String>| {
+            follows(opts) && service(opts).is_none_or(settings::is_on)
+        };
+        let view = if follows(&slot.opts) {
+            here
+        } else {
+            let views: Vec<PaneId> = ctx
+                .tab(slot.tab)?
+                .layout
+                .panes()
+                .into_iter()
+                .filter(|p| ctx.pane(*p).is_some_and(|s| follows(&s.opts)))
+                .collect();
+            let on: Vec<PaneId> = views
+                .iter()
+                .copied()
+                .filter(|p| ctx.pane(*p).is_some_and(|s| counts(&s.opts)))
+                .collect();
+            // The one whose service is on, else the lone one whose
+            // service is off, which a key pressed then says.
+            match (on.as_slice(), views.as_slice()) {
+                ([one], _) | ([], [one]) => *one,
+                _ => return None,
+            }
+        };
+        Some((view, service(&ctx.pane(view)?.opts)))
+    }
+
+    /// Whether the palette lists "Read this view again" for `client`: a
+    /// view to act on, whose service Settings has on.
+    pub(crate) fn again_listed(ctx: &dyn Ctx, client: ClientId) -> bool {
+        Self::again_view(ctx, client)
+            .is_some_and(|(_, service)| service.is_none_or(settings::is_on))
+    }
+
+    /// M-p's "Read this view again", the focus staying where it is.
+    pub(crate) fn read_again(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((view, service)) = Self::again_view(ctx, client) else {
+            ctx.say(Some(client), "There's no view here to read again.");
+            return;
+        };
+        if let Some(off) = service.filter(|s| !settings::is_on(*s)) {
+            let words = format!(
+                "{} is off in Settings, so the view isn't read again.",
+                named(off)
+            );
+            ctx.say(Some(client), &words);
+            return;
+        }
+        let socket = follow::socket_for(&view.to_string());
+        ctx.off_task(
+            client,
+            move || crate::notes::socket::send(&socket, follow::REREAD).is_ok(),
+            |ctx, client, answered| {
+                if !answered {
+                    ctx.say(
+                        Some(client),
+                        "The view didn't answer, so it wasn't read again.",
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn opts(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn each_view_reads_its_own_service() {
+        assert_eq!(service(&opts(&[(PR_VIEW, "1")])), Some(Key::GITHUB));
+        for mark in [CHECKS_VIEW, CI_LOG] {
+            assert_eq!(service(&opts(&[(mark, "1")])), Some(Key::GITHUB), "{mark}");
+        }
+        assert_eq!(service(&opts(&[(IN_PLACE, PR_TOOL)])), Some(Key::GITHUB));
+        assert_eq!(
+            service(&opts(&[(IN_PLACE, TICKET_TOOL)])),
+            Some(Key::LINEAR)
+        );
+        let ticket = |id: &str| opts(&[(TICKET_VIEW, "1"), (TICKET_ID, id)]);
+        assert_eq!(service(&ticket("ABC-12")), Some(Key::LINEAR));
+        assert_eq!(service(&ticket("acme/app#12")), Some(Key::GITHUB));
+        let link = |url: &str| opts(&[(LINK_VIEW, "1"), (LINK_URL, url)]);
+        assert_eq!(
+            service(&link("https://github.com/o/r/pull/12")),
+            Some(Key::GITHUB)
+        );
+        assert_eq!(
+            service(&link("https://linear.app/x/issue/ABC-1/t")),
+            Some(Key::LINEAR)
+        );
+        assert_eq!(service(&link("https://example.com/a")), None);
+        assert_eq!(service(&link("https://github.com/o/r/issues/3")), None);
+    }
+
+    #[test]
+    fn only_a_marked_pane_follows() {
+        assert!(follows(&opts(&[(VIEW_FOLLOWS, "1")])));
+        assert!(
+            follows(&opts(&[(PR_VIEW, "1")])),
+            "an older build's PR view"
+        );
+        assert!(!follows(&opts(&[(LINK_VIEW, "1")])));
+    }
+}

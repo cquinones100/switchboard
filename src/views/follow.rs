@@ -1,7 +1,11 @@
 //! How the PR view and the ticket view follow what they show. Each read
 //! its PR or ticket once, as it opened (pr-view.sh and ticket-view.sh did
 //! too), so a view left open went on showing the checks, reviewers and
-//! state of that moment.
+//! state of that moment. The link reader (a web page, a GitHub PR, a Linear
+//! issue), the checks view, mission control's CI log and the PR or ticket
+//! as pictures follow too, through the same socket and worker
+//! (`start_when_asked`, `listen_here`), reading again only when asked:
+//! on `r` and on `reread`, never on the focus or the lookups' word.
 //!
 //! A view reads again when it is told to, never on a timer of its own, so
 //! it asks GitHub or Linear no more than the workspace's lookups say there
@@ -18,7 +22,9 @@
 //!   read that failed, whoever asked for it, is tried again when the
 //!   lookup next answers, and an answer that says nothing new
 //!   costs no request;
-//! - `r` in the view (and `reread` alone on the socket);
+//! - `r` in the view, and `reread` alone on the socket (M-p's "Read this
+//!   view again"), each said as it reads and, when it fails, why, where
+//!   the lookups' word stays quiet;
 //! - the view taking the focus after `STALE` or more without it, as the
 //!   server tells a pane of the focus: between panes, tabs and apps, and
 //!   not where a tool takes the view's place or a split closes beside it.
@@ -49,18 +55,21 @@ pub const STALE: Duration = Duration::from_secs(5 * 60);
 /// How long the view waits on whoever connected to its socket.
 const WAIT: Duration = Duration::from_secs(2);
 
-/// What the socket takes, alone or followed by the server's word for
-/// what the lookups know.
+/// What the socket takes, alone (a read asked for, as r asks one) or
+/// followed by the server's word for what the lookups know.
 pub const REREAD: &str = "reread";
 
 /// A request for a read.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Ask {
+pub enum Ask {
     /// Read now: as the view opens, on r, on taking the focus.
     Now,
     /// The server's word for what the lookups know: read unless the last
     /// read told so succeeded for this word.
     Told(String),
+    /// Read now, asked for on the socket as r asks: said as it reads, and
+    /// why it couldn't when it fails.
+    Asked,
 }
 
 /// The socket of the view in `pane` (`%12`, as `SWITCHBOARD_PANE` has it).
@@ -78,6 +87,8 @@ pub enum Update {
     Same,
     /// It couldn't be read, and why; the copy shown stays.
     Kept(String),
+    /// A read asked for as r asks one is under way.
+    Asked,
 }
 
 /// A view's reads, for the pager: what each came to, and a way to ask for
@@ -87,6 +98,9 @@ pub struct Follow {
     asks: Sender<Ask>,
     /// When the copy first shown was read: its file's modified time.
     pub read_at: Option<SystemTime>,
+    /// Whether taking the focus after `STALE` reads again: the PR and
+    /// ticket views', not the followers that read only when asked.
+    pub on_focus: bool,
     _socket: Option<Listening>,
 }
 
@@ -98,7 +112,7 @@ impl Follow {
 }
 
 /// The view's socket, removed as the view ends.
-struct Listening(PathBuf);
+pub struct Listening(PathBuf);
 
 impl Drop for Listening {
     fn drop(&mut self) {
@@ -119,6 +133,29 @@ pub fn start(
     read: impl Fn() -> Result<Value, String> + Send + 'static,
     content: fn(&Value) -> Content,
 ) -> Follow {
+    begin(cached, cache, read, content, true, true)
+}
+
+/// Starts following for a view that reads again only when asked, on `r`
+/// and on `reread`, its copies kept nowhere: `cached`, the copy shown as
+/// it opens, if any, else a read at once.
+pub fn start_when_asked(
+    cached: Option<Value>,
+    read: impl Fn() -> Result<Value, String> + Send + 'static,
+    content: impl Fn(&Value) -> Content + Send + 'static,
+) -> Follow {
+    let first = cached.is_none();
+    begin(cached, || None, read, content, first, false)
+}
+
+fn begin(
+    cached: Option<Value>,
+    cache: impl Fn() -> Option<PathBuf> + Send + 'static,
+    read: impl Fn() -> Result<Value, String> + Send + 'static,
+    content: impl Fn(&Value) -> Content + Send + 'static,
+    read_first: bool,
+    on_focus: bool,
+) -> Follow {
     let read_at = cached
         .as_ref()
         .and_then(|_| cache())
@@ -129,17 +166,22 @@ pub fn start(
         let mut shown = cached;
         // The server's word the last read it told of succeeded for.
         let mut read_for: Option<String> = None;
-        let mut first = true;
+        // The read as the view opens has the settings it just read; one
+        // asked for later, a copy shown meanwhile, reads them again.
+        let mut first = read_first;
         while let Ok(ask) = asked.recv() {
             let mut asks = vec![ask];
             asks.extend(asked.try_iter());
             let told = asks.iter().rev().find_map(|ask| match ask {
                 Ask::Told(word) => Some(word.clone()),
-                Ask::Now => None,
+                Ask::Now | Ask::Asked => None,
             });
             let nothing_new = told.is_some() && told == read_for;
-            if nothing_new && !asks.contains(&Ask::Now) {
+            if nothing_new && !asks.contains(&Ask::Now) && !asks.contains(&Ask::Asked) {
                 continue;
+            }
+            if asks.contains(&Ask::Asked) && tx.send(Update::Asked).is_err() {
+                return;
             }
             // The settings as they are now, which this process read once
             // as it started: a service turned off since the view opened is
@@ -181,17 +223,26 @@ pub fn start(
             }
         }
     });
-    let _ = asks.send(Ask::Now);
-    let socket = std::env::var("SWITCHBOARD_PANE")
-        .ok()
-        .filter(|pane| !pane.is_empty())
-        .and_then(|pane| listen(&socket_for(&pane), asks.clone()));
+    if read_first {
+        let _ = asks.send(Ask::Now);
+    }
+    let socket = listen_here(asks.clone());
     Follow {
         updates,
         asks,
         read_at,
+        on_focus,
         _socket: socket,
     }
+}
+
+/// Listens on the socket of the pane this view runs in, each request
+/// sent to `asks`; none outside the workspace.
+pub fn listen_here(asks: Sender<Ask>) -> Option<Listening> {
+    std::env::var("SWITCHBOARD_PANE")
+        .ok()
+        .filter(|pane| !pane.is_empty())
+        .and_then(|pane| listen(&socket_for(&pane), asks))
 }
 
 /// Listens on `at`, each `reread` asking for a read (`request`). A socket left there
@@ -215,7 +266,7 @@ fn listen(at: &Path, asks: Sender<Ask>) -> Option<Listening> {
 fn request(line: &str) -> Option<Ask> {
     let line = line.trim_end_matches(['\n', '\r']);
     match line.strip_prefix(REREAD)? {
-        "" => Some(Ask::Now),
+        "" => Some(Ask::Asked),
         rest => rest
             .strip_prefix(' ')
             .filter(|word| !word.is_empty())
@@ -430,7 +481,7 @@ mod tests {
         let send = |request: &str| crate::notes::socket::send(&at, request);
         let asked = || asked.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(send(REREAD).is_ok());
-        assert_eq!(asked(), Ask::Now);
+        assert_eq!(asked(), Ask::Asked);
         assert!(send("reread 1f3a").is_ok());
         assert_eq!(asked(), Ask::Told("1f3a".into()));
         for not_one in ["rm -rf", "rereads", "reread "] {

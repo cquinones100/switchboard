@@ -70,6 +70,21 @@ pub enum Kind {
     Page,
 }
 
+/// Whether a link is a Notion page or a Google document by its address,
+/// whether Settings' `link_view_docs` reads it through the connector or as
+/// a page: one that reads once, never following.
+pub fn is_doc(url: &str) -> bool {
+    NOTION.is_match(url) || GOOGLE.is_match(url)
+}
+
+/// Whether the link reader follows a link (a web page, a GitHub PR, a
+/// Linear issue), by its address alone.
+pub fn follows(url: &str) -> bool {
+    let kind = kind_of(url, Path::new("")).ok();
+    let followed = matches!(kind, Some(Kind::Page | Kind::Pr { .. } | Kind::Ticket(_)));
+    followed && !is_doc(url)
+}
+
 /// What a link is, or why it can't be read here.
 pub fn kind_of(url: &str, notes: &Path) -> Result<Kind, String> {
     if let Some(c) = LINEAR.captures(url) {
@@ -352,7 +367,8 @@ pub fn main(url: &str) -> ExitCode {
     let place = "the page in the browser (o)".to_string();
     let read = |content: Content| pager::run(content, None, browser.clone());
     match kind {
-        Kind::Ticket(id) => super::ticket::main(Some(id)),
+        // The ticket view, given the link so o opens it.
+        Kind::Ticket(id) => super::ticket::main_at(Some(id), browser),
         Kind::Slack => read(Content::Offer {
             text: "A Slack message can't be read here, only in Slack.".into(),
             url: url.clone(),
@@ -361,28 +377,21 @@ pub fn main(url: &str) -> ExitCode {
             Ok(text) => Content::Markdown { text, place },
             Err(e) => Content::Failed(format!("Couldn't read the note: {e}")),
         }),
-        kind => {
-            let (loading, fetch): (String, _) = match kind {
-                Kind::Pr { .. } => ("Reading the PR...".into(), kind),
-                Kind::Doc => ("Reading it through Claude's connector...".into(), kind),
-                _ => (format!("Reading {url}..."), kind),
-            };
+        // A document reads once, as it always has, through the connector
+        // or, with `link_view_docs` off, as a page.
+        kind @ Kind::Doc | kind @ Kind::Page if is_doc(&url) => {
             let (tx, rx) = std::sync::mpsc::channel();
             let at = url.clone();
+            let connector = kind == Kind::Doc;
             std::thread::spawn(move || {
-                let got = util::block_on(async {
-                    match fetch {
-                        Kind::Pr { repo, number } => {
-                            super::pr::by_number(&repo, number, "link view: PR")
-                                .await
-                                .map(|pr| super::pr::markdown(&pr))
-                                .map_err(|e| e.to_string())
-                        }
-                        Kind::Doc => doc_markdown(&at).await,
-                        _ => page_markdown(&at).await,
+                let read = async {
+                    if connector {
+                        doc_markdown(&at).await
+                    } else {
+                        page_markdown(&at).await
                     }
-                });
-                let _ = tx.send(match got {
+                };
+                let _ = tx.send(match util::block_on(read) {
                     Ok(text) => Content::Markdown {
                         text,
                         place: "the page in the browser (o)".into(),
@@ -391,7 +400,53 @@ pub fn main(url: &str) -> ExitCode {
                     Err(why) => Content::Failed(format!("Couldn't read it: {why}.")),
                 });
             });
+            let loading = if connector {
+                "Reading it through Claude's connector...".to_string()
+            } else {
+                format!("Reading {url}...")
+            };
             pager::run(Content::Loading(loading), Some(rx), browser)
+        }
+        // A web page and a GitHub PR follow (`follow::start_when_asked`),
+        // read again on r and on `reread`, the copy shown staying.
+        kind => {
+            let loading = match kind {
+                Kind::Pr { .. } => "Reading the PR...".to_string(),
+                _ => format!("Reading {url}..."),
+            };
+            let at = url.clone();
+            let shown = std::sync::atomic::AtomicBool::new(false);
+            let read = move || {
+                let got = util::block_on(async {
+                    match &kind {
+                        Kind::Pr { repo, number } => {
+                            super::pr::by_number(repo, *number, "link view: PR")
+                                .await
+                                .map(|pr| super::pr::markdown(&pr))
+                                .map_err(|e| e.to_string())
+                        }
+                        _ => page_markdown(&at).await,
+                    }
+                });
+                use std::sync::atomic::Ordering::Relaxed;
+                match got {
+                    Ok(text) => {
+                        shown.store(true, Relaxed);
+                        Ok(serde_json::Value::String(text))
+                    }
+                    // The first says what it is, under which the pager
+                    // says o opens it in the browser; a later one is said
+                    // as "Couldn't read it again".
+                    Err(why) if !shown.load(Relaxed) => Err(format!("Couldn't read it: {why}.")),
+                    Err(why) => Err(why),
+                }
+            };
+            let content = |copy: &serde_json::Value| Content::Markdown {
+                text: copy.as_str().unwrap_or_default().to_string(),
+                place: "the page in the browser (o)".into(),
+            };
+            let follow = super::follow::start_when_asked(None, read, content);
+            pager::run_following_at(Content::Loading(loading), follow, browser)
         }
     }
 }
@@ -399,6 +454,20 @@ pub fn main(url: &str) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_a_pr_and_a_linear_issue_follow_and_a_document_never_does() {
+        assert!(follows("https://example.com/a"));
+        assert!(follows("https://github.com/o/r/pull/12"));
+        assert!(follows("https://linear.app/team/issue/abc-12/title"));
+        for once in [
+            "https://www.notion.so/acme/Plan-0123456789abcdef0123456789abcdef",
+            "https://docs.google.com/document/d/abc/edit",
+            "https://acme.slack.com/archives/C1/p2",
+        ] {
+            assert!(!follows(once), "{once}");
+        }
+    }
 
     #[test]
     fn links_are_told_apart() {

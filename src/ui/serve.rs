@@ -1435,6 +1435,10 @@ impl Server {
             .and_then(|p| self.pane_dir(p))
             .is_some_and(|dir| crate::work::serve::review_repo(&dir).is_some());
         entries.retain(|e| reviews || e.action != crate::mux::keys::Action::ReviewPr);
+        // Reading a view again only with one view to act on, its service on.
+        let again = crate::mux::keys::Action::part(crate::views::commands::REFRESH_VIEW);
+        let one_view = crate::views::Views::again_listed(self, client);
+        entries.retain(|e| one_view || e.action != again);
         // Opening a code file only while Settings' code_view is on.
         let code = crate::mux::keys::Action::part(crate::views::commands::OPEN_CODE);
         let code_view = on(settings::Key::CODE_VIEW);

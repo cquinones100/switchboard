@@ -767,20 +767,16 @@ async fn failing_text(repo: &github::Repo, of: &str, contexts: &Value, complete:
 
 /// `switchboard pr-view --checks [dir]`: the failing checks, paged.
 pub fn checks_main(dir: PathBuf) -> ExitCode {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(match util::block_on(failing_markdown(&dir)) {
-            Ok(text) => Content::Markdown {
-                text,
-                place: super::pr::PLACE.into(),
-            },
-            Err(why) => Content::Failed(why),
-        });
-    });
-    pager::run(
+    // It follows (`follow::start_when_asked`): read again on r and on
+    // `reread`, the checks shown staying until the new ones are read.
+    let read = move || util::block_on(failing_markdown(&dir)).map(serde_json::Value::String);
+    let content = |copy: &serde_json::Value| Content::Markdown {
+        text: copy.as_str().unwrap_or_default().to_string(),
+        place: super::pr::PLACE.into(),
+    };
+    pager::run_following(
         Content::Loading("Reading the checks...".into()),
-        Some(rx),
-        None,
+        super::follow::start_when_asked(None, read, content),
     )
 }
 
