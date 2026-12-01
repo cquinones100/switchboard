@@ -35,6 +35,9 @@ use crate::sources::schedule;
 use crate::ui::menu::{Menu, MenuOption};
 use crate::{connector, integrations::github, paths, util};
 
+/// The kind of the box of what stopped, which the tick finds open by.
+const BOX: &str = "health";
+
 /// How long a connector recorded as not connected is named.
 pub const CONNECTOR_FOR_MS: i64 = 2 * 60 * 60 * 1000;
 
@@ -161,11 +164,27 @@ impl Server {
         if problems != self.health.problems {
             self.health.problems = problems;
             self.redraw_everywhere();
+            // An open box follows: drawn again with what stopped now, or
+            // closed once all is well (board 203).
+            let open: Vec<ClientId> = self
+                .clients
+                .iter()
+                .filter(|(_, c)| c.overlays.layers.iter().any(|l| l.overlay.kind() == BOX))
+                .map(|(id, _)| *id)
+                .collect();
+            for client in open {
+                self.close_overlays(client, BOX);
+                if !self.health.problems.is_empty() {
+                    self.health_box(client);
+                }
+            }
         }
     }
 
     /// The box listing each problem and where to look (board 203), from a
-    /// click on the mark, its Tab stop or the palette.
+    /// click on the mark, its Tab stop or the palette: each problem an
+    /// option, where to look under the options for the one chosen, as a
+    /// menu shows what an option is.
     pub fn health_box(&mut self, client: ClientId) {
         if self.health.problems.is_empty() {
             let words = if settings::is_on(Key::HEALTH_LIGHT) {
@@ -185,7 +204,11 @@ impl Server {
                     .about("Where to look", vec![(String::new(), p.look.clone())])
             })
             .collect();
-        self.choose(client, Menu::new("What stopped", options), |_, _, _| {});
+        self.choose(
+            client,
+            Menu::new("Health", options).named(BOX),
+            |_, _, _| {},
+        );
     }
 }
 

@@ -76,15 +76,17 @@ fn a_save_that_fails_is_named_until_one_lands() {
     assert_ne!(code, 0, "the save failed: {err}");
     wait_mark(&mut client, Some(1));
     server.ok(&["press", "health"]);
-    client.wait_text("What stopped");
+    client.wait_text("Where to look");
     client.wait_text("● saves 0m old");
     client.wait_text("server.log");
-    client.send(b"\x1b");
-    client.wait_for("the box closed", |s| !s.join("\n").contains("What stopped"));
-    // Out of the way, the next save lands.
+    // Out of the way, the next save lands, and the box left open closes
+    // itself as the mark goes.
     std::fs::remove_dir_all(&blocked).unwrap();
     server.ok(&["save"]);
     wait_mark(&mut client, None);
+    client.wait_for("the box closed by itself", |s| {
+        !s.join("\n").contains("Where to look")
+    });
 }
 
 #[test]
@@ -99,23 +101,29 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
     let screen = client.screen();
     let col = top(&screen).chars().position(|c| c == '●').unwrap() + 1;
     client.send(format!("\x1b[<0;{col};1M\x1b[<0;{col};1m").as_bytes());
-    client.wait_text("What stopped");
+    client.wait_text("Where to look");
     client.wait_text("● Fathom not connected");
     client.wait_text("run /mcp and sign in");
     client.send(b"\x1b");
-    client.wait_for("the box closed", |s| !s.join("\n").contains("What stopped"));
+    client.wait_for("the box closed", |s| {
+        !s.join("\n").contains("Where to look")
+    });
 
     // A right click on it opens the same box, as any item's menu.
     client.send(format!("\x1b[<2;{col};1M\x1b[<2;{col};1m").as_bytes());
     client.wait_text("● Fathom not connected");
     client.send(b"\x1b");
-    client.wait_for("the box closed", |s| !s.join("\n").contains("What stopped"));
+    client.wait_for("the box closed", |s| {
+        !s.join("\n").contains("Where to look")
+    });
 
     // M-p's action.
     server.ok(&["press", "health"]);
     client.wait_text("● Fathom not connected");
     client.send(b"\x1b");
-    client.wait_for("the box closed", |s| !s.join("\n").contains("What stopped"));
+    client.wait_for("the box closed", |s| {
+        !s.join("\n").contains("Where to look")
+    });
 
     // Its Tab stop, the sidebar's first, before the group's heading and
     // the tab: M-s, Shift-Tab twice, Enter.
@@ -125,9 +133,11 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
         top(s).contains("● Fathom not conn")
     });
     client.send(b"\r");
-    client.wait_text("What stopped");
+    client.wait_text("Where to look");
     client.send(b"\x1b");
-    client.wait_for("the box closed", |s| !s.join("\n").contains("What stopped"));
+    client.wait_for("the box closed", |s| {
+        !s.join("\n").contains("Where to look")
+    });
 
     // Connected again: gone, the cursor still on the mark going back to the
     // tab in front.
@@ -149,7 +159,7 @@ fn with_the_sidebar_hidden_the_tab_header_names_what_stopped() {
     });
     let col = screen[0].trim_end().chars().count() - 2;
     client.send(format!("\x1b[<0;{col};1M\x1b[<0;{col};1m").as_bytes());
-    client.wait_text("What stopped");
+    client.wait_text("Where to look");
     client.send(b"\x1b");
     fathom(&server, true);
     client.wait_for("the header's health light gone", |s| !s[0].contains('●'));
