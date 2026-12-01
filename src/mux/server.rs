@@ -285,12 +285,11 @@ impl Session {
     }
 
     /// Where a tab's panes go: its spread, but for one column of panes (a
-    /// lone pane, panes stacked by M-J alone, or zoomed into one of several)
-    /// at most the tab's own width
+    /// lone pane, or panes stacked by M-J alone) at most the tab's own width
     /// (`@lone_width`, from a drag of its edge) or else Settings'
     /// `lone_pane_width` wide when one is chosen (it is off by default),
     /// against the sidebar, the side panel beside it, while a split side by
-    /// side shares out the whole width.
+    /// side shares out the whole width and a zoomed pane covers the screen.
     pub fn area_for(&self, tab: &Tab) -> Rect {
         Self::area_in(
             self.spread_for(tab),
@@ -310,10 +309,10 @@ impl Session {
 
 impl Tab {
     /// Whether it shows one column of panes, placed as a lone pane is: it
-    /// has one, its panes are all stacked one above another, or it is
-    /// zoomed into one.
+    /// has one, or its panes are all stacked one above another, and it
+    /// isn't zoomed into one, which covers the whole screen.
     pub fn one_column(&self) -> bool {
-        self.zoomed || self.layout.one_column()
+        !self.zoomed && self.layout.one_column()
     }
 }
 
@@ -5095,7 +5094,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_pane_is_capped_while_a_split_shares_the_whole_width() {
+    fn a_lone_pane_is_capped_while_a_split_or_a_zoomed_pane_takes_the_whole_width() {
         let spread = Rect::new(35, 1, 330, 88);
         let mut tab = new_tab(TabId(1), PaneId(1));
         let capped = Rect::new(35, 1, 165, 88);
@@ -5107,7 +5106,7 @@ mod tests {
         tab.zoomed = true;
         assert_eq!(
             Session::area_in(spread, &tab, Some(165)),
-            capped,
+            spread,
             "zoomed into one of several"
         );
         tab.zoomed = false;

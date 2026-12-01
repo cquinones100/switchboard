@@ -1220,6 +1220,46 @@ fn a_lone_pane_is_capped_on_a_wide_screen_and_a_split_uses_it_all() {
     });
 }
 
+#[test]
+fn a_zoomed_pane_covers_the_whole_screen_past_a_lone_panes_width() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "165"}"#);
+    let mut client = server.attach(365, 40);
+    client.wait_text("$");
+    client.wait_for("the lone pane at 165 columns", |_| {
+        widths(&server.list()) == [165]
+    });
+    // Stacked by M-J, the column is capped as a lone pane is.
+    client.type_text(&format!("{ALT}J"));
+    client.wait_for("two stacked panes at the setting's width", |_| {
+        widths(&server.list()) == [165, 165]
+    });
+    client.type_text(&format!("{ALT}="));
+    client.wait_for("the zoomed pane across the whole screen", |_| {
+        widths(&server.list()).contains(&365)
+    });
+    client.type_text(&format!("{ALT}="));
+    client.wait_for("zoomed out, capped again", |_| {
+        widths(&server.list()) == [165, 165]
+    });
+    // A width of the tab's own, as a drag of its edge gives it.
+    let tab = server.list()["sessions"][0]["tabs"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    server.ok(&["set", "-t", &tab, "@lone_width", "120"]);
+    client.wait_for("the tab's own width", |_| {
+        widths(&server.list()) == [120, 120]
+    });
+    client.type_text(&format!("{ALT}="));
+    client.wait_for("the zoomed pane across the whole screen", |_| {
+        widths(&server.list()).contains(&365)
+    });
+    client.type_text(&format!("{ALT}="));
+    client.wait_for("zoomed out, at the tab's own width again", |_| {
+        widths(&server.list()) == [120, 120]
+    });
+}
+
 /// Where `text` is on the screen, as (column, row) in cells.
 fn cell_of(screen: &[String], text: &str) -> Option<(usize, usize)> {
     screen.iter().enumerate().find_map(|(y, row)| {
