@@ -1067,7 +1067,6 @@ impl Mission {
             || view.id == ViewId::SETTINGS && render::settings_board_shown(self)
             || render::slack_board_shown(view)
             || mission_view::of(view.id).is_some_and(|own| own.side_by_side(view, self))
-            || view.id == ViewId::REMINDERS
     }
 
     /// The first item of each group a board stands side by side (the Keys
@@ -1084,7 +1083,7 @@ impl Mission {
         let items = &view.data.items;
         let mut starts: Vec<usize> = if keys_view::board_shown(self, view, self.laid().0 as usize) {
             keys_view::groups(items).iter().map(|g| g.rows[0]).collect()
-        } else if view.id == ViewId::REMINDERS {
+        } else if view.id == reminders::ID {
             // The month's reminders: `j` and `k` move a week there, never
             // between a day's reminders, so each is a stop.
             (0..items.len())

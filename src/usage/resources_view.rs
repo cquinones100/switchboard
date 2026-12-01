@@ -177,12 +177,12 @@ impl MissionView for ResourcesView {
         None
     }
 
-    fn view_acts(&self, m: &Mission) -> Vec<(&'static str, &'static str)> {
+    fn view_acts(&self, m: &Mission) -> Vec<(String, &'static str)> {
         let label = match m.resources_sort {
             Sort::Cpu => "Sort by memory",
             Sort::Memory => "Sort by CPU",
         };
-        vec![(label, SORT)]
+        vec![(label.into(), SORT)]
     }
 
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {

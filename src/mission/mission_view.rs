@@ -61,6 +61,10 @@ pub struct Asking<'a> {
     pub look: &'a super::serve::NoticeLook,
 }
 
+/// What a view keeps of a client's choice while mission control takes its
+/// rows again (`MissionView::before_prepare`).
+pub type Kept = Option<Box<dyn std::any::Any>>;
+
 /// One view of mission control.
 pub trait MissionView: Sync {
     fn id(&self) -> ViewId;
@@ -117,10 +121,37 @@ pub trait MissionView: Sync {
     /// Its items put in the order a client shows them, by what that
     /// client chose (after the `/` filter).
     fn order(&self, _m: &Mission, _items: &mut [Item]) {}
+    /// What it keeps of the client's choice as mission control takes its
+    /// rows again (`after_prepare` gets it back).
+    fn before_prepare(&self, _m: &Mission) -> Kept {
+        None
+    }
+    /// Its cursor once its rows are taken again, from what
+    /// `before_prepare` kept and whether the chosen row was found among
+    /// them; true when the chosen row is to be followed once the cursor is
+    /// settled (`chosen_moved`).
+    fn after_prepare(&self, _m: &mut Mission, _kept: Kept, _chosen_found: bool) -> bool {
+        false
+    }
+    /// What follows the chosen row once it moved (a click, Tab, a move).
+    fn chosen_moved(&self, _m: &mut Mission) {}
+    /// Whether an item is chosen for Enter to act on.
+    fn has_chosen(&self, m: &Mission, _v: &View) -> bool {
+        m.chosen_item().is_some()
+    }
+    /// Whether a move takes its snapshot again: what is drawn beside the
+    /// chosen row comes with it.
+    fn moves_prepare(&self, _v: &View) -> bool {
+        false
+    }
     /// What it asks for while a client shows it, such as a reading only
     /// it needs.
     fn while_shown(&self, _s: &mut Server) {}
     fn draw(&self, view: &View, m: &Mission, c: Canvas<'_>);
+    /// What `i` says while its pane is in the list's place.
+    fn back_label(&self) -> &'static str {
+        "Back to the list"
+    }
     /// What `i` does on a screen too narrow for its pane beside the list,
     /// in its menu's words, while the pane isn't already in the list's
     /// place.
@@ -152,7 +183,7 @@ pub trait MissionView: Sync {
     /// say after.
     fn act(&self, s: &mut Server, client: ClientId, item: &str, act: &str) -> Option<String>;
     /// Its own options in its `m` menu: each label and what it does.
-    fn view_acts(&self, _m: &Mission) -> Vec<(&'static str, &'static str)> {
+    fn view_acts(&self, _m: &Mission) -> Vec<(String, &'static str)> {
         Vec::new()
     }
     /// What an option of its `m` menu does (`view_acts`), mission control
@@ -172,6 +203,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &crate::usage::resources_view::ResourcesView,
         &crate::usage::usage_view::UsageView,
         &super::keys_view::KeysView,
+        &super::reminders::RemindersView,
     ]
 }
 

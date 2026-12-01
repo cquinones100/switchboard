@@ -5095,7 +5095,6 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         return with_acts(h.moves, h.enter, h.menu, h.rest);
     }
     match view.id {
-        ViewId::REMINDERS => with_acts(super::reminders::hints(), ACTS, VIEW, &[]),
         ViewId::SETTINGS if settings_board_shown(m) => with_acts(
             &[("hl", "category"), ("jk", "option")],
             "its choices",
@@ -5741,16 +5740,12 @@ pub(super) fn bar(m: &Mission, cols: usize, hits: &mut Vec<HitBox>) -> Vec<Line>
             reverse(fg(theme.dim), filter_lit),
         ));
     }
-    // With the Reminders view in front, the bar's right counts them; a
-    // view of its own says its own words.
+    // A view says its own words at the bar's right, else the tabs' counts.
     let own_words = view.and_then(|v| super::mission_view::of(v.id)?.header_words(v, m));
-    let own_counts = own_words.is_some() || view.is_some_and(|v| v.id == ViewId::REMINDERS);
-    let counts = match (own_words, view) {
-        (Some(words), _) => vec![Span::styled(words, fg(theme.dim))],
-        (None, Some(v)) if v.id == ViewId::REMINDERS => {
-            vec![Span::styled(super::reminders::bar_words(v), fg(theme.dim))]
-        }
-        _ => vec![Span::styled(
+    let own_counts = own_words.is_some();
+    let counts = match own_words {
+        Some(words) => vec![Span::styled(words, fg(theme.dim))],
+        None => vec![Span::styled(
             tabs_words(&snap.tabs, &snap.rules),
             Tone::Dim.style(theme),
         )],
@@ -5895,8 +5890,6 @@ pub(super) fn body(
                 lines.extend(board);
                 hits.extend(at);
                 meters.extend(images);
-            } else if v.id == ViewId::REMINDERS {
-                super::reminders::month(v, m, cols, rows, lines, hits);
             } else if v.id == ViewId::CALENDAR && super::calendar::is_day(v) {
                 let look = super::calendar::Look {
                     cols,
@@ -6985,7 +6978,7 @@ pub(crate) mod tests {
         far.remind_at = Some(now + 60 * 86_400);
         let tabs = vec![api, web, far];
         let items = crate::mission::reminders::items(&tabs, &rules());
-        let view = list_view(ViewId::REMINDERS, "Reminders", items);
+        let view = list_view(crate::mission::reminders::ID, "Reminders", items);
         let draw_at = |cols: usize, rows: usize| {
             let mut m = mission(tabs.clone(), vec![view.clone()]);
             m.snap.all_tabs = tabs.clone();
@@ -7109,7 +7102,7 @@ pub(crate) mod tests {
                 ViewId::CI,
                 ViewId::PRS,
                 ViewId::SLACK,
-                ViewId::REMINDERS,
+                crate::mission::reminders::ID,
             ] {
                 let mut m = mission(vec![tab(1, "one")], vec![list_view(id, "V", Vec::new())]);
                 m.view = 1;

@@ -57,8 +57,7 @@ impl ViewId {
     pub const NOTIFICATIONS: ViewId = ViewId("notifications");
     pub const WORK_MAP: ViewId = ViewId("work-map");
     pub const CALENDAR: ViewId = ViewId("calendar");
-    /// Every tab's reminder on a month (src/mission/reminders.rs).
-    pub const REMINDERS: ViewId = ViewId("reminders");
+
     pub const SLACK: ViewId = ViewId("slack");
     /// The tabs closed and the past Claude sessions (src/usage/reopen.rs).
     pub const REOPEN: ViewId = ViewId("reopen");
@@ -176,7 +175,7 @@ impl ViewId {
     pub const BUILT_IN: &[ViewId] = &[
         ViewId::NOTIFICATIONS,
         ViewId::CALENDAR,
-        ViewId::REMINDERS,
+        crate::mission::reminders::ID,
         ViewId::SLACK,
         ViewId::REOPEN,
         ViewId::PRS,
@@ -203,7 +202,7 @@ impl ViewId {
             ViewId::NOTIFICATIONS => "Notifications",
             ViewId::WORK_MAP => "Work map",
             ViewId::CALENDAR => "Calendar",
-            ViewId::REMINDERS => "Reminders",
+
             ViewId::SLACK => "Slack",
             ViewId::REOPEN => "Reopen",
             ViewId::PRS => "PRs",
@@ -235,7 +234,7 @@ impl ViewId {
     pub fn shows_with(&self, on: impl Fn(Key) -> bool) -> bool {
         match *self {
             ViewId::NOTIFICATIONS => on(Key::SIDEBAR_NOTIFICATIONS),
-            ViewId::REMINDERS => on(Key::REMINDERS),
+            crate::mission::reminders::ID => on(Key::REMINDERS),
             ViewId::AUTOPILOT => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
             ViewId::SETTINGS => true,
             id if id.plugin_name().is_some() => true,
@@ -253,7 +252,7 @@ impl ViewId {
             ViewId::NOTIFICATIONS => "the sidebar's notifications, each one whole",
             ViewId::WORK_MAP => "every piece of work in your repositories",
             ViewId::CALENDAR => "today's meetings",
-            ViewId::REMINDERS => "every tab's reminder, by when it comes due",
+
             ViewId::SLACK => "what is new for you on Slack",
             ViewId::REOPEN => "closed tabs, past sessions and worktrees with no tab",
             ViewId::PRS => "your pull requests by where they stand",
@@ -284,9 +283,7 @@ impl ViewId {
             ViewId::CALENDAR => {
                 "Today laid out as Google Calendar's Day view, read from its iCal feed every five minutes, else from what /today last saved. Enter joins a call or answers an invitation. Settings' \"Calendar\" (view_calendar)."
             }
-            ViewId::REMINDERS => {
-                "Each tab M-p's \"Remind me about this tab later\" set, with the time left, on a month. Enter goes to the tab. Settings' \"Reminders\" (reminders)."
-            }
+
             ViewId::SLACK => {
                 "From the last day: direct messages and mentions first, then replies in your threads and the channels in slack-updates.json; with your own Slack sign-in (switchboard setup slack-user), your reminders that are due too. Enter opens one in Slack or a tab for its thread, or marks a reminder complete. Settings' \"Slack\" (view_slack)."
             }
@@ -329,7 +326,7 @@ impl ViewId {
             ViewId::NOTIFICATIONS => &["mission", "notifications"],
             ViewId::WORK_MAP => &["mission", "worktree"],
             ViewId::CALENDAR => &["mission", "calendar"],
-            ViewId::REMINDERS => &["mission", "remind", "tabs"],
+
             ViewId::SLACK => &["mission", "slack"],
             ViewId::REOPEN => &["mission", "tabs", "claude", "reopen"],
             ViewId::PRS => &["mission", "github", "pr"],
@@ -378,7 +375,7 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::TICKETS => (Group::Code, 1),
         ViewId::CI => (Group::Code, 2),
         ViewId::CALENDAR => (Group::Day, 0),
-        ViewId::REMINDERS => (Group::Day, 1),
+
         ViewId::SLACK => (Group::Day, 2),
         ViewId::INBOX => (Group::Day, 3),
         ViewId::NOTIFICATIONS => (Group::Day, 4),

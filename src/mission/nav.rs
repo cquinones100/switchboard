@@ -120,7 +120,7 @@ fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
             items.filter(|i| views::ci_state(i) == "failing").count(),
             Tone::Failed,
         ),
-        ViewId::REMINDERS => (items.count(), Tone::Needs),
+
         // By source, its notifications whatever is folded or split.
         ViewId::NOTIFICATIONS => (
             super::history::held(&view.data.items).unwrap_or_else(|| items.count()),

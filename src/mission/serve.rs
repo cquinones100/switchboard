@@ -45,7 +45,7 @@ use super::remind;
 use super::views::{self, Scope, View, ViewId};
 use super::{After, Focus, Jump, Mission, MissionEvent, Pane, Snapshot, Spot};
 use crate::agent::screen::{self, Press};
-use crate::items::{Item, Target, ViewData};
+use crate::items::{Item, ViewData};
 use crate::mux::input::{self, Input, Key, KeyCode, Mods, Mouse, MouseButton, MouseKind, Parsed};
 use crate::mux::server::{ClientId, Event, Server};
 use crate::mux::{PaneId, TabId};
@@ -217,9 +217,7 @@ enum ViewAct {
     /// The Calendar a day back or forward, or on today.
     Day(i64),
     Today,
-    /// A reminder for a tab on a day of the Reminders view, or its today.
-    RemindOn(jiff::civil::Date),
-    RemindToday,
+
     /// One of a view's own options (`MissionView::view_acts`).
     Own(ViewId, &'static str),
     /// Every notification the sidebar shows put away, as dismissing each
@@ -1489,7 +1487,7 @@ impl Server {
                 *id,
                 ViewId::AUTOPILOT
                     | ViewId::CI
-                    | ViewId::REMINDERS
+
                     | ViewId::LANDING
                     | ViewId::REOPEN
             ) || *id == ViewId::SLACK
@@ -1501,12 +1499,9 @@ impl Server {
                     && settings::is_on(settings::Key::NOTICES_GROUPED)
                     && !typing_filter
         };
-        // The Reminders view's chosen reminder, moved to another day, takes
-        // the chosen day with it.
-        let reminder_chosen = on_reminders(&m)
-            && m.current()
-                .and_then(|v| super::reminders::chosen(&m, v))
-                .is_some_and(|i| i as isize == m.cursor);
+        // What the view in front keeps of the client's choice.
+        let front = m.current().and_then(|v| mission_view::of(v.id));
+        let kept = front.and_then(|own| own.before_prepare(&m));
         let followed = m.current().map(|v| v.id).filter(follows);
         // With which occurrence it is, for a notification kept more than
         // once under one id (`history::occurrence_of`).
@@ -1712,10 +1707,12 @@ impl Server {
         if let Some(to) = slack_to {
             m.cursor = to;
         }
+        let front = m.current().and_then(|v| mission_view::of(v.id));
+        let follow = front.is_some_and(|own| own.after_prepare(&mut m, kept, chosen_found));
         m.settle_grid();
         fit_cursor(&mut m);
-        if reminder_chosen {
-            follow_reminder(&mut m);
+        if follow && let Some(own) = front {
+            own.chosen_moved(&mut m);
         }
         self.calendar_extras(&mut m);
         self.inbox_extras(&mut m);
@@ -2026,16 +2023,7 @@ impl Server {
             let loaded = views::loaded(&d);
             out.push(view(ViewId::CALENDAR, "Calendar", d, loaded));
         }
-        if on(settings::Key::REMINDERS) {
-            let rules = crate::sidebar::model::Rules::now();
-            let data = ViewData {
-                items: super::reminders::items(&self.sidebar_all_tabs(), &rules),
-                empty: Some(super::reminders::EMPTY.into()),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::REMINDERS, "Reminders", data, true));
-        }
+
         if on(settings::Key::VIEW_SLACK) {
             let d = self.part_mut::<crate::day::Day>().slack.clone();
             let loaded = views::loaded(&d);
@@ -2920,7 +2908,7 @@ impl Server {
         if alone_key(m, k) {
             return;
         }
-        if self.reminders_key(client, m, k) || self.own_key(client, m, k) || ci_key(m, k) {
+        if self.own_key(client, m, k) || ci_key(m, k) {
             return;
         }
         if self.inbox_key(client, m, k) {
@@ -3863,7 +3851,7 @@ impl Server {
             .collect()
     }
 
-    fn mission_enter(&mut self, client: ClientId, m: &mut Mission) {
+    pub(crate) fn mission_enter(&mut self, client: ClientId, m: &mut Mission) {
         let Some(view) = m.current().cloned() else {
             if m.cursor < 0 && m.snap.pilot.is_some() {
                 self.autopilot_menu(client);
@@ -3888,14 +3876,7 @@ impl Server {
         let Some(item) = m.chosen_item().cloned() else {
             return;
         };
-        // A reminder's menu is its tab's, as its card's is.
-        if m.current().is_some_and(|v| v.id == ViewId::REMINDERS)
-            && let Target::Tab(id) = item.target
-            && let Some(tab) = self.sidebar_all_tabs().into_iter().find(|t| t.id == id)
-        {
-            self.tab_menu(client, &tab, None, TabMenuFrom::Mission);
-            return;
-        }
+
         // Autopilot's view's heading opens its menu.
         if view.id == ViewId::AUTOPILOT && item.id == crate::autopilot::view::HEADING {
             self.autopilot_menu(client);
@@ -4085,7 +4066,7 @@ impl Server {
         }
         if let Some(own) = view.as_ref().and_then(|v| mission_view::of(v.id)) {
             for (label, act) in own.view_acts(m) {
-                add(label, ViewAct::Own(own.id(), act));
+                add(&label, ViewAct::Own(own.id(), act));
             }
         }
         match view.as_ref().map(|v| v.id) {
@@ -4163,19 +4144,7 @@ impl Server {
                 add("The day before", ViewAct::Day(-1));
                 add("The day after", ViewAct::Day(1));
             }
-            Some(ViewId::REMINDERS) if on_reminders(m) => {
-                let day = super::reminders::chosen_day(m);
-                add(
-                    &format!(
-                        "Remind me about a tab on {} {} {}",
-                        remind::short_day(day.weekday()),
-                        remind::short_month(day.month()),
-                        day.day()
-                    ),
-                    ViewAct::RemindOn(day),
-                );
-                add("Go to today", ViewAct::RemindToday);
-            }
+
             Some(ViewId::REOPEN) => {
                 use crate::usage::reopen::Kind;
                 for (label, kind) in [
@@ -4349,7 +4318,7 @@ impl Server {
             ViewAct::Autopilot => return self.autopilot_menu(client),
             ViewAct::Pilot(act) => return self.mission_do(client, Do::Autopilot(act), ""),
             ViewAct::EditFile(dir, file) => return self.edit_own_file(client, &dir, &file),
-            ViewAct::RemindOn(day) => return self.remind_on_day(client, day),
+
             ViewAct::Own(id, act) => {
                 if let Some(own) = mission_view::of(id) {
                     own.view_act(self, client, act);
@@ -4452,10 +4421,7 @@ impl Server {
                 m.cursor = 0;
                 m.side = None;
             }
-            ViewAct::RemindToday => {
-                let today = super::reminders::today(&m);
-                choose_day(&mut m, today);
-            }
+
             ViewAct::FoldGroup(group, fold) => {
                 // The cursor stays on its heading, where the view lists it
                 // for every client.
@@ -6309,112 +6275,6 @@ impl Server {
 
     // ── Reminders ───────────────────────────────────────────────────────────
 
-    /// The Reminders view's keys with its month drawn: h and l a day, j
-    /// and k a week, H and L a month, t today; Enter the chosen day's
-    /// reminder's menu (its tab's), or on a day with none, says `m`
-    /// sets one; i the pane's lists under a narrow month. True when it
-    /// took the key.
-    fn reminders_key(&mut self, client: ClientId, m: &mut Mission, k: Key) -> bool {
-        if !on_reminders(m) || !plain(&k) {
-            return false;
-        }
-        let Some(view) = m.current().cloned() else {
-            return false;
-        };
-        use super::reminders::{chosen_day, step};
-        let day = chosen_day(m);
-        let moved = nav::step(k);
-        let days = moved
-            .and_then(Move::cols)
-            .or(moved.and_then(Move::rows).map(|r| 7 * r));
-        let to = match k.code {
-            KeyCode::Char('H') => Some(step(day, 0, -1)),
-            KeyCode::Char('L') => Some(step(day, 0, 1)),
-            _ => days.map(|d| step(day, d as i64, 0)),
-        };
-        if let Some(to) = to {
-            choose_day(m, to);
-            if m.focus.is_some() {
-                m.focus = Some(Focus::Item);
-            }
-            return true;
-        }
-        let chosen = super::reminders::chosen(m, &view);
-        let tab = chosen.and_then(|i| match view.data.items[i].target {
-            Target::Tab(t) => Some(t),
-            _ => None,
-        });
-        // What acts on the reminder the pane shows takes the cursor to it, so
-        // the view keeps it chosen once it changes.
-        if let Some(i) = chosen {
-            m.cursor = i as isize;
-        }
-        match (k.code, tab) {
-            (KeyCode::Enter, Some(_)) => {
-                m.cursor = chosen.unwrap_or(0) as isize;
-                self.mission_enter(client, m);
-            }
-            (KeyCode::Enter, None) => {
-                let words = format!(
-                    "No reminder on {} {} {}. m sets one.",
-                    remind::short_day(day.weekday()),
-                    remind::short_month(day.month()),
-                    day.day()
-                );
-                self.say(Some(client), &words);
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    /// `e` on a day of the Reminders view with none: a tab to remind
-    /// about, then its reminder's box with that day at 9:00 typed in
-    /// (today with nothing typed, and a day gone by refused).
-    fn remind_on_day(&mut self, client: ClientId, day: jiff::civil::Date) {
-        let tabs = self.sidebar_all_tabs();
-        if tabs.is_empty() {
-            return;
-        }
-        let today = util::local_now().date();
-        if day < today {
-            self.say(Some(client), "That day has gone by.");
-            return;
-        }
-        let rows = tabs
-            .iter()
-            .map(|t| PickItem {
-                text: format!("{} {}", t.index, t.name),
-                value: t.id.0.to_string(),
-                ..PickItem::default()
-            })
-            .collect();
-        // Today keeps the times offered; another day starts at 9:00 there.
-        let typed = if day == today {
-            String::new()
-        } else {
-            // With its year, so a day a year or more on stays that day.
-            format!("{}-{:02}-{:02} 9am", day.year(), day.month(), day.day())
-        };
-        let picker = Picker::new(
-            format!(
-                "Remind me about a tab on {} {} {}",
-                remind::short_day(day.weekday()),
-                remind::short_month(day.month()),
-                day.day()
-            ),
-            rows,
-        );
-        self.pick(client, picker, move |server, client, picked| {
-            let Some(picked) = picked else {
-                return;
-            };
-            if let Some(tab) = picked.value.parse().ok().map(TabId) {
-                server.remind_tab_with(client, tab, &typed);
-            }
-        });
-    }
-
     /// A tab's reminder cleared, and said through the footer.
     pub(crate) fn clear_reminder(&mut self, client: ClientId, tab: TabId) {
         let name = self.remind_name(tab).unwrap_or_default();
@@ -7782,7 +7642,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 Spot::Index(i) if i == m.cursor && m.chosen_check().is_none() => {
                     // The Reminders view's chosen day goes to the reminder
                     // clicked, which Enter then acts on.
-                    follow_reminder(m);
+                    chosen_moved(m);
                     Then::Enter
                 }
                 Spot::Check(i, n) if i == m.cursor && m.chosen_check() == Some(n) => Then::Enter,
@@ -7813,11 +7673,11 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     m.cursor = i;
                     m.at_top = false;
                     choose_check(m, None);
-                    follow_reminder(m);
+                    chosen_moved(m);
                     Then::Prepare
                 }
                 Spot::Day(day) => {
-                    choose_day(m, day);
+                    super::reminders::choose_day(m, day);
                     Then::Prepare
                 }
                 Spot::Side(_) | Spot::InPlace => Then::Redraw,
@@ -7886,7 +7746,7 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
             choose_check(m, None);
-            follow_reminder(m);
+            chosen_moved(m);
             true
         }
         Some(Spot::Check(i, n)) => {
@@ -8014,8 +7874,7 @@ fn context_menu_key(m: &mut Mission) -> Key {
     }
     let an_item_is_chosen = matches!(m.focus, None | Some(Focus::Item))
         && match m.current() {
-            // The Reminders month chooses within its chosen day alone.
-            Some(v) if on_reminders(m) => super::reminders::chosen(m, v).is_some(),
+            Some(v) if let Some(own) = mission_view::of(v.id) => own.has_chosen(m, v),
             Some(_) => m.chosen_item().is_some(),
             None => !m.order().is_empty(),
         };
@@ -8029,40 +7888,11 @@ fn context_menu_key(m: &mut Mission) -> Key {
     }
 }
 
-fn on_reminders(m: &Mission) -> bool {
-    m.current().is_some_and(|v| v.id == ViewId::REMINDERS)
-}
-
-/// The Reminders view's chosen day moved to `day` (today's kept as
-/// none, so the view follows the clock past midnight), and its first
-/// reminder chosen.
-fn choose_day(m: &mut Mission, day: jiff::civil::Date) {
-    m.reminders_day = (day != super::reminders::today(m)).then_some(day);
-    let Some(view) = m.current() else {
-        return;
-    };
-    let tz = &m.snap.tz;
-    if let Some(i) = view
-        .data
-        .items
-        .iter()
-        .position(|i| super::reminders::day_of(i, tz) == day)
-    {
-        m.cursor = i as isize;
-    }
-}
-
-/// A reminder chosen by a click, Tab or a move takes the chosen day to its
-/// own, so what acts on the chosen day's reminder acts on it.
-fn follow_reminder(m: &mut Mission) {
-    if !on_reminders(m) {
-        return;
-    }
-    if let Some(day) = m
-        .chosen_item()
-        .map(|i| super::reminders::day_of(i, &m.snap.tz))
-    {
-        m.reminders_day = (day != super::reminders::today(m)).then_some(day);
+/// What follows the chosen row of the view in front once it moved (a
+/// click, Tab, a move): `MissionView::chosen_moved`.
+fn chosen_moved(m: &mut Mission) {
+    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+        own.chosen_moved(m);
     }
 }
 
@@ -8153,12 +7983,7 @@ fn toggle_alone(m: &mut Mission) {
 fn alone_label(m: &Mission) -> Option<&'static str> {
     let v = m.current()?;
     if m.alone.contains(&v.id) {
-        let day = v.id == ViewId::REMINDERS;
-        return Some(if day {
-            "Back to the chosen day"
-        } else {
-            "Back to the list"
-        });
+        return Some(mission_view::of(v.id).map_or("Back to the list", |own| own.back_label()));
     }
     let cols = m.laid().0 as usize;
     let chosen = m.chosen_item();
@@ -8178,8 +8003,12 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
         {
             Some("Show the chosen thread")
         }
-        ViewId::REMINDERS if on_reminders(m) && cols < super::reminders::BESIDE_AT => {
-            Some("Show this month and later")
+
+        ViewId::LANDING
+            if cols < super::render::LANDING_OUTPUT_AT
+                && chosen.is_some_and(|i| i.data["landing"]["record"]["output"].is_object()) =>
+        {
+            Some("Show its last output")
         }
         ViewId::REOPEN
             if cols < super::reopen_board::PANE_AT
@@ -8309,10 +8138,11 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     // l move a day, the Slack board's chosen message its thread, and the
     // Reminders view's keys move its day and act on its reminders, so each
     // takes its snapshot again.
-    if on_reminders(m)
-        || m.current()
-            .is_some_and(|v| v.id == ViewId::CALENDAR || super::render::slack_board_shown(v))
-    {
+    if m.current().is_some_and(|v| {
+        mission_view::of(v.id).is_some_and(|own| own.moves_prepare(v))
+            || v.id == ViewId::CALENDAR
+            || super::render::slack_board_shown(v)
+    }) {
         return false;
     }
     // So does the Inbox's chosen notification, with its ticket, and the
@@ -8410,7 +8240,7 @@ fn move_to(m: &mut Mission, to: isize, count: isize) {
     if m.focus.is_some() {
         m.focus = Some(Focus::Item);
     }
-    follow_reminder(m);
+    chosen_moved(m);
 }
 
 /// j and k: in the tabs a row of cards, keeping the column as far as the
@@ -9120,7 +8950,7 @@ fn move_focus(m: &mut Mission, by: isize) {
         Stop::Section(i) => {
             m.focus = Some(Focus::Item);
             m.cursor = i;
-            follow_reminder(m);
+            chosen_moved(m);
         }
         Stop::Pane(pane) => {
             m.focus = Some(Focus::Item);
@@ -9851,7 +9681,7 @@ mod tests {
 
     #[test]
     fn tab_goes_reminder_to_reminder_in_the_month() {
-        let mut m = mission(0, vec![view(ViewId::REMINDERS, "Reminders")]);
+        let mut m = mission(0, vec![view(crate::mission::reminders::ID, "Reminders")]);
         m.snap.views[0].data.items = (0..3)
             .map(|i| Item::new(i.to_string(), format!("reminder {i}")))
             .collect();

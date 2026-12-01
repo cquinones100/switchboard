@@ -153,8 +153,8 @@ impl MissionView for KeysView {
         None
     }
 
-    fn view_acts(&self, _m: &Mission) -> Vec<(&'static str, &'static str)> {
-        vec![("Find a key by pressing it", FIND_KEY)]
+    fn view_acts(&self, _m: &Mission) -> Vec<(String, &'static str)> {
+        vec![("Find a key by pressing it".into(), FIND_KEY)]
     }
 
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {

@@ -138,13 +138,13 @@ impl MissionView for UsageView {
         None
     }
 
-    fn view_acts(&self, m: &Mission) -> Vec<(&'static str, &'static str)> {
+    fn view_acts(&self, m: &Mission) -> Vec<(String, &'static str)> {
         let label = if m.usage_week {
             "Show today"
         } else {
             "Show this week"
         };
-        vec![(label, WEEK_OR_TODAY)]
+        vec![(label.into(), WEEK_OR_TODAY)]
     }
 
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
