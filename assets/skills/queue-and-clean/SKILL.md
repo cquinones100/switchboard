@@ -75,20 +75,20 @@ Arguments: a PR number, if one was given. Otherwise use the current branch's PR;
 
 ## Keeping the tab's name
 
-First of all, before "Before watching" or "No PR", and only when `$SWITCHBOARD_PANE` is set: pin the tab's title as its name, while it still comes from the worktree's branch (its ticket and PR). Once the worktree is gone and the pane restarts in the main clone, on its default branch, the title would change to the repository's name; a name of its own wins over the branch. When `switchboard show @tab_name` prints nothing, check whether the PR the label shows is your own, in the worktree's repository rather than a fork's and written by the signed-in user. Read the label first, `switchboard show @tab_label`, which starts `#<n> ` when the tab has a PR: `<n>` is the PR whose title it shows (the tab's current one, not always the branch's), so check that one:
+First of all, before "Before watching" or "No PR", and only when `$SWITCHBOARD_PANE` is set: pin the tab's title as its name, while it still comes from the worktree's branch (its ticket and PR). Once the worktree is gone and the pane restarts in the main clone, on its default branch, the title would change to the repository's name; a name of its own wins over the branch. When `switchboard show @tab_name` prints nothing, check whether the PR whose title the label shows is the branch's and your own: in the worktree's repository rather than a fork's, and written by the signed-in user. Read the label first, `switchboard show @tab_label`, which starts `#<n> ` when the tab has a PR, `<n>` being the tab's current PR, which can be another one the session looked at, in any repository. Then:
 
 ```
-gh pr view <n> --json author,isCrossRepository --jq '"\(.author.login) \(.isCrossRepository)"'
+gh pr view <number-if-given> --json number,author,isCrossRepository --jq '"\(.number) \(.author.login) \(.isCrossRepository)"'
 gh api user --jq .login
 ```
 
-When the first prints the second's login followed by `false`, pin the label with the PR's title in it:
+When the first prints `<n>`, the second's login and `false`, pin the label with the PR's title in it:
 
 ```
 switchboard set @tab_name "$(switchboard show @tab_label | sed -E 's/^#[0-9]+ //')"
 ```
 
-Otherwise (someone else's PR, a fork's, a label with no `#<n> `, or either command failing), pin it with the directory's name in place of the PR's title:
+Otherwise (someone else's PR, a fork's, a label with no `#<n> ` or one naming another PR than the branch's, or either command failing), pin it with the directory's name in place of the PR's title:
 
 ```
 switchboard set @tab_name "$(switchboard show @tab_label_without_pr_title | sed -E 's/^#[0-9]+ //')"
