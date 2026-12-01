@@ -742,6 +742,18 @@ pub fn landing_rows(
                     way.key().to_string(),
                 )
             }
+            (None, None)
+                if crate::repos::entry_of(&data, repo)
+                    .get("lands")
+                    .and_then(Value::as_str)
+                    == Some("direct") =>
+            {
+                (
+                    "● the direct landing it was set to is gone: Enter lists the ways, each through a PR"
+                        .to_string(),
+                    "direct, gone".to_string(),
+                )
+            }
             (None, None) => (
                 match found.as_ref().and_then(crate::repos::Setup::suggests) {
                     Some(way) => format!(
@@ -998,7 +1010,7 @@ mod tests {
         assert_eq!(
             shown,
             vec![
-                ("acme/direct", "not set"),
+                ("acme/direct", "direct, gone"),
                 ("  Tickets", "github"),
                 ("  Issue label", "ready"),
                 ("acme/new", "not set"),

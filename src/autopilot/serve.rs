@@ -75,8 +75,8 @@ pub const HANDS_FREE: &str = "@autopilot_handsfree";
 /// How many times hands-free has had its Claude carry on past a turn that
 /// ended on a question.
 pub const NUDGED: &str = "@autopilot_nudged";
-/// Pushed, asked about or not, the commit it pushed, which queue-and-clean
-/// sets as soon as its push succeeds, so hands-free sends no turn back after.
+/// Pushed, the commit it pushed, which a tab may carry from before the
+/// direct landing went; hands-free sends no turn back after it.
 pub const PUSHED: &str = "@autopilot_pushed";
 /// Its PR merged, the merge commit, which queue-and-clean sets as its watch
 /// sees the merge in a repository landing through PRs: counted as landed,

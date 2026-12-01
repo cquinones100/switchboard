@@ -27,7 +27,7 @@ Arguments: a PR number. Otherwise use the current branch's PR. If it isn't `MERG
 
 - `switchboard-queue`: Switchboard's merge queue squash-merges each PR of a train in order, so the PR's `mergeCommit` is its own squashed commit, with the train's PRs before it already on the base branch.
 - `github-queue`, `auto-merge` and `service`: GitHub, or the merge service through it, merged the PR, and `mergeCommit` is that merge.
-- When it fails (no way set), test the PR as below: the way only names which commit reached the base branch, and a merged PR's `mergeCommit` says that whatever merged it.
+- When it fails because no way is set (a way that is gone, or no GitHub remote, stops there as it says), test the PR as below: the way only names which commit reached the base branch, and a merged PR's `mergeCommit` says that whatever merged it.
 
 ## Settling
 

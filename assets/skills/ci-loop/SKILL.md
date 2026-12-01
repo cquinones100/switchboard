@@ -49,7 +49,7 @@ Arguments: a PR number, if one was given. Otherwise use the current branch's PR.
    - `switchboard-queue`: Switchboard's merge queue tests the PR merged onto the default branch with the PRs ahead of it, so a PR only behind its base is left as it is; one in conflict is rebased, as "Fixing" says.
    - `github-queue` and `auto-merge`: a PR in conflict, or behind a base that requires it to be up to date, is rebased, as "Fixing" says.
    - `service`: the merge service keeps the PR up to date, so it is never rebased: "When queue-and-clean runs this" says what to do instead, run by queue-and-clean or not.
-   - When it fails (no way set), go on as for `auto-merge`.
+   - When it fails because no way is set (a way that is gone, or no GitHub remote, stops there as it says), go on as for `auto-merge`.
 
    In every way, never push to the default branch (`defaultBranch`), and never run `gh pr merge`.
 

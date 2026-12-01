@@ -405,7 +405,7 @@ pub fn apply(act: &Act, mode: &mut Mode) -> Option<String> {
         }
         Act::LandWithoutAsking => {
             mode.land_without_asking = true;
-            "Its tabs land without asking; you're told after each".to_string()
+            "Its tabs open their PR without asking".to_string()
         }
         // Hands-free lands without asking, so it goes with it.
         Act::AskBeforeLanding => {

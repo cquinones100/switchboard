@@ -745,7 +745,12 @@ pub fn landing_with(
         name = configured;
     }
     let shown = repo.as_deref().unwrap_or(&key).to_string();
-    if entry_of(&data, &name).get("lands").and_then(Value::as_str) == Some("direct") {
+    // Still set to the direct landing, or not carried over from it yet.
+    let raw = entry_of(&data, &name);
+    let raw_text = |k: &str| raw.get(k).and_then(Value::as_str);
+    if raw_text("lands") == Some("direct")
+        || (raw_text("lands").is_none() && raw_text("landing") == Some("direct"))
+    {
         return Err(direct_gone_words(&shown));
     }
     let mut entry = landing_entry(&data, &name);
@@ -765,9 +770,6 @@ pub fn landing_with(
             .map_err(|e| format!("{not_set} ({e})"))?;
         let data = read_file(repos)
             .map_err(|e| format!("{} can't be read ({e}); fix it first", paths::tilde(repos)))?;
-        if entry_of(&data, &name).get("lands").and_then(Value::as_str) == Some("direct") {
-            return Err(direct_gone_words(&shown));
-        }
         entry = landing_entry(&data, &name);
     }
     let set = lands_of(&entry);

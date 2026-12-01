@@ -113,7 +113,7 @@ pub fn own_git_dir(root: &Path) -> Option<PathBuf> {
 /// kept in the worktree's own git directory, where nothing commits it and
 /// it goes when the worktree does.
 pub const RECORD: &str = "landing.json";
-/// The whole of that last output, which `o` in the Landing view pages.
+/// The whole of that last output, kept beside the record.
 pub const OUTPUT: &str = "landing-output.log";
 
 /// The record of the landing in the worktree at `root`, when it has one.
