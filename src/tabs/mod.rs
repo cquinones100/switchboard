@@ -63,7 +63,7 @@ pub fn opened(opts: &std::collections::BTreeMap<String, String>) -> Option<i64> 
 /// How long a tab has been open (`1h12m`), from its options; none for a
 /// tab with no opening time.
 pub fn age(opts: &std::collections::BTreeMap<String, String>, now_secs: i64) -> Option<String> {
-    opened(opts).map(|at| crate::sidebar::text::span(now_secs - at))
+    opened(opts).map(|at| crate::ui::when::span(now_secs - at))
 }
 
 /// What the server keeps for the tab bar: each directory's answer and its

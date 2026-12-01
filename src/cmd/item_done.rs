@@ -331,7 +331,7 @@ fn run(given: &Given, notes: &Path, close: Close, merged: Merged) -> Result<Vec<
         Some(h) => h.clone(),
         None => git(&top, &["rev-parse", "--short", "HEAD"])?,
     };
-    let took = landing::started_at(&top).map(|s| crate::sidebar::text::span(util::now_secs() - s));
+    let took = landing::started_at(&top).map(|s| crate::ui::when::span(util::now_secs() - s));
     let done = done_line(
         &hash,
         took.as_deref(),

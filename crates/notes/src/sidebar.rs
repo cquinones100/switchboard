@@ -24,11 +24,10 @@
 
 use std::path::{Path, PathBuf};
 
-use jiff::civil::Weekday;
-
 use super::store::{self, Folder, NoteEntry, Store, TRASH};
 use crate::util;
 use switchboard_ui::draw::{cut, width};
+use switchboard_ui::when;
 
 /// Its full width, and the narrowest it gets beside a note.
 pub const WIDTH: u16 = 34;
@@ -107,41 +106,6 @@ pub struct State {
     pub query: Option<String>,
     pub marked: Vec<PathBuf>,
     pub recent: bool,
-}
-
-/// When a note changed, as Notes says it: the time today, Yesterday, the
-/// day this week, else the date.
-pub fn when(mtime: i64, now: &jiff::Zoned) -> String {
-    let at = jiff::Timestamp::from_second(mtime)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned(jiff::tz::TimeZone::system());
-    let today = now.date();
-    if at.date() == today {
-        let h = at.hour();
-        let (h12, half) = match h {
-            0 => (12, "AM"),
-            1..=11 => (h, "AM"),
-            12 => (12, "PM"),
-            _ => (h - 12, "PM"),
-        };
-        return format!("{h12}:{:02} {half}", at.minute());
-    }
-    if today.yesterday().ok() == Some(at.date()) {
-        return "Yesterday".into();
-    }
-    if now.timestamp().as_second() - mtime < 6 * 86_400 {
-        return match at.weekday() {
-            Weekday::Monday => "Monday",
-            Weekday::Tuesday => "Tuesday",
-            Weekday::Wednesday => "Wednesday",
-            Weekday::Thursday => "Thursday",
-            Weekday::Friday => "Friday",
-            Weekday::Saturday => "Saturday",
-            Weekday::Sunday => "Sunday",
-        }
-        .into();
-    }
-    format!("{}/{}/{:02}", at.month(), at.day(), at.year() % 100)
 }
 
 /// `text` on one line, cut to `cols` columns.
@@ -382,7 +346,10 @@ impl State {
             }
             add(
                 &mut rows,
-                flat(&format!("  {}  {detail}", when(note.mtime, &now)), w),
+                flat(
+                    &format!("  {}  {detail}", when::stamp(note.mtime * 1000, &now)),
+                    w,
+                ),
                 Look::Detail,
                 item,
             );
@@ -633,10 +600,23 @@ mod tests {
     }
 
     #[test]
-    fn a_notes_time_reads_as_notes_says_it() {
-        let now = jiff::Zoned::now();
-        let secs = now.timestamp().as_second();
-        assert!(when(secs, &now).contains(':'));
-        assert_eq!(when(secs - 86_400 * 30, &now).matches('/').count(), 2);
+    fn a_notes_time_reads_as_every_rows_stamp() {
+        let (_dir, mut s) = temp("sidebar");
+        let a = s.create("", Some("Groceries"));
+        let yesterday = jiff::Zoned::now()
+            .date()
+            .yesterday()
+            .unwrap()
+            .at(18, 5, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::system())
+            .unwrap();
+        crate::store::tests::set_mtime(&a, yesterday.timestamp().as_second());
+        let rows = State::default().build(&s, None, WIDTH);
+        assert!(
+            rows.iter()
+                .any(|r| r.look == Look::Detail && r.text.trim() == "Yesterday 6:05 PM"),
+            "{:?}",
+            rows.iter().map(|r| &r.text).collect::<Vec<_>>()
+        );
     }
 }

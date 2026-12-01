@@ -1046,7 +1046,7 @@ fn reminder_words(tab: &TabModel, r: &Rules) -> Vec<String> {
     } else if reminder_later(tab, r) {
         let mut words = vec![format!(
             "remind {}",
-            text::until(tab.remind_at.unwrap_or(0), r.now_ms)
+            crate::ui::when::until(tab.remind_at.unwrap_or(0), r.now_ms)
         )];
         words.extend(tab.remind_note.clone().filter(|n| !n.is_empty()));
         words
@@ -1261,8 +1261,7 @@ pub fn state_only(tab: &TabModel, r: &Rules) -> String {
             // it has been idle.
             #[cfg(feature = "routines")]
             if let Some(at) = tab.routine_next {
-                let next =
-                    crate::routines::view::when_words(at, &crate::util::local_at_ms(r.now_ms));
+                let next = crate::ui::when::stamp(at * 1000, &crate::util::local_at_ms(r.now_ms));
                 return joined([format!("routine · next {next}"), command]);
             }
             let idle = if since.is_empty() {
@@ -2082,8 +2081,8 @@ pub(crate) mod tests {
         let r = rules();
         let mut t = tab(1, "Triage", TabState::Idle);
         t.routine_next = Some(r.now_secs() + 3600);
-        let next = crate::routines::view::when_words(
-            r.now_secs() + 3600,
+        let next = crate::ui::when::stamp(
+            (r.now_secs() + 3600) * 1000,
             &crate::util::local_at_ms(r.now_ms),
         );
         assert_eq!(state_words(&t, &r), format!("routine · next {next}"));

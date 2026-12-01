@@ -271,7 +271,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     map.insert("started".into(), json!(started));
     map.insert(
         "took".into(),
-        json!(started.map(|s| crate::sidebar::text::span(crate::util::now_secs() - s))),
+        json!(started.map(|s| crate::ui::when::span(crate::util::now_secs() - s))),
     );
     if as_json {
         let mut all = serde_json::Map::new();

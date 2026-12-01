@@ -471,7 +471,7 @@ fn card_foot(
     line.extend(checks);
     let opened = tab
         .opened
-        .map(|at| format!("opened {}", text::span(now_secs - at)))
+        .map(|at| format!("opened {}", crate::ui::when::span(now_secs - at)))
         .unwrap_or_default();
     let used = text::spans_width(&line);
     if !opened.is_empty() && used + 2 + width(&opened) <= inner {
@@ -4448,8 +4448,8 @@ fn pilot_tone(item: &Item) -> Tone {
 fn pilot_timer(pilot: &serde_json::Value, now_secs: i64) -> Option<String> {
     let started = pilot["started"].as_i64()?;
     Some(match pilot["ended"].as_i64() {
-        Some(ended) => format!("took {}", text::span(ended - started)),
-        None => format!("worked {}", text::span(now_secs - started)),
+        Some(ended) => format!("took {}", crate::ui::when::span(ended - started)),
+        None => format!("worked {}", crate::ui::when::span(now_secs - started)),
     })
 }
 

@@ -236,7 +236,7 @@ fn timed(mut cells: [Cell; 8], r: &Row) -> [Cell; 8] {
             && matches!(*look, "done" | "running" | "queued")
         {
             words.push(' ');
-            words.push_str(&crate::sidebar::text::span(time));
+            words.push_str(&crate::ui::when::span(time));
         }
     }
     cells

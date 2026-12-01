@@ -74,7 +74,7 @@ pub fn items(tabs: &[TabModel], r: &Rules) -> Vec<Item> {
             item.detail = if due {
                 format!("came due · {note}")
             } else {
-                format!("{} · {note}", text::until(at, r.now_ms))
+                format!("{} · {note}", crate::ui::when::until(at, r.now_ms))
             }
             .trim_end_matches(" · ")
             .to_string();

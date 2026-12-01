@@ -494,18 +494,6 @@ fn nodes<'a>(v: &'a Value, path: &str) -> Vec<&'a Value> {
         .unwrap_or_default()
 }
 
-/// When a comment was made, as `toLocaleString("en-US", { month: "short",
-/// day: "numeric", hour: "numeric", minute: "2-digit" })` wrote it: "Nov 6,
-/// 3:04 PM", in the local time zone.
-fn when(iso: &str) -> String {
-    match iso.parse::<jiff::Timestamp>() {
-        Ok(at) => crate::util::local_at_ms(at.as_millisecond())
-            .strftime("%b %-d, %-I:%M %p")
-            .to_string(),
-        Err(_) => String::new(),
-    }
-}
-
 /// A ticket as the page's parts: its facts, its description, sub-issues
 /// and comments, oldest first, the Markdown left for the page to draw.
 pub fn ticket_parts(issue: &Value) -> Parts {
@@ -555,7 +543,12 @@ pub fn ticket_parts(issue: &Value) -> Parts {
             let who = name(c, "/user/name")
                 .or_else(|| name(c, "/botActor/name"))
                 .unwrap_or_else(|| "Someone".into());
-            let at = when(c.get("createdAt").and_then(Value::as_str).unwrap_or(""));
+            let at = c
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+                .map(|t| crate::ui::when::stamp(t.as_millisecond(), &jiff::Zoned::now()))
+                .unwrap_or_default();
             out.push_str(&format!(
                 r#"<h4>{} <span style="color:#7d8590">{}</span></h4><div data-md="{}"></div>"#,
                 escape(&who),
@@ -763,6 +756,11 @@ mod tests {
         assert!(page.contains("&lt;b&gt;Bold&lt;/b&gt; &amp; co"));
         assert!(page.contains("<code>ENG-5</code> &lt;i&gt;x&lt;/i&gt;"));
         assert!(page.contains(r#"<h4>Bot "#) && page.contains(r#"<div data-md="1"></div>"#));
+        let made: jiff::Timestamp = "2026-11-06T15:04:00Z".parse().unwrap();
+        let stamp = crate::ui::when::stamp(made.as_millisecond(), &jiff::Zoned::now());
+        assert!(page.contains(&format!(
+            r#"<h4>Jo <span style="color:#7d8590">{stamp}</span>"#
+        )));
     }
 
     #[test]
