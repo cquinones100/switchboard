@@ -16,7 +16,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::views::ViewId;
-use crate::day::calendar::{self, CalEvent, Rsvp};
+use crate::day::calendar::{CalEvent, Rsvp};
 use crate::items::{Item, Target};
 use crate::mux::{PaneId, TabId};
 use crate::sidebar::model::{MergeState, TabModel, TabState};
@@ -291,7 +291,7 @@ fn slack_who(item: &Item) -> String {
 /// you (its name and path alone, since a note's words stay on the
 /// computer), and anything else by its title, words and link. A suggestion
 /// has none, and neither has a PR's CI, which has its CI loop.
-pub fn handoff(source: &str, item: &Item) -> Option<Handoff> {
+pub(crate) fn handoff(source: &str, item: &Item, ctx: &Ctx<'_>) -> Option<Handoff> {
     let link = match &item.target {
         Target::Url(u) => u.clone(),
         _ => String::new(),
@@ -386,7 +386,7 @@ fn free_key(out: &[Choice], keys: &[char]) -> char {
 /// (`ctx.to_tab`), each where the menu hasn't it yet; with
 /// `send_to_tab_submits` off (`ctx.to_tab_submits`), "Send it to a tab"
 /// pastes without sending and stands alone.
-fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx: &Ctx<'_>) {
+pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx: &Ctx<'_>) {
     let Some(h) = handoff.filter(|_| ctx.to_tab) else {
         return;
     };
@@ -1188,61 +1188,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                 ));
             }
         }
-        // Board 54's order: joining first, so Enter twice
-        // joins, then the answers its invitation takes, then the event in
-        // Google Calendar and its call's link.
-        ViewId::CALENDAR => {
-            let event: Option<CalEvent> = serde_json::from_value(item.data.clone()).ok();
-            if let Some(e) = event {
-                let meet = e
-                    .join
-                    .as_deref()
-                    .is_some_and(|j| j.contains("meet.google.com"));
-                if let Some(join) = &e.join {
-                    let label = if meet {
-                        "Join the Meet"
-                    } else {
-                        "Join its call"
-                    };
-                    out.push(choice('o', label, Do::Open(join.clone())));
-                }
-                let offered = calendar::rsvp_choices(&e);
-                for (r, key, label) in [
-                    (Rsvp::Yes, 'y', "Going"),
-                    (Rsvp::No, 'n', "Not going"),
-                    (Rsvp::Maybe, 'm', "Maybe"),
-                ] {
-                    if offered.contains(&r) {
-                        out.push(choice(key, label, Do::Rsvp(Box::new(e.clone()), r)));
-                    }
-                }
-                if let Some(link) = &e.link {
-                    out.push(choice(
-                        'g',
-                        "Open in Google Calendar",
-                        Do::Open(link.clone()),
-                    ));
-                }
-                if let Some(join) = &e.join {
-                    let label = if meet {
-                        "Copy the Meet link"
-                    } else {
-                        "Copy its call's link"
-                    };
-                    out.push(choice('c', label, Do::Copy(join.clone())));
-                }
-                for (i, r) in e.refs.iter().enumerate() {
-                    if let Some(url) = &r.url {
-                        out.push(choice(
-                            char::from_digit(i as u32 + 1, 10).unwrap_or('#'),
-                            format!("Read {} here", r.id),
-                            Do::ReadHere(url.clone()),
-                        ));
-                    }
-                }
-            }
-            add_hand_offs(&mut out, handoff("meeting", item), ctx);
-        }
         // A row of Reopen (boards 71 to 74): a closed tab reopened where it
         // was (a sealed review with its sealed try beside it), a past
         // session resumed in a new tab, a worktree no tab has open opened
@@ -1612,7 +1557,12 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
                 // source's line in the sidebar may cut.
                 // A meeting's tickets alone: its lines say what its own
                 // Enter did in the sidebar, which isn't this menu's first.
-                Some(ViewId::CALENDAR) => Some(item.detail.clone()).filter(|b| !b.is_empty()),
+                Some(view)
+                    if let Some(body) =
+                        super::mission_view::of(view).and_then(|own| own.notice_body(item)) =>
+                {
+                    Some(body).filter(|b| !b.is_empty())
+                }
                 Some(ViewId::CI | ViewId::PRS | ViewId::INBOX) => {
                     Some(whole(item)).filter(|b| !b.is_empty())
                 }
@@ -1919,7 +1869,7 @@ mod tests {
         let shown = [
             (ViewId::SLACK, &message),
             (ViewId::INBOX, &inbox),
-            (ViewId::CALENDAR, &event),
+            (crate::day::calendar_view::ID, &event),
             (ViewId::AUTOPILOT, &pilot),
         ];
         for (view, item) in shown {
@@ -2413,7 +2363,7 @@ mod tests {
         assert_eq!(
             choices[0].act,
             Do::ShowIn {
-                view: ViewId::CALENDAR,
+                view: crate::day::calendar_view::ID,
                 id: "m1".into()
             }
         );
@@ -2631,7 +2581,7 @@ mod tests {
         let event = Item::new("e1", "Standup").data(json!({
             "title": "Standup", "you": "yours",
             "join": "https://meet.google.com/abc", "link": "https://calendar.example/e" }));
-        let choices = item_choices(&ViewId::CALENDAR, &event, &[], &c);
+        let choices = item_choices(&crate::day::calendar_view::ID, &event, &[], &c);
         let labels: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(
             labels,

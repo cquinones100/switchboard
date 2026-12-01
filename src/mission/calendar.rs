@@ -1210,7 +1210,7 @@ mod tests {
 
     fn view(items: Vec<Item>) -> View {
         View {
-            id: ViewId::CALENDAR,
+            id: crate::day::calendar_view::ID,
             title: "Calendar".into(),
             data: ViewData {
                 items,

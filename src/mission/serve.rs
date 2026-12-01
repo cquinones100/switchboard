@@ -84,10 +84,6 @@ const REANSWER_AFTER: Duration = Duration::from_millis(400);
 /// keeps its rate.
 const BOXED_SPIN_MS: i64 = 500;
 
-/// How long the note items found for a Calendar event stand before
-/// they are read again.
-const CALENDAR_NOTES_EVERY: Duration = Duration::from_secs(5 * 60);
-
 /// The Inbox board's rows whose photos are asked for: this many around
 /// the chosen one, more than a screen shows, so the rows a scroll
 /// brings in have theirs.
@@ -214,9 +210,6 @@ enum ViewAct {
     /// yes, while they are still the ones its menu opened on (their words,
     /// `notice_group_words`).
     DismissGroup(String, Vec<String>),
-    /// The Calendar a day back or forward, or on today.
-    Day(i64),
-    Today,
 
     /// One of a view's own options (`MissionView::view_acts`).
     Own(ViewId, &'static str),
@@ -711,11 +704,11 @@ impl Server {
     /// Takes a client's mission control out of its overlay, leaving a blank
     /// one in its place, so it can be changed with the whole server at hand;
     /// `put_mission` puts it back.
-    fn take_mission(&mut self, client: ClientId) -> Option<Mission> {
+    pub(crate) fn take_mission(&mut self, client: ClientId) -> Option<Mission> {
         self.mission_mut(client).map(std::mem::take)
     }
 
-    fn put_mission(&mut self, client: ClientId, m: Mission) {
+    pub(crate) fn put_mission(&mut self, client: ClientId, m: Mission) {
         if let Some(slot) = self.mission_mut(client) {
             *slot = m;
         }
@@ -917,57 +910,6 @@ impl Server {
         out
     }
 
-    /// What the Calendar view in front draws beyond its items: the next
-    /// working day after the day shown, the note items that name the chosen
-    /// event or what it names (read off the task, kept a few minutes per
-    /// event), and the photos of who is going to it, those loaded.
-    fn calendar_extras(&mut self, m: &mut Mission) {
-        let Some(view) = m.current().filter(|v| v.id == ViewId::CALENDAR) else {
-            return;
-        };
-        let _ = view;
-        let today = util::ymd(&util::local_now());
-        let date = m.calendar_day.clone().unwrap_or(today);
-        m.snap.calendar_next = crate::day::calendar::next_day(
-            &self.part_mut::<crate::day::Day>().feed,
-            &date,
-            &m.snap.tz,
-        );
-        let Some(item) = m.chosen_item().cloned() else {
-            return;
-        };
-        let Ok(event) = serde_json::from_value::<crate::day::calendar::CalEvent>(item.data.clone())
-        else {
-            return;
-        };
-        // An attendee's photo sends their address to Linear or Slack, so
-        // only with its own setting on.
-        if settings::is_on(settings::Key::CALENDAR_PHOTOS) {
-            for who in super::calendar::people(&event) {
-                if let Some(photo) =
-                    self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
-                {
-                    m.snap.photos.insert(who, photo);
-                }
-            }
-        }
-        // The note items show in the pane beside the day.
-        let fresh = self
-            .mission
-            .calendar_notes
-            .get(&item.id)
-            .filter(|(at, _)| at.elapsed() < CALENDAR_NOTES_EVERY);
-        match fresh {
-            Some((_, lines)) => m.snap.calendar_notes = lines.clone(),
-            None => {
-                if let Some((_, lines)) = self.mission.calendar_notes.get(&item.id) {
-                    m.snap.calendar_notes = lines.clone();
-                }
-                self.read_calendar_notes(item.id.clone(), &event);
-            }
-        }
-    }
-
     /// What the Slack board in front draws beyond its items: the chosen
     /// message's thread and its pictures (`Day::slack_extras`), and the
     /// photos of the people it shows.
@@ -1087,29 +1029,6 @@ impl Server {
             Some(shot)
         });
         m.snap.reopen_shot = shot;
-    }
-
-    /// Reads, off the task, the note items that name an event or what it
-    /// names, one read at a time; local alone, never sent.
-    fn read_calendar_notes(&mut self, id: String, event: &crate::day::calendar::CalEvent) {
-        if self.mission.calendar_notes_busy || tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        self.mission.calendar_notes_busy = true;
-        let title = event.title.clone();
-        // Each ticket or PR by its id and by its link, which a note may
-        // name it by instead.
-        let refs: Vec<String> = event
-            .refs
-            .iter()
-            .flat_map(|r| std::iter::once(r.id.clone()).chain(r.url.clone()))
-            .collect();
-        let tx = self.tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let dir = crate::notes::store::notes_dir();
-            let lines = super::calendar::notes_naming(&dir, &title, &refs);
-            let _ = tx.send(Event::Mission(MissionEvent::CalendarNotes(id, lines)));
-        });
     }
 
     /// What the Inbox board in front draws beyond its items: the photos of
@@ -1379,7 +1298,7 @@ impl Server {
         // filter leaves.
         let slack_work: Vec<View> = if m.current().is_some_and(|v| v.id == ViewId::SLACK) {
             all.iter()
-                .filter(|v| matches!(v.id, ViewId::CALENDAR | ViewId::TICKETS))
+                .filter(|v| matches!(v.id, crate::day::calendar_view::ID | ViewId::TICKETS))
                 .cloned()
                 .collect()
         } else {
@@ -1390,21 +1309,11 @@ impl Server {
         if let Some(v) = all.iter().find(|v| v.id == ViewId::SLACK) {
             m.slack_all = v.data.items.iter().map(|i| i.id.clone()).collect();
         }
-        // The Calendar on another day than today, from the feed's days.
-        if let Some(date) = m.calendar_day.clone() {
-            let now_z = util::local_now();
-            match crate::day::calendar::other_day_view(
-                &self.part_mut::<crate::day::Day>().feed,
-                &date,
-                &now_z,
-            ) {
-                Ok(data) if date != util::ymd(&now_z) => {
-                    if let Some(v) = all.iter_mut().find(|v| v.id == ViewId::CALENDAR) {
-                        v.loaded = true;
-                        v.data = data;
-                    }
-                }
-                _ => m.calendar_day = None,
+        // What a view shows this client of its own (the Calendar on
+        // another day than today).
+        for v in all.iter_mut() {
+            if let Some(own) = mission_view::of(v.id) {
+                own.for_client(self, &mut m, v);
             }
         }
         // A picker lists every repository's rows, whatever the map folds.
@@ -1714,7 +1623,9 @@ impl Server {
         if follow && let Some(own) = front {
             own.chosen_moved(&mut m);
         }
-        self.calendar_extras(&mut m);
+        if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+            own.extras(self, &mut m);
+        }
         self.inbox_extras(&mut m);
         self.slack_board_extras(&mut m);
         self.reopen_extras(&mut m);
@@ -1813,11 +1724,14 @@ impl Server {
 
     /// Going to a view asks its source again, as the daemon's `cameTo` did.
     fn mission_came_to(&mut self, id: &ViewId) {
+        if let Some(own) = mission_view::of(*id) {
+            return own.came_to(self);
+        }
         match *id {
             ViewId::INBOX => self.came_to_view(crate::sources::INBOX),
             ViewId::CI => self.came_to_view(crate::sources::CI),
             ViewId::LANDING => self.came_to_view(crate::sources::LANDING),
-            ViewId::CALENDAR => self.with(|p: &mut crate::day::Day, ctx| p.calendar_opened(ctx)),
+
             ViewId::SETTINGS => self.work_out_landing(),
             ViewId::SLACK => self.with(|p: &mut crate::day::Day, ctx| p.slack_opened(ctx)),
             ViewId::WORK_MAP => {
@@ -2017,11 +1931,6 @@ impl Server {
                 let loaded = views::loaded(&data);
                 out.push(view(own.id(), own.title(), data, loaded));
             }
-        }
-        if on(settings::Key::VIEW_CALENDAR) {
-            let d = self.part_mut::<crate::day::Day>().calendar.clone();
-            let loaded = views::loaded(&d);
-            out.push(view(ViewId::CALENDAR, "Calendar", d, loaded));
         }
 
         if on(settings::Key::VIEW_SLACK) {
@@ -2618,21 +2527,11 @@ impl Server {
         };
         // Any key puts out what the mouse lit.
         m.hover = None;
-        // A key pressed with the Calendar view in front, whole and on
-        // today, is the calendar looked at: what it shows is seen.
-        // Its cell among several views leaves events out, so isn't the
-        // whole day looked at.
-        let looked = m.current().is_some_and(|v| v.id == ViewId::CALENDAR)
-            && m.grid.is_none()
-            && m.calendar_day.is_none()
-            && m.filter.as_ref().is_none_or(|f| f.typed().is_empty())
-            && settings::is_on(settings::Key::CALENDAR_CHANGES)
-            && self.notices.contains_key("calendar");
-        if looked {
-            self.with(|p: &mut crate::day::Day, ctx| p.calendar_looked_at(ctx));
+        if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+            own.keyed(self, &m);
         }
         let view = m.view;
-        let only_moving = !looked && only_moves(&m, key);
+        let only_moving = only_moves(&m, key);
         // A key that leaves the view and its cursor where they were (its
         // menu, the keys' help) leaves its newest still to be chosen.
         let (cursor, waiting) = (m.cursor, m.at_top);
@@ -2917,10 +2816,7 @@ impl Server {
         if Self::slack_board_key(m, k) {
             return;
         }
-        if let Some(by) = calendar_key(m, k) {
-            self.calendar_day_step(client, m, by);
-            return;
-        }
+
         let count = match m.current() {
             Some(v) => v.data.items.len(),
             None => m.order().len(),
@@ -3190,27 +3086,6 @@ impl Server {
             if let Some(note) = m.note {
                 self.say(Some(client), &note);
             }
-        }
-    }
-
-    fn calendar_day_step(&mut self, client: ClientId, m: &mut Mission, by: i64) {
-        let now = util::local_now();
-        match calendar_step(
-            &self.part_mut::<crate::day::Day>().feed,
-            m.calendar_day.as_deref(),
-            by,
-            &now,
-        ) {
-            Ok(day) => {
-                m.calendar_day = day;
-                m.cursor = 0;
-                m.side = None;
-                // A keycap's focus was for the event left behind.
-                if matches!(m.focus, Some(Focus::Key(_))) {
-                    m.focus = Some(Focus::Item);
-                }
-            }
-            Err(why) => self.say(Some(client), &why),
         }
     }
 
@@ -3942,7 +3817,7 @@ impl Server {
             item.title.clone()
         };
         // A calendar event's choices keep their keys, unshown (board 54).
-        let keyed = *view == ViewId::CALENDAR;
+        let keyed = mission_view::of(*view).is_some_and(|own| own.menu_keyed());
         self.mission_menu(
             client,
             title,
@@ -4138,11 +4013,6 @@ impl Server {
                     }
                     add("Stop working the note", ViewAct::Pilot(Act::Stop));
                 }
-            }
-            Some(ViewId::CALENDAR) if view.as_ref().is_some_and(|v| v.data.setup.is_none()) => {
-                add("Go to today", ViewAct::Today);
-                add("The day before", ViewAct::Day(-1));
-                add("The day after", ViewAct::Day(1));
             }
 
             Some(ViewId::REOPEN) => {
@@ -4415,12 +4285,6 @@ impl Server {
                 m.cursor = 0;
             }
             ViewAct::Alone => toggle_alone(&mut m),
-            ViewAct::Day(by) => self.calendar_day_step(client, &mut m, by),
-            ViewAct::Today => {
-                m.calendar_day = None;
-                m.cursor = 0;
-                m.side = None;
-            }
 
             ViewAct::FoldGroup(group, fold) => {
                 // The cursor stays on its heading, where the view lists it
@@ -7829,30 +7693,6 @@ fn choose_check(m: &mut Mission, n: Option<usize>) {
     }
 }
 
-/// The day `by` days from the one the Calendar shows (`None` is today):
-/// `None` for today, else its date while the feed was read for it; `Err`
-/// says why it can't be shown.
-fn calendar_step(
-    feed: &crate::day::calendar::Feed,
-    shown: Option<&str>,
-    by: i64,
-    now: &jiff::Zoned,
-) -> Result<Option<String>, String> {
-    let today = now.date();
-    let from = shown
-        .and_then(|d| d.parse::<jiff::civil::Date>().ok())
-        .unwrap_or(today);
-    let to = from
-        .checked_add(jiff::Span::new().days(by))
-        .map_err(|e| e.to_string())?;
-    if to == today {
-        return Ok(None);
-    }
-    let date = to.to_string();
-    crate::day::calendar::other_day_view(feed, &date, now)?;
-    Ok(Some(date))
-}
-
 /// Whether the Reminders view is in front, drawn as its month.
 /// What the context-menu key (S-F10) presses in mission control, as a right
 /// click opens: Enter, the chosen item's menu, or with none chosen m, the
@@ -8020,24 +7860,6 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
     }
 }
 
-/// The Calendar's own keys, with its day drawn: `h` and `l` move a day
-/// (`j` and `k` still walk every event), the days back or forward they
-/// move. What acts on the chosen event is in its menu, which Enter opens.
-fn calendar_key(m: &Mission, k: Key) -> Option<i64> {
-    // A day shown as a list (an empty one the feed failed since, today or
-    // another) still moves a day, or there would be no way past it.
-    m.current()
-        .filter(|v| v.id == ViewId::CALENDAR && v.data.setup.is_none())?;
-    if !plain(&k) {
-        return None;
-    }
-    match k.code {
-        KeyCode::Char('h') | KeyCode::Left => Some(-1),
-        KeyCode::Char('l') | KeyCode::Right => Some(1),
-        _ => None,
-    }
-}
-
 /// What a key does in the CI view, before mission control's
 /// own keys: `j` and `k` move through the PRs and their failed checks'
 /// lines. What acts on the chosen check is in its menu, which Enter opens.
@@ -8140,7 +7962,6 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     // takes its snapshot again.
     if m.current().is_some_and(|v| {
         mission_view::of(v.id).is_some_and(|own| own.moves_prepare(v))
-            || v.id == ViewId::CALENDAR
             || super::render::slack_board_shown(v)
     }) {
         return false;
@@ -9146,122 +8967,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn calendar_mission() -> Mission {
-        let event = |id: &str, title: &str, h: i64, extra: serde_json::Value| {
-            let mut data = serde_json::json!({
-                "title": title, "id": id, "you": "not answered",
-                "start": format!("2026-11-02T{h:02}:00:00Z"),
-                "end": format!("2026-11-02T{h:02}:30:00Z"),
-            });
-            if let (Some(d), Some(x)) = (data.as_object_mut(), extra.as_object()) {
-                d.extend(x.clone());
-            }
-            Item::new(id, title).data(data)
-        };
-        let view = View {
-            id: ViewId::CALENDAR,
-            title: "Calendar".into(),
-            data: ViewData {
-                items: vec![
-                    event(
-                        "g1",
-                        "Standup",
-                        9,
-                        serde_json::json!({ "join": "https://meet.google.com/x" }),
-                    ),
-                    event("g2", "Review", 10, serde_json::json!({ "you": "yours" })),
-                ],
-                at: Some(1),
-                ..ViewData::default()
-            },
-            loaded: true,
-        };
-        let mut m = mission(0, vec![view]);
-        m.view = 1;
-        m
-    }
-
-    #[test]
-    fn the_calendars_keys_move_a_day_and_leave_its_actions_to_its_menu() {
-        let key = |c: char| Key::new(KeyCode::Char(c), Mods::NONE);
-        let m = calendar_mission();
-        assert_eq!(calendar_key(&m, key('l')), Some(1));
-        assert_eq!(calendar_key(&m, key('h')), Some(-1));
-        assert!(
-            calendar_key(&m, key('j')).is_none(),
-            "j walks the events, as everywhere"
-        );
-        assert_eq!(row_step(&m, 1), 1, "j moves to the next event, not joining");
-        for c in ['o', 'y', 'n', 'm'] {
-            assert_eq!(calendar_key(&m, key(c)), None, "{c} is in the event's menu");
-        }
-    }
-
-    #[test]
-    fn h_and_l_move_a_day_through_the_feeds_days_and_say_why_not_past_them() {
-        use crate::day::calendar::{Feed, SavedDay};
-        let now = jiff::civil::date(2026, 11, 2)
-            .at(12, 0, 0, 0)
-            .to_zoned(jiff::tz::TimeZone::UTC)
-            .unwrap();
-        let alone = Feed::default();
-        let said = calendar_step(&alone, None, 1, &now).unwrap_err();
-        assert!(said.starts_with("Only today is saved"), "{said}");
-        let mut feed = Feed::default();
-        for date in ["2026-11-01", "2026-11-02", "2026-11-03"] {
-            feed.days.insert(
-                date.into(),
-                SavedDay {
-                    date: date.into(),
-                    ..SavedDay::default()
-                },
-            );
-        }
-        assert_eq!(
-            calendar_step(&feed, None, 1, &now),
-            Ok(Some("2026-11-03".into()))
-        );
-        assert_eq!(
-            calendar_step(&feed, Some("2026-11-03"), -1, &now),
-            Ok(None),
-            "back to today"
-        );
-        assert_eq!(
-            calendar_step(&feed, None, -1, &now),
-            Ok(Some("2026-11-01".into()))
-        );
-        let mut m = calendar_mission();
-        m.snap.views[0].data.items.clear();
-        m.snap.views[0].data.error = Some("Google answered 500".into());
-        assert_eq!(
-            calendar_key(&m, Key::new(KeyCode::Char('l'), Mods::NONE)),
-            Some(1),
-            "an empty today the feed failed since moves on too"
-        );
-        m.calendar_day = Some("2026-11-03".into());
-        m.snap.views[0].data.items.clear();
-        m.snap.views[0].data.error = Some("Google answered 500".into());
-        assert_eq!(
-            calendar_key(&m, Key::new(KeyCode::Char('h'), Mods::NONE)),
-            Some(-1),
-            "an empty day the feed failed since still moves back"
-        );
-        let mut gone = feed.clone();
-        gone.take(crate::day::calendar::Fetched::NoAddress, 2);
-        assert!(
-            calendar_step(&gone, None, 1, &now)
-                .unwrap_err()
-                .starts_with("Only today"),
-            "an address taken away takes its days with it"
-        );
-        let past = calendar_step(&feed, Some("2026-11-03"), 1, &now).unwrap_err();
-        assert!(past.contains("two weeks ahead"), "{past}");
-        // A feed failing since says so on the other days too.
-        feed.failed("Google answered 500".into(), 1);
-        let other = crate::day::calendar::other_day_view(&feed, "2026-11-03", &now).unwrap();
-        assert_eq!(other.error.as_deref(), Some("Google answered 500"));
-    }
-
     fn mission(tabs: usize, views: Vec<View>) -> Mission {
         let mut m = Mission::new();
         m.snap.tabs = (1..=tabs)
@@ -9797,7 +9502,7 @@ mod tests {
             vec![
                 view(ViewId::NOTIFICATIONS, "Notifications"),
                 view(ViewId::WORK_MAP, "Work map"),
-                view(ViewId::CALENDAR, "Calendar"),
+                view(crate::day::calendar_view::ID, "Calendar"),
                 view(ViewId::PRS, "PRs"),
                 view(ViewId::CI, "CI"),
                 view(ViewId::SETTINGS, "Settings"),

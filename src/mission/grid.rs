@@ -457,7 +457,7 @@ fn draw_cell(
             Some(v) if v.id == crate::usage::usage_view::ID && v.loaded => {
                 usage(m, v, w, h, &mut lines, &mut hits, &mut meters)
             }
-            Some(v) if v.id == ViewId::CALENDAR && super::calendar::is_day(v) => {
+            Some(v) if v.id == crate::day::calendar_view::ID && super::calendar::is_day(v) => {
                 calendar(m, v, w, h, &mut lines, &mut hits)
             }
             _ => {
@@ -505,7 +505,7 @@ fn label(m: &Mission, view: Option<&View>, w: usize, focused: bool) -> Line {
     let mut title = view.map_or("Tabs", views::bar_title).to_uppercase();
     // The Calendar on another day than today names it.
     if let Some(day) = view
-        .filter(|v| v.id == ViewId::CALENDAR)
+        .filter(|v| v.id == crate::day::calendar_view::ID)
         .and(m.calendar_day.as_deref())
         .and_then(|d| d.parse::<jiff::civil::Date>().ok())
     {
@@ -513,7 +513,8 @@ fn label(m: &Mission, view: Option<&View>, w: usize, focused: bool) -> Line {
         title = format!("{title} · {day}");
     }
     // Another day than today counts its events, none of them "left".
-    let other_day = m.calendar_day.is_some() && view.is_some_and(|v| v.id == ViewId::CALENDAR);
+    let other_day =
+        m.calendar_day.is_some() && view.is_some_and(|v| v.id == crate::day::calendar_view::ID);
     let words = match view.filter(|_| other_day) {
         Some(v) => {
             let n = v
@@ -567,7 +568,7 @@ pub fn hidden(view: &View, item: &crate::items::Item, rows: usize, today: bool) 
             .columns()
             .and_then(|c| c.last())
             .is_some_and(|week| item.group.as_deref() == Some(*week)),
-        ViewId::CALENDAR if super::calendar::is_day(view) => {
+        crate::day::calendar_view::ID if super::calendar::is_day(view) => {
             (today && item.state == State::Idle) || item.group.as_deref() == Some("All day")
         }
         crate::usage::usage_view::ID if view.loaded => {
@@ -1073,7 +1074,7 @@ mod tests {
         m.snap.now_secs = 1_767_268_800; // 2026-01-01 12:00 UTC
         m.snap.views = vec![
             view(
-                ViewId::CALENDAR,
+                crate::day::calendar_view::ID,
                 "Calendar",
                 vec![
                     event(
@@ -1234,7 +1235,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::CALENDAR)
+            .find(|v| v.id == crate::day::calendar_view::ID)
             .unwrap();
         calendar.data.error = Some("Out of date: the feed failed".into());
         let (lines, ..) = drawn(&mut stale, 125, 24);

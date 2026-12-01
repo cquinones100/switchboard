@@ -2022,7 +2022,7 @@ fn from_your_work(messages: &[Said], look: &Look, w: usize) -> Vec<Vec<Run>> {
     let events: Vec<(String, String)> = look
         .work
         .iter()
-        .filter(|v| v.id == ViewId::CALENDAR)
+        .filter(|v| v.id == crate::day::calendar_view::ID)
         .flat_map(|v| v.data.items.iter())
         .filter_map(|i| {
             serde_json::from_value::<crate::day::calendar::CalEvent>(i.data.clone()).ok()

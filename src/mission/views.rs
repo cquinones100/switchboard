@@ -56,7 +56,6 @@ pub struct ViewId(&'static str);
 impl ViewId {
     pub const NOTIFICATIONS: ViewId = ViewId("notifications");
     pub const WORK_MAP: ViewId = ViewId("work-map");
-    pub const CALENDAR: ViewId = ViewId("calendar");
 
     pub const SLACK: ViewId = ViewId("slack");
     /// The tabs closed and the past Claude sessions (src/usage/reopen.rs).
@@ -174,7 +173,7 @@ impl ViewId {
     /// Every view but the plugins', in mission control's order.
     pub const BUILT_IN: &[ViewId] = &[
         ViewId::NOTIFICATIONS,
-        ViewId::CALENDAR,
+        crate::day::calendar_view::ID,
         crate::mission::reminders::ID,
         ViewId::SLACK,
         ViewId::REOPEN,
@@ -201,7 +200,6 @@ impl ViewId {
         match *self {
             ViewId::NOTIFICATIONS => "Notifications",
             ViewId::WORK_MAP => "Work map",
-            ViewId::CALENDAR => "Calendar",
 
             ViewId::SLACK => "Slack",
             ViewId::REOPEN => "Reopen",
@@ -251,7 +249,6 @@ impl ViewId {
             id if let Some(v) = super::mission_view::of(id) => v.about(),
             ViewId::NOTIFICATIONS => "the sidebar's notifications, each one whole",
             ViewId::WORK_MAP => "every piece of work in your repositories",
-            ViewId::CALENDAR => "today's meetings",
 
             ViewId::SLACK => "what is new for you on Slack",
             ViewId::REOPEN => "closed tabs, past sessions and worktrees with no tab",
@@ -279,9 +276,6 @@ impl ViewId {
             }
             ViewId::WORK_MAP => {
                 "M-j's picker: a row for each open tab, with its ticket and where its PR stands. Enter goes to it."
-            }
-            ViewId::CALENDAR => {
-                "Today laid out as Google Calendar's Day view, read from its iCal feed every five minutes, else from what /today last saved. Enter joins a call or answers an invitation. Settings' \"Calendar\" (view_calendar)."
             }
 
             ViewId::SLACK => {
@@ -325,7 +319,6 @@ impl ViewId {
             id if let Some(v) = super::mission_view::of(id) => v.tags(),
             ViewId::NOTIFICATIONS => &["mission", "notifications"],
             ViewId::WORK_MAP => &["mission", "worktree"],
-            ViewId::CALENDAR => &["mission", "calendar"],
 
             ViewId::SLACK => &["mission", "slack"],
             ViewId::REOPEN => &["mission", "tabs", "claude", "reopen"],
@@ -374,7 +367,6 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::PRS => (Group::Code, 0),
         ViewId::TICKETS => (Group::Code, 1),
         ViewId::CI => (Group::Code, 2),
-        ViewId::CALENDAR => (Group::Day, 0),
 
         ViewId::SLACK => (Group::Day, 2),
         ViewId::INBOX => (Group::Day, 3),
@@ -1534,7 +1526,7 @@ pub fn count_words(view: Option<&View>, tabs: usize) -> String {
             let spent = crate::usage::charts::model_of(items).map_or(0.0, |m| m.today.total);
             format!("${spent:.2} today")
         }
-        ViewId::CALENDAR => {
+        crate::day::calendar_view::ID => {
             let left = items
                 .iter()
                 .filter(|i| {
@@ -1647,7 +1639,7 @@ mod tests {
         assert_eq!(count_words(Some(&usage), 0), "$8.41 today");
         let event = |n: u32, state: crate::items::State| Item::new(n.to_string(), "e").state(state);
         let calendar = view(
-            ViewId::CALENDAR,
+            crate::day::calendar_view::ID,
             vec![
                 event(1, crate::items::State::Idle),
                 event(2, crate::items::State::Active),
@@ -1671,7 +1663,7 @@ mod tests {
         let views = vec![
             v(ViewId::NOTIFICATIONS, "Notifications"),
             v(ViewId::WORK_MAP, "Work map"),
-            v(ViewId::CALENDAR, "Calendar"),
+            v(crate::day::calendar_view::ID, "Calendar"),
             v(ViewId::REOPEN, "Reopen"),
             v(ViewId::LANDING, "Landing"),
             v(ViewId::SETTINGS, "Settings"),

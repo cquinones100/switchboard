@@ -35,6 +35,7 @@
 //!   calls.
 
 pub mod calendar;
+pub mod calendar_view;
 pub mod changes;
 pub mod ical;
 pub mod new_notes;

@@ -147,6 +147,16 @@ pub trait MissionView: Sync {
     /// What it asks for while a client shows it, such as a reading only
     /// it needs.
     fn while_shown(&self, _s: &mut Server) {}
+    /// What going to it asks again of its source.
+    fn came_to(&self, _s: &mut Server) {}
+    /// What it shows a client in place of what every client shares, by
+    /// what that client chose (another day than today), before the filter.
+    fn for_client(&self, _s: &mut Server, _m: &mut Mission, _v: &mut View) {}
+    /// What it draws beyond its items while in front, read from the server
+    /// into the client's snapshot (`Snapshot`).
+    fn extras(&self, _s: &mut Server, _m: &mut Mission) {}
+    /// A key pressed with it in front, before anything takes the key.
+    fn keyed(&self, _s: &mut Server, _m: &Mission) {}
     fn draw(&self, view: &View, m: &Mission, c: Canvas<'_>);
     /// What `i` says while its pane is in the list's place.
     fn back_label(&self) -> &'static str {
@@ -172,6 +182,15 @@ pub trait MissionView: Sync {
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice>;
     /// Whether a notification from it shows its whole text in its menu.
     fn notice_whole(&self) -> bool {
+        false
+    }
+    /// What a notification from it shows above its menu's choices, when
+    /// neither its whole text nor what the view shows of its item.
+    fn notice_body(&self, _item: &Item) -> Option<String> {
+        None
+    }
+    /// Whether its items' menus keep their keys, unshown.
+    fn menu_keyed(&self) -> bool {
         false
     }
     /// What the notifications' history says an option of an item's menu
@@ -204,6 +223,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &crate::usage::usage_view::UsageView,
         &super::keys_view::KeysView,
         &super::reminders::RemindersView,
+        &crate::day::calendar_view::CalendarView,
     ]
 }
 

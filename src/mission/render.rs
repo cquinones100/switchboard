@@ -5117,8 +5117,20 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             };
             with_acts(&[("jk", "move"), hl], ACTS, VIEW, &keys)
         }
-        ViewId::LANDING => with_acts(&[("jk", "move")], ACTS, VIEW, &[]),
-        ViewId::CALENDAR => with_acts(&[("jk", "events"), ("hl", "day")], ACTS, VIEW, &[]),
+        ViewId::LANDING => {
+            let narrow = (m.laid().0 as usize) < LANDING_OUTPUT_AT;
+            let output = m
+                .chosen_item()
+                .is_some_and(|i| i.data["landing"]["record"]["output"].is_object());
+            let rest: &[(&str, &str)] = match (narrow && output, m.alone.contains(&ViewId::LANDING))
+            {
+                (true, true) => &[("i", "back to the list")],
+                (true, false) => &[("i", "its last output")],
+                _ => &[],
+            };
+            with_acts(&[("jk", "move")], ACTS, VIEW, rest)
+        }
+
         ViewId::AUTOPILOT if pilot_board_shown(view, m.laid().0 as usize) => with_acts(
             &[("hl", "column"), ("jk", "move")],
             ACTS,
@@ -5890,26 +5902,6 @@ pub(super) fn body(
                 lines.extend(board);
                 hits.extend(at);
                 meters.extend(images);
-            } else if v.id == ViewId::CALENDAR && super::calendar::is_day(v) {
-                let look = super::calendar::Look {
-                    cols,
-                    rows: rows.saturating_sub(1 + lines.len()),
-                    cursor: usize::try_from(m.cursor).ok(),
-                    tz: &snap.tz,
-                    now_ms: snap.now_secs * 1000,
-                    theme,
-                    top_row: lines.len(),
-                    caps: snap.caps,
-                    date: m.calendar_day.as_deref().and_then(|d| d.parse().ok()),
-                    next: snap.calendar_next.as_ref(),
-                    work: &snap.views,
-                    notes: &snap.calendar_notes,
-                    side_top: m.side_top(),
-                };
-                let (day, at, avatars) = super::calendar::day(v, &look);
-                lines.extend(day);
-                hits.extend(at);
-                meters.extend(avatars);
             } else {
                 list(v, cols, rows, m, 0, lines, hits);
             }
@@ -7090,7 +7082,7 @@ pub(crate) mod tests {
             assert!(has(&pairs, "Enter", "actions") && has(&pairs, "m", "view actions"));
             for id in [
                 ViewId::REOPEN,
-                ViewId::CALENDAR,
+                crate::day::calendar_view::ID,
                 ViewId::SETTINGS,
                 crate::mission::keys_view::ID,
                 ViewId::NOTIFICATIONS,
