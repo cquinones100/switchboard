@@ -58,7 +58,6 @@ impl ViewId {
     pub const WORK_MAP: ViewId = ViewId("work-map");
 
     pub const PRS: ViewId = ViewId("prs");
-    pub const CI: ViewId = ViewId("ci");
     pub const LANDING: ViewId = ViewId("landing");
     /// Autopilot's own view (src/autopilot/view.rs).
     pub const AUTOPILOT: ViewId = ViewId("autopilot");
@@ -172,7 +171,7 @@ impl ViewId {
         crate::day::slack_view::ID,
         crate::usage::reopen_view::ID,
         ViewId::PRS,
-        ViewId::CI,
+        crate::mission::ci_view::ID,
         ViewId::LANDING,
         ViewId::AUTOPILOT,
         #[cfg(feature = "routines")]
@@ -196,7 +195,6 @@ impl ViewId {
             ViewId::WORK_MAP => "Work map",
 
             ViewId::PRS => "PRs",
-            ViewId::CI => "CI",
             ViewId::LANDING => "Landing",
             ViewId::AUTOPILOT => "Autopilot",
             ViewId::TICKETS => "Tickets",
@@ -241,7 +239,6 @@ impl ViewId {
             ViewId::WORK_MAP => "every piece of work in your repositories",
 
             ViewId::PRS => "your pull requests by where they stand",
-            ViewId::CI => "your pull requests failing, running and passing",
             ViewId::LANDING => {
                 "what is landing in each repository, its landing queue or merge queue, and which tabs have them"
             }
@@ -266,9 +263,6 @@ impl ViewId {
 
             ViewId::PRS => {
                 "Columns Draft, In review, Changes asked, Approved, Landing (each PR's place in its repository's way) and Merged in the last 7 days, from the repositories your tabs are in, with checks and reviews. Needs GitHub; Settings' \"PR board\" (pr_board)."
-            }
-            ViewId::CI => {
-                "Failing, running and passing, each failed check with the log line that says why; the chosen check's failing step beside, l its whole log, o its tab, M-r the browser. Enter starts a CI loop on it. Needs GitHub; Settings' \"CI\" (view_ci)."
             }
             ViewId::LANDING => {
                 "There only while something lands. A landing queue's row moves up, down or out from its menu; merge queues are asked of GitHub and hold everyone's PRs. Settings' \"Landing view\" (view_landing)."
@@ -295,7 +289,6 @@ impl ViewId {
             ViewId::WORK_MAP => &["mission", "worktree"],
 
             ViewId::PRS => &["mission", "github", "pr"],
-            ViewId::CI => &["mission", "github", "ci"],
             ViewId::LANDING => &["mission", "queue", "landing"],
             ViewId::AUTOPILOT => &["mission", "autopilot"],
             ViewId::TICKETS => &["mission", "linear", "ticket"],
@@ -336,7 +329,6 @@ fn place(id: &ViewId) -> (Group, u8) {
 
         ViewId::PRS => (Group::Code, 0),
         ViewId::TICKETS => (Group::Code, 1),
-        ViewId::CI => (Group::Code, 2),
 
         ViewId::NOTIFICATIONS => (Group::Day, 4),
 
@@ -429,7 +421,6 @@ pub fn grouped(id: &ViewId) -> bool {
             crate::mission::settings_view::ID
                 | ViewId::LANDING
                 | ViewId::AUTOPILOT
-                | ViewId::CI
                 | ViewId::NOTIFICATIONS
         )
 }

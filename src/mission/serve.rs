@@ -33,8 +33,6 @@ use crate::sidebar::history::Sidebar;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-
 use super::answer::AnswerBox;
 use super::ask::Ask;
 use super::busy::Busy;
@@ -1018,7 +1016,7 @@ impl Server {
                 || matches!(
                 *id,
                 ViewId::AUTOPILOT
-                    | ViewId::CI
+
 
                     | ViewId::LANDING
 
@@ -1284,7 +1282,6 @@ impl Server {
             return own.came_to(self);
         }
         match *id {
-            ViewId::CI => self.came_to_view(crate::sources::CI),
             ViewId::LANDING => self.came_to_view(crate::sources::LANDING),
 
             ViewId::WORK_MAP => {
@@ -1471,7 +1468,6 @@ impl Server {
 
         for (id, name, title) in [
             (ViewId::PRS, crate::sources::PRS, "PRs"),
-            (ViewId::CI, crate::sources::CI, "CI"),
             (ViewId::LANDING, crate::sources::LANDING, "Landing"),
             (ViewId::TICKETS, crate::sources::TICKETS, "Tickets"),
         ] {
@@ -1501,9 +1497,7 @@ impl Server {
                 if id == ViewId::PRS {
                     d.items = self.landing_prs(d.items);
                 }
-                if id == ViewId::CI {
-                    d.items = views::ci_sections(&self.ci_with_landing(d.items));
-                }
+
                 let loaded = views::loaded(&d);
                 out.push(view(id, title, d, loaded));
             }
@@ -2270,7 +2264,7 @@ impl Server {
         if alone_key(m, k) {
             return;
         }
-        if self.own_key(client, m, k) || ci_key(m, k) {
+        if self.own_key(client, m, k) {
             return;
         }
 
@@ -3018,10 +3012,9 @@ impl Server {
             return;
         }
 
-        // The CI view's menu is for the failed check chosen under its PR.
-        let item = match m.chosen_check() {
-            Some(n) if view.id == ViewId::CI => with_check(item, n),
-            _ => item,
+        let item = match mission_view::of(view.id) {
+            Some(own) => own.menu_item(m, item),
+            None => item,
         };
         // What its item's menu is opened among (the Slack board's one
         // section).
@@ -4722,27 +4715,9 @@ impl Server {
         }
     }
 
-    /// A CI job's log in a pane beside the one you're in, in place of one
-    /// read there before, paged from `line` (its failing step's first) or
-    /// else from its end (`switchboard view --log --repo --job`), as the CI
-    /// view's "Read the failing log" showed it in a popup with `less +G`:
-    /// the copy the lookup kept, else GitHub's, and GitHub's again on r and
-    /// on M-p's "Read this view again".
-    fn read_ci_log(&mut self, client: ClientId, repo: &str, job: &str, line: Option<usize>) {
-        let mut args = vec!["view".to_string(), "--log".into()];
-        args.extend(line.map(|n| format!("+{n}")));
-        args.extend([
-            "--repo".into(),
-            repo.to_string(),
-            "--job".into(),
-            job.to_string(),
-        ]);
-        self.page_beside(client, crate::views::again::CI_LOG, args);
-    }
-
     /// `switchboard <args>` paging in a pane beside the one you're in,
     /// marked `mark`, in place of one with that mark read there before.
-    fn page_beside(&mut self, client: ClientId, mark: &str, args: Vec<String>) {
+    pub(crate) fn page_beside(&mut self, client: ClientId, mark: &str, args: Vec<String>) {
         self.mission_close(client);
         let Some(pane) = self.current_pane(client) else {
             return;
@@ -5749,7 +5724,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 Spot::Check(i, n) if i == m.cursor && m.chosen_check() == Some(n) => Then::Enter,
                 Spot::Check(i, n) => {
                     m.cursor = i;
-                    choose_check(m, Some(n));
+                    super::ci_view::choose_check(m, Some(n));
                     Then::Prepare
                 }
                 Spot::Key(k) => Then::Press(k),
@@ -5773,7 +5748,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 Spot::Index(i) => {
                     m.cursor = i;
                     m.at_top = false;
-                    choose_check(m, None);
+                    super::ci_view::choose_check(m, None);
                     chosen_moved(m);
                     Then::Prepare
                 }
@@ -5846,14 +5821,14 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
             // reaches it rather than a focused pane.
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
-            choose_check(m, None);
+            super::ci_view::choose_check(m, None);
             chosen_moved(m);
             true
         }
         Some(Spot::Check(i, n)) => {
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
-            choose_check(m, Some(n));
+            super::ci_view::choose_check(m, Some(n));
             true
         }
         Some(Spot::Side(_)) | None if !on_bar && !on_footer => false,
@@ -5884,22 +5859,6 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
 
 // ── Moving about ────────────────────────────────────────────────────────────
 
-/// Chooses the chosen CI item's failed check `n`, or its own row with
-/// none; the pane beside starts again where it shows that check's line
-/// that says why.
-fn choose_check(m: &mut Mission, n: Option<usize>) {
-    let chosen = m.chosen_item().and_then(|item| {
-        let key = views::ci_check_key(views::ci_checks(item).get(n?)?);
-        Some((item.id.clone(), key))
-    });
-    let was = m.chosen_check();
-    m.ci_check = chosen;
-    if m.chosen_check() != was {
-        m.side = None;
-    }
-}
-
-/// Whether the Reminders view is in front, drawn as its month.
 /// What the context-menu key (S-F10) presses in mission control, as a right
 /// click opens: Enter, the chosen item's menu, or with none chosen m, the
 /// view's. A filter or a view's name being typed ends first, as for the
@@ -5940,29 +5899,6 @@ fn chosen_moved(m: &mut Mission) {
     if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
         own.chosen_moved(m);
     }
-}
-
-/// A CI item as its failed check `n` would be its only one: the check's
-/// job, name and link in its place, so its menu reads that check's log
-/// and opens that check.
-pub(crate) fn with_check(mut item: Item, n: usize) -> Item {
-    let Some(check) = views::ci_checks(&item).get(n).map(|c| (*c).clone()) else {
-        return item;
-    };
-    if let Some(ci) = item.data.get_mut("ci").and_then(Value::as_object_mut) {
-        let logged = check.get("step").is_some_and(Value::is_object);
-        ci.insert(
-            "job".into(),
-            check.get("job").cloned().unwrap_or(Value::Null),
-        );
-        ci.insert(
-            "jobName".into(),
-            check.get("name").cloned().unwrap_or(Value::Null),
-        );
-        ci.insert("logged".into(), Value::Bool(logged));
-        ci.insert("check".into(), check);
-    }
-    item
 }
 
 /// A worktree removed with `git worktree remove` from its main clone,
@@ -6049,64 +5985,6 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
 
         _ => None,
     }
-}
-
-/// What a key does in the CI view, before mission control's
-/// own keys: `j` and `k` move through the PRs and their failed checks'
-/// lines. What acts on the chosen check is in its menu, which Enter opens.
-/// True when it took the key.
-fn ci_key(m: &mut Mission, k: Key) -> bool {
-    let Some(view) = m.current().filter(|v| v.id == ViewId::CI) else {
-        return false;
-    };
-    let count = view.data.items.len() as isize;
-    let Some(item) = m.chosen_item().cloned() else {
-        return false;
-    };
-    let checks: Vec<Value> = views::ci_checks(&item).into_iter().cloned().collect();
-    let check = m.chosen_check();
-    let down = nav::step(k) == Some(Move::Down);
-    let up = nav::step(k) == Some(Move::Up);
-    if (down || up) && m.focus.is_some() {
-        // Moving takes the focus Tab gave a name or the filter back to the
-        // items, as moving between rows does.
-        m.focus = Some(Focus::Item);
-    }
-    if down {
-        match check {
-            None if !checks.is_empty() => choose_check(m, Some(0)),
-            Some(n) if n + 1 < checks.len() => choose_check(m, Some(n + 1)),
-            _ => {
-                // The last line of the last PR stays where it is.
-                let was = m.cursor;
-                let to = row_step(m, 1);
-                move_to(m, to, count);
-                if m.cursor != was {
-                    choose_check(m, None);
-                }
-            }
-        }
-        return true;
-    }
-    if up {
-        match check {
-            Some(0) => choose_check(m, None),
-            Some(n) => choose_check(m, Some(n - 1)),
-            None => {
-                let was = m.cursor;
-                let to = row_step(m, -1);
-                move_to(m, to, count);
-                let last = m
-                    .chosen_item()
-                    .map(|i| views::ci_checks(i).len())
-                    .filter(|_| m.cursor != was)
-                    .and_then(|n| n.checked_sub(1));
-                choose_check(m, last);
-            }
-        }
-        return true;
-    }
-    false
 }
 
 /// The first place the cursor can be: -1, the line of the note worked
@@ -6240,7 +6118,7 @@ fn floor(m: &Mission) -> isize {
 
 /// The cursor to `to`, kept within the view; moving takes the focus Tab
 /// gave a view's name or the filter back to the items.
-fn move_to(m: &mut Mission, to: isize, count: isize) {
+pub(crate) fn move_to(m: &mut Mission, to: isize, count: isize) {
     m.cursor = to.min(count - 1).max(floor(m));
     if m.focus.is_some() {
         m.focus = Some(Focus::Item);
@@ -6253,7 +6131,7 @@ fn move_to(m: &mut Mission, to: isize, count: isize) {
 /// starts from the last row it is in and moving up from the first); in a
 /// list a row. The Notifications view's list wraps, past its last row to
 /// its first and back, as every menu does (`ui::menu::wrap_step`).
-fn row_step(m: &Mission, by: isize) -> isize {
+pub(crate) fn row_step(m: &Mission, by: isize) -> isize {
     if m.view != 0 {
         let mut to = m.cursor + by;
         // In Settings and Keys a heading is passed over, staying put
@@ -7048,6 +6926,7 @@ pub(crate) async fn open_under_busy(
 mod tests {
     use super::*;
     use crate::items::ViewData;
+    use crate::mission::ci_view::tests::ci_mission;
     use crate::mission::{HitBox, WINDOW_WAIT_MS};
     use crate::mux::TabId;
     use crate::sidebar::model::TabModel;
@@ -7165,142 +7044,6 @@ mod tests {
             },
             loaded: true,
         }
-    }
-
-    /// The CI view: #12 failing two checks, the first with
-    /// its step read, then #13 passing.
-    fn ci_mission() -> Mission {
-        let failing = Item::new("f", "#12 Fix").data(serde_json::json!({ "ci": {
-            "number": 12, "repo": "acme/app", "state": "failing",
-            "url": "https://github.com/acme/app/pull/12",
-            "checks": [
-                { "name": "test", "job": "77", "url": "https://github.com/acme/app/actions/runs/1/job/77",
-                  "step": { "first": 40, "lines": ["Run test"], "whyAt": 0 } },
-                { "name": "deploy", "job": null, "url": "https://ci.example/2" },
-            ],
-        } }));
-        let passing = Item::new("p", "#13 Docs").data(serde_json::json!({ "ci": {
-            "number": 13, "repo": "acme/app", "state": "passing" } }));
-        let view = View {
-            id: ViewId::CI,
-            title: "CI".into(),
-            data: ViewData {
-                items: views::ci_sections(&[failing, passing]),
-                ..ViewData::default()
-            },
-            loaded: true,
-        };
-        let mut m = mission(1, vec![view]);
-        m.view = 1;
-        m.cursor = 1;
-        m
-    }
-
-    #[test]
-    fn in_the_ci_view_j_and_k_go_through_a_pr_s_failed_checks() {
-        let key = |k: &str| Key::parse(k).unwrap();
-        let mut m = ci_mission();
-        let at = |m: &Mission| (m.cursor, m.chosen_check());
-        m.focus = Some(Focus::Filter);
-        assert!(ci_key(&mut m, key("j")));
-        assert_eq!(at(&m), (1, Some(0)));
-        assert_eq!(m.focus, Some(Focus::Item), "the focus back on the items");
-        ci_key(&mut m, key("j"));
-        assert_eq!(at(&m), (1, Some(1)));
-        ci_key(&mut m, key("j"));
-        assert_eq!(at(&m), (3, None), "over the Passing heading to #13");
-        ci_key(&mut m, key("j"));
-        assert_eq!(at(&m), (3, None), "the last row stays");
-        ci_key(&mut m, key("k"));
-        assert_eq!(at(&m), (1, Some(1)), "back up to the last check's line");
-        ci_key(&mut m, key("k"));
-        ci_key(&mut m, key("k"));
-        assert_eq!(at(&m), (1, None), "the PR's own row");
-        // A look that finds the chosen check passing lets it go, and one
-        // that drops another keeps it chosen, wherever it now is.
-        m.ci_check = Some(("f".into(), "deploy\thttps://ci.example/2".into()));
-        let checks = &mut m.snap.views[0].data.items[1].data["ci"]["checks"];
-        checks.as_array_mut().unwrap().remove(0);
-        assert_eq!(m.chosen_check(), Some(0), "the same check");
-        let checks = &mut m.snap.views[0].data.items[1].data["ci"]["checks"];
-        checks.as_array_mut().unwrap().pop();
-        assert_eq!(m.chosen_check(), None, "its first shows");
-        m.forget_side_elsewhere();
-        assert_eq!(m.ci_check, None);
-        // A failing PR last keeps its last check chosen.
-        let mut m = ci_mission();
-        m.snap.views[0].data.items.truncate(2);
-        for _ in 0..3 {
-            ci_key(&mut m, key("j"));
-        }
-        assert_eq!(at(&m), (1, Some(1)), "its last check stays chosen");
-    }
-
-    #[test]
-    fn two_failed_checks_of_one_name_are_chosen_apart() {
-        let key = |k: &str| Key::parse(k).unwrap();
-        let mut m = ci_mission();
-        let checks = &mut m.snap.views[0].data.items[1].data["ci"]["checks"];
-        checks[1]["name"] = serde_json::json!("test");
-        ci_key(&mut m, key("j"));
-        ci_key(&mut m, key("j"));
-        assert_eq!(m.chosen_check(), Some(1), "the second, by its own page");
-        let item = m.chosen_item().cloned().unwrap();
-        assert_eq!(
-            with_check(item, 1).data["ci"]["check"]["url"],
-            "https://ci.example/2"
-        );
-        // And two of one page, by their names.
-        let checks = &mut m.snap.views[0].data.items[1].data["ci"]["checks"];
-        checks[1]["name"] = serde_json::json!("deploy");
-        checks[1]["url"] = checks[0]["url"].clone();
-        ci_key(&mut m, key("k"));
-        ci_key(&mut m, key("k"));
-        ci_key(&mut m, key("j"));
-        ci_key(&mut m, key("j"));
-        assert_eq!(m.chosen_check(), Some(1), "the second, by its own name");
-    }
-
-    #[test]
-    fn in_the_ci_view_the_menu_is_the_chosen_checks_and_its_keys_are_gone() {
-        let key = |k: &str| Key::parse(k).unwrap();
-        let mut m = ci_mission();
-        for k in ["l", "o", "M-r", "v"] {
-            assert!(!ci_key(&mut m, key(k)), "{k} is no key of the view's");
-        }
-        let repos_of = |_: &Path| Vec::new();
-        let habit = |_: &str| Vec::new();
-        let ctx = Ctx {
-            tabs: &[],
-            repos_of: &repos_of,
-            home: PathBuf::from("/home"),
-            habit: &habit,
-            to_tab: false,
-            to_tab_submits: true,
-            slack_reply: false,
-            shows: &|_| true,
-        };
-        let item = m.snap.views[0].data.items[1].clone();
-        let acts = |item: Item| -> Vec<Do> {
-            choices::item_choices(&ViewId::CI, &item, &[], &ctx)
-                .into_iter()
-                .map(|c| c.act)
-                .collect()
-        };
-        let first = acts(with_check(item.clone(), 0));
-        assert!(first.contains(&Do::ReadLog {
-            repo: "acme/app".into(),
-            job: "77".into(),
-            name: "test".into(),
-            line: Some(40),
-        }));
-        assert!(first.contains(&Do::Open(
-            "https://github.com/acme/app/actions/runs/1/job/77".into()
-        )));
-        // A check with no Actions job has no log, and opens its own page.
-        let second = acts(with_check(item, 1));
-        assert!(!second.iter().any(|a| matches!(a, Do::ReadLog { .. })));
-        assert!(second.contains(&Do::Open("https://ci.example/2".into())));
     }
 
     #[test]
@@ -7679,7 +7422,7 @@ mod tests {
                 view(ViewId::WORK_MAP, "Work map"),
                 view(crate::day::calendar_view::ID, "Calendar"),
                 view(ViewId::PRS, "PRs"),
-                view(ViewId::CI, "CI"),
+                view(crate::mission::ci_view::ID, "CI"),
                 view(crate::mission::settings_view::ID, "Settings"),
             ],
         );

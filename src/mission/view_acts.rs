@@ -129,7 +129,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 Whole::Do(Do::Open("https://github.com/pulls/review-requested".into())),
             );
         }
-        Some(ViewId::CI) if f.github => {
+        Some(crate::mission::ci_view::ID) if f.github => {
             add("Read CI again now", Whole::Refresh(crate::sources::CI));
         }
         Some(ViewId::LANDING) if f.github => {
@@ -282,8 +282,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(&of(Some(&ViewId::CI), &[], &[], &f)),
-            ["Read CI again now"]
+            labels(&of(Some(&crate::mission::ci_view::ID), &ci, &ci, &f)),
+            ["Read CI again now", "Re-run main's failed jobs…"]
         );
         let landing = [Item::new("q", "q")
             .data(json!({ "queue": { "queueUrl": "https://github.com/acme/app/queue/main" } }))];
@@ -310,8 +310,13 @@ mod tests {
             sources: crate::tickets::Set::default(),
             ..on()
         };
-        for id in [ViewId::PRS, ViewId::CI, ViewId::LANDING, ViewId::TICKETS] {
-            let items = [ticket()];
+        for id in [
+            ViewId::PRS,
+            crate::mission::ci_view::ID,
+            ViewId::LANDING,
+            ViewId::TICKETS,
+        ] {
+            let items = [main_ci("acme/app", "77"), ticket()];
             assert!(
                 of(Some(&id), &items, &items, &f).is_empty(),
                 "{id:?}: {:?}",
@@ -360,6 +365,34 @@ mod tests {
         let list = of(Some(&crate::day::slack_view::ID), &[], &[], &f);
         assert_eq!(labels(&list), ["Check Slack again"]);
         assert_eq!(list[0].1, Whole::CheckSlack { down: true });
+    }
+
+    #[test]
+    fn re_running_main_names_each_failing_run_once() {
+        let items = [
+            main_ci("acme/app", "77"),
+            main_ci("acme/app", "77"),
+            main_ci("acme/lib", "9"),
+            Item::new("pr", "a PR").data(json!({ "ci": { "checks": [{ "run": "5" }] } })),
+        ];
+        let list = of(Some(&crate::mission::ci_view::ID), &items, &items, &on());
+        assert_eq!(
+            list[1].1,
+            Whole::RerunMain(vec![
+                ("acme/app".into(), "77".into()),
+                ("acme/lib".into(), "9".into())
+            ])
+        );
+        // Nothing of main's failing: nothing to run again.
+        assert_eq!(
+            labels(&of(
+                Some(&crate::mission::ci_view::ID),
+                &items[3..],
+                &[],
+                &on()
+            )),
+            ["Read CI again now"]
+        );
     }
 
     #[test]

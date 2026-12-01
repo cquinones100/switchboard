@@ -36,7 +36,7 @@ pub const SHOWN: [ViewId; 6] = [
     ViewId::LANDING,
     ViewId::AUTOPILOT,
     ViewId::PRS,
-    ViewId::CI,
+    crate::mission::ci_view::ID,
     ViewId::NOTIFICATIONS,
     crate::usage::usage_view::ID,
 ];
@@ -243,7 +243,7 @@ pub fn groups(view: &View) -> Vec<Group<'_>> {
 /// where they stand, Landing's in its own tone and what landed passed,
 /// else by its state.
 pub fn mark(view: &ViewId, item: &Item) -> (&'static str, &'static str) {
-    if *view == ViewId::CI {
+    if *view == crate::mission::ci_view::ID {
         return match views::ci_state(item) {
             "running" => ("⠹", "working"),
             "passing" => ("✓", "passed"),
@@ -589,7 +589,7 @@ mod tests {
     #[test]
     fn items_go_under_their_headings_and_columns() {
         let ci = view(
-            ViewId::CI,
+            crate::mission::ci_view::ID,
             views::ci_sections(&[
                 Item::new("a", "#92").data(json!({"ci": {"state": "passing"}})),
                 Item::new("b", "#90")
@@ -603,7 +603,10 @@ mod tests {
         assert_eq!(g[0].items[0].id, "b");
         assert_eq!(g[1].title, "Passing");
         assert_eq!(line(&ci), "1 failing · 1 passing");
-        assert_eq!(mark(&ViewId::CI, g[0].items[0]), ("✕", "failed"));
+        assert_eq!(
+            mark(&crate::mission::ci_view::ID, g[0].items[0]),
+            ("✕", "failed")
+        );
         let columns = crate::sources::prboard::COLUMNS;
         let prs = view(
             ViewId::PRS,

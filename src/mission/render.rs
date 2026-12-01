@@ -50,26 +50,26 @@ use crate::views::markdown::{Images, PictureRow};
 const ACCENT: Color = Color::Indexed(81);
 const YELLOW: Color = Color::Indexed(220);
 /// An error, or why a view has nothing.
-const RED: Color = Color::Indexed(167);
+pub(crate) const RED: Color = Color::Indexed(167);
 /// Easy mode's close button in the bar.
 const CLOSE: &str = " × ";
 
-fn fg(c: Color) -> Style {
+pub(crate) fn fg(c: Color) -> Style {
     Style::new().fg(c)
 }
 
-fn bold(c: Color) -> Style {
+pub(crate) fn bold(c: Color) -> Style {
     fg(c).add_modifier(Modifier::BOLD)
 }
 
 /// Spans being put together into a line.
 #[derive(Default)]
-struct Row {
+pub(crate) struct Row {
     spans: Vec<Span<'static>>,
 }
 
 impl Row {
-    fn put(&mut self, text: impl Into<String>, style: Style) -> &mut Row {
+    pub(crate) fn put(&mut self, text: impl Into<String>, style: Style) -> &mut Row {
         let text = text.into();
         if !text.is_empty() {
             self.spans.push(Span::styled(text, style));
@@ -87,7 +87,7 @@ impl Row {
         text::fit_spans(self.spans, cols, pad)
     }
 
-    fn line(self, cols: usize, fill: Option<Color>) -> Line {
+    pub(crate) fn line(self, cols: usize, fill: Option<Color>) -> Line {
         Line {
             spans: self.fitted(cols, Style::new()),
             fill,
@@ -2026,7 +2026,7 @@ fn pane_under(
 /// (the snapshot's rules);
 /// its rows' hits go before the pane's own, so a press there pages the
 /// pane and a drag moves it (`Spot::PaneBar`).
-fn pane_bar(
+pub(crate) fn pane_bar(
     (total, top, body): (usize, usize, usize),
     (x, y): (usize, usize),
     hits: &mut Vec<HitBox>,
@@ -2429,16 +2429,16 @@ fn found_lines(item: &Item, needle: &str, cols: usize, theme: &Theme) -> Vec<Vec
 /// The pane beside a board: its lines, and the diagrams placed over them,
 /// each by its place among the lines.
 #[derive(Clone, Debug, Default)]
-pub(super) struct About {
-    pub(super) lines: Vec<Vec<Span<'static>>>,
-    pictures: Vec<Picture>,
+pub(crate) struct About {
+    pub(crate) lines: Vec<Vec<Span<'static>>>,
+    pub(crate) pictures: Vec<Picture>,
 }
 
 impl About {
     /// The `body` lines from `top` that the pane shows, scrolled there by
     /// `J` and `K` (`Mission::side_top`), each picture cut at the pane's
     /// top and bottom to the rows of it that show.
-    fn window(self, top: usize, body: usize) -> About {
+    pub(crate) fn window(self, top: usize, body: usize) -> About {
         let end = top + body;
         let pictures = self
             .pictures
@@ -2462,7 +2462,7 @@ impl About {
 
     /// The most the pane's first line shown can be, its last line then at
     /// its bottom.
-    fn last_top(&self, body: usize) -> usize {
+    pub(crate) fn last_top(&self, body: usize) -> usize {
         self.lines.len().saturating_sub(body)
     }
 }
@@ -2571,7 +2571,14 @@ pub(super) fn markdown_lines(
 /// The pane beside a board's rows, `body` of them from `top_row`, `w`
 /// wide from `x`, for the wheel over it to scroll it, each holding the
 /// most its first line shown can be.
-fn side_hits(last: usize, x: usize, w: usize, top_row: usize, body: usize, hits: &mut Vec<HitBox>) {
+pub(crate) fn side_hits(
+    last: usize,
+    x: usize,
+    w: usize,
+    top_row: usize,
+    body: usize,
+    hits: &mut Vec<HitBox>,
+) {
     hits.extend((0..body).map(|i| HitBox {
         y: (top_row + i) as u16,
         x0: x as u16,
@@ -4509,150 +4516,6 @@ fn pilot_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Images
     }
 }
 
-// ── The CI view ─────────────────────────────────────────────────────────────
-
-/// The lines the CI pane leaves above the line that says why when it
-/// first shows a check (`Mission::side_start`).
-pub const CI_ABOVE_WHY: usize = 6;
-/// The CI list's width beside the pane, at its narrowest and widest.
-const CI_LIST_MIN: usize = 56;
-const CI_LIST_MAX: usize = 84;
-
-/// The tab open on PR `number` of `repo`, as `choices::pr_places` finds it,
-/// so #42 in one repository never names another's tab; a PR with no
-/// repository matches by number.
-pub fn tab_of_pr<'a>(tabs: &'a [TabModel], number: u64, repo: &str) -> Option<&'a TabModel> {
-    let in_repo = |t: &TabModel| {
-        repo.is_empty()
-            || t.pr_repo
-                .as_deref()
-                .or(t.repo.as_deref())
-                .is_some_and(|r| r.eq_ignore_ascii_case(repo))
-    };
-    tabs.iter()
-        .find(|t| number > 0 && t.pr == Some(number) && in_repo(t))
-}
-
-/// A CI item's PR number and repository.
-pub fn ci_pr(item: &Item) -> (u64, &str) {
-    let ci = &item.data["ci"];
-    (
-        ci["number"].as_u64().unwrap_or(0),
-        ci["repo"].as_str().unwrap_or(""),
-    )
-}
-
-/// How long a check ran: "45s", "4m 12s", "1h 3m".
-fn ran_for(secs: i64) -> String {
-    match secs.max(0) {
-        s if s < 60 => format!("{s}s"),
-        s if s < 3600 => format!("{}m {}s", s / 60, s % 60),
-        s => format!("{}h {}m", s / 3600, s % 3600 / 60),
-    }
-}
-
-/// The pane's row of a check's line that says why: under the pane's head,
-/// at its place in the step; `None` when its log wasn't read.
-pub fn ci_why_row(item: &Item, check: usize) -> Option<usize> {
-    let checks = views::ci_checks(item);
-    let at = checks.get(check)?.pointer("/step/whyAt")?.as_u64()?;
-    Some(3 + at as usize)
-}
-
-/// A failed check's line that says why, numbered as in its whole log.
-fn ci_why_marked(check: &serde_json::Value, inner: usize, theme: &Theme) -> Vec<Span<'static>> {
-    let step = &check["step"];
-    match (step["whyAt"].as_u64(), step["first"].as_u64()) {
-        (Some(at), Some(first)) => {
-            let n = (first + at) as usize;
-            let why = check["why"].as_str().unwrap_or("");
-            kit::marked(n, n.to_string().len(), why, inner, theme)
-        }
-        _ => vec![Span::styled("Its log wasn't read.", fg(theme.faint))],
-    }
-}
-
-/// The chosen failed check beside the CI list: its name, a dim line of its
-/// PR, run, how long it ran and its failing step's name, a rule, then the
-/// step's lines numbered as in the whole log, the line that says why
-/// marked (`kit::marked`); under them each other failed check of the PR,
-/// its name and its own line that says why.
-fn ci_about(item: &Item, chosen: usize, side_w: usize, theme: &Theme) -> About {
-    let inner = side_w.saturating_sub(3);
-    let checks = views::ci_checks(item);
-    let Some(check) = checks.get(chosen) else {
-        return About::default();
-    };
-    let ci = &item.data["ci"];
-    let step = &check["step"];
-    let mut facts: Vec<String> = Vec::new();
-    match ci["number"].as_u64().filter(|n| *n > 0) {
-        Some(n) => facts.push(format!("#{n}")),
-        None => facts.extend(ci["branch"].as_str().map(str::to_string)),
-    }
-    if let Some(run) = check["run"].as_str() {
-        facts.push(format!("run {run}"));
-    }
-    if let Some(secs) = check["secs"].as_i64() {
-        facts.push(ran_for(secs));
-    }
-    if let Some(name) = step["name"].as_str().filter(|n| !n.is_empty()) {
-        facts.push(format!("the failing step, {name}"));
-    } else if step.is_object() {
-        facts.push("the log's last lines".into());
-    }
-    let name = check["name"].as_str().unwrap_or("check");
-    let mut lines = kit::pane(
-        name,
-        vec![Span::styled(facts.join(" · "), fg(theme.dim))],
-        inner,
-        theme,
-    );
-    match step["lines"].as_array() {
-        Some(step_lines) => {
-            let first = step["first"].as_u64().unwrap_or(1) as usize;
-            let why_at = step["whyAt"].as_u64().map(|n| n as usize);
-            let num_w = (first + step_lines.len()).to_string().len();
-            for (i, text) in step_lines.iter().enumerate() {
-                let text = text.as_str().unwrap_or("");
-                if Some(i) == why_at {
-                    lines.push(kit::marked(first + i, num_w, text, inner, theme));
-                    continue;
-                }
-                lines.push(vec![
-                    Span::styled(format!(" {:>num_w$} ", first + i), fg(theme.faint)),
-                    Span::styled(text.to_string(), fg(theme.text)),
-                ]);
-            }
-        }
-        None if check["job"].is_string() => lines.push(vec![Span::styled(
-            "Its log wasn't read this look.",
-            fg(theme.faint),
-        )]),
-        None => lines.push(vec![Span::styled(
-            "Not a GitHub Actions job, with no log to read here: M-r opens it in the browser.",
-            fg(theme.faint),
-        )]),
-    }
-    for (_, other) in checks.iter().enumerate().filter(|(i, _)| *i != chosen) {
-        lines.push(Vec::new());
-        lines.push(vec![kit::head_rule(inner, theme)]);
-        lines.push(vec![
-            kit::mark(Mark::Failed, 0, theme),
-            Span::raw(" "),
-            Span::styled(
-                other["name"].as_str().unwrap_or("check").to_string(),
-                bold(theme.text),
-            ),
-        ]);
-        lines.push(ci_why_marked(other, inner, theme));
-    }
-    About {
-        lines,
-        pictures: Vec::new(),
-    }
-}
-
 /// The spans lit under the mouse, on the panel's surface.
 pub(super) fn lit(spans: Vec<Span<'static>>, theme: &Theme) -> Vec<Span<'static>> {
     spans
@@ -4664,292 +4527,9 @@ pub(super) fn lit(spans: Vec<Span<'static>>, theme: &Theme) -> Vec<Span<'static>
         .collect()
 }
 
-/// A CI row's left part and its right (the PR's tab), `cols` wide.
-fn with_right(
-    left: Vec<Span<'static>>,
-    right: Vec<Span<'static>>,
-    cols: usize,
-) -> Vec<Span<'static>> {
-    let right_w = text::spans_width(&right);
-    let mut out = text::fit_spans(left, cols.saturating_sub(right_w + 1), Style::new());
-    out.extend(right);
-    out.push(Span::raw(" "));
-    out
-}
-
-/// The CI view: its sections' labels with their counts; each
-/// failing PR its mark, number, title and tab, a dim line of its
-/// repository, branch and checks failed, and a line for each failed check
-/// with why it failed; each running or passing PR a line. On a wide
-/// screen the chosen check's failing step is a pane beside the list; on a
-/// narrow one under it.
-fn ci_rows(
-    view: &View,
-    cols: usize,
-    rows: usize,
-    m: &Mission,
-    lines: &mut Vec<Line>,
-    hits: &mut Vec<HitBox>,
-) {
-    let theme = &m.snap.theme;
-    if let Some(e) = &view.data.error {
-        for w in text::wrap(e, cols.saturating_sub(4)) {
-            lines.push(
-                Row::default()
-                    .put(format!("  {w}"), fg(RED))
-                    .take()
-                    .line(cols, None),
-            );
-        }
-    }
-    let top = lines.len();
-    let body = rows.saturating_sub(1 + top);
-    let wide = cols >= SIDE_AT;
-    let list_w = if wide {
-        (cols * 2 / 5).clamp(CI_LIST_MIN, CI_LIST_MAX)
-    } else {
-        cols
-    };
-    let cursor = usize::try_from(m.cursor).ok();
-    let check = m.chosen_check();
-    let chosen_item = cursor.and_then(|c| view.data.items.get(c));
-    let shows_pane = chosen_item.is_some_and(|i| !views::ci_checks(i).is_empty());
-    // The list's lines, each with what a click on it chooses.
-    let mut entries: Vec<(Vec<Span<'static>>, Option<Spot>)> = Vec::new();
-    let mut chosen_line = 0;
-    for (index, item) in view.data.items.iter().enumerate() {
-        if views::is_header(item) {
-            let count = item.data["count"].as_u64().unwrap_or(0) as usize;
-            let tone = match item.id.strip_prefix("header:") {
-                Some("running") => Tone::Working,
-                Some("passing") => Tone::Done,
-                _ => Tone::Failed,
-            };
-            if !entries.is_empty() {
-                entries.push((Vec::new(), None));
-            }
-            entries.push((
-                kit::label(&item.title, tone, Some(count), list_w, theme),
-                None,
-            ));
-            continue;
-        }
-        let at = index as isize;
-        let is_chosen = cursor == Some(index);
-        let row_chosen = is_chosen && check.is_none();
-        if row_chosen {
-            chosen_line = entries.len();
-        }
-        let (number, repo) = ci_pr(item);
-        let state = views::ci_state(item);
-        let mark = match state {
-            "running" => kit::mark(Mark::Working, m.snap.frame, theme),
-            "passing" => kit::mark(Mark::Passed, 0, theme),
-            _ => kit::mark(Mark::Failed, 0, theme),
-        };
-        let title = item
-            .title
-            .split_once(' ')
-            .filter(|(n, _)| n.starts_with('#'))
-            .map_or(item.title.as_str(), |(_, t)| t);
-        let mut left = vec![mark, Span::raw(" ")];
-        if number > 0 {
-            left.push(Span::styled(
-                format!("#{number} "),
-                Tone::Accent.style(theme),
-            ));
-        }
-        left.push(Span::styled(title.to_string(), Tone::Text.bold(theme)));
-        // A running or passing PR's counts sit at the right, before its
-        // tab, so a long title is cut rather than them.
-        let mut right = Vec::new();
-        if state != "failing" {
-            right.push(Span::styled(format!("{}  ", item.detail), fg(theme.dim)));
-        }
-        match (number, m.pr_tab(number, repo)) {
-            (0, _) => {}
-            (_, Some(t)) => right.push(Span::styled(format!("tab {}", t.index), fg(theme.dim))),
-            (_, None) => right.push(Span::styled("no tab", fg(theme.faint))),
-        }
-        let spot = Spot::Index(at);
-        let hover = m.hover == Some(spot);
-        let line = kit::row(
-            with_right(left, right, list_w - 1),
-            list_w,
-            row_chosen,
-            theme,
-        );
-        entries.push((if hover { lit(line, theme) } else { line }, Some(spot)));
-        let ci = &item.data["ci"];
-        // What the run means for landing in its repository's way (board
-        // 196), under its title: its repository, the way and where it is
-        // there, and the run's counts.
-        let landing = ci["landing"].as_str().filter(|w| !w.is_empty());
-        if state != "failing" {
-            if let Some(words) = landing {
-                let short = repo.rsplit('/').next().unwrap_or(repo);
-                let line = kit::row(
-                    vec![Span::styled(
-                        format!("  {short} · {words} · {}", item.detail),
-                        fg(theme.dim),
-                    )],
-                    list_w,
-                    row_chosen,
-                    theme,
-                );
-                entries.push((if hover { lit(line, theme) } else { line }, Some(spot)));
-            }
-            continue;
-        }
-        let mut facts: Vec<String> = [ci["repo"].as_str(), ci["branch"].as_str()]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        if let (Some(f), Some(t)) = (ci["failed"].as_u64(), ci["total"].as_u64()) {
-            facts.push(format!("{f} of {t} failed"));
-        }
-        // A train has no checks of its own: its detail says why it fails,
-        // in place of its branch, which its title names.
-        if ci["train"].as_bool() == Some(true) && !item.detail.is_empty() {
-            facts.retain(|f| Some(f.as_str()) != ci["branch"].as_str());
-            facts.push(item.detail.clone());
-        }
-        facts.extend(landing.map(str::to_string));
-        let line = kit::row(
-            vec![Span::styled(
-                format!("  {}", facts.join(" · ")),
-                fg(theme.dim),
-            )],
-            list_w,
-            row_chosen,
-            theme,
-        );
-        entries.push((if hover { lit(line, theme) } else { line }, Some(spot)));
-        for (n, c) in views::ci_checks(item).into_iter().enumerate() {
-            let check_chosen = is_chosen && check == Some(n);
-            if check_chosen {
-                chosen_line = entries.len();
-            }
-            let spot = Spot::Check(at, n);
-            let line = kit::row(
-                vec![
-                    Span::raw("  "),
-                    kit::mark(Mark::Failed, 0, theme),
-                    Span::raw(" "),
-                    Span::styled(
-                        c["name"].as_str().unwrap_or("check").to_string(),
-                        fg(theme.text),
-                    ),
-                    Span::styled(
-                        format!("  {}", c["why"].as_str().unwrap_or("")),
-                        fg(theme.dim),
-                    ),
-                ],
-                list_w,
-                check_chosen,
-                theme,
-            );
-            let line = if m.hover == Some(spot) {
-                lit(line, theme)
-            } else {
-                line
-            };
-            entries.push((line, Some(spot)));
-        }
-    }
-    // The pane: beside the list on a wide screen, else under it, taking
-    // what the list leaves of the screen's lower half.
-    let pane_w = if wide { cols - list_w } else { cols };
-    let list_h = if wide || !shows_pane {
-        body
-    } else {
-        entries.len().max(1).min(body / 2)
-    };
-    let pane_top = if wide { top } else { top + list_h + 1 };
-    let pane_h = if wide {
-        body
-    } else {
-        body.saturating_sub(list_h + 1)
-    };
-    let about = chosen_item
-        .filter(|_| shows_pane && pane_h > 0)
-        .map(|item| ci_about(item, check.unwrap_or(0), pane_w, theme));
-    if let Some(about) = &about {
-        let x = if wide { list_w + 2 } else { 2 };
-        side_hits(
-            about.last_top(pane_h),
-            x,
-            pane_w - 2,
-            pane_top,
-            pane_h,
-            hits,
-        );
-    }
-    let pane_x = if wide { list_w + 2 } else { 2 };
-    let (about, bar) = match about {
-        Some(a) => {
-            let top = m.side_top().min(a.last_top(pane_h));
-            let total = a.lines.len();
-            let bar_x = pane_x + pane_w - 3;
-            let bar = pane_bar((total, top, pane_h), (bar_x, pane_top), hits, m);
-            (a.window(top, pane_h).lines, bar)
-        }
-        None => (Vec::new(), Vec::new()),
-    };
-    let pane_inner = pane_w - 2 - usize::from(!bar.is_empty());
-    let first = (chosen_line + 1).saturating_sub(list_h);
-    let shown: Vec<_> = entries.into_iter().skip(first).take(list_h).collect();
-    for (i, (_, spot)) in shown.iter().enumerate() {
-        if let Some(spot) = spot {
-            hits.push(HitBox {
-                y: (top + i) as u16,
-                x0: 0,
-                x1: list_w.saturating_sub(1) as u16,
-                spot: *spot,
-            });
-        }
-    }
-    for i in 0..list_h {
-        let mut spans = text::fit_spans(
-            shown.get(i).map(|(l, _)| l.clone()).unwrap_or_default(),
-            list_w,
-            Style::new(),
-        );
-        if wide {
-            spans.push(kit::rule_v(theme));
-            spans.push(Span::raw(" "));
-            spans.extend(text::fit_spans(
-                about.get(i).cloned().unwrap_or_default(),
-                pane_inner,
-                Style::new(),
-            ));
-            spans.extend(bar.get(i).cloned());
-        }
-        lines.push(Line { spans, fill: None });
-    }
-    if !wide && pane_h > 0 {
-        lines.push(Line {
-            spans: vec![kit::rule(cols, theme)],
-            fill: None,
-        });
-        for i in 0..pane_h {
-            let mut spans = vec![Span::raw("  ")];
-            spans.extend(text::fit_spans(
-                about.get(i).cloned().unwrap_or_default(),
-                pane_inner,
-                Style::new(),
-            ));
-            spans.extend(bar.get(i).cloned());
-            lines.push(Line { spans, fill: None });
-        }
-    }
-}
-
 impl Row {
     /// The row as built so far, taken out of a chain of `put`s.
-    fn take(&mut self) -> Row {
+    pub(crate) fn take(&mut self) -> Row {
         Row {
             spans: std::mem::take(&mut self.spans),
         }
@@ -5776,10 +5356,6 @@ pub(super) fn body(
         }
         Some(v) => {
             let pilot_board_shown = pilot_board_shown(v, cols);
-            let ci_shown = v.id == ViewId::CI
-                && v.loaded
-                && v.data.setup.is_none()
-                && !v.data.items.is_empty();
 
             if let Some(own) = super::mission_view::of(v.id) {
                 let canvas = super::mission_view::Canvas {
@@ -5792,8 +5368,6 @@ pub(super) fn body(
                 own.draw(v, m, canvas);
             } else if pilot_board_shown {
                 pictures = pilot_board(v, cols, rows, m, lines, hits, meters);
-            } else if ci_shown {
-                ci_rows(v, cols, rows, m, lines, hits);
             } else if let Some(columns) = v.columns() {
                 if v.data.setup.is_some() || !v.loaded {
                     list(v, cols, rows, m, 0, lines, hits);
@@ -7005,7 +6579,7 @@ pub(crate) mod tests {
                 crate::usage::resources_view::ID,
                 crate::usage::usage_view::ID,
                 ViewId::WORK_MAP,
-                ViewId::CI,
+                crate::mission::ci_view::ID,
                 ViewId::PRS,
                 crate::day::slack_view::ID,
                 crate::mission::reminders::ID,
@@ -7286,7 +6860,7 @@ pub(crate) mod tests {
             ),
             progress("p", "#13 Docs", "passing", "9/9", 13),
         ]);
-        list_view(ViewId::CI, "CI", items)
+        list_view(crate::mission::ci_view::ID, "CI", items)
     }
 
     #[test]
@@ -7315,7 +6889,10 @@ pub(crate) mod tests {
                 "branch": "ci/train-5", "landing": "Switchboard's merge queue",
             } }));
         let items = views::ci_sections(&[failing, github, train, stuck]);
-        let mut m = mission(Vec::new(), vec![list_view(ViewId::CI, "CI", items)]);
+        let mut m = mission(
+            Vec::new(),
+            vec![list_view(crate::mission::ci_view::ID, "CI", items)],
+        );
         m.view = 1;
         let text = texts(&screen(&m, 200, 30).0);
         let line = |words: &str| {
@@ -7363,7 +6940,7 @@ pub(crate) mod tests {
         m.cursor = 1;
         let mut lines = Vec::new();
         let mut hits = Vec::new();
-        ci_rows(&m.snap.views[0], 160, 21, &m, &mut lines, &mut hits);
+        super::super::ci_view::ci_rows(&m.snap.views[0], 160, 21, &m, &mut lines, &mut hits);
         let text = texts(&lines);
         assert!(
             text[0].starts_with(" FAILING") && text[0].contains("1 │"),
@@ -7436,7 +7013,7 @@ pub(crate) mod tests {
         for rows in 0..4 {
             let mut lines = Vec::new();
             let mut hits = Vec::new();
-            ci_rows(&m.snap.views[0], 100, rows, &m, &mut lines, &mut hits);
+            super::super::ci_view::ci_rows(&m.snap.views[0], 100, rows, &m, &mut lines, &mut hits);
         }
     }
 
@@ -7451,7 +7028,7 @@ pub(crate) mod tests {
         ));
         let mut lines = Vec::new();
         let mut hits = Vec::new();
-        ci_rows(&m.snap.views[0], 100, 30, &m, &mut lines, &mut hits);
+        super::super::ci_view::ci_rows(&m.snap.views[0], 100, 30, &m, &mut lines, &mut hits);
         let text = texts(&lines);
         assert!(text[1].contains("no tab"), "{}", text[1]);
         let under = text

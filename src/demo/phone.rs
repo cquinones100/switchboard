@@ -1291,7 +1291,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             ],
         ),
         made(
-            ViewId::CI,
+            crate::mission::ci_view::ID,
             "CI",
             ci,
             vec![

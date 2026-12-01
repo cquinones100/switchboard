@@ -116,7 +116,7 @@ impl Server {
     /// The item a menu is opened for: CI's on its first failed check, as
     /// mission control's opens on the one chosen.
     fn phone_menu_item(view: &View, item: &Item) -> Item {
-        if view.id == ViewId::CI {
+        if view.id == crate::mission::ci_view::ID {
             with_check(item.clone(), 0)
         } else {
             item.clone()

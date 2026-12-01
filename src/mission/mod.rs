@@ -75,6 +75,7 @@ pub mod ask;
 pub mod busy;
 pub mod calendar;
 pub mod choices;
+pub mod ci_view;
 pub mod diagrams;
 pub mod find_key;
 pub mod grid;
@@ -119,11 +120,12 @@ use crate::sidebar::model::{Rules, TabModel};
 use crate::ui::menu::Filter;
 use crate::ui::{Look, Overlay, Step, Theme};
 
+#[cfg(feature = "phone")]
+pub(crate) use ci_view::with_check;
 pub use serve::Opening;
 pub(crate) use serve::TabMenuFrom;
 pub(crate) use serve::{Finish, Ran};
-#[cfg(feature = "phone")]
-pub(crate) use serve::{Notice, NoticeLook, with_check};
+pub(crate) use serve::{Notice, NoticeLook};
 pub use views::{Group, Revived, Scope, View, ViewId, Worktree};
 
 /// Where Tab has put the focus: a group's name or a view's
@@ -890,9 +892,9 @@ impl Mission {
     /// says why, so it shows without scrolling.
     fn side_start(&self) -> usize {
         match (self.current(), self.chosen_item()) {
-            (Some(view), Some(item)) if view.id == ViewId::CI => {
-                render::ci_why_row(item, self.chosen_check().unwrap_or(0))
-                    .map_or(0, |row| row.saturating_sub(render::CI_ABOVE_WHY))
+            (Some(view), Some(item)) if view.id == crate::mission::ci_view::ID => {
+                ci_view::ci_why_row(item, self.chosen_check().unwrap_or(0))
+                    .map_or(0, |row| row.saturating_sub(ci_view::CI_ABOVE_WHY))
             }
             _ => 0,
         }
@@ -905,7 +907,7 @@ impl Mission {
         let (id, key) = self.ci_check.as_ref()?;
         let view = self.current()?;
         let item = self.chosen_item()?;
-        if view.id != ViewId::CI || item.id != *id {
+        if view.id != crate::mission::ci_view::ID || item.id != *id {
             return None;
         }
         views::ci_checks(item)
@@ -1391,7 +1393,7 @@ impl Mission {
         } else {
             &self.snap.all_tabs
         };
-        render::tab_of_pr(tabs, number, repo)
+        ci_view::tab_of_pr(tabs, number, repo)
     }
 
     /// The chosen item of a view after the tabs.

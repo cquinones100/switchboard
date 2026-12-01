@@ -19,7 +19,7 @@ use super::views::ViewId;
 use crate::day::calendar::{CalEvent, Rsvp};
 use crate::items::{Item, Target};
 use crate::mux::{PaneId, TabId};
-use crate::sidebar::model::{MergeState, TabModel, TabState};
+use crate::sidebar::model::{MergeState, TabModel};
 use crate::sidebar::notices;
 use crate::usage::habits;
 
@@ -759,7 +759,7 @@ pub(crate) fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
 /// project its upstream names too, where its PRs are opened. The tab is the
 /// one whose PR is that number in that repository: where its lookup found
 /// it, else its origin, so a fork's own #41 is never upstream's #41.
-fn pr_places(ctx: &Ctx<'_>, number: u64, repo: &str) -> (Option<TabModel>, PathBuf) {
+pub(crate) fn pr_places(ctx: &Ctx<'_>, number: u64, repo: &str) -> (Option<TabModel>, PathBuf) {
     let in_repo = |t: &&TabModel| {
         t.path.as_deref().is_some_and(|p| {
             (ctx.repos_of)(p)
@@ -926,108 +926,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
     match *view {
         ViewId::PRS | ViewId::TICKETS => return board_choices(item, ctx),
 
-        ViewId::CI => {
-            let ci = &item.data["ci"];
-            let url = text(ci, "/url").to_string();
-            let number = ci.get("number").and_then(Value::as_u64).unwrap_or(0);
-            let (tab, dir) = pr_places(ctx, number, text(ci, "/repo"));
-            // A tab already on it whose Claude is idle takes the CI loop
-            // where it is; else a new tab on the PR's worktree starts with
-            // it. A PR running or passing has nothing for it to fix.
-            let failing = super::views::ci_state(item) == "failing";
-            match &tab {
-                _ if !failing => {}
-                Some(t)
-                    if t.claude_pane.is_some()
-                        && matches!(t.state, TabState::Idle | TabState::Done) =>
-                {
-                    out.push(choice(
-                        'c',
-                        format!("Start a CI loop on it in tab {}", t.index),
-                        Do::TypeInto {
-                            tab: t.id,
-                            pane: t.claude_pane.expect("checked"),
-                            text: "/ci-loop".into(),
-                        },
-                    ));
-                }
-                _ if crate::worktree::PR_URL.is_match(&url) => out.push(choice(
-                    'c',
-                    "Start a CI loop on it in a new tab",
-                    Do::StartIn {
-                        dir,
-                        work: Work::Pr {
-                            url: url.clone(),
-                            prompt: Some("/ci-loop".into()),
-                        },
-                    },
-                )),
-                _ => {}
-            }
-            if let Some(t) = tab {
-                out.push(choice(
-                    'g',
-                    format!("Go to tab {}, where it is open", t.index),
-                    Do::GoTo(t.id),
-                ));
-            }
-            // The failing job's log: the copy kept when the view read why it
-            // failed, else GitHub's.
-            let job = text(ci, "/job");
-            let repo = text(ci, "/repo");
-            if !job.is_empty() && !repo.is_empty() {
-                let name = text(ci, "/jobName");
-                let line = ci
-                    .get("checks")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .find(|c| c["job"].as_str() == Some(job))
-                    .and_then(|c| c.pointer("/step/first"))
-                    .and_then(Value::as_u64)
-                    .map(|n| n as usize);
-                out.push(choice(
-                    'l',
-                    format!("Read the failing log ({name}) in a pane beside"),
-                    Do::ReadLog {
-                        repo: repo.to_string(),
-                        job: job.to_string(),
-                        name: name.to_string(),
-                        line,
-                    },
-                ));
-            }
-            let check = text(ci, "/check/url");
-            if !check.is_empty() {
-                out.push(choice(
-                    'o',
-                    "Open the failing check in the browser",
-                    Do::Open(check.to_string()),
-                ));
-            }
-            // A train of Switchboard's merge queue: its branch on GitHub.
-            let train = ci.get("train").and_then(Value::as_bool) == Some(true);
-            if train && !url.is_empty() {
-                out.push(choice(
-                    'p',
-                    "Open the train's branch in the browser",
-                    Do::Open(url.clone()),
-                ));
-                out.push(choice('y', "Copy its link", Do::Copy(url)));
-            } else if !url.is_empty() {
-                out.push(choice(
-                    'v',
-                    "Read the PR here, in a pane beside",
-                    Do::ReadHere(url.clone()),
-                ));
-                out.push(choice(
-                    'p',
-                    "Open the PR in the browser",
-                    Do::Open(url.clone()),
-                ));
-                out.push(choice('y', "Copy its link", Do::Copy(url)));
-            }
-        }
         ViewId::AUTOPILOT => {
             out = pilot_choices(item, ctx);
             add_hand_offs(&mut out, handoff("autopilot", item), ctx);
@@ -1370,7 +1268,7 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
                 {
                     Some(body).filter(|b| !b.is_empty())
                 }
-                Some(ViewId::CI | ViewId::PRS) => Some(whole(item)).filter(|b| !b.is_empty()),
+                Some(ViewId::PRS) => Some(whole(item)).filter(|b| !b.is_empty()),
                 Some(view)
                     if super::mission_view::of(view).is_some_and(|own| own.notice_whole()) =>
                 {
@@ -1684,6 +1582,11 @@ mod tests {
                 "{view:?}"
             );
         }
+        let main = main_failing();
+        assert_eq!(
+            handed(&item_choices(&crate::mission::ci_view::ID, &main, &[], &c)).len(),
+            3
+        );
         // With `send_to_tab_submits` off, "Send it to a tab" pastes alone.
         c.to_tab_submits = false;
         for (view, item) in shown {
@@ -1713,6 +1616,7 @@ mod tests {
                 assert!(left.is_empty(), "{view:?}");
             }
         }
+        assert!(handed(&item_choices(&crate::mission::ci_view::ID, &main, &[], &c)).is_empty());
         let note = Item::new("new-notes\tnote:/n/A.md", "A").data(json!({ "path": "/n/A.md" }));
         assert!(handed(&notice_choices(&note, &[], &c)).is_empty());
     }
@@ -1889,7 +1793,7 @@ mod tests {
         also.merge = Some(MergeState::Merged);
         let mut at_work = tab(7, "merged and at work again");
         at_work.merge = Some(MergeState::Merged);
-        at_work.state = TabState::Working;
+        at_work.state = crate::sidebar::model::TabState::Working;
         let mut pinned = tab(8, "merged and pinned");
         pinned.merge = Some(MergeState::Merged);
         pinned.pinned = true;
@@ -1997,7 +1901,12 @@ mod tests {
                 "check": { "name": "test", "url": "https://github.com/acme/app/actions/runs/1/job/77" },
             } }))
         };
-        let choices = item_choices(&ViewId::CI, &ci(true), &[], &ctx(&tabs, &repo));
+        let choices = item_choices(
+            &crate::mission::ci_view::ID,
+            &ci(true),
+            &[],
+            &ctx(&tabs, &repo),
+        );
         assert_eq!(keys(&choices), "cglovpy");
         assert_eq!(
             choices[2].label,
@@ -2013,7 +1922,12 @@ mod tests {
             }
         );
         // With no copy kept, GitHub's is read.
-        let choices = item_choices(&ViewId::CI, &ci(false), &[], &ctx(&tabs, &repo));
+        let choices = item_choices(
+            &crate::mission::ci_view::ID,
+            &ci(false),
+            &[],
+            &ctx(&tabs, &repo),
+        );
         assert_eq!(keys(&choices), "cglovpy");
     }
 

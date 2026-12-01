@@ -116,10 +116,6 @@ fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
     // figures or keys says nothing.
     let (n, tone) = match view.id {
         id if let Some(v) = super::mission_view::of(id) => v.nav(view),
-        ViewId::CI => (
-            items.filter(|i| views::ci_state(i) == "failing").count(),
-            Tone::Failed,
-        ),
 
         // By source, its notifications whatever is folded or split.
         ViewId::NOTIFICATIONS => (
@@ -136,9 +132,9 @@ fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
     if n == 0 {
         return None;
     }
-    let words = match view.id {
-        ViewId::CI if !short => format!("{n} failing"),
-        _ => n.to_string(),
+    let words = match super::mission_view::of(view.id) {
+        Some(own) => own.nav_words(n, short),
+        None => n.to_string(),
     };
     Some((words, tone))
 }

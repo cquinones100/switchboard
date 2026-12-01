@@ -96,6 +96,10 @@ pub trait MissionView: Sync {
     /// What the list of views says of it: how many, and in what tone (0
     /// says nothing).
     fn nav(&self, view: &View) -> (usize, Tone);
+    /// How the list of views says that count, short where it has no room.
+    fn nav_words(&self, n: usize, _short: bool) -> String {
+        n.to_string()
+    }
     /// What the header says of it after its name.
     fn header_words(&self, _view: &View, _m: &Mission) -> Option<String> {
         None
@@ -231,6 +235,11 @@ pub trait MissionView: Sync {
     fn body(&self, _item: &Item) -> Option<String> {
         None
     }
+    /// The item its menu is for, by what the client chose of it (CI's
+    /// failed check under its PR).
+    fn menu_item(&self, _m: &Mission, item: Item) -> Item {
+        item
+    }
     /// What opening an item's menu does beyond it.
     fn item_opened(&self, _s: &mut Server, _item: &Item) {}
     /// Whether an item acted on, whatever was picked in its menu, is seen.
@@ -296,6 +305,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &crate::usage::reopen_view::ReopenView,
         &super::settings_view::SettingsView,
         &crate::day::slack_view::SlackView,
+        &super::ci_view::CiView,
     ]
 }
 

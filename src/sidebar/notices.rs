@@ -84,7 +84,7 @@ pub fn view_of(source: &str) -> Option<ViewId> {
         "slack" => Some(crate::day::slack_view::ID),
         "inbox" => Some(crate::mission::inbox_view::ID),
         "meeting" => Some(crate::day::calendar_view::ID),
-        "ci" => Some(ViewId::CI),
+        "ci" => Some(crate::mission::ci_view::ID),
         "prs" => Some(ViewId::PRS),
         _ => None,
     }
@@ -789,6 +789,11 @@ mod tests {
         assert_eq!(
             summary("habits", &[change("Turn off the Slack view")]).0,
             "Suggestion: Turn off the Slack view"
+        );
+        assert_eq!(
+            view_of("ci"),
+            Some(crate::mission::ci_view::ID),
+            "a failing default branch is the CI view's"
         );
         // Every kind says whose item it is, or that it is no view's.
         for source in ORDER {
