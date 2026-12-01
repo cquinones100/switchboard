@@ -1805,14 +1805,17 @@ impl Server {
 
             // The shelf folded to its labels opens on one, and
             // Other repos on its own.
-            KeyCode::Enter if shelf_label_chosen(m) || repos_label_chosen(m) => {
+            KeyCode::Enter
+                if super::tabs_view::shelf_label_chosen(m)
+                    || super::tabs_view::repos_label_chosen(m) =>
+            {
                 // The cursor stays on the label's first tab as the rest
                 // of the group comes out around it.
-                let chosen = chosen_tab(m);
+                let chosen = super::tabs_view::chosen_tab(m);
                 // On a narrow screen Other repos is folded with the shelf
                 // too, so its label opens both.
-                m.other_repos_open |= repos_label_chosen(m);
-                m.shelf_open |= shelf_label_chosen(m);
+                m.other_repos_open |= super::tabs_view::repos_label_chosen(m);
+                m.shelf_open |= super::tabs_view::shelf_label_chosen(m);
                 if let Some(at) = chosen.and_then(|t| m.order().iter().position(|x| *x == t)) {
                     m.cursor = at as isize;
                 }
@@ -2343,9 +2346,9 @@ impl Server {
                 more: prompt.more.clone(),
                 ..Default::default()
             };
-            super::render::ask_fits(tab, Some(&shown))
+            super::tabs_view::ask_fits(tab, Some(&shown))
         } else {
-            super::render::ask_whole(tab, None)
+            super::tabs_view::ask_whole(tab, None)
         };
         if prompt.multi || !whole {
             return Vec::new();
@@ -2390,7 +2393,7 @@ impl Server {
             };
             // Only a card has a screen to show in its place: a line on
             // the shelf has none.
-            let screen = (!super::render::on_shelf_tab(&tab, &m.snap.rules))
+            let screen = (!super::tabs_view::on_shelf_tab(&tab, &m.snap.rules))
                 .then(|| m.card_screen == Some((tab.id, m.cursor)));
             self.tab_menu(client, &tab, screen, TabMenuFrom::Mission);
             return;
@@ -3543,7 +3546,8 @@ impl Server {
                     return;
                 };
                 let shown = m.card_screen.is_some_and(|(t, _)| t == tab);
-                m.card_screen = (!shown && chosen_tab(&m) == Some(tab)).then_some((tab, m.cursor));
+                m.card_screen = (!shown && super::tabs_view::chosen_tab(&m) == Some(tab))
+                    .then_some((tab, m.cursor));
                 self.put_mission(client, m);
                 self.mission_redraw();
             }
@@ -4992,47 +4996,6 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     }
 }
 
-/// The tab of the chosen card on the Tabs view.
-fn chosen_tab(m: &Mission) -> Option<TabId> {
-    if m.view != 0 {
-        return None;
-    }
-    let at = usize::try_from(m.cursor).ok()?;
-    m.order().get(at).copied()
-}
-
-/// Whether the chosen place is a label of the shelf folded on a narrow
-/// screen, which Enter opens.
-fn shelf_label_chosen(m: &Mission) -> bool {
-    if m.view != 0 || m.shelf_open {
-        return false;
-    }
-    if super::render::across(m.laid().0 as usize) > 1 {
-        return false;
-    }
-    chosen_tab(m).is_some_and(|tab| {
-        m.snap
-            .tabs
-            .iter()
-            .any(|t| t.id == tab && super::render::on_shelf_tab(t, &m.snap.rules))
-    })
-}
-
-/// Whether the chosen place is the label of Other repos folded while the
-/// sidebar's repository filter is on, which Enter opens.
-fn repos_label_chosen(m: &Mission) -> bool {
-    if m.view != 0 || !super::render::repos_folded(m) {
-        return false;
-    }
-    chosen_tab(m).is_some_and(|tab| {
-        m.snap.tabs.iter().any(|t| {
-            t.id == tab
-                && crate::sidebar::model::stage_of(t, &m.snap.rules)
-                    == crate::sidebar::model::Stage::OtherRepos
-        })
-    })
-}
-
 pub(crate) fn settle(m: &mut Mission) {
     let Some(view) = m
         .current()
@@ -5054,7 +5017,7 @@ pub(crate) fn settle(m: &mut Mission) {
     }
 }
 
-fn floor(m: &Mission) -> isize {
+pub(crate) fn floor(m: &Mission) -> isize {
     if m.view == 0 && m.snap.pilot.is_some() {
         -1
     } else {
@@ -5105,35 +5068,7 @@ pub(crate) fn row_step(m: &Mission, by: isize) -> isize {
         }
         return to;
     }
-    let g = super::render::tabs_grid(m, m.laid().0 as usize);
-    // The line of the note worked continuously, above the first row: j goes
-    // down to the first card, and k from the first row up to it.
-    if m.cursor < 0 {
-        return match g.rows.first().and_then(|r| r.first()) {
-            Some(&first) if by > 0 => first as isize,
-            _ => m.cursor,
-        };
-    }
-    let cursor = m.cursor.max(0) as usize;
-    let holding: Vec<usize> = g
-        .rows
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.contains(&cursor))
-        .map(|(i, _)| i)
-        .collect();
-    let Some(&at) = (if by > 0 {
-        holding.last()
-    } else {
-        holding.first()
-    }) else {
-        return m.cursor;
-    };
-    let Some(next) = at.checked_add_signed(by).and_then(|i| g.rows.get(i)) else {
-        return if by < 0 && floor(m) < 0 { -1 } else { m.cursor };
-    };
-    let column = g.rows[at].iter().position(|c| *c == cursor).unwrap_or(0);
-    next[column.min(next.len() - 1)] as isize
+    super::tabs_view::row_step(m, by)
 }
 
 /// The key after `C-w`: `h` (or `C-h`, ←) the pane at the left, `l` (or
@@ -5273,66 +5208,6 @@ fn side_step(m: &Mission, by: isize) -> isize {
         return to;
     }
 
-    let Some(columns) = view.columns() else {
-        return m.cursor;
-    };
-    let counts: Vec<usize> = columns
-        .iter()
-        .map(|c| {
-            view.data
-                .items
-                .iter()
-                .filter(|i| i.group.as_deref() == Some(c))
-                .count()
-        })
-        .collect();
-    let starts: Vec<usize> = counts
-        .iter()
-        .scan(0, |sum, n| {
-            let at = *sum;
-            *sum += n;
-            Some(at)
-        })
-        .collect();
-    let cursor = m.cursor.max(0) as usize;
-    let Some(at) = (0..columns.len())
-        .rev()
-        .find(|&i| cursor >= starts[i] && counts[i] > 0)
-    else {
-        return m.cursor;
-    };
-    let row = cursor - starts[at];
-    // The PR and ticket boards draw their last group as a row
-    // under the columns, where h and l go from card to card, h from its
-    // first card to the columns.
-    let in_week_row = at == columns.len() - 1;
-    if in_week_row {
-        let next = row as isize + by;
-        if next >= 0 && (next as usize) < counts[at] {
-            return m.cursor + by;
-        }
-        if by > 0 {
-            return m.cursor;
-        }
-    }
-    // A column its cell leaves out (a board's week row in a short cell) is
-    // passed over as an empty one.
-    let shown = |c: usize| {
-        (starts[c]..starts[c] + counts[c]).any(|i| {
-            view.data
-                .items
-                .get(i)
-                .is_some_and(|item| !m.passes_over(item))
-        })
-    };
-    let mut i = at as isize + by;
-    while i >= 0 && (i as usize) < columns.len() {
-        let c = i as usize;
-        if counts[c] > 0 && shown(c) {
-            return (starts[c] + row.min(counts[c] - 1)) as isize;
-        }
-        i += by;
-    }
     m.cursor
 }
 

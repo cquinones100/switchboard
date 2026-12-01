@@ -90,6 +90,10 @@ impl MissionView for PrsView {
         Some(beside("body", crate::views::pr::PLACE))
     }
 
+    fn side_step(&self, m: &Mission, v: &View, by: isize) -> Option<isize> {
+        Some(columns_step(m, v, by))
+    }
+
     fn draw(&self, v: &View, m: &Mission, c: Canvas<'_>) {
         draw(v, crate::sources::prboard::COLUMNS, m, c);
     }
@@ -156,6 +160,10 @@ impl MissionView for TicketsView {
 
     fn beside(&self) -> Option<Beside> {
         Some(beside("description", crate::views::ticket::PLACE))
+    }
+
+    fn side_step(&self, m: &Mission, v: &View, by: isize) -> Option<isize> {
+        Some(columns_step(m, v, by))
     }
 
     fn draw(&self, v: &View, m: &Mission, c: Canvas<'_>) {
@@ -809,6 +817,73 @@ fn ticket_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Image
         theme,
         images,
     )
+}
+
+/// h and l on a board: the next column with items in it, at the same row
+/// as far as it reaches; the last group a row under the columns, where h
+/// and l go from card to card, h from its first card to the columns.
+fn columns_step(m: &Mission, view: &View, by: isize) -> isize {
+    let Some(columns) = view.columns() else {
+        return m.cursor;
+    };
+    let counts: Vec<usize> = columns
+        .iter()
+        .map(|c| {
+            view.data
+                .items
+                .iter()
+                .filter(|i| i.group.as_deref() == Some(c))
+                .count()
+        })
+        .collect();
+    let starts: Vec<usize> = counts
+        .iter()
+        .scan(0, |sum, n| {
+            let at = *sum;
+            *sum += n;
+            Some(at)
+        })
+        .collect();
+    let cursor = m.cursor.max(0) as usize;
+    let Some(at) = (0..columns.len())
+        .rev()
+        .find(|&i| cursor >= starts[i] && counts[i] > 0)
+    else {
+        return m.cursor;
+    };
+    let row = cursor - starts[at];
+    // The PR and ticket boards draw their last group as a row
+    // under the columns, where h and l go from card to card, h from its
+    // first card to the columns.
+    let in_week_row = at == columns.len() - 1;
+    if in_week_row {
+        let next = row as isize + by;
+        if next >= 0 && (next as usize) < counts[at] {
+            return m.cursor + by;
+        }
+        if by > 0 {
+            return m.cursor;
+        }
+    }
+    // A column its cell leaves out (a board's week row in a short cell) is
+    // passed over as an empty one.
+    let shown = |c: usize| {
+        (starts[c]..starts[c] + counts[c]).any(|i| {
+            view.data
+                .items
+                .get(i)
+                .is_some_and(|item| !m.passes_over(item))
+        })
+    };
+    let mut i = at as isize + by;
+    while i >= 0 && (i as usize) < columns.len() {
+        let c = i as usize;
+        if counts[c] > 0 && shown(c) {
+            return (starts[c] + row.min(counts[c] - 1)) as isize;
+        }
+        i += by;
+    }
+    m.cursor
 }
 
 #[cfg(test)]

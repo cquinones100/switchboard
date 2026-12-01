@@ -9,8 +9,9 @@
 use super::choices::{self, Choice, Ctx, Do};
 use super::history;
 use super::mission_view::{Asking, Canvas, MissionView};
-use super::render::{Row, fg, rows_bar};
+use super::render::{Row, fg};
 use super::serve::Notice;
+use super::tabs_view::rows_bar;
 use super::views::{self, Group, View, ViewId};
 use super::{Focus, HitBox, Mission, Opening, Spot};
 use crate::items::State;

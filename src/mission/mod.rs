@@ -100,6 +100,7 @@ pub mod settings_edit;
 pub mod settings_view;
 pub mod slack_board;
 pub mod summary;
+pub mod tabs_view;
 pub mod text_box;
 
 pub mod view_acts;
@@ -1382,7 +1383,7 @@ impl Mission {
 
     /// The tabs in the order the cards show them.
     pub fn order(&self) -> Vec<TabId> {
-        let g = render::tabs_grid(self, self.laid().0 as usize);
+        let g = tabs_view::tabs_grid(self, self.laid().0 as usize);
         g.order.iter().map(|&i| self.snap.tabs[i].id).collect()
     }
 
