@@ -87,7 +87,6 @@ const WHEN_HOME: &str = "crates/ui/src/when.rs";
 /// The functions that write a time of their own today, `<file> <fn>`.
 const TIME_FORMATTERS: &[(&str, u32)] = &[
     ("src/autopilot/pilot.rs weekly_said", 491),
-    ("src/autopilot/serve.rs autopilot_notices", 491),
     ("src/cmd/claude_here.rs local_date_time", 491),
     ("src/day/calendar.rs clock", 491),
     ("src/day/calendar.rs meeting_notice", 491),
