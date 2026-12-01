@@ -463,27 +463,29 @@ pub trait MissionView: Sync {
     }
 }
 
-/// Every view with a module of its own.
+/// Every view with a module of its own, in the order mission control
+/// gathers them, which `v` and a view's name typed go by (the bar sorts
+/// them by `place`).
 pub fn all() -> &'static [&'static dyn MissionView] {
     &[
+        &super::notifications_view::NotificationsView,
+        &super::work_map_view::WorkMapView,
         #[cfg(feature = "routines")]
         &crate::routines::mission_view::RoutinesView,
         &crate::usage::resources_view::ResourcesView,
-        &crate::usage::usage_view::UsageView,
-        &super::keys_view::KeysView,
-        &super::reminders::RemindersView,
         &crate::day::calendar_view::CalendarView,
-        &super::inbox_view::InboxView,
-        &crate::usage::reopen_view::ReopenView,
-        &super::settings_view::SettingsView,
+        &super::reminders::RemindersView,
         &crate::day::slack_view::SlackView,
+        &crate::usage::reopen_view::ReopenView,
+        &super::board_view::PrsView,
         &super::ci_view::CiView,
         &super::landing_view::LandingView,
         &crate::autopilot::mission_view::AutopilotView,
-        &super::board_view::PrsView,
         &super::board_view::TicketsView,
-        &super::notifications_view::NotificationsView,
-        &super::work_map_view::WorkMapView,
+        &super::inbox_view::InboxView,
+        &crate::usage::usage_view::UsageView,
+        &super::keys_view::KeysView,
+        &super::settings_view::SettingsView,
     ]
 }
 
@@ -495,4 +497,20 @@ pub fn of(id: ViewId) -> Option<&'static dyn MissionView> {
 /// The module whose items are the notifications of `source`.
 pub fn of_notices(source: &str) -> Option<&'static dyn MissionView> {
     all().iter().copied().find(|v| v.notices() == Some(source))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn views_are_gathered_in_the_order_a_typed_name_goes_by() {
+        let titles: Vec<&str> = all().iter().map(|v| v.title()).collect();
+        let at = |title: &str| titles.iter().position(|t| *t == title).unwrap();
+        assert_eq!(titles[0], "Notifications");
+        // `v` then `s` goes to Slack, as it always has, not Settings.
+        assert!(at("Slack") < at("Settings"), "{titles:?}");
+        assert!(at("Calendar") < at("CI"), "{titles:?}");
+        assert!(at("PRs") < at("Tickets"), "{titles:?}");
+    }
 }
