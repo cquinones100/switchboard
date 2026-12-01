@@ -81,6 +81,8 @@ pub fn kind_of(act: &Do, label: &str, pane_of: &dyn Fn(TabId) -> Option<String>)
         }
         // Work started in a tab, which the phone asks about first.
         Do::TypeInto { .. } | Do::StartIn { .. } => Some(Kind::Run(Some(starts(label)))),
+        // A view's own option, as the view says the phone takes it.
+        Do::View { view, act, .. } => crate::mission::mission_view::of(*view)?.phone_kind(act),
         _ => None,
     }
 }

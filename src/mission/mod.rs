@@ -27,8 +27,20 @@
 //! which the server takes again before a draw or a key once anything has
 //! changed since (`serve`), so drawing is a plain function of the snapshot
 //! (`render`), and the keys are handled with the whole server at hand.
+//! Each view is a module of its own (`mission_view::MissionView`, listed in
+//! `mission_view::all`), which `render`, `serve` and `choices` ask rather
+//! than name it; the Tabs view, place 0 with no `ViewId`, is `tabs_view`.
 //!
-//! - `views`: the views after the tabs, Reopen and Settings among them; the Work map is M-j's picker.
+//! - `mission_view`: the trait every view implements, and the list of them.
+//! - `tabs_view`: the Tabs view, every tab as a card, the shelf under them.
+//! - `notifications_view`, `work_map_view`, `reminders`, `inbox_view`,
+//!   `ci_view`, `landing_view`, `board_view` (the PR and ticket boards),
+//!   `settings_view` and `keys_view`: those views; the Calendar, Slack,
+//!   Usage, Resources, Reopen, Routines and Autopilot views are in their
+//!   parts' modules (`day`, `usage`, `routines`, `autopilot`).
+//! - `settings_edit`: what changing a row of the Settings view does.
+//! - `views`: a view's data and what the views share (the Work map's rows,
+//!   the Settings rows, the filter).
 //! - `pane_search`: M-j's picker finding tabs by what their panes show.
 //! - `keymap`: the Keys view, every key Switchboard binds (M-/).
 //! - `keys_view`: the Keys view as a board: the groups, the
@@ -68,7 +80,7 @@
 //! - `diagrams`: the Mermaid diagrams of the description beside the PR and
 //!   ticket boards, drawn as pictures off the server's task and kept.
 //! - `serve`: the server's side: opening it, its keys and mouse, the menus,
-//!   the reminders said once, the worktrees read in the background.
+//!   the reminders said once.
 
 pub mod answer;
 pub mod ask;
@@ -127,7 +139,9 @@ use crate::ui::{Look, Overlay, Step, Theme};
 
 #[cfg(feature = "phone")]
 pub(crate) use ci_view::with_check;
+#[cfg(feature = "phone")]
 pub use notifications_view::NoticeLook;
+#[cfg(feature = "phone")]
 pub(crate) use serve::Notice;
 pub use serve::Opening;
 pub(crate) use serve::TabMenuFrom;

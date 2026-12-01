@@ -406,6 +406,12 @@ pub trait MissionView: Sync {
     fn said(&self, _act: &str) -> Option<&'static str> {
         None
     }
+    /// What the phone does with an option of an item's menu of its own
+    /// (`Do::View`, `phone::views::kind_of`); `None` leaves it out there.
+    #[cfg(feature = "phone")]
+    fn phone_kind(&self, _act: &str) -> Option<crate::phone::views::Kind> {
+        None
+    }
     /// What an option of an item's menu does (`Do::View`), with what to
     /// say after.
     fn act(&self, s: &mut Server, client: ClientId, item: &str, act: &str) -> Option<String>;
