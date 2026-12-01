@@ -1760,25 +1760,75 @@ impl App {
                 let new = new.filter(|_| *mark != '-').map(|n| (true, n));
                 old.into_iter().chain(new)
             };
+            type Aligned = (Vec<Span<'static>>, Option<usize>, Option<usize>);
+            let holds = |row: &Aligned, place: (bool, usize)| match place {
+                (true, n) => row.1 == Some(n),
+                (false, o) => row.2 == Some(o),
+            };
+            // The rows holding any of the lines `from..=to`, a changed
+            // line's partner on the other side with it.
+            let span_of = |sides: &[Aligned], from: usize, to: usize| {
+                let places: Vec<(bool, usize)> = (from..=to).flat_map(at).collect();
+                let first = sides
+                    .iter()
+                    .position(|row| places.iter().any(|&p| holds(row, p)))?;
+                let last = sides
+                    .iter()
+                    .rposition(|row| places.iter().any(|&p| holds(row, p)))?;
+                Some((first, last))
+            };
+            let end = lines.len().saturating_sub(1);
+            let aligned = reading::side_by_side(
+                lines,
+                colors.map(Vec::as_slice),
+                &[],
+                cols,
+                self.palette(),
+                theme,
+            );
+            // The lit lines taken over the aligned rows, so the old line
+            // beside a lit new one, or an old-only row among them, is lit.
             let lit: Vec<(bool, usize)> = lit
-                .map(|(a, b)| {
-                    (a..=b.min(lines.len().saturating_sub(1)))
-                        .flat_map(at)
+                .and_then(|(a, b)| span_of(&aligned, a.min(end), b.min(end)))
+                .map(|(first, last)| {
+                    aligned[first..=last]
+                        .iter()
+                        .flat_map(|row| {
+                            row.2
+                                .map(|o| (false, o))
+                                .into_iter()
+                                .chain(row.1.map(|n| (true, n)))
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
-            let (from, to) = (window.0.min(lines.len()), window.1.min(lines.len()));
-            let shown = &lines[from..to];
-            let shown_colors = colors.map(|c| &c[from.min(c.len())..to.min(c.len())]);
-            let sides =
-                reading::side_by_side(shown, shown_colors, &lit, cols, self.palette(), theme);
-            let holds = |row: &(Vec<Span<'static>>, Option<usize>, Option<usize>),
-                         place: (bool, usize)| {
-                match place {
-                    (true, n) => row.1 == Some(n),
-                    (false, o) => row.2 == Some(o),
-                }
+            let sides = if lit.is_empty() {
+                aligned
+            } else {
+                reading::side_by_side(
+                    lines,
+                    colors.map(Vec::as_slice),
+                    &lit,
+                    cols,
+                    self.palette(),
+                    theme,
+                )
             };
+            // The window applied after aligning the whole hunk, keeping
+            // each of its lines beside its partner.
+            let (from, to) = (window.0.min(lines.len()), window.1.min(lines.len()));
+            let whole = from == 0 && to == lines.len();
+            let (first, last) = if whole || to == from {
+                (0, sides.len().saturating_sub(1))
+            } else {
+                span_of(&sides, from, to - 1).unwrap_or((0, sides.len().saturating_sub(1)))
+            };
+            let sides: Vec<Aligned> = sides
+                .into_iter()
+                .enumerate()
+                .filter(|(k, _)| whole || (first..=last).contains(k))
+                .map(|(_, row)| row)
+                .collect();
             // Each note under the last row holding its line.
             let mut under: Vec<Vec<&str>> = vec![Vec::new(); sides.len()];
             for (i, note) in notes {
@@ -2278,5 +2328,100 @@ impl App {
                 ("↵", "the whole file"),
             ],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::opts;
+
+    /// The text of each row, and whether its old side and its new are on
+    /// the chosen surface (at the first cell past each side's number).
+    fn drawn(
+        app: &App,
+        lines: &[HunkLine],
+        lit: (usize, usize),
+        window: (usize, usize),
+    ) -> Vec<(String, bool, bool)> {
+        let theme = app.theme();
+        let chosen = Surface::Chosen.color(&theme);
+        let notes = vec![(lit.0, "the case, in and out".to_string())];
+        app.hunk_rows(
+            "src/a.test.rs",
+            lines,
+            &notes,
+            Some(lit),
+            window,
+            170,
+            &theme,
+        )
+        .into_iter()
+        .map(|row| {
+            let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+            let divide = row.spans.iter().position(|s| s.content == "│");
+            let on = |s: Option<&Span>| s.is_some_and(|s| s.style.bg == Some(chosen));
+            let (old, new) = divide.map_or((false, false), |d| {
+                (on(row.spans.first()), on(row.spans.get(d + 1)))
+            });
+            (text, old, new)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn an_edited_test_s_case_is_lit_on_both_sides_and_its_window_keeps_partners() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let app = App::new(opts(), 170, 40, tx);
+        // An edited test: its declaration renamed, a statement under it
+        // taken out, one kept, then its close.
+        let lines: Vec<HunkLine> = vec![
+            (' ', "use super::*;".into(), Some(1), Some(1)),
+            ('-', "fn old_case() {".into(), Some(2), None),
+            ('-', "    gone();".into(), Some(3), None),
+            ('+', "fn counts() {".into(), None, Some(2)),
+            (' ', "    kept();".into(), Some(4), Some(3)),
+            (' ', "}".into(), Some(5), Some(4)),
+            (' ', "fn other() {}".into(), Some(6), Some(5)),
+        ];
+        let rows = drawn(&app, &lines, (3, 5), (0, lines.len()));
+        let row = |text: &str| rows.iter().position(|(t, ..)| t.contains(text)).unwrap();
+        // The old declaration beside the new, both lit; the statement
+        // taken out lit on its old side, facing a gap; the rest of the
+        // case lit; what is outside it not.
+        let declaration = row("fn counts() {");
+        assert!(rows[declaration].0.contains("fn old_case() {"));
+        assert_eq!((rows[declaration].1, rows[declaration].2), (true, true));
+        assert!(
+            rows[declaration + 1]
+                .0
+                .trim_start()
+                .starts_with("◀ the case")
+        );
+        let gone = row("gone();");
+        assert_eq!((rows[gone].1, rows[gone].2), (true, false));
+        assert_eq!(
+            (rows[row("kept();")].1, rows[row("kept();")].2),
+            (true, true)
+        );
+        assert_eq!((rows[row("}")].1, rows[row("}")].2), (true, true));
+        assert_eq!(
+            (rows[row("fn other")].1, rows[row("fn other")].2),
+            (false, false)
+        );
+        assert_eq!(
+            (rows[row("use super")].1, rows[row("use super")].2),
+            (false, false)
+        );
+        // A window from the new declaration keeps its old partner beside
+        // it, and the old-only row under it.
+        let rows = drawn(&app, &lines, (3, 5), (3, 6));
+        assert!(rows[0].0.contains("fn old_case() {") && rows[0].0.contains("fn counts() {"));
+        assert!(rows.iter().any(|(t, ..)| t.contains("gone();")));
+        assert!(
+            !rows
+                .iter()
+                .any(|(t, ..)| t.contains("use super") || t.contains("fn other"))
+        );
     }
 }
