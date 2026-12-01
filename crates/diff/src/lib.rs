@@ -160,7 +160,7 @@ pub fn manifest() -> Manifest {
             Setting::new("diff_side_by_side", true)
                 .said(
                     "Diff side by side",
-                    "M-d draws a change side by side, the old lines at the left and the new beside them, wherever its column is at least 121 columns wide: in the story read down one column and in the talk's Steps and Code zooms, a step's lit lines lit on both sides and each margin note on a row under its line; off, they draw every change removed over added. Narrower, a change is always removed over added; the files view shows the old side and the new either way",
+                    "M-d draws a change side by side, the old lines at the left and the new beside them, wherever its column is at least 121 columns wide: in the story read down one column and in the talk's Steps and Code zooms, each margin note on a row under its line and the example's test case at Code lit on both sides; off, they draw every change removed over added. Narrower, a change is always removed over added; the files view shows the old side and the new either way",
                 ),
             Setting::new("diff_beside_share", json!("75"))
                 .said(
