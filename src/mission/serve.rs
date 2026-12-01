@@ -393,9 +393,9 @@ impl Server {
     }
 
     /// Mission control on `view` with the cursor on its item `id`, as a
-    /// notification's "Show it in" takes it there: a Slack message's
-    /// thread row, which stands for it (`slack_board::members`), its
-    /// thread beside it. The view's first row while it no longer lists it.
+    /// notification's "Show it in" takes it there: the row that stands for
+    /// it (`MissionView::stands_for`, a Slack message's thread row). The
+    /// view's first row while it no longer lists it.
     fn show_in_view(&mut self, client: ClientId, view: &ViewId, id: &str) {
         // The Slack board opens on its first section before the cursor
         // reaches the item, which never showed it: what it had viewed
@@ -408,12 +408,8 @@ impl Server {
             return;
         };
         m.slack_viewed = viewed_before;
-        let stands_for = |item: &Item| {
-            item.id == id
-                || super::slack_board::members(item)
-                    .iter()
-                    .any(|member| member.id == id)
-        };
+        let own = mission_view::of(*view);
+        let stands_for = |item: &Item| own.map_or(item.id == id, |own| own.stands_for(item, id));
         let at = m
             .current()
             .filter(|v| v.id == *view)
@@ -433,11 +429,7 @@ impl Server {
         let Some(at) = kinds.iter().position(|k| *k == "mission") else {
             return;
         };
-        let leaving_slack = c
-            .overlays
-            .find::<Mission>()
-            .filter(|m| m.came.as_deref() == Some("Slack") || m.grid_has("slack"))
-            .map(Mission::slack_seen);
+        let leaving = c.overlays.find::<Mission>().map(left).unwrap_or_default();
         let shown = c
             .overlays
             .find::<Mission>()
@@ -449,8 +441,8 @@ impl Server {
             self.close_overlays(client, kind);
         }
         self.close_overlays(client, "mission");
-        if let Some(seen) = leaving_slack {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, seen));
+        for then in leaving {
+            then(self);
         }
     }
 
@@ -1847,14 +1839,14 @@ impl Server {
     }
 
     /// Closes mission control from inside a key's handling, where its state
-    /// is out of its overlay: Slack's view left is seen.
+    /// is out of its overlay: what each view does as it is left is done
+    /// from the state here.
     fn mission_close_from(&mut self, client: ClientId, m: &Mission) {
         // Its state is out of the overlay, so the view on the screen is
         // read here.
         self.settle_view_left(client, m.walk_unsettled().then(|| m.view_shown()));
-        // Shown among several views, it was looked at too.
-        if m.came.as_deref() == Some("Slack") || m.grid_has("slack") {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, m.slack_seen()));
+        for then in left(m) {
+            then(self);
         }
         self.mission_close(client);
     }
@@ -4851,6 +4843,15 @@ fn staying() -> impl Iterator<Item = ViewId> {
         .iter()
         .filter(|own| own.stays_while_shown())
         .map(|own| own.id())
+}
+
+/// What each view does as mission control closes on client `m`, read from
+/// its state before it goes (`MissionView::closing`).
+fn left(m: &Mission) -> Vec<mission_view::Then> {
+    mission_view::all()
+        .iter()
+        .filter_map(|own| own.closing(m))
+        .collect()
 }
 
 /// What follows the chosen row of the view in front once it moved (a

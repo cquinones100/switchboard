@@ -93,6 +93,10 @@ impl Asking<'_> {
     }
 }
 
+/// What a view does on the server once mission control has closed
+/// (`MissionView::closing`).
+pub type Then = Box<dyn FnOnce(&mut Server)>;
+
 /// What a view keeps of a client's choice while mission control takes its
 /// rows again (`MissionView::before_prepare`).
 pub type Kept = Option<Box<dyn std::any::Any>>;
@@ -204,6 +208,16 @@ pub trait MissionView: Sync {
     /// among.
     fn shown(&self, _m: &Mission, v: &View) -> Vec<Item> {
         v.data.items.clone()
+    }
+    /// What it does once mission control closes on a client, read from that
+    /// client's state before it goes (Slack's messages shown counted seen).
+    fn closing(&self, _m: &Mission) -> Option<Then> {
+        None
+    }
+    /// Whether its row `item` stands for its item `id`, which a
+    /// notification's "Show it in" chooses.
+    fn stands_for(&self, item: &Item, id: &str) -> bool {
+        item.id == id
     }
     /// What follows the chosen row once it moved (a click, Tab, a move).
     fn chosen_moved(&self, _m: &mut Mission) {}

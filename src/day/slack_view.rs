@@ -153,6 +153,23 @@ impl MissionView for SlackView {
         }
     }
 
+    /// Left while shown, in front or among several views, what it showed
+    /// is seen.
+    fn closing(&self, m: &Mission) -> Option<crate::mission::mission_view::Then> {
+        if m.came.as_deref() != Some("Slack") && !m.grid_has("slack") {
+            return None;
+        }
+        let seen = m.slack_seen();
+        Some(Box::new(move |s: &mut Server| {
+            s.with(|p: &mut super::Day, ctx| p.slack_left(ctx, seen))
+        }))
+    }
+
+    /// A message's thread row stands for each message of the thread.
+    fn stands_for(&self, item: &Item, id: &str) -> bool {
+        item.id == id || slack_board::members(item).iter().any(|m| m.id == id)
+    }
+
     fn while_shown(&self, s: &mut Server) {
         if settings::is_on(settings::Key::SLACK_BACKGROUND) {
             s.part_mut::<super::Day>().connector_shown("Slack");
