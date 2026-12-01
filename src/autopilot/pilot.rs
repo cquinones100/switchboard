@@ -39,11 +39,9 @@
 //!
 //! With "Land without asking" on (`landWithoutAsking`, with the autopilot
 //! setting on), each of its tabs not landed yet is marked `@land` as it
-//! turns on, which queue-and-clean reads to land on the default branch
-//! without asking to push, and unmarked as it goes off; between the two a
-//! tab's own menu decides for it; queue-and-clean marks one that
-//! landed so `@autopilot_autoland`, with the commit (`switchboard land-lock
-//! autolanded`).
+//! turns on, which queue-and-clean reads to open its PR without asking,
+//! and unmarked as it goes off; between the two a tab's own menu decides
+//! for it.
 //!
 //! A tab back in the main clone once queue-and-clean has landed it leaves
 //! the mode, and, unless the autopilot_close setting says never, is closed for you

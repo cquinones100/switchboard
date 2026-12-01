@@ -190,7 +190,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     };
     // Every way lands through a PR on GitHub.
     if answer.repo.is_none() && repos::configured_at(&dir).is_none() {
-        eprintln!("landing: {}", repos::direct_gone_words(&answer.key));
+        eprintln!("landing: {}", repos::no_github_words(&answer.key));
         return ExitCode::from(1);
     }
     if (start || start_as.is_some()) && answer.source != "branch" {

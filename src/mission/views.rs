@@ -507,8 +507,7 @@ pub fn ci_state(item: &Item) -> &str {
         .unwrap_or("failing")
 }
 
-/// A failing CI item's failed checks: a PR's each, or the default
-/// branch's first (src/sources/mainci.rs), which lists only that one.
+/// A failing CI item's failed checks: a PR's each.
 pub fn ci_checks(item: &Item) -> Vec<&Value> {
     if ci_state(item) != "failing" {
         return Vec::new();

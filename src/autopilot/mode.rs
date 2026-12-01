@@ -9,7 +9,7 @@
 //! skipped, `[{ note, text }]`, each by its note's ID and first line, so a
 //! skipped item hides only in its own note (a first line alone, from before
 //! notes had IDs, was the mode's note's); `landWithoutAsking` whether its
-//! tabs land on the default branch without asking to push (its menu's
+//! tabs open their PR without asking (its menu's
 //! "Land without asking"); `handsFree` whether its tabs take the
 //! recommended option of what they would ask (its menu's "Hands-free"); `said` what the notifications show
 //! for it, and `closed` the landed tabs it closed without your having seen

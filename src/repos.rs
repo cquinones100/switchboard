@@ -647,6 +647,15 @@ pub fn direct_gone_words(name: &str) -> String {
     )
 }
 
+/// The words `switchboard landing` stops with in a repository with no
+/// GitHub remote, `name` what stands for it: every way lands through a PR
+/// on GitHub, so it needs an origin there.
+pub fn no_github_words(name: &str) -> String {
+    format!(
+        "{name} can't land: every way lands through a PR on GitHub, and it has no GitHub remote. Point its origin at a repository on GitHub, then choose its way in Settings' Repositories"
+    )
+}
+
 /// The git config key a branch keeps the way it started landing with.
 fn recorded_key(branch: &str) -> String {
     format!("branch.{branch}.wtnLands")
@@ -756,6 +765,9 @@ pub fn landing_with(
             .map_err(|e| format!("{not_set} ({e})"))?;
         let data = read_file(repos)
             .map_err(|e| format!("{} can't be read ({e}); fix it first", paths::tilde(repos)))?;
+        if entry_of(&data, &name).get("lands").and_then(Value::as_str) == Some("direct") {
+            return Err(direct_gone_words(&shown));
+        }
         entry = landing_entry(&data, &name);
     }
     let set = lands_of(&entry);

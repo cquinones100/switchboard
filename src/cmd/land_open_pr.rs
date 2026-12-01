@@ -284,8 +284,6 @@ fn open(
     Ok(ExitCode::SUCCESS)
 }
 
-/// The body without its line closing the branch's own issue
-/// (`Closes #<issue>`), which leak-check would take for a PR number.
 /// Where the PR goes: the branch's name, and the remote branch it is
 /// opened onto, when there is one.
 struct Onto {
@@ -352,6 +350,8 @@ fn this_program(here: &Path, args: &[&str]) -> Option<std::process::Output> {
         .ok()
 }
 
+/// The body without its line closing the branch's own issue
+/// (`Closes #<issue>`), which leak-check would take for a PR number.
 fn without_closing(body: &str, issue: Option<u64>) -> String {
     let Some(issue) = issue else {
         return body.to_string();

@@ -150,9 +150,6 @@ impl Server {
                 },
             );
         }
-        // The landing's push after your yes asked in any tab but one that
-        // lands without asking (`@land`); the wait it makes is marked as any
-        // permission's is.
         let answer = if caller.is_some() && hook.agent.is_empty() {
             self.hands_free_answer(tab, &hook, &payload)
         } else {
@@ -302,7 +299,7 @@ impl Server {
             return None;
         }
         // Never once landed: pushed (`@autopilot_pushed`, or
-        // `@autopilot_autoland`, set as the landing pushes), its PR merged
+        // `@autopilot_autoland`, which a tab may carry from before), its PR merged
         // (`@autopilot_merged`) or back in the main clone
         // (`@autopilot_left`); what comes after, such as applying the
         // change, is asked as usual.
@@ -1155,7 +1152,7 @@ pub fn land_question(leak_checked: bool) -> (String, Vec<String>) {
     (
         "Land this tab without asking?".into(),
         vec![
-            "Skipped: the question before its first push or its landing's push, and medium review findings, settled as the review loop recommends (or, with its setting off, fixed) without asking, and the deploy-test approval after a merge where the repository has no deploy or test to wait for".into(),
+            "Skipped: the question before its first push and its PR, and medium review findings, settled as the review loop recommends (or, with its setting off, fixed) without asking, and the deploy-test approval after a merge where the repository has no deploy or test to wait for".into(),
             kept.into(),
             asked.into(),
         ],

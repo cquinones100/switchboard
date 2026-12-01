@@ -1020,7 +1020,7 @@ impl SettingsBox {
                 "Land without asking",
                 Part::Land,
                 f.land_without_asking || f.hands_free,
-                "land on the branch once the tests and two clean reviews pass, telling you after; off asks before each push",
+                "open its PR once two clean reviews pass, its CI then running the tests; off asks before each first push",
             ),
         ];
         if ctx.offer_hands_free || f.hands_free {

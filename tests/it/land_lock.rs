@@ -396,7 +396,7 @@ fn landing_says_the_one_way_a_repository_lands_and_nothing_when_none_is_set_or_i
     assert_eq!(code(&elsewhere), 1, "no GitHub remote");
     let said = String::from_utf8_lossy(&elsewhere.stderr);
     assert!(
-        said.contains("direct landing") && said.contains("Settings' Repositories"),
+        said.contains("no GitHub remote") && said.contains("Settings' Repositories"),
         "{said}"
     );
 }

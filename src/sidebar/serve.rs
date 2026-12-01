@@ -933,7 +933,7 @@ impl Server {
             .and_then(|a| a.doing.clone());
         t.context = agent.and_then(|a| a.context.as_ref()).map(|c| c.used);
         t.loop_skill = agent.and_then(|a| some(&a.loop_name));
-        // A tab with no Claude (update-target's) shows the step its program
+        // A tab with no Claude shows the step its program
         // set on its pane.
         t.phase = agent.and_then(|a| some(&a.phase)).or_else(|| {
             with_parked
