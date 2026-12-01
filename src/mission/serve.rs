@@ -195,7 +195,6 @@ enum ViewAct {
     Kind(usize),
     /// The Usage view between today and this week.
     UsageWeek,
-    FindKey,
     /// A file opened in your editor: the Settings view's.
     EditFile(PathBuf, String),
     /// Autopilot's own menu.
@@ -337,7 +336,7 @@ fn is_a_notice(item: &Item) -> bool {
 /// How a client looks at the Notifications view, for its rows: the kind
 /// its keycaps chose, the days it unfolded, and how many rows fit before a
 /// day folds.
-pub(crate) struct NoticeLook {
+pub struct NoticeLook {
     kind: usize,
     unfolded: std::collections::HashSet<String>,
     screenful: usize,
@@ -1799,9 +1798,7 @@ impl Server {
                 ViewId::USAGE => {
                     self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Usage))
                 }
-                ViewId::KEYS => {
-                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_key_counts(ctx))
-                }
+
                 ViewId::REOPEN => {
                     self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
                     self.mission_worktrees(false);
@@ -2017,8 +2014,14 @@ impl Server {
             };
             out.push(view(ViewId::WORK_MAP, "Work map", data, true));
         }
+        let asking = mission_view::Asking {
+            picker,
+            keep_landing,
+            keep_autopilot,
+            look,
+        };
         for own in mission_view::all() {
-            if let Some(data) = own.data(self) {
+            if let Some(data) = own.data(self, &asking) {
                 let loaded = views::loaded(&data);
                 out.push(view(own.id(), own.title(), data, loaded));
             }
@@ -2124,22 +2127,7 @@ impl Server {
             let loaded = views::loaded(&d);
             out.push(view(ViewId::USAGE, ViewKind::Usage.title(), d, loaded));
         }
-        // Every key, from the bindings the server holds (M-/).
-        if on(settings::Key::VIEW_KEYS) {
-            let shown = super::keymap::Shown {
-                github: on(settings::Key::GITHUB),
-                linear: on(settings::Key::LINEAR),
-                easy: on(settings::Key::EASY_KEYS),
-            };
-            let counts = self.part::<crate::usage::Usage>().keys_week();
-            let data = ViewData {
-                items: super::keymap::items(&self.bindings, shown, &counts),
-                head: super::keymap::head(&counts, on(settings::Key::HABITS)),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::KEYS, "Keys", data, true));
-        }
+
         let own = self.mission_own();
         let data = ViewData {
             items: views::settings_items(&own),
@@ -2949,7 +2937,7 @@ impl Server {
         if self.reminders_key(client, m, k) || self.own_key(client, m, k) || ci_key(m, k) {
             return;
         }
-        if keys_board_key(m, k) || self.inbox_key(client, m, k) {
+        if self.inbox_key(client, m, k) {
             return;
         }
         if Self::slack_board_key(m, k) {
@@ -3938,9 +3926,9 @@ impl Server {
         {
             return;
         }
-        // An app's own key only says so: a workspace key's menu presses it.
-        if view.id == ViewId::KEYS && super::keymap::press_of(&item).is_none() {
-            self.say(Some(client), &super::keymap::only_there(&item));
+        if let Some(own) = mission_view::of(view.id)
+            && own.enter(self, client, m, &item)
+        {
             return;
         }
         if view.id == ViewId::USAGE
@@ -4157,7 +4145,7 @@ impl Server {
                 },
                 ViewAct::UsageWeek,
             ),
-            Some(ViewId::KEYS) => add("Find a key by pressing it", ViewAct::FindKey),
+
             Some(ViewId::SETTINGS) => {
                 let (dir, file) = settings_file_of(m.chosen_item());
                 add(
@@ -4386,7 +4374,6 @@ impl Server {
     /// is back in its overlay.
     fn view_act(&mut self, client: ClientId, act: ViewAct) {
         match act {
-            ViewAct::FindKey => return self.find_key(client),
             ViewAct::Autopilot => return self.autopilot_menu(client),
             ViewAct::Pilot(act) => return self.mission_do(client, Do::Autopilot(act), ""),
             ViewAct::EditFile(dir, file) => return self.edit_own_file(client, &dir, &file),
@@ -5005,49 +4992,6 @@ impl Server {
     }
 
     // ── Doing it ────────────────────────────────────────────────────────────
-
-    /// Does what an option says. `label` names it in the busy box, for one
-    /// that takes a moment.
-    /// The Find a key box over the Keys view: Enter in it shows the key
-    /// at its row in the list, its filter cleared.
-    fn find_key(&mut self, client: ClientId) {
-        let on = settings::is_on;
-        let shown = super::keymap::Shown {
-            github: on(settings::Key::GITHUB),
-            linear: on(settings::Key::LINEAR),
-            easy: on(settings::Key::EASY_KEYS),
-        };
-        let counts = self.part::<crate::usage::Usage>().keys_week();
-        let lookup = super::find_key::Lookup {
-            rows: super::keymap::items(&self.bindings, shown, &counts),
-            bindings: self.bindings.clone(),
-            counts: on(settings::Key::HABITS).then_some(counts),
-        };
-        let caps = self
-            .clients
-            .get(&client)
-            .is_some_and(|c| crate::mux::graphics::round_ends(&c.term));
-        self.open(
-            client,
-            Box::new(super::find_key::FindKey::new(lookup, caps)),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
-                let Outcome::Chose(row) = outcome else {
-                    return;
-                };
-                if let Some(m) = server.mission_mut(client) {
-                    m.filter = None;
-                    m.cursor = row as isize;
-                    // So Enter presses it, whatever Tab had focused.
-                    if m.focus.is_some() {
-                        m.focus = Some(Focus::Item);
-                    }
-                    m.taken_at = None;
-                }
-                server.mission_prepare(client);
-                server.mission_redraw();
-            })),
-        );
-    }
 
     /// "Several views at once…": the "Views at once" box, from the views shown now, else the
     /// choice kept last time (board 11's four the first time); its Enter
@@ -6391,7 +6335,7 @@ impl Server {
     /// A key of the view in front's own (`MissionView::key`).
     fn own_key(&mut self, client: ClientId, m: &mut Mission, k: Key) -> bool {
         let own = m.current().and_then(|v| mission_view::of(v.id));
-        plain(&k) && own.is_some_and(|own| own.key(self, client, m, k))
+        own.is_some_and(|own| own.key(self, client, m, k))
     }
 
     // ── Reminders ───────────────────────────────────────────────────────────
@@ -8037,32 +7981,6 @@ fn slack_sections_at(m: &Mission, col: u16) -> bool {
                 && usize::from(h.x1 - h.x0) + 1 == super::slack_board::SECTIONS_W
                 && (h.x0..=h.x1).contains(&col)
         })
-}
-
-/// The Keys board's moves: h and l between groups, j and k
-/// between the group's keys (the arrows too). True when it took the key.
-fn keys_board_key(m: &mut Mission, k: Key) -> bool {
-    let Some(view) = m.current() else {
-        return false;
-    };
-    if !super::render::keys_board_shown(m, view, m.laid().0 as usize) || !plain(&k) {
-        return false;
-    }
-    let items = &view.data.items;
-    let moved = nav::step(k);
-    let to = match (moved.and_then(Move::cols), moved.and_then(Move::rows)) {
-        (Some(by), _) => super::keys_board::group_step(items, m.cursor, by),
-        (_, Some(by)) => super::keys_board::row_step(items, m.cursor, by),
-        _ => return false,
-    };
-    if let Some(to) = to {
-        m.cursor = to as isize;
-    }
-    // As `move_to`: a move takes Tab's focus to the chosen row.
-    if m.focus.is_some() {
-        m.focus = Some(Focus::Item);
-    }
-    true
 }
 
 // ── Moving about ────────────────────────────────────────────────────────────

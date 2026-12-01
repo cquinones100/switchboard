@@ -441,8 +441,7 @@ fn draw_cell(
         let view = m.snap.views.get(at.wrapping_sub(1));
         let boarded = view.is_some_and(|v| match v.id {
             ViewId::SETTINGS => render::settings_board_shown(m),
-            ViewId::KEYS => render::keys_board_shown(m, v, w),
-            _ => false,
+            id => super::mission_view::of(id).is_some_and(|own| own.boarded(v, m, w)),
         });
         m.cursor = if boarded { saved } else { -100 };
         m.focus = None;

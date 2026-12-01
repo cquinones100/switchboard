@@ -3834,15 +3834,6 @@ fn stage_rows(
     }
 }
 
-/// Whether the Keys view is drawn as UX 2.0's board (`keys_board`): with
-/// UX 2.0, room for it and a key to show.
-pub fn keys_board_shown(m: &Mission, v: &View, cols: usize) -> bool {
-    v.id == ViewId::KEYS
-        && cols >= super::keys_board::BOARD_AT
-        && v.data.items.iter().any(|i| !views::is_header(i))
-        && super::keys_board::fits(&v.data.items, m.laid().1 as usize)
-}
-
 /// How wide the main area must be for UX 2.0's Autopilot board (its six
 /// columns 17 wide), narrower showing the plain list; and how wide for the
 /// chosen card's pane beside it, under it on a narrower screen, and how
@@ -5100,7 +5091,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         return with_acts(&[("hjkl", "move")], ACTS, VIEW, filter);
     };
     if let Some(own) = super::mission_view::of(view.id) {
-        let h = own.hints();
+        let h = own.hints(view, m);
         return with_acts(h.moves, h.enter, h.menu, h.rest);
     }
     match view.id {
@@ -5112,12 +5103,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             &[("/", "search every category")],
         ),
         ViewId::SETTINGS => with_acts(&[("jk", "move")], "its choices", VIEW, &[("/", "search")]),
-        ViewId::KEYS if keys_board_shown(m, view, m.laid().0 as usize) => with_acts(
-            &[("hl", "group"), ("jk", "key")],
-            ACTS,
-            VIEW,
-            &[("/", "filter keys, words, tags")],
-        ),
+
         ViewId::SLACK if slack_board_shown(view) => {
             let mut keys = Vec::new();
             let threads = crate::settings::is_on(settings::Key::SLACK_THREADS);
@@ -5874,8 +5860,6 @@ pub(super) fn body(
                 super::inbox_board::board(v, cols, rows, m, lines, hits, meters);
             } else if super::reopen_board::shown(v) {
                 super::reopen_board::board(v, cols, rows, m, lines, hits, meters);
-            } else if keys_board_shown(m, v, cols) {
-                super::keys_board::board(v, cols, rows, m, lines, hits, meters);
             } else if slack_board_shown(v) {
                 let look = super::slack_board::Look {
                     cols,
@@ -7121,7 +7105,7 @@ pub(crate) mod tests {
                 ViewId::REOPEN,
                 ViewId::CALENDAR,
                 ViewId::SETTINGS,
-                ViewId::KEYS,
+                crate::mission::keys_view::ID,
                 ViewId::NOTIFICATIONS,
                 ViewId::INBOX,
                 ViewId::LANDING,
@@ -7639,7 +7623,7 @@ pub(crate) mod tests {
                 list_view(ViewId::WORK_MAP, "Work map", vec![]),
                 list_view(ViewId::PRS, "PRs", vec![]),
                 list_view(ViewId::SETTINGS, "Settings", vec![]),
-                list_view(ViewId::KEYS, "Keys", vec![]),
+                list_view(crate::mission::keys_view::ID, "Keys", vec![]),
             ],
         );
         let text = |m: &Mission| {
@@ -9932,7 +9916,7 @@ pub(crate) mod tests {
             easy: false,
         };
         let items = keymap::items(&bindings, shown, &counts);
-        let mut view = list_view(ViewId::KEYS, "Keys", items.clone());
+        let mut view = list_view(crate::mission::keys_view::ID, "Keys", items.clone());
         view.data.head = keymap::head(&counts, true);
         let mut m = mission(Vec::new(), vec![view]);
         m.view = 1;
@@ -10005,7 +9989,7 @@ pub(crate) mod tests {
             easy: false,
         };
         let items = keymap::items(&bindings, shown, &counts);
-        let mut view = list_view(ViewId::KEYS, "Keys", items.clone());
+        let mut view = list_view(crate::mission::keys_view::ID, "Keys", items.clone());
         view.data.head = keymap::head(&counts, true);
         let mut m = mission(Vec::new(), vec![view]);
         m.view = 1;

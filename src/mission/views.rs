@@ -70,7 +70,6 @@ impl ViewId {
     pub const TICKETS: ViewId = ViewId("tickets");
     pub const INBOX: ViewId = ViewId("inbox");
     pub const USAGE: ViewId = ViewId("usage");
-    pub const KEYS: ViewId = ViewId("keys");
     pub const SETTINGS: ViewId = ViewId("settings");
 
     /// A view's key, for a view of its own (`MissionView::id`).
@@ -190,7 +189,7 @@ impl ViewId {
         ViewId::INBOX,
         crate::usage::resources_view::ID,
         ViewId::USAGE,
-        ViewId::KEYS,
+        super::keys_view::ID,
         ViewId::SETTINGS,
     ];
 
@@ -214,7 +213,6 @@ impl ViewId {
             ViewId::TICKETS => "Tickets",
             ViewId::INBOX => "Inbox",
             ViewId::USAGE => "Usage",
-            ViewId::KEYS => "Keys",
             ViewId::SETTINGS => "Settings",
             id => id.plugin_name().unwrap_or(id.0),
         }
@@ -267,7 +265,7 @@ impl ViewId {
             ViewId::TICKETS => "your Linear issues by state",
             ViewId::INBOX => "your unread Linear mentions, comments and assignments",
             ViewId::USAGE => "today's Claude spend and the rate limits",
-            ViewId::KEYS => "every key, by what it is about",
+
             ViewId::SETTINGS => "turn the workspace's options on and off",
             _ => "a sidebar plugin's view",
         };
@@ -317,9 +315,7 @@ impl ViewId {
             ViewId::USAGE => {
                 "Spend at API prices as Claude Code estimates it, interactive sessions only, and when each limit resets; below, today's requests to services outside the computer, then each open Claude session's context, model and age, the fullest first. Settings' \"Usage\" (usage)."
             }
-            ViewId::KEYS => {
-                "The same as M-/: the workspace's keys by their first tag, then the sidebar's, mission control's, the boxes', the diff's and Notes', then those only through M-p, with / to filter. Settings' \"Keys\" (view_keys)."
-            }
+
             ViewId::SETTINGS => {
                 "The same as M-p's \"Settings\": every option under its category, then your own files' settings."
             }
@@ -347,7 +343,7 @@ impl ViewId {
             ViewId::TICKETS => &["mission", "linear", "ticket"],
             ViewId::INBOX => &["mission", "linear", "inbox"],
             ViewId::USAGE => &["mission", "claude", "usage", "cost"],
-            ViewId::KEYS => &["mission", "help", "keys"],
+
             ViewId::SETTINGS => &["mission", "settings"],
             _ => &["mission", "plugin"],
         }
@@ -393,7 +389,7 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::NOTIFICATIONS => (Group::Day, 4),
         ViewId::USAGE => (Group::System, 0),
         ViewId::SETTINGS => (Group::System, 2),
-        ViewId::KEYS => (Group::System, 3),
+
         _ => (Group::System, 4),
     }
 }
@@ -477,17 +473,17 @@ pub(crate) fn header(id: &str, title: &str, count: usize) -> Item {
 /// never rests on one, and a filter leaves out those with nothing under
 /// them.
 pub fn grouped(id: &ViewId) -> bool {
-    matches!(
-        *id,
-        ViewId::SETTINGS
-            | ViewId::KEYS
-            | ViewId::LANDING
-            | ViewId::AUTOPILOT
-            | ViewId::CI
-            | ViewId::NOTIFICATIONS
-            | ViewId::USAGE
-            | ViewId::REOPEN
-    )
+    super::mission_view::of(*id).is_some_and(|own| own.grouped())
+        || matches!(
+            *id,
+            ViewId::SETTINGS
+                | ViewId::LANDING
+                | ViewId::AUTOPILOT
+                | ViewId::CI
+                | ViewId::NOTIFICATIONS
+                | ViewId::USAGE
+                | ViewId::REOPEN
+        )
 }
 
 /// The CI view's sections, in order: its items' `ci.state` (the default

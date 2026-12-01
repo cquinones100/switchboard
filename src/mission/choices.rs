@@ -1295,13 +1295,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
             out.extend(copy);
         }
         ViewId::NOTIFICATIONS => return notice_choices(item, shown, ctx),
-        // A workspace key pressed, as Enter did before its menu; an
-        // app's own key has none (`mission_enter` says where it is).
-        ViewId::KEYS => {
-            if let Some(action) = super::keymap::press_of(item) {
-                out.push(choice('p', "Press it here", Do::Press(action)));
-            }
-        }
+
         // A setting's are the server's, which reads the settings file.
         ViewId::SETTINGS => {}
         _ => out = target_choices(item, ctx),

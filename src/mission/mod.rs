@@ -31,7 +31,7 @@
 //! - `views`: the views after the tabs, Reopen and Settings among them; the Work map is M-j's picker.
 //! - `pane_search`: M-j's picker finding tabs by what their panes show.
 //! - `keymap`: the Keys view, every key Switchboard binds (M-/).
-//! - `keys_board`: the Keys view as a board: the groups, the
+//! - `keys_view`: the Keys view as a board: the groups, the
 //!   keyboard as a heatmap of the week's presses, the chosen key, the
 //!   group's table.
 //! - `view_acts`: what a view's `m` menu does over all it shows (every
@@ -81,7 +81,7 @@ pub mod grid;
 pub mod history;
 pub mod inbox_board;
 pub mod keymap;
-pub mod keys_board;
+pub mod keys_view;
 pub mod mission_view;
 pub mod nav;
 pub mod pane_search;
@@ -1066,8 +1066,7 @@ impl Mission {
             || render::pilot_board_shown(view, cols)
             || view.id == ViewId::SETTINGS && render::settings_board_shown(self)
             || render::slack_board_shown(view)
-            || render::keys_board_shown(self, view, cols)
-            || mission_view::of(view.id).is_some_and(|own| own.side_by_side())
+            || mission_view::of(view.id).is_some_and(|own| own.side_by_side(view, self))
             || view.id == ViewId::REMINDERS
     }
 
@@ -1083,12 +1082,8 @@ impl Mission {
             return Vec::new();
         }
         let items = &view.data.items;
-        let mut starts: Vec<usize> = if render::keys_board_shown(self, view, self.laid().0 as usize)
-        {
-            keys_board::groups(items)
-                .iter()
-                .map(|g| g.rows[0])
-                .collect()
+        let mut starts: Vec<usize> = if keys_view::board_shown(self, view, self.laid().0 as usize) {
+            keys_view::groups(items).iter().map(|g| g.rows[0]).collect()
         } else if view.id == ViewId::REMINDERS {
             // The month's reminders: `j` and `k` move a week there, never
             // between a day's reminders, so each is a stop.

@@ -28,7 +28,7 @@ use serde_json::Value;
 use super::{Usage, ViewKind};
 use crate::items::{Item, Target, ViewData};
 use crate::mission::choices::{self, Choice, Ctx, Do};
-use crate::mission::mission_view::{Canvas, Hints, MissionView};
+use crate::mission::mission_view::{Asking, Canvas, Hints, MissionView};
 use crate::mission::render::{self, Image, Shape};
 use crate::mission::views::{Group, View, ViewId};
 use crate::mission::{HitBox, Mission, Spot};
@@ -80,7 +80,7 @@ impl MissionView for ResourcesView {
         (Group::System, 1)
     }
 
-    fn data(&self, s: &Server) -> Option<ViewData> {
+    fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
         let kind = ViewKind::Resources;
         settings::is_on(kind.setting()).then(|| s.part::<Usage>().view(kind))
     }
@@ -90,7 +90,7 @@ impl MissionView for ResourcesView {
         (0, Tone::Dim)
     }
 
-    fn hints(&self) -> Hints {
+    fn hints(&self, _v: &View, _m: &Mission) -> Hints {
         Hints {
             enter: "actions: go to the tab, end a process",
             ..Hints::default()

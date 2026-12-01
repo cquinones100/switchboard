@@ -51,6 +51,16 @@ impl Default for Hints {
     }
 }
 
+/// What mission control gathers its views for: a picker's (M-j's, M-o's),
+/// the views a client keeps while it shows them, and the Notifications
+/// view's look.
+pub struct Asking<'a> {
+    pub picker: bool,
+    pub keep_landing: bool,
+    pub keep_autopilot: bool,
+    pub look: &'a super::serve::NoticeLook,
+}
+
 /// One view of mission control.
 pub trait MissionView: Sync {
     fn id(&self) -> ViewId;
@@ -67,7 +77,17 @@ pub trait MissionView: Sync {
     fn place(&self) -> (Group, u8);
     /// What it shows, from what the server already holds; `None` while
     /// it is off.
-    fn data(&self, s: &Server) -> Option<ViewData>;
+    fn data(&self, s: &mut Server, asking: &Asking<'_>) -> Option<ViewData>;
+    /// Whether its rows sit under headings the cursor passes over, which a
+    /// filter leaves out with nothing under them (`views::grouped`).
+    fn grouped(&self) -> bool {
+        false
+    }
+    /// Whether it is drawn as its board rather than the plain list, on a
+    /// main area `cols` wide.
+    fn boarded(&self, _v: &View, _m: &Mission, _cols: usize) -> bool {
+        false
+    }
     /// What the list of views says of it: how many, and in what tone (0
     /// says nothing).
     fn nav(&self, view: &View) -> (usize, Tone);
@@ -76,7 +96,7 @@ pub trait MissionView: Sync {
         None
     }
     /// The keys the footer names on its list.
-    fn hints(&self) -> Hints {
+    fn hints(&self, _v: &View, _m: &Mission) -> Hints {
         Hints::default()
     }
     /// The notifications' source whose notifications are its items
@@ -86,7 +106,7 @@ pub trait MissionView: Sync {
     }
     /// Whether its sections stand side by side, where Tab goes section to
     /// section.
-    fn side_by_side(&self) -> bool {
+    fn side_by_side(&self, _v: &View, _m: &Mission) -> bool {
         false
     }
     /// Whether the cursor follows the chosen item as its rows move.
@@ -110,6 +130,11 @@ pub trait MissionView: Sync {
         _chosen: Option<&Item>,
     ) -> Option<&'static str> {
         None
+    }
+    /// What Enter does on the chosen item before its menu opens; true when
+    /// that was all (a heading's menu of its own, a key only an app has).
+    fn enter(&self, _s: &mut Server, _client: ClientId, _m: &Mission, _item: &Item) -> bool {
+        false
     }
     /// Its items' menus, with the tabs and settings they offer from.
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice>;
@@ -144,6 +169,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         #[cfg(feature = "routines")]
         &crate::routines::mission_view::RoutinesView,
         &crate::usage::resources_view::ResourcesView,
+        &super::keys_view::KeysView,
     ]
 }
 

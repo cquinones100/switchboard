@@ -1,4 +1,6 @@
-//! The Keys view as a board (board 27 of the canvas, "Keys
+//! The Keys view (`MissionView`): every key, from the bindings the server
+//! holds (M-/), each one's menu pressing it, and its `m` menu's "Find a key
+//! by pressing it"; drawn as a board (board 27 of the canvas, "Keys
 //! with a heatmap", new with the port; the tmux version drew the keys only
 //! as the list `list` still draws below `BOARD_AT` columns): a panel of the
 //! groups at the left (the workspace's tags, then each app's own keys, then
@@ -20,16 +22,223 @@
 use ratatui::style::Style;
 use ratatui::text::Span;
 
+use super::choices::{Choice, Ctx, Do, choice};
 use super::keymap::{self, APPS, THROUGH, WORKSPACE};
+use super::mission_view::{Asking, Canvas, Hints, MissionView};
 use super::render::{Image, Shape};
-use super::views::{View, is_header};
-use super::{HitBox, Mission, Spot};
-use crate::items::Item;
+use super::views::{Group as ViewGroup, View, ViewId, is_header};
+use super::{Focus, HitBox, Mission, Spot};
+use crate::items::{Item, ViewData};
+use crate::mux::input::Key;
+use crate::mux::server::{ClientId, Server};
+use crate::settings;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{cut, width, wrap};
+use crate::ui::Outcome;
 use crate::ui::Theme;
 use crate::ui::images::{self, Heat, Outlined};
+use crate::ui::kit::nav::{self, Move};
 use crate::ui::kit::{self, Surface, Tone};
+
+/// Every key, by what it is about.
+pub const ID: ViewId = ViewId::new("keys");
+
+/// The `m` menu's one option of its own.
+const FIND_KEY: &str = "find-key";
+
+pub struct KeysView;
+
+impl MissionView for KeysView {
+    fn id(&self) -> ViewId {
+        ID
+    }
+
+    fn title(&self) -> &'static str {
+        "Keys"
+    }
+
+    fn about(&self) -> &'static str {
+        "every key, by what it is about"
+    }
+
+    fn detail(&self) -> &'static str {
+        "The same as M-/: the workspace's keys by their first tag, then the sidebar's, mission control's, the boxes', the diff's and Notes', then those only through M-p, with / to filter. Settings' \"Keys\" (view_keys)."
+    }
+
+    fn tags(&self) -> &'static [&'static str] {
+        &["mission", "help", "keys"]
+    }
+
+    fn place(&self) -> (ViewGroup, u8) {
+        (ViewGroup::System, 3)
+    }
+
+    fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
+        let on = settings::is_on;
+        if !on(settings::Key::VIEW_KEYS) {
+            return None;
+        }
+        let counts = s.part::<crate::usage::Usage>().keys_week();
+        Some(ViewData {
+            items: keymap::items(&s.bindings, shown(), &counts),
+            head: keymap::head(&counts, on(settings::Key::HABITS)),
+            at: Some(1),
+            ..ViewData::default()
+        })
+    }
+
+    /// Keys, not things to deal with: nothing.
+    fn nav(&self, _view: &View) -> (usize, Tone) {
+        (0, Tone::Dim)
+    }
+
+    fn grouped(&self) -> bool {
+        true
+    }
+
+    /// With room for the board and a key to show.
+    fn boarded(&self, v: &View, m: &Mission, cols: usize) -> bool {
+        cols >= BOARD_AT
+            && v.data.items.iter().any(|i| !is_header(i))
+            && fits(&v.data.items, m.laid().1 as usize)
+    }
+
+    fn side_by_side(&self, v: &View, m: &Mission) -> bool {
+        self.boarded(v, m, m.laid().0 as usize)
+    }
+
+    fn hints(&self, v: &View, m: &Mission) -> Hints {
+        if self.boarded(v, m, m.laid().0 as usize) {
+            Hints {
+                moves: &[("hl", "group"), ("jk", "key")],
+                rest: &[("/", "filter keys, words, tags")],
+                ..Hints::default()
+            }
+        } else {
+            Hints::default()
+        }
+    }
+
+    /// How often each key was pressed this week.
+    fn while_shown(&self, s: &mut Server) {
+        s.with(|p: &mut crate::usage::Usage, ctx| p.want_key_counts(ctx));
+    }
+
+    fn draw(&self, v: &View, m: &Mission, c: Canvas<'_>) {
+        if self.boarded(v, m, c.cols) {
+            board(v, c.cols, c.rows, m, c.lines, c.hits, c.meters);
+        } else {
+            super::render::list(v, c.cols, c.rows, m, 0, c.lines, c.hits);
+        }
+    }
+
+    /// An app's own key only says where it is.
+    fn enter(&self, s: &mut Server, client: ClientId, _m: &Mission, item: &Item) -> bool {
+        if is_header(item) || keymap::press_of(item).is_some() {
+            return false;
+        }
+        s.say(Some(client), &keymap::only_there(item));
+        true
+    }
+
+    /// A workspace key pressed, as Enter did before its menu.
+    fn item_choices(&self, item: &Item, _ctx: &Ctx<'_>) -> Vec<Choice> {
+        keymap::press_of(item)
+            .map(|action| choice('p', "Press it here", Do::Press(action)))
+            .into_iter()
+            .collect()
+    }
+
+    fn act(&self, _s: &mut Server, _client: ClientId, _item: &str, _act: &str) -> Option<String> {
+        None
+    }
+
+    fn view_acts(&self, _m: &Mission) -> Vec<(&'static str, &'static str)> {
+        vec![("Find a key by pressing it", FIND_KEY)]
+    }
+
+    fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
+        if act == FIND_KEY {
+            find_key(s, client);
+        }
+    }
+
+    /// On the board, h and l between groups, j and k between the group's
+    /// keys (the arrows too).
+    fn key(&self, _s: &mut Server, _client: ClientId, m: &mut Mission, k: Key) -> bool {
+        let Some(view) = m.current() else {
+            return false;
+        };
+        if !self.boarded(view, m, m.laid().0 as usize) || !k.mods.is_empty() {
+            return false;
+        }
+        let items = &view.data.items;
+        let moved = nav::step(k);
+        let to = match (moved.and_then(Move::cols), moved.and_then(Move::rows)) {
+            (Some(by), _) => group_step(items, m.cursor, by),
+            (_, Some(by)) => row_step(items, m.cursor, by),
+            _ => return false,
+        };
+        if let Some(to) = to {
+            m.cursor = to as isize;
+        }
+        // As a move does: Tab's focus to the chosen row.
+        if m.focus.is_some() {
+            m.focus = Some(Focus::Item);
+        }
+        true
+    }
+}
+
+/// Which keys show, by the services and easy mode turned on.
+fn shown() -> keymap::Shown {
+    let on = settings::is_on;
+    keymap::Shown {
+        github: on(settings::Key::GITHUB),
+        linear: on(settings::Key::LINEAR),
+        easy: on(settings::Key::EASY_KEYS),
+    }
+}
+
+/// Whether the Keys view is drawn as its board.
+pub fn board_shown(m: &Mission, v: &View, cols: usize) -> bool {
+    v.id == ID && KeysView.boarded(v, m, cols)
+}
+
+/// The Find a key box over the Keys view: Enter in it shows the key
+/// at its row in the list, its filter cleared.
+fn find_key(s: &mut Server, client: ClientId) {
+    let counts = s.part::<crate::usage::Usage>().keys_week();
+    let lookup = super::find_key::Lookup {
+        rows: keymap::items(&s.bindings, shown(), &counts),
+        bindings: s.bindings.clone(),
+        counts: settings::is_on(settings::Key::HABITS).then_some(counts),
+    };
+    let caps = s
+        .clients
+        .get(&client)
+        .is_some_and(|c| crate::mux::graphics::round_ends(&c.term));
+    s.open(
+        client,
+        Box::new(super::find_key::FindKey::new(lookup, caps)),
+        Some(Box::new(move |server: &mut Server, client, outcome| {
+            let Outcome::Chose(row) = outcome else {
+                return;
+            };
+            if let Some(m) = server.mission_mut(client) {
+                m.filter = None;
+                m.cursor = row as isize;
+                // So Enter presses it, whatever Tab had focused.
+                if m.focus.is_some() {
+                    m.focus = Some(Focus::Item);
+                }
+                m.taken_at = None;
+            }
+            server.mission_prepare(client);
+            server.mission_redraw();
+        })),
+    );
+}
 
 /// The board needs this many columns (the panel at its narrowest and the
 /// keyboard); under it `list` draws the list.
