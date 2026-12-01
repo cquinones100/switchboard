@@ -235,7 +235,7 @@ impl StartWork {
             ctx.with(|v: &mut crate::views::Views, ctx| v.service_off(ctx, client, "linear"));
             return;
         }
-        let notes = crate::tickets::notes::notes_dir();
+        let notes = crate::notes::store::notes_dir();
         if !notes.is_dir() {
             ctx.say(
                 Some(client),

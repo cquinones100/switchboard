@@ -22,8 +22,8 @@
 //!   beyond the default branch written and committed under your git email,
 //!   so a teammate's branch on origin is someone else's, as it isn't for
 //!   `yours_or_listed`; else the worktree listed. `wt` and `wtb` ask it
-//!   before starting Claude (src/work/tab.rs's `others_on_branch`), and `wtpr` of a PR's commits before opening a
-//!   same-repository PR as your own.
+//!   before starting Claude (src/work/tab.rs's `check_branch`), and `wtpr`
+//!   of a PR's commits before opening a same-repository PR as your own.
 //! - **Someone else's PR** (`is_untrusted`): a worktree `wtpr --untrusted`
 //!   made, the default for a fork's PR, under `~/.cache/switchboard/
 //!   pr-review/`, with `switchboard.untrusted` set in its own worktree

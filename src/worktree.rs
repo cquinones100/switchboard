@@ -1,10 +1,11 @@
 //! What the commands that open a worktree for a piece of work share
 //! (`worktree-from-ticket`, `worktree-from-branch`, `worktree-from-pr`,
-//! `worktree-resume`, and those that find one again): the branch's slug, the
-//! main clone, the local settings linked in, the worktree made or reused,
-//! refused while Claude already works in it, git's list of worktrees,
-//! fetching a branch, the arguments every one of them takes (`--cd-file`,
-//! `--no-claude`), the shell function each prints for `init`, starting Claude
+//! `worktree-resume`, and those that find one again): the branch's slug and
+//! an item's worktree name, the main clone, the local settings linked in,
+//! `git worktree add` for `work::tab::make_worktree`, git's list of
+//! worktrees, fetching a branch, the arguments every one of them takes
+//! (`--cd-file`, `--no-claude`), the shell functions they print for `init`,
+//! written from one template (`shell_function`), starting Claude
 //! in the worktree, and a pull request's details from GitHub. Errors are
 //! returned, for each command's own `fail` to print.
 
@@ -24,6 +25,22 @@ use crate::{paths, requests, util};
 
 /// Where a new worktree goes, under the main clone, unless a path is given.
 pub const DEFAULT_WORKTREE_DIR: &str = ".claude/worktrees";
+
+/// A branch name short enough to read in a tab and a prompt.
+const SLUG_LENGTH: usize = 50;
+
+/// What an item's branch and worktree are named after: its first line made
+/// a slug, cut to `SLUG_LENGTH`; empty when nothing in it names one.
+pub fn slug_of(first: &str) -> String {
+    let slug: String = slugify(first).chars().take(SLUG_LENGTH).collect();
+    slug.trim_end_matches('-').to_string()
+}
+
+/// The worktree wt makes for an item, by its first line: `note-<slug>`,
+/// its branch `note/<slug>` made flat.
+pub fn worktree_name(first: &str) -> String {
+    format!("note-{}", slug_of(first))
+}
 
 /// A branch-name slug: lowercase letters, digits and single hyphens.
 pub fn slugify(text: &str) -> String {

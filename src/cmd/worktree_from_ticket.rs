@@ -58,7 +58,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::cmd::worktree_from_note;
+use crate::cmd::worktree_from_note as item_start;
 use crate::integrations::{github, linear};
 use crate::tickets::notes as note;
 use crate::tickets::{self, Kept, Source};
@@ -374,7 +374,7 @@ fn start(given: &Given, trusted: bool, made: &mut bool) -> Result<ExitCode, Stri
             }
         };
         in_a_repository()?;
-        return worktree_from_note::run(given, note_name, &item, made);
+        return item_start::run(given, note_name, &item, made);
     }
     if given.last("--item").is_some() {
         return Ok(usage());
@@ -495,7 +495,7 @@ pub fn sources_offered(root: &Path) -> Vec<Kept> {
         .filter(|s| s.is_on() && s.offered_at(root))
         .map(Kept::In)
         .collect();
-    if note::notes_dir().is_dir() {
+    if crate::notes::store::notes_dir().is_dir() {
         out.push(Kept::Notes);
     }
     out
@@ -552,7 +552,7 @@ fn picked(rest: &Given, root: &Path, trusted: bool, made: &mut bool) -> Result<E
                 return Ok(ExitCode::from(1));
             };
             match pick_item(root, &note_name)? {
-                Some(line) => worktree_from_note::run(rest, &note_name, &line.to_string(), made),
+                Some(line) => item_start::run(rest, &note_name, &line.to_string(), made),
                 None => Ok(ExitCode::from(1)),
             }
         }
@@ -684,7 +684,7 @@ pub(crate) fn pick_issue(root: &Path) -> Result<Option<String>, String> {
 /// Which note, the most recently changed first, as M-I asks: its path
 /// within the notes directory.
 fn pick_note() -> Result<Option<String>, String> {
-    let notes = note::notes_dir();
+    let notes = crate::notes::store::notes_dir();
     let names = note::notes_newest_first(&notes);
     if names.is_empty() {
         return Err(format!("no notes in {}", crate::paths::tilde(&notes)));
@@ -706,7 +706,7 @@ fn pick_item(root: &Path, note_name: &str) -> Result<Option<usize>, String> {
     can_ask()?;
     // Its real path, as `note::run` reads it, since a note's file is
     // found by its real path (a notes folder may be a link).
-    let given = note::notes_dir();
+    let given = crate::notes::store::notes_dir();
     let dir = given
         .canonicalize()
         .map_err(|_| format!("no notes directory at {}", given.display()))?;
@@ -808,11 +808,13 @@ pub(crate) fn linear_ticket(
     )?;
     // A teammate's start on the ticket is their code: Claude loads its
     // CLAUDE.md, settings and hooks only once you say so (src/trust.rs).
-    // Against the default branch as it is now; offline, as last fetched.
-    if !trusted && start.as_ref().is_none_or(|s| s.tracks) {
-        let _ = worktree::default_start(&root, "wt: fetch the base");
-    }
-    crate::work::tab::check_branch(trusted, &path)?;
+    // Against the default branch as it is now, fetched for a branch reused
+    // or tracking origin's.
+    crate::work::tab::check_branch(trusted, &path, &branch, || {
+        if start.as_ref().is_none_or(|s| s.tracks) {
+            let _ = worktree::default_start(&root, "wt: fetch the base");
+        }
+    })?;
     let mut prompt = prompt_for(&issue, &extra);
     if let Some(words) = start.as_ref().and_then(|s| s.offline.as_ref()) {
         // Offline, wt couldn't ask whether someone pushed the ticket's

@@ -56,11 +56,11 @@ use crate::autopilot::issues::{self, Issue};
 use crate::autopilot::mode::{Mode, Sources};
 use crate::integrations::github;
 use crate::paths;
-use crate::tickets::notes::{claim, slug_of};
+use crate::tickets::notes::{claim, open_choice, review_hold};
 use crate::work::tab::{
     after_claim, also_from_me, check_branch, duplicates_first, hand_over, in_autopilot_tab,
-    in_hands_free_tab, make_worktree, onto_words, others_on_branch, push_rule, refuse_others,
-    refused_by_source, refused_in_autopilot, say_facts, start_point, target_of,
+    in_hands_free_tab, make_worktree, onto_words, push_rule, refused_by_source,
+    refused_in_autopilot, say_facts, start_point, target_of,
 };
 use crate::worktree::{self, Given};
 
@@ -161,7 +161,7 @@ pub fn run(
     };
     // One that came to wait on a design review since the queue read it waits
     // still: the start fails, to be tried again, and the queue holds it.
-    if by_autopilot && let Some(what) = crate::tickets::notes::review_hold(&issue.body) {
+    if by_autopilot && let Some(what) = review_hold(&issue.body) {
         return Err(format!("{repo}#{number} waits on {what}"));
     }
     // The queue's rules for its body as it is now: Planned only leaves out
@@ -180,7 +180,7 @@ pub fn run(
         if mode.ready_only && issue.body.trim().is_empty() {
             return Err(format!("{repo}#{number} has no body to plan from"));
         }
-        if crate::tickets::notes::open_choice(&issue.body) && !in_hands_free_tab() {
+        if open_choice(&issue.body) && !in_hands_free_tab() {
             return Err(format!("{repo}#{number} leaves a choice open"));
         }
     }
@@ -222,22 +222,6 @@ pub fn run(
     // and before a PR's commits are weighed, whose default branch it fetches.
     let target = target_of(given, &root)?;
     let start_at = start_point(&root, target)?;
-    let slug = slug_of(&issue.title);
-    let name = if slug.is_empty() {
-        number.to_string()
-    } else {
-        format!("{number}-{slug}")
-    };
-    let branch = match &on {
-        OnPr::Continue(pr) => pr.head.clone(),
-        _ => format!("issue/{name}"),
-    };
-    // A PR's worktree is named after its branch, as `wtb`'s are, so an
-    // earlier worktree of the issue's own branch is never taken for it.
-    let mut path = worktree::normalize(&root.join(under).join(match &on {
-        OnPr::Continue(pr) => pr.head.replace('/', "-"),
-        _ => format!("issue-{name}"),
-    }));
     // Several to choose from are offered only when none holds someone else's
     // commits, since Claude switches to the chosen one itself, past the
     // checks a continued PR gets below: one that does refuses the start, as
@@ -254,7 +238,7 @@ pub fn run(
                 ));
             }
             let fetched = format!("refs/remotes/origin/{}", pr.head);
-            let others = others_on_branch(false, &path, Some((&root, &fetched)))?;
+            let others = crate::trust::others_on(&root, &fetched, None)?;
             if !others.is_empty() {
                 others_on.push(format!("{} ({})", pr.url, others.join(", ")));
             }
@@ -268,6 +252,22 @@ pub fn run(
             ));
         }
     }
+    let slug = worktree::slug_of(&issue.title);
+    let name = if slug.is_empty() {
+        number.to_string()
+    } else {
+        format!("{number}-{slug}")
+    };
+    let branch = match &on {
+        OnPr::Continue(pr) => pr.head.clone(),
+        _ => format!("issue/{name}"),
+    };
+    // A PR's worktree is named after its branch, as `wtb`'s are, so an
+    // earlier worktree of the issue's own branch is never taken for it.
+    let mut path = worktree::normalize(&root.join(under).join(match &on {
+        OnPr::Continue(pr) => pr.head.replace('/', "-"),
+        _ => format!("issue-{name}"),
+    }));
     // The PR's branch checked out already (a worktree `wtb` made, or one an
     // earlier title named) is that worktree's work, reused rather than
     // refused by git once the issue is claimed; in the main clone it is
@@ -402,10 +402,18 @@ pub fn run(
             // Someone else's commits on it refuse it before the claim and
             // before the local branch moves, as wt refuses any such branch,
             // unless --trusted.
-            let others = others_on_branch(trusted, &path, Some((&root, &fetched)))?;
-            if !others.is_empty() {
-                refused_in_autopilot(&format!("{} holds someone else's commits", pr.head));
-                refuse_others(&format!("{}, the branch of {},", pr.head, pr.url), &others)?;
+            if !trusted && !(path.exists() && crate::trust::listed(&paths::home(), &path)) {
+                let others = crate::trust::others_on(&root, &fetched, None)?;
+                if !others.is_empty() {
+                    refused_in_autopilot(&format!("{} holds someone else's commits", pr.head));
+                    return Err(format!(
+                        "{}, the branch of {}, has commits beyond the default branch by someone else ({}), whose CLAUDE.md, settings and hooks Claude would load, so Claude isn't started there.\n\
+                         Read them, then run it again with --trusted to open it as your own.",
+                        pr.head,
+                        pr.url,
+                        others.join(", ")
+                    ));
+                }
             }
             fetched
         }
@@ -518,11 +526,8 @@ pub fn run(
         // A branch of that name made before, or the PR's, holding someone
         // else's commits, would have Claude load what they put there; one
         // cut now from the default branch has only what its start has.
-        if (reused || on_its_pr)
-            && let Err(why) = check_branch(trusted, &path)
-        {
-            refused_in_autopilot(&format!("{branch} holds someone else's commits"));
-            return Err(why);
+        if reused || on_its_pr {
+            check_branch(trusted, &path, &branch, || {})?;
         }
         if !worktree::git_config(&root, &[&key, &issue.reference()]) {
             return Err(format!("could not record the issue in git config ({key})"));

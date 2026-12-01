@@ -37,8 +37,8 @@ use std::process::ExitCode;
 use crate::autopilot::mode::Sources;
 use crate::notes::id;
 use crate::tickets::notes::{
-    PLAN_LINK, TICKED, claim, held_by, item_block, items, note_file, notes_dir, plan_file, slug_of,
-    unticked, without_after,
+    PLAN_LINK, TICKED, claim, held_by, item_block, items, note_file, plan_file, unticked,
+    without_after,
 };
 use crate::work::tab::{
     after_claim, also_from_me, duplicates_first, hand_over, in_hands_free_tab, make_worktree,
@@ -60,7 +60,7 @@ pub(crate) fn run(
         .first()
         .map(String::as_str)
         .unwrap_or(worktree::DEFAULT_WORKTREE_DIR);
-    let given_dir = notes_dir();
+    let given_dir = crate::notes::store::notes_dir();
     let dir = given_dir
         .canonicalize()
         .map_err(|_| format!("no notes directory at {}", given_dir.display()))?;
@@ -109,7 +109,7 @@ pub(crate) fn run(
         return Err(format!("{first} waits on {other}, still open"));
     }
     let block = item_block(&lines, at);
-    let slug = slug_of(&first);
+    let slug = worktree::slug_of(&first);
     if slug.is_empty() {
         return Err(format!(
             "the item's first line has nothing to name a branch after: {first}"

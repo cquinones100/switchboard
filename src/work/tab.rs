@@ -17,8 +17,8 @@
 //! worktree_from_note.rs, worktree_from_branch.rs, worktree_from_pr.rs)
 //! reads its source and names the branch, prints what it found (`say_facts`),
 //! makes the worktree through `make_worktree` (an item's and an issue's cut
-//! from `start_point`), checks it for someone else's commits
-//! (`others_on_branch`), and hands it to Claude through `hand_over`; the
+//! from `start_point`), checks its branch for someone else's commits
+//! (`check_branch`), and hands it to Claude through `hand_over`; the
 //! shell function each runs in is `worktree::shell_function`'s. What an item's and an issue's starts share
 //! besides (the target they land on, what the branch records, the tab
 //! autopilot opened them in) is here too.
@@ -30,9 +30,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::autopilot::mode::{Mode, Sources};
-use crate::mux::TabId;
 use crate::mux::part::Ctx;
 use crate::mux::server::{ClientId, Opened};
+use crate::mux::{PaneId, TabId};
 use crate::paths;
 use crate::worktree::{self, Given};
 
@@ -129,7 +129,7 @@ impl StartWork {
     ) -> Option<TabId> {
         let session = ctx.clients().get(&client)?.session.clone();
         match self.open_work_tab_in(ctx, &session, dir, work, opened) {
-            Ok(tab) => Some(tab),
+            Ok((tab, _)) => Some(tab),
             Err(e) => {
                 ctx.say(Some(client), &e);
                 None
@@ -138,7 +138,8 @@ impl StartWork {
     }
 
     /// `open_work_tab` in a session named, for a caller with no client (the
-    /// phone app), the error its words. An item's tab is named after the
+    /// phone app, the server's `work-tab`), the new tab and its pane, or the
+    /// error its words. An item's tab is named after the
     /// item, cut short, its whole first line its full title, and linked to
     /// its note (`@tab_name`, `@tab_title`, `@tab_note`); every other tab is
     /// named once its command has made the worktree, from its branch
@@ -150,8 +151,8 @@ impl StartWork {
         dir: &Path,
         work: Work,
         opened: Opened,
-    ) -> Result<TabId, String> {
-        let (tab, _) = ctx
+    ) -> Result<(TabId, PaneId), String> {
+        let (tab, pane) = ctx
             .new_tab(
                 session,
                 Some(dir.to_path_buf()),
@@ -170,7 +171,7 @@ impl StartWork {
             t.opts.insert("@tab_note".into(), note);
             ctx.dirty_tab(tab);
         }
-        Ok(tab)
+        Ok((tab, pane))
     }
 }
 
@@ -452,48 +453,44 @@ pub(crate) fn say_facts(facts: &[(&str, String)]) {
     }
 }
 
-/// The one check of a branch for someone else's commits before Claude
-/// starts there, whose CLAUDE.md, settings and hooks it would load: who
-/// besides you wrote its commits beyond the default branch (src/trust.rs
-/// decides), none with `--trusted` or the worktree at `path` listed in
-/// trusted-dirs. `fetched` is the branch as fetched into the main clone,
-/// read before a worktree holds it (an open PR's); without it the
-/// worktree's own branch is read, refused first while it is partway through
-/// bringing in other commits.
-pub(crate) fn others_on_branch(
+/// The one check of a worktree's branch for someone else's commits before
+/// Claude starts there, whose CLAUDE.md, settings and hooks it would load
+/// (src/trust.rs decides whose they are): none with `--trusted` or the
+/// worktree listed in trusted-dirs. `fetch_first` brings the default branch
+/// the commits are read against up to date first (the start's own fetch;
+/// offline, it is read as last fetched). A worktree partway through
+/// bringing in other commits is refused too, and a refusal is set in an
+/// autopilot tab (`refused_in_autopilot`), so autopilot skips the work.
+pub(crate) fn check_branch(
     trusted: bool,
     path: &Path,
-    fetched: Option<(&Path, &str)>,
-) -> Result<Vec<String>, String> {
-    if trusted || (path.exists() && crate::trust::listed(&paths::home(), path)) {
-        return Ok(Vec::new());
-    }
-    match fetched {
-        Some((root, tip)) => crate::trust::others_on(root, tip, None),
-        None => {
-            crate::trust::midway_refusal(path)?;
-            crate::trust::others_on(path, "HEAD", None)
-        }
-    }
-}
-
-/// `others_on_branch` of the worktree at `path`, refused as its branch.
-pub(crate) fn check_branch(trusted: bool, path: &Path) -> Result<(), String> {
-    let what = format!("{}'s branch", paths::tilde(path));
-    refuse_others(&what, &others_on_branch(trusted, path, None)?)
-}
-
-/// `others_on_branch`'s refusal of `what` (`<worktree>'s branch`, a PR's
-/// branch), naming who else wrote it and how to open it anyway.
-pub(crate) fn refuse_others(what: &str, others: &[String]) -> Result<(), String> {
-    if others.is_empty() {
+    branch: &str,
+    fetch_first: impl FnOnce(),
+) -> Result<(), String> {
+    if trusted {
         return Ok(());
     }
-    Err(format!(
-        "{what} has commits beyond the default branch by someone else ({}), whose CLAUDE.md, settings and hooks Claude would load, so Claude isn't started there.\n\
-         Read them, then run it again with --trusted to open it as your own.",
-        others.join(", ")
-    ))
+    fetch_first();
+    let checked = (|| {
+        if crate::trust::listed(&paths::home(), path) {
+            return Ok(());
+        }
+        crate::trust::midway_refusal(path)?;
+        let others = crate::trust::others_on(path, "HEAD", None)?;
+        if others.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "{}'s branch has commits beyond the default branch by someone else ({}), whose CLAUDE.md, settings and hooks Claude would load, so Claude isn't started there.\n\
+             Read them, then run it again with --trusted to open it as your own.",
+            paths::tilde(path),
+            others.join(", ")
+        ))
+    })();
+    if checked.is_err() {
+        refused_in_autopilot(&format!("{branch} holds someone else's commits"));
+    }
+    checked
 }
 
 /// What a branch keeps once its work is claimed: when it started, for the

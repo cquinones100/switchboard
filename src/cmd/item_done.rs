@@ -62,9 +62,9 @@ use crate::cmd::landing;
 use crate::integrations::github::Repo;
 use crate::notes::format::{Doc, toggle_check};
 use crate::notes::render;
+use crate::notes::store::notes_dir;
 use crate::notes::text::Text;
 use crate::notes::{format, id};
-use crate::tickets::notes::notes_dir;
 use crate::work::tab::tracked;
 use crate::{util, worktree};
 

@@ -24,9 +24,6 @@ use crate::notes::id;
 use crate::paths;
 use crate::worktree;
 
-/// A branch name short enough to read in a tab and a prompt.
-const SLUG_LENGTH: usize = 50;
-
 /// Each item wt starts, kept a day, `<seconds>\t<note's ID>\t<item's
 /// first line>` (the note's path in a row from before notes had IDs): the
 /// autopilot's queue takes an item claimed in the last
@@ -92,14 +89,6 @@ pub fn claimed_lately(text: &str, note_id: Option<&str>, note: &str, now: i64) -
             (ours && now - at < CLAIMED_S).then(|| fields.next().map(str::to_string))?
         })
         .collect()
-}
-
-/// The notes directory as given: `$NOTES_DIR`, else `~/Notes`.
-pub fn notes_dir() -> PathBuf {
-    match std::env::var_os("NOTES_DIR") {
-        Some(d) if !d.is_empty() => PathBuf::from(d),
-        _ => paths::home_join("Notes"),
-    }
 }
 
 static UNTICKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^- \[ \] (.*\S.*)$").unwrap());
@@ -546,19 +535,6 @@ pub fn item_text(text: &str, line: usize) -> String {
     }
     let block = item_block(&lines, line - 1);
     format!("{block}\n")
-}
-
-/// What an item's branch and worktree are named after: its first line made
-/// a slug, cut to `SLUG_LENGTH`; empty when nothing in it names one.
-pub fn slug_of(first: &str) -> String {
-    let slug: String = worktree::slugify(first).chars().take(SLUG_LENGTH).collect();
-    slug.trim_end_matches('-').to_string()
-}
-
-/// The worktree wt makes for an item, by its first line: `note-<slug>`,
-/// its branch `note/<slug>` made flat.
-pub fn worktree_name(first: &str) -> String {
-    format!("note-{}", slug_of(first))
 }
 
 /// The items no worktree is working on yet. wt keeps the item a branch is

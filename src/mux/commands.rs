@@ -334,7 +334,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "work-tab",
-        "work-tab [-c dir] <ticket>: a work tab running wt for the Linear ticket, at the end of the caller's session, behind; prints the tab's id",
+        "work-tab [-c dir] <ticket>: a work tab running wt for the Linear ticket, at the end of the caller's session, behind; prints the new tab's and pane's ids",
     ),
     (
         "autopilot-next",
@@ -515,10 +515,10 @@ impl Server {
                     .map(|d| resolve(cwd, d))
                     .unwrap_or_else(|| cwd.to_path_buf());
                 let work = crate::work::tab::Work::Ticket(ticket);
-                let tab = self.with(|this: &mut crate::work::serve::StartWork, ctx| {
+                let (tab, pane) = self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                     this.open_work_tab_in(ctx, &session, &dir, work, Opened::Background)
                 })?;
-                Ok(Reply::ok(format!("{tab}\n")))
+                Ok(Reply::ok(format!("{tab} {pane}\n")))
             }),
             "split" => self.cmd_split(rest, cwd, caller),
             "respawn-pane" => self.cmd_respawn(rest, cwd, caller),

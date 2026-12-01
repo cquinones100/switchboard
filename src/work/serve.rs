@@ -934,7 +934,7 @@ impl StartWork {
                     return;
                 };
                 let task = worktree::one_line(&picked.value);
-                if crate::tickets::notes::slug_of(&task).is_empty() {
+                if crate::worktree::slug_of(&task).is_empty() {
                     server.say(
                         Some(client),
                         "Type what to do in words a branch can be named after.",
@@ -1339,7 +1339,7 @@ impl StartWork {
     /// when its plan still needs a choice. fzf took several with Tab; here
     /// the first row takes every item listed, and any other row one.
     fn ask_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
-        let notes = crate::tickets::notes::notes_dir();
+        let notes = crate::notes::store::notes_dir();
         if !notes.is_dir() {
             ctx.say(
                 Some(client),
@@ -1501,7 +1501,7 @@ impl StartWork {
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
         let panes = self.pane_dirs(ctx);
-        let file = crate::tickets::notes::notes_dir().join(&note);
+        let file = crate::notes::store::notes_dir().join(&note);
         let name = note.clone();
         // The tabs linked to the note, never Notes' own, with what names
         // their item: `@tab_title` (M-I's and these tabs), `@autopilot_item`,
@@ -1656,7 +1656,7 @@ impl StartWork {
                     .iter()
                     .any(|i| i.line == line);
                 let plan = match crate::tickets::notes::plan_of(
-                    &crate::tickets::notes::notes_dir(),
+                    &crate::notes::store::notes_dir(),
                     &crate::tickets::notes::item_text(&text, line),
                 ) {
                     crate::tickets::notes::Plan::Settled if !item.needs_choice => PlanChip::Settled,
@@ -1706,7 +1706,7 @@ impl StartWork {
                     default_branch: default.clone().unwrap_or_default(),
                     landing,
                     tab,
-                    worktree: crate::tickets::notes::worktree_name(&open.item.text),
+                    worktree: crate::worktree::worktree_name(&open.item.text),
                     claimed,
                     autopilot: server.autopilot_works(&open.note),
                     linked,
@@ -1926,7 +1926,7 @@ impl StartWork {
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
         let panes = self.pane_dirs(ctx);
-        let file = crate::tickets::notes::notes_dir().join(&note);
+        let file = crate::notes::store::notes_dir().join(&note);
         ctx.off_task(
             client,
             move || {

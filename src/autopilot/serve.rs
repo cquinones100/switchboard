@@ -498,7 +498,7 @@ impl FieldsCheck {
             starting: !mode.on,
             mode_repo: mode.repo,
             mode_target: mode.target,
-            notes: crate::tickets::notes::notes_dir(),
+            notes: crate::notes::store::notes_dir(),
             github: settings::is_on(Key::GITHUB),
         }
     }
@@ -669,7 +669,7 @@ impl Autopilot {
     /// settings box saves another note picked there, everything else kept.
     pub fn switch_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: String) {
         let mode = Mode::read(&paths::state_dir());
-        let notes = crate::tickets::notes::notes_dir();
+        let notes = crate::notes::store::notes_dir();
         ctx.when_back::<Autopilot>(move |ctx| ctx.open_mission(client, super::opening()));
         ctx.off_task(
             client,
@@ -812,7 +812,7 @@ impl Autopilot {
         focus: Part,
     ) {
         let mode = Mode::read(&paths::state_dir());
-        let notes = crate::tickets::notes::notes_dir();
+        let notes = crate::notes::store::notes_dir();
         ctx.off_task(
             client,
             move || {
@@ -862,7 +862,7 @@ impl Autopilot {
         focus: Part,
     ) {
         let mode = Mode::read(&paths::state_dir());
-        let notes = crate::tickets::notes::notes_dir();
+        let notes = crate::notes::store::notes_dir();
         ctx.off_task(
             client,
             move || {
@@ -932,7 +932,7 @@ impl Autopilot {
     /// The Note field's Enter: every note, those holding an unticked item
     /// first, the box opened again on the one picked (or as it was).
     fn box_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, fields: Fields, was: Fields) {
-        let notes = crate::tickets::notes::notes_dir();
+        let notes = crate::notes::store::notes_dir();
         let last = fields.note.clone();
         ctx.off_task(
             client,
@@ -956,7 +956,7 @@ impl Autopilot {
                     };
                     // The skipped items shown become the picked note's,
                     // found by its ID, read off the task.
-                    let file = crate::tickets::notes::notes_dir().join(&p.value);
+                    let file = crate::notes::store::notes_dir().join(&p.value);
                     server.off_task(
                         client,
                         move || crate::notes::id::of_file(&file).unwrap_or_default(),
@@ -1833,7 +1833,7 @@ impl Autopilot {
                 p.find_tab_plan(ctx, one.tab, &note)
             });
         }
-        let notes = crate::tickets::notes::notes_dir();
+        let notes = crate::notes::store::notes_dir();
         let mtime = (mode.set_up() && !mode.note.is_empty())
             .then(|| modified_ms(&notes.join(&mode.note)))
             .flatten();
@@ -3160,7 +3160,7 @@ impl Autopilot {
             client,
             move || {
                 next_item(
-                    &crate::tickets::notes::notes_dir(),
+                    &crate::notes::store::notes_dir(),
                     &note,
                     line,
                     fallback,

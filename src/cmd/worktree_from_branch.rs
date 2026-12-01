@@ -55,7 +55,7 @@ fn usage() -> ExitCode {
 /// from tracking refs that may be stale, unless the remote can't be
 /// reached), so it is always a new one.
 fn task_branch(root: &Path, task: &str) -> Result<String, String> {
-    let slug = crate::tickets::notes::slug_of(task);
+    let slug = crate::worktree::slug_of(task);
     if slug.is_empty() {
         return Err(format!("no branch name in the task: {task}"));
     }
@@ -217,16 +217,14 @@ fn run(
         };
         crate::work::tab::make_worktree(&root, &path, branch, "branch", "wtb", start)?;
     }
-    if !trusted {
-        // Against the default branch as it is now, so teammates' work merged
-        // since the last fetch isn't taken for this branch's; offline, as it
-        // was last fetched.
+    // Against the default branch as it is now, so teammates' work merged
+    // since the last fetch isn't taken for this branch's.
+    crate::work::tab::check_branch(trusted, &finished, branch, || {
         if let Some(remote) = worktree::default_remote(&root)
             && let Some(base) = crate::tabs::git::default_branch(&root.join(".git"))
         {
             worktree::fetch_branch(&root, &remote, &base, SOURCE);
         }
-    }
-    crate::work::tab::check_branch(trusted, &finished)?;
+    })?;
     crate::work::tab::hand_over(given, &root, &finished, prompt, None, None)
 }
