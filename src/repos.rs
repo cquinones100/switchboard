@@ -745,12 +745,7 @@ pub fn landing_with(
         name = configured;
     }
     let shown = repo.as_deref().unwrap_or(&key).to_string();
-    // Still set to the direct landing, or not carried over from it yet.
-    let raw = entry_of(&data, &name);
-    let raw_text = |k: &str| raw.get(k).and_then(Value::as_str);
-    if raw_text("lands") == Some("direct")
-        || (raw_text("lands").is_none() && raw_text("landing") == Some("direct"))
-    {
+    if is_direct(&entry_of(&data, &name)) {
         return Err(direct_gone_words(&shown));
     }
     let mut entry = landing_entry(&data, &name);
@@ -1598,12 +1593,15 @@ pub fn keys_known(dir: &Path) -> impl Iterator<Item = String> {
 /// `lands`, or, not carried over yet, its old `landing`.
 pub fn direct_known(dir: &Path) -> bool {
     let data = read_safely();
-    keys_known(dir).any(|k| {
-        let entry = entry_of(&data, &k);
-        let text = |key: &str| entry.get(key).and_then(Value::as_str);
-        text("lands") == Some("direct")
-            || (text("lands").is_none() && text("landing") == Some("direct"))
-    })
+    keys_known(dir).any(|k| is_direct(&entry_of(&data, &k)))
+}
+
+/// Whether a repository's entry is still set to the retired direct landing:
+/// its `lands`, or, not carried over yet, its old `landing`.
+pub fn is_direct(entry: &Map<String, Value>) -> bool {
+    let text = |key: &str| entry.get(key).and_then(Value::as_str);
+    text("lands") == Some("direct")
+        || (text("lands").is_none() && text("landing") == Some("direct"))
 }
 
 /// The label an issue of the repository at `dir` carries for autopilot to

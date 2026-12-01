@@ -742,11 +742,7 @@ pub fn landing_rows(
                     way.key().to_string(),
                 )
             }
-            (None, None)
-                if crate::repos::entry_of(&data, repo)
-                    .get("lands")
-                    .and_then(Value::as_str)
-                    == Some("direct") =>
+            (None, None) if crate::repos::is_direct(&crate::repos::entry_of(&data, repo)) =>
             {
                 (
                     "● the direct landing it was set to is gone: Enter lists the ways, each through a PR"
