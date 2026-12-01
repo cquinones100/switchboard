@@ -436,7 +436,7 @@ pre.mermaid svg {{ max-height: {fit}px; max-width: 100%; height: auto; }}
         title = escape(&parts.title),
         number = escape(&parts.number),
         meta = parts.meta,
-        body = with_local_pictures(&diagrams(&parts.html), local),
+        body = with_local_pictures(&diagrams(&stamped(&parts.html)), local),
         marked = script(MARKED, local),
         purify = script(PURIFY, local),
         mermaid = script(MERMAID, local),
@@ -494,6 +494,23 @@ fn nodes<'a>(v: &'a Value, path: &str) -> Vec<&'a Value> {
         .unwrap_or_default()
 }
 
+/// A comment's time, kept in the parts as its moment, so a copy read days
+/// ago still says it as `when::stamp` does today.
+static STAMP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<time data-stamp-ms="(-?\d+)"></time>"#).unwrap());
+
+/// `html` with each comment's time written as `when::stamp` says it now.
+fn stamped(html: &str) -> String {
+    let now = jiff::Zoned::now();
+    STAMP
+        .replace_all(html, |c: &regex::Captures| {
+            c[1].parse()
+                .map(|ms| escape(&crate::ui::when::stamp(ms, &now)))
+                .unwrap_or_default()
+        })
+        .into_owned()
+}
+
 /// A ticket as the page's parts: its facts, its description, sub-issues
 /// and comments, oldest first, the Markdown left for the page to draw.
 pub fn ticket_parts(issue: &Value) -> Parts {
@@ -547,12 +564,12 @@ pub fn ticket_parts(issue: &Value) -> Parts {
                 .get("createdAt")
                 .and_then(Value::as_str)
                 .and_then(|t| t.parse::<jiff::Timestamp>().ok())
-                .map(|t| crate::ui::when::stamp(t.as_millisecond(), &jiff::Zoned::now()))
-                .unwrap_or_default();
+                .map(|t| t.as_millisecond());
             out.push_str(&format!(
                 r#"<h4>{} <span style="color:#7d8590">{}</span></h4><div data-md="{}"></div>"#,
                 escape(&who),
-                escape(&at),
+                at.map(|ms| format!(r#"<time data-stamp-ms="{ms}"></time>"#))
+                    .unwrap_or_default(),
                 markdown.len() - 1
             ));
         }

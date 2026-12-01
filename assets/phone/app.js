@@ -418,7 +418,7 @@ function stepOf(tab) {
 }
 
 // How long a stretch of milliseconds is, as the desktop says it
-// (switchboard-ui's `text::span`): <1m, 12m, 1h12m, 2d3h.
+// (switchboard-ui's `when::span`): <1m, 12m, 1h12m, 2d3h.
 function span(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   const two = (big, bigUnit, small, smallUnit) => big + bigUnit + (small ? small + smallUnit : "");
