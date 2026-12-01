@@ -1591,6 +1591,14 @@ pub fn keys_known(dir: &Path) -> impl Iterator<Item = String> {
     origin.into_iter().chain(common)
 }
 
+/// Whether the repository at `dir` is still set to the retired direct
+/// landing, from the files alone, as `tickets_known` reads them.
+pub fn direct_known(dir: &Path) -> bool {
+    let data = read_safely();
+    keys_known(dir)
+        .any(|k| entry_of(&data, &k).get("lands").and_then(Value::as_str) == Some("direct"))
+}
+
 /// The label an issue of the repository at `dir` carries for autopilot to
 /// take it, its `issueLabel`, found as `tickets_at` finds `tickets`;
 /// `None` when it isn't set. Runs git, so off the server's task.

@@ -147,18 +147,28 @@ impl Sources {
 
 /// Where autopilot takes its work in the repository whose main clone is
 /// `repo`, from the files alone (`tickets::kept_known` and
-/// `repos::issue_label_known`); why it takes none, else.
+/// `repos::issue_label_known`); why it takes none, else, a repository
+/// still set to the direct landing that is gone among them, since its tabs
+/// couldn't land (`DIRECT_GONE`).
 pub fn source_of(repo: &Path) -> Result<Sources, String> {
     if repo.as_os_str().is_empty() {
         return Err("Autopilot has no repository set up".into());
     }
     let name = crate::repos::name_known(repo);
+    if crate::repos::direct_known(repo) {
+        return Err(format!(
+            "{name} {DIRECT_GONE}, which is gone: choose a way through a PR in Settings' Repositories"
+        ));
+    }
     Sources::of_tickets(
         crate::tickets::kept_known(repo),
         crate::repos::issue_label_known(repo).as_deref(),
         &name,
     )
 }
+
+/// What autopilot says of a repository still set to the direct landing.
+pub const DIRECT_GONE: &str = "is still set to the direct landing";
 
 /// An item skipped: its note's ID and its first line.
 #[derive(Clone, Debug, PartialEq, Eq)]

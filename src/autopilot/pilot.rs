@@ -633,7 +633,8 @@ pub fn unsay(said: &str, what: &str) -> String {
 /// `said` without what it said of the repository's tickets giving it no
 /// work (`Mode::source` and `ISSUES_OFF`), each a sentence of its own.
 pub fn unsay_source(said: &str) -> String {
-    const OF_SOURCE: [&str; 4] = [
+    const OF_SOURCE: [&str; 5] = [
+        super::mode::DIRECT_GONE,
         "ticket source isn't set",
         "which autopilot can't take",
         "its issue label isn't set",

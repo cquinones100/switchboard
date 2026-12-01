@@ -1238,6 +1238,15 @@ fn a_repository_is_worked_once_its_tickets_and_way_are_set() {
     let (code, _, err) = server.run(&["autopilot-start", &fields("")]);
     assert_ne!(code, 0, "no way to land set");
     assert!(err.contains("lands nothing yet"), "{err}");
+    // Still set to the direct landing, which is gone: it takes no work.
+    std::fs::write(
+        &repos,
+        json!({ &key: { "tickets": "notes", "lands": "direct" } }).to_string(),
+    )
+    .unwrap();
+    let (code, _, err) = server.run(&["autopilot-start", &fields("")]);
+    assert_ne!(code, 0, "a direct landing set");
+    assert!(err.contains("is still set to the direct landing"), "{err}");
     std::fs::write(
         &repos,
         json!({ &key: { "tickets": "notes", "lands": "auto-merge" } }).to_string(),
