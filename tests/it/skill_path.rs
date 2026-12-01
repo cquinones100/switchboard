@@ -1041,7 +1041,7 @@ fn queue_and_clean_pins_the_tabs_name_before_anything_moves() {
         "switchboard set @tab_name \"$(switchboard show @tab_label | sed -E 's/^#[0-9]+ //')\"";
     assert!(keeping.contains(own_pin), "{keeping}");
     assert!(
-        keeping.contains("--json author,isCrossRepository"),
+        keeping.contains("--json number,author,isCrossRepository"),
         "{keeping}"
     );
     assert!(keeping.contains("gh api user --jq .login"), "{keeping}");
