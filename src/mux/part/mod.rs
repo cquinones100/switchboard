@@ -23,6 +23,7 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use switchboard_plugin_api::{Manifest, PaletteCommand, When};
 use tokio::sync::mpsc;
 
 use super::{Direction, PaneId, TabId};
@@ -62,22 +63,19 @@ pub trait Part: Any + Send {
     /// the part's own, and after Settings are read again.
     fn changed(&mut self, _ctx: &mut dyn Ctx) {}
 
-    /// Its commands: the actions M-p lists and keys.json binds by their
-    /// names, which `run` runs.
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        Vec::new()
+    /// What it brings: the commands M-p lists and keys.json binds by their
+    /// names (`Manifest::palette`), each with its key by default, which
+    /// `run` runs.
+    fn manifest() -> Manifest
+    where
+        Self: Sized,
+    {
+        Manifest::new("", "")
     }
 
-    /// One of its commands, pressed in a client whose current pane is
+    /// Its command `name`, pressed in a client whose current pane is
     /// `pane`.
-    fn run(
-        &mut self,
-        _ctx: &mut dyn Ctx,
-        _client: ClientId,
-        _action: crate::mux::keys::Action,
-        _pane: Option<PaneId>,
-    ) {
-    }
+    fn run(&mut self, _ctx: &mut dyn Ctx, _client: ClientId, _name: &str, _pane: Option<PaneId>) {}
 
     /// A part that keeps no state of its own: one made on the spot, so it
     /// is reached while it runs too, as the server's own methods it calls
@@ -94,6 +92,7 @@ pub trait Part: Any + Send {
 struct Slot {
     id: TypeId,
     part: Option<Box<dyn Part>>,
+    manifest: fn() -> Manifest,
 }
 
 /// The server's parts, in the order they tick, and what is waiting for
@@ -112,6 +111,7 @@ impl Parts {
         self.slots.push(Slot {
             id: TypeId::of::<P>(),
             part: Some(Box::new(part)),
+            manifest: P::manifest,
         });
     }
 
@@ -1170,41 +1170,50 @@ impl dyn Ctx + '_ {
     }
 }
 
-/// Every part's commands, with the part each runs in: read once, from a
-/// registry of its own, since a key's name is read where there is no server
+/// Every part's manifest, with the part it is: read once, from a registry
+/// of its own, since a command's name is read where there is no server
 /// (keys.json, the palette's tests).
-pub fn commands() -> &'static [(TypeId, crate::mux::keys::Action)] {
-    static COMMANDS: std::sync::LazyLock<Vec<(TypeId, crate::mux::keys::Action)>> =
+pub fn manifests() -> &'static [(TypeId, Manifest)] {
+    static MANIFESTS: std::sync::LazyLock<Vec<(TypeId, Manifest)>> =
         std::sync::LazyLock::new(|| {
-            let parts = registry();
-            parts
-                .ids()
-                .into_iter()
-                .filter_map(|id| Some((id, parts.get_dyn(id)?.commands())))
-                .flat_map(|(id, actions)| actions.into_iter().map(move |a| (id, a)))
+            registry()
+                .slots
+                .iter()
+                .map(|s| (s.id, (s.manifest)()))
                 .collect()
         });
-    &COMMANDS
+    &MANIFESTS
 }
 
-/// The part a command runs in, when it is a part's: by its kind, since a
-/// command made at run time (a plugin's view) is in no list.
-pub fn owner(action: &crate::mux::keys::Action) -> Option<TypeId> {
-    use crate::mux::keys::Action;
-    Some(match action {
-        Action::View(_) => TypeId::of::<crate::views::Views>(),
-        Action::Diff(_) => TypeId::of::<crate::diff::serve::Diff>(),
-        Action::Update(_) => TypeId::of::<crate::update::Updates>(),
-        Action::Files(_) => TypeId::of::<crate::files::serve::Files>(),
-        Action::Notes(_) => TypeId::of::<crate::notes::serve::Notes>(),
-        Action::Extra(_) => TypeId::of::<crate::extras::Extras>(),
-        Action::Autopilot(_) => TypeId::of::<crate::autopilot::Autopilot>(),
-        #[cfg(feature = "routines")]
-        Action::Routines(_) => TypeId::of::<crate::routines::Routines>(),
-        #[cfg(feature = "phone")]
-        Action::Phone(_) => TypeId::of::<crate::phone::serve::Phone>(),
-        _ => return None,
+/// Every part's palette commands.
+pub fn commands() -> impl Iterator<Item = &'static PaletteCommand> {
+    manifests().iter().flat_map(|(_, m)| &m.palette)
+}
+
+/// The command keys.json and M-p name `name`, and the part it runs in: by
+/// its name, a former one, or the prefix it begins with.
+pub fn command(name: &str) -> Option<(TypeId, &'static PaletteCommand)> {
+    manifests().iter().find_map(|(part, manifest)| {
+        let named = |c: &&PaletteCommand| {
+            c.name == name
+                || c.formerly.iter().any(|f| f == name)
+                || (c.name.ends_with(':') && name.starts_with(&c.name))
+        };
+        Some((*part, manifest.palette.iter().find(named)?))
     })
+}
+
+/// Whether a command's `When` holds now: its settings read as Settings
+/// has them, a view as mission control shows it.
+pub fn holds(when: &When) -> bool {
+    match when {
+        When::Always => true,
+        When::Never => false,
+        When::Settings(names) => names
+            .iter()
+            .all(|n| crate::settings::Key::named(n).is_some_and(crate::settings::is_on)),
+        When::View(slug) => crate::mission::views::slug_shows(slug),
+    }
 }
 
 /// The server's parts, in the order they tick.

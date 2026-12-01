@@ -78,11 +78,11 @@ impl Server {
         &mut self,
         id: TypeId,
         client: ClientId,
-        action: crate::mux::keys::Action,
+        name: &str,
         pane: Option<PaneId>,
     ) {
         if let Some(mut part) = self.parts.take(id) {
-            part.run(self, client, action, pane);
+            part.run(self, client, name, pane);
             self.parts.put(part);
             (self as &mut dyn Ctx).run_pending(id);
         }

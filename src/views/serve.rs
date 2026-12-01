@@ -31,10 +31,11 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+use super::commands;
 use super::search::{self, Found, Source};
 use super::search_box::SearchBox;
 use super::shown::{self, Shown};
-use super::{Command, ViewsEvent, page, seen};
+use super::{ViewsEvent, page, seen};
 use crate::integrations::{github, linear};
 use crate::items::Item;
 use crate::mux::part::{Ctx, CtxExt, Part};
@@ -108,24 +109,12 @@ fn rows(found: &[Shown]) -> Vec<PickItem> {
 }
 
 impl Part for Views {
-    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        crate::views::Command::ALL
-            .into_iter()
-            .map(crate::mux::keys::Action::View)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        super::manifest()
     }
 
-    fn run(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        _pane: Option<crate::mux::PaneId>,
-    ) {
-        if let crate::mux::keys::Action::View(command) = action {
-            self.command(ctx, client, command);
-        }
+    fn run(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str, _pane: Option<PaneId>) {
+        self.command(ctx, client, name);
     }
 
     fn name(&self) -> &'static str {
@@ -141,49 +130,52 @@ impl Part for Views {
 
 impl Views {
     /// A view's command, from its key or the palette.
-    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, command: Command) {
-        if let Some(service) = crate::integrations::tagged_off(command.tags()) {
+    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str) {
+        if let Some(service) =
+            crate::integrations::tagged_off(&crate::mux::keys::Action::part(name).tags())
+        {
             self.service_off(ctx, client, service);
             return;
         }
-        match command {
-            Command::PrView => self.toggle_pr_view(ctx, client),
-            Command::TicketView => self.toggle_ticket_view(ctx, client),
-            Command::OpenPr => self.open_on_github(ctx, client, false),
-            Command::OpenRepo => self.open_on_github(ctx, client, true),
-            Command::OpenTicket => self.open_ticket(ctx, client),
-            Command::ChooseTicket => {
+        match name {
+            commands::PR_VIEW => self.toggle_pr_view(ctx, client),
+            commands::TICKET_VIEW => self.toggle_ticket_view(ctx, client),
+            commands::OPEN_PR => self.open_on_github(ctx, client, false),
+            commands::OPEN_REPO => self.open_on_github(ctx, client, true),
+            commands::OPEN_TICKET => self.open_ticket(ctx, client),
+            commands::CHOOSE_TICKET => {
                 if let Some(tab) = Self::here(ctx, client).map(|(_, tab, _)| tab) {
                     self.choose_ticket(ctx, client, tab, false);
                 }
             }
-            Command::FailingChecks => self.failing_checks(ctx, client),
-            Command::ResolveConflicts => {
+            commands::FAILING_CHECKS => self.failing_checks(ctx, client),
+            commands::RESOLVE_CONFLICTS => {
                 if let Some(tab) = Self::here(ctx, client).map(|(_, tab, _)| tab) {
                     self.resolve_in_tab(ctx, client, tab);
                 }
             }
-            Command::Search => self.search_everything(ctx, client, ""),
-            Command::SearchTabs => self.search_everything(ctx, client, Source::Tabs.prefix()),
-            Command::SearchNotes => self.search_everything(ctx, client, Source::Notes.prefix()),
-            Command::SearchLinear => self.search_everything(ctx, client, Source::Linear.prefix()),
-            Command::SearchGitHub => self.search_everything(ctx, client, Source::GitHub.prefix()),
-            Command::SearchSlack => self.search_everything(ctx, client, Source::Slack.prefix()),
-            Command::ReadLink => self.ask_link(ctx, client),
-            Command::OpenLinkRead => self.open_link_read(ctx, client),
-            Command::OpenLink => self.pick_link(ctx, client, false),
-            Command::CopyLink => self.pick_link(ctx, client, true),
-            Command::GoToMentionedTab => self.pick_mentioned_tab(ctx, client, false),
-            Command::CopyMentionedTab => self.pick_mentioned_tab(ctx, client, true),
-            Command::OpenMedia => self.open_media(ctx, client),
-            Command::OpenCode => ctx.open_code(client),
-            Command::OpenMergeQueue => self.open_merge_queue(ctx, client),
-            Command::OpenProject => self.open_project(ctx, client),
-            Command::CopyTicketId => self.copy_ticket(ctx, client, false),
-            Command::CopyTicketUrl => self.copy_ticket(ctx, client, true),
-            Command::CopyPrNumber => self.copy_pr(ctx, client, false),
-            Command::CopyPrUrl => self.copy_pr(ctx, client, true),
-            Command::ClearImageCache => self.clear_image_cache(ctx, client),
+            commands::SEARCH_EVERYTHING => self.search_everything(ctx, client, ""),
+            commands::SEARCH_TABS => self.search_everything(ctx, client, Source::Tabs.prefix()),
+            commands::SEARCH_NOTES => self.search_everything(ctx, client, Source::Notes.prefix()),
+            commands::SEARCH_LINEAR => self.search_everything(ctx, client, Source::Linear.prefix()),
+            commands::SEARCH_GITHUB => self.search_everything(ctx, client, Source::GitHub.prefix()),
+            commands::SEARCH_SLACK => self.search_everything(ctx, client, Source::Slack.prefix()),
+            commands::READ_LINK => self.ask_link(ctx, client),
+            commands::OPEN_LINK_BEING_READ => self.open_link_read(ctx, client),
+            commands::OPEN_LINK => self.pick_link(ctx, client, false),
+            commands::COPY_LINK => self.pick_link(ctx, client, true),
+            commands::GO_TO_MENTIONED_TAB => self.pick_mentioned_tab(ctx, client, false),
+            commands::COPY_MENTIONED_TAB => self.pick_mentioned_tab(ctx, client, true),
+            commands::OPEN_MEDIA => self.open_media(ctx, client),
+            commands::OPEN_CODE => ctx.open_code(client),
+            commands::OPEN_MERGE_QUEUE => self.open_merge_queue(ctx, client),
+            commands::OPEN_LINEAR_PROJECT => self.open_project(ctx, client),
+            commands::COPY_TICKET_ID => self.copy_ticket(ctx, client, false),
+            commands::COPY_TICKET_URL => self.copy_ticket(ctx, client, true),
+            commands::COPY_PR_NUMBER => self.copy_pr(ctx, client, false),
+            commands::COPY_PR_URL => self.copy_pr(ctx, client, true),
+            commands::CLEAR_IMAGE_CACHE => self.clear_image_cache(ctx, client),
+            _ => {}
         }
     }
 

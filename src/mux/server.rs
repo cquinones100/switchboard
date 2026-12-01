@@ -3472,7 +3472,7 @@ impl Server {
         {
             // C-w, pressed all the time in shells and editors, isn't one of
             // the habits' keys, as tmux.conf counted it nowhere.
-            if action != Action::Extra(crate::extras::Command::PaneNav) {
+            if action != Action::part(crate::extras::commands::PANE_NAV) {
                 self.part_mut::<crate::usage::Usage>()
                     .count_key(&key.notation());
             }
@@ -3560,7 +3560,7 @@ impl Server {
         // A command of a service turned off in Settings does nothing but
         // say so once, as settings.sh bound every key tagged #github or
         // #linear to the service's tip.
-        if let Some(service) = crate::integrations::tagged_off(action.tags()) {
+        if let Some(service) = crate::integrations::tagged_off(&action.tags()) {
             self.with(|p: &mut crate::views::Views, ctx| p.service_off(ctx, id, service));
             return;
         }
@@ -3830,10 +3830,10 @@ impl Server {
             Action::Coordinator => {
                 self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.toggle(ctx, id))
             }
-            // A part's command, run in its part (src/mux/part.rs).
-            action => {
-                if let Some(part) = super::part::owner(&action) {
-                    self.run_part_command(part, id, action, pane);
+            // A part's command, run in the part that declares it (src/mux/part/).
+            Action::Part(name) => {
+                if let Some((part, _)) = super::part::command(&name) {
+                    self.run_part_command(part, id, &name, pane);
                 }
             }
         }

@@ -169,7 +169,7 @@ pub fn slug_title(slug: &str) -> String {
 }
 
 /// What M-p says of each view: its "Mission control: <view>" command
-/// (`extras::Command::Mission`) lists every view here while it shows, so a
+/// (`extras::manifest`'s `mission-<view>`) lists every view here while it shows, so a
 /// view added to `ViewId` is one pick away once it is in `BUILT_IN`. The
 /// Work map is M-j's picker alone, so it is in none.
 impl ViewId {

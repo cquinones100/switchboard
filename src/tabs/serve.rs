@@ -662,13 +662,13 @@ impl Server {
         {
             self.kill_pane(view);
             self.with(|p: &mut crate::views::Views, ctx| {
-                p.command(ctx, client, crate::views::Command::PrView)
+                p.command(ctx, client, crate::views::commands::PR_VIEW)
             });
         }
         if let Some(diff) = self.part::<crate::diff::serve::Diff>().here(self, client) {
             self.kill_pane(diff);
             self.with(|p: &mut crate::diff::serve::Diff, ctx| {
-                p.command(ctx, client, crate::diff::Command::Diff)
+                p.command(ctx, client, crate::diff::commands::DIFF)
             });
         }
     }

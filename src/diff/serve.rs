@@ -23,8 +23,9 @@
 use crate::settings::Key;
 use std::path::PathBuf;
 
+use super::ahead;
+use super::commands::*;
 use super::in_place::IN_PLACE;
-use super::{Command, ahead};
 use crate::mux::keys::Action;
 use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::ClientId;
@@ -51,24 +52,12 @@ fn exe() -> String {
 pub struct Diff;
 
 impl Part for Diff {
-    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        crate::diff::Command::ALL
-            .into_iter()
-            .map(crate::mux::keys::Action::Diff)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        super::manifest()
     }
 
-    fn run(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        _pane: Option<crate::mux::PaneId>,
-    ) {
-        if let crate::mux::keys::Action::Diff(command) = action {
-            self.command(ctx, client, command);
-        }
+    fn run(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str, _pane: Option<PaneId>) {
+        self.command(ctx, client, name);
     }
 
     fn name(&self) -> &'static str {
@@ -86,18 +75,19 @@ impl Part for Diff {
 
 impl Diff {
     /// A diff command, from its key or the palette.
-    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, command: Command) {
-        match command {
-            Command::Diff => self.toggle_diff(ctx, client, false),
-            Command::WorkingTree => self.toggle_diff(ctx, client, true),
-            Command::Side => ctx.tool_beside(client, true),
-            Command::Full => ctx.tool_beside(client, false),
+    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str) {
+        match name {
+            DIFF => self.toggle_diff(ctx, client, false),
+            WORKING_TREE => self.toggle_diff(ctx, client, true),
+            TOOL_BESIDE => ctx.tool_beside(client, true),
+            TOOL_ALONE => ctx.tool_beside(client, false),
             // Pressed in the diff after C-\ C-n, which takes it back to its
             // own keys from a box being typed in, as tmux.conf's palette
             // entries pressed them in Neovim.
-            Command::CopyStory => self.press_in_diff(ctx, client, b"\x1c\x0eyS"),
-            Command::Lazygit => self.toggle_lazygit(ctx, client),
-            Command::ClearCache => self.clear_diff_cache(ctx, client),
+            COPY_STORY => self.press_in_diff(ctx, client, b"\x1c\x0eyS"),
+            LAZYGIT => self.toggle_lazygit(ctx, client),
+            CLEAR_CACHE => self.clear_diff_cache(ctx, client),
+            _ => {}
         }
     }
 
@@ -238,8 +228,8 @@ impl Diff {
             .and_then(|p| ctx.tool_for(p))
             .is_some();
         move |action| match action {
-            Action::Diff(Command::CopyStory) => diff,
-            Action::Diff(Command::Side | Command::Full) => tool,
+            Action::Part(name) if name == COPY_STORY => diff,
+            Action::Part(name) if name == TOOL_BESIDE || name == TOOL_ALONE => tool,
             _ => true,
         }
     }

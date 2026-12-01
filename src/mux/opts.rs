@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use super::keys::Action;
 use super::server::{ClientId, Reply, Server};
 use super::{PaneId, TabId};
-use crate::notes::serve::{Command, SHAPE_ITEM, WORK_ON_ITEM, in_notes};
+use crate::notes::serve::commands::{ATTACH_NOTE, NOTE_TAB};
+use crate::notes::serve::{SHAPE_ITEM, WORK_ON_ITEM, in_notes};
 
 /// A pane option or tab option that is set: not empty and not "0".
 fn is_on(value: Option<&String>) -> bool {
@@ -137,24 +138,20 @@ impl Server {
         let Some(action) = Action::parse(name) else {
             return Reply::fail(format!("press: no action named {name}"));
         };
-        let takes_a_note = matches!(
-            action,
-            Action::Notes(Command::NoteTab | Command::AttachNote)
-        );
+        let (note_tab, attach_note) = (Action::part(NOTE_TAB), Action::part(ATTACH_NOTE));
+        let takes_a_note = action == note_tab || action == attach_note;
         if arg.is_some() && !takes_a_note {
             return Reply::fail(format!("press: {name} takes nothing more"));
         }
         let Some(client) = self.press_client(caller) else {
             return Reply::fail("press: no client is attached to press it in");
         };
-        match action {
-            Action::Notes(Command::NoteTab) => {
-                self.with(|p: &mut crate::notes::serve::Notes, ctx| p.note_tab(ctx, client, arg))
-            }
-            Action::Notes(Command::AttachNote) => {
-                self.with(|p: &mut crate::notes::serve::Notes, ctx| p.attach_note(ctx, client, arg))
-            }
-            action => self.act(client, action),
+        if action == note_tab {
+            self.with(|p: &mut crate::notes::serve::Notes, ctx| p.note_tab(ctx, client, arg));
+        } else if action == attach_note {
+            self.with(|p: &mut crate::notes::serve::Notes, ctx| p.attach_note(ctx, client, arg));
+        } else {
+            self.act(client, action);
         }
         Reply::ok("")
     }

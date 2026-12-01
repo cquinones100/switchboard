@@ -2773,15 +2773,19 @@ impl Server {
             // written over.
             // An Alt key alone, so a plain key bound to it in keys.json
             // stays mission control's.
-            Some(crate::mux::keys::Action::Extra(crate::extras::Command::Notifications))
-                if k.mods.alt =>
+            Some(a)
+                if k.mods.alt
+                    && *a
+                        == crate::mux::keys::Action::part(
+                            crate::extras::commands::NOTIFICATIONS,
+                        ) =>
             {
                 self.part_mut::<crate::usage::Usage>()
                     .count_key(&key.notation());
                 self.mission_close_from(client, m);
                 self.mission.after_key = Some(Box::new(move |server: &mut Server| {
                     let action =
-                        crate::mux::keys::Action::Extra(crate::extras::Command::Notifications);
+                        crate::mux::keys::Action::part(crate::extras::commands::NOTIFICATIONS);
                     if !server.sidebar_before_action(client, &action).0 {
                         server.with(|p: &mut crate::extras::Extras, ctx| {
                             p.go_to_notifications(ctx, client)

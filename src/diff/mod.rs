@@ -32,124 +32,72 @@ pub mod serve;
 pub use switchboard_diff::{app, clear, git, highlight, order, sides, story, tell};
 use switchboard_plugin_api::Plugin;
 
-/// What the diff's keys do in the server, an action of the multiplexer's
-/// (`mux::keys::Action::Diff`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Command {
-    /// M-d: the branch's diff in place of this pane, or closed.
-    Diff,
-    /// The pane a tool stands in for beside it, on its left.
-    Side,
-    /// The tool alone again, that pane parked once more.
-    Full,
-    /// yS pressed in the diff: its story copied as Markdown.
-    CopyStory,
-    /// lazygit in place of this pane, or quit.
-    Lazygit,
-    /// The working tree's changes in place of this pane, or closed.
-    WorkingTree,
-    /// What M-d keeps of the tab's branch removed, after a yes.
-    ClearCache,
+/// The names of the diff's commands, and lazygit's and a tool's in a
+/// pane's place, as keys.json binds them.
+pub mod commands {
+    pub const DIFF: &str = "diff";
+    pub const TOOL_BESIDE: &str = "tool-beside";
+    pub const TOOL_ALONE: &str = "tool-alone";
+    pub const COPY_STORY: &str = "copy-diff-story";
+    pub const LAZYGIT: &str = "lazygit";
+    pub const WORKING_TREE: &str = "diff-working-tree";
+    pub const CLEAR_CACHE: &str = "clear-diff-cache";
 }
 
-impl Command {
-    pub const ALL: [Command; 7] = [
-        Command::Diff,
-        Command::Side,
-        Command::Full,
-        Command::CopyStory,
-        Command::Lazygit,
-        Command::WorkingTree,
-        Command::ClearCache,
-    ];
-
-    /// Its name in keys.json.
-    pub fn name(self) -> &'static str {
-        match self {
-            Command::Diff => "diff",
-            Command::Side => "tool-beside",
-            Command::Full => "tool-alone",
-            Command::CopyStory => "copy-diff-story",
-            Command::Lazygit => "lazygit",
-            Command::WorkingTree => "diff-working-tree",
-            Command::ClearCache => "clear-diff-cache",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Command> {
-        Command::ALL.into_iter().find(|c| c.name() == name)
-    }
-
-    /// What it does, as tmux.conf described its binding.
-    pub fn about(self) -> &'static str {
-        match self {
-            Command::Diff => {
-                "Open the branch's diff against its PR's base in place of this pane, or close it"
-            }
-            Command::Side => {
-                "Show the pane a tool stands in for (the diff, lazygit) beside it, on its left"
-            }
-            Command::Full => "Show a tool in place of a pane alone again, full width",
-            Command::CopyStory => "Copy the diff's story (M-d) as Markdown, to share it",
-            Command::Lazygit => {
-                "Open lazygit in place of this pane, or quit it; quitting brings the pane back"
-            }
-            Command::WorkingTree => {
-                "Open the changes not yet committed, staged and not, in place of this pane, or close them"
-            }
-            Command::ClearCache => {
-                "Clear this tab's diff cache (M-d): the story, file order and PR base kept for its branch"
-            }
-        }
-    }
-
-    /// More on what it does than `about`, for the palette's preview of the chosen command.
-    pub fn detail(self) -> &'static str {
-        match self {
-            Command::Diff => {
-                "The base is the PR's base branch, else origin's default, fetched first. With Settings' \"Uncommitted changes in M-d\" on, it runs to the working tree. With nothing to show, a box says so and the pane stays."
-            }
-            Command::Side => {
-                "The parked pane comes back on the tool's left at half the width, so a Claude session and its diff sit side by side. Listed only where a tool stands in for a pane; M-d in either pane closes the diff."
-            }
-            Command::Full => {
-                "The pane brought beside the tool is parked again, its program still running, and takes its whole place back when the tool closes. Listed only where a tool stands in for a pane."
-            }
-            Command::CopyStory => {
-                "It presses yS in the diff: each page's number, title and why, its files, and each change's note as path:line. Listed only while the diff is open; with no story told yet, it says so."
-            }
-            Command::Lazygit => {
-                "It runs in the pane's directory, the pane parked behind it, and quits with its own Ctrl-c rather than q, which would land in a commit message. lazygit isn't shipped with Switchboard; without it, a box says so."
-            }
-            Command::WorkingTree => {
-                "Unstaged changes are listed under Changes and staged ones under Staged changes, with the diff's own keys. Its story reads the staged changes first, with no commit messages; M-d closes it too."
-            }
-            Command::ClearCache => {
-                "It works from any pane of the tab, the diff open or not, so the next M-d asks Haiku again. A story being told right now is kept, and a box says how many files went or why the change couldn't be read."
-            }
-        }
-    }
-
-    /// tmux.conf's tags. `#diffview` lists a command in the palette only
-    /// while the pane has the diff in it.
-    pub fn tags(self) -> &'static [&'static str] {
-        match self {
-            Command::Diff => &["git", "diff", "review"],
-            Command::Side | Command::Full => &["panes", "split"],
-            Command::CopyStory => &["git", "diff", "review", "story", "diffview"],
-            Command::Lazygit => &["git", "commit", "stage"],
-            Command::WorkingTree => &["git", "diff", "review", "stage"],
-            Command::ClearCache => &["git", "diff", "story", "cache"],
-        }
-    }
-
-    /// The key tmux.conf bound it to, or `None` for one only in the palette.
-    pub fn key(self) -> Option<&'static str> {
-        match self {
-            Command::Diff => Some("M-d"),
-            _ => None,
-        }
-    }
+/// Its commands, for the palette and keys.json, each with its key by
+/// default.
+pub fn manifest() -> switchboard_plugin_api::Manifest {
+    use commands::*;
+    switchboard_plugin_api::Manifest::new("diff", "")
+        .palette(
+            DIFF,
+            "Open the branch's diff against its PR's base in place of this pane, or close it",
+            "The base is the PR's base branch, else origin's default, fetched first. With Settings' \"Uncommitted changes in M-d\" on, it runs to the working tree. With nothing to show, a box says so and the pane stays.",
+            &["git", "diff", "review"],
+            Some("M-d"),
+        )
+        .palette(
+            TOOL_BESIDE,
+            "Show the pane a tool stands in for (the diff, lazygit) beside it, on its left",
+            "The parked pane comes back on the tool's left at half the width, so a Claude session and its diff sit side by side. Listed only where a tool stands in for a pane; M-d in either pane closes the diff.",
+            &["panes", "split"],
+            None,
+        )
+        .palette(
+            TOOL_ALONE,
+            "Show a tool in place of a pane alone again, full width",
+            "The pane brought beside the tool is parked again, its program still running, and takes its whole place back when the tool closes. Listed only where a tool stands in for a pane.",
+            &["panes", "split"],
+            None,
+        )
+        .palette(
+            COPY_STORY,
+            "Copy the diff's story (M-d) as Markdown, to share it",
+            "It presses yS in the diff: each page's number, title and why, its files, and each change's note as path:line. Listed only while the diff is open; with no story told yet, it says so.",
+            &["git", "diff", "review", "story", "diffview"],
+            None,
+        )
+        .palette(
+            LAZYGIT,
+            "Open lazygit in place of this pane, or quit it; quitting brings the pane back",
+            "It runs in the pane's directory, the pane parked behind it, and quits with its own Ctrl-c rather than q, which would land in a commit message. lazygit isn't shipped with Switchboard; without it, a box says so.",
+            &["git", "commit", "stage"],
+            None,
+        )
+        .palette(
+            WORKING_TREE,
+            "Open the changes not yet committed, staged and not, in place of this pane, or close them",
+            "Unstaged changes are listed under Changes and staged ones under Staged changes, with the diff's own keys. Its story reads the staged changes first, with no commit messages; M-d closes it too.",
+            &["git", "diff", "review", "stage"],
+            None,
+        )
+        .palette(
+            CLEAR_CACHE,
+            "Clear this tab's diff cache (M-d): the story, file order and PR base kept for its branch",
+            "It works from any pane of the tab, the diff open or not, so the next M-d asks Haiku again. A story being told right now is kept, and a box says how many files went or why the change couldn't be read.",
+            &["git", "diff", "story", "cache"],
+            None,
+        )
 }
 
 /// The diff, as the plugin it is.

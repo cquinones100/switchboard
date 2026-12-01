@@ -17,69 +17,33 @@ pub struct Files {
     waiting: Option<(String, Vec<String>)>,
 }
 
-/// The commands in M-p.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Command {
-    /// "Sync your Switchboard files now": pull, then push what waits.
-    SyncNow,
+/// The names of its commands, as keys.json binds them.
+pub mod commands {
+    pub const SYNC_YOUR_FILES: &str = "sync-your-files";
 }
 
-impl Command {
-    pub const ALL: [Command; 1] = [Command::SyncNow];
-
-    /// Its name in keys.json.
-    pub fn name(self) -> &'static str {
-        match self {
-            Command::SyncNow => "sync-your-files",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Command> {
-        Command::ALL.into_iter().find(|c| c.name() == name)
-    }
-
-    pub fn about(self) -> &'static str {
-        match self {
-            Command::SyncNow => {
-                "Sync your Switchboard files now: pull their git repository, then push what changed here"
-            }
-        }
-    }
-
-    /// More on what it does than `about`, for the palette's preview.
-    pub fn detail(self) -> &'static str {
-        match self {
-            Command::SyncNow => {
-                "With Settings' \"Your files from a git repository\" on and files.json naming one, your files are pulled every ten minutes and pushed as they change; this does both now and says how it went, after bringing the clone up to date by hand, say."
-            }
-        }
-    }
-
-    pub fn tags(self) -> &'static [&'static str] {
-        match self {
-            Command::SyncNow => &["switchboard", "settings", "git"],
-        }
-    }
+/// Its commands, for the palette and keys.json, each with its key by
+/// default.
+pub fn manifest() -> switchboard_plugin_api::Manifest {
+    use commands::*;
+    switchboard_plugin_api::Manifest::new("files", "")
+        .palette(
+            SYNC_YOUR_FILES,
+            "Sync your Switchboard files now: pull their git repository, then push what changed here",
+            "With Settings' \"Your files from a git repository\" on and files.json naming one, your files are pulled every ten minutes and pushed as they change; this does both now and says how it went, after bringing the clone up to date by hand, say.",
+            &["switchboard", "settings", "git"],
+            None,
+        )
 }
 
 impl Part for Files {
-    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        Command::ALL
-            .into_iter()
-            .map(crate::mux::keys::Action::Files)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        manifest()
     }
 
-    fn run(
-        &mut self,
-        _ctx: &mut dyn Ctx,
-        client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        _pane: Option<crate::mux::PaneId>,
-    ) {
-        if let crate::mux::keys::Action::Files(command) = action {
-            self.command(client, command);
+    fn run(&mut self, _: &mut dyn Ctx, _: ClientId, name: &str, _: Option<crate::mux::PaneId>) {
+        if name == commands::SYNC_YOUR_FILES {
+            super::sync_now();
         }
     }
 
@@ -144,11 +108,5 @@ impl Files {
                 );
             }
         });
-    }
-
-    pub fn command(&mut self, _client: ClientId, command: Command) {
-        match command {
-            Command::SyncNow => super::sync_now(),
-        }
     }
 }

@@ -16,8 +16,9 @@ use std::process::{Command as Process, Stdio};
 
 use serde_json::Value;
 
+use super::commands::*;
 use super::text::{TextBox, Tone};
-use super::{Command, OPTION_CHARS, PrTyped, TicketTyped};
+use super::{OPTION_CHARS, PrTyped, TicketTyped};
 use crate::mission::ask::Ask;
 use crate::mission::{Mission, Opening, ViewId};
 use crate::mux::input::{self, Key, KeyCode, Mods};
@@ -76,24 +77,12 @@ fn is_off(key: settings::Key) -> bool {
 }
 
 impl Part for Extras {
-    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        crate::extras::Command::all()
-            .into_iter()
-            .map(crate::mux::keys::Action::Extra)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        super::manifest()
     }
 
-    fn run(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        pane: Option<crate::mux::PaneId>,
-    ) {
-        if let crate::mux::keys::Action::Extra(command) = action {
-            self.command(ctx, client, command, pane);
-        }
+    fn run(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str, pane: Option<PaneId>) {
+        self.command(ctx, client, name, pane);
     }
 
     fn name(&self) -> &'static str {
@@ -240,29 +229,31 @@ impl Extras {
         &mut self,
         ctx: &mut dyn Ctx,
         client: ClientId,
-        command: Command,
+        name: &str,
         pane: Option<PaneId>,
     ) {
         for (service, key) in [
             ("github", settings::Key::GITHUB),
             ("linear", settings::Key::LINEAR),
         ] {
-            if command.tags().contains(&service) && !settings::is_on(key) {
+            if Action::part(name).tags().contains(&service) && !settings::is_on(key) {
                 ctx.with(|p: &mut crate::views::Views, ctx| p.service_off(ctx, client, service));
                 return;
             }
         }
-        match command {
-            Command::RenameTab => {
+        match name {
+            RENAME_TAB => {
                 if let Some(tab) = Self::client_tab(ctx, client) {
                     ctx.rename_tab(client, tab);
                 }
             }
-            Command::GoToTab => self.ask_tab_number(ctx, client),
-            Command::PaneNav => self.pane_nav(ctx, client, pane),
-            Command::Mission(view) => self.mission_view(ctx, client, view),
-            Command::Notifications => self.go_to_notifications(ctx, client),
-            Command::Habits => {
+            GO_TO_TAB => self.ask_tab_number(ctx, client),
+            PANE_NAV => self.pane_nav(ctx, client, pane),
+            name if let Some(view) = super::view_named(name) => {
+                self.mission_view(ctx, client, view)
+            }
+            NOTIFICATIONS => self.go_to_notifications(ctx, client),
+            HABITS => {
                 let lines = ctx.part::<crate::usage::Usage>().habits_report(ctx);
                 ctx.open(
                     client,
@@ -270,19 +261,19 @@ impl Extras {
                     None,
                 );
             }
-            Command::SendReply => self.send_reply(ctx, client),
-            Command::UpdateMain => self.update_main(ctx, client, pane),
-            Command::UpdateTarget => self.update_target(ctx, client, pane),
-            Command::CheckSetup => self.run_setup(
+            SEND_REPLY => self.send_reply(ctx, client),
+            UPDATE_MAIN => self.update_main(ctx, client, pane),
+            UPDATE_TARGET => self.update_target(ctx, client, pane),
+            CHECK_SETUP => self.run_setup(
                 ctx,
                 client,
                 "Switchboard setup, checked",
                 vec!["setup".into(), "--check".into()],
             ),
-            Command::SetupPart => self.setup_part(ctx, client),
-            Command::OpenPrNumber => self.open_pr_number(ctx, client, pane),
-            Command::OpenTicketId => self.open_ticket_id_typed(ctx, client, pane),
-            Command::AwsLogin => {
+            SETUP_PART => self.setup_part(ctx, client),
+            OPEN_PR_NUMBER => self.open_pr_number(ctx, client, pane),
+            OPEN_TICKET_ID => self.open_ticket_id_typed(ctx, client, pane),
+            AWS_LOGIN => {
                 if let Some(pane) = pane {
                     ctx.with(|p: &mut crate::views::Views, ctx| {
                         p.open_beside(
@@ -296,35 +287,35 @@ impl Extras {
                 }
             }
             // With the view off, M-/ is the pane's.
-            Command::Keys if is_off(settings::Key::VIEW_KEYS) => {
-                self.key_back_to_pane(ctx, client, &Action::Extra(command));
+            KEYS if is_off(settings::Key::VIEW_KEYS) => {
+                self.key_back_to_pane(ctx, client, &Action::part(name));
             }
-            Command::Keys => ctx.open_mission(client, Opening::View("keys".into())),
+            KEYS => ctx.open_mission(client, Opening::View("keys".into())),
             // With the filter off, M-R is the pane's.
-            Command::SidebarRepo if is_off(settings::Key::SIDEBAR_REPO_FILTER) => {
-                self.key_back_to_pane(ctx, client, &Action::Extra(command));
+            SIDEBAR_REPO if is_off(settings::Key::SIDEBAR_REPO_FILTER) => {
+                self.key_back_to_pane(ctx, client, &Action::part(name));
             }
-            Command::SidebarAll if is_off(settings::Key::SIDEBAR_REPO_FILTER) => {
+            SIDEBAR_ALL if is_off(settings::Key::SIDEBAR_REPO_FILTER) => {
                 ctx.say(
                     Some(client),
                     "The sidebar repository filter is off in Settings (sidebar_repo_filter).",
                 );
             }
-            Command::SidebarRepo => ctx.sidebar_pick_repo(client),
-            Command::SidebarSelect if is_off(settings::Key::SIDEBAR_SELECT) => {
+            SIDEBAR_REPO => ctx.sidebar_pick_repo(client),
+            SIDEBAR_SELECT if is_off(settings::Key::SIDEBAR_SELECT) => {
                 ctx.say(
                     Some(client),
                     "Selecting several tabs is off in Settings (sidebar_select).",
                 );
             }
-            Command::SidebarSelect => ctx.sidebar_select_start(client),
-            Command::TabTrail => {
+            SIDEBAR_SELECT => ctx.sidebar_select_start(client),
+            TAB_TRAIL => {
                 if let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) {
                     ctx.sidebar_trail_menu(client, &session);
                 }
             }
-            Command::MissionViews => ctx.sidebar_views_menu(client),
-            Command::DefaultWidth => {
+            MISSION_VIEWS => ctx.sidebar_views_menu(client),
+            DEFAULT_WIDTH => {
                 let tab = Self::client_tab(ctx, client).filter(|t| ctx.own_width(*t).is_some());
                 if let Some(tab) = tab {
                     ctx.set_own_width(tab, None);
@@ -336,7 +327,7 @@ impl Extras {
                 };
                 ctx.say(Some(client), words);
             }
-            Command::SidebarDefaultWidth => {
+            SIDEBAR_DEFAULT_WIDTH => {
                 // A width kept with sidebar_resize off stays for when it is
                 // on again.
                 let session = ctx.clients().get(&client).map(|c| c.session.clone());
@@ -349,12 +340,13 @@ impl Extras {
                 };
                 ctx.say(Some(client), words);
             }
-            Command::SidebarAll => {
+            SIDEBAR_ALL => {
                 if let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) {
                     ctx.sidebar_set_repo(&session, None);
                     ctx.say(Some(client), "Sidebar: every repository");
                 }
             }
+            _ => {}
         }
     }
 
@@ -1020,7 +1012,7 @@ impl Extras {
     fn pr_typed_in(&mut self, ctx: &mut dyn Ctx, client: ClientId, typed: &str, dir: PathBuf) {
         if typed.trim().is_empty() {
             ctx.with(|p: &mut crate::views::Views, ctx| {
-                p.command(ctx, client, crate::views::Command::OpenPr)
+                p.command(ctx, client, crate::views::commands::OPEN_PR)
             });
             return;
         }

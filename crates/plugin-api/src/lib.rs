@@ -18,8 +18,9 @@
 //! What crosses:
 //!
 //! - `Manifest`: what a plugin says of itself: its name, the protocol it
-//!   was built for, and what it brings: its commands, its keys, its views,
-//!   its blocks in the sidebar and each setting it reads with its default.
+//!   was built for, and what it brings: its commands, its keys, its
+//!   palette's commands, its views, its blocks in the sidebar and each
+//!   setting it reads with its default.
 //! - `Event`: what the workspace tells a plugin has happened.
 //! - `Action` and `Answer`: what a plugin asks of the workspace, grouped by
 //!   capability (`ask`), and what comes back. `Host` is whoever answers:
@@ -200,6 +201,9 @@ pub struct Manifest {
     /// The keys of the workspace's that open it.
     #[serde(default)]
     pub keys: Vec<Key>,
+    /// The commands it brings to the workspace's palette and keys.json.
+    #[serde(default)]
+    pub palette: Vec<PaletteCommand>,
     /// The views of mission control it fills.
     #[serde(default)]
     pub views: Vec<View>,
@@ -225,6 +229,64 @@ pub struct Command {
 pub struct Key {
     pub key: String,
     pub about: String,
+}
+
+/// A command of the workspace's palette, by its name as keys.json binds
+/// it: what it does and more on it, its tags (`#github` and `#linear`
+/// taking it out while that service is off), the key bound to it by
+/// default in the root table and in the prefix table, when the palette
+/// lists it, when it runs inside mission control rather than closing it
+/// first, whether it reads the mission control view in front rather than
+/// the pane under it, and the former names keys.json may still bind it by.
+/// A name ending in `:` is a prefix: the command takes whatever follows it
+/// (`mission-plugin:` for each plugin's view, found at run time).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaletteCommand {
+    pub name: String,
+    pub about: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub prefix_key: Option<String>,
+    #[serde(default = "When::always")]
+    pub listed: When,
+    #[serde(default = "When::never")]
+    pub in_mission: When,
+    #[serde(default)]
+    pub reads_view: bool,
+    #[serde(default)]
+    pub formerly: Vec<String>,
+}
+
+/// When something holds, read each time it is asked: always, never, while
+/// every setting named is on, or while mission control shows the view with
+/// this slug.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Always,
+    Never,
+    Settings(Vec<String>),
+    View(String),
+}
+
+impl When {
+    fn always() -> When {
+        When::Always
+    }
+
+    fn never() -> When {
+        When::Never
+    }
+
+    /// While every setting named is on.
+    pub fn on(settings: &[&str]) -> When {
+        When::Settings(settings.iter().map(|s| s.to_string()).collect())
+    }
 }
 
 /// A view of mission control a plugin fills: its ID, which its items are
@@ -255,6 +317,7 @@ impl Manifest {
             version: version.into(),
             commands: Vec::new(),
             keys: Vec::new(),
+            palette: Vec::new(),
             views: Vec::new(),
             sidebar: Vec::new(),
             settings: Vec::new(),
@@ -277,6 +340,64 @@ impl Manifest {
             about: about.into(),
         });
         self
+    }
+
+    /// With a command of the palette's, and the key bound to it by default
+    /// in the root table; the methods after it say the rest of it.
+    pub fn palette(
+        mut self,
+        name: &str,
+        about: &str,
+        detail: &str,
+        tags: &[&str],
+        key: Option<&str>,
+    ) -> Manifest {
+        self.palette.push(PaletteCommand {
+            name: name.into(),
+            about: about.into(),
+            detail: detail.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            key: key.map(str::to_string),
+            prefix_key: None,
+            listed: When::Always,
+            in_mission: When::Never,
+            reads_view: false,
+            formerly: Vec::new(),
+        });
+        self
+    }
+
+    /// The palette command added last, changed by `change`.
+    fn last(mut self, change: impl FnOnce(&mut PaletteCommand)) -> Manifest {
+        if let Some(command) = self.palette.last_mut() {
+            change(command);
+        }
+        self
+    }
+
+    /// Bound by default to this key in the prefix table too.
+    pub fn prefix_key(self, key: &str) -> Manifest {
+        self.last(|c| c.prefix_key = Some(key.into()))
+    }
+
+    /// Listed in the palette only when this holds.
+    pub fn listed(self, when: When) -> Manifest {
+        self.last(|c| c.listed = when)
+    }
+
+    /// Run inside mission control when this holds.
+    pub fn in_mission(self, when: When) -> Manifest {
+        self.last(|c| c.in_mission = when)
+    }
+
+    /// Reading the mission control view in front, when one is.
+    pub fn reads_view(self) -> Manifest {
+        self.last(|c| c.reads_view = true)
+    }
+
+    /// Bound by these former names too.
+    pub fn formerly(self, names: &[&str]) -> Manifest {
+        self.last(|c| c.formerly.extend(names.iter().map(|n| n.to_string())))
     }
 
     /// With a view it fills, and the first `rows` of it in the sidebar
@@ -874,6 +995,18 @@ mod tests {
             Manifest::new("diff", "0.1.0")
                 .command("diff", "The branch's changes")
                 .key("M-d", "Show the branch's changes")
+                .palette(
+                    "diff",
+                    "Show the branch's changes",
+                    "",
+                    &["git"],
+                    Some("M-d"),
+                )
+                .prefix_key("d")
+                .listed(When::on(&["github"]))
+                .in_mission(When::View("prs".into()))
+                .reads_view()
+                .formerly(&["show-diff"])
                 .view("github", "Pull requests", 3)
                 .settings(vec![
                     Setting::new("diff_story", true),
@@ -1072,6 +1205,10 @@ mod tests {
         let old: Manifest =
             serde_json::from_str(r#"{"protocol":1,"name":"x","version":"1"}"#).unwrap();
         assert!(old.settings.is_empty() && old.commands.is_empty() && old.sidebar.is_empty());
+        assert!(old.palette.is_empty());
+        // A palette command written with its name and words alone.
+        let bare: PaletteCommand = serde_json::from_str(r#"{"name":"x","about":"y"}"#).unwrap();
+        assert_eq!((bare.listed, bare.in_mission), (When::Always, When::Never));
     }
 
     #[test]

@@ -22,7 +22,6 @@
 
 use std::path::PathBuf;
 
-use crate::mission::ViewId;
 use crate::mux::keys::{Action, Bindings};
 use crate::usage::serve::PluginView;
 use crate::{paths, util};
@@ -172,7 +171,11 @@ pub fn entries(
         add(action, None, false);
     }
     by_action.extend(plugins.iter().map(|p| {
-        let action = Action::Extra(crate::extras::Command::Mission(ViewId::plugin(&p.name)));
+        let action = Action::part(&format!(
+            "{}{}",
+            crate::extras::commands::MISSION_PLUGIN,
+            p.name
+        ));
         let (_, tags) = action.palette_note().unwrap_or_default();
         Entry {
             words: format!("Mission control: {}, a sidebar plugin's view", p.title),
@@ -216,7 +219,7 @@ pub fn for_this_build(entries: &mut Vec<Entry>, from_clone: bool) {
 /// action, tags and keys stay as they are, since the recent picks and its key
 /// go by the action.
 pub fn autopilot_on(entries: &mut [Entry], note: &str) {
-    let work_note = Action::Autopilot(crate::autopilot::Command::WorkNote);
+    let work_note = Action::part(crate::autopilot::commands::WORK_NOTE_CONTINUOUSLY);
     for entry in entries.iter_mut().filter(|e| e.action == work_note) {
         entry.words = format!(
             "Autopilot: work a note: show its board for {} (m for its settings: its tabs at once, the most open, the spend and weekly limits, the branch it lands on, pause or stop)",
@@ -435,7 +438,7 @@ mod tests {
     #[test]
     fn a_default_keys_action_stays_listed_when_keys_json_takes_its_key() {
         let mut bindings = Bindings::default();
-        let read = Action::View(crate::views::Command::ReadLink);
+        let read = Action::part(crate::views::commands::READ_LINK);
         bindings.apply(&serde_json::json!({"root": {"M-u": null}}));
         let all = entries(&bindings, true, true, &[]);
         let entry = all.iter().find(|e| e.action == read).unwrap();
@@ -566,7 +569,11 @@ mod tests {
             data: Default::default(),
         };
         let all = entries(&Bindings::default(), true, true, &[plugin]);
-        let mission = |id: ViewId| Action::Extra(crate::extras::Command::Mission(id));
+        use crate::mission::ViewId;
+        let mission = |id: ViewId| match id.plugin_name() {
+            Some(name) => Action::part(&format!("mission-plugin:{name}")),
+            None => Action::part(&format!("mission-{}", id.slug())),
+        };
         for id in ViewId::BUILT_IN.iter().copied().filter(|v| v.shows()) {
             let entry = all.iter().find(|e| e.action == mission(id));
             assert!(entry.is_some(), "no entry for {}", id.title());
@@ -693,10 +700,10 @@ mod tests {
 
     #[test]
     fn autopilot_on_names_the_note_and_keeps_the_rest() {
-        let work_note = Action::Autopilot(crate::autopilot::Command::WorkNote);
+        let work_note = Action::part(crate::autopilot::commands::WORK_NOTE_CONTINUOUSLY);
         let all = entries(&Bindings::default(), true, true, &[]);
         let before = all.iter().find(|e| e.action == work_note).unwrap();
-        assert_eq!(before.words, crate::autopilot::Command::WorkNote.about());
+        assert_eq!(before.words, work_note.about());
 
         let mut on = all.clone();
         autopilot_on(&mut on, "Work/Ship it.md");

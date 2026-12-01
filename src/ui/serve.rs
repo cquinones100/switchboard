@@ -1435,7 +1435,7 @@ impl Server {
             .is_some_and(|dir| crate::work::serve::review_repo(&dir).is_some());
         entries.retain(|e| reviews || e.action != crate::mux::keys::Action::ReviewPr);
         // Opening a code file only while Settings' code_view is on.
-        let code = crate::mux::keys::Action::View(crate::views::Command::OpenCode);
+        let code = crate::mux::keys::Action::part(crate::views::commands::OPEN_CODE);
         let code_view = on(settings::Key::CODE_VIEW);
         entries.retain(|e| code_view || e.action != code);
         let mode = self.autopilot_mode();
@@ -1520,7 +1520,7 @@ impl Server {
             // Over mission control, a pick that isn't one of its views runs
             // in the pane it was opened over, once it has closed; one that
             // reads the view in front keeps it while a view is.
-            let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::View(c) if c.reads_view_in_front())
+            let reads_the_view = matches!(&entry.action, crate::mux::keys::Action::Part(c) if crate::mux::part::command(c).is_some_and(|(_, c)| c.reads_view))
                 && crate::views::Views::shown_in_mission(server, client);
             if server.mission_open(client) && !entry.action.in_mission() && !reads_the_view {
                 server.mission_close(client);

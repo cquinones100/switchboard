@@ -1,5 +1,5 @@
 //! What a mission control view shows as text, for the commands that act on
-//! what is in front (`views::Command`'s links, tabs named and media): with
+//! what is in front (the commands whose manifest says `reads_view`: the links, tabs named and media): with
 //! mission control open they read the view rather than the tab's pane under
 //! it. The chosen row's text comes first, then what its pane beside shows
 //! (the Slack thread being read, which the server adds, since the threads

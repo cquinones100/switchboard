@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use ratatui::buffer::Buffer;
 
 use super::{Decision, Release, Version, Why};
+use crate::mux::PaneId;
 use crate::mux::input::{Key, Mouse};
 use crate::mux::part::{Ctx, Part};
 use crate::mux::server::{ClientId, Event};
@@ -70,61 +71,31 @@ pub enum UpdateEvent {
     },
 }
 
-/// The commands in M-p.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Command {
-    /// "Update Switchboard": look now, and offer what is new.
-    UpdateNow,
-    /// "Run Switchboard's setup": the guided setup in a tab.
-    Setup,
+/// The names of its commands, as keys.json binds them.
+pub mod commands {
+    pub const UPDATE_SWITCHBOARD: &str = "update-switchboard";
+    pub const RUN_SETUP: &str = "run-setup";
 }
 
-impl Command {
-    pub const ALL: [Command; 2] = [Command::UpdateNow, Command::Setup];
-
-    /// Its name in keys.json.
-    pub fn name(self) -> &'static str {
-        match self {
-            Command::UpdateNow => "update-switchboard",
-            Command::Setup => "run-setup",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Command> {
-        Command::ALL.into_iter().find(|c| c.name() == name)
-    }
-
-    /// What it does, as tmux.conf described its binding.
-    pub fn about(self) -> &'static str {
-        match self {
-            Command::UpdateNow => {
-                "Update Switchboard: look for a newer release now, and install it with its setup"
-            }
-            Command::Setup => {
-                "Run Switchboard's setup, to put in place what isn't or answer a question said no to"
-            }
-        }
-    }
-
-    /// More on what it does than `about`, for the palette's preview of the chosen command.
-    pub fn detail(self) -> &'static str {
-        match self {
-            Command::UpdateNow => {
-                "It asks GitHub whatever Settings' \"Update check\" says, offering the newer releases in a box, or saying why there is nothing to take. A build from source is told how to take one instead."
-            }
-            Command::Setup => {
-                "The guided switchboard setup runs in a tab of its own, asking about each part: Claude Code's hooks, statusline and permissions, Switchboard's instructions and the skills. The tab stays until you press Enter."
-            }
-        }
-    }
-
-    /// tmux.conf's tags.
-    pub fn tags(self) -> &'static [&'static str] {
-        match self {
-            Command::UpdateNow => &["switchboard", "update", "release"],
-            Command::Setup => &["switchboard", "setup", "claude"],
-        }
-    }
+/// Its commands, for the palette and keys.json, each with its key by
+/// default.
+pub fn manifest() -> switchboard_plugin_api::Manifest {
+    use commands::*;
+    switchboard_plugin_api::Manifest::new("updates", "")
+        .palette(
+            UPDATE_SWITCHBOARD,
+            "Update Switchboard: look for a newer release now, and install it with its setup",
+            "It asks GitHub whatever Settings' \"Update check\" says, offering the newer releases in a box, or saying why there is nothing to take. A build from source is told how to take one instead.",
+            &["switchboard", "update", "release"],
+            None,
+        )
+        .palette(
+            RUN_SETUP,
+            "Run Switchboard's setup, to put in place what isn't or answer a question said no to",
+            "The guided switchboard setup runs in a tab of its own, asking about each part: Claude Code's hooks, statusline and permissions, Switchboard's instructions and the skills. The tab stays until you press Enter.",
+            &["switchboard", "setup", "claude"],
+            None,
+        )
 }
 
 /// The box: a menu, under a kind of its own so a newer look can find it and
@@ -171,23 +142,19 @@ const NOT_NOW: usize = 1;
 const FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Part for Updates {
-    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        Command::ALL
-            .into_iter()
-            .map(crate::mux::keys::Action::Update)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        manifest()
     }
 
-    fn run(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        _pane: Option<crate::mux::PaneId>,
-    ) {
-        if let crate::mux::keys::Action::Update(command) = action {
-            self.command(ctx, client, command);
+    /// M-p's commands.
+    fn run(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str, _: Option<PaneId>) {
+        match name {
+            commands::UPDATE_SWITCHBOARD => {
+                self.pull_rules(Why::Asked);
+                self.look(ctx, Why::Asked, Some(client));
+            }
+            commands::RUN_SETUP => tab(ctx, client, &["update", "--setup", "--hold"]),
+            _ => {}
         }
     }
 
@@ -244,17 +211,6 @@ impl Updates {
                 },
             ),
             None => self.look(ctx, Why::Attach, Some(client)),
-        }
-    }
-
-    /// M-p's commands.
-    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, command: Command) {
-        match command {
-            Command::UpdateNow => {
-                self.pull_rules(Why::Asked);
-                self.look(ctx, Why::Asked, Some(client));
-            }
-            Command::Setup => tab(ctx, client, &["update", "--setup", "--hold"]),
         }
     }
 

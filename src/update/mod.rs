@@ -38,7 +38,7 @@ use std::process::ExitCode;
 use anyhow::{Result, anyhow};
 
 pub use release::{REPO, Release, Version};
-pub use serve::{Command, UpdateEvent, Updates};
+pub use serve::{UpdateEvent, Updates};
 
 use crate::ui::when::{self, Said};
 use crate::{paths, util};
