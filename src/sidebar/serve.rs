@@ -2902,6 +2902,9 @@ impl Server {
     /// group's line.
     fn sidebar_cursor_back(&mut self, session: &str) {
         let stops = self.sidebar_stops(session);
+        // The health light's mark is no row of the list: with nothing else
+        // listed the sidebar is as empty, and the cursor goes back to a row.
+        let rows: Vec<&Owner> = stops.iter().filter(|o| **o != Owner::Health).collect();
         // With every tab left out for its reminder, the cursor goes onto a
         // notification, or with none, the sidebar gives the focus back.
         // A search matching nothing isn't that: it keeps the focus.
@@ -2910,7 +2913,7 @@ impl Server {
             .sides
             .get(session)
             .is_some_and(|s| s.filter.is_some());
-        if stops.is_empty() && !searching && self.sidebar.focused(session) {
+        if rows.is_empty() && !searching && self.sidebar.focused(session) {
             let notices = self.sidebar_notice_stops(session);
             let cursor = self.sidebar.side(session).cursor.clone();
             let on_notice = cursor
@@ -2964,7 +2967,7 @@ impl Server {
         let back = here
             .clone()
             .filter(|h| stops.contains(h))
-            .or_else(|| stops.first().cloned())
+            .or_else(|| rows.first().map(|o| (*o).clone()))
             .or(here);
         // Onto another tab than the one in front, it comes to the front, as
         // j and k bring one, so the cursor and the pane agree.
