@@ -34,6 +34,7 @@ use crate::mux::input::{Key, KeyCode, Mods};
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{cut, width, wrap};
 use crate::ui::kit::{self, Col, Mark, Surface, Tone};
+use crate::ui::when;
 
 /// Narrower than this, the pane is behind `i`.
 pub const BESIDE_AT: usize = 140;
@@ -122,13 +123,13 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
                 }
             });
             let describe = r.schedule.describe(&f.now);
-            let next_words = next.map(|n| when_words(n, &f.now)).unwrap_or_default();
+            let next_words = next.map(|n| when::stamp(n * 1000, &f.now)).unwrap_or_default();
             let mut item = Item::new(format!("routine:{}", r.id), r.name.clone());
             let mut detail = vec![describe.clone()];
             if r.paused {
                 detail.push("paused".into());
             } else if let Some(n) = next {
-                detail.push(format!("next {}", when_words(n, &f.now)));
+                detail.push(format!("next {}", when::stamp(n * 1000, &f.now)));
             } else {
                 detail.push("ran once".into());
             }
@@ -167,26 +168,6 @@ pub fn items(routines: &[Routine], f: &Facts<'_>) -> Vec<Item> {
         .collect()
 }
 
-/// When a run is: its clock time today, else its weekday and time this
-/// week, else its date.
-pub fn when_words(at: i64, now: &Zoned) -> String {
-    let z = jiff::Timestamp::from_second(at)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned(now.time_zone().clone());
-    let clock = z.strftime("%-I:%M %p").to_string();
-    let days = z.date().since(now.date()).map_or(0, |d| d.get_days());
-    match days {
-        0 => clock,
-        1 => format!("tomorrow {clock}"),
-        2..=6 => format!("{} {clock}", crate::mission::remind::short_day(z.weekday())),
-        _ => format!(
-            "{} {} {clock}",
-            crate::mission::remind::short_month(z.month()),
-            z.day()
-        ),
-    }
-}
-
 fn s<'a>(item: &'a Item, key: &str) -> &'a str {
     item.data.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -218,7 +199,7 @@ pub fn bar_words(view: &View, now: &Zoned) -> String {
         .filter_map(|i| i.data.get("next").and_then(Value::as_i64))
         .min();
     if let Some(at) = soonest {
-        words.push_str(&format!(" · next at {}", when_words(at, now)));
+        words.push_str(&format!(" · next at {}", when::stamp(at * 1000, now)));
     }
     words
 }
@@ -535,7 +516,7 @@ fn row(item: &Item, m: &Mission, w: usize, chosen: bool, i: usize, cols: usize) 
         let mut words = format!(
             "{} {}",
             last["mark"].as_str().unwrap_or(""),
-            when_words(at, &now)
+            when::stamp(at * 1000, &now)
         );
         let said = run_words(last);
         if !said.is_empty() {
@@ -953,7 +934,7 @@ fn pane(item: &Item, m: &Mission, w: usize, body: usize) -> Vec<Drawn> {
         chips.push(Span::styled(words, Tone::Faint.style(theme)));
     }
     for at in upcoming {
-        let chip = kit::chip(&when_words(at, &now), Tone::Working, caps, theme);
+        let chip = kit::chip(&when::stamp(at * 1000, &now), Tone::Working, caps, theme);
         if kit::spans_width(&chips) + kit::spans_width(&chip) > w {
             break;
         }
@@ -1208,7 +1189,7 @@ mod tests {
         let items = items(&[gone, soon, daily], &f);
         let names: Vec<&str> = items.iter().map(|i| s(i, "name")).collect();
         assert_eq!(names, ["Triage", "Ship notes", "Old"]);
-        assert_eq!(s(&items[0], "nextWords"), "tomorrow 8:45 AM");
+        assert_eq!(s(&items[0], "nextWords"), "Tomorrow 8:45 AM");
         assert_eq!(items[0].data["week"][1], json!(["✓"]));
         assert_eq!(items[0].data["week"][2], json!(["–"]));
         assert_eq!(items[0].data["last"]["mark"], "–");

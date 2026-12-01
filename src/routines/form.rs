@@ -27,12 +27,12 @@ use serde::{Deserialize, Serialize};
 
 use super::routine::{Routine, WhenMissed};
 use super::schedule::{EXAMPLES, Schedule};
-use super::view::when_words;
 use crate::mux::input::{Key, KeyCode, Mods, Mouse};
 use crate::sidebar::text::{cut, width, wrap};
 use crate::ui::draw::{self, BoxLine, BoxSpec, Gesture, Hit};
 use crate::ui::form::{self, Form};
 use crate::ui::kit::{self, Col, Surface, Tone};
+use crate::ui::when;
 use crate::ui::{Look, Outcome, Overlay, Step};
 
 /// The box's inside, while the screen leaves room around it.
@@ -480,7 +480,7 @@ impl RoutineForm {
                     let mut chips = vec![Span::styled("next ", Tone::Dim.style(theme))];
                     for at in s.next(now.timestamp().as_second(), 3, now.time_zone()) {
                         chips.extend(kit::chip(
-                            &when_words(at, &now),
+                            &when::stamp(at * 1000, &now),
                             Tone::Working,
                             false,
                             theme,
@@ -980,7 +980,7 @@ mod tests {
         type_in(&mut f, "weekdays at 8:45");
         let text = text_of(&f, WIDTH);
         assert!(text.contains("✓ Monday to Friday at 8:45 AM"), "{text}");
-        assert!(text.contains("tomorrow 8:45 AM"), "the next runs: {text}");
+        assert!(text.contains("Tomorrow 8:45 AM"), "the next runs: {text}");
         for _ in 0.."8:45".len() {
             f.key(Key::plain(KeyCode::Backspace), &look);
         }

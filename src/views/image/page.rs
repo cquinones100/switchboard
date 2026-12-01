@@ -436,7 +436,7 @@ pre.mermaid svg {{ max-height: {fit}px; max-width: 100%; height: auto; }}
         title = escape(&parts.title),
         number = escape(&parts.number),
         meta = parts.meta,
-        body = with_local_pictures(&diagrams(&parts.html), local),
+        body = with_local_pictures(&diagrams(&stamped(&parts.html)), local),
         marked = script(MARKED, local),
         purify = script(PURIFY, local),
         mermaid = script(MERMAID, local),
@@ -494,16 +494,21 @@ fn nodes<'a>(v: &'a Value, path: &str) -> Vec<&'a Value> {
         .unwrap_or_default()
 }
 
-/// When a comment was made, as `toLocaleString("en-US", { month: "short",
-/// day: "numeric", hour: "numeric", minute: "2-digit" })` wrote it: "Nov 6,
-/// 3:04 PM", in the local time zone.
-fn when(iso: &str) -> String {
-    match iso.parse::<jiff::Timestamp>() {
-        Ok(at) => crate::util::local_at_ms(at.as_millisecond())
-            .strftime("%b %-d, %-I:%M %p")
-            .to_string(),
-        Err(_) => String::new(),
-    }
+/// A comment's time, kept in the parts as its moment, so a copy read days
+/// ago still says it as `when::stamp` does today.
+static STAMP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<time data-stamp-ms="(-?\d+)"></time>"#).unwrap());
+
+/// `html` with each comment's time written as `when::stamp` says it now.
+fn stamped(html: &str) -> String {
+    let now = jiff::Zoned::now();
+    STAMP
+        .replace_all(html, |c: &regex::Captures| {
+            c[1].parse()
+                .map(|ms| escape(&crate::ui::when::stamp(ms, &now)))
+                .unwrap_or_default()
+        })
+        .into_owned()
 }
 
 /// A ticket as the page's parts: its facts, its description, sub-issues
@@ -555,11 +560,16 @@ pub fn ticket_parts(issue: &Value) -> Parts {
             let who = name(c, "/user/name")
                 .or_else(|| name(c, "/botActor/name"))
                 .unwrap_or_else(|| "Someone".into());
-            let at = when(c.get("createdAt").and_then(Value::as_str).unwrap_or(""));
+            let at = c
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+                .map(|t| t.as_millisecond());
             out.push_str(&format!(
                 r#"<h4>{} <span style="color:#7d8590">{}</span></h4><div data-md="{}"></div>"#,
                 escape(&who),
-                escape(&at),
+                at.map(|ms| format!(r#"<time data-stamp-ms="{ms}"></time>"#))
+                    .unwrap_or_default(),
                 markdown.len() - 1
             ));
         }
@@ -763,6 +773,11 @@ mod tests {
         assert!(page.contains("&lt;b&gt;Bold&lt;/b&gt; &amp; co"));
         assert!(page.contains("<code>ENG-5</code> &lt;i&gt;x&lt;/i&gt;"));
         assert!(page.contains(r#"<h4>Bot "#) && page.contains(r#"<div data-md="1"></div>"#));
+        let made: jiff::Timestamp = "2026-11-06T15:04:00Z".parse().unwrap();
+        let stamp = crate::ui::when::stamp(made.as_millisecond(), &jiff::Zoned::now());
+        assert!(page.contains(&format!(
+            r#"<h4>Jo <span style="color:#7d8590">{stamp}</span>"#
+        )));
     }
 
     #[test]
