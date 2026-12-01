@@ -3828,7 +3828,6 @@ impl Server {
                 self.restore_layout_asked(super::persist::Asker::Client(id), None)
             }
             Action::KeepAwake => self.with(|a: &mut crate::awake::Awake, ctx| a.by_hand(ctx, id)),
-            Action::Health => self.health_box(id),
             // The context-menu key is the sidebar's (`sidebar_before_action`)
             // or passed on to the pane by `key`; picked from the palette, it
             // opens mission control's or the Notifications window's menu, as
@@ -5000,7 +4999,6 @@ impl Server {
             context: self.tab_context(tab).map(|c| c.used),
             prs: self.tab_pr_place(tab),
             nav: None,
-            health: self.part::<crate::health::Health>().words(),
         }
     }
 

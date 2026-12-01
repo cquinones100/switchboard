@@ -172,7 +172,7 @@ impl Button {
             Button::Show(shown) => shown.action(),
             Button::History => Action::History,
             Button::Commands => Action::Palette,
-            Button::Health => Action::Health,
+            Button::Health => Action::Part(crate::health::BOX.into()),
             Button::Beside(beside) => beside.action(),
         }
     }
@@ -218,19 +218,19 @@ pub struct Header {
     /// The workspace's own buttons, while the sidebar that otherwise
     /// holds them is hidden.
     pub nav: Option<Nav>,
-    /// What the health light names as stopped, joined by commas, shown with
-    /// the sidebar hidden (`nav`); `None` while all is well.
-    pub health: Option<String>,
 }
 
 /// What the workspace's own buttons show: whether ← and → are drawn and
-/// have a tab to go to, and ⊞'s count of tabs that need you.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// have a tab to go to, and ⊞'s count of tabs that need you; and what the
+/// health light names as stopped, joined by commas (`None` while all is
+/// well), at the first row's right end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Nav {
     /// Back and forward step through the tabs visited (tab_back_forward):
     /// whether each has a tab that way.
     pub trail: Option<(bool, bool)>,
     pub needs: usize,
+    pub health: Option<String>,
 }
 
 /// A state's mark in the kit.
@@ -297,7 +297,7 @@ pub fn draw(
         None => band.patch(mark.style),
     };
     let mut x = area.x + 1;
-    if let Some(nav) = h.nav {
+    if let Some(nav) = &h.nav {
         let press = |button: Button, idle: bool| {
             if hover == Some(button) {
                 kit::Press::Hover
@@ -352,9 +352,10 @@ pub fn draw(
     // The health light at the right end, in place of where M-a goes next,
     // given up to two fifths of the row (board 202).
     let health = h
-        .health
+        .nav
         .as_ref()
-        .filter(|_| h.nav.is_some() && h.viewing.is_none())
+        .and_then(|n| n.health.as_ref())
+        .filter(|_| h.viewing.is_none())
         .map(|words| {
             let room = (area.width as usize * 2 / 5).max(12);
             let said = format!(" ● {} ", text::cut(words, room.saturating_sub(4)));
@@ -599,7 +600,6 @@ mod tests {
             context: None,
             prs: None,
             nav: None,
-            health: None,
         }
     }
 
@@ -611,9 +611,9 @@ mod tests {
             nav: Some(Nav {
                 trail: None,
                 needs: 0,
+                health: Some("saves 7m old, Linear not connected".into()),
             }),
             next: Some((3, "billing".into())),
-            health: Some("saves 7m old, Linear not connected".into()),
             ..header(Shown::Claude)
         };
         let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
@@ -627,11 +627,17 @@ mod tests {
         assert!(!first.contains("M-a next"), "in its place: {first:?}");
         let (at, _) = *keys.iter().find(|(_, b)| *b == Button::Health).unwrap();
         assert_eq!(at.right(), 120);
-        assert_eq!(Button::Health.action(), Action::Health);
+        assert_eq!(Button::Health.action(), Action::Part("health".into()));
         // A long list is cut to two fifths of the row.
         let mut buf = Buffer::empty(area);
         let h = Header {
-            health: Some("saves 7m old, Linear not connected, GitHub: 12% of the hour left".into()),
+            nav: Some(Nav {
+                trail: None,
+                needs: 0,
+                health: Some(
+                    "saves 7m old, Linear not connected, GitHub: 12% of the hour left".into(),
+                ),
+            }),
             ..h
         };
         draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
@@ -652,6 +658,7 @@ mod tests {
             nav: Some(Nav {
                 trail: Some((true, false)),
                 needs: 3,
+                health: None,
             }),
             ..header(Shown::Claude)
         };
@@ -670,6 +677,7 @@ mod tests {
             nav: Some(Nav {
                 trail: None,
                 needs: 0,
+                health: None,
             }),
             ..header(Shown::Claude)
         };
@@ -1111,7 +1119,6 @@ mod history_tests {
             context: None,
             prs: None,
             nav: None,
-            health: None,
         };
         let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
         let row: String = (0..120).map(|x| buf[(x, 2)].symbol().to_string()).collect();
@@ -1150,7 +1157,6 @@ mod viewing_tests {
             context: None,
             prs: None,
             nav: None,
-            health: None,
         };
         draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
         let first: String = (0..70).map(|x| buf[(x, 0)].symbol().to_string()).collect();

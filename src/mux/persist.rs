@@ -27,10 +27,7 @@
 //! that brought back too little (or nothing) can't take what was there with
 //! them; `switchboard restore-layout` brings it back. Writing runs on a thread
 //! of its own, since a file of a few megabytes of history mustn't hold up a
-//! keystroke. The thread hands back whether each write landed, which the tick
-//! takes in, so a save that failed is tried again on the next tick, and one
-//! that failed, or went unanswered for `STOPPED`, is what the health light
-//! (src/health.rs) names (`stopped`).
+//! keystroke (src/mux/saver.rs), which says whether each write landed.
 //!
 //! It is read once, when the server starts with no sessions and `auto_restore`
 //! is on: each session, tab and pane comes back with the same ids, so a pane
@@ -48,14 +45,13 @@
 //! and set aside as `layout.json.bad`, and the server starts fresh.
 
 use crate::settings::Key;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc as channel;
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -65,6 +61,7 @@ use serde_json::Value;
 
 use super::layout::Layout;
 use super::pane::Pane;
+use super::saver::{self, Answer, Job, Saver};
 use super::server::{Server, Session, new_tab};
 use super::trail::Trail;
 use super::{PaneId, TabId, procinfo};
@@ -90,8 +87,6 @@ const MIN_GAP: Duration = Duration::from_secs(10);
 /// before it is written, so the panes a shutting-down computer hangs up one
 /// by one never reach the file.
 const SHRINK_HOLD: Duration = Duration::from_secs(60);
-/// How long a write may go unanswered before saving counts as stopped.
-const STOPPED: Duration = Duration::from_secs(300);
 /// How often what panes show is read again.
 const CONTENTS_EVERY: Duration = Duration::from_secs(60);
 /// How long after a restore the commands are typed: the shells have started
@@ -266,7 +261,7 @@ pub fn load_from(dir: &Path) -> Option<Saved> {
 /// Writes a save, the one before kept beside it. The state directory is
 /// readable by its owner alone, and so is the file, since what panes showed
 /// can hold secrets.
-fn write_file(dir: &Path, json: &str) -> io::Result<()> {
+pub(super) fn write_file(dir: &Path, json: &str) -> io::Result<()> {
     let file = dir.join(FILE);
     match fs::rename(&file, dir.join(PREVIOUS)) {
         Ok(()) => {}
@@ -329,16 +324,6 @@ fn shrink_hold() -> Duration {
         .ok()
         .and_then(|ms| ms.trim().parse().ok())
         .map_or(SHRINK_HOLD, Duration::from_millis)
-}
-
-/// How long a write may go unanswered before the health light names it:
-/// `STOPPED`, or `SWITCHBOARD_SAVE_STOPPED_MS` in its place, which the tests
-/// set.
-pub fn stopped_after() -> Duration {
-    std::env::var("SWITCHBOARD_SAVE_STOPPED_MS")
-        .ok()
-        .and_then(|ms| ms.trim().parse().ok())
-        .map_or(STOPPED, Duration::from_millis)
 }
 
 /// Whether a layout of `panes` panes, that many for `held_for`, waits to be
@@ -495,19 +480,6 @@ struct Restored {
     expect: HashMap<PaneId, Expect>,
 }
 
-struct Job {
-    dir: PathBuf,
-    json: String,
-    done: Option<channel::SyncSender<io::Result<()>>>,
-}
-
-struct Writer {
-    tx: channel::Sender<Job>,
-    /// Whether each job landed, in the order they were sent.
-    landed: channel::Receiver<bool>,
-    thread: JoinHandle<()>,
-}
-
 /// The server's part for saving and restoring: what was written, and what
 /// panes showed when last read.
 #[derive(Default)]
@@ -532,12 +504,7 @@ pub struct Persist {
     contents: HashMap<PaneId, String>,
     contents_at: Option<Instant>,
     restored: Option<Restored>,
-    writer: Option<Writer>,
-    /// When each write not yet answered was sent, the oldest first.
-    unanswered: VecDeque<Instant>,
-    /// When a write last landed, and when one first failed since then.
-    landed_at: Option<Instant>,
-    failed_at: Option<Instant>,
+    saver: Saver,
 }
 
 fn hash_of(text: &str) -> u64 {
@@ -550,7 +517,8 @@ fn hash_of(text: &str) -> u64 {
 /// the layout has changed and held, or what panes show is due to be read.
 pub fn tick(server: &mut Server) {
     let mut p = std::mem::take(&mut server.persist);
-    p.take_answers(Instant::now());
+    let answers = p.saver.answers(Instant::now());
+    p.took(answers);
     p.type_restored(server);
     p.tick(server);
     server.persist = p;
@@ -576,7 +544,8 @@ pub fn shutdown(server: &mut Server) {
             eprintln!("switchboard server: saving the layout: {e}");
         }
     }
-    p.finish(Instant::now());
+    let answers = p.saver.finish(Instant::now());
+    p.took(answers);
     server.persist = p;
 }
 
@@ -584,7 +553,8 @@ pub fn shutdown(server: &mut Server) {
 /// itself to a new build (src/mux/upgrade.rs), which would end the thread
 /// writing it; the next save starts the thread again.
 pub fn finish_writing(server: &mut Server) {
-    server.persist.finish(Instant::now());
+    let answers = server.persist.saver.finish(Instant::now());
+    server.persist.took(answers);
 }
 
 /// `switchboard kill-server`: the server ends because you asked, so the last
@@ -609,7 +579,7 @@ pub fn take_written_panes(server: &mut Server, written: Option<usize>) {
 /// How long saving has been stopped, for the health light
 /// (`Persist::stopped`).
 pub fn stopped(server: &Server, now: Instant) -> Option<Duration> {
-    server.persist.stopped(now, stopped_after())
+    server.persist.saver.stopped(now, saver::stopped_after())
 }
 
 /// `switchboard save`: saves now, giving the file.
@@ -625,62 +595,17 @@ pub fn save_now(server: &mut Server) -> Result<PathBuf> {
 }
 
 impl Persist {
-    /// How long saving has been stopped, at `now`: since the last write
-    /// that landed (or the first one sent, when none has), once a write
-    /// failed or the oldest one unanswered was sent over `after` ago.
-    pub fn stopped(&self, now: Instant, after: Duration) -> Option<Duration> {
-        let oldest = self.unanswered.front().copied();
-        let late = oldest.is_some_and(|at| now.saturating_duration_since(at) > after);
-        if self.failed_at.is_none() && !late {
-            return None;
-        }
-        let since = self.landed_at.or(self.failed_at).or(oldest)?;
-        Some(now.saturating_duration_since(since))
-    }
-
-    /// A write was handed to the writer at `now`.
-    fn sent(&mut self, now: Instant) {
-        self.unanswered.push_back(now);
-    }
-
-    /// The oldest write unanswered landed or failed, at `now`. A failed
-    /// one forgets what was written, so the next tick writes again; while
-    /// writes go on failing, the next waits `MIN_GAP` as any write does.
-    fn answered(&mut self, landed: bool, now: Instant) {
-        self.unanswered.pop_front();
-        if landed {
-            self.landed_at = Some(now);
-            self.failed_at = None;
-        } else {
-            if self.failed_at.is_none() {
-                self.written_at = None;
-            }
-            self.failed_at.get_or_insert(now);
-            self.written = None;
-            self.written_shape = None;
-        }
-    }
-
-    /// Takes in what the writer thread said of the writes sent.
-    fn take_answers(&mut self, now: Instant) {
-        let answers: Vec<bool> = self
-            .writer
-            .as_ref()
-            .map(|w| w.landed.try_iter().collect())
-            .unwrap_or_default();
-        for landed in answers {
-            self.answered(landed, now);
-        }
-    }
-
-    /// Ends the writer thread once what it was sent is written, taking in
-    /// its answers; the next save starts it again.
-    fn finish(&mut self, now: Instant) {
-        if let Some(w) = self.writer.take() {
-            drop(w.tx);
-            let _ = w.thread.join();
-            for landed in w.landed.try_iter() {
-                self.answered(landed, now);
+    /// What the writer said of the writes sent: a failed one forgets what
+    /// was written, so the next tick writes again, the first of a run of
+    /// failures at once, the rest `MIN_GAP` apart as any write.
+    fn took(&mut self, answers: Vec<Answer>) {
+        for answer in answers {
+            if let Answer::Failed { first } = answer {
+                if first {
+                    self.written_at = None;
+                }
+                self.written = None;
+                self.written_shape = None;
             }
         }
     }
@@ -910,41 +835,15 @@ impl Persist {
         }
     }
 
-    /// Hands a file to the writer thread, started the first time; written
-    /// here when no thread can be.
+    /// Hands a file to the writer (src/mux/saver.rs).
     fn send(&mut self, json: String, done: Option<channel::SyncSender<io::Result<()>>>) {
         let job = Job {
             dir: paths::state_dir(),
             json,
             done,
         };
-        if self.writer.is_none() {
-            let (tx, rx) = channel::channel::<Job>();
-            let (landed_tx, landed) = channel::channel::<bool>();
-            let thread = std::thread::Builder::new()
-                .name("layout writer".into())
-                .spawn(move || {
-                    for job in rx {
-                        let _ = landed_tx.send(run_job(job));
-                    }
-                });
-            if let Ok(thread) = thread {
-                self.writer = Some(Writer { tx, landed, thread });
-            }
-        }
-        let now = Instant::now();
-        self.sent(now);
-        let inline = match &self.writer {
-            Some(w) => match w.tx.send(job) {
-                Ok(()) => None,
-                Err(channel::SendError(job)) => Some(job),
-            },
-            None => Some(job),
-        };
-        if let Some(job) = inline {
-            let landed = run_job(job);
-            self.answered(landed, now);
-        }
+        let answer = self.saver.send(job, Instant::now());
+        self.took(answer.into_iter().collect());
     }
 
     /// Types what a restore left to type, once the shells have had a moment.
@@ -961,19 +860,6 @@ impl Persist {
             }
         }
     }
-}
-
-/// Writes a job's file, giving whether it landed.
-fn run_job(job: Job) -> bool {
-    let result = write_file(&job.dir, &job.json);
-    let landed = result.is_ok();
-    if let Err(e) = &result {
-        eprintln!("switchboard server: saving the layout: {e}");
-    }
-    if let Some(done) = job.done {
-        let _ = done.send(result);
-    }
-    landed
 }
 
 // ── Restoring ───────────────────────────────────────────────────────────────
@@ -2011,41 +1897,5 @@ mod tests {
         let opts = restored_opts(saved);
         assert!(!opts.contains_key(crate::tabs::beside::OPTION));
         assert_eq!(opts.get("@tab_name").map(String::as_str), Some("Work"));
-    }
-
-    #[test]
-    fn saving_stops_on_a_failed_write_or_one_unanswered_too_long_until_one_lands() {
-        let s = Duration::from_secs;
-        let t0 = Instant::now();
-        let limit = s(300);
-        let mut p = Persist::default();
-        assert_eq!(p.stopped(t0, limit), None, "nothing written");
-        p.sent(t0);
-        p.answered(true, t0 + s(1));
-        // Newer writes sent while the oldest goes unanswered.
-        p.sent(t0 + s(60));
-        p.sent(t0 + s(120));
-        assert_eq!(p.stopped(t0 + s(360), limit), None, "five minutes not up");
-        assert_eq!(
-            p.stopped(t0 + s(421), limit),
-            Some(s(420)),
-            "counted from the last write that landed"
-        );
-        p.answered(true, t0 + s(422));
-        p.answered(true, t0 + s(422));
-        assert_eq!(p.stopped(t0 + s(423), limit), None, "a save landed");
-        // A failed write is said at once, and forgets what was written so
-        // the next tick writes again.
-        p.written = Some(1);
-        p.written_shape = Some(2);
-        p.written_at = Some(t0 + s(480));
-        p.sent(t0 + s(480));
-        p.answered(false, t0 + s(481));
-        assert_eq!(p.stopped(t0 + s(482), limit), Some(s(60)));
-        assert_eq!((p.written, p.written_shape), (None, None));
-        assert_eq!(p.written_at, None, "written again on the next tick");
-        p.sent(t0 + s(490));
-        p.answered(true, t0 + s(491));
-        assert_eq!(p.stopped(t0 + s(492), limit), None, "the next one landed");
     }
 }

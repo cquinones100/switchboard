@@ -30,16 +30,21 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use crate::mux::PaneId;
+use crate::mux::input::{Key, KeyCode};
 use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Server};
-use crate::settings::{self, Key};
+use crate::settings::{self, Key as SettingKey};
+use crate::sidebar::Owner;
 use crate::sources::schedule;
 use crate::ui::menu::{Menu, MenuOption};
 use crate::ui::when;
 use crate::{connector, integrations::github, paths, util};
+use switchboard_plugin_api::Manifest;
 
-/// The kind of the box of what stopped, which the tick finds open by.
-const BOX: &str = "health";
+/// The kind of the box of what stopped, which the tick finds open by, and
+/// M-p's command that opens it.
+pub const BOX: &str = "health";
 
 /// How long a connector recorded as not connected is named.
 pub const CONNECTOR_FOR_MS: i64 = 2 * 60 * 60 * 1000;
@@ -72,6 +77,12 @@ pub struct Health {
 }
 
 impl Health {
+    /// The problems joined by commas and how many, as the sidebar's mark
+    /// draws them; `None` while all is well.
+    pub fn mark(&self) -> Option<(String, usize)> {
+        self.words().map(|w| (w, self.problems.len()))
+    }
+
     /// The problems joined by commas, as the mark names them.
     pub fn words(&self) -> Option<String> {
         (!self.problems.is_empty()).then(|| {
@@ -159,10 +170,24 @@ impl Part for Health {
         "health"
     }
 
+    fn manifest() -> Manifest {
+        Manifest::new("health", "").palette(
+            BOX,
+            "What stopped: the health light's problems and where to look",
+            "What the red ● on the sidebar's top line names: saves that failed or went unanswered, a view not updating, a Claude connector not connected and GitHub's hour's limit running low, each with where to look (Settings' health_light).",
+            &["system", "health", "stopped", "saves", "connectors"],
+            None,
+        )
+    }
+
+    fn run(&mut self, ctx: &mut dyn Ctx, client: ClientId, _name: &str, _pane: Option<PaneId>) {
+        self.open_box(ctx, client);
+    }
+
     /// Every problem found now, kept for what draws it, every client drawn
     /// again when they change.
     fn on_tick(&mut self, ctx: &mut dyn Ctx) {
-        let problems = if settings::is_on(Key::HEALTH_LIGHT) {
+        let problems = if settings::is_on(SettingKey::HEALTH_LIGHT) {
             let now = Instant::now();
             let after = schedule::stuck_after();
             saves(ctx.save_stopped(now))
@@ -220,7 +245,7 @@ impl Health {
     /// menu shows what an option is.
     pub fn open_box(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         if self.problems.is_empty() {
-            let words = if settings::is_on(Key::HEALTH_LIGHT) {
+            let words = if settings::is_on(SettingKey::HEALTH_LIGHT) {
                 "Nothing has stopped."
             } else {
                 "The health light is off in Settings (health_light)."
@@ -248,6 +273,49 @@ impl Server {
     /// The box of what stopped, from the sidebar, the header or M-p.
     pub fn health_box(&mut self, client: ClientId) {
         self.with(|h: &mut Health, ctx| h.open_box(ctx, client));
+    }
+
+    /// Whether the health light's mark is a Tab stop in a session's
+    /// sidebar: while it shows on the top line, which select mode's chip
+    /// takes, and not while a / search is typed, whose Tab steps through its
+    /// matches. It is no row of the list, so only Tab from the last stop and
+    /// Shift-Tab from the first reach it; the list's own moves never do.
+    pub(crate) fn sidebar_health_stop(&self, session: &str) -> bool {
+        let side = self.sidebar.sides.get(session);
+        !self.part::<Health>().problems.is_empty()
+            && side.is_none_or(|s| {
+                s.select.is_none() && s.filter.as_ref().is_none_or(|f| !f.is_open())
+            })
+    }
+
+    /// The sidebar's cursor onto the health light's mark.
+    pub(crate) fn sidebar_to_health(&mut self, session: &str) {
+        self.sidebar.side(session).cursor = Some(Owner::Health);
+        self.dirty_session(session);
+    }
+
+    /// A key in the sidebar with its cursor on the mark: Enter or Space
+    /// opens the box of what stopped, as a click does, and Tab goes on to
+    /// the first stop. Gives whether it took the key.
+    pub(crate) fn sidebar_health_key(
+        &mut self,
+        client: ClientId,
+        session: &str,
+        cursor: &Owner,
+        key: Key,
+    ) -> bool {
+        if *cursor != Owner::Health {
+            return false;
+        }
+        let k = key.normalized();
+        let tab_focus = settings::is_on(SettingKey::TAB_FOCUS);
+        match k.code {
+            KeyCode::Enter => self.health_box(client),
+            KeyCode::Char(' ') if k.mods.is_empty() => self.health_box(client),
+            KeyCode::Tab if tab_focus => self.sidebar_move(session, 0),
+            _ => return false,
+        }
+        true
     }
 }
 
