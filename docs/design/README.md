@@ -1,6 +1,6 @@
 # The design of UX 2.0
 
-The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-11-27 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
+The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-01 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
 
 ## The kit and the index
 
@@ -278,8 +278,8 @@ The relay's DM, threads and Home tab.
 
 - [159. The diff's story as a talk, its opening slide at the Gist zoom: the change in a sentence, one example from its tests before and after, and the flow it takes through the change, each step it passes lit with the example's value on the way](https://cquinones100.github.io/switchboard/design/159.html)
 - [160. Zoomed in to Flow: the same flow over each step's How and Why, the example's value at each, the step to read closely flagged, and what needs no reading (a rename, formatting, generated types) folded to a line](https://cquinones100.github.io/switchboard/design/160.html)
-- [161. Zoomed in to Steps, step 2's slide: its claim, event 42 going in and coming out, where it sits in the flow, and its hunk with a note in the margin on the line that turns 10003's 3 into Other; the notes folded under it](https://cquinones100.github.io/switchboard/design/161.html)
-- [162. Zoomed in to Code on step 2: its notes open (decided, instead of what, what to watch), every hunk of the step with its margin notes, and the test the example comes from, its case lit](https://cquinones100.github.io/switchboard/design/162.html)
+- [161. Zoomed in to Steps, step 2's slide, its column 135 wide: its claim, event 42 going in and coming out, where it sits in the flow, and its hunk side by side, a new file's old side a sunken gap, each margin note a row of its own under its line (◀, past the line numbers, across both sides); the notes folded under it. Under 121 columns the hunk is one column, notes beside where they fit](https://cquinones100.github.io/switchboard/design/161.html)
+- [162. Zoomed in to Code on step 2: its notes open (decided, instead of what, what to watch), every hunk of the step side by side with its margin notes on rows of their own, and the test the example comes from, edited: its case lit on both sides, the old line beside each lit new one and the deleted statement inside the case lit too, the cases outside it dim; an added test lights only its new side](https://cquinones100.github.io/switchboard/design/162.html)
 - [163. The opening slide when no test in the change gives an example: it says so rather than make one up, and the flow shows its steps without values](https://cquinones100.github.io/switchboard/design/163.html)
 
 ## Proposal: a tab's status set by hand
