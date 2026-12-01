@@ -63,24 +63,6 @@ const MISSION_ITEM_KEYS: &[(&str, &str, u32)] = &[("src/routines/mission_view.rs
 /// The `Action` variants with a payload that are the core's own.
 const CORE_ACTIONS: &[&str] = &["SelectPane", "SelectTab", "Split", "Resize", "Part"];
 
-/// The statements of `Event::Tick`'s arm today besides `self.parts_tick()`.
-const TICK_CALLS: &[(&str, u32)] = &[
-    ("self.reload_settings_if_changed()", 481),
-    (
-        "self.with(|p: &mut crate::extras::Extras, ctx| p.reload_keys_if_changed(ctx))",
-        481,
-    ),
-    ("self.ask_presence()", 481),
-    ("self.refresh_names()", 481),
-    ("self.sources_tick()", 481),
-    ("self.sidebar_tick()", 481),
-    ("super::persist::tick(self)", 481),
-    ("self.mission_tick()", 481),
-    ("self.statusline_tick()", 481),
-    ("self.unprompted_tick()", 481),
-    ("self.notice_history_tick()", 481),
-];
-
 /// Where times are written in words.
 const WHEN_HOME: &str = "crates/ui/src/when.rs";
 
@@ -350,10 +332,14 @@ fn tick_calls(files: &[(String, String)]) -> Vec<String> {
     let Some((_, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
         return Vec::new();
     };
-    let Some(start) = text.find("Event::Tick => {") else {
+    let Some(start) = text.find("Event::Tick =>") else {
         return Vec::new();
     };
-    let body = &text[start + "Event::Tick => {".len()..];
+    let arm = text[start + "Event::Tick =>".len()..].trim_start();
+    // An arm of one expression ends at its comma, a block at its brace.
+    let Some(body) = arm.strip_prefix('{') else {
+        return calls_but_parts_tick(&arm[..arm.find(",\n").unwrap_or(arm.len())]);
+    };
     let mut depth = 1;
     let end = body
         .char_indices()
@@ -366,10 +352,15 @@ fn tick_calls(files: &[(String, String)]) -> Vec<String> {
             depth == 0
         })
         .map_or(body.len(), |(i, _)| i);
+    calls_but_parts_tick(&body[..end])
+}
+
+/// The statements of an arm's body but `self.parts_tick()`.
+fn calls_but_parts_tick(body: &str) -> Vec<String> {
     let space = Regex::new(r"\s+").unwrap();
     let comment = Regex::new(r"//[^\n]*").unwrap();
     comment
-        .replace_all(&body[..end], "")
+        .replace_all(body, "")
         .split(';')
         .map(|s| space.replace_all(s.trim(), " ").into_owned())
         .filter(|s| !s.is_empty() && s != "self.parts_tick()")
@@ -466,7 +457,7 @@ fn subsystems_tick_as_parts() {
     check(
         "a new call in `Event::Tick`'s arm; tick it as a part, through `parts_tick`",
         tick_calls(&sources()),
-        TICK_CALLS,
+        &[],
     );
 }
 
