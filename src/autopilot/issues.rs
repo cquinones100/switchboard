@@ -77,8 +77,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::cmd::worktree_from_note::Item;
 use crate::integrations::github::{self, Repo};
+use crate::tickets::notes::Item;
 use crate::{util, worktree};
 
 /// What the request audit names as asking.
@@ -1221,12 +1221,8 @@ pub fn unclaimed(
     issues
         .into_iter()
         .filter(|i| {
-            let lately = crate::cmd::worktree_from_note::claimed_lately(
-                claims,
-                None,
-                &claim_note(&i.repo),
-                now,
-            );
+            let lately =
+                crate::tickets::notes::claimed_lately(claims, None, &claim_note(&i.repo), now);
             // Skipped by its reference, whatever its title says now.
             let skipped_as = format!("{}: ", i.reference());
             let elsewhere = i.claim.as_ref().is_some_and(|c| !c.stale && c.id != own);

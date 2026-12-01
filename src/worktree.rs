@@ -1,10 +1,11 @@
 //! What the commands that open a worktree for a piece of work share
 //! (`worktree-from-ticket`, `worktree-from-branch`, `worktree-from-pr`,
-//! `worktree-resume`, and those that find one again): the branch's slug, the
-//! main clone, the local settings linked in, the worktree made or reused,
-//! refused while Claude already works in it, git's list of worktrees,
-//! fetching a branch, the arguments every one of them takes (`--cd-file`,
-//! `--no-claude`), the shell function each prints for `init`, starting Claude
+//! `worktree-resume`, and those that find one again): the branch's slug and
+//! an item's worktree name, the main clone, the local settings linked in,
+//! `git worktree add` for `work::tab::make_worktree`, git's list of
+//! worktrees, fetching a branch, the arguments every one of them takes
+//! (`--cd-file`, `--no-claude`), the shell functions they print for `init`,
+//! written from one template (`shell_function`), starting Claude
 //! in the worktree, and a pull request's details from GitHub. Errors are
 //! returned, for each command's own `fail` to print.
 
@@ -24,6 +25,22 @@ use crate::{paths, requests, util};
 
 /// Where a new worktree goes, under the main clone, unless a path is given.
 pub const DEFAULT_WORKTREE_DIR: &str = ".claude/worktrees";
+
+/// A branch name short enough to read in a tab and a prompt.
+const SLUG_LENGTH: usize = 50;
+
+/// What an item's branch and worktree are named after: its first line made
+/// a slug, cut to `SLUG_LENGTH`; empty when nothing in it names one.
+pub fn slug_of(first: &str) -> String {
+    let slug: String = slugify(first).chars().take(SLUG_LENGTH).collect();
+    slug.trim_end_matches('-').to_string()
+}
+
+/// The worktree wt makes for an item, by its first line: `note-<slug>`,
+/// its branch `note/<slug>` made flat.
+pub fn worktree_name(first: &str) -> String {
+    format!("note-{}", slug_of(first))
+}
 
 /// A branch-name slug: lowercase letters, digits and single hyphens.
 pub fn slugify(text: &str) -> String {
@@ -175,7 +192,7 @@ fn live_sessions() -> impl Iterator<Item = Value> {
 /// running server's panes and their process trees, for the refusal to say
 /// where the session already working is, as `ensureWorktree` named its tmux
 /// window. `None` with no server, or when no pane holds it.
-fn tab_holding(pid: u32) -> Option<String> {
+pub(crate) fn tab_holding(pid: u32) -> Option<String> {
     let list: Value = serde_json::from_str(&crate::mux::socket::ask_ok(&["list"]).ok()?).ok()?;
     let under = |root: u32| {
         let mut stack = vec![root];
@@ -213,14 +230,6 @@ fn tab_holding(pid: u32) -> Option<String> {
     None
 }
 
-/// What a worktree is for, in the refusal's words:`work` ("ticket", "item")
-/// and `command` ("wt", "wtb"), and where its branch starts.
-pub struct Purpose<'a> {
-    pub work: &'a str,
-    pub command: &'a str,
-    pub start: Start<'a>,
-}
-
 /// Where a new worktree's branch starts: `at`, the commit a new branch is
 /// made from (else the current HEAD), and `tracks`, the remote branch it
 /// tracks, by its remote and its name there (none: no upstream until its
@@ -231,78 +240,17 @@ pub struct Start<'a> {
     pub tracks: Option<(&'a str, &'a str)>,
 }
 
-/// Makes the worktree, or reuses it. Idempotent so rerunning on the same work
-/// reopens the worktree instead of erroring: the directory is reused if it is
-/// there, and the branch if it is there.
-pub fn ensure_worktree(
-    root: &Path,
-    worktree: &Path,
-    branch: &str,
-    purpose: &Purpose,
-) -> Result<(), String> {
-    if worktree.exists() {
-        // Two sessions on one piece of work edit the same files and push the
-        // same branch, so a worktree that already has Claude running in it is
-        // left to that one.
-        let sessions = live_sessions_in(worktree);
-        if !sessions.is_empty() {
-            let lines: Vec<String> = sessions
-                .iter()
-                .map(|s| {
-                    let title = session_title(s);
-                    let id = s.get("sessionId").and_then(Value::as_str).unwrap_or("");
-                    let tab = s
-                        .get("pid")
-                        .and_then(Value::as_u64)
-                        .and_then(|pid| tab_holding(pid as u32))
-                        .map(|tab| format!("\n  Tab:     {tab}"))
-                        .unwrap_or_default();
-                    format!(
-                        "  Session: {id}\n  Title:   {}{tab}",
-                        if title.is_empty() {
-                            "(none yet)"
-                        } else {
-                            &title
-                        }
-                    )
-                })
-                .collect();
-            return Err(format!(
-                "Claude is already working on this {}, so {} will not start another session.\n{}\nSwitch to that session, or end it and run {} again.",
-                purpose.work,
-                purpose.command,
-                lines.join("\n\n"),
-                purpose.command
-            ));
-        }
-        // A directory of the same name on another branch is another piece of
-        // work, never taken for this one.
-        let path = worktree.to_string_lossy();
-        let checked_out =
-            git(Path::new(path.as_ref()), &["branch", "--show-current"]).unwrap_or_default();
-        if checked_out != branch {
-            let on = if checked_out.is_empty() {
-                "no branch of this repository".to_string()
-            } else {
-                format!("branch {checked_out}")
-            };
-            return Err(format!(
-                "{} is there already, on {on}, not {branch}.",
-                worktree.display()
-            ));
-        }
-        eprintln!("Worktree already exists, reusing it.");
-        return Ok(());
-    }
-    add_worktree(root, worktree, branch, &purpose.start)
-}
-
-/// The one way a work tab's worktree is made: `git worktree add` at `path`
+/// `git worktree add` at `path`, for `work::tab::make_worktree` alone,
 /// on `branch`. A local branch already there keeps its own commits, caught
 /// up with the branch it `tracks` when it only falls behind (`--ff-only`,
 /// so unpushed work is reported, never rewritten); a new one is made from
 /// `start.at`, tracking `start.tracks` when it names one.
-pub fn add_worktree(root: &Path, path: &Path, branch: &str, start: &Start) -> Result<(), String> {
+pub(crate) fn add_worktree(
+    root: &Path,
+    path: &Path,
+    branch: &str,
+    start: &Start,
+) -> Result<(), String> {
     let existing = branch_exists(root, branch);
     let at = path.to_string_lossy();
     let mut args = vec!["worktree", "add"];
@@ -931,16 +879,110 @@ pub fn self_command(name: &str) -> String {
     format!("{} {name}", shell_quote(&exe))
 }
 
-/// For `<command> init <zsh|bash>`: `None` when the arguments aren't an
-/// `init`, else whether they name a shell it writes for.
-pub fn init_shell(args: &[String]) -> Option<bool> {
+/// The program each worktree command's shell function runs.
+fn program_of(function: &str) -> &'static str {
+    match function {
+        "wt" => "worktree-from-ticket",
+        "wtb" => "worktree-from-branch",
+        "wtpr" => "worktree-from-pr",
+        _ => "worktree-resume",
+    }
+}
+
+/// The shell function `init` writes for `wt`, `wtb`, `wtpr` or `wtr`, one
+/// template for all four: it runs the command with `--no-claude`, reads
+/// the worktree back from the cd-file (line 1, the path, which comes back
+/// through a file rather than stdout since what it starts needs the
+/// terminal), cd's into it and starts Claude there. `rc`, not `status`:
+/// `status` is a read-only special variable in zsh.
+///
+/// What differs by command: `wt` passes `WT_PROMPT` and `WT_NOTE` on as
+/// `--prompt` and `--note`, takes the rest of the cd-file as Claude's
+/// prompt, since an item it carries can run to several lines, and starts
+/// Claude with the settings the command wrote to a file of their own
+/// (`push_rule` in src/work/tab.rs), and comes with a `claude` function:
+/// in one of Switchboard's panes, each Claude it starts takes Switchboard's
+/// plugin as it should now (`claude-plugin-dirs`), since a shell open from
+/// before keeps the value its pane started with; only Switchboard's entry
+/// changes, one process a launch, none outside the workspace. `wtb` takes
+/// the cd-file's second line, `--prompt`'s text, as Claude's prompt.
+/// `wtpr` reads exit code 3 as an untrusted PR's worktree, which no shell
+/// or Claude goes into, and starts Claude with WTPR_PROMPT when set
+/// (mission control's CI view starts /ci-loop this way), else the
+/// command's own prompt. `wtr` resumes the worktree's session with
+/// `claude-here`, whose session picker needs the terminal.
+pub fn shell_function(function: &str) -> String {
+    let wt = function == "wt";
+    let prompt = function != "wtr";
+    let settings = if wt { " settingsfile settings" } else { "" };
+    let settings_rm = if wt { " \"$settingsfile\"" } else { "" };
+    let mut s = format!(
+        "{function}() {{\n  local cdfile{settings} rc dir{}\n",
+        if prompt { " prompt" } else { "" }
+    );
+    if wt {
+        s.push_str(
+            "  local -a extra\n  extra=()\n  [ -n \"${WT_PROMPT:-}\" ] && extra+=(--prompt \"$WT_PROMPT\")\n  [ -n \"${WT_NOTE:-}\" ] && extra+=(--note \"$WT_NOTE\")\n  unset WT_PROMPT WT_NOTE\n",
+        );
+    }
+    s.push_str("  cdfile=$(mktemp) || return 1\n");
+    if wt {
+        s.push_str("  settingsfile=$(mktemp) || { rm -f \"$cdfile\"; return 1; }\n");
+    }
+    s.push_str(&format!(
+        "  {} --no-claude --cd-file \"$cdfile\"{} \"$@\"\n  rc=$?\n",
+        self_command(program_of(function)),
+        if wt {
+            " --settings-file \"$settingsfile\" \"${extra[@]}\""
+        } else {
+            ""
+        }
+    ));
+    if function == "wtpr" {
+        s.push_str("  if [ $rc -eq 3 ]; then\n    rm -f \"$cdfile\"\n    return 0\n  fi\n");
+    }
+    s.push_str(&format!(
+        "  if [ $rc -ne 0 ]; then\n    rm -f \"$cdfile\"{settings_rm}\n    return $rc\n  fi\n  dir=$(sed -n 1p \"$cdfile\")\n"
+    ));
+    if prompt {
+        let lines = if wt { "'2,$p'" } else { "2p" };
+        s.push_str(&format!("  prompt=$(sed -n {lines} \"$cdfile\")\n"));
+    }
+    if wt {
+        s.push_str("  settings=$(cat \"$settingsfile\")\n");
+    }
+    s.push_str(&format!(
+        "  rm -f \"$cdfile\"{settings_rm}\n  if [ ! -d \"$dir\" ]; then\n    echo \"{function}: expected a worktree directory, got: $dir\" >&2\n    return 1\n  fi\n  cd \"$dir\" || return 1\n"
+    ));
+    s.push_str(&match function {
+        "wt" => format!(
+            "  if [ -n \"$settings\" ]; then\n    claude --settings \"$settings\" \"$prompt\"\n  else\n    claude \"$prompt\"\n  fi\n}}\n\nclaude() {{\n  if [ -n \"${{SWITCHBOARD:-}}\" ]; then\n    local dirs\n    if dirs=$({} 2>/dev/null); then\n      if [ -n \"$dirs\" ]; then export CLAUDE_CODE_PLUGIN_DIRS=\"$dirs\"; else unset CLAUDE_CODE_PLUGIN_DIRS; fi\n    fi\n  fi\n  command claude \"$@\"\n}}",
+            self_command("claude-plugin-dirs")
+        ),
+        "wtb" => "  if [ -n \"$prompt\" ]; then\n    claude -- \"$prompt\"\n  else\n    claude\n  fi\n}".to_string(),
+        "wtpr" => "  if [ -n \"${WTPR_PROMPT:-}\" ]; then claude \"$WTPR_PROMPT\"\n  elif [ -n \"$prompt\" ]; then claude \"$prompt\"\n  else claude; fi\n}".to_string(),
+        _ => format!("  {}\n}}", self_command("claude-here")),
+    });
+    s
+}
+
+/// For `<command> init <zsh|bash>`, the one handler every worktree command
+/// shares: prints `function`'s shell function and gives the exit code, or
+/// fails for any other shell; `None` when the arguments aren't an `init`.
+pub fn init_shell(args: &[String], function: &str) -> Option<ExitCode> {
     if args.first().map(String::as_str) != Some("init") {
         return None;
     }
-    Some(matches!(
-        args.get(1).map(String::as_str),
-        Some("zsh" | "bash")
-    ))
+    Some(match args.get(1).map(String::as_str) {
+        Some("zsh" | "bash") => {
+            println!("{}", shell_function(function));
+            ExitCode::SUCCESS
+        }
+        _ => fail(&format!(
+            "init requires a shell: {} init <zsh|bash>",
+            program_of(function)
+        )),
+    })
 }
 
 /// The shell a tab that starts work runs: yours (`$SHELL`) when it is zsh

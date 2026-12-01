@@ -186,3 +186,26 @@ fn shape_batch_runs_shape_in_a_tab_per_item_which_names_it_and_starts_claude_the
         "each named by shape, in the order given, at the end"
     );
 }
+
+#[test]
+fn work_tab_opens_a_tickets_work_tab_behind_at_the_end_and_names_its_tab_and_pane() {
+    let server = TestServer::start();
+    let mut client = server.attach(100, 30);
+    client.wait_for("a prompt", |s| s.iter().any(|l| l.contains('$')));
+    let repo = repo(&server);
+
+    let (code, _, err) = server.run(&["work-tab", "-c", repo.to_str().unwrap(), "not-a-ticket"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("not a Linear ticket"), "{err}");
+    assert_eq!(tabs(&server).len(), 1, "no tab for what isn't a ticket");
+
+    let out = server.ok(&["work-tab", "-c", repo.to_str().unwrap(), "abc-3"]);
+    let all = tabs(&server);
+    assert_eq!(all.len(), 2);
+    assert!(all[0]["current"].as_bool().unwrap(), "it opens behind");
+    let pane = all[1]["panes"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        out.trim(),
+        format!("{} {pane}", all[1]["id"].as_str().unwrap())
+    );
+}

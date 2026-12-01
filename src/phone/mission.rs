@@ -412,7 +412,7 @@ impl Server {
                 } else {
                     crate::paths::home()
                 };
-                let tab = self.with(|this: &mut crate::work::serve::StartWork, ctx| {
+                let (tab, _) = self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                     this.open_work_tab_in(ctx, &session, &dir, work, Opened::Background)
                 })?;
                 Ok(Ran::Said(format!(

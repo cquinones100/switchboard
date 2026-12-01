@@ -9336,7 +9336,7 @@ pub(crate) mod tests {
             &std::collections::HashMap::from([
                 (
                     "Give notes stable IDs".to_string(),
-                    crate::cmd::worktree_from_note::PlanNote {
+                    crate::tickets::notes::PlanNote {
                         name: "Plan - Stable IDs".into(),
                         text: Some(
                             "## Today\n\nNotes are found by name.\n\n## Steps\n\n1. Give each a line of its own."
@@ -9347,7 +9347,7 @@ pub(crate) mod tests {
                 ),
                 (
                     "Third".to_string(),
-                    crate::cmd::worktree_from_note::PlanNote {
+                    crate::tickets::notes::PlanNote {
                         name: "Plan - Third".into(),
                         text: None,
                     file: None,
@@ -10545,7 +10545,7 @@ pub(crate) mod tests {
             &[],
             &std::collections::HashMap::from([(
                 "Give notes stable IDs".to_string(),
-                crate::cmd::worktree_from_note::PlanNote {
+                crate::tickets::notes::PlanNote {
                     name: "Plan - Stable IDs".into(),
                     text: Some(long_description(40)),
                     file: None,

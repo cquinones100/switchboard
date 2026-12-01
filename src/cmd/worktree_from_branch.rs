@@ -14,7 +14,7 @@
 //! already checked out in a worktree of someone else's PR, checked out
 //! untrusted, is refused (src/trust.rs), and so is Claude on a branch with
 //! commits beyond the default branch that someone else wrote
-//! (`trust::branch_yours_or_listed`), unless `--trusted` opens it as your
+//! (`work::tab::check_branch`), unless `--trusted` opens it as your
 //! own: the worktree is made, but nothing is linked into it, no shell moved
 //! into it and no Claude started.
 //!
@@ -27,6 +27,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use crate::work::tab::say_facts;
 use crate::worktree::{self, Given};
 
 const SOURCE: &str = "wtb: fetch the branch";
@@ -48,89 +49,13 @@ fn usage() -> ExitCode {
     ExitCode::from(1)
 }
 
-/// The `wtb` function: runs the command with `--no-claude`, cd's into the
-/// worktree and starts Claude there, as `wt` and `wtpr` do, with the
-/// cd-file's second line, `--prompt`'s text, as its prompt when there is one.
-pub fn shell_function() -> String {
-    format!(
-        r#"wtb() {{
-  local cdfile rc dir prompt
-  cdfile=$(mktemp) || return 1
-  {} --no-claude --cd-file "$cdfile" "$@"
-  rc=$?
-  if [ $rc -ne 0 ]; then
-    rm -f "$cdfile"
-    return $rc
-  fi
-  dir=$(sed -n 1p "$cdfile")
-  prompt=$(sed -n 2p "$cdfile")
-  rm -f "$cdfile"
-  if [ ! -d "$dir" ]; then
-    echo "wtb: expected a worktree directory, got: $dir" >&2
-    return 1
-  fi
-  cd "$dir" || return 1
-  if [ -n "$prompt" ]; then
-    claude -- "$prompt"
-  else
-    claude
-  fi
-}}"#,
-        worktree::self_command("worktree-from-branch")
-    )
-}
-
-/// The branch's worktree, made by `worktree::add_worktree`: a local branch
-/// as it is, caught up with the remote's; else the remote's, tracking it;
-/// else a new branch off the remote's default branch as it is now, with no
-/// upstream until its first push.
-fn create_worktree(path: &Path, branch: &str, root: &Path) -> Result<(), String> {
-    let remote = worktree::default_remote(root);
-    let on_remote = remote
-        .as_deref()
-        .filter(|r| worktree::fetch_branch(root, r, branch, SOURCE));
-    let tracks = on_remote.map(|r| (r, branch));
-    if worktree::branch_exists(root, branch) {
-        let start = worktree::Start { at: None, tracks };
-        return worktree::add_worktree(root, path, branch, &start);
-    }
-    if let Some(remote) = on_remote {
-        let at = format!("{remote}/{branch}");
-        let start = worktree::Start {
-            at: Some(&at),
-            tracks,
-        };
-        return worktree::add_worktree(root, path, branch, &start);
-    }
-    let base = remote.as_deref().and_then(|r| {
-        crate::tabs::git::default_branch(&root.join(".git")).map(|b| (r.to_string(), b))
-    });
-    // Off the remote's branch when it has one, fetched now or before, else
-    // off HEAD: the clone's default may be a local branch the remote lacks.
-    let on_remote = |remote: &str, base: &str| {
-        let tracking = format!("refs/remotes/{remote}/{base}");
-        worktree::fetch_branch(root, remote, base, SOURCE)
-            || worktree::git_ok(root, &["rev-parse", "--verify", "-q", &tracking])
-    };
-    let at = match &base {
-        Some((remote, base)) if on_remote(remote, base) => format!("{remote}/{base}"),
-        _ => "HEAD".to_string(),
-    };
-    eprintln!("New branch, off {at}.");
-    let start = worktree::Start {
-        at: Some(&at),
-        tracks: None,
-    };
-    worktree::add_worktree(root, path, branch, &start)
-}
-
 /// The branch a task with none given is worked on: its words made a slug,
 /// as a note's item's is, with `-2`, `-3` and on after it when a branch or
 /// worktree by that name is already here or on the remote (asked, not read
 /// from tracking refs that may be stale, unless the remote can't be
 /// reached), so it is always a new one.
 fn task_branch(root: &Path, task: &str) -> Result<String, String> {
-    let slug = crate::cmd::worktree_from_note::slug_of(task);
+    let slug = crate::worktree::slug_of(task);
     if slug.is_empty() {
         return Err(format!("no branch name in the task: {task}"));
     }
@@ -172,15 +97,8 @@ pub fn main(args: Vec<String>) -> ExitCode {
         Err(flag) if flag == "--prompt" => return worktree::fail("--prompt requires text"),
         Err(_) => return worktree::fail("--cd-file requires a path"),
     };
-    match worktree::init_shell(&given.positional) {
-        Some(true) => {
-            println!("{}", shell_function());
-            return ExitCode::SUCCESS;
-        }
-        Some(false) => {
-            return worktree::fail("init requires a shell: worktree-from-branch init <zsh|bash>");
-        }
-        None => {}
+    if let Some(code) = worktree::init_shell(&given.positional, "wtb") {
+        return code;
     }
     if given.help {
         return usage();
@@ -226,7 +144,7 @@ fn run(
     let root = worktree::repo_root().map_err(|e| e.to_string())?;
     let path = worktree::normalize(&root.join(target).join(branch.replace('/', "-")));
 
-    eprintln!("Branch:   {branch}");
+    say_facts(&[("Branch", branch.to_string())]);
     // Reused rather than refused, so a rerun reopens it. The main clone is
     // not somewhere to send anyone: git allows a branch in one worktree at a
     // time.
@@ -253,20 +171,60 @@ fn run(
     if existing.as_deref().is_some_and(crate::trust::is_untrusted) {
         return Err(crate::trust::refusal(&finished));
     }
-    eprintln!("Worktree: {}", finished.display());
+    say_facts(&[("Worktree", finished.display().to_string())]);
     if existing.is_none() {
-        create_worktree(&path, branch, &root)?;
+        // A local branch as it is, caught up with the remote's; else the
+        // remote's, tracking it; else a new branch off the remote's default
+        // branch as it is now, with no upstream until its first push.
+        let remote = worktree::default_remote(&root);
+        let on_remote = remote
+            .as_deref()
+            .filter(|r| worktree::fetch_branch(&root, r, branch, SOURCE));
+        let at = if worktree::branch_exists(&root, branch) {
+            None
+        } else if let Some(remote) = on_remote {
+            Some(format!("{remote}/{branch}"))
+        } else {
+            // Off the remote's branch when it has one, fetched now or
+            // before, else off HEAD: the clone's default may be a local
+            // branch the remote lacks.
+            let base = remote
+                .as_deref()
+                .and_then(|r| crate::tabs::git::default_branch(&root.join(".git")).map(|b| (r, b)));
+            let at = match base {
+                Some((remote, base))
+                    if worktree::fetch_branch(&root, remote, &base, SOURCE)
+                        || worktree::git_ok(
+                            &root,
+                            &[
+                                "rev-parse",
+                                "--verify",
+                                "-q",
+                                &format!("refs/remotes/{remote}/{base}"),
+                            ],
+                        ) =>
+                {
+                    format!("{remote}/{base}")
+                }
+                _ => "HEAD".to_string(),
+            };
+            eprintln!("New branch, off {at}.");
+            Some(at)
+        };
+        let start = worktree::Start {
+            at: at.as_deref(),
+            tracks: on_remote.map(|r| (r, branch)),
+        };
+        crate::work::tab::make_worktree(&root, &path, branch, "branch", "wtb", start)?;
     }
-    if !trusted {
-        // Against the default branch as it is now, so teammates' work merged
-        // since the last fetch isn't taken for this branch's; offline, as it
-        // was last fetched.
+    // Against the default branch as it is now, so teammates' work merged
+    // since the last fetch isn't taken for this branch's.
+    crate::work::tab::check_branch(trusted, &finished, branch, || {
         if let Some(remote) = worktree::default_remote(&root)
             && let Some(base) = crate::tabs::git::default_branch(&root.join(".git"))
         {
             worktree::fetch_branch(&root, &remote, &base, SOURCE);
         }
-        crate::trust::branch_yours_or_listed(&crate::paths::home(), &finished)?;
-    }
+    })?;
     crate::work::tab::hand_over(given, &root, &finished, prompt, None, None)
 }

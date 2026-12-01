@@ -3,7 +3,7 @@
 //! last line `<!-- note-id: n-<12 hex> -->`. Ported from
 //! notes/lua/notes/id.lua, the app's side, and lib/note-id.js, the side of
 //! everything else that names a note: wt's branch claims
-//! (src/cmd/worktree_from_note.rs), and autopilot's note and the
+//! (src/tickets/notes.rs), and autopilot's note and the
 //! items it skips or holds (src/autopilot), which name a note by its ID
 //! rather than by its path, so a rename doesn't lose them.
 //!

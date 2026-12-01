@@ -43,10 +43,10 @@ use super::line::Summary;
 use super::mode::Landed;
 use super::pilot::{Held, Stands};
 use super::serve::{LANDED_AT, LEFT, OPENED};
-use crate::cmd::worktree_from_note::{PlanNote, WAITS_ON_SHOWN};
 use crate::items::{Item, State, Target};
 use crate::mux::TabId;
 use crate::sidebar::model::TabState;
+use crate::tickets::notes::{PlanNote, WAITS_ON_SHOWN};
 
 /// The heading's id: Enter on it opens its menu (`line::choices`).
 pub const HEADING: &str = "header:autopilot";

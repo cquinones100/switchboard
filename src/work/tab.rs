@@ -7,19 +7,19 @@
 //!
 //! On the server, `StartWork::open_work_tab` opens every work tab, whoever
 //! asks (the workspace's keys, mission control's menus, the Extras view,
-//! autopilot, and the phone app through `open_work_tab_in`), from a `Work`,
-//! whose `command` is also what `wt-batch` asks the server's `new-tab` to
-//! run in each tab, from outside the server. Each tab runs its command as an
+//! autopilot, the phone app through `open_work_tab_in`, and `wt-batch` through
+//! the server's `work-tab`), from a `Work`. Each tab runs its command as an
 //! interactive shell of yours that defines the command's shell function
 //! from its `init` (`worktree::tab_running`), so the shell stays in the
 //! worktree once Claude exits.
 //!
 //! In the tab, each command (worktree_from_ticket.rs, worktree_from_issue.rs,
 //! worktree_from_note.rs, worktree_from_branch.rs, worktree_from_pr.rs)
-//! reads its source and names the branch, makes the worktree through
-//! `worktree::add_worktree` (`ensure_worktree` for `wt`'s, `make_worktree`
-//! for an item's and an issue's, cut from `start_point`), and hands it to
-//! Claude through `hand_over`. What an item's and an issue's starts share
+//! reads its source and names the branch, prints what it found (`say_facts`),
+//! makes the worktree through `make_worktree` (an item's and an issue's cut
+//! from `start_point`), checks its branch for someone else's commits
+//! (`check_branch`), and hands it to Claude through `hand_over`; the
+//! shell function each runs in is `worktree::shell_function`'s. What an item's and an issue's starts share
 //! besides (the target they land on, what the branch records, the tab
 //! autopilot opened them in) is here too.
 
@@ -30,11 +30,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::autopilot::mode::{Mode, Sources};
-use crate::mux::TabId;
 use crate::mux::part::Ctx;
 use crate::mux::server::{ClientId, Opened};
+use crate::mux::{PaneId, TabId};
 use crate::paths;
-use crate::worktree::{self, Given, Purpose};
+use crate::worktree::{self, Given};
 
 /// What a work tab works on, as its command runs it. Only a ticket's ID,
 /// an issue's reference, an item's line, a branch's name, a task's words
@@ -129,7 +129,7 @@ impl StartWork {
     ) -> Option<TabId> {
         let session = ctx.clients().get(&client)?.session.clone();
         match self.open_work_tab_in(ctx, &session, dir, work, opened) {
-            Ok(tab) => Some(tab),
+            Ok((tab, _)) => Some(tab),
             Err(e) => {
                 ctx.say(Some(client), &e);
                 None
@@ -138,7 +138,8 @@ impl StartWork {
     }
 
     /// `open_work_tab` in a session named, for a caller with no client (the
-    /// phone app), the error its words. An item's tab is named after the
+    /// phone app, the server's `work-tab`), the new tab and its pane, or the
+    /// error its words. An item's tab is named after the
     /// item, cut short, its whole first line its full title, and linked to
     /// its note (`@tab_name`, `@tab_title`, `@tab_note`); every other tab is
     /// named once its command has made the worktree, from its branch
@@ -150,8 +151,8 @@ impl StartWork {
         dir: &Path,
         work: Work,
         opened: Opened,
-    ) -> Result<TabId, String> {
-        let (tab, _) = ctx
+    ) -> Result<(TabId, PaneId), String> {
+        let (tab, pane) = ctx
             .new_tab(
                 session,
                 Some(dir.to_path_buf()),
@@ -170,7 +171,7 @@ impl StartWork {
             t.opts.insert("@tab_note".into(), note);
             ctx.dirty_tab(tab);
         }
-        Ok(tab)
+        Ok((tab, pane))
     }
 }
 
@@ -377,27 +378,103 @@ pub(crate) fn target_of<'a>(given: &'a Given, root: &Path) -> Result<Option<&'a 
     })
 }
 
-/// The worktree at `path` on `branch`, cut from `start` (`start_point`),
-/// for `wt`'s work, `work` saying what it is (`item`, `issue`) for git's
-/// messages, tracking `tracks` (a remote and its branch) when it names one,
-/// as an issue's open PR's branch does.
+/// The one way a worktree command makes its worktree: at `path` on
+/// `branch`, a new branch starting as `start` says, or the one already
+/// there, reused so a rerun on the same work reopens it. One already there
+/// with Claude working in it is left to that session, since two sessions
+/// on one piece of work edit the same files and push the same branch, and
+/// a directory of the same name on another branch is another piece of
+/// work, never taken for this one. `work` (`ticket`, `item`, `issue`,
+/// `branch`, `PR`) and `command` (`wt`, `wtb`, `wtpr`) are the
+/// refusal's words.
 pub(crate) fn make_worktree(
     root: &Path,
     path: &Path,
     branch: &str,
-    work: &'static str,
-    start: &str,
-    tracks: Option<(&str, &str)>,
+    work: &str,
+    command: &str,
+    start: worktree::Start,
 ) -> Result<(), String> {
-    let purpose = Purpose {
-        work,
-        command: "wt",
-        start: worktree::Start {
-            at: Some(start),
-            tracks,
-        },
-    };
-    worktree::ensure_worktree(root, path, branch, &purpose)
+    if path.exists() {
+        let sessions = worktree::live_sessions_in(path);
+        if !sessions.is_empty() {
+            let lines: Vec<String> = sessions
+                .iter()
+                .map(|s| {
+                    let title = worktree::session_title(s);
+                    let id = s
+                        .get("sessionId")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    let tab = s
+                        .get("pid")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|pid| worktree::tab_holding(pid as u32))
+                        .map(|tab| format!("\n  Tab:     {tab}"))
+                        .unwrap_or_default();
+                    format!(
+                        "  Session: {id}\n  Title:   {}{tab}",
+                        if title.is_empty() {
+                            "(none yet)"
+                        } else {
+                            &title
+                        }
+                    )
+                })
+                .collect();
+            return Err(format!(
+                "Claude is already working on this {work}, so {command} will not start another session.\n{}\nSwitch to that session, or end it and run {command} again.",
+                lines.join("\n\n"),
+            ));
+        }
+        let checked_out = worktree::git(path, &["branch", "--show-current"]).unwrap_or_default();
+        if checked_out != branch {
+            let on = if checked_out.is_empty() {
+                "no branch of this repository".to_string()
+            } else {
+                format!("branch {checked_out}")
+            };
+            return Err(format!(
+                "{} is there already, on {on}, not {branch}.",
+                path.display()
+            ));
+        }
+        eprintln!("Worktree already exists, reusing it.");
+        return Ok(());
+    }
+    worktree::add_worktree(root, path, branch, &start)
+}
+
+/// Prints a start's facts on stderr, each a label and its value, the
+/// values lined up after the labels (`Branch:   <branch>`).
+pub(crate) fn say_facts(facts: &[(&str, String)]) {
+    for (label, value) in facts {
+        eprintln!("{:<9} {value}", format!("{label}:"));
+    }
+}
+
+/// The one check of a worktree's branch for someone else's commits before
+/// Claude starts there, whose CLAUDE.md, settings and hooks it would load,
+/// as `trust::branch_yours_or_listed` decides: none with `--trusted`.
+/// `fetch_first` brings the default branch the commits are read against up
+/// to date first (the start's own fetch; offline, it is read as last
+/// fetched), and a refusal is set in an autopilot tab
+/// (`refused_in_autopilot`), so autopilot skips the work.
+pub(crate) fn check_branch(
+    trusted: bool,
+    path: &Path,
+    branch: &str,
+    fetch_first: impl FnOnce(),
+) -> Result<(), String> {
+    if trusted {
+        return Ok(());
+    }
+    fetch_first();
+    let checked = crate::trust::branch_yours_or_listed(&paths::home(), path);
+    if checked.is_err() {
+        refused_in_autopilot(&format!("{branch} holds someone else's commits"));
+    }
+    checked
 }
 
 /// What a branch keeps once its work is claimed: when it started, for the
@@ -620,3 +697,88 @@ pub(crate) fn duplicates_first(note: Option<&Path>) -> String {
 const DUPLICATES: &str = "the open tabs (`switchboard tabs`). \
      When another item, issue, PR or tab already has it, stop without changing anything: run `switchboard autopilot-duplicate '<which>'` and say which, so autopilot skips this one with that reason and moves on. \
      Work already on the branch it lands on is not a duplicate: the check below covers it. ";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worktree::git_scratch;
+
+    #[test]
+    fn a_fetch_that_fails_twice_then_works_starts_from_the_fresh_branch() {
+        let waits = [std::time::Duration::ZERO; 2];
+        let said = std::cell::Cell::new(0);
+        let mut tries = 0;
+        let got = worktree::with_retries(
+            &waits,
+            || said.set(said.get() + 1),
+            || {
+                tries += 1;
+                if tries < 3 {
+                    Err("couldn't fetch".to_string())
+                } else {
+                    Ok("refs/remotes/origin/main")
+                }
+            },
+        );
+        assert_eq!(got, Ok("refs/remotes/origin/main"));
+        assert_eq!(said.get(), 2, "\"again\" said before each further try");
+
+        let mut tries = 0;
+        let got: Result<(), String> = worktree::with_retries(
+            &waits,
+            || {},
+            || {
+                tries += 1;
+                Err(format!("failed {tries}"))
+            },
+        );
+        assert_eq!(got, Err("failed 3".into()), "three tries, the last error");
+    }
+
+    #[test]
+    fn the_settings_allow_the_landing_command_and_no_git_push() {
+        assert_eq!(
+            push_settings(),
+            r#"{"permissions":{"allow":["Bash(switchboard land-lock push)"]}}"#
+        );
+    }
+
+    #[test]
+    fn a_stale_origin_head_follows_the_default_branch_landing_names() {
+        let dir = crate::mux::socket::testing::TempDir::new();
+        let origin = dir.path().join("origin.git");
+        let clone = dir.path().join("repo");
+        let (origin_s, clone_s) = (origin.to_str().unwrap(), clone.to_str().unwrap());
+        git_scratch(
+            dir.path(),
+            &["init", "-q", "--bare", "-b", "main", origin_s],
+        );
+        git_scratch(dir.path(), &["clone", "-q", origin_s, clone_s]);
+        git_scratch(&clone, &["checkout", "-q", "-b", "main"]);
+        git_scratch(&clone, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        git_scratch(&clone, &["push", "-q", "origin", "main", "main:master"]);
+        git_scratch(&clone, &["remote", "set-head", "origin", "master"]);
+        assert_eq!(
+            worktree::default_start(&clone, "test").as_deref(),
+            Ok("refs/remotes/origin/master")
+        );
+
+        // GitHub's answer, which `landing --json`'s `defaultBranch` gives.
+        point_origin_head_at(&clone, "main").unwrap();
+        let start = worktree::default_start(&clone, "test").unwrap();
+        assert_eq!(start, "refs/remotes/origin/main");
+        // What push_rule allows the push to, and landing's answer without
+        // GitHub, now agree with it.
+        assert_eq!(start.strip_prefix("refs/remotes/origin/"), Some("main"));
+        assert_eq!(
+            crate::tabs::git::default_branch(&clone.join(".git")).as_deref(),
+            Some("main")
+        );
+
+        assert!(point_origin_head_at(&clone, "gone").is_err());
+        assert_eq!(
+            crate::tabs::git::default_branch(&clone.join(".git")).as_deref(),
+            Some("main")
+        );
+    }
+}

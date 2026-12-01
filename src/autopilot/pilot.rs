@@ -62,9 +62,9 @@ use std::path::{Path, PathBuf};
 use super::line::Summary;
 use super::mode::{Mode, Sources, note_title};
 use super::place::{Kind, Mine, kind_of};
-use crate::cmd::worktree_from_note::{Item, PlanNote, plan_notes, queue_and_held};
 use crate::mux::TabId;
 use crate::notes::id;
+use crate::tickets::notes::{Item, PlanNote, plan_notes, queue_and_held};
 use crate::util;
 
 /// Openings are this far apart.
@@ -135,7 +135,7 @@ pub enum Stands {
 /// issue with every open issue blocking it (its item's `after`), named by
 /// its item's first line while the queue or `held` has it.
 pub fn held_shown(text: &str, queue: &[Item], held: Vec<Item>) -> Vec<Held> {
-    use crate::cmd::worktree_from_note::held_by_all;
+    use crate::tickets::notes::held_by_all;
     // An issue's item, among `items`, by its reference.
     let issue_in = |items: &[Item], on: &str| {
         let prefix = format!("{}: ", on.to_lowercase());
@@ -339,8 +339,8 @@ impl Job {
             }
         }
         issues.splice(0..0, front);
-        let claims = std::fs::read_to_string(crate::cmd::worktree_from_note::claims_in(state))
-            .unwrap_or_default();
+        let claims =
+            std::fs::read_to_string(crate::tickets::notes::claims_in(state)).unwrap_or_default();
         // An ID that can't be read claims nothing as this computer's, so
         // every claim on GitHub is another's.
         let own = super::issues::own_claim_id()
@@ -365,7 +365,7 @@ impl Job {
                 });
                 continue;
             }
-            if let Some(what) = crate::cmd::worktree_from_note::review_hold(&issue.body) {
+            if let Some(what) = crate::tickets::notes::review_hold(&issue.body) {
                 held.push(Item {
                     waits_on: Some(what),
                     ..item
@@ -375,7 +375,7 @@ impl Job {
             // Its body is its plan: none is no plan, which Planned only
             // leaves out, and an open choice is taken only hands-free, as a
             // note item's plan is.
-            let open = crate::cmd::worktree_from_note::open_choice(&issue.body);
+            let open = crate::tickets::notes::open_choice(&issue.body);
             if (self.ready_only && issue.body.trim().is_empty()) || (open && !self.with_choices) {
                 continue;
             }
@@ -393,12 +393,12 @@ impl Job {
             &self.skip,
             self.ready_only,
             self.with_choices,
-            &crate::cmd::worktree_from_note::claims_in(state),
+            &crate::tickets::notes::claims_in(state),
         )?;
         if !self.next.is_empty() {
             // Only an item whose plan is settled now is put first: its plan
             // may have gained a decision since it was put next.
-            use crate::cmd::worktree_from_note::{item_text, plan_open, put_next};
+            use crate::tickets::notes::{item_text, plan_open, put_next};
             let text = std::fs::read_to_string(notes.join(&self.note)).unwrap_or_default();
             put_next(&mut items, &self.next, |i| {
                 !plan_open(notes, &item_text(&text, i.line))
@@ -1324,7 +1324,7 @@ mod tests {
         for n in 2..=10 {
             note.push_str(&format!("- [ ] Held {n}\n  After: At work\n"));
         }
-        let all = crate::cmd::worktree_from_note::items(&note);
+        let all = crate::tickets::notes::items(&note);
         // The queue leaves out the item a tab works and those held.
         let (held, free): (Vec<Item>, Vec<Item>) =
             all.into_iter().partition(|i| i.waits_on.is_some());

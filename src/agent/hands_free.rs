@@ -332,7 +332,7 @@ pub fn record(place: &Place, change: &Change) -> io::Result<bool> {
         .filter(|f| f.is_file())
         .or_else(|| {
             let text = std::fs::read_to_string(note.as_ref()?).ok()?;
-            crate::cmd::worktree_from_note::item_plan_file(&place.notes, &text, &place.item)
+            crate::tickets::notes::item_plan_file(&place.notes, &text, &place.item)
         });
     let (file, under): (&Path, Option<&str>) = match (&plan, &note) {
         (Some(plan), _) => (plan, None),

@@ -22,7 +22,7 @@
 //!   commit beyond the default branch written and committed under your git
 //!   email, so a teammate's branch on origin is someone else's, as it isn't
 //!   for `yours_or_listed`; else the worktree listed. `wt` and `wtb` ask it
-//!   before starting Claude, and `wtpr` of a PR's commits before opening a
+//!   before starting Claude (`work::tab::check_branch`), and `wtpr` of a PR's commits before opening a
 //!   same-repository PR as your own.
 //! - **Someone else's PR** (`is_untrusted`): a worktree `wtpr --untrusted`
 //!   made, the default for a fork's PR, under `~/.cache/switchboard/

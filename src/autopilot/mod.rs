@@ -6,7 +6,7 @@
 //! lib/sidebar/autopilot.js, the parts of lib/sidebar/daemon.js that set it
 //! up, checked it and showed it, render.js's line above mission control's
 //! cards, and tmux/wtn-open.zsh's `queue` and `next`, whose order is
-//! `worktree_from_note::queue`'s.
+//! `tickets::notes::queue`'s.
 //!
 //! A tab waiting on you frees its slot but still counts toward `cap`, the
 //! most of the mode's tabs open at once, as does a tab that never reached
@@ -160,7 +160,7 @@ pub enum AutopilotEvent {
         /// The items held, each with what it waits on.
         held: Vec<pilot::Held>,
         /// The plan each of the note's items links, by its first line.
-        plans: std::collections::HashMap<String, crate::cmd::worktree_from_note::PlanNote>,
+        plans: std::collections::HashMap<String, crate::tickets::notes::PlanNote>,
         /// Each issue's priority, by its item's first line.
         priorities: std::collections::HashMap<String, u8>,
         /// Today's spend, while there is a spend limit.
