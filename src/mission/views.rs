@@ -66,7 +66,6 @@ impl ViewId {
     /// Autopilot's own view (src/autopilot/view.rs).
     pub const AUTOPILOT: ViewId = ViewId("autopilot");
     pub const TICKETS: ViewId = ViewId("tickets");
-    pub const INBOX: ViewId = ViewId("inbox");
 
     pub const SETTINGS: ViewId = ViewId("settings");
 
@@ -184,7 +183,7 @@ impl ViewId {
         #[cfg(feature = "routines")]
         crate::routines::mission_view::ID,
         ViewId::TICKETS,
-        ViewId::INBOX,
+        crate::mission::inbox_view::ID,
         crate::usage::resources_view::ID,
         crate::usage::usage_view::ID,
         super::keys_view::ID,
@@ -208,7 +207,6 @@ impl ViewId {
             ViewId::LANDING => "Landing",
             ViewId::AUTOPILOT => "Autopilot",
             ViewId::TICKETS => "Tickets",
-            ViewId::INBOX => "Inbox",
 
             ViewId::SETTINGS => "Settings",
             id => id.plugin_name().unwrap_or(id.0),
@@ -259,7 +257,6 @@ impl ViewId {
             }
             ViewId::AUTOPILOT => "the note autopilot works, a card for each item",
             ViewId::TICKETS => "your Linear issues by state",
-            ViewId::INBOX => "your unread Linear mentions, comments and assignments",
 
             ViewId::SETTINGS => "turn the workspace's options on and off",
             _ => "a sidebar plugin's view",
@@ -299,9 +296,6 @@ impl ViewId {
             ViewId::TICKETS => {
                 "Columns Todo, In progress, In review and Done, then the tickets canceled, in the last 7 days, an urgent one marked as needing you. Enter starts work or shapes it in a new tab. Needs Linear; Settings' \"Ticket board\" (ticket_board)."
             }
-            ViewId::INBOX => {
-                "Newest first, each in the sidebar's notifications too; status changes are left out. Enter offers what the Tickets board does, and marks it read in Linear. Needs Linear; Settings' \"Inbox\" (view_inbox)."
-            }
 
             ViewId::SETTINGS => {
                 "The same as M-p's \"Settings\": every option under its category, then your own files' settings."
@@ -327,7 +321,6 @@ impl ViewId {
             ViewId::LANDING => &["mission", "queue", "landing"],
             ViewId::AUTOPILOT => &["mission", "autopilot"],
             ViewId::TICKETS => &["mission", "linear", "ticket"],
-            ViewId::INBOX => &["mission", "linear", "inbox"],
 
             ViewId::SETTINGS => &["mission", "settings"],
             _ => &["mission", "plugin"],
@@ -369,7 +362,7 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::CI => (Group::Code, 2),
 
         ViewId::SLACK => (Group::Day, 2),
-        ViewId::INBOX => (Group::Day, 3),
+
         ViewId::NOTIFICATIONS => (Group::Day, 4),
 
         ViewId::SETTINGS => (Group::System, 2),
@@ -1521,7 +1514,7 @@ pub fn count_words(view: Option<&View>, tabs: usize) -> String {
                 .count();
             format!("{new} new")
         }
-        ViewId::INBOX => format!("{} unread", items.len()),
+        crate::mission::inbox_view::ID => format!("{} unread", items.len()),
         crate::usage::usage_view::ID => {
             let spent = crate::usage::charts::model_of(items).map_or(0.0, |m| m.today.total);
             format!("${spent:.2} today")
@@ -2242,7 +2235,7 @@ mod tests {
         assert!(ViewId::plugin("deploys").shows_with(|_| false));
         assert_eq!(ViewId::plugin("deploys").title(), "deploys");
         assert!(ViewId::PRS.tags().contains(&"github"));
-        assert!(ViewId::INBOX.tags().contains(&"linear"));
+        assert!(crate::mission::inbox_view::ID.tags().contains(&"linear"));
         assert_eq!(ViewId::WORK_MAP.slug(), "work-map");
     }
 

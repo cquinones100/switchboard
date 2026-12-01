@@ -126,7 +126,7 @@ fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
             super::history::held(&view.data.items).unwrap_or_else(|| items.count()),
             Tone::Accent,
         ),
-        ViewId::INBOX | ViewId::SLACK => (items.count(), Tone::Accent),
+        ViewId::SLACK => (items.count(), Tone::Accent),
         ViewId::WORK_MAP
         | ViewId::REOPEN
         | ViewId::PRS

@@ -9,7 +9,7 @@
 //! offers what the Tickets board does with its ticket, and marks the
 //! notification read in Linear (`mark_read`). Each keeps who acted, by
 //! their Linear ID for their photo, its kind and its comment's ID, for
-//! UX 2.0's board (src/mission/inbox_board.rs), which also shows the
+//! UX 2.0's board (src/mission/inbox_view.rs), which also shows the
 //! newest commit naming its ticket (`links`, local git alone).
 
 use std::path::{Path, PathBuf};

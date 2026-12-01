@@ -39,7 +39,7 @@ use super::answer::AnswerBox;
 use super::ask::Ask;
 use super::busy::Busy;
 use super::choices::{self, Choice, Ctx, Do};
-use super::inbox_board;
+
 use super::mission_view;
 use super::remind;
 use super::views::{self, Scope, View, ViewId};
@@ -83,17 +83,6 @@ const REANSWER_AFTER: Duration = Duration::from_millis(400);
 /// being read (the daemon's `BOXED_SPIN_MS`); the busy box's own spinner
 /// keeps its rate.
 const BOXED_SPIN_MS: i64 = 500;
-
-/// The Inbox board's rows whose photos are asked for: this many around
-/// the chosen one, more than a screen shows, so the rows a scroll
-/// brings in have theirs.
-const INBOX_PHOTOS: usize = 40;
-/// How long after a ticket was asked for the Inbox asks for it again
-/// while its copy is older than its notification, or the read failed.
-const INBOX_TICKET_AGAIN: Duration = Duration::from_secs(60);
-/// How long a ticket read for the Inbox stands before it is read again as
-/// it is chosen, the copy shown meanwhile.
-const INBOX_TICKET_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// Mission control's keys, for `?` (render.js's `HELP.mission`), and its
 /// Keys view.
@@ -1031,184 +1020,6 @@ impl Server {
         m.snap.reopen_shot = shot;
     }
 
-    /// What the Inbox board in front draws beyond its items: the photos of
-    /// who acted and of who wrote the comments it shows, those loaded; the
-    /// commits naming its tickets; and the chosen notification's ticket,
-    /// read off the task when there is no copy yet, the notification is
-    /// newer than the copy, or the copy was read five minutes ago.
-    fn inbox_extras(&mut self, m: &mut Mission) {
-        let Some(view) = m.current().filter(|v| inbox_board::shown(v)) else {
-            return;
-        };
-        let actors: Vec<_> = view
-            .data
-            .items
-            .iter()
-            .skip(
-                usize::try_from(m.cursor)
-                    .unwrap_or(0)
-                    .saturating_sub(INBOX_PHOTOS / 2),
-            )
-            .take(INBOX_PHOTOS)
-            .filter_map(inbox_board::actor_of)
-            .collect();
-        m.snap.inbox_links = self.sources.inbox_links().clone();
-        let item = m.chosen_item().cloned();
-        let mut people = actors;
-        let Some(item) = item else {
-            self.inbox_photos(m, people);
-            return;
-        };
-        let ticket = inbox_board::ticket_of(&item).to_string();
-        let held = self.mission.inbox_tickets.get(&ticket).cloned();
-        if let Some(t) = &held {
-            people.extend(inbox_board::people(t, &item));
-        }
-        self.inbox_photos(m, people);
-        if ticket.is_empty() {
-            return;
-        }
-        let updated = held
-            .as_ref()
-            .and_then(|t| crate::sources::ms_of(t.get("updatedAt").and_then(Value::as_str)));
-        let stale = match (&held, updated) {
-            (None, _) => true,
-            (Some(t), _) if t.get("error").is_some() => true,
-            (Some(_), Some(at)) => item.time.is_some_and(|t| t > at),
-            (Some(_), None) => true,
-        };
-        let asked_lately = self
-            .mission
-            .inbox_asked
-            .get(&ticket)
-            .is_some_and(|at| at.elapsed() < INBOX_TICKET_AGAIN);
-        // A copy stands only so long: the ticket may have changed since
-        // with nothing new in the Inbox to say so.
-        let read_long_ago = self
-            .mission
-            .inbox_asked
-            .get(&ticket)
-            .is_none_or(|at| at.elapsed() >= INBOX_TICKET_EVERY);
-        // Paused while you're away, as the lookups are, the copy shown.
-        if ((stale && !asked_lately) || read_long_ago) && !self.away() {
-            self.read_inbox_ticket(ticket);
-        }
-        m.snap.inbox_ticket = held;
-    }
-
-    fn inbox_photos(&mut self, m: &mut Mission, people: Vec<crate::photos::Who>) {
-        for who in people {
-            if let Some(photo) = self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
-            {
-                m.snap.photos.insert(who, photo);
-            }
-        }
-    }
-
-    /// Reads an Inbox ticket off the task, one at a time: its cache file
-    /// first (the ticket view's), shown at once, then Linear, whose answer
-    /// is kept in the cache file too.
-    fn read_inbox_ticket(&mut self, ticket: String) {
-        if self.mission.inbox_ticket_busy || tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        self.mission.inbox_ticket_busy = true;
-        self.mission
-            .inbox_asked
-            .insert(ticket.clone(), Instant::now());
-        let cached = !self.mission.inbox_tickets.contains_key(&ticket);
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let file = crate::views::ticket::cache_file(&ticket);
-            if cached {
-                let read = file.clone();
-                let copy = tokio::task::spawn_blocking(move || util::read_json(read))
-                    .await
-                    .ok()
-                    .flatten();
-                if copy.is_some() {
-                    let _ = tx.send(Event::Mission(MissionEvent::InboxTicket {
-                        ticket: ticket.clone(),
-                        value: copy,
-                        last: false,
-                    }));
-                }
-            }
-            let value = match crate::views::ticket::fetch(&ticket).await {
-                Ok(issue) => {
-                    let text = util::json_compact(&issue);
-                    let _ = tokio::task::spawn_blocking(move || {
-                        if let Some(dir) = file.parent() {
-                            let _ = std::fs::create_dir_all(dir);
-                        }
-                        util::write_atomic(&file, text)
-                    })
-                    .await;
-                    issue
-                }
-                Err(why) => serde_json::json!({ "error": why }),
-            };
-            let _ = tx.send(Event::Mission(MissionEvent::InboxTicket {
-                ticket,
-                value: Some(value),
-                last: true,
-            }));
-        });
-    }
-
-    /// Enter on the Inbox board: the Tickets board's menu for its ticket,
-    /// with no "Mark it read", since closing the menu marks it read in
-    /// Linear, whatever was picked but dismissing it here, which leaves it
-    /// unread there; it leaves the view once Linear answers.
-    fn inbox_enter(&mut self, client: ClientId, item: Item) {
-        let mut list: Vec<Choice> = self
-            .item_choices(&ViewId::INBOX, &item, &[])
-            .into_iter()
-            .filter(|c| !matches!(c.act, Do::MarkRead(_)))
-            .collect();
-        list.push(Choice {
-            key: 'x',
-            label: "Dismiss it here: it stays unread in Linear".into(),
-            act: Do::Dismiss {
-                source: "inbox".into(),
-                item: Box::new(item.clone()),
-            },
-        });
-        let id = crate::sources::inbox::notification_of(&item).to_string();
-        let options: Vec<MenuOption> = list
-            .iter()
-            .map(|c| MenuOption::new(c.label.clone()))
-            .collect();
-        let menu = Menu::new(item.title.clone(), options);
-        self.choose(client, menu, move |server, client, chose| {
-            let c = chose.and_then(|i| list.into_iter().nth(i));
-            if !c.as_ref().is_some_and(|c| choices::puts_away(&c.act)) {
-                server.inbox_mark_read(id);
-            }
-            if let Some(c) = c {
-                if let Some(at) = server.clients.get_mut(&client) {
-                    at.options_taken = at.options_taken.wrapping_add(1);
-                }
-                server.mission_pick(client, c, None, None);
-            }
-        });
-    }
-
-    /// Marks an Inbox notification read in Linear in the background.
-    fn inbox_mark_read(&mut self, id: String) {
-        if tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let error = crate::sources::inbox::mark_read(&id)
-                .await
-                .err()
-                .map(|e| first_line(&e));
-            let _ = tx.send(Event::Mission(MissionEvent::InboxRead { id, error }));
-        });
-    }
-
     /// Puts together what a client's mission control shows, and does what
     /// bringing a view to the front does.
     pub(crate) fn mission_prepare(&mut self, client: ClientId) {
@@ -1626,7 +1437,7 @@ impl Server {
         if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
             own.extras(self, &mut m);
         }
-        self.inbox_extras(&mut m);
+
         self.slack_board_extras(&mut m);
         self.reopen_extras(&mut m);
         self.search_panes(client, &mut m, &text);
@@ -1728,7 +1539,6 @@ impl Server {
             return own.came_to(self);
         }
         match *id {
-            ViewId::INBOX => self.came_to_view(crate::sources::INBOX),
             ViewId::CI => self.came_to_view(crate::sources::CI),
             ViewId::LANDING => self.came_to_view(crate::sources::LANDING),
 
@@ -1975,7 +1785,6 @@ impl Server {
             (ViewId::CI, crate::sources::CI, "CI"),
             (ViewId::LANDING, crate::sources::LANDING, "Landing"),
             (ViewId::TICKETS, crate::sources::TICKETS, "Tickets"),
-            (ViewId::INBOX, crate::sources::INBOX, "Inbox"),
         ] {
             if id == ViewId::LANDING {
                 let landing = self.landing_view(keep_landing);
@@ -2292,35 +2101,10 @@ impl Server {
                 ticket,
                 value,
                 last,
-            } => {
-                if last {
-                    self.mission.inbox_ticket_busy = false;
-                    // A notification chosen meanwhile, whose read waited on
-                    // this one, is asked for as the snapshot is taken again.
-                    self.mission_changed();
-                    self.mission_redraw();
-                }
-                // A failed read keeps the copy it had, but not an earlier
-                // failure, which the latest replaces.
-                let failed = value.as_ref().is_some_and(|v| v.get("error").is_some());
-                let kept = failed
-                    && self
-                        .mission
-                        .inbox_tickets
-                        .get(&ticket)
-                        .is_some_and(|t| t.get("error").is_none());
-                if let Some(value) = value.filter(|_| !kept)
-                    && self.mission.inbox_tickets.get(&ticket) != Some(&value)
-                {
-                    self.mission.inbox_tickets.insert(ticket, value);
-                    self.mission_changed();
-                    self.mission_redraw();
-                }
+            } => super::inbox_view::ticket_read(self, ticket, value, last),
+            MissionEvent::InboxRead { id, error } => {
+                super::inbox_view::marked_read(self, id, error)
             }
-            MissionEvent::InboxRead { id, error } => match error {
-                None => self.inbox_dropped(&id),
-                Some(why) => self.say(None, &format!("Couldn't mark it read in Linear: {why}")),
-            },
             MissionEvent::CalendarNotes(id, lines) => {
                 self.mission.calendar_notes_busy = false;
                 let changed = self
@@ -2810,9 +2594,7 @@ impl Server {
         if self.own_key(client, m, k) || ci_key(m, k) {
             return;
         }
-        if self.inbox_key(client, m, k) {
-            return;
-        }
+
         if Self::slack_board_key(m, k) {
             return;
         }
@@ -2919,25 +2701,6 @@ impl Server {
         }
     }
 
-    /// The Inbox board's own key: Enter its menu, marking it read. True
-    /// when it took the key.
-    fn inbox_key(&mut self, client: ClientId, m: &mut Mission, k: Key) -> bool {
-        if !m.current().is_some_and(inbox_board::shown) {
-            return false;
-        }
-        let Some(item) = m.chosen_item().cloned() else {
-            return false;
-        };
-        if k.code != KeyCode::Enter {
-            return false;
-        }
-        self.inbox_enter(client, item);
-        true
-    }
-
-    /// `h` and `l` in the Calendar: the day before or after the one shown,
-    /// from the feed's days; past them, or with /today's day alone, says
-    /// why not.
     /// The Slack board's own keys: `h` and `l` move the focus between the
     /// sections, the messages and the thread, as `C-w` and a direction do
     /// (with the sections folded into a line, or Settings' `ctrl_w_panes`
@@ -4671,7 +4434,13 @@ impl Server {
     /// seen whatever it is; `notice` the notification it was picked for,
     /// what it led to recorded on it, and put away after it when its flag
     /// says so, unless the choice put it away itself.
-    fn mission_pick(&mut self, client: ClientId, c: Choice, seen: Option<Item>, notice: Notice) {
+    pub(crate) fn mission_pick(
+        &mut self,
+        client: ClientId,
+        c: Choice,
+        seen: Option<Item>,
+        notice: Notice,
+    ) {
         let label = c.label.clone();
         let after = self.pick_before(&c.act, &label, seen.as_ref(), &notice);
         self.mission_do(client, c.act, &label);
@@ -4705,7 +4474,7 @@ impl Server {
         let kept_in_its_view = matches!(
             c,
             Do::ShowIn {
-                view: ViewId::SLACK | ViewId::INBOX,
+                view: ViewId::SLACK | crate::mission::inbox_view::ID,
                 ..
             }
         );
@@ -5589,16 +5358,6 @@ impl Server {
                 after,
             }));
         });
-    }
-
-    /// A notification marked read in Linear: off the Inbox at once, read
-    /// in the history, and the Inbox asked again.
-    fn inbox_dropped(&mut self, id: &str) {
-        self.notice_history_mark("inbox", id, Sidebar::Read, true);
-        self.led_to("inbox", id, None, "marked read in Linear");
-        self.sources.drop_inbox_item(id);
-        self.inbox_notices();
-        self.refresh_sources(Some(crate::sources::INBOX));
     }
 
     /// The Slack view's reply box (board 108), `text` typed to start with.
@@ -7143,7 +6902,7 @@ fn merged_worktree(path: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// An error's first line, for a note.
-fn first_line(e: &anyhow::Error) -> String {
+pub(crate) fn first_line(e: &anyhow::Error) -> String {
     e.to_string().lines().next().unwrap_or("").to_string()
 }
 
@@ -7831,11 +7590,6 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
         return own.alone_label(m, cols, chosen);
     }
     match v.id {
-        ViewId::INBOX
-            if inbox_board::shown(v) && !inbox_board::beside(cols) && chosen.is_some() =>
-        {
-            Some("Show its ticket")
-        }
         ViewId::SLACK
             if super::render::slack_board_shown(v)
                 && !super::slack_board::beside(cols)
@@ -7968,9 +7722,7 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     }
     // So does the Inbox's chosen notification, with its ticket, and the
     // Reopen board's chosen row, with its last screen.
-    if m.current()
-        .is_some_and(|v| inbox_board::shown(v) || super::reopen_board::shown(v))
-    {
+    if m.current().is_some_and(super::reopen_board::shown) {
         return false;
     }
     if nav::step(k).is_some() {
@@ -9652,7 +9404,7 @@ mod tests {
         let views = vec![
             view(ViewId::REOPEN, "Reopen"),
             view(ViewId::LANDING, "Merge queues"),
-            view(ViewId::INBOX, "Inbox"),
+            view(crate::mission::inbox_view::ID, "Inbox"),
         ];
         let mut m = mission(1, views);
         let choice = super::super::grid::Choice {
@@ -9801,7 +9553,10 @@ mod tests {
             },
             loaded: true,
         };
-        let mut m = mission(0, vec![board, view(ViewId::INBOX, "Inbox")]);
+        let mut m = mission(
+            0,
+            vec![board, view(crate::mission::inbox_view::ID, "Inbox")],
+        );
         let choice = super::super::grid::Choice {
             views: vec!["prs".into(), "inbox".into()],
             layout: super::super::grid::Layout::Side,
@@ -10511,7 +10266,7 @@ mod tests {
     }
 
     #[test]
-    fn the_inbox_board_s_sections_are_its_days() {
+    fn the_inbox_view_s_sections_are_its_days() {
         let day = 86_400_000;
         let at = |id: &str, t: i64| {
             let mut i = Item::new(id, id);
@@ -10519,7 +10274,7 @@ mod tests {
             i
         };
         let view = View {
-            id: ViewId::INBOX,
+            id: crate::mission::inbox_view::ID,
             title: "Inbox".into(),
             data: ViewData {
                 items: vec![

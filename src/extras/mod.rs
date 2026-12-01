@@ -404,7 +404,7 @@ mod tests {
         );
         assert_eq!(ViewId::WORK_MAP.slug(), "work-map");
         assert!(ViewId::PRS.tags().contains(&"github"));
-        assert!(ViewId::INBOX.tags().contains(&"linear"));
+        assert!(crate::mission::inbox_view::ID.tags().contains(&"linear"));
         let keyed: Vec<_> = manifest
             .palette
             .iter()

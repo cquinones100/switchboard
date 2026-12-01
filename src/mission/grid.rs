@@ -1113,7 +1113,7 @@ mod tests {
                 (1..=5).map(|n| message(n, n == 3)).collect(),
             ),
             view(
-                ViewId::INBOX,
+                crate::mission::inbox_view::ID,
                 "Inbox",
                 vec![Item::new("a", "Fix the build"), Item::new("b", "Ship it")],
             ),
@@ -1280,7 +1280,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::INBOX)
+            .find(|v| v.id == crate::mission::inbox_view::ID)
             .unwrap();
         inbox.data.items.reverse();
         m.next_cell(1);

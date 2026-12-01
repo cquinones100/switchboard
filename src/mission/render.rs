@@ -5143,11 +5143,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             "view actions: its settings, pause",
             filter,
         ),
-        // No letter keys (boards 18, 22): `i` still shows the chosen row's
-        // pane on a narrow screen, as the view's menu does.
-        ViewId::INBOX if super::inbox_board::shown(view) => {
-            with_acts(&[("jk", "move")], "actions, marks read", VIEW, filter)
-        }
+
         ViewId::REOPEN if super::reopen_board::shown(view) => with_acts(
             &[("jk", "move")],
             "reopen, forget",
@@ -5857,8 +5853,6 @@ pub(super) fn body(
                         board(v, columns, cols, room, m, theme, top, lines, hits);
                     }
                 }
-            } else if super::inbox_board::shown(v) {
-                super::inbox_board::board(v, cols, rows, m, lines, hits, meters);
             } else if super::reopen_board::shown(v) {
                 super::reopen_board::board(v, cols, rows, m, lines, hits, meters);
             } else if slack_board_shown(v) {
@@ -7086,7 +7080,7 @@ pub(crate) mod tests {
                 ViewId::SETTINGS,
                 crate::mission::keys_view::ID,
                 ViewId::NOTIFICATIONS,
-                ViewId::INBOX,
+                crate::mission::inbox_view::ID,
                 ViewId::LANDING,
                 crate::usage::resources_view::ID,
                 crate::usage::usage_view::ID,

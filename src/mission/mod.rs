@@ -46,7 +46,7 @@
 //! - `calendar`: the Calendar view drawn as a day, hours down the side,
 //!   the chosen event beside it with who is going as photos.
 //! - `history`: the Notifications view as a history by day.
-//! - `inbox_board`: the Inbox as a board: the notifications
+//! - `inbox_view`: the Inbox as a board: the notifications
 //!   by day with who acted's photos, the chosen one in its ticket beside.
 //! - `nav`: the list of its groups and views, in the
 //!   sidebar's place or a column of its own.
@@ -79,7 +79,7 @@ pub mod diagrams;
 pub mod find_key;
 pub mod grid;
 pub mod history;
-pub mod inbox_board;
+pub mod inbox_view;
 pub mod keymap;
 pub mod keys_view;
 pub mod mission_view;
@@ -293,7 +293,7 @@ pub struct Snapshot {
     /// names, once read (`calendar::notes_naming`).
     pub calendar_notes: Vec<calendar::NoteLine>,
     /// The Inbox's chosen notification's ticket as last read, or
-    /// `{"error": why}`; `None` until it is (`inbox_board`).
+    /// `{"error": why}`; `None` until it is (`inbox_view`).
     pub inbox_ticket: Option<serde_json::Value>,
     /// The newest commit naming each of the Inbox's tickets.
     pub inbox_links: HashMap<String, crate::sources::inbox::Commit>,
@@ -1140,8 +1140,8 @@ impl Mission {
             if view.id == crate::usage::usage_view::ID {
                 return item.id.split_once(':').map(|(kind, _)| kind.to_string());
             }
-            if inbox_board::shown(view) {
-                return inbox_board::day_of(item, &self.snap.tz).map(|d| d.to_string());
+            if inbox_view::shown(view) {
+                return inbox_view::day_of(item, &self.snap.tz).map(|d| d.to_string());
             }
             item.group.clone()
         };

@@ -224,6 +224,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &super::keys_view::KeysView,
         &super::reminders::RemindersView,
         &crate::day::calendar_view::CalendarView,
+        &super::inbox_view::InboxView,
     ]
 }
 

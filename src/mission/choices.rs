@@ -925,13 +925,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
     }
     match *view {
         ViewId::PRS | ViewId::TICKETS => return board_choices(item, ctx),
-        ViewId::INBOX => {
-            out = board_choices(item, ctx);
-            let id = text(&item.data, "/notification");
-            let id = if id.is_empty() { item.id.as_str() } else { id };
-            out.push(choice('r', "Mark it read", Do::MarkRead(id.to_string())));
-            add_hand_offs(&mut out, handoff("inbox", item), ctx);
-        }
+
         ViewId::CI => {
             let ci = &item.data["ci"];
             let url = text(ci, "/url").to_string();
@@ -1563,9 +1557,7 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
                 {
                     Some(body).filter(|b| !b.is_empty())
                 }
-                Some(ViewId::CI | ViewId::PRS | ViewId::INBOX) => {
-                    Some(whole(item)).filter(|b| !b.is_empty())
-                }
+                Some(ViewId::CI | ViewId::PRS) => Some(whole(item)).filter(|b| !b.is_empty()),
                 Some(view)
                     if super::mission_view::of(view).is_some_and(|own| own.notice_whole()) =>
                 {
@@ -1868,7 +1860,7 @@ mod tests {
         let pilot = Item::new("autopilot:next:0", "One").data(json!({ "next": "One" }));
         let shown = [
             (ViewId::SLACK, &message),
-            (ViewId::INBOX, &inbox),
+            (crate::mission::inbox_view::ID, &inbox),
             (crate::day::calendar_view::ID, &event),
             (ViewId::AUTOPILOT, &pilot),
         ];
@@ -2321,7 +2313,12 @@ mod tests {
         let item = Item::new("n1", "AB-3 Do it")
             .target(Target::Url("https://linear.app/x/issue/AB-3".into()))
             .data(json!({ "ticket": "AB-3", "notification": "n1", "url": "https://linear.app/x/issue/AB-3" }));
-        let choices = item_choices(&ViewId::INBOX, &item, &[], &ctx(&tabs, &repo));
+        let choices = item_choices(
+            &crate::mission::inbox_view::ID,
+            &item,
+            &[],
+            &ctx(&tabs, &repo),
+        );
         assert_eq!(keys(&choices), "twsDvoyr");
         assert_eq!(choices[0].act, Do::GoTo(TabId(8)), "AB-3, not AB-30");
         assert_eq!(choices.last().unwrap().act, Do::MarkRead("n1".into()));
@@ -2551,7 +2548,7 @@ mod tests {
         // The Inbox shows nothing above an item's menu, but its
         // notification, whose words a source's line may cut, shows them.
         let inbox = Item::new("inbox\tn1", "AB-3 Do it").detail("Ada: a comment");
-        assert_eq!(item_body(&ViewId::INBOX, &inbox), None);
+        assert_eq!(item_body(&crate::mission::inbox_view::ID, &inbox), None);
         assert_eq!(
             item_body(&ViewId::NOTIFICATIONS, &inbox).as_deref(),
             Some("Ada: a comment")
