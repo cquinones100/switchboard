@@ -38,7 +38,6 @@ use super::pilot::{Job, Keep, Kept, Mark};
 use super::place::{Mine, in_main_clone, in_worktree_of};
 use super::settings_box::{self, Context, Fields, Part, SettingsBox};
 use crate::agent::State;
-use crate::cmd::worktree_from_note::{self, Item};
 use crate::diff::in_place::PARKED_PANE;
 use crate::mission::ask::Ask;
 use crate::mission::choices::Do;
@@ -47,6 +46,7 @@ use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::{ClientId, Event};
 use crate::mux::{PaneId, TabId};
 use crate::sidebar::model::TabState;
+use crate::tickets::notes::Item;
 use crate::ui::{Menu, MenuOption, Outcome, PickItem, Picker};
 use crate::work::recent;
 use crate::work::serve::main_clone;
@@ -208,10 +208,10 @@ fn autopilot_left(
     }
     let text = std::fs::read_to_string(notes.join(&job.note)).unwrap_or_default();
     let on_review = |i: &Item| {
-        let item = worktree_from_note::item_text(&text, i.line);
+        let item = crate::tickets::notes::item_text(&text, i.line);
         matches!(
-            worktree_from_note::plan_of(notes, &item),
-            worktree_from_note::Plan::Review(_)
+            crate::tickets::notes::plan_of(notes, &item),
+            crate::tickets::notes::Plan::Review(_)
         )
     };
     // An issue (line 0, no note item) is held by the open issues blocking
@@ -252,7 +252,7 @@ fn autopilot_left(
                 let on = if i.line == 0 {
                     i.after.iter().map(issue_text).collect()
                 } else {
-                    worktree_from_note::held_by_all(&text, i.line)
+                    crate::tickets::notes::held_by_all(&text, i.line)
                 };
                 (i.text.clone(), on)
             })
@@ -351,9 +351,9 @@ fn box_context(mode: &Mode, fields: &Fields, notes: &Path) -> Context {
         Vec::new()
     } else {
         let skip = fields.skipped.iter().cloned().collect();
-        let claims = worktree_from_note::claims_file();
+        let claims = crate::tickets::notes::claims_file();
         let take = |with: bool| {
-            worktree_from_note::queue(notes, &repo, &fields.note, &skip, false, with, &claims)
+            crate::tickets::notes::queue(notes, &repo, &fields.note, &skip, false, with, &claims)
                 .unwrap_or_default()
                 .into_iter()
                 .map(|i| i.text)
@@ -498,7 +498,7 @@ impl FieldsCheck {
             starting: !mode.on,
             mode_repo: mode.repo,
             mode_target: mode.target,
-            notes: worktree_from_note::notes_dir(),
+            notes: crate::tickets::notes::notes_dir(),
             github: settings::is_on(Key::GITHUB),
         }
     }
@@ -669,7 +669,7 @@ impl Autopilot {
     /// settings box saves another note picked there, everything else kept.
     pub fn switch_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: String) {
         let mode = Mode::read(&paths::state_dir());
-        let notes = worktree_from_note::notes_dir();
+        let notes = crate::tickets::notes::notes_dir();
         ctx.when_back::<Autopilot>(move |ctx| ctx.open_mission(client, super::opening()));
         ctx.off_task(
             client,
@@ -812,7 +812,7 @@ impl Autopilot {
         focus: Part,
     ) {
         let mode = Mode::read(&paths::state_dir());
-        let notes = worktree_from_note::notes_dir();
+        let notes = crate::tickets::notes::notes_dir();
         ctx.off_task(
             client,
             move || {
@@ -862,7 +862,7 @@ impl Autopilot {
         focus: Part,
     ) {
         let mode = Mode::read(&paths::state_dir());
-        let notes = worktree_from_note::notes_dir();
+        let notes = crate::tickets::notes::notes_dir();
         ctx.off_task(
             client,
             move || {
@@ -932,7 +932,7 @@ impl Autopilot {
     /// The Note field's Enter: every note, those holding an unticked item
     /// first, the box opened again on the one picked (or as it was).
     fn box_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, fields: Fields, was: Fields) {
-        let notes = worktree_from_note::notes_dir();
+        let notes = crate::tickets::notes::notes_dir();
         let last = fields.note.clone();
         ctx.off_task(
             client,
@@ -956,7 +956,7 @@ impl Autopilot {
                     };
                     // The skipped items shown become the picked note's,
                     // found by its ID, read off the task.
-                    let file = worktree_from_note::notes_dir().join(&p.value);
+                    let file = crate::tickets::notes::notes_dir().join(&p.value);
                     server.off_task(
                         client,
                         move || crate::notes::id::of_file(&file).unwrap_or_default(),
@@ -1833,7 +1833,7 @@ impl Autopilot {
                 p.find_tab_plan(ctx, one.tab, &note)
             });
         }
-        let notes = worktree_from_note::notes_dir();
+        let notes = crate::tickets::notes::notes_dir();
         let mtime = (mode.set_up() && !mode.note.is_empty())
             .then(|| modified_ms(&notes.join(&mode.note)))
             .flatten();
@@ -3160,7 +3160,7 @@ impl Autopilot {
             client,
             move || {
                 next_item(
-                    &worktree_from_note::notes_dir(),
+                    &crate::tickets::notes::notes_dir(),
                     &note,
                     line,
                     fallback,
@@ -3220,16 +3220,16 @@ fn next_item(
 ) -> Result<(String, String), String> {
     let text = std::fs::read_to_string(notes.join(note))
         .map_err(|_| format!("No note {}.", note_title(note)))?;
-    let item = worktree_from_note::item_at(&text, line)
+    let item = crate::tickets::notes::item_at(&text, line)
         .map_err(|why| format!("Line {line} of {} {why}.", note_title(note)))?;
-    let block = worktree_from_note::item_text(&text, line);
-    if ready_only && !worktree_from_note::has_plan(notes, &block) {
+    let block = crate::tickets::notes::item_text(&text, line);
+    if ready_only && !crate::tickets::notes::has_plan(notes, &block) {
         return Err(format!(
             "“{}” has no plan, and autopilot takes planned items only.",
             crate::tabs::title::short_name(&item.text)
         ));
     }
-    let open = worktree_from_note::plan_open(notes, &block);
+    let open = crate::tickets::notes::plan_open(notes, &block);
     if item.needs_choice || open {
         return Err(format!(
             "“{}” needs a choice first.",

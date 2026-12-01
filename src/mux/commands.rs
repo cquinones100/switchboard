@@ -158,6 +158,7 @@ pub const NAMES: &[&str] = &[
     "press",
     "sidebar-repo",
     "server-version",
+    "work-tab",
     "autopilot-next",
     "autopilot-start",
     "autopilot-board",
@@ -332,6 +333,10 @@ pub const USAGE: &[(&str, &str)] = &[
         "server-version: the build the server runs, as switchboard --version names it",
     ),
     (
+        "work-tab",
+        "work-tab [-c dir] <ticket>: a work tab running wt for the Linear ticket, at the end of the caller's session, behind; prints the tab's id",
+    ),
+    (
         "autopilot-next",
         "autopilot-next <note> <line>: the unticked item on that line of the note autopilot works put next in its queue",
     ),
@@ -497,6 +502,24 @@ impl Server {
                     .with(|b: &mut crate::slots::Board, ctx| b.cmd_slot_report(ctx, rest, caller)))
             }
             "new-tab" => self.cmd_new_tab(rest, cwd, caller),
+            "work-tab" => Args::parse(rest, "c").and_then(|a| {
+                let [ticket] = a.rest.as_slice() else {
+                    return Err("work-tab takes a Linear ticket".into());
+                };
+                let ticket = crate::worktree::ticket_from(ticket)
+                    .ok_or_else(|| format!("not a Linear ticket: {ticket}"))?
+                    .to_uppercase();
+                let session = self.session_for(&a, caller)?;
+                let dir = a
+                    .value('c')
+                    .map(|d| resolve(cwd, d))
+                    .unwrap_or_else(|| cwd.to_path_buf());
+                let work = crate::work::tab::Work::Ticket(ticket);
+                let tab = self.with(|this: &mut crate::work::serve::StartWork, ctx| {
+                    this.open_work_tab_in(ctx, &session, &dir, work, Opened::Background)
+                })?;
+                Ok(Reply::ok(format!("{tab}\n")))
+            }),
             "split" => self.cmd_split(rest, cwd, caller),
             "respawn-pane" => self.cmd_respawn(rest, cwd, caller),
             "respawn-program" => self.cmd_respawn_program(rest, cwd, caller),
@@ -1045,15 +1068,11 @@ impl Server {
         Ok(Reply::ok(""))
     }
 
-    fn cmd_new_tab(
-        &mut self,
-        rest: &[String],
-        cwd: &Path,
-        caller: Option<PaneId>,
-    ) -> Result<Reply, String> {
-        let a = Args::parse(rest, "scn")?;
-        let session = match a.value('s') {
-            Some(s) => s.to_string(),
+    /// The session a new tab opens in: `-s`'s, else the caller's, else the
+    /// one the latest client shows, else the first.
+    fn session_for(&self, a: &Args, caller: Option<PaneId>) -> Result<String, String> {
+        match a.value('s') {
+            Some(s) => Ok(s.to_string()),
             None => caller
                 .and_then(|p| self.session_of_tab(self.panes[&p].tab))
                 .or_else(|| {
@@ -1062,8 +1081,18 @@ impl Server {
                 })
                 .or_else(|| self.sessions.first())
                 .map(|s| s.name.clone())
-                .ok_or("no session to open a tab in")?,
-        };
+                .ok_or_else(|| "no session to open a tab in".to_string()),
+        }
+    }
+
+    fn cmd_new_tab(
+        &mut self,
+        rest: &[String],
+        cwd: &Path,
+        caller: Option<PaneId>,
+    ) -> Result<Reply, String> {
+        let a = Args::parse(rest, "scn")?;
+        let session = self.session_for(&a, caller)?;
         let dir = a
             .value('c')
             .map(|d| resolve(cwd, d))

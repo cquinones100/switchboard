@@ -2733,6 +2733,9 @@ switchboard press <action> [arg]         run an action as its key would, by its
 switchboard sidebar-repo [-s session] <dir> | --all
                                          filter the sidebar to the repository
                                          dir is in, or clear the filter
+switchboard work-tab [-c dir] <ticket>   a tab running wt for the Linear
+                                         ticket, at the end of the tabs,
+                                         behind (wt-batch opens its tabs so)
 switchboard autopilot-next <note> <line> put the unticked item on that line of
                                          the note autopilot works next in its
                                          queue

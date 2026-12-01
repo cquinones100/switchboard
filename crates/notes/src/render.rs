@@ -1109,7 +1109,7 @@ fn said_after<'a>(text: &'a str, words: &str) -> Option<&'a str> {
 
 /// The end (exclusive) of the item on `row` at `indent`: the lines
 /// indented under it, blank lines between included, trailing blank lines
-/// left off, as wt reads an item whole (`worktree_from_note::item_block`).
+/// left off, as wt reads an item whole (`tickets::notes::item_block`).
 fn item_end<S: AsRef<str>>(lines: &[S], row: usize, indent: usize) -> usize {
     let mut end = row + 1;
     let mut last = row + 1;

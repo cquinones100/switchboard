@@ -24,6 +24,7 @@
 
 pub mod github;
 pub mod linear;
+pub mod notes;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};

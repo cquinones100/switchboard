@@ -628,7 +628,7 @@ pub fn typed_branch(text: &str) -> Option<String> {
 /// called off the server's task.
 pub fn note_choices(notes: &Path, last: &str) -> NoteChoices {
     let last = last.strip_suffix(".md").unwrap_or(last);
-    let mut names = crate::cmd::worktree_from_note::notes_newest_first(notes);
+    let mut names = crate::tickets::notes::notes_newest_first(notes);
     if let Some(at) = names.iter().position(|n| n == last) {
         let found = names.remove(at);
         names.insert(0, found);

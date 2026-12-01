@@ -37,35 +37,6 @@ fn usage() -> ExitCode {
     ExitCode::from(1)
 }
 
-/// The `wtr` function: runs the command with `--no-claude`, cd's into the
-/// worktree and resumes its session with `claude-here`, whose session
-/// picker needs the terminal, which is why the path comes back through the
-/// cd-file rather than stdout.
-pub fn shell_function() -> String {
-    format!(
-        r#"wtr() {{
-  local cdfile rc dir
-  cdfile=$(mktemp) || return 1
-  {} --no-claude --cd-file "$cdfile" "$@"
-  rc=$?
-  if [ $rc -ne 0 ]; then
-    rm -f "$cdfile"
-    return $rc
-  fi
-  dir=$(sed -n 1p "$cdfile")
-  rm -f "$cdfile"
-  if [ ! -d "$dir" ]; then
-    echo "wtr: expected a worktree directory, got: $dir" >&2
-    return 1
-  fi
-  cd "$dir" || return 1
-  {}
-}}"#,
-        worktree::self_command("worktree-resume"),
-        worktree::self_command("claude-here")
-    )
-}
-
 /// What is looked for: a token in a worktree's directory or branch, or a
 /// branch by its whole name, and how to say it and make it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,15 +99,8 @@ pub fn main(args: Vec<String>) -> ExitCode {
         Ok(g) => g,
         Err(_) => return worktree::fail("--cd-file requires a path"),
     };
-    match worktree::init_shell(&given.positional) {
-        Some(true) => {
-            println!("{}", shell_function());
-            return ExitCode::SUCCESS;
-        }
-        Some(false) => {
-            return worktree::fail("init requires a shell: worktree-resume init <zsh|bash>");
-        }
-        None => {}
+    if let Some(code) = worktree::init_shell(&given.positional, "wtr") {
+        return code;
     }
     if given.help || given.positional.len() != 1 {
         return usage();
@@ -199,11 +163,14 @@ pub fn main(args: Vec<String>) -> ExitCode {
     if crate::trust::is_untrusted(&chosen.path) {
         return worktree::fail(&crate::trust::refusal(&chosen.path));
     }
-    eprintln!("Target:   {}", target.label);
-    if let Some(branch) = &chosen.branch {
-        eprintln!("Branch:   {branch}");
-    }
-    eprintln!("Worktree: {}", chosen.path.display());
+    let branch = chosen.branch.as_ref().map(|b| ("Branch", b.clone()));
+    crate::work::tab::say_facts(
+        &[("Target", target.label.to_string())]
+            .into_iter()
+            .chain(branch)
+            .chain([("Worktree", chosen.path.display().to_string())])
+            .collect::<Vec<_>>(),
+    );
     if let Some(cd_file) = &given.cd_file
         && let Err(e) = worktree::write_cd_file(cd_file, &format!("{}\n", chosen.path.display()))
     {

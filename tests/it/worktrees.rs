@@ -1764,7 +1764,7 @@ fn an_item_of_a_note_gets_a_worktree_on_note_its_slug_with_the_item_its_plan_and
         "the claim names the note it was taken over from"
     );
     assert!(
-        !switchboard::cmd::worktree_from_note::unclaimed(
+        !switchboard::tickets::notes::unclaimed(
             &repo,
             "Work Notes.md",
             &read(&notes.join("Work Notes.md"))
@@ -2010,7 +2010,7 @@ fn with_an_origin_an_items_branch_starts_from_origins_default_branch_as_last_fet
 fn the_items_a_worktree_works_on_are_left_out_until_it_is_removed_and_the_queue_takes_settled_plans_first()
  {
     use std::collections::HashSet;
-    use switchboard::cmd::worktree_from_note::{Item, queue, unclaimed};
+    use switchboard::tickets::notes::{Item, queue, unclaimed};
 
     let w = World::new("wt-queue");
     let notes = w.path("Notes");
@@ -2179,8 +2179,8 @@ fn the_items_a_worktree_works_on_are_left_out_until_it_is_removed_and_the_queue_
 #[test]
 fn a_claim_names_its_note_by_id_so_a_renamed_notes_item_stays_taken_and_older_claims_are_brought_to_ids_once()
  {
-    use switchboard::cmd::worktree_from_note::{Item, unclaimed};
     use switchboard::notes::id;
+    use switchboard::tickets::notes::{Item, unclaimed};
 
     let w = World::new("wt-ids");
     let notes = w.path("Notes");

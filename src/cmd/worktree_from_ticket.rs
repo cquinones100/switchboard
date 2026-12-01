@@ -48,7 +48,7 @@
 //! A ticket's branch someone else started (a teammate's, on origin) holds
 //! their `CLAUDE.md`, settings and hooks, so Claude isn't started on it
 //! unless `--trusted` says it is yours to open
-//! (`trust::branch_yours_or_listed`).
+//! (`work::tab::check_branch`).
 
 use crate::settings::Key;
 use std::path::{Path, PathBuf};
@@ -58,13 +58,15 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::cmd::worktree_from_note as note;
+use crate::cmd::worktree_from_note;
 use crate::integrations::{github, linear};
+use crate::tickets::notes as note;
 use crate::tickets::{self, Kept, Source};
 use crate::ui::{Menu, MenuOption, PickItem, Picker, alone};
 use crate::util;
+use crate::work::tab::say_facts;
 use crate::work::tab::{failed_in_autopilot, hand_over};
-use crate::worktree::{self, Fetched, Given, Purpose};
+use crate::worktree::{self, Fetched, Given};
 
 fn usage() -> ExitCode {
     eprintln!(
@@ -95,69 +97,6 @@ fn usage() -> ExitCode {
         worktree::DEFAULT_WORKTREE_DIR
     );
     ExitCode::from(1)
-}
-
-/// The `wt` function, for `eval "$(worktree-from-ticket init zsh)"`. Named
-/// `wt` rather than after the command so it can't shadow it and recurse.
-/// WT_PROMPT and WT_NOTE, which /wt sets on the pane it respawns (and M-I's
-/// tabs, the note's path), are passed on and cleared, so a later `wt` in the
-/// same shell doesn't see them again and a note's path never has to be
-/// quoted into a command. The prompt is every line of the cd-file after the
-/// first, since an item it carries can run to several. The settings Claude
-/// starts with (`push_rule` in work/tab.rs), when the command
-/// writes any, come back in a file of their own. `rc`, not `status`:
-/// `status` is a read-only special variable in zsh.
-///
-/// With it comes a `claude` function: in one of Switchboard's panes, each
-/// Claude it starts takes Switchboard's plugin as it should now
-/// (`claude-plugin-dirs`), since a shell open from before keeps the value
-/// its pane started with. Only Switchboard's entry
-/// changes; one process a launch, none outside the workspace.
-pub fn shell_function() -> String {
-    format!(
-        r#"wt() {{
-  local cdfile settingsfile settings rc dir prompt
-  local -a extra
-  extra=()
-  [ -n "${{WT_PROMPT:-}}" ] && extra+=(--prompt "$WT_PROMPT")
-  [ -n "${{WT_NOTE:-}}" ] && extra+=(--note "$WT_NOTE")
-  unset WT_PROMPT WT_NOTE
-  cdfile=$(mktemp) || return 1
-  settingsfile=$(mktemp) || {{ rm -f "$cdfile"; return 1; }}
-  {} --no-claude --cd-file "$cdfile" --settings-file "$settingsfile" "${{extra[@]}}" "$@"
-  rc=$?
-  if [ $rc -ne 0 ]; then
-    rm -f "$cdfile" "$settingsfile"
-    return $rc
-  fi
-  dir=$(sed -n 1p "$cdfile")
-  prompt=$(sed -n '2,$p' "$cdfile")
-  settings=$(cat "$settingsfile")
-  rm -f "$cdfile" "$settingsfile"
-  if [ ! -d "$dir" ]; then
-    echo "wt: expected a worktree directory, got: $dir" >&2
-    return 1
-  fi
-  cd "$dir" || return 1
-  if [ -n "$settings" ]; then
-    claude --settings "$settings" "$prompt"
-  else
-    claude "$prompt"
-  fi
-}}
-
-claude() {{
-  if [ -n "${{SWITCHBOARD:-}}" ]; then
-    local dirs
-    if dirs=$({} 2>/dev/null); then
-      if [ -n "$dirs" ]; then export CLAUDE_CODE_PLUGIN_DIRS="$dirs"; else unset CLAUDE_CODE_PLUGIN_DIRS; fi
-    fi
-  fi
-  command claude "$@"
-}}"#,
-        worktree::self_command("worktree-from-ticket"),
-        worktree::self_command("claude-plugin-dirs")
-    )
 }
 
 /// A ticket's team key and number, from its identifier or an issue URL.
@@ -345,15 +284,8 @@ pub fn main(args: Vec<String>) -> ExitCode {
         Err(flag) if flag == "--cd-file" => return worktree::fail("--cd-file requires a path"),
         Err(flag) => return worktree::fail(&format!("{flag} requires a value")),
     };
-    match worktree::init_shell(&given.positional) {
-        Some(true) => {
-            println!("{}", shell_function());
-            return ExitCode::SUCCESS;
-        }
-        Some(false) => {
-            return worktree::fail("init requires a shell: worktree-from-ticket init <zsh|bash>");
-        }
-        None => {}
+    if let Some(code) = worktree::init_shell(&given.positional, "wt") {
+        return code;
     }
     if given.help {
         return usage();
@@ -442,7 +374,7 @@ fn start(given: &Given, trusted: bool, made: &mut bool) -> Result<ExitCode, Stri
             }
         };
         in_a_repository()?;
-        return note::run(given, note_name, &item, made);
+        return worktree_from_note::run(given, note_name, &item, made);
     }
     if given.last("--item").is_some() {
         return Ok(usage());
@@ -620,7 +552,7 @@ fn picked(rest: &Given, root: &Path, trusted: bool, made: &mut bool) -> Result<E
                 return Ok(ExitCode::from(1));
             };
             match pick_item(root, &note_name)? {
-                Some(line) => note::run(rest, &note_name, &line.to_string(), made),
+                Some(line) => worktree_from_note::run(rest, &note_name, &line.to_string(), made),
                 None => Ok(ExitCode::from(1)),
             }
         }
@@ -841,20 +773,16 @@ pub(crate) fn linear_ticket(
             worktree::slugify(&issue.title)
         )
     });
-    eprintln!("Ticket:   {} — {}", issue.identifier, issue.title);
+    say_facts(&[("Ticket", format!("{} — {}", issue.identifier, issue.title))]);
     let root = pick_repository(true)?;
     let path = worktree::normalize(&root.join(target).join(&branch));
 
-    eprintln!(
-        "Status:   {}",
-        issue
-            .state
-            .as_ref()
-            .map(|(n, _)| n.as_str())
-            .unwrap_or("unknown")
-    );
-    eprintln!("Branch:   {branch}");
-    eprintln!("Worktree: {}", path.display());
+    let status = issue.state.as_ref().map(|(n, _)| n.as_str());
+    say_facts(&[
+        ("Status", status.unwrap_or("unknown").to_string()),
+        ("Branch", branch.clone()),
+        ("Worktree", path.display().to_string()),
+    ]);
 
     // A worktree or local branch already there is the ticket's own work,
     // reused as it is, so only a new branch needs a start point.
@@ -864,27 +792,27 @@ pub(crate) fn linear_ticket(
     } else {
         None
     };
-    let purpose = Purpose {
-        work: "ticket",
-        command: "wt",
-        start: worktree::Start {
+    crate::work::tab::make_worktree(
+        &root,
+        &path,
+        &branch,
+        "ticket",
+        "wt",
+        worktree::Start {
             at: start.as_ref().map(|s| s.commit.as_str()),
             tracks: start
                 .as_ref()
                 .filter(|s| s.tracks)
                 .map(|_| ("origin", branch.as_str())),
         },
-    };
-    worktree::ensure_worktree(&root, &path, &branch, &purpose)?;
+    )?;
     // A teammate's start on the ticket is their code: Claude loads its
     // CLAUDE.md, settings and hooks only once you say so (src/trust.rs).
     // Against the default branch as it is now; offline, as last fetched.
     if !trusted && start.as_ref().is_none_or(|s| s.tracks) {
         let _ = worktree::default_start(&root, "wt: fetch the base");
     }
-    if !trusted {
-        crate::trust::branch_yours_or_listed(&crate::paths::home(), &path)?;
-    }
+    crate::work::tab::check_branch(trusted, &path)?;
     let mut prompt = prompt_for(&issue, &extra);
     if let Some(words) = start.as_ref().and_then(|s| s.offline.as_ref()) {
         // Offline, wt couldn't ask whether someone pushed the ticket's

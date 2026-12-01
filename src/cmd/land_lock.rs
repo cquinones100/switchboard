@@ -664,13 +664,10 @@ fn tab_plan(item: &str) -> (Option<PathBuf>, usize) {
         .then(|| fs::read_to_string(notes.join(&note)).ok())
         .flatten()
         .unwrap_or_default();
-    if let Some(file) = crate::cmd::worktree_from_note::item_plan_file(&notes, &text, item) {
+    if let Some(file) = crate::tickets::notes::item_plan_file(&notes, &text, item) {
         return (Some(file), 0);
     }
-    (
-        None,
-        crate::cmd::worktree_from_note::item_decided(&text, item),
-    )
+    (None, crate::tickets::notes::item_decided(&text, item))
 }
 
 /// Runs `change` holding the mutex directory `lock`, the one routine every

@@ -881,7 +881,7 @@ impl Notes {
             move || {
                 let dir = store::notes_dir();
                 let text = std::fs::read_to_string(dir.join(&note)).ok()?;
-                let file = crate::cmd::worktree_from_note::item_plan_file(&dir, &text, &item)?;
+                let file = crate::tickets::notes::item_plan_file(&dir, &text, &item)?;
                 let rel = file.strip_prefix(&dir).ok()?.to_string_lossy().into_owned();
                 Some(rel)
             },

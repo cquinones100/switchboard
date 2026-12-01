@@ -133,7 +133,7 @@ impl Host for Core {
                 None => Answer::None,
             },
             Action::Work(ask::Work::Item { text, line }) => {
-                match crate::cmd::worktree_from_note::item_at(&text, line) {
+                match crate::tickets::notes::item_at(&text, line) {
                     Ok(_) => Answer::Done,
                     Err(why) => Answer::Text { text: why.into() },
                 }

@@ -59,12 +59,12 @@ use std::process::ExitCode;
 
 use crate::autopilot::issues::{self, Closed};
 use crate::cmd::landing;
-use crate::cmd::worktree_from_note::notes_dir;
 use crate::integrations::github::Repo;
 use crate::notes::format::{Doc, toggle_check};
 use crate::notes::render;
 use crate::notes::text::Text;
 use crate::notes::{format, id};
+use crate::tickets::notes::notes_dir;
 use crate::work::tab::tracked;
 use crate::{util, worktree};
 

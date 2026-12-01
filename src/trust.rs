@@ -18,11 +18,11 @@
 //!   `switchboard try` asks it before building, as bin/switchboard-try's
 //!   checks did (moved here from src/cmd/try_.rs), as does `switchboard
 //!   apply install` of `~/switchboard`.
-//! - **Your own branch** (`branch_yours_or_listed`, `others_on`): every
-//!   commit beyond the default branch written and committed under your git
-//!   email, so a teammate's branch on origin is someone else's, as it isn't
-//!   for `yours_or_listed`; else the worktree listed. `wt` and `wtb` ask it
-//!   before starting Claude, and `wtpr` of a PR's commits before opening a
+//! - **Your own branch** (`others_on`, `midway_refusal`): every commit
+//!   beyond the default branch written and committed under your git email,
+//!   so a teammate's branch on origin is someone else's, as it isn't for
+//!   `yours_or_listed`; else the worktree listed. `wt` and `wtb` ask it
+//!   before starting Claude (src/work/tab.rs's `others_on_branch`), and `wtpr` of a PR's commits before opening a
 //!   same-repository PR as your own.
 //! - **Someone else's PR** (`is_untrusted`): a worktree `wtpr --untrusted`
 //!   made, the default for a fork's PR, under `~/.cache/switchboard/
@@ -342,30 +342,6 @@ pub fn midway_refusal(wt: &Path) -> Result<(), String> {
 /// merge of the base into a branch, say), whoever pressed the button.
 const GITHUB_WEB: &str = "noreply@github.com";
 
-/// Whether the branch checked out at `wt` is yours to start Claude on, whose
-/// `CLAUDE.md`, `.claude/settings.json`, hooks and skills it loads: every
-/// commit it has beyond the default branch written and committed under
-/// your git email, or the worktree listed in trusted-dirs. A teammate's
-/// branch on origin counts as someone else's here, as it doesn't for
-/// `yours_or_listed`, since Claude would run what they put there. The
-/// refusal names who else wrote them and how to open it anyway.
-pub fn branch_yours_or_listed(real: &Path, wt: &Path) -> Result<(), String> {
-    if listed(real, wt) {
-        return Ok(());
-    }
-    midway_refusal(wt)?;
-    let others = others_on(wt, "HEAD", None)?;
-    if others.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "{}'s branch has commits beyond the default branch by someone else ({}), whose CLAUDE.md, settings and hooks Claude would load, so Claude isn't started there.\n\
-         Read them, then run it again with --trusted to open it as your own.",
-        paths::tilde(wt),
-        others.join(", ")
-    ))
-}
-
 /// Who besides you wrote or committed the commits `tip` has beyond `base`
 /// when given (a PR's), else the default branch (origin's or the first
 /// remote's; the local main or master only with no remote), by email, each once; an error when git can't say. You are git's own idea of your
@@ -626,12 +602,11 @@ mod tests {
             assert!(ok.status.success());
         };
         commit("me@example.com", GITHUB_WEB);
-        assert_eq!(branch_yours_or_listed(&real, &wt), Ok(()));
+        assert_eq!(others_on(&wt, "HEAD", None), Ok(Vec::new()));
         commit(GITHUB_WEB, GITHUB_WEB);
-        let why = branch_yours_or_listed(&real, &wt).unwrap_err();
-        assert!(
-            why.contains(GITHUB_WEB) && why.contains("--trusted"),
-            "{why}"
+        assert_eq!(
+            others_on(&wt, "HEAD", None),
+            Ok(vec![GITHUB_WEB.to_string()])
         );
     }
 
@@ -647,7 +622,7 @@ mod tests {
         );
         let why = yours_or_listed(&t.0, &wt).unwrap_err();
         assert!(why.contains("MERGE_HEAD"), "{why}");
-        let why = branch_yours_or_listed(&t.0, &wt).unwrap_err();
+        let why = midway_refusal(&wt).unwrap_err();
         assert!(
             why.contains("MERGE_HEAD") && why.contains("--trusted"),
             "{why}"

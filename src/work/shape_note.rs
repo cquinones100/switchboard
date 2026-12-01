@@ -38,7 +38,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::cmd::{shape_batch, worktree_from_note};
+use crate::cmd::shape_batch;
 use crate::mission::ask::Ask;
 use crate::mux::TabId;
 use crate::mux::part::{Ctx, CtxExt};
@@ -189,7 +189,7 @@ pub fn item_lines(text: &str, title: &str) -> Vec<Item> {
 /// first, then the rest, newest first, each by its path in the notes
 /// directory without `.md`.
 fn notes_offered(notes: &Path) -> Vec<String> {
-    let mut names = worktree_from_note::notes_newest_first(notes);
+    let mut names = crate::tickets::notes::notes_newest_first(notes);
     let open = util::read_json(notes.join(".notes.json"))
         .and_then(|v| v.get("last")?.as_str().map(str::to_string))
         .map(|last| last.strip_suffix(".md").unwrap_or(&last).to_string());
@@ -235,7 +235,7 @@ impl StartWork {
             ctx.with(|v: &mut crate::views::Views, ctx| v.service_off(ctx, client, "linear"));
             return;
         }
-        let notes = worktree_from_note::notes_dir();
+        let notes = crate::tickets::notes::notes_dir();
         if !notes.is_dir() {
             ctx.say(
                 Some(client),

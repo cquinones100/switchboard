@@ -39,7 +39,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::cmd::worktree_from_note;
 use crate::integrations::github;
 use crate::mux::keys::Action;
 use crate::mux::part::{Ctx, CtxExt, Part};
@@ -83,7 +82,7 @@ enum Wanted {
 pub struct ItemOpen {
     note: String,
     line: usize,
-    item: worktree_from_note::Item,
+    item: crate::tickets::notes::Item,
     key: String,
     text: String,
     repos: Vec<PathBuf>,
@@ -935,7 +934,7 @@ impl StartWork {
                     return;
                 };
                 let task = worktree::one_line(&picked.value);
-                if worktree_from_note::slug_of(&task).is_empty() {
+                if crate::tickets::notes::slug_of(&task).is_empty() {
                     server.say(
                         Some(client),
                         "Type what to do in words a branch can be named after.",
@@ -1340,7 +1339,7 @@ impl StartWork {
     /// when its plan still needs a choice. fzf took several with Tab; here
     /// the first row takes every item listed, and any other row one.
     fn ask_note(&mut self, ctx: &mut dyn Ctx, client: ClientId, repo: PathBuf) {
-        let notes = worktree_from_note::notes_dir();
+        let notes = crate::tickets::notes::notes_dir();
         if !notes.is_dir() {
             ctx.say(
                 Some(client),
@@ -1351,7 +1350,7 @@ impl StartWork {
         let dir = notes.clone();
         ctx.off_task(
             client,
-            move || worktree_from_note::notes_newest_first(&dir),
+            move || crate::tickets::notes::notes_newest_first(&dir),
             move |server, client, names| {
                 if names.is_empty() {
                     server.say(
@@ -1392,14 +1391,14 @@ impl StartWork {
             client,
             move || {
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
-                let all = worktree_from_note::items(&text);
-                let items = worktree_from_note::unclaimed(&at, &name, &text);
+                let all = crate::tickets::notes::items(&text);
+                let items = crate::tickets::notes::unclaimed(&at, &name, &text);
                 // Each item whole, for the list's lower half, with the
                 // wt_item_preview setting (wtn-open.zsh's `item`).
                 let wholes: Vec<String> = if settings::is_on(Key::WT_ITEM_PREVIEW) {
                     items
                         .iter()
-                        .map(|i| worktree_from_note::item_text(&text, i.line))
+                        .map(|i| crate::tickets::notes::item_text(&text, i.line))
                         .collect()
                 } else {
                     Vec::new()
@@ -1426,7 +1425,7 @@ impl StartWork {
                         "all",
                     ));
                 }
-                rows.extend(worktree_from_note::item_rows(&items));
+                rows.extend(crate::tickets::notes::item_rows(&items));
                 let short = Path::new(&title)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -1451,7 +1450,7 @@ impl StartWork {
                     .multi();
                 server.pick_many(client, picker, move |server, client, picked| {
                     let values: Vec<&str> = picked.iter().map(|p| p.value.as_str()).collect();
-                    let chosen: Vec<&worktree_from_note::Item> = if values.contains(&"all") {
+                    let chosen: Vec<&crate::tickets::notes::Item> = if values.contains(&"all") {
                         items.iter().collect()
                     } else {
                         items
@@ -1459,7 +1458,7 @@ impl StartWork {
                             .filter(|i| values.contains(&i.line.to_string().as_str()))
                             .collect()
                     };
-                    let chosen: Vec<worktree_from_note::Item> =
+                    let chosen: Vec<crate::tickets::notes::Item> =
                         chosen.into_iter().cloned().collect();
                     if chosen.is_empty() {
                         return;
@@ -1502,7 +1501,7 @@ impl StartWork {
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
         let panes = self.pane_dirs(ctx);
-        let file = worktree_from_note::notes_dir().join(&note);
+        let file = crate::tickets::notes::notes_dir().join(&note);
         let name = note.clone();
         // The tabs linked to the note, never Notes' own, with what names
         // their item: `@tab_title` (M-I's and these tabs), `@autopilot_item`,
@@ -1556,7 +1555,7 @@ impl StartWork {
                     server.say(Some(client), &format!("No note {title}."));
                     return;
                 };
-                let item = match worktree_from_note::item_at(&text, line) {
+                let item = match crate::tickets::notes::item_at(&text, line) {
                     Ok(item) => item,
                     Err(why) => {
                         server.say(Some(client), &format!("Line {line} of {title} {why}."));
@@ -1653,15 +1652,15 @@ impl StartWork {
                     let said = crate::autopilot::said_by(&l.source).to_string();
                     (l.lands.key().to_string(), said)
                 });
-                let claimed = !worktree_from_note::unclaimed(&repo, &name, &text)
+                let claimed = !crate::tickets::notes::unclaimed(&repo, &name, &text)
                     .iter()
                     .any(|i| i.line == line);
-                let plan = match worktree_from_note::plan_of(
-                    &worktree_from_note::notes_dir(),
-                    &worktree_from_note::item_text(&text, line),
+                let plan = match crate::tickets::notes::plan_of(
+                    &crate::tickets::notes::notes_dir(),
+                    &crate::tickets::notes::item_text(&text, line),
                 ) {
-                    worktree_from_note::Plan::Settled if !item.needs_choice => PlanChip::Settled,
-                    worktree_from_note::Plan::None => PlanChip::None,
+                    crate::tickets::notes::Plan::Settled if !item.needs_choice => PlanChip::Settled,
+                    crate::tickets::notes::Plan::None => PlanChip::None,
                     _ => PlanChip::Choice,
                 };
                 (default, branches, last, landing, claimed, plan)
@@ -1707,7 +1706,7 @@ impl StartWork {
                     default_branch: default.clone().unwrap_or_default(),
                     landing,
                     tab,
-                    worktree: worktree_from_note::worktree_name(&open.item.text),
+                    worktree: crate::tickets::notes::worktree_name(&open.item.text),
                     claimed,
                     autopilot: server.autopilot_works(&open.note),
                     linked,
@@ -1782,7 +1781,7 @@ impl StartWork {
                 ctx.off_task(
                     client,
                     move || {
-                        worktree_from_note::unclaimed(&at, &name, &text)
+                        crate::tickets::notes::unclaimed(&at, &name, &text)
                             .iter()
                             .any(|i| i.line == line)
                     },
@@ -1927,7 +1926,7 @@ impl StartWork {
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
         let panes = self.pane_dirs(ctx);
-        let file = worktree_from_note::notes_dir().join(&note);
+        let file = crate::tickets::notes::notes_dir().join(&note);
         ctx.off_task(
             client,
             move || {

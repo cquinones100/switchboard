@@ -56,6 +56,7 @@ use std::process::ExitCode;
 use crate::cmd::worktree_from_ticket::{Numbered, PRS, pick_numbered};
 use crate::integrations::github::{self, Repo};
 use crate::mux::socket;
+use crate::work::tab::say_facts;
 use crate::worktree::{self, Given, PrDetails, shell_quote};
 use crate::{paths, settings, trust, util};
 
@@ -77,43 +78,6 @@ fn usage() -> ExitCode {
         worktree::DEFAULT_WORKTREE_DIR
     );
     ExitCode::from(1)
-}
-
-/// The `wtpr` function: runs the command with `--no-claude`, cd's into the
-/// worktree and starts Claude there. WTPR_PROMPT, when set, is Claude's
-/// first prompt (mission control's CI view starts /ci-loop this way); else
-/// the command's own, which asks where the PR stands (`start_prompt`),
-/// unless the wtpr_prompt setting is off. Exit code 3 is an untrusted PR's
-/// worktree, which no shell or Claude goes into.
-pub fn shell_function() -> String {
-    format!(
-        r#"wtpr() {{
-  local cdfile rc dir prompt
-  cdfile=$(mktemp) || return 1
-  {} --no-claude --cd-file "$cdfile" "$@"
-  rc=$?
-  if [ $rc -eq 3 ]; then
-    rm -f "$cdfile"
-    return 0
-  fi
-  if [ $rc -ne 0 ]; then
-    rm -f "$cdfile"
-    return $rc
-  fi
-  dir=$(sed -n 1p "$cdfile")
-  prompt=$(sed -n 2p "$cdfile")
-  rm -f "$cdfile"
-  if [ ! -d "$dir" ]; then
-    echo "wtpr: expected a worktree directory, got: $dir" >&2
-    return 1
-  fi
-  cd "$dir" || return 1
-  if [ -n "${{WTPR_PROMPT:-}}" ]; then claude "$WTPR_PROMPT"
-  elif [ -n "$prompt" ]; then claude "$prompt"
-  else claude; fi
-}}"#,
-        worktree::self_command("worktree-from-pr")
-    )
 }
 
 /// The prompt Claude starts with in the worktree: a PR picked up is often
@@ -324,58 +288,6 @@ fn ensure_refspec_covers(branch: &str, remote: &str, root: &Path) {
     }
 }
 
-/// The local branch, the PR's branch on `remote` (the fork's, for a fork's
-/// PR), and `base`, the clone's own remote, where the PR's last commit is
-/// always kept.
-struct Checkout<'a> {
-    branch: &'a str,
-    remote_branch: &'a str,
-    remote: Option<&'a str>,
-    base: &'a str,
-}
-
-fn create_worktree(path: &Path, c: &Checkout, root: &Path, number: u64) -> Result<(), String> {
-    let on_remote = c
-        .remote
-        .is_some_and(|r| worktree::fetch_branch(root, r, c.remote_branch, FETCH));
-    // Widened only for a branch the remote has: a refspec naming one it
-    // doesn't would fail every later fetch.
-    if on_remote && let Some(r) = c.remote {
-        ensure_refspec_covers(c.remote_branch, r, root);
-    }
-    let start = match (on_remote, c.remote) {
-        (true, Some(r)) => format!("{r}/{}", c.remote_branch),
-        _ => {
-            // The PR's last commit, which GitHub keeps under
-            // refs/pull/<n>/head as long as the PR exists.
-            let pull = format!("refs/remotes/{}/pr/{number}", c.base);
-            worktree::count_fetch(root, c.base, FETCH);
-            if !worktree::git_loud(
-                root,
-                &["fetch", c.base, &format!("+refs/pull/{number}/head:{pull}")],
-                true,
-            ) {
-                return Err(format!(
-                    "could not fetch PR #{number} from {}: neither its branch nor refs/pull/{number}/head (see output above)",
-                    c.base
-                ));
-            }
-            eprintln!(
-                "{} is gone from {}, so the worktree starts at the PR's last commit, with no upstream.",
-                c.remote_branch,
-                c.remote.unwrap_or("the deleted fork")
-            );
-            pull
-        }
-    };
-    let tracks = c.remote.filter(|_| on_remote).map(|r| (r, c.remote_branch));
-    let start = worktree::Start {
-        at: Some(&start),
-        tracks,
-    };
-    worktree::add_worktree(root, path, c.branch, &start)
-}
-
 pub fn main(args: Vec<String>) -> ExitCode {
     // A program you run asks the services whatever Settings says.
     crate::integrations::run_by_you();
@@ -383,15 +295,8 @@ pub fn main(args: Vec<String>) -> ExitCode {
         Ok(g) => g,
         Err(_) => return worktree::fail("--cd-file requires a path"),
     };
-    match worktree::init_shell(&given.positional) {
-        Some(true) => {
-            println!("{}", shell_function());
-            return ExitCode::SUCCESS;
-        }
-        Some(false) => {
-            return worktree::fail("init requires a shell: worktree-from-pr init <zsh|bash>");
-        }
-        None => {}
+    if let Some(code) = worktree::init_shell(&given.positional, "wtpr") {
+        return code;
     }
     if given.help {
         return usage();
@@ -566,12 +471,20 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
         slug(&pr.head_ref_name)
     )));
 
-    eprintln!("PR:       #{} — {}", pr.number, pr.title);
-    eprintln!("Author:   {}", pr.author.as_deref().unwrap_or("unknown"));
-    eprintln!("Branch:   {branch}");
-    if pr.state != "OPEN" {
-        eprintln!("State:    {}", pr.state);
-    }
+    let state = (pr.state != "OPEN").then(|| ("State", pr.state.clone()));
+    say_facts(
+        &[
+            ("PR", format!("#{} — {}", pr.number, pr.title)),
+            (
+                "Author",
+                pr.author.as_deref().unwrap_or("unknown").to_string(),
+            ),
+            ("Branch", branch.clone()),
+        ]
+        .into_iter()
+        .chain(state)
+        .collect::<Vec<_>>(),
+    );
     if fork && pr.state == "OPEN" && !pr.maintainer_can_modify {
         eprintln!(
             "Note:     {owner} hasn't let maintainers push to the fork, so a push may be refused."
@@ -603,7 +516,7 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
         eprintln!("Branch is already checked out elsewhere, using that.");
     }
     let finished = existing.clone().unwrap_or_else(|| path.clone());
-    eprintln!("Worktree: {}", finished.display());
+    say_facts(&[("Worktree", finished.display().to_string())]);
     if existing.is_none() {
         // The PR's own branch, and refs/pull/<n>/head, are on the remote
         // that points at the PR's repository, which in a fork's clone is
@@ -618,13 +531,43 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
         } else {
             Some(base.clone())
         };
-        let checkout = Checkout {
-            branch: &branch,
-            remote_branch: &pr.head_ref_name,
-            remote: remote.as_deref(),
-            base: &base,
+        let number = pr.number;
+        let remote_branch = pr.head_ref_name.as_str();
+        let remote = remote.as_deref();
+        let on_remote = remote.filter(|r| worktree::fetch_branch(&root, r, remote_branch, FETCH));
+        // Widened only for a branch the remote has: a refspec naming one it
+        // doesn't would fail every later fetch.
+        if let Some(r) = on_remote {
+            ensure_refspec_covers(remote_branch, r, &root);
+        }
+        let at = match on_remote {
+            Some(r) => format!("{r}/{remote_branch}"),
+            None => {
+                // The PR's last commit, which GitHub keeps under
+                // refs/pull/<n>/head as long as the PR exists.
+                let pull = format!("refs/remotes/{base}/pr/{number}");
+                worktree::count_fetch(&root, &base, FETCH);
+                if !worktree::git_loud(
+                    &root,
+                    &["fetch", &base, &format!("+refs/pull/{number}/head:{pull}")],
+                    true,
+                ) {
+                    return Err(format!(
+                        "could not fetch PR #{number} from {base}: neither its branch nor refs/pull/{number}/head (see output above)"
+                    ));
+                }
+                eprintln!(
+                    "{remote_branch} is gone from {}, so the worktree starts at the PR's last commit, with no upstream.",
+                    remote.unwrap_or("the deleted fork")
+                );
+                pull
+            }
         };
-        create_worktree(&path, &checkout, &root, pr.number)?;
+        let start = worktree::Start {
+            at: Some(&at),
+            tracks: on_remote.map(|r| (r, remote_branch)),
+        };
+        crate::work::tab::make_worktree(&root, &path, &branch, "PR", "wtpr", start)?;
     }
     // What is checked out may not be the PR's commits (a worktree or local
     // branch kept from before, with commits of its own): checked too.

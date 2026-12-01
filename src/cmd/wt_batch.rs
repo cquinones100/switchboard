@@ -19,10 +19,10 @@
 //! `wt` runs in each new tab's interactive shell, for the same reason `wt` is
 //! a shell function in the first place: the shell has to be the thing that
 //! cd's, so it stays in the worktree after Claude exits and new panes split
-//! from it open there too. Each tab runs the command every work tab runs
-//! for a ticket (src/work/tab.rs's `Work::command`), asked of the
-//! server, where tmux's version typed `wt <ticket>` into a shell that might
-//! not have started yet.
+//! from it open there too. Each tab is opened as every work tab is
+//! (src/work/tab.rs's `open_work_tab`), by the server's `work-tab`, where
+//! tmux's version typed `wt <ticket>` into a shell that might not have
+//! started yet.
 
 use std::process::ExitCode;
 
@@ -75,10 +75,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_else(|_| ".".into());
     for ticket in tickets {
-        let command = crate::work::tab::Work::Ticket(ticket.clone()).command();
-        let mut ask: Vec<&str> = vec!["new-tab", "-d", "-E", "-c", &cwd, "--"];
-        ask.extend(command.iter().map(String::as_str));
-        match socket::ask_ok(&ask) {
+        match socket::ask_ok(&["work-tab", "-c", &cwd, &ticket]) {
             Ok(out) => eprintln!(
                 "Opened {ticket} in window {}",
                 out.split_whitespace().next().unwrap_or("")

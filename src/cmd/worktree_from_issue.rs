@@ -35,7 +35,7 @@
 //! repository has the worktree made on its head branch (named after it, as
 //! `wtb`'s are, or the worktree already holding it), fetched from
 //! `origin` and tracking it, in place of a new one, recording the issue and
-//! its start on it as on a new branch, `trust::branch_yours_or_listed`
+//! its start on it as on a new branch, `work::tab::check_branch`
 //! checking its commits, and the prompt naming the PR for /queue-and-clean
 //! to land on, never opening another. A fork's, someone else's, one whose
 //! branch records another issue, or none
@@ -54,13 +54,13 @@ use std::process::ExitCode;
 
 use crate::autopilot::issues::{self, Issue};
 use crate::autopilot::mode::{Mode, Sources};
-use crate::cmd::worktree_from_note::{claim, slug_of};
 use crate::integrations::github;
 use crate::paths;
+use crate::tickets::notes::{claim, slug_of};
 use crate::work::tab::{
-    after_claim, also_from_me, duplicates_first, hand_over, in_autopilot_tab, in_hands_free_tab,
-    make_worktree, onto_words, push_rule, refused_by_source, refused_in_autopilot, start_point,
-    target_of,
+    after_claim, also_from_me, check_branch, duplicates_first, hand_over, in_autopilot_tab,
+    in_hands_free_tab, make_worktree, onto_words, others_on_branch, push_rule, refuse_others,
+    refused_by_source, refused_in_autopilot, say_facts, start_point, target_of,
 };
 use crate::worktree::{self, Given};
 
@@ -161,7 +161,7 @@ pub fn run(
     };
     // One that came to wait on a design review since the queue read it waits
     // still: the start fails, to be tried again, and the queue holds it.
-    if by_autopilot && let Some(what) = crate::cmd::worktree_from_note::review_hold(&issue.body) {
+    if by_autopilot && let Some(what) = crate::tickets::notes::review_hold(&issue.body) {
         return Err(format!("{repo}#{number} waits on {what}"));
     }
     // The queue's rules for its body as it is now: Planned only leaves out
@@ -180,7 +180,7 @@ pub fn run(
         if mode.ready_only && issue.body.trim().is_empty() {
             return Err(format!("{repo}#{number} has no body to plan from"));
         }
-        if crate::cmd::worktree_from_note::open_choice(&issue.body) && !in_hands_free_tab() {
+        if crate::tickets::notes::open_choice(&issue.body) && !in_hands_free_tab() {
             return Err(format!("{repo}#{number} leaves a choice open"));
         }
     }
@@ -222,36 +222,6 @@ pub fn run(
     // and before a PR's commits are weighed, whose default branch it fetches.
     let target = target_of(given, &root)?;
     let start_at = start_point(&root, target)?;
-    // Several to choose from are offered only when none holds someone else's
-    // commits, since Claude switches to the chosen one itself, past the
-    // checks a continued PR gets below: one that does refuses the start, as
-    // a single PR's does, unless --trusted.
-    if let OnPr::Ask(prs) = &on
-        && !trusted
-    {
-        let mut others_on = Vec::new();
-        for pr in prs {
-            if !worktree::fetch_branch(&root, "origin", &pr.head, "wt: fetch the PR's branch") {
-                return Err(format!(
-                    "couldn't fetch origin's {}, the branch of {}, an open PR that closes {repo}#{number}",
-                    pr.head, pr.url
-                ));
-            }
-            let fetched = format!("refs/remotes/origin/{}", pr.head);
-            let others = crate::trust::others_on(&root, &fetched, None)?;
-            if !others.is_empty() {
-                others_on.push(format!("{} ({})", pr.url, others.join(", ")));
-            }
-        }
-        if !others_on.is_empty() {
-            refused_in_autopilot("an open PR closing it holds someone else's commits");
-            return Err(format!(
-                "open PRs of yours close {repo}#{number}, and some have commits beyond the default branch by someone else: {}, whose CLAUDE.md, settings and hooks Claude would load.\n\
-                 Read them, then run it again with --trusted to choose among them as your own.",
-                others_on.join("; ")
-            ));
-        }
-    }
     let slug = slug_of(&issue.title);
     let name = if slug.is_empty() {
         number.to_string()
@@ -268,6 +238,36 @@ pub fn run(
         OnPr::Continue(pr) => pr.head.replace('/', "-"),
         _ => format!("issue-{name}"),
     }));
+    // Several to choose from are offered only when none holds someone else's
+    // commits, since Claude switches to the chosen one itself, past the
+    // checks a continued PR gets below: one that does refuses the start, as
+    // a single PR's does, unless --trusted.
+    if let OnPr::Ask(prs) = &on
+        && !trusted
+    {
+        let mut others_on = Vec::new();
+        for pr in prs {
+            if !worktree::fetch_branch(&root, "origin", &pr.head, "wt: fetch the PR's branch") {
+                return Err(format!(
+                    "couldn't fetch origin's {}, the branch of {}, an open PR that closes {repo}#{number}",
+                    pr.head, pr.url
+                ));
+            }
+            let fetched = format!("refs/remotes/origin/{}", pr.head);
+            let others = others_on_branch(false, &path, Some((&root, &fetched)))?;
+            if !others.is_empty() {
+                others_on.push(format!("{} ({})", pr.url, others.join(", ")));
+            }
+        }
+        if !others_on.is_empty() {
+            refused_in_autopilot("an open PR closing it holds someone else's commits");
+            return Err(format!(
+                "open PRs of yours close {repo}#{number}, and some have commits beyond the default branch by someone else: {}, whose CLAUDE.md, settings and hooks Claude would load.\n\
+                 Read them, then run it again with --trusted to choose among them as your own.",
+                others_on.join("; ")
+            ));
+        }
+    }
     // The PR's branch checked out already (a worktree `wtb` made, or one an
     // earlier title named) is that worktree's work, reused rather than
     // refused by git once the issue is claimed; in the main clone it is
@@ -303,12 +303,20 @@ pub fn run(
         }
         path = held;
     }
-    eprintln!("Issue:    {} {}", issue.reference(), issue.title);
-    if let OnPr::Continue(pr) = &on {
-        eprintln!("PR:       {}", pr.url);
-    }
-    eprintln!("Branch:   {branch}");
-    eprintln!("Worktree: {}", path.display());
+    let pr_fact = match &on {
+        OnPr::Continue(pr) => Some(("PR", pr.url.clone())),
+        _ => None,
+    };
+    say_facts(
+        &[("Issue", format!("{} {}", issue.reference(), issue.title))]
+            .into_iter()
+            .chain(pr_fact)
+            .chain([
+                ("Branch", branch.clone()),
+                ("Worktree", path.display().to_string()),
+            ])
+            .collect::<Vec<_>>(),
+    );
 
     // The issue the branch is for, so a branch of the same name made for
     // another issue is refused rather than started inside its work.
@@ -394,18 +402,10 @@ pub fn run(
             // Someone else's commits on it refuse it before the claim and
             // before the local branch moves, as wt refuses any such branch,
             // unless --trusted.
-            if !trusted && !(path.exists() && crate::trust::listed(&paths::home(), &path)) {
-                let others = crate::trust::others_on(&root, &fetched, None)?;
-                if !others.is_empty() {
-                    refused_in_autopilot(&format!("{} holds someone else's commits", pr.head));
-                    return Err(format!(
-                        "{}, the branch of {}, has commits beyond the default branch by someone else ({}), whose CLAUDE.md, settings and hooks Claude would load, so Claude isn't started there.\n\
-                         Read them, then run it again with --trusted to open it as your own.",
-                        pr.head,
-                        pr.url,
-                        others.join(", ")
-                    ));
-                }
+            let others = others_on_branch(trusted, &path, Some((&root, &fetched)))?;
+            if !others.is_empty() {
+                refused_in_autopilot(&format!("{} holds someone else's commits", pr.head));
+                refuse_others(&format!("{}, the branch of {},", pr.head, pr.url), &others)?;
             }
             fetched
         }
@@ -489,7 +489,17 @@ pub fn run(
         OnPr::Continue(pr) => Some(("origin", pr.head.as_str())),
         _ => None,
     };
-    make_worktree(&root, &path, &branch, "issue", &cut_from, tracks)?;
+    make_worktree(
+        &root,
+        &path,
+        &branch,
+        "issue",
+        "wt",
+        worktree::Start {
+            at: Some(&cut_from),
+            tracks,
+        },
+    )?;
     *made = true;
     let on_its_pr = matches!(on, OnPr::Continue(_));
     let recorded = (|| {
@@ -509,8 +519,7 @@ pub fn run(
         // else's commits, would have Claude load what they put there; one
         // cut now from the default branch has only what its start has.
         if (reused || on_its_pr)
-            && !trusted
-            && let Err(why) = crate::trust::branch_yours_or_listed(&paths::home(), &path)
+            && let Err(why) = check_branch(trusted, &path)
         {
             refused_in_autopilot(&format!("{branch} holds someone else's commits"));
             return Err(why);

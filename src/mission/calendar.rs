@@ -251,7 +251,7 @@ pub fn notes_naming(dir: &Path, title: &str, refs: &[String]) -> Vec<NoteLine> {
             let mut plan = None;
             let mut needs_choice = false;
             // A sub-item and what is under it are passed over: a plan
-            // there is the sub-item's (as worktree_from_note::own_plan).
+            // there is the sub-item's (as crate::tickets::notes::own_plan).
             let mut sub: Option<usize> = None;
             for l in under {
                 let at = l.len() - l.trim_start().len();
