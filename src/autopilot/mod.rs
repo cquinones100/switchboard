@@ -125,59 +125,25 @@ pub fn opening() -> crate::mission::Opening {
     }
 }
 
-/// M-p's command, the one way to set the mode up or change it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
-    /// "Autopilot: work a note": with the mode off, which note, how
-    /// many tabs at once, the most open and a spend limit, then on; with it
-    /// on, its board, whose menu changes or stops it.
-    WorkNote,
+/// The names of its commands, as keys.json binds them.
+pub mod commands {
+    pub const WORK_NOTE_CONTINUOUSLY: &str = "work-note-continuously";
 }
 
-impl Command {
-    pub const ALL: [Command; 1] = [Command::WorkNote];
-
-    /// Its name in keys.json.
-    pub fn name(self) -> &'static str {
-        match self {
-            Command::WorkNote => "work-note-continuously",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Command> {
-        Command::ALL.into_iter().find(|c| c.name() == name)
-    }
-
-    /// What it does, as tmux.conf described its binding.
-    pub fn about(self) -> &'static str {
-        match self {
-            Command::WorkNote => {
-                "Autopilot: work a note: keep tabs working through a note's checklist with wt, the next opened as each lands"
-            }
-        }
-    }
-
-    /// More on what it does than `about`, for the palette's preview of the chosen command.
-    pub fn detail(self) -> &'static str {
-        match self {
-            Command::WorkNote => {
-                "Asked from a pane in the note's repository, it asks which note, the branch to land on, how many tabs work at once and a spend limit. Those are its settings box, which starts it. While it is on, it opens mission control on the mode's board and nothing over it: its menu (m) changes or stops it, and opens the settings box."
-            }
-        }
-    }
-
-    /// tmux.conf's tags.
-    pub fn tags(self) -> &'static [&'static str] {
-        match self {
-            Command::WorkNote => &["notes", "worktree", "autopilot"],
-        }
-    }
-
-    /// Its key by default: none, as tmux.conf bound it in the palette's
-    /// table alone.
-    pub fn key(self) -> Option<&'static str> {
-        None
-    }
+/// Its commands, for the palette and keys.json, each with its key by
+/// default.
+pub fn manifest() -> switchboard_plugin_api::Manifest {
+    use commands::*;
+    switchboard_plugin_api::Manifest::new("autopilot", "")
+        .palette(
+            WORK_NOTE_CONTINUOUSLY,
+            "Autopilot: work a note: keep tabs working through a note's checklist with wt, the next opened as each lands",
+            "Asked from a pane in the note's repository, it asks which note, the branch to land on, how many tabs work at once and a spend limit. Those are its settings box, which starts it. While it is on, it opens mission control on the mode's board and nothing over it: its menu (m) changes or stops it, and opens the settings box.",
+            &["notes", "worktree", "autopilot"],
+            None,
+        )
+        // It opens mission control on its view.
+        .in_mission(switchboard_plugin_api::When::Always)
 }
 
 /// What the work done off the server's task answers with

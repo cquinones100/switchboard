@@ -126,52 +126,21 @@ pub enum RoutinesEvent {
     },
 }
 
-/// The commands for the palette, `mux::keys::Action::Routines`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Command {
-    /// "New routine": the routine's box.
-    New,
+/// The names of its commands, as keys.json binds them.
+pub mod commands {
+    pub const NEW_ROUTINE: &str = "new-routine";
 }
 
-impl Command {
-    pub const ALL: [Command; 1] = [Command::New];
-
-    /// Its name in keys.json.
-    pub fn name(self) -> &'static str {
-        match self {
-            Command::New => "new-routine",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Command> {
-        Command::ALL.into_iter().find(|c| c.name() == name)
-    }
-
-    pub fn about(self) -> &'static str {
-        match self {
-            Command::New => {
-                "New routine: a prompt of yours run on a schedule by a headless Claude, opening no tab"
-            }
-        }
-    }
-
-    /// More on what it does, for the palette's preview.
-    pub fn detail(self) -> &'static str {
-        match self {
-            Command::New => {
-                "Asks its name, its directory, when it runs (weekdays at 8:45, every 30m 9-6, nov 20 3pm), the tools a run may use, what to do when the computer slept, and the prompt added to Claude's system prompt. Mission control's Routines view lists them. Settings' \"Routines\" (routines)."
-            }
-        }
-    }
-
-    pub fn tags(self) -> &'static [&'static str] {
-        match self {
-            Command::New => &["routines", "claude", "schedule"],
-        }
-    }
-
-    /// Its key by default: none, the palette's alone.
-    pub fn key(self) -> Option<&'static str> {
-        None
-    }
+/// Its commands, for the palette and keys.json, each with its key by
+/// default.
+pub fn manifest() -> switchboard_plugin_api::Manifest {
+    use commands::*;
+    switchboard_plugin_api::Manifest::new("routines", "")
+        .palette(
+            NEW_ROUTINE,
+            "New routine: a prompt of yours run on a schedule by a headless Claude, opening no tab",
+            "Asks its name, its directory, when it runs (weekdays at 8:45, every 30m 9-6, nov 20 3pm), the tools a run may use, what to do when the computer slept, and the prompt added to Claude's system prompt. Mission control's Routines view lists them. Settings' \"Routines\" (routines).",
+            &["routines", "claude", "schedule"],
+            None,
+        )
 }

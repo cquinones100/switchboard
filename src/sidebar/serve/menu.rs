@@ -16,7 +16,7 @@
 
 use super::super::model::{self, Rules, Stage};
 use super::super::render::{self, Owner};
-use crate::extras::Command as Extra;
+use crate::extras::commands::{NOTIFICATIONS, SIDEBAR_ALL, SIDEBAR_REPO};
 use crate::mission::TabMenuFrom;
 use crate::mux::TabId;
 use crate::mux::keys::Action;
@@ -347,19 +347,19 @@ impl Server {
         if settings::is_on(Key::SIDEBAR_REPO_FILTER) {
             list.push((
                 "Filter the sidebar to a repository…".into(),
-                Act::Run(Action::Extra(Extra::SidebarRepo)),
+                Act::Run(Action::part(SIDEBAR_REPO)),
             ));
             if self.sidebar_repo(session).is_some() {
                 list.push((
                     "Show every repository".into(),
-                    Act::Run(Action::Extra(Extra::SidebarAll)),
+                    Act::Run(Action::part(SIDEBAR_ALL)),
                 ));
             }
         }
         if !self.sidebar_notices().is_empty() {
             list.push((
                 "Go to the notifications".into(),
-                Act::Run(Action::Extra(Extra::Notifications)),
+                Act::Run(Action::part(NOTIFICATIONS)),
             ));
             list.push(("Dismiss every notification shown".into(), Act::DismissAll));
         }

@@ -96,10 +96,10 @@ impl Shown {
     pub fn action(self) -> Action {
         match self {
             Shown::Claude => Action::FocusClaude,
-            Shown::Diff => Action::Diff(crate::diff::Command::Diff),
-            Shown::Pr => Action::View(crate::views::Command::PrView),
-            Shown::Ticket => Action::View(crate::views::Command::TicketView),
-            Shown::Note => Action::Notes(crate::notes::serve::Command::Beside),
+            Shown::Diff => Action::part(crate::diff::commands::DIFF),
+            Shown::Pr => Action::part(crate::views::commands::PR_VIEW),
+            Shown::Ticket => Action::part(crate::views::commands::TICKET_VIEW),
+            Shown::Note => Action::part(crate::notes::serve::commands::BESIDE),
         }
     }
 
@@ -835,7 +835,7 @@ mod tests {
         assert_eq!(Shown::Claude.action(), Action::FocusClaude);
         assert_eq!(
             Shown::Note.action(),
-            Action::Notes(crate::notes::serve::Command::Beside)
+            Action::part(crate::notes::serve::commands::BESIDE)
         );
     }
 

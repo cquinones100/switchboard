@@ -31,12 +31,12 @@ use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use super::AutopilotEvent;
 use super::line::{self, Act, Summary};
 use super::mode::{self, Mode, Sources, note_title};
 use super::pilot::{Job, Keep, Kept, Mark};
 use super::place::{Mine, in_main_clone, in_worktree_of};
 use super::settings_box::{self, Context, Fields, Part, SettingsBox};
-use super::{AutopilotEvent, Command};
 use crate::agent::State;
 use crate::cmd::worktree_from_note::{self, Item};
 use crate::diff::in_place::PARKED_PANE;
@@ -598,23 +598,13 @@ impl FieldsCheck {
 }
 
 impl crate::mux::part::Part for Autopilot {
-    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        crate::autopilot::Command::ALL
-            .into_iter()
-            .map(crate::mux::keys::Action::Autopilot)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        super::manifest()
     }
 
-    fn run(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        pane: Option<crate::mux::PaneId>,
-    ) {
-        if let crate::mux::keys::Action::Autopilot(command) = action {
-            self.command(ctx, client, command, pane);
+    fn run(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str, pane: Option<PaneId>) {
+        if name == super::commands::WORK_NOTE_CONTINUOUSLY {
+            self.work_note_command(ctx, client, pane);
         }
     }
 
@@ -640,35 +630,25 @@ impl Autopilot {
     /// Autopilot view, which shows the mode while it is on (its menu and
     /// settings box a key or a click away there, nothing opened over it),
     /// else its settings box to set the mode up.
-    pub fn command(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: ClientId,
-        command: Command,
-        pane: Option<PaneId>,
-    ) {
-        match command {
-            Command::WorkNote => {
-                let dir = pane
-                    .and_then(|p| ctx.pane(p))
-                    .and_then(|s| s.pane.cwd())
-                    .unwrap_or_else(paths::home);
-                let off = !settings::is_on(Key::AUTOPILOT);
-                ctx.when_back::<Autopilot>(move |ctx| {
-                    ctx.open_mission(client, super::opening());
-                    if off {
-                        ctx.mission_note(client, "Autopilot is off in Settings (Autopilot)".into());
-                    }
-                });
-                if off {
-                    return;
-                }
-                if Mode::read(&paths::state_dir()).on {
-                    return;
-                }
-                self.autopilot_box(ctx, client, Some(dir), None, Part::Note);
+    fn work_note_command(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
+        let dir = pane
+            .and_then(|p| ctx.pane(p))
+            .and_then(|s| s.pane.cwd())
+            .unwrap_or_else(paths::home);
+        let off = !settings::is_on(Key::AUTOPILOT);
+        ctx.when_back::<Autopilot>(move |ctx| {
+            ctx.open_mission(client, super::opening());
+            if off {
+                ctx.mission_note(client, "Autopilot is off in Settings (Autopilot)".into());
             }
+        });
+        if off {
+            return;
         }
+        if Mode::read(&paths::state_dir()).on {
+            return;
+        }
+        self.autopilot_box(ctx, client, Some(dir), None, Part::Note);
     }
 
     /// Notes' M-p, the repository picked (`Autopilot::work_note`): mission

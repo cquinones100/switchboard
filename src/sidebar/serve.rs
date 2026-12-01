@@ -27,6 +27,7 @@ use super::render::{self, Notice, Owner, View};
 use super::walk::{Next, Place, Stop, Why};
 use super::{Drawn, PaneRead, SidebarEvent, claude, config, notices, text};
 use crate::agent::State;
+use crate::extras::commands::{GO_TO_TAB, PANE_NAV, SIDEBAR_DEFAULT_WIDTH};
 use crate::facts::{Merge, Method, PrState};
 use crate::mission::TabMenuFrom;
 use crate::mux::compose::colors;
@@ -1864,19 +1865,16 @@ impl Server {
             | Action::Detach
             | Action::ResetTips
             | Action::TogglePin
-            | Action::CopyReply
-            // C-w's next key moves from the sidebar, and Go to a tab by number keeps
-            // the cursor in a sidebar, as M-1 to M-9 do (src/extras); the
-            // sidebar's own width reset leaves its filter and selection.
-            | Action::Extra(
-                crate::extras::Command::PaneNav
-                | crate::extras::Command::GoToTab
-                | crate::extras::Command::SidebarDefaultWidth,
-            ) => {
-                (false, true)
-            }
+            | Action::CopyReply => (false, true),
             _ => {
-                self.sidebar_leave(&session);
+                // C-w's next key moves from the sidebar, and Go to a tab by
+                // number keeps the cursor in a sidebar, as M-1 to M-9 do
+                // (src/extras); the sidebar's own width reset leaves its
+                // filter and selection.
+                let stays = [PANE_NAV, GO_TO_TAB, SIDEBAR_DEFAULT_WIDTH].map(Action::part);
+                if !stays.contains(action) {
+                    self.sidebar_leave(&session);
+                }
                 (false, true)
             }
         }

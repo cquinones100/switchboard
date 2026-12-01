@@ -216,22 +216,24 @@ impl Part for Phone {
         ctx.send_later(SETTLE, To::<Phone>::event(PhoneEvent::Publish));
     }
 
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        super::Command::ALL
-            .into_iter()
-            .map(crate::mux::keys::Action::Phone)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        super::manifest()
     }
 
+    /// Runs `switchboard phone`'s subcommand for the command.
     fn run(
         &mut self,
-        _ctx: &mut dyn Ctx,
-        _client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        _pane: Option<PaneId>,
+        _: &mut dyn Ctx,
+        _: crate::mux::server::ClientId,
+        name: &str,
+        _: Option<PaneId>,
     ) {
-        if let crate::mux::keys::Action::Phone(command) = action {
-            command.run();
+        use super::commands::*;
+        match name {
+            PHONE_APP => app("start"),
+            STOP_PHONE_APP => app("stop"),
+            TEST_PHONE_PUSH => app("test"),
+            _ => {}
         }
     }
 }

@@ -41,11 +41,11 @@ impl Beside {
     /// What a click on it does, and the action whose key it shows.
     pub fn action(self) -> Action {
         match self {
-            Beside::Note => Action::Notes(crate::notes::serve::Command::Beside),
+            Beside::Note => Action::part(crate::notes::serve::commands::BESIDE),
             Beside::Split => Action::Split(Direction::Right),
-            Beside::Pr => Action::View(crate::views::Command::PrView),
-            Beside::Ticket => Action::View(crate::views::Command::TicketView),
-            Beside::Link => Action::View(crate::views::Command::ReadLink),
+            Beside::Pr => Action::part(crate::views::commands::PR_VIEW),
+            Beside::Ticket => Action::part(crate::views::commands::TICKET_VIEW),
+            Beside::Link => Action::part(crate::views::commands::READ_LINK),
         }
     }
 

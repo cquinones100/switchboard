@@ -27,8 +27,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::Direction;
+use switchboard_plugin_api::PaletteCommand;
+
 use super::input::Key;
+use super::{Direction, part};
 
 /// What a key does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,16 +166,10 @@ pub enum Action {
     /// The tab closed most recently opened again, as a browser's
     /// Cmd-Shift-T does (M-T; src/usage/serve.rs's `reopen_last`).
     ReopenLastTab,
-    /// What the views do: M-v, M-i, M-r, M-l, M-S-f, M-u and the
-    /// link commands (src/views).
-    View(crate::views::Command),
-    /// What the diff does: M-d, and the palette's commands for a tool in a
-    /// pane's place and for the diff open in it (src/diff).
-    Diff(crate::diff::Command),
-    /// M-p's "Update Switchboard" and "Run Switchboard's setup" (src/update).
-    Update(crate::update::Command),
-    /// M-p's "Sync your Switchboard files now" (src/files).
-    Files(crate::files::serve::Command),
+    /// A part's command, by its name: the views', the diff's, Notes', the
+    /// extras' and the rest, each declared in its part's manifest
+    /// (src/mux/part/).
+    Part(String),
     /// Build the checkout a build from a clone came from, then restart the
     /// server on it when it is new, keeping every pane, tab and terminal
     /// attached (src/mux/latest.rs, src/mux/upgrade.rs).
@@ -190,23 +186,25 @@ pub enum Action {
     /// The menu a right click would open, for what is chosen: the
     /// sidebar's row, mission control's item (S-F10).
     ContextMenu,
-    /// Notes in the workspace: M-N, M-e, a note's tab and a tab's note
-    /// (src/notes/serve.rs).
-    Notes(crate::notes::serve::Command),
-    /// The rest of tmux.conf's keys and M-p's commands: C-w, renaming
-    /// the tab, mission control on a view and the rest (src/extras).
-    Extra(crate::extras::Command),
-    /// Autopilot (src/autopilot).
-    Autopilot(crate::autopilot::Command),
-    /// Routines (src/routines).
-    #[cfg(feature = "routines")]
-    Routines(crate::routines::Command),
-    /// The phone app (src/phone).
-    #[cfg(feature = "phone")]
-    Phone(crate::phone::Command),
+}
+
+/// The palette command a part declares under `name`, and what the name adds
+/// to its family's, for one made at run time.
+fn declared(name: &str) -> Option<(&'static PaletteCommand, &str)> {
+    let (_, command) = part::command(name)?;
+    let rest = match command.name.ends_with(':') {
+        true => &name[command.name.len()..],
+        false => "",
+    };
+    Some((command, rest))
 }
 
 impl Action {
+    /// A part's command, by its name.
+    pub fn part(name: &str) -> Action {
+        Action::Part(name.to_string())
+    }
+
     /// An action from its name in keys.json: `select-pane-left`,
     /// `prev-tab`, `next-tab`, `last-tab`, `select-tab-3`, `new-tab`,
     /// `split-right`, `close-pane`, `zoom`, `resize-left-5`, `detach`,
@@ -218,23 +216,10 @@ impl Action {
     /// `work-on-tickets`, `work-on-branch`, `work-on-pr`, `work-on-note`,
     /// `continue-shaping`, `shape-note`, `shape-new-ticket`, `pr-image`,
     /// `ticket-image`, `mission-control`, `find-tab`,
-    /// `revive-worktree`, `settings`, `remind-tab`, `tab-title`, `reopen-last-tab`, and the views' (`pr-view`,
-    /// `ticket-view`, `open-pr`, `open-repo`, `open-ticket`, `failing-checks`,
-    /// `resolve-conflicts`,
-    /// `search-everything`, `search-tabs`, `search-notes`, `search-linear`,
-    /// `search-github`, `search-slack`, `read-link`, `open-link-being-read`,
-    /// `open-merge-queue`, `open-linear-project`, `copy-ticket-id`,
-    /// `copy-ticket-url`, `copy-pr-number`, `copy-pr-url`,
-    /// `clear-image-cache`), updates' (`update-switchboard`, `run-setup`),
-    /// `upgrade`,
-    /// Notes' (`notes`, `notes-beside`, `note-tab`, `choose-tab-note`,
-    /// `attach-note`), and
-    /// the extras'
-    /// (`rename-tab`, `go-to-tab`, `pane-nav`, `mission-<view>`,
-    /// `notifications`, `habits-report`, `send-reply`, `update-main`,
-    /// `check-setup`, `setup-part`,
-    /// `open-pr-number`, `open-ticket-id`, `aws-login`), and
-    /// `work-note-continuously`.
+    /// `revive-worktree`, `settings`, `remind-tab`, `tab-title`,
+    /// `reopen-last-tab`, `upgrade`, and every part's commands, by the
+    /// names their manifests declare (a former one read as the command it
+    /// names now).
     pub fn parse(name: &str) -> Option<Action> {
         let dir = |d: &str| match d {
             "left" => Some(Direction::Left),
@@ -243,17 +228,8 @@ impl Action {
             "down" => Some(Direction::Down),
             _ => None,
         };
-        // A part's command, by its name (src/mux/part/).
-        if let Some((_, action)) = super::part::commands()
-            .iter()
-            .find(|(_, a)| a.name() == name)
-        {
-            return Some(action.clone());
-        }
-        // The names no list holds: a plugin's view (`mission-plugin:<name>`)
-        // and the views' former names, which keys.json may still bind.
-        if let Some(command) = crate::extras::Command::parse(name) {
-            return Some(Action::Extra(command));
+        if let Some((command, rest)) = declared(name) {
+            return Some(Action::Part(command.name.clone() + rest));
         }
         Some(match name {
             "prev-tab" => Action::PrevTab,
@@ -396,22 +372,12 @@ impl Action {
             Action::TabTitle => "tab-title".into(),
             Action::TabPrs => "tab-prs".into(),
             Action::ReopenLastTab => "reopen-last-tab".into(),
-            Action::View(command) => command.name().into(),
-            Action::Diff(command) => command.name().into(),
-            Action::Update(command) => command.name().into(),
-            Action::Files(command) => command.name().into(),
+            Action::Part(name) => name.clone(),
             Action::Upgrade => "upgrade".into(),
             Action::HideBuildRow => "hide-build-row".into(),
             Action::RestoreLayout => "restore-layout".into(),
             Action::KeepAwake => "keep-awake".into(),
             Action::ContextMenu => "context-menu".into(),
-            Action::Notes(command) => command.name().into(),
-            Action::Extra(command) => command.name(),
-            Action::Autopilot(command) => command.name().into(),
-            #[cfg(feature = "routines")]
-            Action::Routines(command) => command.name().into(),
-            #[cfg(feature = "phone")]
-            Action::Phone(command) => command.name().into(),
         }
     }
 
@@ -512,10 +478,9 @@ impl Action {
             Action::TabTitle => "Show this tab's full title".into(),
             Action::TabPrs => "Show another of this tab's PRs".into(),
             Action::ReopenLastTab => "Reopen the most recently closed tab".into(),
-            Action::View(command) => command.about().into(),
-            Action::Diff(command) => command.about().into(),
-            Action::Update(command) => command.about().into(),
-            Action::Files(command) => command.about().into(),
+            Action::Part(name) => declared(name)
+                .map(|(c, rest)| c.about.replace("{}", rest))
+                .unwrap_or_default(),
             Action::Upgrade => "Restart Switchboard on the latest main".into(),
             Action::HideBuildRow => "Hide the restart's progress".into(),
             Action::RestoreLayout => "Restore the layout from before the last start".into(),
@@ -525,13 +490,6 @@ impl Action {
             Action::ContextMenu => {
                 "Open the menu a right click would, for what is chosen: the sidebar's row, mission control's item".into()
             }
-            Action::Notes(command) => command.about().into(),
-            Action::Extra(command) => command.about(),
-            Action::Autopilot(command) => command.about().into(),
-            #[cfg(feature = "routines")]
-            Action::Routines(command) => command.about().into(),
-            #[cfg(feature = "phone")]
-            Action::Phone(command) => command.about().into(),
         }
     }
 
@@ -702,10 +660,9 @@ impl Action {
             Action::ReopenLastTab => {
                 "In its directory, with its name and its Claude resumed, as the Reopen view reopens one; pressed again, the one closed before. Off in Settings (reopen_tab_key), M-T shows the tab's full title.".into()
             }
-            Action::View(command) => command.detail().into(),
-            Action::Diff(command) => command.detail().into(),
-            Action::Update(command) => command.detail().into(),
-            Action::Files(command) => command.detail().into(),
+            Action::Part(name) => declared(name)
+                .map(|(c, rest)| c.detail.replace("{}", rest))
+                .unwrap_or_default(),
             Action::Upgrade => {
                 "Builds the checkout the running binary came from, then the server runs the new build in its own process, handing it every pane, so nothing in a pane ends.".into()
             }
@@ -721,20 +678,18 @@ impl Action {
             Action::ContextMenu => {
                 "The context-menu key of desktops and browsers. In the sidebar it opens the chosen row's menu, as m there does; in mission control the chosen item's, as Enter does, or the view's, as m does; in a pane the key goes on to the pane's program.".into()
             }
-            Action::Notes(command) => command.detail().into(),
-            Action::Extra(command) => command.detail().into(),
-            Action::Autopilot(command) => command.detail().into(),
-            #[cfg(feature = "routines")]
-            Action::Routines(command) => command.detail().into(),
-            #[cfg(feature = "phone")]
-            Action::Phone(command) => command.detail().into(),
         }
     }
 
     /// What it is about, as tmux.conf's `#tags`: matched in the palette as
     /// any other word, and shown dimmed.
-    pub fn tags(&self) -> &'static [&'static str] {
-        match self {
+    pub fn tags(&self) -> Vec<&'static str> {
+        let tags: &[&str] = match self {
+            Action::Part(name) => {
+                return declared(name)
+                    .map(|(c, _)| c.tags.iter().map(String::as_str).collect())
+                    .unwrap_or_default();
+            }
             Action::SelectPane(_) => &["panes", "navigate"],
             Action::PrevTab
             | Action::NextTab
@@ -791,10 +746,6 @@ impl Action {
             Action::TabTitle => &["tabs"],
             Action::TabPrs => &["pr", "github", "tabs"],
             Action::ReopenLastTab => &["tabs", "reopen", "closed"],
-            Action::View(command) => command.tags(),
-            Action::Diff(command) => command.tags(),
-            Action::Update(command) => command.tags(),
-            Action::Files(command) => command.tags(),
             // "build" and "disk" from its old name, "on the latest build on disk".
             Action::Upgrade => &[
                 "switchboard",
@@ -808,14 +759,8 @@ impl Action {
             Action::RestoreLayout => &["tabs", "restore", "restart", "layout"],
             Action::KeepAwake => &["system", "sleep", "awake"],
             Action::ContextMenu => &["mouse", "menus"],
-            Action::Notes(command) => command.tags(),
-            Action::Extra(command) => command.tags(),
-            Action::Autopilot(command) => command.tags(),
-            #[cfg(feature = "routines")]
-            Action::Routines(command) => command.tags(),
-            #[cfg(feature = "phone")]
-            Action::Phone(command) => command.tags(),
-        }
+        };
+        tags.to_vec()
     }
 
     /// What a key bound to it does when pressed: with Settings'
@@ -853,7 +798,9 @@ impl Action {
             {
                 return None;
             }
-            Action::Extra(command) if !command.in_palette() => return None,
+            Action::Part(name) if !declared(name).is_some_and(|(c, _)| part::holds(&c.listed)) => {
+                return None;
+            }
             _ => self.about(),
         };
         let tags = self
@@ -869,10 +816,8 @@ impl Action {
     /// opened over mission control runs it there rather than closing it
     /// first.
     pub fn in_mission(&self) -> bool {
-        use crate::extras::Command as Extra;
         match self {
-            // Off, the Keys view's key goes on to the pane instead.
-            Action::Extra(Extra::Keys) => crate::settings::is_on(crate::settings::Key::VIEW_KEYS),
+            Action::Part(name) => declared(name).is_some_and(|(c, _)| part::holds(&c.in_mission)),
             // A view is a place on the trail: a step decides whether it
             // closes (onto a tab), as M-{, M-} and M-Tab do over it. Off,
             // they go to a tab beside, closing it first.
@@ -885,27 +830,8 @@ impl Action {
                     | Action::Settings
                     | Action::FindTab
                     | Action::ReviveWorktree
-                    | Action::Extra(Extra::Mission(_))
-                    | Action::Extra(Extra::MissionViews)
-                    | Action::Extra(Extra::TabTrail)
-                    // The sidebar's width, which mission control's list shares.
-                    | Action::Extra(Extra::SidebarDefaultWidth)
-                    | Action::Autopilot(_)
                     | Action::ContextMenu
             ),
-        }
-    }
-
-    /// The key a part's command is bound to by default: the views', the
-    /// diff's, Notes' and the rest's own; autopilot's, routines', updates'
-    /// and your files' commands are the palette's alone.
-    pub fn default_key(&self) -> Option<&'static str> {
-        match self {
-            Action::View(c) => c.key(),
-            Action::Diff(c) => c.key(),
-            Action::Notes(c) => c.key(),
-            Action::Extra(c) => c.key(),
-            _ => None,
         }
     }
 
@@ -938,12 +864,12 @@ impl Action {
             Action::KeepAwake,
         ]
         .into_iter()
-        // The parts' commands no key is bound to by default.
+        // The parts' commands no key is bound to by default, but for a
+        // family of them made at run time.
         .chain(
-            super::part::commands()
-                .iter()
-                .map(|(_, a)| a.clone())
-                .filter(|a| a.default_key().is_none()),
+            part::commands()
+                .filter(|c| c.key.is_none() && !c.name.ends_with(':'))
+                .map(|c| Action::part(&c.name)),
         )
         .collect()
     }
@@ -1016,9 +942,9 @@ impl Default for Bindings {
         bind("M-o", ReviveWorktree);
         bind("M-T", ReopenLastTab);
         // The parts' commands their keys bind by default (src/mux/part/).
-        for (_, action) in super::part::commands() {
-            if let Some(k) = action.default_key() {
-                bind(k, action.clone());
+        for command in part::commands() {
+            if let Some(k) = &command.key {
+                bind(k, Action::part(&command.name));
             }
         }
         let mut prefix = HashMap::new();
@@ -1047,7 +973,11 @@ impl Default for Bindings {
         pbind("p", PrevTab);
         pbind("l", LastTab);
         pbind("w", FindTab);
-        pbind(",", Extra(crate::extras::Command::RenameTab));
+        for command in part::commands() {
+            if let Some(k) = &command.prefix_key {
+                pbind(k, Action::part(&command.name));
+            }
+        }
         pbind("&", CloseTab);
         pbind("o", NextPane);
         pbind(";", LastPane);
@@ -1218,18 +1148,9 @@ mod tests {
             Action::ShapeNewTicket,
             Action::PrImage,
             Action::TicketImage,
-            Action::View(crate::views::Command::PrView),
-            Action::View(crate::views::Command::OpenLinkRead),
-            Action::Diff(crate::diff::Command::Diff),
-            Action::Notes(crate::notes::serve::Command::Beside),
-            Action::Notes(crate::notes::serve::Command::NoteTab),
-            Action::Extra(crate::extras::Command::GoToTab),
-            Action::Extra(crate::extras::Command::Mission(
-                crate::mission::ViewId::LANDING,
-            )),
-            Action::Autopilot(crate::autopilot::Command::WorkNote),
-            #[cfg(feature = "routines")]
-            Action::Routines(crate::routines::Command::New),
+            Action::part("pr-view"),
+            Action::part("mission-landing"),
+            Action::part("mission-plugin:deploys"),
         ] {
             assert_eq!(Action::parse(&a.name()), Some(a));
         }
@@ -1302,10 +1223,9 @@ mod tests {
 
     #[test]
     fn the_views_menu_and_the_trail_run_over_mission_control() {
-        use crate::extras::Command as Extra;
-        assert!(Action::Extra(Extra::MissionViews).in_mission());
+        assert!(Action::part("mission-views").in_mission());
         // A view is a place on the trail, so listing it closes nothing.
-        assert!(Action::Extra(Extra::TabTrail).in_mission());
+        assert!(Action::part("tab-trail").in_mission());
     }
 
     #[test]
@@ -1327,5 +1247,89 @@ mod tests {
             "Go to a tab by number (M-1 to M-9, then more digits for a tab past 9)"
         );
         assert_eq!(Action::SelectTab(4).palette_note(), None);
+    }
+}
+
+#[cfg(test)]
+mod declared {
+    use super::*;
+
+    /// Each setting a command's listing or running in mission control waits
+    /// on is a setting, and each view one mission control has, so a name
+    /// misspelled never hides a command or keeps it out of mission control.
+    #[test]
+    fn every_when_names_a_setting_or_a_view() {
+        use switchboard_plugin_api::When;
+        let slugs: Vec<String> = crate::mission::ViewId::BUILT_IN
+            .iter()
+            .map(|v| v.slug())
+            .collect();
+        for command in part::commands() {
+            for when in [&command.listed, &command.in_mission] {
+                match when {
+                    When::Settings(names) => {
+                        for name in names {
+                            assert!(
+                                crate::settings::Key::ALL.iter().any(|k| k.as_str() == name),
+                                "{name}"
+                            );
+                        }
+                    }
+                    When::View(slug) => assert!(slugs.contains(slug), "{slug}"),
+                    When::Always | When::Never => {}
+                }
+            }
+        }
+    }
+
+    /// Every command as the palette and keys.json had it before the parts
+    /// declared their commands in their manifests: its name, about, detail,
+    /// tags and keys, and what the former names and a plugin's view read as.
+    #[test]
+    fn every_command_is_as_it_was() {
+        let defaults = Bindings::default();
+        let keys = |a: &Action| {
+            let root = defaults.root.iter().filter(|(_, b)| *b == a);
+            let prefix = defaults.prefix.iter().filter(|(_, b)| *b == a);
+            let mut keys: Vec<String> = root
+                .map(|(k, _)| k.notation())
+                .chain(prefix.map(|(k, _)| format!("prefix {}", k.notation())))
+                .collect();
+            keys.sort();
+            keys.join(" ")
+        };
+        let mut actions = Action::palette_only();
+        actions.extend(
+            defaults
+                .root
+                .values()
+                .chain(defaults.prefix.values())
+                .cloned(),
+        );
+        let mut seen = HashSet::new();
+        let mut lines: Vec<String> = actions
+            .into_iter()
+            .filter(|a| seen.insert(a.name()))
+            .map(|a| {
+                let (about, detail, tags) = (a.about(), a.detail(), a.tags().join(" "));
+                format!("{}\t{about}\t{detail}\t{tags}\t{}", a.name(), keys(&a))
+            })
+            .collect();
+        for name in [
+            "mission-merge-queues",
+            "mission-closed",
+            "mission-sessions",
+            "mission-plugin:deploys",
+        ] {
+            let a = Action::parse(name).unwrap();
+            let (about, detail, tags) = (a.about(), a.detail(), a.tags().join(" "));
+            lines.push(format!(
+                "{name}\t-> {}\t{about}\t{detail}\t{tags}",
+                a.name()
+            ));
+        }
+        lines.sort();
+        let before: Vec<&str> = include_str!("commands_before.tsv").lines().collect();
+        assert_eq!(lines, before);
     }
 }

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::Routines;
 use super::routine::{self, Routine, Run};
 use super::schedule::{Schedule, clock_words};
-use super::{Command, LATE_BY, Live, Outcome, RoutinesEvent, SLEPT_AFTER, WhenMissed, headless};
+use super::{LATE_BY, Live, Outcome, RoutinesEvent, SLEPT_AFTER, WhenMissed, headless};
 use crate::items::{Item, State as ItemState};
 use crate::mux::TabId;
 use crate::mux::part::{Ctx, CtxExt, Part};
@@ -99,23 +99,19 @@ fn clock_at(at: i64) -> String {
 }
 
 impl Part for Routines {
-    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        crate::routines::Command::ALL
-            .into_iter()
-            .map(crate::mux::keys::Action::Routines)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        super::manifest()
     }
 
     fn run(
         &mut self,
         ctx: &mut dyn Ctx,
-        client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        _pane: Option<crate::mux::PaneId>,
+        client: ClientId,
+        name: &str,
+        _: Option<crate::mux::PaneId>,
     ) {
-        if let crate::mux::keys::Action::Routines(command) = action {
-            self.command(ctx, client, command);
+        if name == super::commands::NEW_ROUTINE {
+            self.new_routine(ctx, client);
         }
     }
 
@@ -726,13 +722,6 @@ impl Routines {
     }
 
     // ── What you do with them ───────────────────────────────────────────────
-
-    /// The palette's commands.
-    pub fn command(&mut self, ctx: &mut dyn Ctx, client: ClientId, command: Command) {
-        match command {
-            Command::New => self.new_routine(ctx, client),
-        }
-    }
 
     /// Whether they are on, said when they aren't.
     fn on(&mut self, ctx: &mut dyn Ctx, client: ClientId) -> bool {

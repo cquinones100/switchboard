@@ -591,13 +591,13 @@ fn actions(url: &str, verdict: Option<&ready::Verdict>) -> Vec<(String, Do)> {
     if own && verdict.is_some_and(|v| v.conflicts) {
         out.push((
             RESOLVE.to_string(),
-            Do::Press(super::Command::ResolveConflicts.name().into()),
+            Do::Press(crate::views::commands::RESOLVE_CONFLICTS.into()),
         ));
     }
     if own && verdict.is_some_and(|v| v.failing) {
         out.push((
             FAILING.to_string(),
-            Do::Press(super::Command::FailingChecks.name().into()),
+            Do::Press(crate::views::commands::FAILING_CHECKS.into()),
         ));
     }
     if SEVERAL.load(std::sync::atomic::Ordering::Relaxed) {
@@ -696,7 +696,7 @@ pub fn branch_board(copy: &Value) -> Board {
     if v.failing {
         actions.push((
             FAILING.to_string(),
-            Do::Press(super::Command::FailingChecks.name().into()),
+            Do::Press(crate::views::commands::FAILING_CHECKS.into()),
         ));
     }
     Board {
@@ -1389,14 +1389,14 @@ mod tests {
         // Opened on what it offers now, /resolve-conflicts first.
         assert_eq!(
             pager.key(key(KeyCode::Enter)),
-            pager::Act::Press(super::super::Command::ResolveConflicts.name().into())
+            pager::Act::Press(crate::views::commands::RESOLVE_CONFLICTS.into())
         );
         assert!(!pager.menu_open());
         pager.key(key(KeyCode::Char('m')));
         pager.key(key(KeyCode::Down));
         assert_eq!(
             pager.key(key(KeyCode::Enter)),
-            pager::Act::Press(super::super::Command::FailingChecks.name().into())
+            pager::Act::Press(crate::views::commands::FAILING_CHECKS.into())
         );
         pager.key(key(KeyCode::Char('m')));
         assert_eq!(pager.key(key(KeyCode::Esc)), pager::Act::Redraw);

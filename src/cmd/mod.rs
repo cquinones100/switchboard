@@ -589,10 +589,9 @@ mod tests {
             }
             for key in &manifest.keys {
                 let bound = crate::mux::part::commands()
-                    .iter()
-                    .find(|(_, a)| a.default_key() == Some(key.key.as_str()))
-                    .map(|(_, a)| a.about());
-                assert_eq!(bound.as_deref(), Some(key.about.as_str()), "{}", key.key);
+                    .find(|c| c.key.as_deref() == Some(key.key.as_str()))
+                    .map(|c| c.about.as_str());
+                assert_eq!(bound, Some(key.about.as_str()), "{}", key.key);
             }
         }
     }

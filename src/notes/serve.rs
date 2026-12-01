@@ -83,102 +83,58 @@ mod tab;
 pub use pick::list;
 pub use tab::new_tab_context;
 
-/// What Notes' keys and its palette's commands do in the server, an action
-/// of the multiplexer's (`mux::keys::Action::Notes`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Command {
-    /// M-N: to Notes, or Notes in a tab of its own.
-    Open,
-    /// M-e: Notes beside this pane, or back in its own tab.
-    Beside,
-    /// The tab for the note Notes shows (or, from `press`, the note named).
-    NoteTab,
-    /// Which note is this tab's, asked whatever it has.
-    ChooseNote,
-    /// Which tab the note Notes shows (or, from `press`, the note named)
-    /// is attached to, asked whatever tab it has.
-    AttachNote,
+/// The names of Notes' commands in the server, as keys.json binds them
+/// and the app presses them.
+pub mod commands {
+    pub const OPEN: &str = "notes";
+    pub const BESIDE: &str = "notes-beside";
+    pub const NOTE_TAB: &str = "note-tab";
+    pub const CHOOSE_NOTE: &str = "choose-tab-note";
+    pub const ATTACH_NOTE: &str = "attach-note";
 }
 
-impl Command {
-    pub const ALL: [Command; 5] = [
-        Command::Open,
-        Command::Beside,
-        Command::NoteTab,
-        Command::ChooseNote,
-        Command::AttachNote,
-    ];
-
-    /// Its name in keys.json, and what the app presses.
-    pub fn name(self) -> &'static str {
-        match self {
-            Command::Open => "notes",
-            Command::Beside => "notes-beside",
-            Command::NoteTab => "note-tab",
-            Command::ChooseNote => "choose-tab-note",
-            Command::AttachNote => "attach-note",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Command> {
-        Command::ALL.into_iter().find(|c| c.name() == name)
-    }
-
-    /// What it does, as tmux.conf described its binding.
-    pub fn about(self) -> &'static str {
-        match self {
-            Command::Open => "Go to Notes, wherever it is open, or open it in its own tab",
-            Command::Beside => "Open this tab's Notes in a pane to the right, or close it",
-            Command::NoteTab => {
-                "Open the tab for the note in Notes: the one linked to it, or a new one"
-            }
-            Command::ChooseNote => "Choose this tab's note, the one M-e shows beside it",
-            Command::AttachNote => {
-                "Attach the note in Notes to a tab, asking before it replaces a tab's note"
-            }
-        }
-    }
-
-    /// More on what it does than `about`, for the palette's preview of the chosen command.
-    pub fn detail(self) -> &'static str {
-        match self {
-            Command::Open => {
-                "Goes to the Notes in a tab of its own, or opens one at the end of the tabs, named Notes. With Settings' \"A Notes app in each tab\" off there is only one Notes, found wherever it has moved."
-            }
-            Command::Beside => {
-                "Each tab has a Notes of its own, showing the tab's note, which M-e pressed again closes; a note open in another tab shows read-only. With Settings' \"A Notes app in each tab\" off, the one Notes moves there and back to its own tab instead. Its sidebar is put away beside another tab (Settings' \"Hide the sidebar beside a tab\")."
-            }
-            Command::NoteTab => {
-                "With no tab linked, it asks which open tab is the note's, or opens a new one in a directory you pick. Notes then opens beside that tab's Claude (Settings' \"Notes beside a note's tab\")."
-            }
-            Command::ChooseNote => {
-                "The notes are ranked on the computer, those naming the tab's ticket or PR first, then those sharing words with its name. \"Keep whatever is open\" stops the question for this tab."
-            }
-            Command::AttachNote => {
-                "Lists every open tab with the note it has now, the one this note is attached to marked. A tab with none takes the note at once; one with another note asks first. The note leaves the tab it was attached to, and Notes stays where it is."
-            }
-        }
-    }
-
-    /// tmux.conf's tags.
-    pub fn tags(self) -> &'static [&'static str] {
-        match self {
-            Command::Open => &["notes", "navigate"],
-            Command::Beside => &["notes", "panes"],
-            Command::NoteTab => &["notes", "tabs", "new"],
-            Command::ChooseNote | Command::AttachNote => &["notes", "tabs"],
-        }
-    }
-
-    /// The key tmux.conf bound it to, or `None` for one only in the palette.
-    pub fn key(self) -> Option<&'static str> {
-        match self {
-            Command::Open => Some("M-N"),
-            Command::Beside => Some("M-e"),
-            _ => None,
-        }
-    }
+/// Its commands, for the palette and keys.json, each with its key by
+/// default.
+pub fn manifest() -> switchboard_plugin_api::Manifest {
+    use commands::*;
+    switchboard_plugin_api::Manifest::new("notes", "")
+        .palette(
+            OPEN,
+            "Go to Notes, wherever it is open, or open it in its own tab",
+            "Goes to the Notes in a tab of its own, or opens one at the end of the tabs, named Notes. With Settings' \"A Notes app in each tab\" off there is only one Notes, found wherever it has moved.",
+            &["notes", "navigate"],
+            Some("M-N"),
+        )
+        .palette(
+            BESIDE,
+            "Open this tab's Notes in a pane to the right, or close it",
+            "Each tab has a Notes of its own, showing the tab's note, which M-e pressed again closes; a note open in another tab shows read-only. With Settings' \"A Notes app in each tab\" off, the one Notes moves there and back to its own tab instead. Its sidebar is put away beside another tab (Settings' \"Hide the sidebar beside a tab\").",
+            &["notes", "panes"],
+            Some("M-e"),
+        )
+        .palette(
+            NOTE_TAB,
+            "Open the tab for the note in Notes: the one linked to it, or a new one",
+            "With no tab linked, it asks which open tab is the note's, or opens a new one in a directory you pick. Notes then opens beside that tab's Claude (Settings' \"Notes beside a note's tab\").",
+            &["notes", "tabs", "new"],
+            None,
+        )
+        .palette(
+            CHOOSE_NOTE,
+            "Choose this tab's note, the one M-e shows beside it",
+            "The notes are ranked on the computer, those naming the tab's ticket or PR first, then those sharing words with its name. \"Keep whatever is open\" stops the question for this tab.",
+            &["notes", "tabs"],
+            None,
+        )
+        .palette(
+            ATTACH_NOTE,
+            "Attach the note in Notes to a tab, asking before it replaces a tab's note",
+            "Lists every open tab with the note it has now, the one this note is attached to marked. A tab with none takes the note at once; one with another note asks first. The note leaves the tab it was attached to, and Notes stays where it is.",
+            &["notes", "tabs"],
+            None,
+        )
 }
+use commands::*;
 
 pub use switchboard_notes::store::in_notes;
 pub use switchboard_notes::{BY_YOU, LEFT, PLAN_NOTE, SHAPE_ITEM, WORK_ON_ITEM};
@@ -340,24 +296,12 @@ pub(crate) fn socket_of(pane: PaneId) -> PathBuf {
 pub struct Notes;
 
 impl Part for Notes {
-    /// Its commands, for the palette and keys.json (`mux::keys::Action`).
-    fn commands(&self) -> Vec<crate::mux::keys::Action> {
-        Command::ALL
-            .into_iter()
-            .map(crate::mux::keys::Action::Notes)
-            .collect()
+    fn manifest() -> switchboard_plugin_api::Manifest {
+        manifest()
     }
 
-    fn run(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: crate::mux::server::ClientId,
-        action: crate::mux::keys::Action,
-        pane: Option<crate::mux::PaneId>,
-    ) {
-        if let crate::mux::keys::Action::Notes(command) = action {
-            self.command(ctx, client, command, pane);
-        }
+    fn run(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str, pane: Option<PaneId>) {
+        self.command(ctx, client, name, pane);
     }
 
     fn name(&self) -> &'static str {
@@ -376,23 +320,24 @@ impl Notes {
         &mut self,
         ctx: &mut dyn Ctx,
         client: ClientId,
-        command: Command,
+        name: &str,
         pane: Option<PaneId>,
     ) {
-        match command {
-            Command::Open => self.open_notes(ctx, client),
-            Command::Beside => {
+        match name {
+            OPEN => self.open_notes(ctx, client),
+            BESIDE => {
                 if let Some(here) = pane {
                     self.beside(ctx, Some(client), here);
                 }
             }
-            Command::NoteTab => self.note_tab(ctx, client, None),
-            Command::ChooseNote => {
+            NOTE_TAB => self.note_tab(ctx, client, None),
+            CHOOSE_NOTE => {
                 if let Some(tab) = pane.and_then(|p| ctx.pane(p)).map(|s| s.tab) {
                     self.ask_tab_note(ctx, tab, Some(client));
                 }
             }
-            Command::AttachNote => self.attach_note(ctx, client, None),
+            ATTACH_NOTE => self.attach_note(ctx, client, None),
+            _ => {}
         }
     }
 
@@ -1079,16 +1024,6 @@ impl Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn command_names_round_trip_and_keys_are_tmux_confs() {
-        for c in Command::ALL {
-            assert_eq!(Command::parse(c.name()), Some(c));
-        }
-        assert_eq!(Command::Open.key(), Some("M-N"));
-        assert_eq!(Command::Beside.key(), Some("M-e"));
-        assert_eq!(Command::NoteTab.key(), None);
-    }
 
     /// `by_precedence` over the options given, every note there but those
     /// in `gone`.

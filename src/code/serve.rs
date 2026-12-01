@@ -1,5 +1,5 @@
 //! The server's side of the code viewer: M-p's "Open a file from this pane
-//! in the side panel" (`views::Command::OpenCode`, behind Settings'
+//! in the side panel" (`views::commands::OPEN_CODE`, behind Settings'
 //! `code_view`). The paths are read from what the server already holds of
 //! the pane's screen (`find::paths_in`), with nothing started or waited on
 //! on its task; which of them are files, and the repository's files that
