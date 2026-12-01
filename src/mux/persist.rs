@@ -644,13 +644,17 @@ impl Persist {
     }
 
     /// The oldest write unanswered landed or failed, at `now`. A failed
-    /// one forgets what was written, so the next tick writes again.
+    /// one forgets what was written, so the next tick writes again; while
+    /// writes go on failing, the next waits `MIN_GAP` as any write does.
     fn answered(&mut self, landed: bool, now: Instant) {
         self.unanswered.pop_front();
         if landed {
             self.landed_at = Some(now);
             self.failed_at = None;
         } else {
+            if self.failed_at.is_none() {
+                self.written_at = None;
+            }
             self.failed_at.get_or_insert(now);
             self.written = None;
             self.written_shape = None;
@@ -2034,10 +2038,12 @@ mod tests {
         // the next tick writes again.
         p.written = Some(1);
         p.written_shape = Some(2);
+        p.written_at = Some(t0 + s(480));
         p.sent(t0 + s(480));
         p.answered(false, t0 + s(481));
         assert_eq!(p.stopped(t0 + s(482), limit), Some(s(60)));
         assert_eq!((p.written, p.written_shape), (None, None));
+        assert_eq!(p.written_at, None, "written again on the next tick");
         p.sent(t0 + s(490));
         p.answered(true, t0 + s(491));
         assert_eq!(p.stopped(t0 + s(492), limit), None, "the next one landed");

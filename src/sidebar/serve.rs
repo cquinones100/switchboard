@@ -1324,13 +1324,16 @@ impl Server {
     }
 
     /// Whether the health light's mark is a Tab stop in a session's
-    /// sidebar: while it shows on the top line, which a / search and select
-    /// mode's chip take. It is no row of the list, so only Tab and Shift-Tab
+    /// sidebar: while it shows on the top line, which select mode's chip
+    /// takes, and not while a / search is typed, whose Tab steps through its
+    /// matches. It is no row of the list, so only Tab and Shift-Tab
     /// reach it, before the first stop; the list's own moves never do.
     fn sidebar_health_stop(&self, session: &str) -> bool {
         let side = self.sidebar.sides.get(session);
         !self.health.problems.is_empty()
-            && side.is_none_or(|s| s.filter.is_none() && s.select.is_none())
+            && side.is_none_or(|s| {
+                s.select.is_none() && s.filter.as_ref().is_none_or(|f| !f.is_open())
+            })
     }
 
     /// What half a page (C-d, C-u, the wheel) lands on: the stops but an
