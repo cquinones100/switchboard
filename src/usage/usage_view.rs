@@ -104,6 +104,11 @@ impl MissionView for UsageView {
         }
     }
 
+    /// Its rows that are neither a tab nor a service are no stop.
+    fn stops_pass_over(&self) -> bool {
+        true
+    }
+
     /// Its tabs by their spend.
     fn follows_chosen(&self, _m: &Mission) -> bool {
         true

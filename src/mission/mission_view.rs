@@ -339,6 +339,12 @@ pub trait MissionView: Sync {
     /// Where the cursor goes once the view is brought to the front and its
     /// rows are in (`Mission::at_top`).
     fn at_top(&self, _m: &mut Mission) {}
+    /// Whether Tab's stops pass over the rows the cursor does (Usage's
+    /// that are neither a tab nor a service), as they do among several
+    /// views at once.
+    fn stops_pass_over(&self) -> bool {
+        false
+    }
     /// Whether `j` and `k` wrap round off its ends.
     fn wraps(&self) -> bool {
         false

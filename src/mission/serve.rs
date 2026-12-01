@@ -5468,14 +5468,15 @@ fn move_focus(m: &mut Mission, by: isize) {
         stops.push(Stop::Pane(Pane::Panel));
     }
     // A grouped view's headings are no stop, the cursor never resting on
-    // one, nor are the Usage view's rows that are neither a tab nor a
-    // service; a list of one section is one stop at its first row.
+    // one, nor are the rows a view passes over (`stops_pass_over`); a list
+    // of one section is one stop at its first row.
     let heading = |i: isize| {
         m.current().is_some_and(|v| {
             let item = v.data.items.get(i as usize);
             (views::grouped(&v.id)
                 && item.is_some_and(|it| views::is_header(it) && !views::is_summary(it)))
-                || ((v.id == crate::usage::usage_view::ID || m.grid.is_some())
+                || ((mission_view::of(v.id).is_some_and(|own| own.stops_pass_over())
+                    || m.grid.is_some())
                     && item.is_some_and(|i| m.passes_over(i)))
         })
     };
