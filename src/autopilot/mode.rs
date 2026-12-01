@@ -195,6 +195,9 @@ impl Closed {
 /// The tabs closed unseen kept for the notifications.
 pub const CLOSED_KEPT: usize = 20;
 
+/// What a mode that kept a target branch from before says as it pauses.
+pub const TARGET_GONE: &str = "Paused: its target branch is gone, since every way lands through a PR to the default branch; resume to work there";
+
 /// One of its tabs landed today.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Landed {
@@ -262,13 +265,17 @@ impl Mode {
         };
         let note_id = text("noteId").unwrap_or_default();
         let repo: PathBuf = text("repo").map(PathBuf::from).unwrap_or_default();
+        // A target branch kept from before its tabs could land only on the
+        // default branch pauses the mode, saying so, until you resume it
+        // there; the next write drops the target.
+        let target_gone = flag("on", d.on) && text("target").is_some_and(|t| !t.trim().is_empty());
         Mode {
             on: flag("on", d.on),
             note: text("note").unwrap_or_default(),
             repo,
             slots: count("slots", d.slots),
             cap: count("cap", d.cap),
-            paused: flag("paused", d.paused),
+            paused: flag("paused", d.paused) || target_gone,
             paused_at: map
                 .get("pausedAt")
                 .and_then(Value::as_f64)
@@ -314,7 +321,11 @@ impl Mode {
             weekly_limit: count("weeklyLimit", d.weekly_limit).min(100),
             land_without_asking: flag("landWithoutAsking", d.land_without_asking),
             hands_free: flag("handsFree", d.hands_free),
-            said: text("said").unwrap_or_default(),
+            said: if target_gone {
+                TARGET_GONE.to_string()
+            } else {
+                text("said").unwrap_or_default()
+            },
             closed: match map.get("closed") {
                 Some(Value::Array(list)) => list
                     .iter()
@@ -394,6 +405,7 @@ impl Mode {
         map.insert("landWithoutAsking".into(), self.land_without_asking.into());
         map.insert("handsFree".into(), self.hands_free.into());
         map.insert("said".into(), self.said.into());
+        map.remove("target");
         map.insert(
             "closed".into(),
             Value::Array(
@@ -598,6 +610,24 @@ mod tests {
             mode.weekly_limit, 0,
             "a state saved before weekly limits has none"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_target_branch_kept_from_before_pauses_the_mode_once_and_goes() {
+        let dir = temp("target");
+        fs::write(
+            Mode::file(&dir),
+            r#"{"on":true,"note":"Work.md","target":"team/next"}"#,
+        )
+        .unwrap();
+        let mode = Mode::read(&dir);
+        assert!(mode.paused, "paused until resumed");
+        assert_eq!(mode.said, TARGET_GONE);
+        Mode::update(&dir, |m| m.paused = false).unwrap();
+        let written = util::read_json(Mode::file(&dir)).unwrap();
+        assert!(written.get("target").is_none(), "the target dropped");
+        assert!(!Mode::read(&dir).paused, "resumed, it stays so");
         let _ = fs::remove_dir_all(&dir);
     }
 

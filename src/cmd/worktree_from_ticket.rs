@@ -88,10 +88,8 @@ fn usage() -> ExitCode {
          --prompt adds to the prompt Claude starts with. The wt function also takes\n\
          it from WT_PROMPT, and the note from WT_NOTE, clearing both, so /wt can hand\n\
          them over.\n\
-         --target cuts an item's or an issue's branch from that local branch rather\n\
-         than the default branch, and records it as branch.<branch>.wtnTarget, which\n\
-         queue-and-clean lands it on. It is refused in a repository that lands\n\
-         through PRs, which go to the default branch.\n\
+         --target names the branch an item's or an issue's PR goes onto; every way\n\
+         lands through a PR to the default branch, so it takes that branch alone.\n\
          --issue starts one of the repository's open GitHub issues; in a tab\n\
          autopilot opened, only one assigned to you and carrying its label.",
         worktree::DEFAULT_WORKTREE_DIR

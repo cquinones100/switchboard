@@ -3,9 +3,9 @@
 //! branch named after a checklist item of one of
 //! your notes (the notes app's Markdown files, in `$NOTES_DIR` or
 //! `~/Notes`), with Claude opened in it, told to work on the item and its
-//! plan and to land it with /queue-and-clean once the work is done, as
-//! `switchboard landing` says for the repository (src/repos.rs): straight
-//! on the default branch, or through a PR. Ported from
+//! plan and to land it with /queue-and-clean once the work is done, through
+//! a PR, the one way `switchboard landing` names for the repository
+//! (src/repos.rs). Ported from
 //! `bin/worktree-from-note`.
 //!
 //! `<note>` is the note's path, absolute or within the notes directory,
@@ -25,10 +25,8 @@
 //! repository (`id::migrate_claims`); one it can't place is listed, and
 //! still read by path.
 //!
-//! `--target <branch>` cuts the item's branch from that branch and records
-//! it as the one queue-and-clean lands on, so it is refused in a repository
-//! that lands through PRs, whose PRs go to the default branch: the item
-//! would land there, carrying the target's commits.
+//! `--target <branch>` takes the default branch alone, since every way
+//! lands through a PR to it (`work::tab::target_of`).
 
 use std::fs;
 use std::process::ExitCode;
