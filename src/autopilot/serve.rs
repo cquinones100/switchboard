@@ -39,7 +39,6 @@ use super::place::{Mine, in_main_clone, in_worktree_of};
 use super::settings_box::{self, Context, Fields, Part, SettingsBox};
 use crate::agent::State;
 use crate::diff::in_place::PARKED_PANE;
-use crate::mission::ask::Ask;
 use crate::mission::choices::Do;
 use crate::mission::{Finish, Mission, Ran};
 use crate::mux::part::{Ctx, CtxExt};
@@ -47,8 +46,7 @@ use crate::mux::server::{ClientId, Event};
 use crate::mux::{PaneId, TabId};
 use crate::sidebar::model::TabState;
 use crate::tickets::notes::Item;
-use crate::ui::{Menu, MenuOption, Outcome, PickItem, Picker};
-use crate::work::recent;
+use crate::ui::{Menu, MenuOption, PickItem, Picker};
 use crate::work::serve::main_clone;
 use crate::work::tab::Work;
 use crate::{paths, settings, util};
@@ -68,8 +66,8 @@ pub const SEEN: &str = "@autopilot_seen";
 /// The tab's own mark to land without asking (`@land`), which autopilot's
 /// "Land without asking" sets on its tabs as that switch changes.
 pub use crate::mux::server::LAND;
-/// Landed without asking, the commit it pushed, which queue-and-clean sets
-/// (`switchboard land-lock autolanded`).
+/// Landed without asking, the commit it pushed, which a direct landing set
+/// before it was retired, read still from a tab kept from then.
 pub const AUTOLAND: &str = "@autopilot_autoland";
 /// To take the recommended option of what it would ask (hands-free), which
 /// the server reads as its Claude's hooks ask (src/agent/hands_free.rs).
@@ -331,21 +329,6 @@ fn box_context(mode: &Mode, fields: &Fields, notes: &Path) -> Context {
     } else {
         source_words(&repo)
     };
-    let mut branches: Vec<String> = Vec::new();
-    if let Some(place) = crate::tabs::git::locate(&repo) {
-        let c = &place.common_dir;
-        let recent = recent::branches(c);
-        let default = crate::tabs::git::default_branch(c);
-        for b in recent
-            .into_iter()
-            .chain(default)
-            .chain(crate::tabs::git::local_branches(c))
-        {
-            if !b.is_empty() && !branches.contains(&b) {
-                branches.push(b);
-            }
-        }
-    }
     let state = paths::state_dir();
     let needs_choice = if fields.hands_free || fields.note.is_empty() || !repo.is_dir() {
         Vec::new()
@@ -375,7 +358,6 @@ fn box_context(mode: &Mode, fields: &Fields, notes: &Path) -> Context {
         landing_repo: fields.repo.clone(),
         landing,
         repos,
-        branches,
         needs_choice,
         offer_hands_free: settings::is_on(Key::AUTOPILOT_HANDSFREE),
         source: source.clone().unwrap_or_default(),
@@ -396,15 +378,11 @@ fn skipped_of(mode: &Mode, id: &str) -> Vec<String> {
 
 /// How a repository lands, in words, and what says so.
 fn landing_words(l: &crate::repos::Landing) -> String {
-    let how = if l.lands == crate::repos::Way::Direct {
-        "straight on it through queue-and-clean".to_string()
-    } else {
-        format!(
-            "through a PR to the default branch, opened by queue-and-clean and landed by {}",
-            l.lands.label()
-        )
-    };
-    format!("{how}{}", said_by(&l.source))
+    format!(
+        "through a PR to the default branch, opened by queue-and-clean and landed by {}{}",
+        l.lands.label(),
+        said_by(&l.source)
+    )
 }
 
 /// What said how a repository lands, as words to follow it.
@@ -414,20 +392,6 @@ pub fn said_by(source: &str) -> &'static str {
         "branch" => ", as this branch started landing",
         _ => "",
     }
-}
-
-/// Why `branch` can't be landed on in the repository at `repo`, which
-/// lands through PRs, as `landing` says.
-pub fn target_refused(branch: &str, repo: &Path, landing: &crate::repos::Landing) -> String {
-    let name = repo
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| paths::tilde(repo));
-    format!(
-        "{branch} can't be landed on: {name} lands through PRs, by {}{}, and they go to the default branch. Land on the default branch, or choose Straight to the default branch for it in Settings' Repositories",
-        landing.lands.label(),
-        said_by(&landing.source)
-    )
 }
 
 /// The longest `autopilot-start`'s check may take and still start it:
@@ -448,10 +412,6 @@ fn fields_problem(fields: &Fields) -> Option<(String, Part)> {
             Part::Limit,
         ));
     }
-    let target = fields.target.trim();
-    if !target.is_empty() && mode::typed_branch(target).is_none() {
-        return Some((format!("Not a branch name: {target}"), Part::Target));
-    }
     None
 }
 
@@ -470,14 +430,11 @@ pub struct Checked {
 /// the server's task, taken from the fields and the mode as they are.
 struct FieldsCheck {
     typed: PathBuf,
-    target: String,
     note: String,
     picked: bool,
     starting: bool,
     mode_repo: PathBuf,
-    mode_target: String,
     notes: PathBuf,
-    github: bool,
 }
 
 impl FieldsCheck {
@@ -488,7 +445,6 @@ impl FieldsCheck {
         let picked = fields.note != was.note || mode.note.is_empty();
         FieldsCheck {
             typed: fields.repo_path(),
-            target: fields.target.trim().to_string(),
             note: if picked {
                 fields.note.clone()
             } else {
@@ -497,26 +453,21 @@ impl FieldsCheck {
             picked,
             starting: !mode.on,
             mode_repo: mode.repo,
-            mode_target: mode.target,
             notes: crate::notes::store::notes_dir(),
-            github: settings::is_on(Key::GITHUB),
         }
     }
 
     /// The repository's main clone and how it lands looked at when it is
-    /// new or the mode starts, the note given its ID when it is new, and a
-    /// branch named checked to be there: what was found, or the problem.
+    /// new or the mode starts, and the note given its ID when it is new:
+    /// what was found, or the problem.
     fn run(self) -> Result<Checked, String> {
         let FieldsCheck {
             typed,
-            target,
             note,
             picked,
             starting,
             mode_repo,
-            mode_target,
             notes,
-            github,
         } = self;
         let repo = main_clone(&typed)
             .ok_or_else(|| format!("Not a repository: {}", paths::tilde(&typed)))?;
@@ -532,21 +483,10 @@ impl FieldsCheck {
         if starting {
             mode::source_of(&repo)?;
         }
-        let common = crate::tabs::git::locate(&repo).map(|p| p.common_dir);
         // How it lands, checked as starting or picking a note did before
-        // the box: a repository landing through PRs sends them to the
-        // default branch, so it takes no other.
-        if starting || picked || repo != mode_repo || target != mode_target {
-            match crate::repos::landing_carrying(&repo) {
-                Ok(l) if l.lands == crate::repos::Way::Direct => {}
-                Ok(l) => {
-                    let default = common.as_deref().and_then(crate::tabs::git::default_branch);
-                    if !target.is_empty() && default.as_deref() != Some(target.as_str()) {
-                        return Err(target_refused(&target, &repo, &l));
-                    }
-                }
-                Err(e) => return Err(e),
-            }
+        // the box.
+        if starting || picked || repo != mode_repo {
+            crate::repos::landing_carrying(&repo)?;
         }
         // A note to start on, or picked, must be there to read.
         let note_id = if picked || starting {
@@ -561,33 +501,6 @@ impl FieldsCheck {
         } else {
             None
         };
-        // A branch named must be the repository's own, or one origin has,
-        // which an item starting makes a local one; one not fetched yet is
-        // fetched to tell, as an item starting would fetch it, while
-        // Settings' GitHub allows reaching it.
-        let known = |c: &Path| {
-            crate::tabs::git::local_branches(c).contains(&target)
-                || crate::tabs::git::on_origin(c, &target)
-        };
-        if !target.is_empty()
-            && (starting || target != mode_target || repo != mode_repo)
-            && !common.as_deref().is_some_and(known)
-        {
-            if !github {
-                return Err(format!(
-                    "{} has no branch {target} fetched, and GitHub is off in Settings, so it isn't fetched",
-                    paths::tilde(&repo)
-                ));
-            }
-            if !crate::worktree::fetch_branch(&repo, "origin", &target, "autopilot") {
-                return Err(format!("{} has no branch {target}", paths::tilde(&repo)));
-            }
-        }
-        if target != mode_target
-            && let Some(common) = &common
-        {
-            recent::pick_branch(common, &target);
-        }
         Ok(Checked {
             repo,
             note,
@@ -684,114 +597,6 @@ impl Autopilot {
                 fields.skipped_of = id;
                 fields.note = note;
                 server.autopilot_box_write(client, fields, was);
-            },
-        );
-    }
-
-    /// "Land on:": the branches picked here before, the most recent first
-    /// (src/work/recent.rs), then the repository's default branch, so
-    /// with nothing picked yet Enter lands there, then its other local
-    /// branches by name, read from git's files off the task, then "Another
-    /// branch…" to type one; `then` given the branch, empty for the default
-    /// one, and the pick kept for next time. The palette's "Start work on a
-    /// note's checklist items" asks it too, after the items.
-    pub(crate) fn pick_target(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: ClientId,
-        repo: PathBuf,
-        then: impl FnOnce(&mut dyn Ctx, ClientId, String) + Send + 'static,
-    ) {
-        let repo_for_check = repo.clone();
-        ctx.off_task(
-            client,
-            move || {
-                let common = crate::tabs::git::locate(&repo).map(|p| p.common_dir);
-                let (default, branches, recent) = common.as_deref().map(|c| {
-                        let mut branches = crate::tabs::git::local_branches(c);
-                        let recent = recent::branches(c);
-                        // A branch only origin has, picked through "Another
-                        // branch…", is made a local one only as an item
-                        // starts, so it stays listed while origin has it.
-                        let remote_only: Vec<String> = recent.iter().filter(|b| !b.is_empty() && !branches.contains(b)).filter(|b| crate::tabs::git::on_origin(c, b)).cloned().collect();
-                        branches.extend(remote_only);
-                        (crate::tabs::git::default_branch(c), branches, recent)
-                    }).unwrap_or_default();
-                (common, default, branches, recent)
-            },
-            move |server, client, (common, default, branches, recent)| {
-                let keep = move |branch: &str| {
-                    if let Some(common) = common {
-                        let branch = branch.to_string();
-                        recent::in_background(move || {
-                            recent::pick_branch(&common, &branch)
-                        });
-                    }
-                };
-                // A branch other than the default is checked first: a
-                // repository landing through PRs sends them to the default
-                // branch, so an item cut from another would land there with
-                // that branch's commits.
-                let at = repo_for_check;
-                let default_name = default.clone();
-                let allow = move |server: &mut dyn Ctx, client: ClientId, branch: String| {
-                    if branch.is_empty() {
-                        keep(&branch);
-                        then(server, client, branch);
-                        return;
-                    }
-                    server.off_task(
-                        client,
-                        move || crate::repos::landing_carrying(&at).map(|l| (l, at)),
-                        move |server, client, landing| match landing {
-                            Ok((l, _)) if l.lands == crate::repos::Way::Direct => {
-                                keep(&branch);
-                                then(server, client, branch)
-                            }
-                            // The default branch typed by name is where a PR
-                            // goes, so it is taken as the default branch.
-                            Ok(_) if default_name.as_deref() == Some(branch.as_str()) => {
-                                keep("");
-                                then(server, client, String::new())
-                            }
-                            Ok((l, at)) => {
-                                server.say(Some(client), &target_refused(&branch, &at, &l))
-                            }
-                            Err(e) => server.say(
-                                Some(client),
-                                &format!("Couldn't tell how it lands: {e}"),
-                            ),
-                        },
-                    );
-                };
-                let items = mode::target_choices(default.as_deref(), &branches, &recent).into_iter().map(|(label, value)| PickItem::new(label, value)).collect();
-                let picker = Picker::new("Land on:", items).named("branches").prompt("branch> ");
-                server.pick(client, picker, move |server, client, picked| match picked {
-                    Some(p) if p.value == mode::ANOTHER_BRANCH => {
-                        let ask = Ask::new(
-                            "Land on which branch?",
-                            "A local branch, or one on origin, which is made a local branch tracking it.",
-                        );
-                        server.open(
-                            client,
-                            Box::new(ask),
-                            Some(Box::new(move |server: &mut dyn Ctx, client, outcome| {
-                                let Outcome::Picked(p) = outcome else {
-                                    return;
-                                };
-                                match mode::typed_branch(&p.value) {
-                                    Some(b) => allow(server, client, b),
-                                    None => server.mission_note(
-                                        client,
-                                        format!("Not a branch name: {}", p.value),
-                                    ),
-                                }
-                            })),
-                        );
-                    }
-                    Some(p) => allow(server, client, p.value),
-                    None => {}
-                });
             },
         );
     }
@@ -1099,16 +904,11 @@ impl Autopilot {
         self.tick(ctx);
         Ok(if starting {
             format!(
-                "Working {}: {} at a time, up to {} tabs, in {}, landing on {}",
+                "Working {}: {} at a time, up to {} tabs, in {}",
                 note_title(&m.note),
                 m.slots,
                 m.cap,
                 paths::tilde(&m.repo),
-                if m.target.is_empty() {
-                    "the default branch"
-                } else {
-                    &m.target
-                }
             )
         } else {
             let changes = fields.changes(was);
@@ -1285,7 +1085,6 @@ impl Autopilot {
         match act {
             // Its settings box, on the field the option names.
             Act::Change => self.autopilot_box(ctx, client, None, None, Part::Note),
-            Act::ChangeTarget => self.autopilot_box(ctx, client, None, None, Part::Target),
             Act::Slots => self.autopilot_box(ctx, client, None, None, Part::Slots),
             Act::Cap => self.autopilot_box(ctx, client, None, None, Part::Cap),
             Act::SpendLimit => self.autopilot_box(ctx, client, None, None, Part::Limit),
@@ -1487,20 +1286,14 @@ impl Autopilot {
         }
     }
 
-    /// The way the mode's repository lands by, from the landing read: a
-    /// target branch's landings straight on it, else repos.json's `lands`
-    /// for the repository, as the read last found it.
+    /// The way the mode's repository lands by, from the landing read:
+    /// repos.json's `lands` for the repository, as the read last found it.
     fn way(&self, ctx: &dyn Ctx) -> Option<crate::repos::Way> {
-        let mode = &self.mode;
-        if !mode.target.is_empty() {
-            return Some(crate::repos::Way::Direct);
-        }
-        let repo = Path::new(&mode.repo);
+        let repo = Path::new(&self.mode.repo);
         ctx.sources()
             .landing
             .repos
             .iter()
-            .filter(|r| r.target.is_none())
             .find(|r| r.common.parent() == Some(repo) || r.common == repo.join(".git"))
             .and_then(|r| r.method)
     }
@@ -1510,7 +1303,6 @@ impl Autopilot {
     pub fn summary(&self, ctx: &dyn Ctx) -> Option<Summary> {
         let mode = &self.mode;
         (settings::is_on(Key::AUTOPILOT) && mode.on && !super::has_view()).then(|| Summary {
-            failing: ctx.sources().main_failing(),
             way: self.way(ctx),
             ..self.pilot.summary(mode, Self::autopilot_away(ctx))
         })
@@ -1669,7 +1461,6 @@ impl Autopilot {
     fn heading(&self, ctx: &dyn Ctx, rows: &[super::view::Row]) -> (Summary, String) {
         let mode = &self.mode;
         let summary = Summary {
-            failing: ctx.sources().main_failing(),
             way: self.way(ctx),
             ..self.pilot.summary(mode, Self::autopilot_away(ctx))
         };
@@ -2202,8 +1993,7 @@ impl Autopilot {
     /// finds it there.
     fn hash_of(ctx: &dyn Ctx, tab: TabId) -> String {
         // The commit its landing pushed (or its PR merged as), which
-        // queue-and-clean marks it with, since a target branch other than the
-        // main clone's moves no HEAD.
+        // queue-and-clean marks it with.
         let pushed = ctx.tab(tab).and_then(|t| {
             [PUSHED, AUTOLAND, MERGED]
                 .iter()
@@ -2927,13 +2717,11 @@ impl Autopilot {
         let work = match super::issues::issue_of(&item) {
             Some((repo, number)) => Work::Issue {
                 reference: format!("{repo}#{number}"),
-                target: mode.target.clone(),
             },
             None => Work::Item {
                 note: mode.note.clone(),
                 line: item.line,
                 text: item.text.clone(),
-                target: mode.target.clone(),
             },
         };
         let opened = ctx.open_work_tab(
@@ -3050,12 +2838,11 @@ impl Autopilot {
     }
 
     /// Its notifications, while the autopilot setting is on: what it said,
-    /// and each landed tab it closed without your seeing it; and each
-    /// landing its tabs made without asking, until dismissed, whatever the
-    /// setting says now. With `autopilot_landing_notices` off, the closed
-    /// tabs and the landings go straight into the history as dismissed and
-    /// out of their files, never shown in the sidebar: the Autopilot view's
-    /// Landed column keeps them from its own list.
+    /// and each landed tab it closed without your seeing it. With
+    /// `autopilot_landing_notices` off, the closed tabs go straight into
+    /// the history as dismissed and out of its file, never shown in the
+    /// sidebar: the Autopilot view's Landed column keeps them from its own
+    /// list.
     fn autopilot_notices(&mut self, ctx: &mut dyn Ctx, mode: &Mode) {
         let on = settings::is_on(Key::AUTOPILOT);
         let quiet = !settings::is_on(Key::AUTOPILOT_LANDING_NOTICES);
@@ -3084,34 +2871,6 @@ impl Autopilot {
         } else {
             ctx.set_notices("landed", closed);
         }
-        let autolanded: Vec<_> = super::landed::read(&paths::state_dir()).iter().map(|l| {
-                let mut item = crate::items::Item::new(&l.hash, l.title()).detail("without asking").time(l.at);
-                let at = util::local_at_ms(l.at).strftime("%-I:%M %p").to_string();
-                item.lines = vec![format!(
-                    "Landed on the default branch without asking, as autopilot's \"Land without asking\" allows, at {at}"
-                )];
-                item.data = serde_json::json!({ "tab": l.tab, "plan": l.plan });
-                item
-            }).collect();
-        if quiet && !autolanded.is_empty() {
-            ctx.notices_put_away("autolanded", autolanded);
-            if let Err(e) = super::landed::dismiss(&paths::state_dir(), None) {
-                eprintln!("autopilot: couldn't put the landings away: {e}");
-            }
-        } else {
-            ctx.set_notices("autolanded", autolanded);
-        }
-    }
-
-    /// The landings made without asking put away: the one with this hash,
-    /// or every one.
-    pub fn dismiss_autolanded(&mut self, ctx: &mut dyn Ctx, hash: Option<&str>) {
-        ctx.notices_dismissed("autolanded", hash);
-        if let Err(e) = super::landed::dismiss(&paths::state_dir(), hash) {
-            eprintln!("autopilot: couldn't put the landing away: {e}");
-        }
-        let mode = self.mode.clone();
-        self.autopilot_notices(ctx, &mode);
     }
 
     /// Mission control drawn again wherever it is open, for its line.

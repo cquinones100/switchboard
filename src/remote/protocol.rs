@@ -96,37 +96,6 @@ pub fn opened_of(out: &str) -> Option<Opened> {
     })
 }
 
-/// A tab's direct landing, from `list`'s `landing` and its pane's phase.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LandingAt {
-    pub holding: bool,
-    /// Its place in the queue, 1 holding the lock.
-    pub line: u32,
-    /// Since when it holds the lock or waits, in ms.
-    pub since: i64,
-    pub branch: String,
-    /// Waiting first in line while its change is reviewed again.
-    pub reviewing: bool,
-    /// What the landing recorded of itself (`land-lock record`).
-    pub record: Value,
-    /// The step queue-and-clean last named (`land-lock phase`).
-    pub phase: String,
-}
-
-/// `list`'s `landing` for a tab, or `None` when it isn't landing.
-pub fn landing_of(value: Option<&Value>) -> Option<LandingAt> {
-    let v = value.filter(|v| v.is_object())?;
-    Some(LandingAt {
-        holding: v["holding"].as_bool() == Some(true),
-        line: v["line"].as_u64().unwrap_or(1) as u32,
-        since: v["since"].as_i64().unwrap_or(0),
-        branch: v["branch"].as_str().unwrap_or("").to_string(),
-        reviewing: v["reviewing"].as_bool() == Some(true),
-        record: v["record"].clone(),
-        phase: String::new(),
-    })
-}
-
 /// One pane of a tab.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaneInfo {
@@ -193,8 +162,6 @@ pub struct Window {
     pub stage: Option<TabStage>,
     /// A reminder set on it (`@remind_at`, in seconds).
     pub remind_at: Option<i64>,
-    /// Its direct landing (`list`'s `landing`), its phase left empty.
-    pub landing: Option<LandingAt>,
     /// Its PR, as the server last heard of it.
     pub pr: Option<crate::facts::PrFacts>,
     pub panes: Vec<PaneInfo>,
@@ -756,7 +723,6 @@ pub fn windows_of(list: &Value) -> Vec<Window> {
                 remind_at: opt("@remind_at")
                     .and_then(|v| v.trim().parse::<i64>().ok())
                     .filter(|n| *n != 0),
-                landing: landing_of(tab.get("landing")),
                 pr: tab
                     .pointer("/facts/pr")
                     .and_then(|p| serde_json::from_value(p.clone()).ok()),
@@ -781,8 +747,6 @@ mod tests {
                     "id": "@1", "index": 1, "name": "work", "label": "#12 ABC-1: Fix it", "current": true,
                     "options": { "@loop_tab": "1", "@claude_pane": "%2", "@tab_name": "mine", "@remind_at": "1800" },
                     "stage": { "key": "later", "title": "Reminders", "rank": 13, "place": 2 },
-                    "landing": { "holding": true, "line": 1, "since": 5000, "branch": "main",
-                                 "reviewing": false, "record": { "leak": { "found": 0 } } },
                     "facts": { "pr": { "number": 57, "repo": "o/r", "url": "", "state": "OPEN",
                                "merge": null, "checks": { "pass": 9, "fail": 0, "pending": 0 },
                                "review_decision": "APPROVED", "additions": 0, "deletions": 0 } },
@@ -822,18 +786,8 @@ mod tests {
         assert!(t.panes[2].claude && t.panes[2].transcript.is_none());
         assert_eq!(t.panes[1].pid, "200");
         assert_eq!(t.panes[1].phase, "pushing");
-        let landing = t.landing.as_ref().unwrap();
-        assert_eq!(
-            (
-                landing.holding,
-                landing.line,
-                landing.since,
-                landing.branch.as_str()
-            ),
-            (true, 1, 5000, "main")
-        );
         assert_eq!(t.pr.as_ref().map(|p| p.number), Some(57));
-        assert!(tabs[1].landing.is_none() && tabs[1].pr.is_none());
+        assert!(tabs[1].pr.is_none());
         assert_eq!(
             (t.panes[1].state.as_str(), t.panes[1].since.as_str()),
             ("waiting", "1700")

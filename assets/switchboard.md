@@ -48,7 +48,7 @@ In a tab autopilot opened, when the work it was opened for is already started or
 
 # Landing work
 
-Before pushing to a repository's default branch or merging a PR (`gh pr merge`), run `switchboard landing` in its checkout and follow the way it prints (set in Settings' Repositories): `direct` lands straight on the default branch; any other way lands through a PR only that way merges, so `/queue-and-clean` lands it, never your own push or merge. When it fails, no way is set: follow the repository's own rules.
+Before pushing to a repository's default branch or merging a PR (`gh pr merge`), run `switchboard landing` in its checkout and follow the way it prints (set in Settings' Repositories): every way lands through a PR only that way merges, so `/queue-and-clean` lands it, never your own push or merge. When it fails, no way is set: follow the repository's own rules.
 
 # What I see in the workspace
 

@@ -21,8 +21,7 @@
 //! them unshown), esc Cancel, asking first when anything changed.
 //!
 //! Rows are laid out with `kit::columns`, so the box fills any width as
-//! board 45 says: under 160 columns the steppers' words go, then the line
-//! under Lands on saying the dim rest is a suggestion, then each switch's
+//! board 45 says: under 160 columns the steppers' words go, then each switch's
 //! second line, and the skipped items fold to a line with their count.
 //!
 //! `Fields` is plain data, read from the mode and applied to it, so the box
@@ -65,8 +64,6 @@ pub struct Fields {
     pub note: String,
     /// The repository as typed (`~/` for the home directory).
     pub repo: String,
-    /// The branch it lands on; empty for the default one.
-    pub target: String,
     pub slots: u32,
     pub cap: u32,
     /// Dollars as typed; empty for no limit.
@@ -96,7 +93,6 @@ impl Fields {
             } else {
                 String::new()
             },
-            target: mode.target.clone(),
             slots: mode.slots,
             cap: mode.cap,
             limit: limit_text(mode.spend_limit),
@@ -130,7 +126,7 @@ impl Fields {
         }
     }
 
-    /// The counts, the switches, the target, the spend limit and the
+    /// The counts, the switches, the spend limit and the
     /// skipped items written into `mode`, the cap never below the slots and
     /// Hands-free landing without asking, as the menu's options keep them;
     /// the note and the repository are the server's to set, since each
@@ -139,7 +135,6 @@ impl Fields {
     pub fn apply(&self, mode: &mut Mode) {
         mode.slots = self.slots.max(1);
         mode.cap = self.cap.max(mode.slots);
-        mode.target = self.target.trim().to_string();
         if let Some(limit) = self.limit() {
             if mode.spend_limit != limit {
                 mode.said = super::pilot::unsay(&mode.said, super::pilot::SPENT);
@@ -166,12 +161,6 @@ impl Fields {
         }
         if self.repo.trim() != was.repo.trim() {
             out.push(format!("in {}", self.repo.trim()));
-        }
-        if self.target.trim() != was.target.trim() {
-            out.push(match self.target.trim() {
-                "" => "lands on the default branch".to_string(),
-                t => format!("lands on {t}"),
-            });
         }
         if self.slots != was.slots {
             out.push(format!("{} tabs at once", self.slots));
@@ -258,13 +247,12 @@ pub struct Context {
     pub weekly: Option<f64>,
     /// The repository the landing words are for, as typed in the field.
     pub landing_repo: String,
-    /// How it lands there, in words ("straight on main through
-    /// queue-and-clean, as repos.json says").
+    /// How it lands there, in words ("through a PR to the default branch,
+    /// opened by queue-and-clean and landed by GitHub's auto-merge, as
+    /// Settings sets it").
     pub landing: String,
     /// The repositories it suggests, as `~/` paths.
     pub repos: Vec<String>,
-    /// The branches it suggests, the default one first.
-    pub branches: Vec<String>,
     /// The note's items left out for needing a choice.
     pub needs_choice: Vec<String>,
     /// Whether Hands-free is offered (the autopilot_handsfree setting).
@@ -284,7 +272,6 @@ pub struct Context {
 pub enum Part {
     Note,
     Repo,
-    Target,
     Slots,
     Cap,
     Limit,
@@ -385,7 +372,7 @@ impl SettingsBox {
     }
 
     fn stops(&self, wide: bool) -> Vec<Part> {
-        let mut out = vec![Part::Note, Part::Repo, Part::Target];
+        let mut out = vec![Part::Note, Part::Repo];
         out.extend([
             Part::Slots,
             Part::Cap,
@@ -479,7 +466,7 @@ impl SettingsBox {
     fn press(&mut self, part: Part) -> Step {
         match part {
             Part::Note => self.close(NOTE),
-            Part::Repo | Part::Target | Part::Limit | Part::Slots | Part::Cap | Part::Weekly => {
+            Part::Repo | Part::Limit | Part::Slots | Part::Cap | Part::Weekly => {
                 self.form.focus = part;
                 Step::Redraw
             }
@@ -552,7 +539,6 @@ impl SettingsBox {
     fn text_field(&mut self) -> Option<&mut String> {
         match self.form.focus {
             Part::Repo => Some(&mut self.fields.repo),
-            Part::Target => Some(&mut self.fields.target),
             Part::Limit => Some(&mut self.fields.limit),
             _ => None,
         }
@@ -563,11 +549,6 @@ impl SettingsBox {
     fn suggestion(&self, part: Part) -> Option<String> {
         let (typed, list) = match part {
             Part::Repo => (&self.fields.repo, &self.ctx.repos),
-            // The branches read are the repository's it opened on, so
-            // none are suggested once another is typed.
-            Part::Target if self.fields.repo.trim() == self.ctx.landing_repo.trim() => {
-                (&self.fields.target, &self.ctx.branches)
-            }
             _ => return None,
         };
         list.iter()
@@ -634,7 +615,6 @@ impl SettingsBox {
         let names = [
             "Note",
             "Repository",
-            "Lands on",
             "Tabs at once",
             "Most open",
             "Spend limit",
@@ -744,45 +724,13 @@ impl SettingsBox {
             lines.extend(under(&ctx.problem, Tone::Needs.style(theme)));
         }
 
-        // Lands on, and how it lands.
-        let target = self.input(
-            &f.target,
-            self.suggestion(Part::Target),
-            input_at.1,
-            Part::Target,
-            None,
-            look,
-        );
-        parts.push((
-            lines.len(),
-            placed(input_at).0,
-            placed(input_at).1,
-            Part::Target,
-        ));
-        lines.push(
-            BoxLine::spans(row(
-                vec![name("Lands on", Part::Target), target],
-                &field_cols,
-            ))
-            .clickable(),
-        );
+        // How it lands.
         let lands = if f.repo.trim() == ctx.landing_repo.trim() && !ctx.landing.is_empty() {
             ctx.landing.clone()
         } else {
             "how it lands is checked as it starts".to_string()
         };
-        let branch = match f.target.trim() {
-            "" => "the default branch".to_string(),
-            t => t.to_string(),
-        };
-        let words = format!("{branch}: {lands}");
-        lines.extend(under(&words, Tone::Dim.style(theme)));
-        if wide {
-            lines.extend(under(
-                "empty for the default branch; the dim rest is a suggestion, → takes it",
-                Tone::Faint.style(theme),
-            ));
-        }
+        lines.extend(under(&format!("Lands {lands}"), Tone::Dim.style(theme)));
 
         // Takes from: what the repository's tickets in repos.json give it,
         // which the box shows and never changes.
@@ -1371,7 +1319,6 @@ impl SettingsBox {
             Span::styled(text.to_string(), Tone::Text.style(theme)),
         ];
         let placeholder = match part {
-            Part::Target => "the default branch",
             Part::Limit => "none",
             _ => "",
         };
@@ -1580,7 +1527,7 @@ impl Overlay for SettingsBox {
                 Part::Slots | Part::Cap | Part::Weekly,
                 KeyCode::Right | KeyCode::Char('+') | KeyCode::Char('='),
             ) => return self.step(stepper_of(self.form.focus), 1),
-            (Part::Repo | Part::Target, KeyCode::Right) => return self.take_suggestion(),
+            (Part::Repo, KeyCode::Right) => return self.take_suggestion(),
             (Part::Planned | Part::Land | Part::HandsFree, KeyCode::Char(' ') | KeyCode::Enter) => {
                 return self.flip(self.form.focus);
             }
@@ -1692,9 +1639,8 @@ mod tests {
             open: 3,
             spent: 6.2,
             landing_repo: "/src/app".into(),
-            landing: "straight on it through queue-and-clean, as repos.json says".into(),
+            landing: "through a PR to the default branch, opened by queue-and-clean and landed by GitHub's auto-merge, as Settings sets it".into(),
             repos: vec!["/src/app".into(), "/src/api".into()],
-            branches: vec!["main".into(), "team/next".into()],
             needs_choice: vec!["Pick a color".into()],
             offer_hands_free: true,
             ..Context::default()
@@ -1898,8 +1844,7 @@ mod tests {
             "› Work",
             "↵ another note",
             "› /src/app",
-            "Lands on",
-            "the default branch: straight on it through queue-and-clean",
+            "Lands through a PR to the default branch",
             " −  2  + ",
             " −  4  + ",
             "how many of its tabs work at once",
@@ -1942,11 +1887,8 @@ mod tests {
     #[test]
     fn a_narrow_screen_drops_the_extras_and_folds_the_skipped_items() {
         let b = opened(Part::Note);
-        let wide = text_of(&b, WIDTH, true);
         let narrow = text_of(&b, WIDTH, false);
         assert!(!narrow.contains("how many of its tabs"), "{narrow}");
-        assert!(!narrow.contains("the dim rest is a suggestion"), "{narrow}");
-        assert!(wide.contains("the dim rest is a suggestion"), "{wide}");
         assert!(narrow.contains("3 · ↵ shows them"), "{narrow}");
         assert!(!narrow.contains("Tidy the logs"), "{narrow}");
         // The dollars spent stay at the box's right edge, whatever its width.
@@ -2027,7 +1969,7 @@ mod tests {
     fn on_a_short_screen_the_keys_and_the_question_before_leaving_stay_in_sight() {
         let look = Look::default();
         let mut b = opened(Part::Limit);
-        b.ctx.problem = "Autopilot lands only straight onto a branch for now, and this repository lands through a PR (repos.json)".into();
+        b.ctx.problem = "Not a repository: ~/src/gone".into();
         let screen = |b: &mut SettingsBox| {
             let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
             b.draw(&mut buf, &look);
@@ -2059,14 +2001,6 @@ mod tests {
             b.form.line_of(Part::Leave).is_some(),
             "its Yes takes a click"
         );
-    }
-
-    #[test]
-    fn another_repository_typed_suggests_none_of_the_first_s_branches() {
-        let mut b = opened(Part::Target);
-        assert_eq!(b.suggestion(Part::Target).as_deref(), Some("main"));
-        b.fields.repo = "/src/api".into();
-        assert_eq!(b.suggestion(Part::Target), None);
     }
 
     #[test]

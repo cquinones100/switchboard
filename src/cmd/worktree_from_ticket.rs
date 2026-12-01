@@ -827,7 +827,7 @@ pub(crate) fn linear_ticket(
             " This branch starts from {words}, since origin couldn't be reached: before your first commit, fetch origin and {catch_up}."
         ));
     }
-    hand_over(given, &root, &path, &prompt, None, None)
+    hand_over(given, &root, &path, &prompt, None)
 }
 
 #[cfg(test)]

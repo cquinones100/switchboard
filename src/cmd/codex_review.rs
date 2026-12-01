@@ -139,7 +139,7 @@
 //! kept in the clone's `review-loop-round` (`start` begins it again, `next`
 //! refuses when no loop is under way), and the branch's rounds across loops,
 //! `<branch> <total> <cap raised by>`, in its `review-loop-rounds`, taken
-//! away when the branch lands (`land-lock landed`) or its worktree goes.
+//! away when its worktree goes.
 //! A round after a clean one is the
 //! confirmation round, run with `--include-low` whether or not it was given.
 //! The cap is 20 rounds of the branch, across loops, in a tab of autopilot's
@@ -2897,9 +2897,8 @@ struct Loop {
 
 /// The branch's rounds across loops, kept in the checkout's
 /// `review-loop-rounds` as `<branch> <total> <extra>`, the cap raised by
-/// `extra`; a record of another branch counts as none. Taken away when the
-/// branch lands (`land-lock landed`), and with the worktree's git directory
-/// when the worktree is removed.
+/// `extra`; a record of another branch counts as none. Taken away with the
+/// worktree's git directory when the worktree is removed.
 #[derive(Clone, Copy, Default)]
 struct Rounds {
     total: u32,
@@ -2959,13 +2958,6 @@ fn keep_rounds(branch: &str, rounds: Rounds) -> Reviewed<()> {
         &record_path("review-loop-rounds")?,
         &format!("{branch} {} {}", rounds.total, rounds.extra),
     )
-}
-
-/// Takes the branch's count of rounds away, once it has landed.
-pub(crate) fn forget_rounds() {
-    if let Some(path) = try_run("git", &["rev-parse", "--git-path", "review-loop-rounds"]) {
-        let _ = fs::remove_file(path);
-    }
 }
 
 /// The loop's place in `file`, `<round> <clean rounds> <extra>`, as

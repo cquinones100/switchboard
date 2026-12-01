@@ -2820,19 +2820,6 @@ pub(crate) fn list(
         }
         return;
     }
-    // `i`'s output over the list, whether the board or the list is drawn.
-    if view.id == ViewId::LANDING
-        && m.alone.contains(&ViewId::LANDING)
-        && cols < LANDING_OUTPUT_AT
-        && let Some(landing) = m
-            .chosen_item()
-            .and_then(|i| i.data.get("landing"))
-            .filter(|l| l.is_object())
-    {
-        let budget = rows.saturating_sub(1 + lines.len());
-        lines.extend(landing_output_over(landing, cols, budget, m));
-        return;
-    }
     if view.id == ViewId::LANDING && stage_board_fits(view, cols, snap.now_secs * 1000) {
         stage_rows(view, cols, rows, m, top_row, lines, hits);
         return;
@@ -3224,10 +3211,6 @@ const WORKTREE_W: usize = 37;
 const WORKTREE_MIN: usize = 20;
 /// A waiting cell with no room for its words: the mark alone.
 const WAITING_MARK: &str = "◌";
-/// Under this wide the chosen worktree's last output is behind `i`.
-pub const LANDING_OUTPUT_AT: usize = 140;
-/// The detail's labels' column.
-const DETAIL_LABEL: usize = 12;
 
 /// How far a stage of a landing has got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3281,116 +3264,6 @@ fn stage_cell(stage: Stage, label: impl Into<String>) -> StageCell {
         label: label.into(),
         note: String::new(),
     }
-}
-
-/// A landing's six stages from what the view holds of it (`data.landing`):
-/// a worktree is in the landing queue only once its tests, review and leak
-/// check are done (queue-and-clean takes the lock after them), so those are
-/// done, with the numbers its record (`land-lock record`) holds: the tests
-/// passed ("✓ 412", or "✕ 2 of 401" with the failing file under it), the
-/// review's clean rounds ("✓ 2 clean", or "round 1" with its reviewer and
-/// how long ago under it while it goes on) and the leak check's ("✓ none",
-/// "✕ found", or a dim "not run" outside Switchboard's clone, where none
-/// runs); without a record, "passed", "clean" and "none". A waiter is
-/// queued for the lock at its place; the one holding it is at the step its
-/// phase names, a failure included (`tests failed …`, `review blocked …`,
-/// the words after it shown in the cell, and `merge conflict <files>`,
-/// update-target's merge left for you, in the lock's cell), the check
-/// after a clean rebase
-/// (`checking …`, `check failed`) in the tests' cell.
-fn landing_stages(landing: &serde_json::Value, now_ms: i64) -> [StageCell; 6] {
-    let done = |s: &str| stage_cell(Stage::Done, format!("✓ {s}"));
-    let running = |s: &str| stage_cell(Stage::Running, s);
-    let waiting = || stage_cell(Stage::Waiting, "waiting");
-    let record = &landing["record"];
-    let number = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_u64);
-    let words = |v: &serde_json::Value, k: &str| {
-        printable(v.get(k).and_then(serde_json::Value::as_str).unwrap_or(""))
-    };
-    let failed_tests = |t: &serde_json::Value| {
-        number(t, "failed").unwrap_or(0) > 0
-            || t.get("ok").and_then(serde_json::Value::as_bool) == Some(false)
-    };
-    let tests = match &record["tests"] {
-        t if t.is_object() && failed_tests(t) && number(t, "total").is_none() => StageCell {
-            stage: Stage::Failed,
-            label: "✕ failed".into(),
-            note: words(t, "file"),
-        },
-        t if t.is_object() && failed_tests(t) => StageCell {
-            stage: Stage::Failed,
-            label: format!(
-                "✕ {} of {}",
-                number(t, "failed").unwrap_or(0),
-                number(t, "total").unwrap_or(0)
-            ),
-            note: words(t, "file"),
-        },
-        t if t.is_object() => match number(t, "passed").or(number(t, "total")) {
-            Some(n) => done(&n.to_string()),
-            None => done("passed"),
-        },
-        _ => done("passed"),
-    };
-    let review = review_cell(&record["review"], now_ms);
-    let leak = match number(&record["leak"], "found") {
-        Some(n) if n > 0 => stage_cell(Stage::Failed, "✕ found"),
-        _ if record["leak"]["skipped"] == true => stage_cell(Stage::Waiting, "not run"),
-        _ => done("none"),
-    };
-    let mut out = [tests, review, leak, waiting(), waiting(), waiting()];
-    if landing.get("holding").and_then(serde_json::Value::as_bool) != Some(true) {
-        let place = landing
-            .get("place")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(1);
-        out[3] = stage_cell(Stage::Queued, ordinal(place));
-        return out;
-    }
-    out[3] = done("held");
-    let phase = landing
-        .get("phase")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("");
-    let failed = |rest: &str, or: &str, note: String| {
-        let rest = rest.trim_start_matches([':', ' ']).trim();
-        StageCell {
-            stage: Stage::Failed,
-            label: format!("✕ {}", if rest.is_empty() { or } else { rest }),
-            note,
-        }
-    };
-    let tests_note = out[0].note.clone();
-    if let Some(rest) = phase.strip_prefix("tests failed") {
-        out[0] = failed(rest, "failed", tests_note);
-    } else if let Some(files) = phase.strip_prefix("merge conflict") {
-        // update-target's merge of the default branch, left for you.
-        out[3] = failed("", "conflict", printable(files.trim()));
-    } else if phase.starts_with("check failed") {
-        out[0] = failed("", "check failed", tests_note);
-    } else if let Some(rest) = phase.strip_prefix("review blocked") {
-        out[1] = failed(rest, "blocked", out[1].note.clone());
-    } else if phase.contains("testing") {
-        out[0] = running("testing…");
-    } else if phase.starts_with("checking") {
-        out[0] = running("checking…");
-    } else if phase.starts_with("reviewing") {
-        // A round under way keeps its number; with none recorded, or the
-        // last loop's clean rounds, it says only that it reviews.
-        out[1] = if out[1].stage == Stage::Running {
-            out[1].clone()
-        } else {
-            running("reviewing…")
-        };
-    } else if phase.starts_with("pushing") {
-        out[4] = running("pushing…");
-    } else if phase.starts_with("applying") {
-        out[4] = running("applying…");
-    } else if phase.starts_with("cleaning") {
-        out[4] = done("pushed");
-        out[5] = running("cleaning…");
-    }
-    out
 }
 
 /// A review loop's cell from what its landing recorded (`record.review`):
@@ -3585,9 +3458,7 @@ fn ordinal(n: u64) -> String {
 /// merge queue or a merged PR kept until it is cleaned up.
 fn stages_of(item: &Item, now_ms: i64) -> Vec<StageCell> {
     let of = |k: &str| item.data.get(k).filter(|v| v.is_object());
-    if let Some(landing) = of("landing") {
-        landing_stages(landing, now_ms).to_vec()
-    } else if let Some(queue) = of("queue") {
+    if let Some(queue) = of("queue") {
         queue_stages(queue).to_vec()
     } else if let Some(q) = of("prqueue") {
         prqueue_stages(q, now_ms).to_vec()
@@ -3713,60 +3584,6 @@ fn stage_sections(view: &View, now_ms: i64) -> Vec<(&'static [&'static str], Vec
     out
 }
 
-/// What the chosen worktree waits on, from what the view holds of it.
-fn waits_on(landing: &serde_json::Value, now_ms: i64) -> String {
-    if landing.get("holding").and_then(serde_json::Value::as_bool) == Some(true) {
-        return "nothing: it holds the lock".into();
-    }
-    let holder = &landing["holder"];
-    let name = holder["name"].as_str().unwrap_or("");
-    if name.is_empty() {
-        return "its turn for the lock".into();
-    }
-    let phase = holder["phase"].as_str().unwrap_or("landing");
-    let since = when::ago(
-        holder["since"].as_i64().map(|ms| ms / 1000),
-        now_ms / 1000,
-        Said::Short,
-    );
-    let mut out = format!("{name}, which holds the lock · {phase}");
-    if !since.is_empty() {
-        out.push_str(&format!(" · {since}"));
-    }
-    out
-}
-
-/// What happens next for the chosen worktree.
-fn then_words(landing: &serde_json::Value) -> String {
-    let onto = landing["target"]
-        .as_str()
-        .map_or("the default branch".to_string(), |t| t.to_string());
-    if landing.get("holding").and_then(serde_json::Value::as_bool) != Some(true) {
-        return format!("takes the lock at its turn, catches up with {onto}, pushes, cleans up");
-    }
-    let phase = landing["phase"].as_str().unwrap_or("");
-    if phase.starts_with("merge conflict") {
-        "waits for you to resolve the merge in its worktree and run update-target again".into()
-    } else if phase.starts_with("tests failed")
-        || phase.starts_with("check failed")
-        || phase.starts_with("review blocked")
-    {
-        "lets go of the lock, fixes it, and lands again".into()
-    } else if phase.contains("testing") || phase.starts_with("checking") {
-        format!("pushes onto {onto}, then cleans up")
-    } else if phase.starts_with("reviewing") {
-        format!("pushes onto {onto} once the review is clean")
-    } else if phase.starts_with("pushing") {
-        "applies what landed, then cleans up".into()
-    } else if phase.starts_with("applying") {
-        "cleans up".into()
-    } else if phase.starts_with("cleaning") {
-        "lets go of the lock".into()
-    } else {
-        format!("catches up with {onto}, pushes, cleans up")
-    }
-}
-
 /// A review round with its cap, `round 21 of 20`, as codex-review recorded
 /// it (`round 3` from a build that recorded no cap).
 fn round_of_cap(review: &serde_json::Value) -> String {
@@ -3775,192 +3592,6 @@ fn round_of_cap(review: &serde_json::Value) -> String {
         Some(cap) => format!("round {round} of {cap}"),
         None => format!("round {round}"),
     }
-}
-
-/// The chosen worktree's last review round, in a line: its round, its
-/// reviewer, how long ago, and codex-review's summary.
-fn review_line(review: &serde_json::Value, now_ms: i64) -> String {
-    let mut parts = vec![round_of_cap(review)];
-    if review["at_cap"].as_bool() == Some(true) {
-        parts.push("waiting on you".to_string());
-    }
-    if let Some(r) = review["reviewer"].as_str().filter(|r| !r.is_empty()) {
-        parts.push(r.to_string());
-    }
-    let ago = when::ago(
-        review["at"].as_i64().map(|ms| ms / 1000),
-        now_ms / 1000,
-        Said::Ago,
-    );
-    if !ago.is_empty() {
-        parts.push(ago);
-    }
-    if let Some(n) = review["clean_rounds"].as_u64().filter(|n| *n > 0) {
-        parts.push(format!("{n} clean"));
-    } else if let Some(n) = review["findings"].as_u64() {
-        parts.push(format!("{n} found"));
-    }
-    if let Some(s) = review["summary"].as_str().filter(|s| !s.is_empty()) {
-        parts.push(s.to_string());
-    }
-    printable(&parts.join(" · "))
-}
-
-/// The keys the chosen worktree's detail offers: Enter its menu, and on a
-/// narrow screen `i` its last output over the list (`serve::landing_key`).
-fn landing_keys(landing: &serde_json::Value, narrow: bool) -> Vec<(&'static str, &'static str)> {
-    let mut keys = vec![(
-        "Enter",
-        "go to its tab, move it in the queue, read its output",
-    )];
-    if narrow && landing["record"]["output"].is_object() {
-        keys.push(("i", "its last output here"));
-    }
-    keys
-}
-
-/// The chosen worktree's detail under the rows, as board 5 draws it: what
-/// it waits on, what happens then and where it is, its keys, then its last
-/// review round (or its last tests) with the tail of that output, faint,
-/// and what earlier rounds found with the commit that fixed each. `output`
-/// is how many of the output's lines it shows; under `LANDING_OUTPUT_AT` columns
-/// it shows none, `i` showing them over the list.
-fn landing_detail(
-    landing: &serde_json::Value,
-    cols: usize,
-    output: usize,
-    m: &Mission,
-    top_row: usize,
-    hits: &mut Vec<HitBox>,
-) -> Vec<Line> {
-    let theme = &m.snap.theme;
-    let now_ms = m.snap.now_secs * 1000;
-    let narrow = cols < LANDING_OUTPUT_AT;
-    let mut lines = vec![Line {
-        spans: vec![kit::rule(cols, theme)],
-        fill: None,
-    }];
-    let value_w = cols.saturating_sub(DETAIL_LABEL + 2).min(kit::WRAP_MAX);
-    let fact = |label: &str, value: &str| {
-        let mut row = Row::default();
-        row.put(
-            format!("  {label:<w$}", w = DETAIL_LABEL - 2),
-            fg(theme.dim),
-        )
-        .put(text::cut(&printable(value), value_w), fg(theme.text));
-        row.line(cols, None)
-    };
-    lines.push(fact("waits on", &waits_on(landing, now_ms)));
-    lines.push(fact("then", &then_words(landing)));
-    lines.push(fact(
-        "worktree",
-        &crate::paths::tilde(landing["root"].as_str().unwrap_or_default()),
-    ));
-    let keys = landing_keys(landing, narrow);
-    if !keys.is_empty() {
-        let y = (top_row + lines.len()) as u16;
-        let mut spans = vec![Span::raw(" ".repeat(DETAIL_LABEL))];
-        for (key, what) in keys {
-            let x0 = text::spans_width(&spans);
-            let parsed = footer_key(key);
-            let pointed = parsed
-                .is_some_and(|k| m.hover == Some(Spot::Key(k)) || m.focus == Some(Focus::Key(k)));
-            let lit = pointed || (key == "i" && m.alone.contains(&ViewId::LANDING));
-            spans.extend(kit::keycap(key, what, lit, m.snap.caps, theme));
-            if let Some(k) = parsed {
-                hits.push(HitBox {
-                    y,
-                    x0: x0 as u16,
-                    x1: text::spans_width(&spans).saturating_sub(1) as u16,
-                    spot: Spot::Key(k),
-                });
-            }
-        }
-        lines.push(Line {
-            spans: text::fit_spans(spans, cols, Style::new()),
-            fill: None,
-        });
-    }
-    let record = &landing["record"];
-    let review = &record["review"];
-    let out = &record["output"];
-    // The section named for what the kept output came from: the tests run
-    // again after the review are the last tests, not the last review.
-    let tests_last = out["of"].as_str() == Some("tests") && record["tests"].is_object();
-    let last = if review.is_object() && !tests_last {
-        Some(("Last review", review_line(review, now_ms)))
-    } else if record["tests"].is_object() {
-        let t = &record["tests"];
-        let failed = t["failed"].as_u64().unwrap_or(0);
-        let file = t["file"]
-            .as_str()
-            .filter(|f| !f.is_empty())
-            .map(|f| format!(" · {}", printable(f)))
-            .unwrap_or_default();
-        let words = if failed > 0 {
-            format!(
-                "{failed} of {} failed{file}",
-                t["total"].as_u64().unwrap_or(0)
-            )
-        } else if t["ok"].as_bool() == Some(false) {
-            format!("failed{file}")
-        } else {
-            match t["passed"].as_u64().or(t["total"].as_u64()) {
-                Some(n) => format!("{n} passed"),
-                None => "passed".into(),
-            }
-        };
-        Some(("Last tests", words))
-    } else {
-        None
-    };
-    if let Some((label, words)) = last {
-        lines.push(Line {
-            spans: kit::label(label, Tone::Dim, None, cols, theme),
-            fill: None,
-        });
-        let mut row = Row::default();
-        row.put(
-            format!("  {}", text::cut(&words, cols.saturating_sub(3))),
-            fg(theme.text),
-        );
-        lines.push(row.line(cols, None));
-    }
-    for found in record["found"].as_array().into_iter().flatten() {
-        let mut row = Row::default();
-        row.put(
-            format!("  round {} found ", found["round"].as_u64().unwrap_or(0)),
-            fg(theme.dim),
-        )
-        .put(
-            printable(found["title"].as_str().unwrap_or_default()),
-            fg(theme.text),
-        );
-        match found["fixed_by"].as_str().filter(|c| !c.is_empty()) {
-            Some(commit) => row
-                .put(" · fixed by ", fg(theme.dim))
-                .put(printable(commit), fg(ACCENT)),
-            None => row.put(" · not fixed", fg(theme.dim)),
-        };
-        lines.push(row.line(cols, None));
-    }
-    if !narrow {
-        let tail: Vec<&str> = out["tail"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .collect();
-        for line in &tail[tail.len().saturating_sub(output)..] {
-            let mut row = Row::default();
-            row.put(
-                format!("  {}", printable(line)),
-                Style::new().fg(theme.dim).add_modifier(Modifier::DIM),
-            );
-            lines.push(row.line(cols, None));
-        }
-    }
-    lines
 }
 
 /// A line of a recorded output as text alone: a tab a space and every
@@ -3977,45 +3608,10 @@ fn printable(line: &str) -> String {
         .collect()
 }
 
-/// The chosen worktree's last output over the list (`i`, on a screen too
-/// narrow to show it under the rows), as many of its last lines as fit.
-fn landing_output_over(
-    landing: &serde_json::Value,
-    cols: usize,
-    rows: usize,
-    m: &Mission,
-) -> Vec<Line> {
-    let theme = &m.snap.theme;
-    let out = &landing["record"]["output"];
-    let of = if out["of"].as_str() == Some("review") {
-        "Last review"
-    } else {
-        "Last tests"
-    };
-    let mut lines = vec![Line {
-        spans: kit::label(of, Tone::Dim, None, cols, theme),
-        fill: None,
-    }];
-    let tail: Vec<&str> = out["tail"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(serde_json::Value::as_str)
-        .collect();
-    let room = rows.saturating_sub(lines.len());
-    for line in &tail[tail.len().saturating_sub(room)..] {
-        let mut row = Row::default();
-        row.put(format!("  {}", printable(line)), fg(theme.text));
-        lines.push(row.line(cols, None));
-    }
-    lines
-}
-
 /// UX 2.0's Landing view: each repository's queue under its heading (how
 /// it lands, its counts at the right edge) and the stages' names, each
 /// worktree two lines, its name bold with a cell per stage, then a dim
-/// note of where it is with each cell's note under it; then the chosen
-/// worktree's detail.
+/// note of where it is with each cell's note under it.
 fn stage_rows(
     view: &View,
     cols: usize,
@@ -4030,11 +3626,6 @@ fn stage_rows(
     let items = &view.data.items;
     let budget = rows.saturating_sub(1 + lines.len());
     let cursor = (m.cursor.max(0) as usize).min(items.len().saturating_sub(1));
-    let chosen_landing = items
-        .get(cursor)
-        .filter(|_| m.cursor >= 0)
-        .and_then(|i| i.data.get("landing"))
-        .filter(|l| l.is_object());
     // The rows each item takes: a heading its line, then its stage names
     // and the dashed rule under them; a landing or a queued PR its row of
     // cells and its note; anything else a line.
@@ -4047,16 +3638,7 @@ fn stage_rows(
             2
         }
     };
-    let all: usize = items.iter().map(height).sum();
-    // The detail without its output's lines, kept at least half the room
-    // from the rows; what the rows and the whole detail leave goes to
-    // those, so its newest lines are the ones shown.
-    let mut scratch = Vec::new();
-    let detail = chosen_landing
-        .map(|l| landing_detail(l, cols, 0, m, 0, &mut scratch).len())
-        .unwrap_or(0);
-    let row_budget = budget.saturating_sub(detail.min(budget / 2));
-    let output_lines = budget.saturating_sub(detail + all.min(row_budget));
+    let row_budget = budget;
     // As many as fit, from as far back of the chosen one as they can, so
     // it is always in sight.
     let mut first = cursor;
@@ -4166,11 +3748,7 @@ fn stage_rows(
             });
             let names = heads_of(item);
             if let Some(layout) = layout.filter(|_| !names.is_empty()) {
-                let first = if way_of(item) == Some(Way::Direct) {
-                    "worktree"
-                } else {
-                    "pull request"
-                };
+                let first = "pull request";
                 let mut heads = Vec::new();
                 kit::place(
                     &mut heads,
@@ -4253,11 +3831,6 @@ fn stage_rows(
             spans: text::fit_spans(under, cols, Style::new()),
             fill,
         });
-    }
-    if let Some(landing) = chosen_landing {
-        let detail = landing_detail(landing, cols, output_lines, m, top_row + lines.len(), hits);
-        let room = rows.saturating_sub(1 + lines.len());
-        lines.extend(detail.into_iter().take(room));
     }
 }
 
@@ -5559,19 +5132,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
             };
             with_acts(&[("jk", "move"), hl], ACTS, VIEW, &keys)
         }
-        ViewId::LANDING => {
-            let narrow = (m.laid().0 as usize) < LANDING_OUTPUT_AT;
-            let output = m
-                .chosen_item()
-                .is_some_and(|i| i.data["landing"]["record"]["output"].is_object());
-            let rest: &[(&str, &str)] = match (narrow && output, m.alone.contains(&ViewId::LANDING))
-            {
-                (true, true) => &[("i", "back to the list")],
-                (true, false) => &[("i", "its last output")],
-                _ => &[],
-            };
-            with_acts(&[("jk", "move")], ACTS, VIEW, rest)
-        }
+        ViewId::LANDING => with_acts(&[("jk", "move")], ACTS, VIEW, &[]),
         ViewId::CALENDAR => with_acts(&[("jk", "events"), ("hl", "day")], ACTS, VIEW, &[]),
         ViewId::AUTOPILOT if pilot_board_shown(view, m.laid().0 as usize) => with_acts(
             &[("hl", "column"), ("jk", "move")],
@@ -6496,18 +6057,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_check_after_a_clean_rebase_shows_in_the_tests_cell() {
-        let at = |phase: &str| {
-            landing_stages(&serde_json::json!({ "holding": true, "phase": phase }), 0)[0]
-                .label
-                .clone()
-        };
-        assert_eq!(at("checking after the rebase"), "checking…");
-        assert_eq!(at("check failed"), "✕ check failed");
-        assert_eq!(at("rebasing and testing again"), "testing…");
-    }
-
-    #[test]
     fn a_cards_foot_says_how_long_its_tab_has_been_open_and_drops_it_first() {
         let words = |spans: Vec<Span<'static>>| -> String {
             spans.iter().map(|s| s.content.as_ref()).collect()
@@ -6553,30 +6102,6 @@ pub(crate) mod tests {
         assert!(words(&t).contains("#12345 merged"), "{}", words(&t));
         t.landed_on = Some(("abc1234".into(), "main".into()));
         assert!(words(&t).contains("landed abc1234"), "{}", words(&t));
-    }
-
-    #[test]
-    fn a_landing_outside_switchboard_s_clone_has_its_leak_check_not_run() {
-        let landing = serde_json::json!({
-            "holding": true,
-            "phase": "pushing",
-            "record": { "leak": { "skipped": true } },
-        });
-        let cells = landing_stages(&landing, 0);
-        assert_eq!(cells[2], stage_cell(Stage::Waiting, "not run"));
-        let found = serde_json::json!({ "holding": true, "record": { "leak": { "found": 0 } } });
-        assert_eq!(landing_stages(&found, 0)[2].label, "✓ none");
-    }
-
-    #[test]
-    fn a_merge_left_with_conflicts_is_a_red_lock_cell_naming_its_files() {
-        let landing =
-            serde_json::json!({ "holding": true, "phase": "merge conflict src/a.rs b.md" });
-        let cells = landing_stages(&landing, 0);
-        assert_eq!(cells[3].stage, Stage::Failed);
-        assert_eq!(cells[3].label, "✕ conflict");
-        assert_eq!(cells[3].note, "src/a.rs b.md");
-        assert!(then_words(&landing).contains("resolve the merge"));
     }
 
     pub(crate) fn tab(n: u32, name: &str) -> TabModel {
@@ -6718,7 +6243,6 @@ pub(crate) mod tests {
         landing.landing = Some(crate::facts::Landing {
             holding: false,
             line: 2,
-            method: crate::facts::Method::Direct,
         });
         let mut m = mission(vec![asks, working, other, idle, landing], Vec::new());
         m.snap.screens.insert(
@@ -6887,7 +6411,7 @@ pub(crate) mod tests {
         assert!(landing > foot);
         assert!(text[landing + 1].contains("landing one"));
         assert!(
-            text[landing + 1].contains("2nd in line to land"),
+            text[landing + 1].contains("2nd in line to merge"),
             "{text:#?}"
         );
         let idle = row("IDLE");
@@ -7321,7 +6845,6 @@ pub(crate) mod tests {
                 t.landing = Some(crate::facts::Landing {
                     holding: n == 1,
                     line: n,
-                    method: crate::facts::Method::Pr,
                 });
                 t.way = Some(Way::SwitchboardQueue);
                 t
@@ -7427,9 +6950,7 @@ pub(crate) mod tests {
             weekly: None,
             lands_alone: false,
             hands_free: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
         });
         m.cursor = -1;
@@ -9107,9 +8628,7 @@ pub(crate) mod tests {
 
     fn pilot_summary() -> crate::autopilot::Summary {
         crate::autopilot::Summary {
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
             note: "Switchboard".into(),
             busy: 1,
@@ -9779,7 +9298,7 @@ pub(crate) mod tests {
             .collect();
         all.push(entry("slack", "d1", "DM Ada", now - 2 * DAY, "Ada"));
         all.push(entry("slack", "d2", "DM Ada again", now - 9 * DAY, "Ada"));
-        all.push(entry("autolanded", "l", "Landed abc1234", now, ""));
+        all.push(entry("landed", "l", "Landed abc1234", now, ""));
         all.push(entry(
             "inbox",
             "i",
@@ -9859,506 +9378,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_chosen_landing_stays_in_sight_under_two_headings() {
-        let landing = |n: usize| {
-            Item::new(format!("land:/w/{n}"), format!("1. landing-{n}"))
-                .detail("waiting")
-                .data(serde_json::json!({ "landing": { "holding": false, "place": n } }))
-        };
-        let mut items = vec![landing_header(
-            "direct",
-            "/a:direct",
-            "app · straight to main",
-            4,
-        )];
-        items.extend((1..=4).map(landing));
-        items.push(landing_header(
-            "direct",
-            "/b:direct",
-            "api · straight to main",
-            5,
-        ));
-        items.extend((5..=9).map(landing));
-        let last = items.len() - 1;
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(ViewId::LANDING, "Landing", items)],
-        );
-        m.view = 1;
-        m.cursor = last as isize;
-        let (lines, _) = screen(&m, 140, 24);
-        let text = texts(&lines);
-        assert!(
-            text[..23].iter().any(|l| l.contains("landing-9")),
-            "{text:#?}"
-        );
-    }
-
-    #[test]
-    fn landing_fills_the_screen_whatever_the_headings_out_of_sight() {
-        let landing = |n: usize| {
-            Item::new(format!("land:/w/{n}"), format!("1. landing-{n}"))
-                .detail("waiting")
-                .data(serde_json::json!({ "landing": { "holding": false, "place": 1 } }))
-        };
-        let mut items = Vec::new();
-        for n in 1..=12 {
-            items.push(landing_header(
-                "direct",
-                &format!("/r{n}:direct"),
-                &format!("repo-{n}"),
-                1,
-            ));
-            items.push(landing(n));
-        }
-        let last = items.len() - 1;
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(ViewId::LANDING, "Landing", items)],
-        );
-        m.view = 1;
-        m.cursor = last as isize;
-        let (lines, _) = screen(&m, 140, 26);
-        let text = texts(&lines);
-        let shown = text.iter().filter(|l| l.contains("landing-")).count();
-        // 22 rows under the bar: the chosen one's detail, then three
-        // repositories of five and the landing before them.
-        assert_eq!(shown, 4, "{text:#?}");
-        assert!(text[..25].iter().any(|l| l.contains("landing-12")));
-    }
-
-    #[test]
     fn a_recorded_output_s_escape_sequences_are_shown_inert() {
         assert_eq!(
             printable("ok\u{1b}]52;c;aGk=\u{7}\tdone\u{9b}2J"),
             "ok]52;c;aGk= done2J"
         );
-    }
-
-    #[test]
-    fn a_landing_s_record_puts_its_numbers_in_its_cells() {
-        let now = 1_000_000_000;
-        let cells = |record: serde_json::Value| {
-            landing_stages(
-                &serde_json::json!({ "holding": false, "place": 1, "record": record }),
-                now,
-            )
-        };
-        let none = cells(serde_json::Value::Null);
-        assert_eq!(
-            [&none[0].label, &none[1].label, &none[2].label],
-            ["✓ passed", "✓ clean", "✓ none"],
-            "without a record, the words of before"
-        );
-        let passed = cells(serde_json::json!({
-            "tests": { "passed": 412, "failed": 0, "total": 412 },
-            "review": { "round": 3, "reviewer": "codex", "clean_rounds": 2 },
-            "leak": { "found": 0 },
-        }));
-        assert_eq!(
-            [&passed[0].label, &passed[1].label, &passed[2].label],
-            ["✓ 412", "✓ 2 clean", "✓ none"]
-        );
-        let failing = cells(serde_json::json!({
-            "tests": { "passed": 399, "failed": 2, "total": 401, "file": "tests/it/mission.rs" },
-            "review": { "round": 1, "reviewer": "codex", "at": now - 180_000 },
-            "leak": { "found": 1 },
-        }));
-        assert_eq!(
-            (
-                failing[0].stage,
-                failing[0].label.as_str(),
-                failing[0].note.as_str()
-            ),
-            (Stage::Failed, "✕ 2 of 401", "tests/it/mission.rs")
-        );
-        assert_eq!(
-            (
-                failing[1].stage,
-                failing[1].label.as_str(),
-                failing[1].note.as_str()
-            ),
-            (Stage::Running, "round 1", "codex · 3m")
-        );
-        assert_eq!(
-            (failing[2].stage, failing[2].label.as_str()),
-            (Stage::Failed, "✕ found")
-        );
-        let again = landing_stages(
-            &serde_json::json!({ "holding": true, "phase": "reviewing again", "record": {
-                "review": { "round": 2, "reviewer": "codex", "clean_rounds": 0, "at": now },
-            } }),
-            now,
-        );
-        assert_eq!(
-            (
-                again[1].stage,
-                again[1].label.as_str(),
-                again[1].note.as_str()
-            ),
-            (Stage::Running, "round 2", "codex · <1m"),
-            "a review under way keeps its round"
-        );
-        let unrecorded = landing_stages(
-            &serde_json::json!({ "holding": true, "phase": "reviewing" }),
-            now,
-        );
-        assert_eq!(unrecorded[1].label, "reviewing…");
-        let uncounted = cells(serde_json::json!({
-            "tests": { "ok": false, "file": "Tests (macOS arm64)" },
-        }));
-        assert_eq!(
-            (
-                uncounted[0].stage,
-                uncounted[0].label.as_str(),
-                uncounted[0].note.as_str()
-            ),
-            (Stage::Failed, "✕ failed", "Tests (macOS arm64)"),
-            "a CI failure the log gave no counts for"
-        );
-    }
-
-    /// A Landing view of one repository: a holder testing with a record,
-    /// two waiters, and the holder chosen.
-    fn landing_board() -> Mission {
-        let tail: Vec<String> = (1..=30).map(|n| format!("test line {n} ... ok")).collect();
-        let holder = Item::new("land:/w/a", "1. note-stable-ids")
-            .detail("landing · pushing · tab 3")
-            .data(serde_json::json!({ "landing": {
-                "root": "/w/note-stable-ids", "tab": "@3", "holding": true, "phase": "pushing",
-                "output": "/w/.git/landing-output.log",
-                "record": {
-                    "tests": { "passed": 412, "failed": 0, "total": 412 },
-                    "review": { "round": 2, "reviewer": "codex", "clean_rounds": 2,
-                                "summary": "No issues left." },
-                    "found": [{ "round": 1, "title": "The lock leaks on Esc", "fixed_by": "abc1234" }],
-                    "output": { "of": "review", "tail": tail },
-                },
-            } }));
-        let waiter = |n: &str, place: u64, first: bool, last: bool| {
-            Item::new(format!("land:/w/{n}"), format!("{}. {n}", place + 1))
-                .detail("waiting · tab 4")
-                .data(serde_json::json!({ "landing": {
-                    "root": format!("/w/{n}"), "holding": false, "place": place,
-                    "first": first, "last": last,
-                    "holder": { "name": "note-stable-ids", "phase": "pushing" },
-                } }))
-        };
-        let mut heading =
-            landing_header("direct", "/r:direct", "switchboard · straight on main", 3);
-        heading.data["right"] = "3 landing · 1 holds the lock".into();
-        let items = vec![
-            heading,
-            holder,
-            waiter("note-benchmark", 1, true, false),
-            waiter("note-tips", 2, false, true),
-        ];
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(ViewId::LANDING, "Landing", items)],
-        );
-        m.view = 1;
-        m.cursor = 1;
-        m
-    }
-
-    #[test]
-    fn landing_s_columns_fill_any_width_and_narrow_in_board_45_s_order() {
-        let m = landing_board();
-        // The last tinted column of a row: the cells end at the right edge.
-        let tinted_end = |line: &Line| {
-            line.spans
-                .iter()
-                .fold((0, 0), |(x, end), s| {
-                    let next = x + width(&s.content);
-                    (
-                        next,
-                        if s.style.bg.is_some() && s.style.bg != Some(Theme::DARK.highlight) {
-                            next
-                        } else {
-                            end
-                        },
-                    )
-                })
-                .1
-        };
-        let row_of =
-            |text: &[String], what: &str| text.iter().position(|l| l.contains(what)).unwrap();
-        for cols in [120, 160, 240] {
-            let (lines, _) = screen(&m, cols, 40);
-            let text = texts(&lines);
-            let heading = &text[row_of(&text, "straight on main")];
-            assert!(
-                heading.trim_end().ends_with("3 landing · 1 holds the lock")
-                    && width(heading.trim_end()) == cols - 1,
-                "at {cols}, the counts at the right edge: {heading}"
-            );
-            let waiter = row_of(&text, "note-tips");
-            assert_eq!(
-                tinted_end(&lines[waiter]),
-                cols - 1,
-                "at {cols}: {}",
-                text[waiter]
-            );
-        }
-        // From 160 the cells are the board's 13 wide and the worktree
-        // stretches; at 120 they narrow to their words first.
-        let cell_w = |cols: usize| {
-            let (lines, _) = screen(&m, cols, 40);
-            let text = texts(&lines);
-            let row = &lines[row_of(&text, "note-tips")];
-            row.spans
-                .iter()
-                .filter(|s| s.content.contains("waiting"))
-                .map(|s| width(&s.content))
-                .next()
-                .unwrap()
-        };
-        assert_eq!(cell_w(240), CELL_MAX - 2);
-        assert_eq!(cell_w(160), CELL_MAX - 2);
-        assert!(cell_w(120) < CELL_MAX - 2, "{}", cell_w(120));
-        // Narrower still, a waiting cell is ◌ alone, then the worktree
-        // column is 20 wide; narrower than that is the list.
-        let (lines, _) = screen(&m, 84, 40);
-        let text = texts(&lines);
-        assert!(text[row_of(&text, "note-tips")].contains("◌"), "{text:#?}");
-        let (lines, _) = screen(&m, 60, 40);
-        assert!(!texts(&lines).iter().any(|l| l.contains("leak check")));
-    }
-
-    #[test]
-    fn the_chosen_landing_s_detail_says_what_it_waits_on_and_its_last_review() {
-        let mut m = landing_board();
-        let (lines, hits) = screen(&m, 160, 50);
-        let text = texts(&lines).join("\n");
-        for words in [
-            "waits on",
-            "nothing: it holds the lock",
-            "applies what landed, then cleans up",
-            "/w/note-stable-ids",
-            "LAST REVIEW",
-            "round 2 · codex",
-            "No issues left.",
-            "round 1 found The lock leaks on Esc · fixed by abc1234",
-            "test line 30 ... ok",
-            "go to its tab, move it in the queue",
-            "✓ 412",
-            "✓ 2 clean",
-        ] {
-            assert!(text.contains(words), "{words:?} in {text}");
-        }
-        let o = crate::mux::input::Key::parse("Enter").unwrap();
-        assert!(hits.iter().any(|h| h.spot == Spot::Key(o)));
-        // Under the mouse, or with Tab's focus on it, a keycap is lit.
-        let lit = |m: &Mission| {
-            screen(m, 160, 50)
-                .0
-                .iter()
-                .flat_map(|l| l.spans.clone())
-                .any(|s| {
-                    s.content.contains(" go to its tab")
-                        && s.style.add_modifier.contains(Modifier::BOLD)
-                })
-        };
-        assert!(!lit(&m));
-        m.hover = Some(Spot::Key(o));
-        assert!(lit(&m));
-        m.hover = None;
-        m.focus = Some(Focus::Key(o));
-        assert!(lit(&m));
-        m.focus = None;
-        // A waiter waits on the one holding the lock.
-        m.cursor = 2;
-        let text = texts(&screen(&m, 160, 50).0).join("\n");
-        assert!(
-            text.contains("note-stable-ids, which holds the lock · pushing"),
-            "{text}"
-        );
-        assert!(
-            !text.contains("down the queue"),
-            "J and K are no keys: {text}"
-        );
-        // Under 140 columns the output is behind i, shown over the list.
-        m.cursor = 1;
-        let text = texts(&screen(&m, 130, 50).0).join("\n");
-        assert!(
-            !text.contains("test line 30") && text.contains("i  its last output here"),
-            "{text}"
-        );
-        m.alone.insert(ViewId::LANDING);
-        let text = texts(&screen(&m, 130, 50).0).join("\n");
-        assert!(
-            text.contains("test line 30 ... ok") && !text.contains("leak check"),
-            "{text}"
-        );
-        // Output from tests run after the review is named for them.
-        let mut t = landing_board();
-        let landing = t
-            .snap
-            .views
-            .iter_mut()
-            .find(|v| v.id == ViewId::LANDING)
-            .unwrap();
-        landing.data.items[1].data["landing"]["record"]["output"]["of"] = "tests".into();
-        let text = texts(&screen(&t, 160, 50).0).join("\n");
-        assert!(
-            text.contains("LAST TESTS")
-                && text.contains("412 passed")
-                && !text.contains("LAST REVIEW"),
-            "{text}"
-        );
-        // Narrow enough for the plain list, it still shows over it.
-        let text = texts(&screen(&m, 70, 50).0).join("\n");
-        assert!(text.contains("test line 30 ... ok"), "{text}");
-    }
-
-    #[test]
-    fn a_landing_s_worktree_under_the_home_is_written_from_tilde() {
-        let mut m = landing_board();
-        let landing = m
-            .snap
-            .views
-            .iter_mut()
-            .find(|v| v.id == ViewId::LANDING)
-            .unwrap();
-        let root = crate::paths::home().join("code/api/.claude/worktrees/stable-ids");
-        landing.data.items[1].data["landing"]["root"] = root.to_string_lossy().into();
-        let text = texts(&screen(&m, 160, 50).0).join("\n");
-        assert!(
-            text.contains("~/code/api/.claude/worktrees/stable-ids"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn a_landing_is_a_row_of_stage_cells_with_its_note_under_its_name() {
-        let landing = |n: &str, holding: bool, place: Option<u64>, phase: Option<&str>| {
-            Item::new(format!("land:/w/{n}"), format!("1. {n}"))
-                .detail(if holding {
-                    "landing · pushing · tab 3"
-                } else {
-                    "waiting · tab 4"
-                })
-                .data(serde_json::json!({ "landing": {
-                    "holding": holding, "place": place, "phase": phase,
-                } }))
-        };
-        let items = vec![
-            landing_header("direct", "/r:direct", "switchboard · straight to main", 2),
-            landing("note-stable-ids", true, None, Some("pushing")),
-            landing("note-benchmark", false, Some(2), None),
-        ];
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(ViewId::LANDING, "Landing", items)],
-        );
-        m.view = 1;
-        let (lines, _) = screen(&m, 140, 20);
-        let text = texts(&lines);
-        let at = text
-            .iter()
-            .position(|l| l.contains("switchboard · straight to main"))
-            .unwrap();
-        let heads = &text[at + 1];
-        assert!(
-            text[at + 2].starts_with("┄┄┄"),
-            "the dashed rule under the heads"
-        );
-        assert!(
-            heads.contains("worktree")
-                && heads.contains("leak check")
-                && heads.contains("landed")
-                && heads.contains("cleaned up"),
-            "{heads}"
-        );
-        let holder = &text[at + 3];
-        assert!(
-            holder.contains("note-stable-ids") && !holder.contains("1. "),
-            "{holder}"
-        );
-        assert!(
-            holder.contains("✓ held") && holder.contains("pushing…") && holder.contains("waiting"),
-            "{holder}"
-        );
-        assert!(
-            text[at + 4].contains("landing · pushing · tab 3"),
-            "{}",
-            text[at + 4]
-        );
-        assert!(text[at + 5].contains("2nd"), "{}", text[at + 5]);
-        // Each cell is a run of its stage's background: pushing is blue.
-        let pushing = lines[at + 3]
-            .spans
-            .iter()
-            .find(|s| s.content.contains("pushing…"))
-            .unwrap();
-        assert_eq!(pushing.style.bg, Some(Tone::Working.tint(&Theme::DARK)));
-        // At any width the cells stretch so the last one ends at the right
-        // edge, its head centered over it.
-        for cols in [140, 160, 240] {
-            let (lines, _) = screen(&m, cols, 20);
-            let holder = &lines[at + 3];
-            let tinted = holder
-                .spans
-                .iter()
-                .fold((0, 0), |(x, end), s| {
-                    let next = x + width(&s.content);
-                    (next, if s.style.bg.is_some() { next } else { end })
-                })
-                .1;
-            assert_eq!(tinted, cols - 1, "at {cols}: {}", holder.text());
-        }
-        // A failed stage is a red cell with ✕ and the phase's words.
-        let failing = Item::new("land:/w/x", "1. note-full-titles").data(serde_json::json!({
-            "landing": { "holding": true, "phase": "tests failed 2 of 401" },
-        }));
-        let queued = |state: &str| {
-            Item::new("https://pr/2031", "1. #2031 settings page").data(serde_json::json!({
-                "queue": { "state": state, "position": 3 },
-            }))
-        };
-        let more = vec![
-            landing_header("direct", "/r:direct", "switchboard · straight to main", 1),
-            failing,
-            landing_header("github-queue", "/r:queue", "web-app · merge queue", 2),
-            queued("QUEUED"),
-            queued("UNMERGEABLE"),
-        ];
-        let mut f = mission(
-            Vec::new(),
-            vec![list_view(ViewId::LANDING, "Landing", more)],
-        );
-        f.view = 1;
-        let (flines, _) = screen(&f, 140, 30);
-        let ftext = texts(&flines);
-        let row = ftext
-            .iter()
-            .position(|l| l.contains("note-full-titles"))
-            .unwrap();
-        let cell = flines[row]
-            .spans
-            .iter()
-            .find(|s| s.content.contains("✕ 2 of 401"))
-            .unwrap();
-        assert_eq!(cell.style.bg, Some(Color::Indexed(52)));
-        // A GitHub merge queue's PR is a row of that way's stages.
-        let heads = ftext.iter().find(|l| l.contains("pull request")).unwrap();
-        assert!(
-            heads.contains("approved") && heads.contains("queued") && heads.contains("cleaned up"),
-            "{heads}"
-        );
-        let pr = ftext
-            .iter()
-            .position(|l| l.contains("#2031 settings page"))
-            .unwrap();
-        assert!(
-            ftext[pr].contains("✓ passed")
-                && ftext[pr].contains("✓ approved")
-                && ftext[pr].contains("3rd"),
-            "{}",
-            ftext[pr]
-        );
-        assert!(ftext[pr + 2].contains("✕ can't merge"), "{}", ftext[pr + 2]);
     }
 
     #[test]

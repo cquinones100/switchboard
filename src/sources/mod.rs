@@ -14,14 +14,11 @@
 //! - `prs`: every tab's pull request, in one GraphQL query, into
 //!   `Server.facts` (lib/sidebar/prs.js).
 //! - `landing`: what lands in each repository a tab is in, and each tab's
-//!   place in it: the files land-lock keeps (lib/sidebar/landing.js), and
-//!   the merge queues; mission control's Landing view.
+//!   place in it: Switchboard's merge queue and GitHub's; mission
+//!   control's Landing view.
 //! - `prboard`, `ciboard`, `queues`, `tickets`, `inbox`: mission control's
 //!   PRs and CI views, the merge queues the Landing view shows, and the
 //!   Tickets and Inbox views, as `ViewData`.
-//! - `mainci`: the default branch's CI, for each repository whose landings
-//!   test in CI while autopilot works on it or a tab waits to land on it: a
-//!   failing tip as an item of the CI view and a notification.
 //! - `setup`: what a view says when GitHub or Linear isn't set up
 //!   (lib/sidebar/setup-help.js).
 //! - `serve`: the server's side: starting the lookups on its tick, taking
@@ -35,7 +32,6 @@
 pub mod ciboard;
 pub mod inbox;
 pub mod landing;
-pub mod mainci;
 pub mod prboard;
 pub mod prnotices;
 pub mod prs;
@@ -56,7 +52,6 @@ use crate::items::{Item, ViewData};
 use crate::mux::{PaneId, TabId};
 use crate::settings;
 
-pub use landing::Waiter;
 pub use repo::PrKey;
 pub use serve::Answer;
 
@@ -153,21 +148,14 @@ pub struct Sources {
     /// Work map knows which merged (the daemon's `untabbed` stand-ins for
     /// tabs).
     untabbed: HashMap<PathBuf, Vec<PrKey>>,
-    /// Each tab's place in the landing queue, and where its worktree is
-    /// when it waits, for moving it; each repository the tabs are in, with
-    /// what lands there straight on its default branch.
+    /// Each repository the tabs are in, with what lands there.
     pub(crate) landing: landing::Read,
     board: prboard::Board,
     queues: queues::Queues,
-    /// The watched default branches failing at their last look
-    /// (`mainci`), and your PRs' failing checks, which the CI view lists
-    /// after them.
-    main_ci: Vec<Item>,
+    /// Your PRs' checks, which the CI view lists.
     checks: Vec<Item>,
     /// Your PRs' checks past the CI search's first page, as last read.
     ci_kept: ciboard::Kept,
-    /// The failing tips whose notification you dismissed, by their item's id.
-    main_ci_dismissed: HashSet<String>,
     /// What the PR board's last answer said of each PR, and your PRs' news
     /// found from it, kept until dismissed (`prnotices`).
     pr_known: prnotices::Known,
@@ -219,12 +207,6 @@ impl Sources {
         Some(self.views.get(name).unwrap_or(&EMPTY))
     }
 
-    /// The landing queue's place for a waiting tab's worktree, for its menu
-    /// (Move up, Move down, Move to the front through `land-lock move`).
-    pub fn landing_waiter(&self, tab: TabId) -> Option<&Waiter> {
-        self.landing.places.get(&tab)?.waiter.as_ref()
-    }
-
     /// What GitHub last said of the PR of a worktree no tab is in, by its
     /// branch; none with the github setting off.
     pub fn untabbed_pr(&self, path: &std::path::Path) -> Option<&PrFacts> {
@@ -235,12 +217,6 @@ impl Sources {
             .get(path)?
             .iter()
             .find_map(|key| self.known.get(key))
-    }
-
-    /// What the Autopilot line says while a watched default branch fails;
-    /// empty while none does.
-    pub fn main_failing(&self) -> String {
-        mainci::failing_line(&self.main_ci)
     }
 
     /// The newest commit naming each of the Inbox's tickets, as the last

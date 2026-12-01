@@ -153,24 +153,7 @@ impl Server {
         // The landing's push after your yes asked in any tab but one that
         // lands without asking (`@land`); the wait it makes is marked as any
         // permission's is.
-        // The git push a session started before `land-lock push` still has
-        // allowed is asked as it was, in a tab of autopilot's that doesn't.
-        let (opened, lands) = self.tabs.get(&tab).map_or((false, false), |t| {
-            (
-                t.opts.contains_key(crate::autopilot::OPENED),
-                t.opts
-                    .get(crate::mux::server::LAND)
-                    .is_some_and(|v| v == "1"),
-            )
-        });
-        let asks_push = hook.event == "PreToolUse"
-            && hook.tool == "Bash"
-            && !lands
-            && (hands_free::is_landing_push(&payload)
-                || (opened && hands_free::is_old_landing_push(&payload)));
-        let answer = if asks_push {
-            None
-        } else if caller.is_some() && hook.agent.is_empty() {
+        let answer = if caller.is_some() && hook.agent.is_empty() {
             self.hands_free_answer(tab, &hook, &payload)
         } else {
             None
@@ -296,9 +279,6 @@ impl Server {
             if setting_on(Key::ONE_CLAUDE_PER_TAB) {
                 self.one_claude(pane);
             }
-        }
-        if asks_push {
-            return Reply::ok(hands_free::ask_push());
         }
         Reply::ok(answer.unwrap_or_default())
     }
@@ -1163,12 +1143,12 @@ fn in_worktree(dir: &std::path::Path) -> bool {
 pub fn land_question(leak_checked: bool) -> (String, Vec<String>) {
     let (kept, asked) = if leak_checked {
         (
-            "Kept: two clean review rounds of the change, leak-check, and the tests of a landing straight on a branch; a repository whose landing runs no review still asks",
+            "Kept: two clean review rounds of the change, and leak-check",
             "Asked after all: anything leak-check finds, an unclear conflict, a failure the branch didn't cause",
         )
     } else {
         (
-            "Kept: two clean review rounds of the change, and the tests of a landing straight on a branch; a repository whose landing runs no review still asks",
+            "Kept: two clean review rounds of the change",
             "Asked after all: an unclear conflict, a failure the branch didn't cause",
         )
     };

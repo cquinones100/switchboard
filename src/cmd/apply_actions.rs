@@ -448,8 +448,7 @@ fn is_own_switchboard(repo: &Path) -> bool {
 }
 
 /// What the range `<from>..<to>` of the clone `repo` needs to take effect,
-/// as `switchboard apply-actions` lists it, which `land-lock autolanded
-/// --apply-range` reads too.
+/// as `switchboard apply-actions` lists it.
 pub fn for_range(repo: &Path, from: &str, to: &str) -> Result<Vec<Action>, String> {
     let repo = std::path::absolute(repo).unwrap_or_else(|_| repo.to_path_buf());
     let changed = names(&repo, from, to, false)?;

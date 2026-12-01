@@ -60,7 +60,7 @@ fn opened(server: &TestServer) -> Vec<Value> {
 }
 
 /// A server with a note "Work" in a notes directory of its own, a stand-in
-/// claude and a repository landing straight on its branch, the mode set up
+/// claude and a repository landing through a PR, the mode set up
 /// from M-p in a tab there with the counts kept as they were; `more`
 /// settings added to the test's own.
 fn set_up(
@@ -150,7 +150,7 @@ fn set_up_in(
     let repo = repo.canonicalize().unwrap();
     std::fs::write(
         config.join("repos.json"),
-        json!({ repo.join(".git").to_str().unwrap(): { "lands": "direct", "tickets": "notes" } })
+        json!({ repo.join(".git").to_str().unwrap(): { "lands": "auto-merge", "tickets": "notes" } })
             .to_string(),
     )
     .unwrap();
@@ -175,9 +175,7 @@ fn set_up_in(
     assert!(screen.iter().any(|l| l.contains("› Work ")), "{screen:#?}");
     assert!(screen.iter().any(|l| l.contains("› ~/repo")), "{screen:#?}");
     client.type_text("\x1b\r");
-    client.wait_text(
-        "Working Work: 3 at a time, up to 5 tabs, in ~/repo, landing on the default branch",
-    );
+    client.wait_text("Working Work: 3 at a time, up to 5 tabs, in ~/repo");
     (notes, note, server, client, repo)
 }
 
@@ -440,7 +438,6 @@ fn turning_it_on_opens_a_tab_for_the_notes_next_item_then_the_next_until_none_is
     // up, so a rename anywhere is followed.
     let note_id = switchboard::notes::id::of_file(&note).expect("the note given an ID");
     assert_eq!(mode["noteId"], note_id.as_str());
-    assert_eq!(mode["target"], "", "the default branch");
 
     wait("a tab for the first item", &server, || {
         opened(&server)
@@ -472,7 +469,8 @@ fn turning_it_on_opens_a_tab_for_the_notes_next_item_then_the_next_until_none_is
             .iter()
             .any(|t| t["options"]["@autopilot_item"] == "Second thing")
     });
-    client.wait_text("nothing more to start");
+    // Cut short on the line beside the way it lands by.
+    client.wait_text("nothing mo");
     assert_eq!(opened(&server).len(), 2, "one tab an item, each once");
     let mode: Value = serde_json::from_str(
         &std::fs::read_to_string(server.state.join("autopilot.json")).unwrap(),
@@ -493,7 +491,7 @@ fn turning_it_on_opens_a_tab_for_the_notes_next_item_then_the_next_until_none_is
     assert!(
         screen
             .iter()
-            .any(|l| l.contains("Kept: the tests, two clean review rounds")),
+            .any(|l| l.contains("Kept: two clean review rounds of the change")),
         "{}",
         screen.join("\n")
     );
@@ -505,7 +503,7 @@ fn turning_it_on_opens_a_tab_for_the_notes_next_item_then_the_next_until_none_is
             .is_some_and(|m| m["landWithoutAsking"] == true)
             && opened(&server).iter().all(|t| t["options"]["@land"] == "1")
     });
-    client.wait_text("lands without asking");
+    client.wait_text("auto-merge · without asking");
 
     // Its menu's "Hands-free", after a yes naming what it decides and what
     // still stops: its tabs are marked, and its line says so.
@@ -792,27 +790,19 @@ fn its_settings_box_saves_what_changed_at_once_and_asks_before_leaving_changes()
     let before = mode(&server);
 
     // + on Tabs at once, then M-↵: that count alone written.
-    open_box(&mut client, 3);
+    open_box(&mut client, 2);
     client.type_text("+");
     client.wait_text(" −  4  + ");
     client.type_text("\x1b\r");
     client.wait_text("Autopilot: 4 tabs at once");
     let now = mode(&server);
     assert_eq!(now["slots"], 4);
-    for kept in [
-        "note",
-        "noteId",
-        "target",
-        "cap",
-        "spendLimit",
-        "repo",
-        "on",
-    ] {
+    for kept in ["note", "noteId", "cap", "spendLimit", "repo", "on"] {
         assert_eq!(now[kept], before[kept], "{kept} kept");
     }
 
     // A change left with Esc is asked about, and not written.
-    open_box(&mut client, 3);
+    open_box(&mut client, 2);
     client.type_text("+");
     client.wait_text(" −  5  + ");
     client.type_text("\x1b");
@@ -828,7 +818,7 @@ fn its_settings_box_saves_what_changed_at_once_and_asks_before_leaving_changes()
     said["said"] = json!("Stopped opening tabs: today's Claude spend passed $5");
     said["skipped"] = json!([{ "note": said["noteId"], "text": "Second thing" }]);
     std::fs::write(server.state.join("autopilot.json"), said.to_string()).unwrap();
-    open_box(&mut client, 5);
+    open_box(&mut client, 4);
     client.type_text("20");
     client.wait_text("› 20");
     client.type_text("\x1b\r");
@@ -838,7 +828,7 @@ fn its_settings_box_saves_what_changed_at_once_and_asks_before_leaving_changes()
     assert_eq!(now["said"], "", "what it said of the limit passed goes");
 
     // The weekly limit's stepper: off, then 50 and up by fives.
-    open_box(&mut client, 6);
+    open_box(&mut client, 5);
     client.type_text("++");
     client.wait_text(" − 55  + ");
     client.type_text("\x1b\r");
@@ -861,13 +851,13 @@ fn its_settings_box_saves_what_changed_at_once_and_asks_before_leaving_changes()
     assert_eq!(mode(&server)["skipped"], json!([]));
 
     // Land without asking, after its question.
-    open_box(&mut client, 8);
+    open_box(&mut client, 7);
     client.type_text(" \x1b\r");
     let screen = client.wait_text("without asking to push?");
     assert!(
         screen
             .iter()
-            .any(|l| l.contains("Kept: the tests, two clean review rounds")),
+            .any(|l| l.contains("Kept: two clean review rounds of the change")),
         "{screen:#?}"
     );
     client.type_text("\r");
@@ -879,22 +869,6 @@ fn its_settings_box_saves_what_changed_at_once_and_asks_before_leaving_changes()
     client.type_text("p");
     client.wait_text("Paused");
     assert_eq!(mode(&server)["paused"], true);
-}
-
-/// What the stand-in claude was last started with, a line an argument.
-fn claude_args(home: &Path) -> String {
-    std::fs::read_to_string(home.join("claude-args")).unwrap_or_default()
-}
-
-/// `wt --item <line>` on the note "Work", through its shell function as a
-/// tab runs it, in `repo`, from the pane given (none, outside a pane).
-fn wt(server: &TestServer, notes: &Path, repo: &Path, pane: Option<&str>, more: &[&str]) {
-    let out = wt_output(server, notes, repo, pane, more);
-    assert!(
-        out.status.success(),
-        "wt {more:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 /// What `wt` gives, as above, succeeding or not.
@@ -1177,110 +1151,6 @@ fn an_issue_whose_start_failed_three_times_is_skipped_on_this_computer_alone() {
 }
 
 #[test]
-fn its_tab_starts_claude_with_the_landings_one_push_allowed_and_no_other_tab_does() {
-    let notes = TempDir::new("sbn");
-    std::fs::write(
-        notes.path().join("Work.md"),
-        "# Work\n\n- [ ] One\n- [ ] Two\n- [ ] Three\n- [ ] Four\n- [ ] Five\n- [ ] Six\n",
-    )
-    .unwrap();
-    let server = TestServer::start_with_env(&[("NOTES_DIR", notes.path().to_str().unwrap())]);
-    let config = server.home.join(".config/switchboard");
-    std::fs::create_dir_all(&config).unwrap();
-    let quiet = json!({"notifications": false, "tips": false, "github": false, "linear": false});
-    common::write_settings(&server.home, quiet.clone());
-    Claude::new()
-        .answer("printf '%s\\n' \"$@\" > \"$HOME/claude-args\"")
-        .install(&server.home.join("bin"));
-    // A repository with its main and a branch `feature` on origin, and a
-    // branch `local` that is on no remote.
-    let origin = server.home.join("origin.git");
-    std::fs::create_dir_all(&origin).unwrap();
-    git(&origin, &["init", "-q", "--bare"]);
-    let repo = server.home.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q"]);
-    git(&repo, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
-    git(
-        &repo,
-        &["remote", "add", "origin", origin.to_str().unwrap()],
-    );
-    git(&repo, &["push", "-q", "origin", "main", "main:feature"]);
-    git(&repo, &["fetch", "-q", "origin"]);
-    git(
-        &repo,
-        &["branch", "-q", "--track", "feature", "origin/feature"],
-    );
-    git(&repo, &["branch", "-q", "local"]);
-    let repo = repo.canonicalize().unwrap();
-    let lands = |way: &str| {
-        std::fs::write(
-            config.join("repos.json"),
-            json!({ repo.join(".git").to_str().unwrap(): { "lands": way, "tickets": "notes" } })
-                .to_string(),
-        )
-        .unwrap();
-    };
-    lands("direct");
-
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
-    let tab = server.list()["sessions"][0]["tabs"][0].clone();
-    let pane = tab["panes"][0]["id"].as_str().unwrap().to_string();
-    // The landing's command, never a git push.
-    let allowed = |_branch: &str| {
-        "--settings\n{\"permissions\":{\"allow\":[\"Bash(switchboard land-lock push)\"]}}\nWork on this checklist item".to_string()
-    };
-
-    // A tab autopilot didn't open, and a run outside any pane: no rule.
-    wt(&server, notes.path(), &repo, Some(&pane), &["--item", "3"]);
-    let args = claude_args(&server.home);
-    assert!(args.starts_with("Work on this checklist item"), "{args}");
-    wt(&server, notes.path(), &repo, None, &["--item", "4"]);
-    assert!(!claude_args(&server.home).contains("--settings"));
-
-    // Autopilot's tab: the push onto origin's default branch, and nothing
-    // else, allowed for the session.
-    server.ok(&["set", "-t", tab["id"].as_str().unwrap(), "@autopilot", "1"]);
-    wt(&server, notes.path(), &repo, Some(&pane), &["--item", "5"]);
-    let args = claude_args(&server.home);
-    assert!(args.starts_with(&allowed("main")), "{args}");
-
-    // Landing on a target: the remote branch it tracks; a target on no
-    // remote lands by moving the local branch, which needs no rule.
-    wt(
-        &server,
-        notes.path(),
-        &repo,
-        Some(&pane),
-        &["--item", "6", "--target", "feature"],
-    );
-    let args = claude_args(&server.home);
-    assert!(args.starts_with(&allowed("feature")), "{args}");
-    wt(
-        &server,
-        notes.path(),
-        &repo,
-        Some(&pane),
-        &["--item", "7", "--target", "local"],
-    );
-    assert!(!claude_args(&server.home).contains("--settings"));
-
-    // A repository landing through a PR, and the setting off: no rule.
-    lands("auto-merge");
-    wt(&server, notes.path(), &repo, Some(&pane), &["--item", "8"]);
-    assert!(!claude_args(&server.home).contains("--settings"));
-    lands("direct");
-    let mut off = quiet;
-    off["autopilot_push_rule"] = json!(false);
-    common::write_settings(&server.home, off);
-    wt(&server, notes.path(), &repo, Some(&pane), &["--item", "3"]);
-    let args = claude_args(&server.home);
-    assert!(args.starts_with("Work on this checklist item"), "{args}");
-}
-
-#[test]
 fn a_push_marks_when_its_tab_landed_once() {
     let server = TestServer::start();
     let mut client = server.attach(100, 30);
@@ -1308,11 +1178,10 @@ fn a_push_marks_when_its_tab_landed_once() {
     assert_eq!(landed_at(&other), "");
 }
 
-/// A repository landing through PRs, as one with no GitHub and no
-/// repos.json does, is worked, its tabs landing through queue-and-clean's
-/// PR to the default branch, so a start naming another branch is refused.
+/// A repository is worked once its tickets and its way to land are set,
+/// its tabs landing through queue-and-clean's PR to the default branch.
 #[test]
-fn a_repository_landing_through_prs_is_worked_on_its_default_branch_alone() {
+fn a_repository_is_worked_once_its_tickets_and_way_are_set() {
     let notes = TempDir::new("sbn");
     std::fs::write(
         notes.path().join("Work.md"),
@@ -1374,16 +1243,10 @@ fn a_repository_landing_through_prs_is_worked_on_its_default_branch_alone() {
         json!({ &key: { "tickets": "notes", "lands": "auto-merge" } }).to_string(),
     )
     .unwrap();
-    let (code, _, err) = server.run(&["autopilot-start", &fields("team/next")]);
-    assert_ne!(code, 0);
-    assert!(
-        err.contains("team/next can't be landed on: repo lands through PRs"),
-        "{err}"
-    );
     let said = server.ok(&["autopilot-start", &fields("")]);
     assert_eq!(
         said.trim(),
-        "Working Work: 1 at a time, up to 1 tabs, in ~/repo, landing on the default branch"
+        "Working Work: 1 at a time, up to 1 tabs, in ~/repo"
     );
     // Given its ID as it started, the note is settled again by hand.
     std::fs::File::options()
@@ -1531,7 +1394,7 @@ fn its_commands_start_change_show_and_pause_it_and_a_start_by_hand_is_refused() 
     let config = server.home.join(".config/switchboard");
     std::fs::write(
         config.join("repos.json"),
-        json!({ repo.join(".git").to_str().unwrap(): { "lands": "direct", "tickets": "notes" } })
+        json!({ repo.join(".git").to_str().unwrap(): { "lands": "auto-merge", "tickets": "notes" } })
             .to_string(),
     )
     .unwrap();
@@ -1549,7 +1412,7 @@ fn its_commands_start_change_show_and_pause_it_and_a_start_by_hand_is_refused() 
     let said = server.ok(&["autopilot-start", &fields]);
     assert_eq!(
         said.trim(),
-        "Working Work: 2 at a time, up to 3 tabs, in ~/repo, landing on the default branch"
+        "Working Work: 2 at a time, up to 3 tabs, in ~/repo"
     );
     let m = mode(&server);
     assert_eq!(m["on"], true);

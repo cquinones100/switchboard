@@ -898,9 +898,8 @@ fn program_of(function: &str) -> &'static str {
 ///
 /// What differs by command: `wt` passes `WT_PROMPT` and `WT_NOTE` on as
 /// `--prompt` and `--note`, takes the rest of the cd-file as Claude's
-/// prompt, since an item it carries can run to several lines, and starts
-/// Claude with the settings the command wrote to a file of their own
-/// (`push_rule` in src/work/tab.rs), and comes with a `claude` function:
+/// prompt, since an item it carries can run to several lines, and comes
+/// with a `claude` function:
 /// in one of Switchboard's panes, each Claude it starts takes Switchboard's
 /// plugin as it should now (`claude-plugin-dirs`), since a shell open from
 /// before keeps the value its pane started with; only Switchboard's entry
@@ -914,10 +913,8 @@ fn program_of(function: &str) -> &'static str {
 pub fn shell_function(function: &str) -> String {
     let wt = function == "wt";
     let prompt = function != "wtr";
-    let settings = if wt { " settingsfile settings" } else { "" };
-    let settings_rm = if wt { " \"$settingsfile\"" } else { "" };
     let mut s = format!(
-        "{function}() {{\n  local cdfile{settings} rc dir{}\n",
+        "{function}() {{\n  local cdfile rc dir{}\n",
         if prompt { " prompt" } else { "" }
     );
     if wt {
@@ -926,37 +923,27 @@ pub fn shell_function(function: &str) -> String {
         );
     }
     s.push_str("  cdfile=$(mktemp) || return 1\n");
-    if wt {
-        s.push_str("  settingsfile=$(mktemp) || { rm -f \"$cdfile\"; return 1; }\n");
-    }
     s.push_str(&format!(
         "  {} --no-claude --cd-file \"$cdfile\"{} \"$@\"\n  rc=$?\n",
         self_command(program_of(function)),
-        if wt {
-            " --settings-file \"$settingsfile\" \"${extra[@]}\""
-        } else {
-            ""
-        }
+        if wt { " \"${extra[@]}\"" } else { "" }
     ));
     if function == "wtpr" {
         s.push_str("  if [ $rc -eq 3 ]; then\n    rm -f \"$cdfile\"\n    return 0\n  fi\n");
     }
-    s.push_str(&format!(
-        "  if [ $rc -ne 0 ]; then\n    rm -f \"$cdfile\"{settings_rm}\n    return $rc\n  fi\n  dir=$(sed -n 1p \"$cdfile\")\n"
-    ));
+    s.push_str(
+        "  if [ $rc -ne 0 ]; then\n    rm -f \"$cdfile\"\n    return $rc\n  fi\n  dir=$(sed -n 1p \"$cdfile\")\n",
+    );
     if prompt {
         let lines = if wt { "'2,$p'" } else { "2p" };
         s.push_str(&format!("  prompt=$(sed -n {lines} \"$cdfile\")\n"));
     }
-    if wt {
-        s.push_str("  settings=$(cat \"$settingsfile\")\n");
-    }
     s.push_str(&format!(
-        "  rm -f \"$cdfile\"{settings_rm}\n  if [ ! -d \"$dir\" ]; then\n    echo \"{function}: expected a worktree directory, got: $dir\" >&2\n    return 1\n  fi\n  cd \"$dir\" || return 1\n"
+        "  rm -f \"$cdfile\"\n  if [ ! -d \"$dir\" ]; then\n    echo \"{function}: expected a worktree directory, got: $dir\" >&2\n    return 1\n  fi\n  cd \"$dir\" || return 1\n"
     ));
     s.push_str(&match function {
         "wt" => format!(
-            "  if [ -n \"$settings\" ]; then\n    claude --settings \"$settings\" \"$prompt\"\n  else\n    claude \"$prompt\"\n  fi\n}}\n\nclaude() {{\n  if [ -n \"${{SWITCHBOARD:-}}\" ]; then\n    local dirs\n    if dirs=$({} 2>/dev/null); then\n      if [ -n \"$dirs\" ]; then export CLAUDE_CODE_PLUGIN_DIRS=\"$dirs\"; else unset CLAUDE_CODE_PLUGIN_DIRS; fi\n    fi\n  fi\n  command claude \"$@\"\n}}",
+            "  claude \"$prompt\"\n}}\n\nclaude() {{\n  if [ -n \"${{SWITCHBOARD:-}}\" ]; then\n    local dirs\n    if dirs=$({} 2>/dev/null); then\n      if [ -n \"$dirs\" ]; then export CLAUDE_CODE_PLUGIN_DIRS=\"$dirs\"; else unset CLAUDE_CODE_PLUGIN_DIRS; fi\n    fi\n  fi\n  command claude \"$@\"\n}}",
             self_command("claude-plugin-dirs")
         ),
         "wtb" => "  if [ -n \"$prompt\" ]; then\n    claude -- \"$prompt\"\n  else\n    claude\n  fi\n}".to_string(),

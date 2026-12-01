@@ -25,10 +25,7 @@ pub mod headless;
 pub mod item_done;
 pub mod land_lock;
 pub mod land_open_pr;
-pub mod land_push;
-pub mod land_settle;
 pub mod land_squash;
-pub mod land_test;
 pub mod landing;
 pub mod leak_check;
 pub mod notify;
@@ -48,7 +45,6 @@ pub mod today_save;
 pub mod try_;
 pub mod try_sealed;
 pub mod update_main;
-pub mod update_target;
 pub mod wait_ci;
 pub mod wait_deploy;
 pub mod watch_note;
@@ -231,11 +227,6 @@ pub const COMMANDS: &[Command] = &[
         about: "Bring the main clone's default branch up to date",
     },
     Command {
-        name: "update-target",
-        run: update_target::main,
-        about: "Merge the default branch into a target branch under its landing lock, test it and push it",
-    },
-    Command {
         name: "clone-build",
         run: clone_build::main,
         about: "Start a new worktree's target/ as a copy-on-write clone of its main clone's (run by the worktree commands)",
@@ -283,7 +274,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "land-lock",
         run: land_lock::main,
-        about: "The landing lock and queue",
+        about: "A landing's PR, squash, record and phase, and Switchboard's merge queue",
     },
     Command {
         name: "slot",
@@ -303,7 +294,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "landing",
         run: landing::main,
-        about: "How the repository here lands its work: through a PR or straight on its default branch, and a direct landing's steps",
+        about: "How the repository here lands its work, through a PR, and the steps of its way",
     },
     Command {
         name: "tickets",
@@ -455,29 +446,16 @@ const OWN_HELP: &[&str] = &[
 
 /// The programs whose first word is one of a fixed set of subcommands, and
 /// those subcommands, so `skill-path` can tell a skill newer than this build
-/// (one naming `land-lock test` to a binary from before it) by what the
+/// (one naming `land-lock open-pr` to a binary from before it) by what the
 /// skill's `allowed-tools` name. Every other program takes any first word.
 pub const SUBCOMMANDS: &[(&str, &[&str])] = &[
     (
         "land-lock",
         &[
-            "take",
-            "wait",
-            "push",
             "open-pr",
-            "release",
-            "requeue",
-            "leave",
-            "holder",
-            "queue",
-            "move",
             "phase",
             "record",
             "squash",
-            "test",
-            "settle",
-            "landed",
-            "autolanded",
             #[cfg(feature = "merge-queue")]
             "queue-pr",
             #[cfg(feature = "merge-queue")]
@@ -652,8 +630,8 @@ mod tests {
 
     #[test]
     fn a_subcommand_this_build_lacks_is_missing() {
-        assert!(has("land-lock", Some("test")));
-        assert!(has("land-lock", Some("--target")));
+        assert!(has("land-lock", Some("open-pr")));
+        assert!(!has("land-lock", Some("test")));
         assert!(has("land-lock", Some("*")));
         assert!(!has("land-lock", Some("nosuch")));
         assert!(!has("no-such-program", None));

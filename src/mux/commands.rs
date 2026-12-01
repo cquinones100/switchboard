@@ -940,9 +940,6 @@ impl Server {
                                 .map(crate::tabs::prs::TabPr::key)
                                 .collect::<Vec<_>>(),
                             "facts": self.facts.get(id),
-                            // Its direct landing, for the Slack relay's
-                            // thread header: with the landing queue's facts.
-                            "landing": self.tab_landing(*id),
                             "current": *id == s.current,
                             "zoomed": tab.zoomed,
                             "options": tab.opts,

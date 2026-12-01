@@ -95,10 +95,8 @@ pub fn route(event: &str, payload: &Value, pane: Option<&str>) -> Option<Routed>
     if sessions::is_headless(&files, &session) {
         return None;
     }
-    // A conversation moved into the background is answered PreToolUse too,
-    // for the landing's push after a yes (`ask_push`), which the server asks
-    // wherever the conversation runs; the hands-free answers stay a pane's.
-    let answers = event == "PreToolUse" || (pane.is_some() && event == "Stop");
+    // The hands-free answers are a pane's.
+    let answers = pane.is_some() && (event == "PreToolUse" || event == "Stop");
     let mut command = vec!["hook".to_string(), event.to_string()];
     if pane.is_none() {
         // A conversation moved into the background runs in a job with no

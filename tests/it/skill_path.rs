@@ -261,8 +261,9 @@ fn skill_path_says_when_the_skill_names_a_command_this_build_lacks() {
             .unwrap()
     };
 
-    let behind =
-        run("  - Bash(switchboard land-lock test)\n  - Bash(switchboard land-lock nosuch *)\n");
+    let behind = run(
+        "  - Bash(switchboard land-lock open-pr *)\n  - Bash(switchboard land-lock nosuch *)\n",
+    );
     assert!(behind.status.success(), "the path is still printed");
     assert_eq!(
         String::from_utf8_lossy(&behind.stdout).trim(),
@@ -275,9 +276,9 @@ fn skill_path_says_when_the_skill_names_a_command_this_build_lacks() {
         ),
         "{said}"
     );
-    assert!(!said.contains("land-lock test"), "{said}");
+    assert!(!said.contains("land-lock open-pr"), "{said}");
 
-    let current = run("  - Bash(switchboard land-lock test)\n  - Bash(switchboard show *)\n");
+    let current = run("  - Bash(switchboard land-lock open-pr *)\n  - Bash(switchboard show *)\n");
     assert!(current.status.success());
     assert_eq!(String::from_utf8_lossy(&current.stderr), "");
 }
@@ -589,153 +590,31 @@ fn a_tab_of_the_work_a_note_mode_lands_without_asking_only_once_reviewed_clean()
             .to_string()
     };
     let check = "switchboard show @land";
-    let step7 = step("7. **Ask before pushing**");
-    assert!(step7.contains(check), "step 7 reads the tab's switch");
+    let step3 = step("3. **When it isn't**");
     assert!(
-        regex::Regex::new(r"the landing ran both the tests and the review loop .*two clean rounds of this very change .*take the answer as \*\*Push to <name>\*\* without asking")
-            .unwrap()
-            .is_match(&step7),
-        "{step7}"
+        step3.contains(check),
+        "No PR's step 3 reads the tab's switch"
     );
     assert!(
-        queue.contains("<lock> autolanded <short hash>"),
-        "it says so after landing"
+        regex::Regex::new(r"take \*\*Open a PR\*\* without asking.*two clean rounds of this very change.*switchboard land-lock open-pr")
+            .unwrap()
+            .is_match(&step3),
+        "{step3}"
     );
     let hands_free = step("3. **Hands-free leaves it to the user.**");
     assert!(
         hands_free.contains("switchboard show @autopilot_handsfree")
-            && hands_free.contains("ask nothing")
-            && hands_free.contains("--apply-range \"$before\" HEAD"),
+            && hands_free.contains("ask nothing"),
         "a hands-free tab leaves applying to the user: {hands_free}"
     );
     let ask = step("4. **Ask** with `AskUserQuestion`");
     assert!(queue.find(&hands_free).unwrap() < queue.find(&ask).unwrap());
-    let step9 = step("9. **Push**");
-    let gated = step9
-        .find("When step 7 took the answer without asking, run `<lock> push`")
-        .expect("the push without asking goes through the command's gate");
-    let again = step9
-        .find("it reads `@land` again")
-        .expect("which reads the switch again");
-    assert!(gated < again, "as it pushes");
-    assert!(
-        step9.contains("run `<lock> push --asked`"),
-        "the push after a yes"
-    );
     let review = text("review-loop");
     assert!(
         review.contains(check),
         "the review loop reads the same switch"
     );
     assert!(review.contains("fix a `medium` one you agree with as a `high` one is"));
-}
-
-#[test]
-fn a_landing_runs_its_tests_through_land_lock_test_which_pushes_and_deletes_its_ci_branch() {
-    let all = skills();
-    let (_, queue) = all
-        .iter()
-        .find(|(name, _)| name == "queue-and-clean")
-        .unwrap();
-    let section = queue
-        .split("**Running the tests.**")
-        .nth(1)
-        .and_then(|rest| rest.split("\n1. **The note.**").next())
-        .expect("the section");
-    let at = |said: &str| {
-        section
-            .find(said)
-            .unwrap_or_else(|| panic!("the section says {said}"))
-    };
-    assert!(section.starts_with(
-        " Step 5 runs them with `<lock> test --base \"$base\"`, and step 8's `<lock> settle`"
-    ));
-    at("`switchboard landing --json`'s `ciBranch`");
-    assert!(
-        !queue.contains("ci/<branch>"),
-        "the worktree's branch name is never part of what is pushed"
-    );
-    for said in [
-        "- `passed …` (exit 0)",
-        "- `no tests` (exit 0)",
-        "- `not set` (exit 5)",
-        "- `failed <n of m> <log>` (exit 1)",
-        "- `failed in CI …`, `mixed in CI …` (exit 1), `base-failing in CI …` (exit 4)",
-        "- `failed in CI <sha> <run id> <job names>`: none of the failures is the default branch's",
-        "- `base-failing in CI <sha> <run id> <job names>`: every test",
-        "- `mixed in CI <sha> <run id> <job names>`",
-        "go on as for `base-failing`; otherwise as for `failed in CI`",
-        "waits for its CI as `switchboard wait-ci --same-as` does",
-        "`leak-check found <n>` (exit 3)",
-        "- `timeout ci/land-<id>` (exit 6)",
-        "`canceled in CI …` (exit 8)",
-        "- `canceled in CI <sha> <run id> <job names>`: nothing failed, but the run was canceled",
-        "it prints `passed in CI before, run <id>` above `passed`",
-        "deletes the branch again on every way out, an interrupt included",
-        "**Push to ci/land-<id>**, which runs it again with `--leak-ok`",
-        "**Run them here**, which runs it again with `--here`",
-        "`gh run view <run id> -R <owner/name> --log-failed`",
-    ] {
-        at(said);
-    }
-    assert!(
-        !queue.contains("git push --force origin HEAD:refs/heads/ci/land-<id>"),
-        "the push is the command's, not Claude's"
-    );
-    let line = |start: &str| {
-        queue
-            .lines()
-            .find(|l| l.starts_with(start))
-            .unwrap_or_else(|| panic!("no {start}"))
-    };
-    assert!(
-        line("5. **The tests pass before the review**").contains("`<lock> test --base \"$base\"`")
-    );
-    assert!(
-        line("8. **Settle under the lock**")
-            .contains("runs the tests again as `<lock> test --again` does")
-    );
-    assert!(
-        line("9. **Push**").contains("the landing's `ci/land-<id>` deleted"),
-        "the push deletes it"
-    );
-    assert!(
-        line("9. **Push**").contains("git push origin HEAD:<name>` (never forced"),
-        "the landing's own push is never forced"
-    );
-}
-
-// A landing whose change is no longer the one reviewed lets the landing lock
-// go, keeping its turn, and settles again (rebasing under the lock) before
-// pushing.
-#[test]
-fn a_landing_reviews_again_without_the_lock_and_rebases_again_once_it_has_it() {
-    let all = skills();
-    let (_, queue) = all
-        .iter()
-        .find(|(name, _)| name == "queue-and-clean")
-        .unwrap();
-    let start = queue.find("8. **Settle under the lock**").unwrap();
-    let end = queue.find("9. **Push**").unwrap();
-    let step8 = &queue[start..end];
-    let changed = step8.find("- `12` (`changed`)").expect("it says changed");
-    let requeued = step8
-        .find("put this worktree first in the landing queue, marked reviewing")
-        .expect("settle requeues");
-    let review = step8
-        .find("review it again as step 6 does")
-        .expect("it reviews again");
-    let back = step8
-        .find("run step 8 again, never straight to the push")
-        .expect("it rebases again");
-    assert!(
-        changed < requeued && requeued < review && review < back,
-        "{step8}"
-    );
-    assert!(
-        !step8.contains("holding the lock"),
-        "nothing reviews or asks again holding the lock: {step8}"
-    );
 }
 
 // A hands-free tab's review loop runs to 20 rounds, counted by codex-review,
@@ -984,46 +863,6 @@ fn switchboard_s_own_copy_is_printed_whatever_is_installed() {
 }
 
 #[test]
-fn a_clean_rebase_is_checked_with_after_rebase_and_a_failing_default_branch_is_waited_out() {
-    let all = skills();
-    let (_, queue) = all
-        .iter()
-        .find(|(name, _)| name == "queue-and-clean")
-        .unwrap();
-    let step = |start: &str| {
-        queue
-            .lines()
-            .find(|l| l.starts_with(start))
-            .unwrap_or_else(|| panic!("no {start}"))
-    };
-    let eight = step("8. **Settle under the lock**");
-    for said in [
-        "checks it with `afterRebase` after a clean rebase while `<name>`'s own CI isn't failing",
-        "(phase `checking after the rebase`)",
-        "unless this very commit was already tested",
-    ] {
-        assert!(eight.contains(said), "step 8 says {said}");
-    }
-    assert!(queue.contains("or `check failed <log>` for `afterRebase`"));
-    let section = queue
-        .split("**The tests in CI.**")
-        .nth(1)
-        .and_then(|rest| rest.split("\n1. **The note.**").next())
-        .expect("the section");
-    for said in [
-        "`switchboard wait-ci --now --repo <owner/name> --sha \"$(git rev-parse origin/<name>)\"`",
-        "`<lock> phase waiting for <name> to pass`",
-        "go back to step 3, fixing nothing",
-    ] {
-        assert!(
-            section.contains(said),
-            "a failing CI run asks whether the default branch fails the same way: {said}"
-        );
-    }
-    assert!(queue.contains("`afterRebase`, a command step 8's `<lock> settle` runs"));
-}
-
-#[test]
 fn queue_and_clean_pins_the_tabs_name_before_anything_moves() {
     let all = skills();
     let (_, queue) = all
@@ -1226,7 +1065,7 @@ fn the_review_loop_s_cap_question_has_its_options_and_queue_and_clean_waits_on_i
     for said in [
         "ask the cap question before the push question, in every tab, with `AskUserQuestion` headed `[always ask]`",
         "- **Run 10 more rounds**: run `switchboard codex-review --round more`",
-        "- **Land as it is**: offered only when queue-and-clean runs this loop and its landing is a PR",
+        "- **Land as it is**: offered only when queue-and-clean runs this loop",
         "- **Stop here**",
         "with a finding at `high` or above still open, **Run 10 more rounds**",
         "\"No finding above medium is open; the rest are listed above\"",
@@ -1237,7 +1076,7 @@ fn the_review_loop_s_cap_question_has_its_options_and_queue_and_clean_waits_on_i
     let queue = text("queue-and-clean");
     for said in [
         "wait on that answer, never starting another loop to get past the cap",
-        "**Land as it is**, offered only for a PR landing",
+        "**Land as it is** counts as the answer **Open a PR**",
     ] {
         assert!(queue.contains(said), "{said}");
     }
@@ -1276,9 +1115,10 @@ fn queue_and_clean_lands_the_one_way_landing_names_and_nothing_when_none_is_set(
             "{way} names its done"
         );
     }
-    let direct = section(&text, "Land on the default branch");
-    assert!(direct.contains("For `lands` `direct`. Its steps: "));
-    assert!(direct.contains("and the tab is cleaned up, as \"Done\" says."));
+    assert!(
+        !text.contains("Land on the default branch"),
+        "the direct landing is gone"
+    );
     let done = section(&text, "Done");
     assert!(done.contains("`landed and cleaned up: <short hash> on <name>, <how>`"));
     assert!(

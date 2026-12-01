@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn sources_are_headings_ordered_by_their_newest() {
         let old_slack = entry("slack", "a", NOW - 3 * DAY, Sidebar::Older);
-        let landed = entry("autolanded", "b", NOW - DAY, Sidebar::Shown);
+        let landed = entry("landed", "b", NOW - DAY, Sidebar::Shown);
         let said = entry("autopilot", "c", NOW - 2 * DAY, Sidebar::Older);
         let meeting = entry("meeting", "d", NOW, Sidebar::Shown);
         let change = entry("calendar", "e", NOW - 4 * DAY, Sidebar::Older);
@@ -399,7 +399,7 @@ mod tests {
                 "meeting d",
                 "calendar e",
                 "Autopilot",
-                "autolanded b",
+                "landed b",
                 "autopilot c",
                 "Slack",
                 "slack a",
@@ -515,9 +515,9 @@ mod tests {
 
     #[test]
     fn a_landing_out_of_the_sidebar_names_no_tab() {
-        let mut gone = entry("autolanded", "abc", NOW, Sidebar::Dismissed);
+        let mut gone = entry("landed", "abc", NOW, Sidebar::Dismissed);
         gone.item.data = json!({ "tab": "@3", "plan": "" });
-        let mut shown = entry("autolanded", "def", NOW - 1, Sidebar::Shown);
+        let mut shown = entry("landed", "def", NOW - 1, Sidebar::Shown);
         shown.item.data = json!({ "tab": "@4" });
         let rows = rows(&[&gone, &shown], None, &HashSet::new(), today(), &UTC, 50);
         assert!(rows[1].data.get("tab").is_none());
@@ -552,7 +552,7 @@ mod tests {
     #[test]
     fn the_counts_are_the_weeks() {
         let a = entry("slack", "a", NOW, Sidebar::Shown);
-        let b = entry("autolanded", "b", NOW - 2 * DAY, Sidebar::Older);
+        let b = entry("landed", "b", NOW - 2 * DAY, Sidebar::Older);
         let old = entry("slack", "c", NOW - 9 * DAY, Sidebar::Older);
         let c = counts(&[&a, &b, &old], today(), &UTC);
         assert_eq!(c.keys, [2, 1, 0, 1, 0, 0, 0]);

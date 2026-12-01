@@ -1,10 +1,8 @@
 //! `switchboard landing [--json] [--start] [<dir>]`: how the repository at
 //! `<dir>` (the current directory by default) lands its work, its one way
-//! (`lands`: `switchboard-queue`, `github-queue`, `auto-merge`, `direct` or
+//! (`lands`: `switchboard-queue`, `github-queue`, `auto-merge` or
 //! `service`, src/repos.rs's `Way`) on the first line, then, on the second,
-//! the rest as JSON: `direct`, a direct landing's steps (`test`, `testIn`,
-//! `squash`, `review`, `beforePush`, `afterRebase`), null for any other way;
-//! `service`, a merge service's `label`, `comment` (either null, not both)
+//! the rest as JSON: `service`, a merge service's `label`, `comment` (either null, not both)
 //! and `check`, null for any other way or one not named; `steps`, the steps
 //! the way goes through, in order; where the way came from (`source`:
 //! `repos.json`, or `branch` for the way the branch started landing with,
@@ -16,13 +14,15 @@
 //! queue-and-clean runs as a landing begins, so a change of way in Settings
 //! applies from the next landing. It fails (exit 1) when repos.json can't be
 //! read, and when the repository's `lands` isn't set, saying so and naming
-//! Settings' row that sets it, since nothing guesses how a repository lands.
+//! Settings' row that sets it, since nothing guesses how a repository lands;
+//! and the same when it is still `direct`, the landing straight on the
+//! default branch that is gone, or the repository has no GitHub remote.
 //! queue-and-clean asks it which way to land a branch, and how. `target` is
-//! the branch a direct landing goes onto when it isn't the default branch:
-//! the one autopilot cut the branch from, which `wt --target` recorded as
+//! the branch the branch's PR goes onto when it isn't the default branch,
+//! which `wt --target` recorded as
 //! `branch.<branch>.wtnTarget`, with the remote branch it tracks (`remote`
-//! and `remoteBranch`, null when it tracks none, and then the landing only
-//! moves the local branch); null for the default branch. `started` is when
+//! and `remoteBranch`, null when it tracks none); null for the default
+//! branch. `started` is when
 //! `wt` started the branch's item, in seconds
 //! (`branch.<branch>.wtnStarted`), and `took` how long from then until now
 //! (`1h12m`), for queue-and-clean's Done line; both null for a branch `wt`
@@ -33,10 +33,7 @@
 //! note holding the item `wt` started the branch for (its ID in
 //! `branch.<branch>.wtnItem`, found in the notes directory), and `item` that
 //! item's first line; both null for a branch `wt` didn't start, and `note`
-//! when no note has the ID. `ciBranch` is the branch a landing whose tests
-//! run in CI pushes its commit to, `ci/land-<id>`, `<id>` the first 12 hex
-//! digits of git's blob hash of the branch's name and a newline, so the
-//! name, a note item's words, is never published. `alreadyLanded` says
+//! when no note has the ID. `alreadyLanded` says
 //! whether the branch's commits are already on what it lands on, as fetched
 //! last (the target's remote branch, else the local target, else
 //! `origin/<defaultBranch>`): `HEAD` an ancestor of it, or merging `HEAD`
@@ -134,19 +131,6 @@ fn note_and_item_at(dir: &Path) -> (Value, Value) {
     (json!(note), json!(item))
 }
 
-/// The landing's own branch for its CI run, as the module's opening says:
-/// what `git rev-parse --abbrev-ref HEAD | git hash-object --stdin | cut
-/// -c1-12` prints.
-pub fn ci_branch_of(branch: &str) -> String {
-    use sha1::{Digest, Sha1};
-    let content = format!("{branch}\n");
-    let mut hash = Sha1::new();
-    hash.update(format!("blob {}\0", content.len()).as_bytes());
-    hash.update(content.as_bytes());
-    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    format!("ci/land-{}", &hex[..12])
-}
-
 /// The ref the branch lands on, as `alreadyLanded` compares with.
 fn lands_on(target: &Value, default: Option<&str>) -> Option<String> {
     let str_of = |k: &str| target.get(k).and_then(Value::as_str);
@@ -204,6 +188,11 @@ pub fn main(args: Vec<String>) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // Every way lands through a PR on GitHub.
+    if answer.repo.is_none() && repos::configured_at(&dir).is_none() {
+        eprintln!("landing: {}", repos::direct_gone_words(&answer.key));
+        return ExitCode::from(1);
+    }
     if (start || start_as.is_some()) && answer.source != "branch" {
         match repos::record_at(&dir, start_as.unwrap_or(answer.lands)) {
             Ok(kept) => answer.lands = kept,
@@ -215,14 +204,6 @@ pub fn main(args: Vec<String>) -> ExitCode {
     }
     let lands = answer.lands;
     let mut map = serde_json::Map::new();
-    map.insert(
-        "direct".into(),
-        if lands == repos::Way::Direct {
-            answer.steps.json()
-        } else {
-            Value::Null
-        },
-    );
     map.insert(
         "service".into(),
         match (&answer.service, lands) {
@@ -260,10 +241,6 @@ pub fn main(args: Vec<String>) -> ExitCode {
         json!(issue_of(reference.as_deref(), origin.as_ref())),
     );
     map.insert(
-        "ciBranch".into(),
-        json!(branch.as_deref().map(ci_branch_of)),
-    );
-    map.insert(
         "alreadyLanded".into(),
         already_landed(&dir, upstream.as_deref()),
     );
@@ -287,24 +264,6 @@ pub fn main(args: Vec<String>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_ci_branch_is_git_s_blob_hash_of_the_name_and_a_newline() {
-        // `printf 'note/x\n' | git hash-object --stdin`
-        let out = std::process::Command::new("git")
-            .args(["hash-object", "--stdin"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut c| {
-                use std::io::Write;
-                c.stdin.take().unwrap().write_all(b"note/x\n")?;
-                c.wait_with_output()
-            })
-            .unwrap();
-        let hash = String::from_utf8(out.stdout).unwrap();
-        assert_eq!(ci_branch_of("note/x"), format!("ci/land-{}", &hash[..12]));
-    }
 
     #[test]
     fn the_issue_is_its_number_only_when_it_is_origin_s() {

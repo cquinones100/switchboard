@@ -4928,7 +4928,7 @@ fn the_autopilot_view_carries_its_run_and_pauses_and_resumes_from_the_phone() {
     let repo = repo.canonicalize().unwrap();
     std::fs::write(
         server.home.join(".config/switchboard/repos.json"),
-        json!({ repo.join(".git").to_str().unwrap(): { "lands": "direct", "tickets": "notes" } })
+        json!({ repo.join(".git").to_str().unwrap(): { "lands": "auto-merge", "tickets": "notes" } })
             .to_string(),
     )
     .unwrap();

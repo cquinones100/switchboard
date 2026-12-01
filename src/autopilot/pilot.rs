@@ -1297,9 +1297,7 @@ impl Pilot {
             weekly: self.next.weekly,
             lands_alone: mode.land_without_asking,
             hands_free: mode.hands_free,
-            target: mode.target.clone(),
             drained: (self.empty.is_some() || read_empty) && !self.next.failed && self.counts.1 > 0,
-            failing: String::new(),
             way: None,
         }
     }

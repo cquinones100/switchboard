@@ -7,9 +7,8 @@
 //! version's before it.
 //!
 //! It pushes and opens the PR only when every check passes, read at the
-//! moment of pushing: the tab's `@land` is `1`, the repository's landing
-//! runs the review loop and its record holds two clean rounds of this very
-//! change (`codex-review --recorded`'s patch ID equal to the branch's from
+//! moment of pushing: the tab's `@land` is `1`, the review loop's record holds
+//! two clean rounds of this very change (`codex-review --recorded`'s patch ID equal to the branch's from
 //! where it forked), the change bumps no version (a manifest's own
 //! `version` line added, which publishes a release once merged and is
 //! always asked about), and, in Switchboard's clone alone
@@ -31,7 +30,7 @@
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
-use crate::cmd::land_push::{self, Onto};
+use crate::mux::socket;
 use crate::{repos, worktree};
 
 /// The PR waits on your answer.
@@ -42,8 +41,6 @@ const ASK: u8 = 6;
 pub struct Checks {
     /// The tab's `@land` is `1`.
     pub land: bool,
-    /// The repository's `review` is `review-loop`.
-    pub review_loop: bool,
     /// The patch the review recorded clean, and the branch's.
     pub recorded: Option<String>,
     pub current: Option<String>,
@@ -62,9 +59,6 @@ pub fn why_ask(checks: &Checks) -> Vec<&'static str> {
     let mut why = Vec::new();
     if !checks.land {
         why.push("the tab doesn't land without asking");
-    }
-    if !checks.review_loop {
-        why.push("the repository's landing has no review loop");
     }
     let same = matches!((&checks.recorded, &checks.current), (Some(r), Some(c)) if !r.is_empty() && r == c);
     if !same {
@@ -170,11 +164,11 @@ fn open(
         .ok()
         .filter(|b| !b.is_empty())
         .ok_or("not on a branch")?;
-    let onto: Onto = land_push::onto(common, here, target)?;
+    let onto: Onto = onto(common, here, target)?;
     if onto.name == branch {
         return Err(format!("{branch} is the branch it would open a PR onto"));
     }
-    land_push::fetch(here, &onto)?;
+    fetch(here, &onto)?;
     let base = onto.base();
     let fork = worktree::git(here, &["merge-base", &base, "HEAD"])
         .map_err(|e| format!("no merge base with {base}: {e}"))?;
@@ -208,11 +202,8 @@ fn open(
     .unwrap_or_default();
     let landing = repos::landing_for(here)?;
     let checks = Checks {
-        land: land_push::tab_option(crate::mux::server::LAND) == "1",
-        // A way through a PR always reviews with the loop; a direct
-        // landing's review is its own step.
-        review_loop: landing.lands.through_pr() || landing.steps.review == "review-loop",
-        recorded: land_push::this_program(here, &["codex-review", "--recorded"])
+        land: socket::tab_option(crate::mux::server::LAND).as_deref() == Some("1"),
+        recorded: this_program(here, &["codex-review", "--recorded"])
             .filter(|o| o.status.success())
             .and_then(|o| {
                 String::from_utf8_lossy(&o.stdout)
@@ -220,7 +211,7 @@ fn open(
                     .nth(2)
                     .map(str::to_string)
             }),
-        current: land_push::this_program(here, &["codex-review", "--patch-id", &fork, "HEAD"])
+        current: this_program(here, &["codex-review", "--patch-id", &fork, "HEAD"])
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()),
         bumps_version: bumps_version(&diff),
@@ -295,6 +286,72 @@ fn open(
 
 /// The body without its line closing the branch's own issue
 /// (`Closes #<issue>`), which leak-check would take for a PR number.
+/// Where the PR goes: the branch's name, and the remote branch it is
+/// opened onto, when there is one.
+struct Onto {
+    name: String,
+    remote: Option<(String, String)>,
+}
+
+impl Onto {
+    /// What the branch's fork is found against: the remote-tracking ref,
+    /// or the local branch.
+    fn base(&self) -> String {
+        match &self.remote {
+            Some((remote, branch)) => format!("{remote}/{branch}"),
+            None => format!("refs/heads/{}", self.name),
+        }
+    }
+}
+
+/// The branch the PR goes onto: `target` (`wt --target`'s, which
+/// `recorded_target` reads), else the default branch on origin.
+fn onto(common: &Path, here: &Path, target: Option<String>) -> Result<Onto, String> {
+    match target {
+        Some(name) => {
+            let remote = crate::work::tab::tracked(here, &name);
+            Ok(Onto { name, remote })
+        }
+        None => {
+            let name = crate::tabs::git::default_branch(common)
+                .ok_or("couldn't tell the default branch")?;
+            Ok(Onto {
+                remote: Some(("origin".to_string(), name.clone())),
+                name,
+            })
+        }
+    }
+}
+
+/// Fetches the branch the PR goes onto, when it tracks a remote one, into
+/// its tracking ref by name, which a remote fetching only some branches
+/// wouldn't update by itself.
+fn fetch(here: &Path, onto: &Onto) -> Result<(), String> {
+    let Some((remote, branch)) = &onto.remote else {
+        return Ok(());
+    };
+    worktree::count_fetch(here, remote, "landing");
+    let spec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
+    let (fetched, said) = worktree::git_said(here, &["fetch", "--quiet", remote, &spec]);
+    if fetched {
+        Ok(())
+    } else {
+        Err(format!("couldn't fetch {branch} from {remote}: {said}"))
+    }
+}
+
+/// This program again, for the commands it already has (`leak-check`,
+/// `codex-review`), run in `here`.
+fn this_program(here: &Path, args: &[&str]) -> Option<std::process::Output> {
+    let me = std::env::current_exe().ok()?;
+    Command::new(me)
+        .args(args)
+        .current_dir(here)
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+}
+
 fn without_closing(body: &str, issue: Option<u64>) -> String {
     let Some(issue) = issue else {
         return body.to_string();
@@ -323,11 +380,9 @@ fn leaks(here: &Path, range: &str, title: &str, body: &str) -> (bool, String) {
     let file = std::env::temp_dir().join(format!("land-open-pr-{}.md", std::process::id()));
     let text_written = std::fs::write(&file, format!("{title}\n\n{body}")).is_ok();
     let runs = [
-        land_push::this_program(here, &["leak-check", range]),
+        this_program(here, &["leak-check", range]),
         text_written
-            .then(|| {
-                land_push::this_program(here, &["leak-check", "--file", &file.to_string_lossy()])
-            })
+            .then(|| this_program(here, &["leak-check", "--file", &file.to_string_lossy()]))
             .flatten(),
     ];
     let _ = std::fs::remove_file(&file);
@@ -351,7 +406,6 @@ mod tests {
     fn passing() -> Checks {
         Checks {
             land: true,
-            review_loop: true,
             recorded: Some("abc".into()),
             current: Some("abc".into()),
             bumps_version: false,
@@ -365,9 +419,8 @@ mod tests {
     #[test]
     fn it_opens_the_pr_only_when_every_check_passes() {
         assert!(why_ask(&passing()).is_empty());
-        let cases: [(Change, &str); 6] = [
+        let cases: [(Change, &str); 5] = [
             (|c| c.land = false, "doesn't land without asking"),
-            (|c| c.review_loop = false, "no review loop"),
             (
                 |c| c.current = Some("def".into()),
                 "isn't the one the review found clean",

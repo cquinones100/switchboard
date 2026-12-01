@@ -32,8 +32,8 @@
 //!
 //! A build from a clone reads its skills from the clone (src/assets.rs), so
 //! a skill can name a command the installed binary, built before it, lacks:
-//! a landing once ran `land-lock test` on such a binary, read its usage line
-//! as no CI answering, and ran the tests here. So beside the path, on
+//! a landing once ran a command on such a binary, read its usage line as an
+//! answer, and went on another way. So beside the path, on
 //! stderr, it says which `switchboard` commands the skill's `allowed-tools`
 //! name that this build doesn't have (`missing_commands`, against
 //! `cmd::has`), and the skills that act on it stop there.
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn names_what_this_build_lacks_once_each() {
-        let skill = "---\nname: x\nallowed-tools:\n  - Bash(switchboard land-lock take)\n  - Bash(switchboard land-lock nosuch)\n  - Bash(switchboard land-lock nosuch --here *)\n  - Bash(switchboard no-such-program *)\n  - \"Bash(switchboard land-lock quoted)\"\n  - 'Bash(switchboard land-lock take)'\n  - Bash(git status)\n---\n\nBash(switchboard after-the-front-matter)\n";
+        let skill = "---\nname: x\nallowed-tools:\n  - Bash(switchboard land-lock open-pr *)\n  - Bash(switchboard land-lock nosuch)\n  - Bash(switchboard land-lock nosuch --here *)\n  - Bash(switchboard no-such-program *)\n  - \"Bash(switchboard land-lock quoted)\"\n  - 'Bash(switchboard land-lock squash *)'\n  - Bash(git status)\n---\n\nBash(switchboard after-the-front-matter)\n";
         assert_eq!(
             missing_commands(skill),
             vec![

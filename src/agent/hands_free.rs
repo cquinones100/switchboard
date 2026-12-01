@@ -15,9 +15,8 @@
 //!   indented under the item in its note, read and written under the note
 //!   ID's lock with its modified time kept (`id::rewrite`), so the open
 //!   Notes app takes it in as any change made from outside. Those lines are
-//!   what the landing counts as decided hands-free
-//!   (src/autopilot/landed.rs's `decided_in`), so the server, not Claude,
-//!   keeps that record; a question asked again marked `[always ask]`, one
+//!   the record of what was decided hands-free, which the server, not
+//!   Claude, keeps; a question asked again marked `[always ask]`, one
 //!   Claude found it must ask after all, takes its line back. In a GitHub
 //!   issue's tab, which has no note, Claude says the lines in its reply,
 //!   and a question marked `[plan]` (`PLAN`), one about what the issue
@@ -38,18 +37,6 @@
 //! Anything that isn't one of those answers nothing, so an unmarked tab, a
 //! subagent's hook, or a server that doesn't answer leaves Claude asking.
 //!
-//! One more answer holds in every tab, hands-free or not: the landing's
-//! push after your yes, `switchboard land-lock push --asked`, which no
-//! allow rule names (each names `land-lock push` exactly), is asked
-//! (`ask_push`) as well unless the tab lands without asking (`@land`, from
-//! Settings' land_without_asking, the tab's menu or autopilot's "Land
-//! without asking"), so Claude Code asks it as it asked the
-//! `git push` it replaced. The push without `--asked` needs no ask: the
-//! command pushes only when its own gate passes (src/cmd/land_push.rs),
-//! and exits asking otherwise. A tab that lands without asking is left to
-//! that gate and the repository's pre-push hook, since whether the change
-//! pushed is the one reviewed takes git, which the server's task never
-//! runs.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -213,68 +200,6 @@ pub fn block_stop(record: Record) -> String {
         "Hands-free (autopilot): don't wait for an answer. Carry on with what you recommend; {write}; then go on to land it the one way `switchboard landing` prints for the repository, as queue-and-clean does, never by a `gh pr merge` or a push to the default branch that way doesn't make. {EXCEPTIONS} For one of those, stop again with `{ALWAYS_ASK}` in your message, saying which rule or skill says it must be asked."
     );
     json!({ "decision": "block", "reason": reason }).to_string()
-}
-
-/// The ask for the landing's push in a tab that doesn't land without
-/// asking, as PreToolUse's output: Claude Code asks it whatever an allow
-/// rule says.
-pub fn ask_push() -> String {
-    json!({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "ask",
-            "permissionDecisionReason": "The landing's push to the branch it lands on is asked, since this tab doesn't land without asking.",
-        }
-    })
-    .to_string()
-}
-
-/// Whether a Bash call runs the landing's push after your yes,
-/// `switchboard land-lock push --asked`, as a command of its own or chained
-/// to others; any other push is no rule's and is judged as before.
-pub fn is_landing_push(payload: &Value) -> bool {
-    let Some(command) = payload
-        .pointer("/tool_input/command")
-        .and_then(Value::as_str)
-    else {
-        return false;
-    };
-    command.split(['\n', ';', '&', '|', '(', ')']).any(|part| {
-        // Words as the shell hands them on, its quotes and escapes gone, so
-        // `'--asked'` is `--asked` here as it is to the command.
-        let words: Vec<String> = part
-            .split_whitespace()
-            .map(|w| {
-                w.chars()
-                    .filter(|c| !matches!(c, '\'' | '"' | '\\'))
-                    .collect()
-            })
-            .collect();
-        let has = |word: &str| words.iter().any(|w| w == word);
-        let program = words.first().map(String::as_str).unwrap_or_default();
-        (program == "switchboard" || program.ends_with("/switchboard"))
-            && words.get(1).map(String::as_str) == Some("land-lock")
-            && has("push")
-            && has("--asked")
-    })
-}
-
-/// Whether a Bash call runs the landing push wt's push rule allowed before
-/// `land-lock push`, `git push <remote> HEAD:<branch>`, which a session
-/// started then still has allowed after an upgrade: asked, as before, in a
-/// tab of autopilot's while it doesn't land without asking.
-pub fn is_old_landing_push(payload: &Value) -> bool {
-    let Some(command) = payload
-        .pointer("/tool_input/command")
-        .and_then(Value::as_str)
-    else {
-        return false;
-    };
-    command.split(['\n', ';', '&', '|', '(', ')']).any(|part| {
-        let words: Vec<&str> = part.split_whitespace().collect();
-        matches!(words.as_slice(), ["git", "push", remote, to]
-            if !remote.starts_with('-') && to.starts_with("HEAD:"))
-    })
 }
 
 /// Whether a question box marks one of its questions always asked.
@@ -497,45 +422,6 @@ fn is_option(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_landing_push_is_one() {
-        let bash = |c: &str| json!({"tool_input": {"command": c}});
-        assert!(is_landing_push(&bash("switchboard land-lock push --asked")));
-        assert!(is_landing_push(&bash(
-            "git fetch && switchboard  land-lock push --asked Make it"
-        )));
-        assert!(is_landing_push(&bash(
-            "~/.local/bin/switchboard land-lock --target ux push --asked"
-        )));
-        assert!(
-            !is_landing_push(&bash("switchboard land-lock push")),
-            "the push its own gate decides needs no ask"
-        );
-        assert!(!is_landing_push(&bash("git push origin HEAD:main")));
-        for quoted in [
-            "switchboard land-lock push '--asked'",
-            "switchboard land-lock push \"--asked\"",
-            "switchboard land-lock push \\--asked",
-            "'switchboard' 'land-lock' push --asked",
-        ] {
-            assert!(is_landing_push(&bash(quoted)), "{quoted}");
-        }
-        assert!(is_old_landing_push(&bash(
-            "git fetch && git push origin HEAD:main"
-        )));
-        assert!(!is_old_landing_push(&bash(
-            "git push --force origin HEAD:refs/heads/ci/land-ab12"
-        )));
-        assert!(!is_landing_push(&bash(
-            "git push --force origin HEAD:refs/heads/ci/land-ab12"
-        )));
-        assert!(!is_landing_push(&bash(
-            "git push origin --delete ci/land-ab12"
-        )));
-        assert!(!is_landing_push(&bash("git push")));
-        assert!(!is_landing_push(&json!({})));
-    }
 
     #[test]
     fn the_recommended_option_is_chosen_else_the_first() {

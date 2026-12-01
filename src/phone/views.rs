@@ -23,7 +23,7 @@ use crate::autopilot::Act;
 pub use crate::autopilot::line::{PAUSE, RESUME};
 use crate::items::{Item, State};
 use crate::mission::choices::{self, Do};
-use crate::mission::view_acts::{self, Whole};
+use crate::mission::view_acts::Whole;
 use crate::mission::views::{self, View, ViewId};
 use crate::mux::TabId;
 use crate::usage::charts::{self, Limit};
@@ -69,15 +69,14 @@ pub fn kind_of(act: &Do, label: &str, pane_of: &dyn Fn(TabId) -> Option<String>)
         Do::GoTo(tab) => pane_of(*tab).map(Kind::Go),
         Do::Open(url) => Some(Kind::Open(url.clone())),
         Do::Copy(text) => Some(Kind::Copy(text.clone())),
-        Do::Land { .. }
-        | Do::PrMove { .. }
+        Do::PrMove { .. }
         | Do::Dismiss { .. }
         | Do::DismissAll(_)
         | Do::SlackDismiss(_)
         | Do::Autopilot(Act::Skip(_) | Act::Unskip(_)) => Some(Kind::Run(None)),
         // Asked in mission control; one whose question can't be put has
         // nothing to run.
-        Do::PrLeave { .. } | Do::LeaveQueue(_) | Do::Autopilot(Act::Priority(..)) => {
+        Do::PrLeave { .. } | Do::Autopilot(Act::Priority(..)) => {
             choices::question(act).map(|q| Kind::Run(Some(q)))
         }
         // Work started in a tab, which the phone asks about first.
@@ -91,7 +90,6 @@ pub fn whole_kind(act: &Whole, label: &str) -> Option<Kind> {
     match act {
         Whole::Do(act) => kind_of(act, label, &|_| None),
         Whole::Refresh(_) => Some(Kind::Run(None)),
-        Whole::RerunMain(_) => view_acts::question(act).map(|q| Kind::Run(Some(q))),
         _ => None,
     }
 }
@@ -478,7 +476,6 @@ mod tests {
             Do::TabStatus(tab),
             Do::ChooseTicket(tab),
             Do::Remind(tab),
-            Do::ReadOutput(PathBuf::from("/x")),
             Do::OpenNote("a.md".into()),
         ];
         for act in left_out {
@@ -531,12 +528,6 @@ mod tests {
         assert_eq!(
             kind_of(&moved, "Move it down", &none),
             Some(Kind::Run(None))
-        );
-        assert_eq!(
-            whole_kind(&Whole::RerunMain(vec![("o/r".into(), "1".into())]), "x"),
-            Some(Kind::Run(Some(
-                "Run the failed jobs of 1 default branch run again on GitHub?".into()
-            )))
         );
         assert_eq!(
             whole_kind(&Whole::Refresh("ci"), "Read CI again now"),

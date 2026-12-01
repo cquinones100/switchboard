@@ -21,7 +21,6 @@ use crate::items::{Item, Target};
 use crate::mux::{PaneId, TabId};
 use crate::sidebar::model::{MergeState, TabModel, TabState};
 use crate::sidebar::notices;
-use crate::sources::Waiter;
 use crate::usage::habits;
 
 /// What an option does.
@@ -70,14 +69,6 @@ pub enum Do {
     TabStatus(TabId),
     /// The tab, and M-p's palette in it.
     Palette(TabId),
-    /// Its place in the landing queue moved (`land-lock move`).
-    Land {
-        root: PathBuf,
-        way: &'static str,
-    },
-    /// A worktree taken out of the landing queue (`land-lock leave`, which
-    /// stops its wait), asked first.
-    LeaveQueue(PathBuf),
     /// A PR moved in Switchboard's merge queue (src/merge_queue), in the
     /// repository whose shared git directory is `common`.
     PrMove {
@@ -186,9 +177,6 @@ pub enum Do {
         name: String,
         line: Option<usize>,
     },
-    /// A landing's whole last output (`land-lock record output`) read in a
-    /// pane beside the one you're in, from its end.
-    ReadOutput(PathBuf),
     /// A note written for you opened in Notes (a path in the notes
     /// directory), its notification let go.
     OpenNote(String),
@@ -295,13 +283,13 @@ fn slack_who(item: &Item) -> String {
 }
 
 /// What a Claude is handed about an item from `source` (a notification's
-/// kind, or the kind a view's items are: `slack`, `inbox`, `meeting`, `ci`,
+/// kind, or the kind a view's items are: `slack`, `inbox`, `meeting`,
 /// `autopilot`), as its view lists it: a Slack message, a Linear
-/// notification, a meeting, a failing default branch, a note written for
+/// notification, a meeting, a note written for
 /// you (its name and path alone, since a note's words stay on the
 /// computer), and anything else by its title, words and link. A suggestion
 /// has none, and neither has a PR's CI, which has its CI loop.
-pub fn handoff(source: &str, item: &Item, ctx: &Ctx<'_>) -> Option<Handoff> {
+pub fn handoff(source: &str, item: &Item) -> Option<Handoff> {
     let link = match &item.target {
         Target::Url(u) => u.clone(),
         _ => String::new(),
@@ -352,56 +340,6 @@ pub fn handoff(source: &str, item: &Item, ctx: &Ctx<'_>) -> Option<Handoff> {
                 words.push_str(part);
             }
             plain(format!("Meeting: {}", e.title), words)
-        }
-        "ci" => {
-            let main = item.data.get("mainCi")?;
-            let ci = &item.data["ci"];
-            let (repo, branch) = (text(main, "/repo"), text(main, "/branch"));
-            let (sha, short) = (text(main, "/sha"), text(main, "/short"));
-            let checks: Vec<&Value> = ci["checks"].as_array().into_iter().flatten().collect();
-            // Every failing check, which the row's detail names
-            // ("<repo> ✗ <names> · <why>"), its kept checks only the first.
-            let named = item
-                .detail
-                .strip_prefix(&format!("{repo} ✗ "))
-                .map(|rest| rest.split(" · ").next().unwrap_or(rest).to_string());
-            let names = named.unwrap_or_else(|| {
-                let kept: Vec<&str> = checks.iter().map(|c| text(c, "/name")).collect();
-                kept.join(", ")
-            });
-            let url = text(ci, "/check/url");
-            let mut words = format!("{repo}'s {branch} fails at {sha}: {names} ({url})");
-            for why in checks
-                .iter()
-                .map(|c| text(c, "/why"))
-                .filter(|w| !w.is_empty())
-            {
-                words.push('\n');
-                words.push_str(&quoted(why));
-            }
-            let run = checks
-                .iter()
-                .map(|c| text(c, "/run"))
-                .find(|r| !r.is_empty());
-            words.push_str(&match run {
-                Some(run) => format!(
-                    "\n\nRead the failing log with `gh run view {run} -R {repo} --log-failed`, fix it and land the fix with /queue-and-clean."
-                ),
-                None => "\n\nRead why it fails at the link above, fix it and land the fix with /queue-and-clean.".into(),
-            });
-            // Opened in the main clone of a tab whose origin is the
-            // repository, never a fork's whose upstream it is; else asked.
-            let dir = ctx.tabs.iter().filter_map(|t| t.path.clone()).find(|p| {
-                (ctx.repos_of)(p)
-                    .first()
-                    .is_some_and(|r| r.eq_ignore_ascii_case(repo))
-            });
-            Handoff {
-                name: tab_name(&format!("Fix {branch} at {short}")),
-                prompt: words.clone(),
-                text: words,
-                dir,
-            }
         }
         "new-notes" => {
             // Kept relative to the notes directory, so named in full.
@@ -477,7 +415,6 @@ fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx: &Ctx<'_>)
 pub fn question(act: &Do) -> Option<String> {
     match act {
         Do::PrLeave { number, .. } => Some(format!("Take #{number} out of the merge queue?")),
-        Do::LeaveQueue(_) => Some("Take it out of the landing queue?".into()),
         Do::Autopilot(crate::autopilot::Act::Priority(text, to)) => {
             crate::autopilot::issues::priority_question(text, *to)
         }
@@ -677,16 +614,9 @@ fn pilot_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
     out
 }
 
-/// A tab's menu. `waiter` is its place in the landing queue when it waits
-/// there; `all` every tab, for closing the merged ones together; `title`
+/// A tab's menu. `all` every tab, for closing the merged ones together; `title`
 /// the tab_title setting, for showing its whole title.
-pub fn tab_choices(
-    tab: &TabModel,
-    all: &[TabModel],
-    waiter: Option<&Waiter>,
-    reminders: bool,
-    title: bool,
-) -> Vec<Choice> {
+pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool, title: bool) -> Vec<Choice> {
     let mut out = vec![choice(
         'g',
         format!("Go to tab {}", tab.index),
@@ -764,25 +694,6 @@ pub fn tab_choices(
         },
         Do::LandAlone(tab.id),
     ));
-    // A tab waiting in the landing queue moves in it, never past the
-    // landing one, which isn't in the queue.
-    if let Some(w) = waiter.filter(|_| tab.landing.is_some_and(|l| !l.holding)) {
-        let land = |way| Do::Land {
-            root: w.root.clone(),
-            way,
-        };
-        if !w.first {
-            out.push(choice('n', "Land it next", land("first")));
-            out.push(choice('u', "Move it up in the landing queue", land("up")));
-        }
-        if !w.last {
-            out.push(choice(
-                'b',
-                "Move it down in the landing queue",
-                land("down"),
-            ));
-        }
-    }
     out.push(choice('x', "Close the tab", Do::CloseTab(tab.id)));
     let rules = crate::sidebar::model::Rules::now();
     let merged: Vec<TabId> = all
@@ -1017,7 +928,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
             let id = text(&item.data, "/notification");
             let id = if id.is_empty() { item.id.as_str() } else { id };
             out.push(choice('r', "Mark it read", Do::MarkRead(id.to_string())));
-            add_hand_offs(&mut out, handoff("inbox", item, ctx), ctx);
+            add_hand_offs(&mut out, handoff("inbox", item), ctx);
         }
         ViewId::CI => {
             let ci = &item.data["ci"];
@@ -1117,11 +1028,10 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                 ));
                 out.push(choice('y', "Copy its link", Do::Copy(url)));
             }
-            add_hand_offs(&mut out, handoff("ci", item, ctx), ctx);
         }
         ViewId::AUTOPILOT => {
             out = pilot_choices(item, ctx);
-            add_hand_offs(&mut out, handoff("autopilot", item, ctx), ctx);
+            add_hand_offs(&mut out, handoff("autopilot", item), ctx);
         }
         ViewId::LANDING if item.data.get("prqueue").is_some_and(Value::is_object) => {
             // A PR in Switchboard's merge queue.
@@ -1175,58 +1085,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                 out.push(choice('o', "Open the PR", Do::Open(url.clone())));
                 out.push(choice('y', "Copy its link", Do::Copy(url)));
             }
-        }
-        ViewId::LANDING if item.data.get("landing").is_some_and(Value::is_object) => {
-            // A worktree landing on its default branch, or waiting to.
-            let l = &item.data["landing"];
-            let root = PathBuf::from(text(l, "/root"));
-            let flag = |k: &str| l.get(k).and_then(Value::as_bool).unwrap_or(false);
-            if let Some(t) = ctx
-                .tabs
-                .iter()
-                .find(|t| Some(t.id.to_string().as_str()) == l.get("tab").and_then(Value::as_str))
-            {
-                out.push(choice(
-                    'g',
-                    format!("Go to tab {}", t.index),
-                    Do::GoTo(t.id),
-                ));
-            }
-            // A waiter moves in the queue, never past the landing one.
-            if !flag("holding") {
-                let land = |way| Do::Land {
-                    root: root.clone(),
-                    way,
-                };
-                if !flag("first") {
-                    out.push(choice('n', "Land it next", land("first")));
-                    out.push(choice('u', "Move it up in the landing queue", land("up")));
-                }
-                if !flag("last") {
-                    out.push(choice(
-                        'b',
-                        "Move it down in the landing queue",
-                        land("down"),
-                    ));
-                }
-                out.push(choice(
-                    'x',
-                    "Take it out of the landing queue",
-                    Do::LeaveQueue(root.clone()),
-                ));
-            }
-            if l["record"]["output"].is_object() {
-                out.push(choice(
-                    'o',
-                    "Read all of its last output in a pane beside",
-                    Do::ReadOutput(PathBuf::from(text(l, "/output"))),
-                ));
-            }
-            out.push(choice(
-                'y',
-                "Copy its directory",
-                Do::Copy(root.to_string_lossy().into_owned()),
-            ));
         }
         ViewId::LANDING => {
             // A PR in GitHub's merge queue, or a merged one kept until it
@@ -1310,7 +1168,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                 }
             }
             if let Target::Url(url) = &item.target {
-                let thread = handoff("slack", item, ctx);
+                let thread = handoff("slack", item);
                 if let Some(h) = thread.clone() {
                     out.push(choice('t', "Open a tab for it", Do::TabFor(h)));
                 }
@@ -1378,7 +1236,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                     }
                 }
             }
-            add_hand_offs(&mut out, handoff("meeting", item, ctx), ctx);
+            add_hand_offs(&mut out, handoff("meeting", item), ctx);
         }
         // A row of Reopen (boards 71 to 74): a closed tab reopened where it
         // was (a sealed review with its sealed try beside it), a past
@@ -1640,23 +1498,6 @@ fn notice_leads(source: &str, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
             "Restart Switchboard on the latest main",
             Do::Restart,
         )],
-        "autolanded" => item
-            .data
-            .get("tab")
-            .and_then(Value::as_str)
-            .and_then(|t| t.parse::<TabId>().ok())
-            .filter(|t| ctx.tabs.iter().any(|m| m.id == *t))
-            .map(|t| choice('o', "Go to its tab", Do::GoTo(t)))
-            .into_iter()
-            // Its plan, where a hands-free tab wrote what it decided.
-            .chain(
-                item.data
-                    .get("plan")
-                    .and_then(Value::as_str)
-                    .filter(|p| !p.is_empty())
-                    .map(|p| choice('p', "Open its plan in Notes", Do::OpenNote(p.to_string()))),
-            )
-            .collect(),
         _ => target_choices(item, ctx),
     }
 }
@@ -1724,7 +1565,7 @@ pub fn notice_choices(item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice>
     };
     // Every kind whose view's menu hands it to no tab, as its view lists it.
     let listed = notices::as_its_view_has_it(&source, &own);
-    add_hand_offs(&mut out, handoff(&source, &listed, ctx), ctx);
+    add_hand_offs(&mut out, handoff(&source, &listed), ctx);
     let has_its_views_dismissing = out.iter().any(|c| puts_away(&c.act));
     if !has_its_views_dismissing {
         out.push(choice(
@@ -1869,7 +1710,6 @@ pub fn led_to_words(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::facts::Landing;
     use crate::sidebar::claude::SessionRef;
     use serde_json::json;
 
@@ -1963,23 +1803,6 @@ mod tests {
             .expect("a tab for it")
     }
 
-    fn main_failing() -> Item {
-        let w = crate::sources::mainci::Watched {
-            repo: "acme/widgets".into(),
-            branch: "main".into(),
-        };
-        let failed = crate::cmd::wait_ci::Seen::Failed {
-            run: "77".into(),
-            names: vec!["Tests".into(), "Build".into()],
-            job: Some("5".into()),
-        };
-        let step = crate::sources::ciboard::Step {
-            why: "FAIL x".into(),
-            ..Default::default()
-        };
-        crate::sources::mainci::item_of(&w, "abc1234def", &failed, Some(&step)).unwrap()
-    }
-
     #[test]
     fn every_kind_of_notification_hands_off_to_a_tab_but_a_suggestion() {
         // A fork's clone first, its upstream the repository, then the
@@ -2047,29 +1870,6 @@ mod tests {
             h.text,
             "Meeting: Standup, 10:00, https://meet.example/x, https://calendar.example/e"
         );
-        // A failing default branch: its repository's own tab's directory, the
-        // prompt its handoff.
-        let mut main = main_failing();
-        main.id = format!("ci\t{}", main.id);
-        let choices = notice_choices(&main, &[], &c);
-        assert_eq!(handed(&choices), both('t', 's'));
-        let h = handoff_of(&choices);
-        assert_eq!(h.name, "Fix main at abc1234");
-        assert_eq!(h.dir, Some(PathBuf::from("/r8")));
-        assert_eq!(h.prompt, h.text);
-        for words in [
-            "acme/widgets's main fails at abc1234def: Tests, Build (https://github.com/acme/widgets/actions/runs/77)",
-            "> FAIL x",
-            "`gh run view 77 -R acme/widgets --log-failed`",
-            "/queue-and-clean",
-        ] {
-            assert!(h.text.contains(words), "{words}: {}", h.text);
-        }
-        // A PR's CI keeps its CI loop and hands nothing over.
-        let pr_ci = Item::new("ci\tpr", "widgets #12345 failing").data(json!({ "ci": {
-            "number": 12345, "repo": "acme/widgets",
-            "url": "https://github.com/acme/widgets/pull/12345" } }));
-        assert!(handed(&notice_choices(&pr_ci, &[], &c)).is_empty());
         // A new note: its name and path alone, never read unasked.
         let note = Item::new("new-notes\tnote:/n/A.md", "A")
             .data(json!({ "kind": "note", "path": "/n/A.md" }));
@@ -2078,11 +1878,7 @@ mod tests {
         let h = handoff_of(&choices);
         assert_eq!(h.text, "Note: A (/n/A.md)");
         assert!(h.prompt.contains("don't read it unless I ask"));
-        // A landing made without asking, a calendar change, a PR's news:
-        // by their words and link.
-        let landed = Item::new("autolanded\tx", "Landed: Make the thing").detail("on main");
-        let h = handoff_of(&notice_choices(&landed, &[], &c));
-        assert_eq!(h.text, "Landed: Make the thing\non main");
+        // A calendar change, a PR's news: by their words and link.
         for notice in [
             Item::new("calendar\tc1", "Standup moved to 11:00"),
             Item::new("prs\tm", "PR 12345 merged").target(Target::Url(
@@ -2134,8 +1930,6 @@ mod tests {
                 "{view:?}"
             );
         }
-        let main = main_failing();
-        assert_eq!(handed(&item_choices(&ViewId::CI, &main, &[], &c)).len(), 3);
         // With `send_to_tab_submits` off, "Send it to a tab" pastes alone.
         c.to_tab_submits = false;
         for (view, item) in shown {
@@ -2165,7 +1959,6 @@ mod tests {
                 assert!(left.is_empty(), "{view:?}");
             }
         }
-        assert!(handed(&item_choices(&ViewId::CI, &main, &[], &c)).is_empty());
         let note = Item::new("new-notes\tnote:/n/A.md", "A").data(json!({ "path": "/n/A.md" }));
         assert!(handed(&notice_choices(&note, &[], &c)).is_empty());
     }
@@ -2308,7 +2101,7 @@ mod tests {
     #[test]
     fn a_tabs_menu_goes_there_first_then_answers_peeks_renames_pins_and_reminds() {
         let mut t = tab(3, "fix");
-        let choices = tab_choices(&t, std::slice::from_ref(&t), None, true, true);
+        let choices = tab_choices(&t, std::slice::from_ref(&t), true, true);
         assert_eq!(keys(&choices), "gavidLprkfesox");
         assert_eq!(choices[3].label, "Show its full title");
         assert_eq!(choices[3].act, Do::TabTitle(TabId(3)));
@@ -2318,7 +2111,7 @@ mod tests {
         t.claude = None;
         t.pinned = true;
         t.land = true;
-        let choices = tab_choices(&t, std::slice::from_ref(&t), None, false, false);
+        let choices = tab_choices(&t, std::slice::from_ref(&t), false, false);
         assert_eq!(
             keys(&choices),
             "gvdLprkfsox",
@@ -2335,26 +2128,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_waiting_to_land_moves_in_the_queue_and_merged_tabs_close_together() {
-        let mut waiting = tab(4, "land me");
-        waiting.landing = Some(Landing {
-            holding: false,
-            line: 2,
-            method: crate::facts::Method::Direct,
-        });
-        let w = Waiter {
-            root: "/r4".into(),
-            first: false,
-            last: true,
-        };
-        let choices = tab_choices(
-            &waiting,
-            std::slice::from_ref(&waiting),
-            Some(&w),
-            true,
-            true,
-        );
-        assert!(keys(&choices).contains("nu") && !keys(&choices).contains('b'));
+    fn merged_tabs_close_together() {
         let mut merged = tab(5, "done with");
         merged.merge = Some(MergeState::Merged);
         let mut also = tab(6, "also merged");
@@ -2366,7 +2140,7 @@ mod tests {
         pinned.merge = Some(MergeState::Merged);
         pinned.pinned = true;
         let all = vec![merged.clone(), also, at_work, pinned];
-        let choices = tab_choices(&merged, &all, None, true, true);
+        let choices = tab_choices(&merged, &all, true, true);
         let last = choices.last().unwrap();
         assert_eq!(last.label, "Close every Merged tab and its worktree (2)");
         assert_eq!(last.act, Do::CloseMerged(vec![TabId(5), TabId(6)]));
@@ -2754,22 +2528,6 @@ mod tests {
             ))
             .data(json!({ "pr": { "number": 12345, "repo": "acme/widgets" },
                     "url": "https://github.com/acme/widgets/pull/12345" })),
-            "ci" => {
-                let w = crate::sources::mainci::Watched {
-                    repo: "acme/widgets".into(),
-                    branch: "main".into(),
-                };
-                let failed = crate::cmd::wait_ci::Seen::Failed {
-                    run: "77".into(),
-                    names: vec!["Tests".into()],
-                    job: Some("5".into()),
-                };
-                let step = crate::sources::ciboard::Step {
-                    why: "FAIL x".into(),
-                    ..Default::default()
-                };
-                crate::sources::mainci::item_of(&w, "abc1234def", &failed, Some(&step)).unwrap()
-            }
             "routines" => Item::new("routine:r1", "Routine Daily check")
                 .detail("tab 9 was busy, so skipped")
                 .data(json!({ "routine": "r1" })),
@@ -2819,7 +2577,7 @@ mod tests {
             assert_eq!(notice_choices(&notice, &[], &c), in_its_view, "{source}");
             assert!(dismisses(&notice).is_some(), "{source} is put away after");
         }
-        assert_eq!(with_a_view, if cfg!(feature = "routines") { 6 } else { 5 });
+        assert_eq!(with_a_view, if cfg!(feature = "routines") { 5 } else { 4 });
         // A kind no view lists leads somewhere of its own and can be put away.
         let said = Item::new("autopilot\tsaid", "Nothing left to open");
         let choices = notice_choices(&said, &[], &c);
@@ -3016,25 +2774,5 @@ mod tests {
         assert_eq!(keys(&choices), "ox");
         assert_eq!(choices[0].act, Do::OpenView("calendar".into()));
         assert_eq!(notice_opens("slack", &change), None);
-    }
-
-    // test/tmux-sidebar.test.js's "a landing without asking ... its menu goes
-    // to its tab".
-    #[test]
-    fn a_landing_made_without_asking_goes_to_its_tab_while_it_is_open() {
-        let tabs = vec![tab(3, "Make the thing")];
-        let repo = |_: &Path| Vec::new();
-        let c = ctx(&tabs, &repo);
-        let landed = Item::new("autolanded\tabc1234", "Landed abc1234: Make the thing")
-            .data(json!({ "tab": "@3" }));
-        let choices = notice_choices(&landed, &[], &c);
-        assert_eq!(
-            choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-            ["Go to its tab", "Dismiss it"]
-        );
-        assert_eq!(choices[0].act, Do::GoTo(TabId(3)));
-        let gone =
-            Item::new("autolanded\tdef5678", "Landed def5678: Other").data(json!({ "tab": "@9" }));
-        assert_eq!(keys(&notice_choices(&gone, &[], &c)), "x", "its tab closed");
     }
 }

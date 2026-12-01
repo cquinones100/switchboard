@@ -13,7 +13,7 @@
 
 use serde_json::{Value, json};
 
-use crate::facts::{Checks, Landing, Method, PrState};
+use crate::facts::{Checks, Landing, PrState};
 use crate::items::{Item, State, ViewData};
 use crate::mission::views::{View, ViewId, header};
 use crate::mux::TabId;
@@ -406,7 +406,6 @@ const TABS: &[Tab] = &[
             t.landing = Some(Landing {
                 holding: true,
                 line: 1,
-                method: Method::Direct,
             });
         },
         turns: &[("you", "Land it.", &[], 2)],

@@ -841,82 +841,6 @@ pub fn landing_rows(
                 ));
             }
         }
-        if set != Some(Way::Direct) {
-            continue;
-        }
-        let steps = crate::repos::steps_of(&entry);
-        let (test_value, test_detail) = match steps.test.as_deref() {
-            None => (
-                "not set".to_string(),
-                "The command run before the review and after the last rebase; not set, a landing runs what its CLAUDE.md names".to_string(),
-            ),
-            Some("") => (
-                "none".to_string(),
-                "The command run before the review and after the last rebase; none".to_string(),
-            ),
-            Some(t) => (
-                t.to_string(),
-                format!("Run before the review and after the last rebase: {t}"),
-            ),
-        };
-        items.push(row(
-            "test",
-            "  Tests".into(),
-            test_value,
-            test_detail,
-            json!(steps.test),
-        ));
-        items.push(row(
-            "testIn",
-            "  Tests run".into(),
-            steps.test_in.clone(),
-            "here runs the tests in the worktree; ci pushes the landing's commit to a ci/ branch of its own, waits for the repository's CI on it and deletes the branch, running them here when no CI answers".into(),
-            json!(steps.test_in),
-        ));
-        items.push(row(
-            "squash",
-            "  Squash".into(),
-            if steps.squash { "on" } else { "off" }.into(),
-            "Land the branch as one commit; off, its commits land as they are".into(),
-            json!(steps.squash),
-        ));
-        items.push(row(
-            "review",
-            "  Review".into(),
-            steps.review.clone(),
-            "review-loop reviews it before the push; none doesn't".into(),
-            json!(steps.review),
-        ));
-        items.push(row(
-            "beforePush",
-            "  Before push".into(),
-            if steps.before_push.is_empty() {
-                "none".into()
-            } else {
-                steps.before_push.clone()
-            },
-            if steps.before_push.is_empty() {
-                "A command that must pass before the push; none set".into()
-            } else {
-                format!("Must pass before the push: {}", steps.before_push)
-            },
-            json!(steps.before_push),
-        ));
-        items.push(row(
-            "afterRebase",
-            "  After a clean rebase".into(),
-            if steps.after_rebase.is_empty() {
-                "the tests".into()
-            } else {
-                steps.after_rebase.clone()
-            },
-            if steps.after_rebase.is_empty() {
-                "Run in place of the tests after the last rebase when it had no conflict and the default branch's CI isn't failing; none set, the tests run again".into()
-            } else {
-                format!("Run in place of the tests after a clean last rebase: {}", steps.after_rebase)
-            },
-            json!(steps.after_rebase),
-        ));
     }
     items
 }
@@ -1047,16 +971,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_repository_is_a_row_with_its_way_and_landing_straight_its_steps() {
+    fn each_repository_is_a_row_with_its_way_and_a_direct_one_unset() {
         let data = json!({
-            "acme/direct": { "lands": "direct", "test": "npm test", "squash": false, "tickets": "github", "issueLabel": "ready" },
+            "acme/direct": { "lands": "direct", "test": "npm test", "tickets": "github", "issueLabel": "ready" },
             "acme/queue": { "lands": "github-queue" },
             "acme/service": { "lands": "service", "serviceLabel": "merge-ready" },
         });
         let open = crate::repos::Setup {
             at: 1,
             branch: Some("main".into()),
-            can_push: true,
             ..Default::default()
         };
         let setup = |repo: &str| (repo != "acme/service").then(|| open.clone());
@@ -1075,15 +998,9 @@ mod tests {
         assert_eq!(
             shown,
             vec![
-                ("acme/direct", "direct"),
+                ("acme/direct", "not set"),
                 ("  Tickets", "github"),
                 ("  Issue label", "ready"),
-                ("  Tests", "npm test"),
-                ("  Tests run", "here"),
-                ("  Squash", "off"),
-                ("  Review", "review-loop"),
-                ("  Before push", "none"),
-                ("  After a clean rebase", "the tests"),
                 ("acme/new", "not set"),
                 ("  Tickets", "not set"),
                 ("acme/queue", "github-queue"),
@@ -1094,41 +1011,37 @@ mod tests {
                 ("  Service comment", "not set"),
                 ("  Service check", "not set"),
             ],
-            "each repository once with its tickets, a service its label, comment and check, its steps only when it lands straight"
+            "each repository once with its tickets, a service its label, comment and check, a direct landing not a way"
         );
+        assert_eq!(rows[0].state, State::Attention);
         assert!(
-            rows[0].detail.starts_with("✓ you can push to main"),
+            rows[3]
+                .detail
+                .contains("nothing lands until you choose how"),
             "{}",
-            rows[0].detail
+            rows[3].detail
         );
-        assert_eq!(rows[0].state, State::Active);
+        assert_eq!(rows[3].data["repo_setting"]["value"], "unset");
+        assert_eq!(rows[3].data["unset"], true);
+        assert_eq!(rows[3].state, State::Attention);
         assert!(
-            rows[9].detail.contains("nothing lands until you choose; GitHub's rules suggest straight to the default branch"),
-            "{}",
-            rows[9].detail
-        );
-        assert_eq!(rows[9].data["repo_setting"]["value"], "unset");
-        assert_eq!(rows[9].data["unset"], true);
-        assert_eq!(rows[9].state, State::Attention);
-        assert!(
-            rows[11]
+            rows[5]
                 .detail
                 .starts_with("✗ main has no merge queue on GitHub"),
             "{}",
-            rows[11].detail
+            rows[5].detail
         );
-        assert_eq!(rows[11].state, State::Attention, "a way not set up");
+        assert_eq!(rows[5].state, State::Attention, "a way not set up");
         assert!(
-            rows[13]
+            rows[7]
                 .detail
                 .starts_with("✗ the label or comment and the check"),
             "{}",
-            rows[13].detail
+            rows[7].detail
         );
         assert_eq!(rows[0].data["repo_setting"]["field"], "lands");
         assert_eq!(rows[1].data["repo_setting"]["field"], "tickets");
-        assert_eq!(rows[4].data["repo_setting"]["field"], "testIn");
-        assert_eq!(rows[16].data["repo_setting"]["field"], "serviceComment");
+        assert_eq!(rows[10].data["repo_setting"]["field"], "serviceComment");
         assert!(
             rows.iter()
                 .all(|r| r.group.as_deref() == Some(REPOSITORIES))

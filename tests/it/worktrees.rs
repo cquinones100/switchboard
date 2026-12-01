@@ -1645,7 +1645,7 @@ fn an_item_of_a_note_gets_a_worktree_on_note_its_slug_with_the_item_its_plan_and
     );
     assert!(prompt.contains("/queue-and-clean"), "told how to land it");
     assert!(
-        prompt.contains("as `switchboard landing` says for the repository"),
+        prompt.contains("the one way `switchboard landing` names for the repository"),
         "as landing says for the repository"
     );
     assert!(prompt.ends_with("from me for this item: start small"));
@@ -2460,14 +2460,12 @@ fn wt_s_claude_function_takes_the_plugin_as_the_policy_allows_at_each_launch() {
     common::stand_in::assert_none_refused(&bin);
 }
 
-// Autopilot's target: `wt --target` cuts the item's branch from that
-// branch rather than the default one, from the remote branch it tracks as
-// fetched (refusing a local one ahead of it, whose commits the landing would
-// never push), a branch only origin has made a local one tracking it, and
-// records it, which `switchboard landing` names with the remote branch it
-// tracks, or none for a local-only one.
+// `wt --target`: every way lands through a PR to the default branch, so a
+// target other than the default branch is refused, the default branch
+// named is the default branch with no target recorded, and none given
+// leaves `switchboard landing` naming none.
 #[test]
-fn an_items_branch_is_cut_from_its_target_which_landing_names_with_what_it_tracks() {
+fn an_items_target_is_the_default_branch_alone() {
     let w = World::new("wt-target");
     let notes = w.path("Notes");
     std::fs::create_dir_all(&notes).unwrap();
@@ -2478,17 +2476,7 @@ fn an_items_branch_is_cut_from_its_target_which_landing_names_with_what_it_track
     .unwrap();
     let (origin, repo) = w.origin_and_clone();
     let _ = origin;
-    // A local-only branch a commit past main.
     w.git(&repo, &["branch", "local-dev"]);
-    let dev = w.path("dev-wt");
-    w.git(
-        &repo,
-        &["worktree", "add", "-q", dev.to_str().unwrap(), "local-dev"],
-    );
-    w.git(&dev, &["commit", "-q", "--allow-empty", "-m", "dev only"]);
-    let dev_tip = w.git(&dev, &["rev-parse", "HEAD"]);
-    // A branch on origin alone.
-    w.git(&dev, &["push", "-q", "origin", "local-dev:shared"]);
 
     let wt = |item: &str, target: &str| {
         let cd = w.path("cd");
@@ -2508,11 +2496,6 @@ fn an_items_branch_is_cut_from_its_target_which_landing_names_with_what_it_track
             ],
         );
         PathBuf::from(read(&cd).lines().next().unwrap())
-    };
-    let landing_target = |dir: &Path| -> serde_json::Value {
-        let out = w.run(dir, &["landing", "--json"]);
-        assert!(out.status.success(), "{}", stderr(&out));
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["target"].clone()
     };
 
     // A repository landing through PRs refuses a target: its PR would go to
@@ -2559,84 +2542,6 @@ fn an_items_branch_is_cut_from_its_target_which_landing_names_with_what_it_track
         w.git(&named_default, &["rev-parse", "HEAD"]),
         w.git(&repo, &["rev-parse", "origin/main"])
     );
-    landing("direct");
-
-    let first = wt("3", "local-dev");
-    assert_eq!(w.git(&first, &["rev-parse", "HEAD"]), dev_tip);
-    assert_eq!(
-        w.git(&repo, &["config", "branch.note/first-thing.wtnTarget"]),
-        "local-dev"
-    );
-    assert_eq!(
-        landing_target(&first),
-        serde_json::json!({ "branch": "local-dev", "remote": null, "remoteBranch": null })
-    );
-    // When the item started, for how long its Done line says it took.
-    let started: i64 = w
-        .git(&repo, &["config", "branch.note/first-thing.wtnStarted"])
-        .parse()
-        .unwrap();
-    let out = w.run(&first, &["landing", "--json"]);
-    let answer = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
-    assert_eq!(answer["started"], started);
-    assert_eq!(answer["took"], "<1m");
-    // A branch wt didn't start has neither.
-    let out = w.run(&repo, &["landing", "--json"]);
-    let answer = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
-    assert_eq!(answer["started"], serde_json::Value::Null);
-    assert_eq!(answer["took"], serde_json::Value::Null);
-
-    let second = wt("4", "shared");
-    assert_eq!(w.git(&second, &["rev-parse", "HEAD"]), dev_tip);
-    assert_eq!(
-        landing_target(&second),
-        serde_json::json!({ "branch": "shared", "remote": "origin", "remoteBranch": "shared" })
-    );
-
-    // Origin's shared moved on and the local one didn't: the item starts
-    // from what origin has.
-    w.git(
-        &dev,
-        &["commit", "-q", "--allow-empty", "-m", "on origin's shared"],
-    );
-    w.git(&dev, &["push", "-q", "origin", "local-dev:shared"]);
-    let origin_tip = w.git(&dev, &["rev-parse", "HEAD"]);
-    let moved = wt("6", "shared");
-    assert_eq!(w.git(&moved, &["rev-parse", "HEAD"]), origin_tip);
-
-    // The local shared with a commit origin lacks: refused, since the
-    // landing would never push it.
-    let local_only = w.git(
-        &repo,
-        &[
-            "commit-tree",
-            "-p",
-            &dev_tip,
-            "-m",
-            "local only",
-            &format!("{dev_tip}^{{tree}}"),
-        ],
-    );
-    w.git(&repo, &["update-ref", "refs/heads/shared", &local_only]);
-    let ahead = w.run(
-        &repo,
-        &[
-            "worktree-from-ticket",
-            "--no-claude",
-            "--note",
-            "Work",
-            "--item",
-            "7",
-            "--target",
-            "shared",
-        ],
-    );
-    assert!(!ahead.status.success());
-    assert!(
-        stderr(&ahead).contains("shared has 1 commit origin/shared doesn't"),
-        "{}",
-        stderr(&ahead)
-    );
 
     // None given: the default branch, and no target for landing.
     let cd = w.path("cd");
@@ -2654,26 +2559,8 @@ fn an_items_branch_is_cut_from_its_target_which_landing_names_with_what_it_track
         ],
     );
     let third = PathBuf::from(read(&cd).lines().next().unwrap());
-    assert_eq!(landing_target(&third), serde_json::Value::Null);
-
-    let missing = w.run(
-        &repo,
-        &[
-            "worktree-from-ticket",
-            "--no-claude",
-            "--note",
-            "Work",
-            "--item",
-            "5",
-            "--target",
-            "nowhere",
-        ],
-    );
-    assert!(
-        stderr(&missing).contains("no branch nowhere"),
-        "{}",
-        stderr(&missing)
-    );
+    assert!(third.is_dir());
+    assert!(w.git_fails(&repo, &["config", "branch.note/third-thing.wtnTarget"]));
 }
 
 // ── wt by a ticket provider's number ───────────────────────────────────────
@@ -3034,7 +2921,8 @@ fn wt_issue_continues_its_open_pr_of_yours_and_cuts_a_new_branch_otherwise() {
         ("yours", closing(false, "me"), true),
         ("held", closing(false, "me"), true),
         ("others", closing(false, "me"), true),
-        // A repository landing straight on its default branch lands no PR.
+        // A repository whose way can't be read (still direct, a landing
+        // that is gone) continues no PR.
         ("direct", closing(false, "me"), false),
     ] {
         let answer = move |request: &http::Request| {

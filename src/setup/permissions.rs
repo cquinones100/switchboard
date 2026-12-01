@@ -35,7 +35,7 @@
 //!   from addresses), whatever the verdict; and it refuses what the
 //!   repository's way to land (`switchboard landing`) forbids, `gh pr
 //!   merge` where GitHub doesn't merge its PRs (but a stacked PR's) and a
-//!   push to its default branch where it doesn't land straight on it,
+//!   push to its default branch, which every way lands on through a PR,
 //!   naming the way and Settings' Repositories.
 //!   Settings' `pane_permissions` off leaves every call to Claude Code.
 //!
@@ -813,7 +813,7 @@ mod tests {
                 false,
             ),
             (
-                "direct",
+                "switchboard-queue",
                 "feat/base",
                 "x",
                 "gh pr merge 3 --auto --match-head-commit abc --merge",
@@ -826,8 +826,6 @@ mod tests {
                 "gh pr merge 1 --body=https://x/y",
                 true,
             ),
-            ("direct", "main", "x", "git push origin main", false),
-            ("direct", "main", "x", "gh pr merge 1", true),
             (
                 "auto-merge",
                 "main",

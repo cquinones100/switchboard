@@ -31,10 +31,10 @@ use super::landing::{self, Read};
 use super::repo::{self, PrKey};
 use super::schedule::{Budget, GITHUB_LOOKUPS};
 use super::{
-    CI, INBOX, LANDING, PRS, TICKETS, TabInfo, VIEWS, ciboard, enabled, inbox, mainci, pr_repos_of,
+    CI, INBOX, LANDING, PRS, TICKETS, TabInfo, VIEWS, ciboard, enabled, inbox, pr_repos_of,
     prboard, prnotices, prs, queues, repos_of, setup, tickets,
 };
-use crate::facts::{Facts, Landing, Merge, Method, PrFacts, PrState, TabFacts};
+use crate::facts::{Facts, Landing, Merge, PrFacts, PrState, TabFacts};
 use crate::integrations::github::{self, Repo};
 use crate::items::{Item, ViewData};
 use crate::mux::server::{Event, Reply, Server};
@@ -57,7 +57,6 @@ pub enum Answer {
         result: anyhow::Result<(Vec<Value>, Option<Vec<Value>>)>,
     },
     Checks(anyhow::Result<(Vec<Item>, ciboard::Kept)>),
-    MainCi(anyhow::Result<Vec<mainci::Looked>>),
     Queues {
         repos: Vec<String>,
         result: anyhow::Result<(Value, HashSet<String>)>,
@@ -239,16 +238,6 @@ impl Server {
                 }
                 self.ci_view_items();
             }
-            Answer::MainCi(result) => {
-                self.sources.schedule.done("mainCi");
-                match result {
-                    Ok(looked) => {
-                        let items = mainci::merged(&self.sources.main_ci, looked);
-                        self.take_main_ci(items);
-                    }
-                    Err(e) => eprintln!("the default branch's CI: {e}"),
-                }
-            }
             Answer::Queues { repos, result } => {
                 self.sources.schedule.done("mergeQueues");
                 // How the merge queues were last asked, for the Landing view.
@@ -372,52 +361,14 @@ impl Server {
         self.set_notices("inbox", items);
     }
 
-    /// The default branches failing at the last look: the CI view's first
-    /// items, and their notifications.
-    fn take_main_ci(&mut self, items: Vec<Item>) {
-        let failing: HashSet<&String> = items.iter().map(|i| &i.id).collect();
-        self.sources
-            .main_ci_dismissed
-            .retain(|id| failing.contains(id));
-        self.sources.main_ci = items;
-        self.ci_view_items();
-        self.main_ci_notices();
-    }
-
-    // The CI view's items: the failing default branches, then your PRs'.
+    // The CI view's items: your PRs'.
     fn ci_view_items(&mut self) {
-        let items: Vec<Item> = self
-            .sources
-            .main_ci
-            .iter()
-            .chain(&self.sources.checks)
-            .cloned()
-            .collect();
+        let items = self.sources.checks.clone();
         let view = self.sources.views.entry(CI).or_default();
         if view.items != items {
             view.items = items;
             self.redraw_everywhere();
         }
-    }
-
-    /// The failing default branches as notifications (the `ci` kind), those
-    /// dismissed left out, each said once per failing commit.
-    pub(crate) fn main_ci_notices(&mut self) {
-        let items: Vec<Item> = self
-            .sources
-            .main_ci
-            .iter()
-            .filter(|i| !self.sources.main_ci_dismissed.contains(&i.id))
-            .cloned()
-            .collect();
-        self.set_notices("ci", items);
-    }
-
-    /// Dismisses a failing default branch's notification until it fails at
-    /// another commit; it stays in the CI view while it fails.
-    pub fn main_ci_dismiss(&mut self, item: &Item) {
-        self.sources.main_ci_dismissed.insert(item.id.clone());
-        self.main_ci_notices();
     }
 
     /// Your PRs' news as notifications (the `prs` kind), while
@@ -498,14 +449,12 @@ impl Server {
     /// is still waiting on its last answer.
     pub fn refresh_sources(&mut self, view: Option<&str>) {
         let tabs = self.source_tabs();
-        // The CI view lists the default branches' CI too (mainci.rs).
         let names: Vec<&'static str> = match view {
-            Some(CI) => vec!["checks", "mainCi"],
             Some(view) => lookup_of(view).into_iter().collect(),
             None => VIEWS
                 .iter()
                 .filter_map(|v| lookup_of(v))
-                .chain(["merges", "mainCi"])
+                .chain(["merges"])
                 .collect(),
         };
         for name in names {
@@ -823,32 +772,10 @@ impl Server {
                     setup::no_repos(self.sources.views.entry(CI).or_default());
                     return false;
                 }
-                let kept: Vec<String> = self
-                    .sources
-                    .main_ci
-                    .iter()
-                    .filter_map(|i| i.data.pointer("/ci/job").and_then(Value::as_str))
-                    .map(str::to_string)
-                    .collect();
                 let checks = self.sources.ci_kept.clone();
                 tokio::spawn(async move {
-                    send(Answer::Checks(ciboard::fetch(repos, kept, checks).await));
+                    send(Answer::Checks(ciboard::fetch(repos, checks).await));
                 });
-            }
-            "mainCi" => {
-                let watched = if settings::is_on(Key::MAIN_CI_WATCH) && settings::is_on(Key::GITHUB)
-                {
-                    self.main_ci_watched(tabs)
-                } else {
-                    Vec::new()
-                };
-                if watched.is_empty() {
-                    if !self.sources.main_ci.is_empty() {
-                        self.take_main_ci(Vec::new());
-                    }
-                    return false;
-                }
-                tokio::spawn(async move { send(Answer::MainCi(mainci::fetch(watched).await)) });
             }
             "mergeQueues" => {
                 if !enabled(LANDING) || !settings::is_on(Key::GITHUB) {
@@ -883,51 +810,6 @@ impl Server {
             _ => return false,
         }
         true
-    }
-
-    // The default branches to watch (mainci.rs): the repositories the tabs
-    // are in, as the landing queues' last read found them, that autopilot
-    // works on (a tab it opened is in one), where a tab holds or waits for
-    // the default branch's landing lock, or where a landing let the lock go
-    // to wait for the default branch to pass (queue-and-clean's phase
-    // "waiting for <branch> to pass"), and whose landings test in CI.
-    fn main_ci_watched(&self, tabs: &[TabInfo]) -> Vec<mainci::Watched> {
-        // A tab's phase is its Claude's (`@agent_phase`, which `land-lock
-        // phase` sets on its pane).
-        let waiting = |tab: &crate::mux::server::Tab| {
-            tab.layout.panes().iter().any(|p| {
-                self.agents
-                    .get(*p)
-                    .and_then(|a| a.phase.as_deref())
-                    .is_some_and(|p| p.starts_with("waiting for ") && p.ends_with(" to pass"))
-            })
-        };
-        let busy_tabs: Vec<String> = tabs
-            .iter()
-            .filter(|t| {
-                self.tabs.get(&t.id).is_some_and(|tab| {
-                    tab.opts.contains_key(crate::autopilot::OPENED) || waiting(tab)
-                })
-            })
-            .filter_map(|t| t.repo.as_ref().map(ToString::to_string))
-            .collect();
-        let busy: Vec<(String, String)> = self
-            .sources
-            .landing
-            .repos
-            .iter()
-            .filter(|r| r.target.is_none())
-            .filter_map(|r| {
-                let repo = r.repo.clone()?;
-                let queued = r.holder.is_some() || !r.waiting.is_empty();
-                let worked_on = busy_tabs.iter().any(|a| a.eq_ignore_ascii_case(&repo));
-                (queued || worked_on).then_some((repo, r.branch.clone()?))
-            })
-            .collect();
-        if busy.is_empty() {
-            return Vec::new();
-        }
-        mainci::watched(&busy, &crate::repos::read_safely())
     }
 
     // Reads the landing queues on a blocking thread, unless a read is still
@@ -966,8 +848,7 @@ impl Server {
             .collect();
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
-            let running = landing::running_sessions(&crate::agent::sessions::sessions_dir());
-            let read = landing::landing_of(&places, &running);
+            let read = landing::landing_of(&places);
             let _ = tx.send(Event::Sources(Answer::Landing(read)));
         });
     }
@@ -993,8 +874,8 @@ impl Server {
 
     // Every tab's facts from what is known, the PR's only with the github
     // setting on and the landing queue's only with landing_queue on: its
-    // place in the landing queue, else its PR's in the merge queue, from
-    // the merge queues last asked about, else from the PR's own lookup.
+    // PR's place in the merge queue, from the merge queues last asked
+    // about, else from the PR's own lookup.
     fn update_facts(&mut self, tabs: &[TabInfo]) {
         let github = settings::is_on(Key::GITHUB);
         let landing_queue = settings::is_on(Key::LANDING_QUEUE);
@@ -1006,13 +887,9 @@ impl Server {
                 .filter(|_| github)
                 .find_map(|k| self.sources.known.get(k))
                 .cloned();
-            let landing = self
-                .sources
-                .landing
-                .places
-                .get(&tab.id)
-                .map(|p| p.landing)
-                .or_else(|| pr.as_ref().and_then(|p| merging(p, &self.sources.queues)))
+            let landing = pr
+                .as_ref()
+                .and_then(|p| merging(p, &self.sources.queues))
                 .or_else(|| {
                     pr.as_ref()
                         .and_then(|p| our_queue(p, &self.sources.landing))
@@ -1063,10 +940,9 @@ impl Server {
     /// in line; `None` while the queue doesn't hold it.
     pub fn our_queue_words(&self, repo: &str, number: u64) -> Option<String> {
         let r = self.sources.landing.repos.iter().find(|r| {
-            r.target.is_none()
-                && r.repo
-                    .as_deref()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(repo))
+            r.repo
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(repo))
                 && r.prs.queued(number).is_some()
         })?;
         let q = &r.prs;
@@ -1118,13 +994,7 @@ impl Server {
     /// failing once a merge of it failed.
     pub fn train_runs(&self) -> Vec<Item> {
         let mut out = Vec::new();
-        for r in self
-            .sources
-            .landing
-            .repos
-            .iter()
-            .filter(|r| r.target.is_none())
-        {
+        for r in &self.sources.landing.repos {
             let repo = r.repo.clone().unwrap_or_else(|| r.name.clone());
             for (t, ahead) in [(r.prs.train.as_ref(), false), (r.prs.ahead.as_ref(), true)] {
                 let Some(t) = t else { continue };
@@ -1360,7 +1230,6 @@ fn merging(pr: &PrFacts, queues: &queues::Queues) -> Option<Landing> {
     (line > 0).then_some(Landing {
         holding: line == 1,
         line,
-        method: Method::Pr,
     })
 }
 
@@ -1374,32 +1243,16 @@ fn our_queue(pr: &PrFacts, read: &Read) -> Option<Landing> {
     let (line, holding) = read
         .repos
         .iter()
-        .filter(|r| r.target.is_none())
         .filter(|r| {
             r.repo
                 .as_deref()
                 .is_some_and(|n| n.eq_ignore_ascii_case(&pr.repo))
         })
         .find_map(|r| Some((r.prs.line(pr.number)?, r.prs.testing(pr.number))))?;
-    Some(Landing {
-        holding,
-        line,
-        method: Method::Pr,
-    })
+    Some(Landing { holding, line })
 }
 
 impl Server {
-    /// A tab's direct landing for `list` (`landing::tab_landing`), while
-    /// its facts say it lands straight on its branch, which the landing
-    /// queue's setting decides.
-    pub fn tab_landing(&self, id: TabId) -> Option<Value> {
-        self.facts
-            .get(&id)
-            .and_then(|f| f.landing)
-            .filter(|l| l.method == Method::Direct)?;
-        landing::tab_landing(&self.sources.landing, id)
-    }
-
     /// Mission control's Landing view, with the view_landing setting on:
     /// there only while something lands in a repository a tab is in, while
     /// `keep` (a client has it in front, so it doesn't vanish under you once
@@ -1420,13 +1273,7 @@ impl Server {
                 id: t.id,
                 index: t.index,
                 name: t.name.clone(),
-                phase: t.phase.clone(),
                 waiting: t.state == crate::sidebar::model::TabState::Waiting,
-                autoland: self.tabs.get(&t.id).is_some_and(|tab| {
-                    tab.opts
-                        .get(crate::mux::server::LAND)
-                        .is_some_and(|v| v == "1")
-                }),
                 working: t.state.busy(),
                 // Kept only while queue-and-clean lands it, its PR the
                 // repository's own: a merged PR's worktree left open

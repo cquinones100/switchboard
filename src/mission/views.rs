@@ -1915,7 +1915,6 @@ mod tests {
                 t.landing = Some(crate::facts::Landing {
                     holding: false,
                     line: 3,
-                    method: crate::facts::Method::Direct,
                 })
             }),
             "3rd in the landing queue"
@@ -2173,9 +2172,7 @@ mod tests {
             weekly_limit: 0,
             weekly: None,
             lands_alone: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
             hands_free: false,
         };

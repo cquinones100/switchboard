@@ -2240,15 +2240,8 @@ impl Server {
             let mut landings = std::collections::HashMap::new();
             for main in heads {
                 // How it lands, as repos.json sets it.
-                let lands = crate::repos::lands_known(&main).map(|way| match way {
-                    crate::repos::Way::Direct => {
-                        let default = crate::tabs::git::locate(&main)
-                            .and_then(|p| crate::tabs::git::default_branch(&p.common_dir))
-                            .unwrap_or_else(|| "main".into());
-                        format!("lands straight on {default}")
-                    }
-                    way => format!("lands through a PR, by {}", way.label()),
-                });
+                let lands = crate::repos::lands_known(&main)
+                    .map(|way| format!("lands through a PR, by {}", way.label()));
                 if let Some(lands) = lands {
                     landings.insert(main, lands);
                 }
@@ -3731,11 +3724,9 @@ impl Server {
         from: TabMenuFrom,
     ) {
         let all = self.sidebar_all_tabs();
-        let waiter = self.sources.landing_waiter(tab.id).cloned();
         let mut list = choices::tab_choices(
             tab,
             &all,
-            waiter.as_ref(),
             settings::is_on(settings::Key::REMINDERS),
             settings::is_on(settings::Key::TAB_TITLE),
         );
@@ -4337,7 +4328,6 @@ impl Server {
                     ),
                 );
             }
-            Whole::RerunMain(runs) => self.rerun_main(client, runs),
             Whole::Shape { dir, source } => {
                 self.with(|this: &mut crate::work::serve::StartWork, ctx| {
                     this.shape_from_tickets(ctx, client, dir, source)
@@ -4346,31 +4336,9 @@ impl Server {
         }
     }
 
-    /// The failed jobs of each failing default branch's run started again
-    /// on GitHub, asked first, since it starts CI there.
-    fn rerun_main(&mut self, client: ClientId, runs: Vec<(String, String)>) {
-        let shown = runs
-            .iter()
-            .map(|(repo, run)| format!("{repo} run {run}"))
-            .collect();
-        let act = super::view_acts::Whole::RerunMain(runs);
-        let Some(question) = super::view_acts::question(&act) else {
-            return;
-        };
-        self.ask(
-            client,
-            Confirm::new(question).list(shown),
-            move |server, client, yes| {
-                if yes && let Ok(ran) = server.whole_run(act) {
-                    server.mission_ran(client, "Starting the failed jobs again", ran);
-                }
-            },
-        );
-    }
-
     /// What of a view's own menu runs with no client, as `mission_run`
-    /// does an item's: a lookup asked again, main's failed jobs started
-    /// again (asked before this), and what an item's menu could do too.
+    /// does an item's: a lookup asked again, and what an item's menu could
+    /// do too.
     /// Any other act is handed back.
     pub(crate) fn whole_run(
         &mut self,
@@ -4383,21 +4351,6 @@ impl Server {
                 self.refresh_sources(Some(view));
                 Ok(Ran::Said("Asked again.".into()))
             }
-            Whole::RerunMain(runs) => Ok(Ran::Later(Box::pin(async move {
-                use crate::integrations::github;
-                let mut failed = Vec::new();
-                for (repo, run) in &runs {
-                    let path = format!("repos/{repo}/actions/runs/{run}/rerun-failed-jobs");
-                    if let Err(e) = github::rest("POST", &path, None, "mission: CI view").await {
-                        failed.push(format!("{repo} run {run}: {e}"));
-                    }
-                }
-                Some(if failed.is_empty() {
-                    "Started the failed jobs again.".to_string()
-                } else {
-                    format!("Couldn't start them all again: {}", failed.join("; "))
-                })
-            }))),
             act => Err(act),
         }
     }
@@ -4726,7 +4679,7 @@ impl Server {
         }
         let (source, _) = choices::notice_of(item);
         let service = match source.as_str() {
-            "prs" | "ci" => Some(settings::Key::GITHUB),
+            "prs" => Some(settings::Key::GITHUB),
             "inbox" => Some(settings::Key::LINEAR),
             _ => None,
         };
@@ -4840,12 +4793,12 @@ impl Server {
     }
 
     /// Whether a kept notification's service is turned off (`github` for
-    /// a PR's news and a failing default branch, `linear` for the Inbox),
+    /// a PR's news, `linear` for the Inbox),
     /// saying so: its choices would reach it.
     fn notice_service_off(&mut self, client: ClientId, item: &Item) -> bool {
         let (source, _) = choices::notice_of(item);
         let (key, name) = match source.as_str() {
-            "prs" | "ci" => (settings::Key::GITHUB, "GitHub"),
+            "prs" => (settings::Key::GITHUB, "GitHub"),
             "inbox" => (settings::Key::LINEAR, "Linear"),
             _ => return false,
         };
@@ -5014,16 +4967,12 @@ impl Server {
         self.notice_history_mark(source, &item.id, Sidebar::Dismissed, false);
         match source {
             "inbox" => self.inbox_dismiss(item),
-            "ci" => self.main_ci_dismiss(item),
             "prs" => self.pr_notice_dismiss(item),
             "autopilot" => {
                 self.with(|this: &mut crate::autopilot::Autopilot, ctx| this.dismiss(ctx))
             }
             "landed" => self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
                 this.dismiss_closed(ctx, Some(&item.id))
-            }),
-            "autolanded" => self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
-                this.dismiss_autolanded(ctx, Some(&item.id))
             }),
             #[cfg(feature = "routines")]
             "routines" => self.with(|p: &mut crate::routines::Routines, ctx| p.dismiss(ctx, item)),
@@ -5245,19 +5194,16 @@ impl Server {
                 self.mission_go(client, tab);
                 self.open_palette(client);
             }
-            act @ (Do::Land { .. } | Do::PrMove { .. }) => {
+            act @ Do::PrMove { .. } => {
                 if let Ok(ran) = self.mission_run(act) {
                     self.mission_ran(client, label, ran);
                 }
             }
-            act @ (Do::PrLeave { .. } | Do::LeaveQueue(_)) => {
+            act @ Do::PrLeave { .. } => {
                 let Some(question) = choices::question(&act) else {
                     return;
                 };
-                let mut confirm = Confirm::new(question);
-                if let Do::LeaveQueue(root) = &act {
-                    confirm = confirm.list(vec![paths::tilde(root)]);
-                }
+                let confirm = Confirm::new(question);
                 let label = label.to_string();
                 self.ask(client, confirm, move |server, client, yes| {
                     if yes && let Ok(ran) = server.mission_run(act) {
@@ -5700,13 +5646,6 @@ impl Server {
                 this.autopilot_act(ctx, client, act)
             }),
             Do::ReadLog { job, name, line } => self.read_ci_log(client, &job, &name, line),
-            Do::ReadOutput(file) => {
-                if !file.is_file() {
-                    self.mission_note(client, "Its last output is no longer kept.");
-                    return;
-                }
-                self.page_beside(client, "@landing_output", &file, None);
-            }
             Do::OpenNote(rel) => {
                 self.mission_close(client);
                 self.with(|p: &mut crate::day::Day, ctx| p.new_note_open(ctx, client, &rel));
@@ -5758,28 +5697,6 @@ impl Server {
     /// whoever runs it (`choices::question`). Any other act is handed back.
     pub(crate) fn mission_run(&mut self, act: Do) -> Result<Ran, Do> {
         Ok(match act {
-            Do::Land { root, way } => {
-                let Ok(exe) = crate::util::exe() else {
-                    return Ok(Ran::Said("Couldn't find Switchboard's binary.".into()));
-                };
-                Ran::Later(Box::pin(async move {
-                    let out = tokio::task::spawn_blocking(move || {
-                        util::output_of(
-                            std::process::Command::new(exe)
-                                .args(["land-lock", "move"])
-                                .arg(&root)
-                                .arg(way)
-                                .current_dir(&root),
-                        )
-                    })
-                    .await;
-                    match out {
-                        Ok(Ok(_)) => None,
-                        Ok(Err(e)) => Some(format!("Couldn't move it: {e}")),
-                        Err(e) => Some(format!("Couldn't move it: {e}")),
-                    }
-                }))
-            }
             Do::PrMove {
                 common,
                 number,
@@ -5811,30 +5728,6 @@ impl Server {
                     Err(e) => format!("Couldn't take it out: {e}"),
                 })
             })),
-            Do::LeaveQueue(root) => {
-                let Ok(exe) = crate::util::exe() else {
-                    return Ok(Ran::Said("Couldn't find Switchboard's binary.".into()));
-                };
-                let folder = root
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                Ran::Later(Box::pin(async move {
-                    let out = tokio::task::spawn_blocking(move || {
-                        util::output_of(
-                            std::process::Command::new(exe)
-                                .args(["land-lock", "leave"])
-                                .current_dir(&root),
-                        )
-                    })
-                    .await;
-                    Some(match out {
-                        Ok(Ok(_)) => format!("Took {folder} out of the landing queue."),
-                        Ok(Err(e)) => format!("Couldn't take it out: {e}"),
-                        Err(e) => format!("Couldn't take it out: {e}"),
-                    })
-                }))
-            }
             Do::SlackDismiss(items) => {
                 self.with(|p: &mut crate::day::Day, ctx| p.slack_dismiss(ctx, &items));
                 Ran::Said("Dismissed.".into())
@@ -6717,7 +6610,7 @@ impl Server {
         } else if item.data.get("own").is_some() {
             self.change_own(client, m, item);
         } else if item.data.get("repo_setting").is_some() {
-            self.change_repo(client, m, item);
+            self.change_repo(client, item);
         }
     }
 
@@ -7001,10 +6894,10 @@ impl Server {
 
     /// Enter on a repository's row in Settings' Repositories: the way its
     /// work lands from the menu of ways (`choose_way`), where its work is
-    /// kept, its review and where its tests run from a menu each, squash on or off, and a command typed in, written to
+    /// kept from a menu, and a label or check typed in, written to
     /// ~/.config/switchboard/repos.json (`repos::set_repo`), as the daemon's
     /// `changeRepo` did.
-    fn change_repo(&mut self, client: ClientId, m: &mut Mission, item: &Item) {
+    fn change_repo(&mut self, client: ClientId, item: &Item) {
         let r = &item.data["repo_setting"];
         let repo = r["repo"].as_str().unwrap_or("").to_string();
         let field = r["field"].as_str().unwrap_or("").to_string();
@@ -7052,32 +6945,19 @@ impl Server {
                 name,
                 now.as_str().and_then(crate::repos::Way::parse),
             ),
-            field @ ("tickets" | "review" | "testIn") => {
-                let options: Vec<(&str, &str)> = match field {
-                    "tickets" => std::iter::once((
-                        "unset",
-                        "Not set: /shape, wt <number>, M-i and autopilot refuse",
-                    ))
-                    .chain(crate::tickets::Kept::all().map(|k| (k.key(), k.label())))
-                    .collect(),
-                    "testIn" => vec![
-                        ("here", "Here, in the worktree"),
-                        ("ci", "In CI, on a ci/ branch of the landing's own"),
-                    ],
-                    _ => crate::repos::REVIEWS.iter().map(|r| (*r, *r)).collect(),
-                };
+            "tickets" => {
+                let options: Vec<(&str, &str)> = std::iter::once((
+                    "unset",
+                    "Not set: /shape, wt <number>, M-i and autopilot refuse",
+                ))
+                .chain(crate::tickets::Kept::all().map(|k| (k.key(), k.label())))
+                .collect();
                 let at = options
                     .iter()
                     .position(|(v, _)| now.as_str() == Some(v))
                     .unwrap_or(0);
                 let values: Vec<String> = options.iter().map(|(v, _)| v.to_string()).collect();
-                let title = if field == "tickets" {
-                    format!("{name}: where its work is kept")
-                } else if field == "testIn" {
-                    format!("{name}: where the tests run")
-                } else {
-                    format!("{name}: the review before the push")
-                };
+                let title = format!("{name}: where its work is kept");
                 let menu = Menu::new(
                     title,
                     options.iter().map(|(_, l)| MenuOption::new(*l)).collect(),
@@ -7089,18 +6969,6 @@ impl Server {
                     }
                 });
             }
-            "squash" => {
-                let on = now.as_bool().unwrap_or(true);
-                let said = match crate::repos::set_repo(&name, "squash", Value::Bool(!on)) {
-                    Ok(()) => format!(
-                        "Saved {name}'s squash in {}",
-                        crate::files::shown("repos.json")
-                    ),
-                    Err(e) => format!("Not saved: {e}"),
-                };
-                self.mission.own = None;
-                m.note = Some(said);
-            }
             field => {
                 let title = match field {
                     "issueLabel" => format!("{name}: the label autopilot takes issues by"),
@@ -7108,10 +6976,7 @@ impl Server {
                     "serviceComment" => {
                         format!("{name}: the comment that hands a PR to the service")
                     }
-                    "serviceCheck" => format!("{name}: the check the service reports"),
-                    "test" => format!("{name}: the tests"),
-                    "afterRebase" => format!("{name}: the check after a clean rebase"),
-                    _ => format!("{name}: the command before the push"),
+                    _ => format!("{name}: the check the service reports"),
                 };
                 let about = if field == "issueLabel" {
                     "One GitHub label, with no quotes; empty for none, so autopilot takes no issues."
@@ -7119,10 +6984,8 @@ impl Server {
                     "The one GitHub label the service merges a PR by; empty for none."
                 } else if field == "serviceComment" {
                     "One comment, such as a bot's /merge, posted on a PR to hand it to the service; empty for none."
-                } else if field == "serviceCheck" {
-                    "The name of the check the service reports on a PR; empty for none."
                 } else {
-                    "A shell command run in the worktree; empty for none."
+                    "The name of the check the service reports on a PR; empty for none."
                 };
                 let ask = Ask::new(title, about)
                     .text(now.as_str().unwrap_or("").to_string())
@@ -7189,7 +7052,7 @@ impl Server {
                     .as_deref()
                     .is_some_and(|n| n.eq_ignore_ascii_case(&repo))
             })
-            .map(|r| usize::from(r.holder.is_some()) + r.waiting.len() + r.prs.prs.len())
+            .map(|r| r.prs.prs.len())
             .sum::<usize>();
         let foot = match (set, landing_now) {
             (Some(way), n) if n > 0 => format!(
@@ -8429,12 +8292,6 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
         }
         ViewId::REMINDERS if on_reminders(m) && cols < super::reminders::BESIDE_AT => {
             Some("Show this month and later")
-        }
-        ViewId::LANDING
-            if cols < super::render::LANDING_OUTPUT_AT
-                && chosen.is_some_and(|i| i.data["landing"]["record"]["output"].is_object()) =>
-        {
-            Some("Show its last output")
         }
         ViewId::REOPEN
             if cols < super::reopen_board::PANE_AT
@@ -10440,9 +10297,7 @@ mod tests {
             weekly: None,
             lands_alone: false,
             hands_free: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
         });
         m.cursor = 0;
