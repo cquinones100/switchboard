@@ -56,14 +56,9 @@ pub struct Summary {
     pub lands_alone: bool,
     /// Its tabs take the recommended option of what they would ask.
     pub hands_free: bool,
-    /// The branch its tabs land on; empty for the default branch.
-    pub target: String,
     /// The note had nothing more to start at the last look, while its tabs
     /// still work.
     pub drained: bool,
-    /// What fails on the default branches it lands on, as "main failing at
-    /// abc1234" (src/sources/mainci.rs); empty while none does.
-    pub failing: String,
     /// The way its repository lands by (board 194), as the landing read
     /// last found it; `None` before it has, or while none is set.
     pub way: Option<crate::repos::Way>,
@@ -83,12 +78,6 @@ impl Summary {
             )
         };
         let mut facts = Vec::new();
-        if !self.failing.is_empty() {
-            facts.push(self.failing.clone());
-        }
-        if !self.target.is_empty() {
-            facts.push(format!("→ {}", self.target));
-        }
         facts.extend([
             how,
             if self.next.is_empty() {
@@ -176,7 +165,7 @@ pub enum Act {
     Unskip(Option<String>),
     /// Only items with a settled plan, or those with none too.
     PlannedOnly(bool),
-    /// The note and the branch to land on asked for again, the counts kept.
+    /// The note asked for again, the counts kept.
     Change,
     /// How many of its tabs work at once, asked for alone.
     Slots,
@@ -186,8 +175,6 @@ pub enum Act {
     SpendLimit,
     /// Its weekly limit, asked for alone.
     WeeklyLimit,
-    /// "Land on:" asked again.
-    ChangeTarget,
     Stop,
     /// Mission control's Tabs, where its line is.
     ToTabs,
@@ -195,7 +182,7 @@ pub enum Act {
     Dismiss,
     /// The autopilot_close setting to its next choice.
     CycleClose,
-    /// Its tabs land on the default branch without asking to push, once
+    /// Its tabs open their PR without asking, once
     /// the question `land_question` asks says yes.
     LandWithoutAsking,
     /// Its tabs ask before they land again.
@@ -217,23 +204,22 @@ pub enum Act {
 pub fn land_question(leak_checked: bool) -> (String, Vec<String>) {
     let (kept, asked) = if leak_checked {
         (
-            "Kept: the tests, two clean review rounds, the landing lock, leak-check; a repository whose landing runs no tests or no review still asks",
-            "Asked after all: anything leak-check finds, an unclear conflict, a failure the branch didn't cause",
+            "Kept: two clean review rounds of the change, leak-check, and the way the repository lands",
+            "Asked after all: anything leak-check finds, a version bump, an unclear conflict, a failure the branch didn't cause",
         )
     } else {
         (
-            "Kept: the tests, two clean review rounds, the landing lock; a repository whose landing runs no tests or no review still asks",
-            "Asked after all: an unclear conflict, a failure the branch didn't cause",
+            "Kept: two clean review rounds of the change, and the way the repository lands",
+            "Asked after all: a version bump, an unclear conflict, a failure the branch didn't cause",
         )
     };
     (
-        "Land its tabs on their target branch without asking to push?".into(),
+        "Open its tabs' PRs without asking to push?".into(),
         vec![
-            "Skipped: the question before each push, and medium review findings, settled as the review loop recommends (or, with its setting off, fixed) without asking".into(),
+            "Skipped: the question before the branch's first push and its PR, and medium review findings, settled as the review loop recommends (or, with its setting off, fixed) without asking".into(),
             kept.into(),
             asked.into(),
-            "Told after each landing, in the notifications and on Slack".into(),
-            "Only for landings straight on a branch; tabs open now too".into(),
+            "Tabs open now too".into(),
             "In a repository whose tickets are its GitHub issues, a landed issue is commented on and closed without asking too".into(),
         ],
     )
@@ -328,11 +314,6 @@ pub fn choices(
     } else if offer_hands_free {
         out.push(('h', "Hands-free: decide for me".to_string(), Act::HandsFree));
     }
-    out.push((
-        'b',
-        "Change the target branch…".to_string(),
-        Act::ChangeTarget,
-    ));
     out.extend(count_choices(
         mode.slots,
         mode.cap,
@@ -385,6 +366,7 @@ pub fn apply(act: &Act, mode: &mut Mode) -> Option<String> {
         Act::Resume => {
             mode.paused = false;
             mode.paused_at = 0;
+            mode.said = super::pilot::unsay(&mode.said, super::mode::TARGET_GONE);
             "Resumed".to_string()
         }
         Act::Skip(text) => {
@@ -423,7 +405,7 @@ pub fn apply(act: &Act, mode: &mut Mode) -> Option<String> {
         }
         Act::LandWithoutAsking => {
             mode.land_without_asking = true;
-            "Its tabs land without asking; you're told after each".to_string()
+            "Its tabs open their PR without asking".to_string()
         }
         // Hands-free lands without asking, so it goes with it.
         Act::AskBeforeLanding => {
@@ -446,7 +428,6 @@ pub fn apply(act: &Act, mode: &mut Mode) -> Option<String> {
         | Act::Cap
         | Act::SpendLimit
         | Act::WeeklyLimit
-        | Act::ChangeTarget
         | Act::ToTabs
         | Act::Dismiss
         | Act::CycleClose
@@ -494,9 +475,7 @@ mod tests {
             weekly: None,
             lands_alone: false,
             hands_free: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
         }
     }
@@ -522,25 +501,6 @@ mod tests {
             line(&alone, 160, false, false, &Theme::DARK)
                 .text()
                 .contains(" · lands on its own")
-        );
-        let targeted = Summary {
-            target: "team/next".into(),
-            ..summary()
-        };
-        assert!(
-            line(&targeted, 160, false, false, &Theme::DARK)
-                .text()
-                .starts_with(" AUTO Work  → team/next · 2 of 3 working")
-        );
-        let failing = Summary {
-            failing: "main failing at ebde129".into(),
-            ..summary()
-        };
-        assert!(
-            line(&failing, 160, false, false, &Theme::DARK)
-                .text()
-                .starts_with(" AUTO Work  main failing at ebde129 · 2 of 3 working"),
-            "a failing default branch leads the line"
         );
         let paused = Summary {
             paused: true,
@@ -584,7 +544,6 @@ mod tests {
                 "Close landed tabs: when seen",
                 "Land without asking",
                 "Hands-free: decide for me",
-                "Change the target branch…",
                 "Tabs working at once: 3…",
                 "Most tabs open: 5…",
                 "Spend limit: none…",
@@ -625,9 +584,10 @@ mod tests {
         assert!(!mode.land_without_asking);
         let (question, list) = land_question(true);
         assert!(question.ends_with("without asking to push?"));
-        assert!(list.iter().any(|l| l.starts_with(
-            "Kept: the tests, two clean review rounds, the landing lock, leak-check"
-        )));
+        assert!(
+            list.iter()
+                .any(|l| l.starts_with("Kept: two clean review rounds of the change, leak-check"))
+        );
         let (_, list) = land_question(false);
         assert!(
             !list.iter().any(|l| l.contains("leak-check")),

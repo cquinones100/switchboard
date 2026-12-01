@@ -39,11 +39,9 @@
 //!
 //! With "Land without asking" on (`landWithoutAsking`, with the autopilot
 //! setting on), each of its tabs not landed yet is marked `@land` as it
-//! turns on, which queue-and-clean reads to land on the default branch
-//! without asking to push, and unmarked as it goes off; between the two a
-//! tab's own menu decides for it; queue-and-clean marks one that
-//! landed so `@autopilot_autoland`, with the commit (`switchboard land-lock
-//! autolanded`).
+//! turns on, which queue-and-clean reads to open its PR without asking,
+//! and unmarked as it goes off; between the two a tab's own menu decides
+//! for it.
 //!
 //! A tab back in the main clone once queue-and-clean has landed it leaves
 //! the mode, and, unless the autopilot_close setting says never, is closed for you
@@ -635,7 +633,8 @@ pub fn unsay(said: &str, what: &str) -> String {
 /// `said` without what it said of the repository's tickets giving it no
 /// work (`Mode::source` and `ISSUES_OFF`), each a sentence of its own.
 pub fn unsay_source(said: &str) -> String {
-    const OF_SOURCE: [&str; 4] = [
+    const OF_SOURCE: [&str; 5] = [
+        super::mode::DIRECT_GONE,
         "ticket source isn't set",
         "which autopilot can't take",
         "its issue label isn't set",
@@ -1297,9 +1296,7 @@ impl Pilot {
             weekly: self.next.weekly,
             lands_alone: mode.land_without_asking,
             hands_free: mode.hands_free,
-            target: mode.target.clone(),
             drained: (self.empty.is_some() || read_empty) && !self.next.failed && self.counts.1 > 0,
-            failing: String::new(),
             way: None,
         }
     }

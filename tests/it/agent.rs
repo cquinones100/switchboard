@@ -752,23 +752,6 @@ fn a_backgrounded_conversation_marks_the_tab_it_came_from() {
     );
     assert_eq!(got, (0, String::new(), String::new()));
     assert_eq!(pane_of(&server.list(), &pane)["agent"]["state"], "done");
-
-    // The landing's push after a yes is asked there too while the tab
-    // doesn't land without asking.
-    let tab = tabs(&server.list())[0]["id"].as_str().unwrap().to_string();
-    server.ok(&["set", "-t", &tab, "@autopilot", "1"]);
-    let push = json!({"session_id": "job", "tool_name": "Bash",
-        "tool_input": {"command": "switchboard land-lock push --asked"}});
-    let (code, out, _) = run_hook(
-        &server.home,
-        &server.state,
-        None,
-        "PreToolUse",
-        &push.to_string(),
-    );
-    assert_eq!(code, 0);
-    let asked: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(asked["hookSpecificOutput"]["permissionDecision"], "ask");
 }
 
 #[test]
@@ -1420,68 +1403,6 @@ fn a_hands_free_tab_s_choices_are_written_into_its_plan_by_the_server() {
     assert_eq!(
         std::fs::read_to_string(&note).unwrap(),
         "# Work\n\n- [ ] FEAT: Build Y\n"
-    );
-}
-
-#[test]
-fn the_landing_push_after_a_yes_is_asked_unless_the_tab_lands_without_asking() {
-    let server = start(json!({}));
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
-    let (pane, pid) = first_pane(&server);
-    session_file(&server.home, pid, json!({"sessionId": "s-1"}));
-    let tab = tabs(&server.list())[0]["id"].as_str().unwrap().to_string();
-    let bash = |command: &str| json!({"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": command}});
-    let push = || bash("switchboard land-lock push --asked");
-    let asks = |payload: Value| {
-        let said: Value =
-            serde_json::from_str(&hook_says(&server, &pane, "PreToolUse", payload)).unwrap();
-        said["hookSpecificOutput"]["permissionDecision"] == "ask"
-    };
-
-    assert!(asks(push()), "a tab autopilot didn't open asks it");
-    assert_eq!(
-        hook_says(
-            &server,
-            &pane,
-            "PreToolUse",
-            bash("switchboard land-lock push")
-        ),
-        "",
-        "the push its own gate decides is left to it"
-    );
-    assert_eq!(
-        hook_says(
-            &server,
-            &pane,
-            "PreToolUse",
-            bash("git push --force origin HEAD:refs/heads/ci/land-ab12")
-        ),
-        "",
-        "another push is judged as before"
-    );
-
-    server.ok(&["set", "-t", &tab, "@autopilot", "1"]);
-    assert!(
-        asks(push()),
-        "nor one of autopilot's that asks before landing"
-    );
-    assert!(
-        asks(bash("git push origin HEAD:main")),
-        "where a session from before still has the git push allowed"
-    );
-
-    server.ok(&["set", "-t", &tab, "@land", "1"]);
-    assert_eq!(
-        hook_says(&server, &pane, "PreToolUse", push()),
-        "",
-        "a tab that lands without asking pushes"
-    );
-    server.ok(&["set", "-t", &tab, "-u", "@autopilot"]);
-    assert_eq!(
-        hook_says(&server, &pane, "PreToolUse", push()),
-        "",
-        "autopilot's or not"
     );
 }
 

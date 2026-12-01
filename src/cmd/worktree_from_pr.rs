@@ -591,7 +591,7 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
     } else {
         String::new()
     };
-    crate::work::tab::hand_over(given, &root, &finished, &prompt, None, None)
+    crate::work::tab::hand_over(given, &root, &finished, &prompt, None)
 }
 
 // ── Someone else's PR ───────────────────────────────────────────────────────

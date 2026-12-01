@@ -346,7 +346,7 @@ pub fn command(command: &str, args: &[String], common: &Path, here: &Path) -> Op
             let Some(number) = number() else {
                 return Some(usage("queue-pr <number>"));
             };
-            let entry = crate::cmd::land_lock::new_entry(&here.to_string_lossy(), None);
+            let entry = crate::cmd::land_lock::new_entry(&here.to_string_lossy());
             let text = |key: &str| entry.get(key).and_then(|v| v.as_str()).map(str::to_string);
             let Ok(head) = crate::worktree::git(here, &["rev-parse", "HEAD"]) else {
                 eprintln!("land-lock: no HEAD to queue in {}", here.display());

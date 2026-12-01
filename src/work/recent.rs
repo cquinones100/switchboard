@@ -1,18 +1,14 @@
 //! What the work pickers last had picked, so their lists lead with it: the
 //! directories any of them was given (M-t, M-n, M-W, M-B, wtpr's, wt's,
-//! shaping's), and, for each repository, the branches picked at "Land on:"
-//! (wt's picker and autopilot's setup), and, for each note, the repository
-//! its items were last started in. New in the Rust version: the tmux
-//! version's pick-dir.zsh and autopilot's target list had no memory, so the
-//! repository items are queued in sat wherever its tabs put it, and a
-//! branch like `team/next` had to be found each time.
+//! shaping's), and, for each note, the repository its items were last
+//! started in. New in the Rust version: the tmux version's pick-dir.zsh had
+//! no memory, so the repository items are queued in sat wherever its tabs
+//! put it.
 //!
 //! One small file, `work-recent.json` in the state folder, the most recent
 //! first in each list, with the time each was picked: `{"dirs": [{"path",
-//! "at"}], "branches": {"<common git dir>": [{"name", "at"}]}, "notes":
-//! {"<note's ID>": "<repository>"}}`, a note with no ID known by its path
-//! within the notes folder. The default branch is kept as `""`, the value
-//! its row carries. Each list keeps its
+//! "at"}], "notes": {"<note's ID>": "<repository>"}}`, a note with no ID
+//! known by its path within the notes folder. Each list keeps its
 //! last 50, and a directory that is gone is dropped as the next pick is kept.
 
 use std::path::{Path, PathBuf};
@@ -34,21 +30,9 @@ pub fn dirs() -> Vec<PathBuf> {
     dirs_in(&file())
 }
 
-/// The branches picked at "Land on:" for the repository whose common git
-/// directory is `common`, the most recent first; `""` is the default one.
-pub fn branches(common: &Path) -> Vec<String> {
-    branches_in(&file(), common)
-}
-
 /// Keeps `dir` as the directory picked last.
 pub fn pick_dir(dir: &Path) {
     pick_dir_in(&file(), dir, util::now_ms());
-}
-
-/// Keeps `branch` (`""` for the default one) as the branch picked last in
-/// the repository whose common git directory is `common`.
-pub fn pick_branch(common: &Path, branch: &str) {
-    pick_branch_in(&file(), common, branch, util::now_ms());
 }
 
 /// The repository a note's items were last started in, `note` its ID or,
@@ -72,9 +56,8 @@ pub fn in_background(keep: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Held while a pick is read in and written back, so two kept at once (a
-/// branch and the note's repository, as an item's tab opens) don't write
-/// over each other.
+/// Held while a pick is read in and written back, so two kept at once
+/// don't write over each other.
 fn writing() -> MutexGuard<'static, ()> {
     static WRITING: Mutex<()> = Mutex::new(());
     WRITING
@@ -105,14 +88,6 @@ fn dirs_in(file: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn branches_in(file: &Path, common: &Path) -> Vec<String> {
-    let all = read(file);
-    entries(&all["branches"][common.to_string_lossy().as_ref()], "name")
-        .into_iter()
-        .map(|(b, _)| b.to_string())
-        .collect()
-}
-
 /// `list` with `value` first at `at`, every other entry `keep` says yes to
 /// after it, the most recent first, at most `MAX`.
 fn put_first(list: &Value, key: &str, value: &str, at: i64, keep: impl Fn(&str) -> bool) -> Value {
@@ -133,17 +108,6 @@ fn pick_dir_in(file: &Path, dir: &Path, at: i64) {
     all["dirs"] = put_first(&all["dirs"], "path", &dir.to_string_lossy(), at, |p| {
         Path::new(p).is_dir()
     });
-    let _ = util::write_atomic(file, util::json_pretty(&all));
-}
-
-fn pick_branch_in(file: &Path, common: &Path, branch: &str, at: i64) {
-    let _held = writing();
-    let mut all = read(file);
-    if !all["branches"].is_object() {
-        all["branches"] = json!({});
-    }
-    let repo = common.to_string_lossy().to_string();
-    all["branches"][&repo] = put_first(&all["branches"][&repo], "name", branch, at, |_| true);
     let _ = util::write_atomic(file, util::json_pretty(&all));
 }
 
@@ -198,20 +162,6 @@ mod tests {
         let kept = dirs_in(&file);
         assert_eq!(kept[0], dir.join("d30"));
         assert_eq!(kept.iter().filter(|d| **d == dir.join("d30")).count(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn branches_are_kept_for_each_repository_the_default_as_empty() {
-        let dir = scratch("branches");
-        let file = dir.join("work-recent.json");
-        let (a, b) = (Path::new("/r/a/.git"), Path::new("/r/b/.git"));
-        pick_branch_in(&file, a, "", 1);
-        pick_branch_in(&file, a, "team/next", 2);
-        pick_branch_in(&file, b, "x", 3);
-        assert_eq!(branches_in(&file, a), ["team/next", ""]);
-        assert_eq!(branches_in(&file, b), ["x"]);
-        assert!(branches_in(&file, Path::new("/r/c/.git")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

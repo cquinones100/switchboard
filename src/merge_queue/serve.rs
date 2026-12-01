@@ -70,7 +70,7 @@ impl Part for MergeQueue {
             .landing()
             .repos
             .iter()
-            .filter(|r| r.target.is_none() && r.prs.busy())
+            .filter(|r| r.prs.busy())
             .filter(|r| !self.running.contains(&r.common))
             .filter(|r| {
                 self.stepped

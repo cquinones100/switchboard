@@ -226,5 +226,5 @@ fn run(
             worktree::fetch_branch(&root, &remote, &base, SOURCE);
         }
     })?;
-    crate::work::tab::hand_over(given, &root, &finished, prompt, None, None)
+    crate::work::tab::hand_over(given, &root, &finished, prompt, None)
 }

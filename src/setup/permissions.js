@@ -24,8 +24,8 @@
 //   (git log --output, git diff --ext-diff, git fetch --upload-pack,
 //   git fetch --multiple); and what the repository's way to land
 //   (`switchboard landing`) forbids: `gh pr merge` where GitHub doesn't
-//   merge its PRs, and a push to its default branch where it doesn't land
-//   straight on it, naming the way and Settings' row that sets it.
+//   merge its PRs, and a push to its default branch, which every way
+//   lands on through a PR, naming the way and Settings' row that sets it.
 //
 // Both lists are assets/claude-settings.json's rules, filled in below as
 // the plugin is written. Settings' pane_permissions off leaves every call
@@ -530,9 +530,9 @@ export function denied(tool, input) {
 }
 
 // What a repository's way to land forbids: `gh pr merge` where the way
-// doesn't merge PRs through GitHub, and a push to the default branch where
-// the way isn't straight on it (`switchboard landing`'s `lands`, src/repos.rs's
-// `Way`). A PR stacked on another branch is merged by GitHub's auto-merge
+// doesn't merge PRs through GitHub, and a push to the default branch, which
+// every way (`switchboard landing`'s `lands`, src/repos.rs's `Way`) lands
+// on through a PR. A PR stacked on another branch is merged by GitHub's auto-merge
 // whatever the way but a merge service, as queue-and-clean's "GitHub's
 // auto-merge" says, which turns it on with `--auto --match-head-commit`:
 // that form is let through but under a merge service, the PR's base never
@@ -548,7 +548,6 @@ const WAYS = {
   'switchboard-queue': "Switchboard's merge queue",
   'github-queue': "GitHub's merge queue",
   'auto-merge': "GitHub's auto-merge",
-  direct: 'Straight to the default branch',
   service: 'A merge service',
 };
 
@@ -648,7 +647,7 @@ export async function landingRefused(command, look) {
     if (!way || !main) continue;
     const name = `${landing.repo ?? 'This repository'} lands by ${WAYS[way] ?? way} (\`${way}\`)`;
     const change = "land it as /queue-and-clean does, or choose another way on the repository's row in Settings' Repositories";
-    if (call.kind === 'push' && way !== 'direct') {
+    if (call.kind === 'push') {
       let { remote, to } = call;
       if (to === null) {
         const push = (await look.branch(call.dir, '@{push}')) ?? '';

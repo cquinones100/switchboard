@@ -529,14 +529,6 @@ pub fn items(
     plans: &HashMap<String, PlanNote>,
 ) -> Vec<Item> {
     let mut facts = Vec::new();
-    // A default branch its tabs land on failing its CI (src/sources/mainci.rs).
-    if !s.failing.is_empty() {
-        facts.push(s.failing.clone());
-    }
-    // Where its tabs land, when not the repository's default branch.
-    if !s.target.is_empty() {
-        facts.push(format!("→ {}", s.target));
-    }
     facts.extend([
         format!("{} of {} working", s.busy, s.slots),
         format!("{} of {} open", s.open, s.cap),
@@ -545,10 +537,9 @@ pub fn items(
     if !eta.is_empty() {
         facts.push(eta.to_string());
     }
-    // The way its repository lands by through a PR (board 194), then
-    // whether it asks; straight on a branch is what the facts before say.
-    let by_pr = s.way.filter(|w| w.through_pr());
-    facts.extend(by_pr.map(|w| w.lands_words("")));
+    // The way its repository lands by (board 194), then whether it asks.
+    let by_pr = s.way;
+    facts.extend(by_pr.map(crate::repos::Way::lands_words));
     facts.push(if s.hands_free {
         "hands-free".to_string()
     } else if s.lands_alone && by_pr.is_some() {
@@ -954,9 +945,7 @@ mod tests {
             weekly: None,
             lands_alone: false,
             hands_free: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
         };
         let mut other = row(TabState::Working);
@@ -1011,15 +1000,11 @@ mod tests {
             weekly: None,
             lands_alone: true,
             hands_free: false,
-            target: "team/next".into(),
             drained: false,
-            failing: "main failing at ebde129".into(),
-            way: Some(crate::repos::Way::Direct),
+            way: None,
         };
         let queued = Summary {
             way: Some(crate::repos::Way::GithubQueue),
-            target: String::new(),
-            failing: String::new(),
             ..s.clone()
         };
         let heading = items(&queued, "", "", &[], &[], &[], &[], &HashMap::new());
@@ -1040,7 +1025,7 @@ mod tests {
         assert_eq!(items[0].title, "Work");
         assert_eq!(
             items[0].detail,
-            "main failing at ebde129 · → team/next · 2 of 2 working · 3 of 5 open · lands without asking · paused by you"
+            "2 of 2 working · 3 of 5 open · lands without asking · paused by you"
         );
         assert_eq!(items[0].id, HEADING);
         let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
@@ -1135,9 +1120,7 @@ mod tests {
             weekly_limit: 0,
             weekly: None,
             lands_alone: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
             hands_free: false,
         };
@@ -1320,9 +1303,7 @@ mod tests {
             weekly: None,
             lands_alone: false,
             hands_free: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
         };
         let items = items(
@@ -1370,9 +1351,7 @@ mod tests {
             weekly: None,
             lands_alone: false,
             hands_free: false,
-            target: String::new(),
             drained: true,
-            failing: String::new(),
             way: None,
         };
         let items = items(
@@ -1469,9 +1448,7 @@ mod tests {
             weekly_limit: 0,
             weekly: None,
             lands_alone: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
             hands_free: false,
         };

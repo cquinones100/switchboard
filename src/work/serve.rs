@@ -1250,10 +1250,7 @@ impl StartWork {
                         return;
                     };
                     let reference = format!("{name}#{number}");
-                    let work = Work::Issue {
-                        reference,
-                        target: String::new(),
-                    };
+                    let work = Work::Issue { reference };
                     if let Some(tab) = server.open_work_tab(client, &repo, work, Opened::Front) {
                         server.front(client, &[tab]);
                     }
@@ -1463,27 +1460,19 @@ impl StartWork {
                     if chosen.is_empty() {
                         return;
                     }
-                    // "Land on:", as autopilot's setup asks it, the default
-                    // branch first so Enter lands there as before.
-                    let at = repo.clone();
-                    server.with(|this: &mut crate::autopilot::Autopilot, ctx| {
-                        this.pick_target(ctx, client, at, move |server, client, target| {
-                            keep_note_repo(key, &repo);
-                            let tabs: Vec<TabId> = chosen
-                                .iter()
-                                .filter_map(|item| {
-                                    let work = Work::Item {
-                                        note: note.clone(),
-                                        line: item.line,
-                                        text: item.text.clone(),
-                                        target: target.clone(),
-                                    };
-                                    server.open_work_tab(client, &repo, work, Opened::Background)
-                                })
-                                .collect();
-                            server.front(client, &tabs);
+                    keep_note_repo(key, &repo);
+                    let tabs: Vec<TabId> = chosen
+                        .iter()
+                        .filter_map(|item| {
+                            let work = Work::Item {
+                                note: note.clone(),
+                                line: item.line,
+                                text: item.text.clone(),
+                            };
+                            server.open_work_tab(client, &repo, work, Opened::Background)
                         })
-                    });
+                        .collect();
+                    server.front(client, &tabs);
                 });
             },
         );
@@ -1493,7 +1482,7 @@ impl StartWork {
     /// top-level item on that line of the note, `note` its path within the
     /// notes folder. A tab already linked to it is offered instead; else
     /// which repository, the one this note's items were last started in
-    /// first, then "Land on:", and a tab working on it, as M-I's picker opens
+    /// first, and a tab working on it, as M-I's picker opens
     /// one, brought to the front.
     pub fn on_item(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: String, line: usize) {
         let here = ctx
@@ -1614,40 +1603,8 @@ impl StartWork {
         ctx.off_task(
             client,
             move || {
-                let common = crate::tabs::git::locate(&repo).map(|p| p.common_dir);
-                let (default, branches, last) = common
-                    .as_deref()
-                    .map(|c| {
-                        let default = crate::tabs::git::default_branch(c);
-                        let local = crate::tabs::git::local_branches(c);
-                        // A branch picked before counts only while it is
-                        // still here or on origin, as "Land on:" lists it.
-                        let recent: Vec<String> = recent::branches(c)
-                            .into_iter()
-                            .filter(|b| {
-                                b.is_empty()
-                                    || local.contains(b)
-                                    || crate::tabs::git::on_origin(c, b)
-                            })
-                            .collect();
-                        let mut branches: Vec<String> = Vec::new();
-                        for b in default
-                            .iter()
-                            .cloned()
-                            .chain(recent.iter().cloned())
-                            .chain(local.iter().cloned())
-                        {
-                            if !b.is_empty() && !branches.contains(&b) {
-                                branches.push(b);
-                            }
-                        }
-                        (
-                            default,
-                            branches,
-                            recent.first().cloned().unwrap_or_default(),
-                        )
-                    })
-                    .unwrap_or_default();
+                let default = crate::tabs::git::locate(&repo)
+                    .and_then(|p| crate::tabs::git::default_branch(&p.common_dir));
                 let landing = crate::repos::landing_for(&repo).map(|l| {
                     let said = crate::autopilot::said_by(&l.source).to_string();
                     (l.lands.key().to_string(), said)
@@ -1663,9 +1620,9 @@ impl StartWork {
                     crate::tickets::notes::Plan::None => PlanChip::None,
                     _ => PlanChip::Choice,
                 };
-                (default, branches, last, landing, claimed, plan)
+                (default, landing, claimed, plan)
             },
-            move |server, client, (default, branches, last, landing, claimed, plan)| {
+            move |server, client, (default, landing, claimed, plan)| {
                 let tab = (1..)
                     .find(|n| server.tab_numbered(*n).is_none())
                     .unwrap_or(1);
@@ -1695,15 +1652,7 @@ impl StartWork {
                         .note_repo
                         .as_ref()
                         .and_then(|r| open.repos.iter().position(|d| d == r)),
-                    // The default branch typed by name is landed on as the
-                    // default branch, so it shows empty.
-                    target: if default.as_deref() == Some(last.as_str()) {
-                        String::new()
-                    } else {
-                        last
-                    },
-                    branches,
-                    default_branch: default.clone().unwrap_or_default(),
+                    default_branch: default.unwrap_or_default(),
                     landing,
                     tab,
                     worktree: crate::worktree::worktree_name(&open.item.text),
@@ -1736,7 +1685,7 @@ impl StartWork {
                                 return;
                             };
                             server.with(|this: &mut crate::work::serve::StartWork, ctx| {
-                                this.item_chosen(ctx, client, open, index, picked, default)
+                                this.item_chosen(ctx, client, open, index, picked)
                             });
                         })),
                     )
@@ -1746,7 +1695,7 @@ impl StartWork {
     }
 
     /// What the "Work on this item" box closed with: the item started on
-    /// the repository and branch chosen, put next in autopilot's queue, the
+    /// the repository chosen, put next in autopilot's queue, the
     /// box opened again on another repository, or the tab on it gone to.
     fn item_chosen(
         &mut self,
@@ -1755,7 +1704,6 @@ impl StartWork {
         mut open: ItemOpen,
         index: usize,
         picked: Chosen,
-        default: Option<String>,
     ) {
         match index {
             item_box::REPO => {
@@ -1797,30 +1745,16 @@ impl StartWork {
                             );
                             return;
                         }
-                        let at = repo.clone();
-                        server.with(|this: &mut crate::work::serve::StartWork, ctx| {
-                            this.landing_target(
-                                ctx,
-                                client,
-                                at,
-                                picked.target,
-                                default,
-                                move |server, client, target| {
-                                    keep_note_repo(key, &repo);
-                                    let work = Work::Item {
-                                        note,
-                                        line: item.line,
-                                        text: item.text,
-                                        target,
-                                    };
-                                    if let Some(tab) =
-                                        server.open_work_tab(client, &repo, work, Opened::Front)
-                                    {
-                                        server.front(client, &[tab]);
-                                    }
-                                },
-                            )
-                        });
+                        keep_note_repo(key, &repo);
+                        let work = Work::Item {
+                            note,
+                            line: item.line,
+                            text: item.text,
+                        };
+                        if let Some(tab) = server.open_work_tab(client, &repo, work, Opened::Front)
+                        {
+                            server.front(client, &[tab]);
+                        }
                     },
                 );
             }
@@ -1850,61 +1784,6 @@ impl StartWork {
                 open.repos.insert(0, repo);
                 open.reopened = true;
                 server.work_item_box(client, open, Some(0));
-            },
-        );
-    }
-
-    /// `branch` checked as the branch an item lands on in `repo`, as
-    /// "Land on:" checks it (`Autopilot::pick_target`): the default branch
-    /// (empty, or typed by name) always, another only where the repository
-    /// lands straight on a branch; kept as the one last picked, and `then`
-    /// given it (empty for the default branch). Why not, said otherwise.
-    pub(crate) fn landing_target(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        client: ClientId,
-        repo: PathBuf,
-        branch: String,
-        default: Option<String>,
-        then: impl FnOnce(&mut dyn Ctx, ClientId, String) + Send + 'static,
-    ) {
-        let branch = if default.as_deref() == Some(branch.as_str()) {
-            String::new()
-        } else {
-            branch
-        };
-        let keep = {
-            let repo = repo.clone();
-            move |branch: String| {
-                recent::in_background(move || {
-                    if let Some(place) = crate::tabs::git::locate(&repo) {
-                        recent::pick_branch(&place.common_dir, &branch);
-                    }
-                });
-            }
-        };
-        if branch.is_empty() {
-            keep(branch.clone());
-            then(ctx, client, branch);
-            return;
-        }
-        if crate::autopilot::mode::typed_branch(&branch).is_none() {
-            ctx.say(Some(client), &format!("Not a branch name: {branch}"));
-            return;
-        }
-        ctx.off_task(
-            client,
-            move || crate::repos::landing_carrying(&repo).map(|l| (l, repo)),
-            move |server, client, landing| match landing {
-                Ok((l, _)) if l.lands == crate::repos::Way::Direct => {
-                    keep(branch.clone());
-                    then(server, client, branch);
-                }
-                Ok((l, at)) => server.say(
-                    Some(client),
-                    &crate::autopilot::target_refused(&branch, &at, &l),
-                ),
-                Err(e) => server.say(Some(client), &e),
             },
         );
     }

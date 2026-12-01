@@ -108,7 +108,7 @@ pub const STEPS: &[Step] = &[
     Step {
         name: "tab-picker",
         keys: &["M-j"],
-        wait: "no PR",
+        wait: "in merge queue at 2",
         leave: &["Escape"],
     },
     Step {
@@ -212,8 +212,14 @@ pub const LAST: &[Step] = &[
         keys: &[
             "M-Space",
             "@wait:MISSION CONTROL",
-            "]",
-            "]",
+            "v",
+            "a",
+            "u",
+            "t",
+            "o",
+            "p",
+            "Enter",
+            "@wait:AUTO",
             "m",
             "@wait:view actions",
             "Enter",

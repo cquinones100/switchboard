@@ -2,22 +2,22 @@
 //! by its origin's `owner/name` on GitHub:
 //!
 //! ```json
-//! { "owner/name": { "lands": "direct", "test": "npm test", "squash": true,
-//!                   "testIn": "here", "review": "review-loop", "beforePush": "",
-//!                   "afterRebase": "cargo clippy --all-targets", "tickets": "github",
+//! { "owner/name": { "lands": "switchboard-queue", "tickets": "github",
 //!                   "issueLabel": "autopilot",
 //!                   "apply": [{ "paths": ["db/**"], "label": "Reload the dev server", "command": "make reload" }] } }
 //! ```
 //!
 //! `lands` is the one way its work lands (`Way`): `switchboard-queue`
 //! (Switchboard's merge queue), `github-queue` (GitHub's merge queue),
-//! `auto-merge` (GitHub's auto-merge), `direct` (straight on its default
-//! branch) or `service` (a merge service, handed a PR by the label
+//! `auto-merge` (GitHub's auto-merge) or `service` (a merge service, handed a PR by the label
 //! `serviceLabel` names, the comment `serviceComment` names or both, and
 //! watched by the check `serviceCheck` names). Nothing guesses it: a repository
 //! with no `lands` lands nothing, `switchboard landing` failing with the
 //! words that name Settings' row for it (`not_set_words`), and
-//! queue-and-clean and autopilot stopping there. Settings' Repositories
+//! queue-and-clean and autopilot stopping there. One whose `lands` is still
+//! `direct`, the landing straight on the default branch that was retired,
+//! stops the same way (`direct_gone_words`), as `switchboard landing`
+//! does for one with no GitHub remote. Settings' Repositories
 //! checks that each way is set up, from what GitHub said when last asked
 //! (`Setup`, kept in the state directory's `repos-setup.json`, a merge
 //! service's by its label among the repository's and its check on its
@@ -27,17 +27,7 @@
 //! `switchboard landing --start`), so a change of way applies from the next
 //! landing and a branch landing already finishes the old way.
 //!
-//! The rest of the landing keys are how a direct landing goes: `test` the
-//! command run before the review
-//! and again after the last rebase (empty, none; not set, what the
-//! repository's CLAUDE.md names), `testIn` where they run, `here` (in the
-//! worktree) or `ci` (the repository's CI, on a branch of the landing's own
-//! pushed for it), `squash` whether the branch lands as one commit, `review` `review-loop` or `none`, `beforePush` a command
-//! that must pass before the push (empty, none), and `afterRebase` a command
-//! run after the last rebase in place of the tests, when that rebase had no
-//! conflict and the default branch's CI isn't failing (empty or not set, the
-//! tests run again), since a clean rebase changes nothing the tests haven't
-//! seen pass on each side. `tickets` is where the repository's work is
+//! `tickets` is where the repository's work is
 //! kept, `github` (its issues), `linear` or `notes` (a note's checklist
 //! and its plans), the one place a repository's tickets are decided: `wt
 //! <number>` starts its work from it (`tickets_at`), M-i opens a tab's
@@ -168,8 +158,6 @@ pub enum Way {
     GithubQueue,
     /// GitHub's auto-merge, each PR merged once its checks pass.
     AutoMerge,
-    /// Straight on the default branch, with no PR.
-    Direct,
     /// A merge service, which merges a PR handed to it by its label or
     /// its comment.
     Service,
@@ -180,11 +168,10 @@ pub type Fact = (&'static str, &'static str);
 
 impl Way {
     /// Every way, in the order the menu lists them.
-    pub const ALL: [Way; 5] = [
+    pub const ALL: [Way; 4] = [
         Way::SwitchboardQueue,
         Way::GithubQueue,
         Way::AutoMerge,
-        Way::Direct,
         Way::Service,
     ];
 
@@ -194,7 +181,6 @@ impl Way {
             Way::SwitchboardQueue => "switchboard-queue",
             Way::GithubQueue => "github-queue",
             Way::AutoMerge => "auto-merge",
-            Way::Direct => "direct",
             Way::Service => "service",
         }
     }
@@ -209,7 +195,6 @@ impl Way {
             Way::SwitchboardQueue => "Switchboard's merge queue",
             Way::GithubQueue => "GitHub's merge queue",
             Way::AutoMerge => "GitHub's auto-merge",
-            Way::Direct => "Straight to the default branch",
             Way::Service => "A merge service",
         }
     }
@@ -220,14 +205,8 @@ impl Way {
             Way::SwitchboardQueue => "PRs, trains tested together",
             Way::GithubQueue => "PRs, GitHub queues them",
             Way::AutoMerge => "PRs, each brought up to date",
-            Way::Direct => "no PR: the lock, tests, a push",
             Way::Service => "PRs handed to a service",
         }
-    }
-
-    /// Whether its work lands through a pull request.
-    pub fn through_pr(self) -> bool {
-        self != Way::Direct
     }
 
     /// Its name on the kit's chip, in the sidebar's Landing group and on a
@@ -237,19 +216,17 @@ impl Way {
             Way::SwitchboardQueue => "Switchboard's queue",
             Way::GithubQueue => "GitHub's queue",
             Way::AutoMerge => "auto-merge",
-            Way::Direct => "straight on",
             Way::Service => "merge service",
         }
     }
 
     /// How a repository lands, as a Landing view's section names it
-    /// (board 193), onto `branch`.
-    pub fn lands_words(self, branch: &str) -> String {
+    /// (board 193).
+    pub fn lands_words(self) -> String {
         match self {
             Way::SwitchboardQueue => "lands by Switchboard's merge queue".into(),
             Way::GithubQueue => "lands by GitHub's merge queue".into(),
             Way::AutoMerge => "lands by GitHub's auto-merge".into(),
-            Way::Direct => format!("lands straight on {branch}"),
             Way::Service => "lands by a merge service".into(),
         }
     }
@@ -264,7 +241,6 @@ impl Way {
             Way::GithubQueue | Way::AutoMerge => {
                 "done when GitHub merges its PR, then cleaned up".into()
             }
-            Way::Direct => format!("done when its commit is pushed to {branch}, then cleaned up"),
             Way::Service => "done when the service merges its PR, then cleaned up".into(),
         }
     }
@@ -291,14 +267,6 @@ impl Way {
                 "cleaned up",
             ],
             Way::AutoMerge => &["review", "checks", "auto-merge", "landed", "cleaned up"],
-            Way::Direct => &[
-                "tests",
-                "review",
-                "leak check",
-                "lock",
-                "landed",
-                "cleaned up",
-            ],
             Way::Service => &[
                 "review",
                 "checks",
@@ -365,25 +333,6 @@ impl Way {
                     "auto-merge allowed in the repository's settings on GitHub",
                 ),
             ],
-            Way::Direct => [
-                (
-                    "a tab",
-                    "takes the landing lock, tests, reviews and pushes onto the default branch, as its steps say",
-                ),
-                (
-                    "done when",
-                    "its push is on the default branch and its worktree is gone",
-                ),
-                (
-                    "it fixes",
-                    "a failing test or a rebase's conflict, before the push",
-                ),
-                ("never", "opens a PR or forces a push"),
-                (
-                    "it needs",
-                    "push rights to the default branch, with no rule asking for a PR",
-                ),
-            ],
             Way::Service => [
                 (
                     "a tab",
@@ -432,7 +381,6 @@ impl Way {
                 "cleaned-up",
             ],
             Way::AutoMerge => &["review", "open-pr", "auto-merge", "merged", "cleaned-up"],
-            Way::Direct => &["lock", "test", "review", "settle", "push", "cleaned-up"],
             Way::Service => &[
                 "review",
                 "open-pr",
@@ -451,56 +399,9 @@ impl Way {
     }
 }
 
-/// The reviews a direct landing can have.
-pub const REVIEWS: [&str; 2] = ["review-loop", "none"];
-/// Where a direct landing's tests can run: in the worktree, or in the
-/// repository's CI.
-pub const TEST_IN: [&str; 2] = ["here", "ci"];
 /// How long GitHub's answer on whether each way is set up stands before
 /// Settings asks again, in ms.
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-
-/// A direct landing's steps.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Steps {
-    /// The tests' command; `None` when not set, so a landing runs what the
-    /// repository's CLAUDE.md names, where an empty one is none.
-    pub test: Option<String>,
-    /// Where the tests run, one of `TEST_IN`.
-    pub test_in: String,
-    pub squash: bool,
-    pub review: String,
-    pub before_push: String,
-    /// Run after a clean rebase in place of the tests; empty, the tests.
-    pub after_rebase: String,
-}
-
-impl Default for Steps {
-    fn default() -> Steps {
-        Steps {
-            test: None,
-            test_in: "here".into(),
-            squash: true,
-            review: "review-loop".into(),
-            before_push: String::new(),
-            after_rebase: String::new(),
-        }
-    }
-}
-
-impl Steps {
-    /// As JSON, with the file's names.
-    pub fn json(&self) -> Value {
-        json!({
-            "test": self.test,
-            "testIn": self.test_in,
-            "squash": self.squash,
-            "review": self.review,
-            "beforePush": self.before_push,
-            "afterRebase": self.after_rebase,
-        })
-    }
-}
 
 /// A merge service's hand-over and check: its `serviceLabel`, the label
 /// added to a PR, and `serviceComment`, the comment posted on it (a bot's
@@ -534,13 +435,9 @@ impl Service {
 fn valid(key: &str, value: &Value) -> bool {
     match key {
         "lands" => value.as_str().and_then(Way::parse).is_some(),
-        "review" => value.as_str().is_some_and(|v| REVIEWS.contains(&v)),
-        "testIn" => value.as_str().is_some_and(|v| TEST_IN.contains(&v)),
-        "test" | "beforePush" | "afterRebase" => value.is_string(),
         "serviceLabel" => value.as_str().is_some_and(label_ok),
         "serviceComment" => value.as_str().is_some_and(label_ok),
         "serviceCheck" => value.as_str().is_some_and(label_ok),
-        "squash" => value.is_boolean(),
         _ => false,
     }
 }
@@ -587,23 +484,6 @@ pub fn service_of(entry: &Map<String, Value>) -> Option<Service> {
     })
 }
 
-/// A direct landing's steps from an entry's keys, the defaults for the rest.
-pub fn steps_of(entry: &Map<String, Value>) -> Steps {
-    let text = |k: &str| entry.get(k).and_then(Value::as_str).map(str::to_string);
-    let d = Steps::default();
-    Steps {
-        test: text("test"),
-        test_in: text("testIn").unwrap_or(d.test_in),
-        squash: entry
-            .get("squash")
-            .and_then(Value::as_bool)
-            .unwrap_or(d.squash),
-        review: text("review").unwrap_or(d.review),
-        before_push: text("beforePush").unwrap_or(d.before_push),
-        after_rebase: text("afterRebase").unwrap_or(d.after_rebase),
-    }
-}
-
 /// Sets one landing key, or `tickets` or `issueLabel`, of a repository's
 /// entry, keeping the rest of it; `lands` and `tickets` `unset`, and an
 /// empty `issueLabel`, `serviceLabel`, `serviceComment` or `serviceCheck`,
@@ -640,12 +520,6 @@ pub fn set_repo_in(path: &Path, repo: &str, key: &str, value: Value) -> Result<(
                 "serviceLabel",
                 "serviceComment",
                 "serviceCheck",
-                "test",
-                "testIn",
-                "squash",
-                "review",
-                "beforePush",
-                "afterRebase",
             ]
             .contains(&key)
             {
@@ -747,7 +621,6 @@ pub struct Landing {
     pub source: String,
     /// The way repos.json sets now, when the branch keeps another.
     pub set: Option<Way>,
-    pub steps: Steps,
     /// The merge service's hand-over and check, for `service`.
     pub service: Option<Service>,
 }
@@ -759,6 +632,27 @@ pub fn not_set_words(name: &str) -> String {
     format!(
         "{name} lands nothing yet: choose how its work lands in Settings' Repositories, on its {name} row, or set \"lands\" for it in {}",
         crate::files::shown("repos.json")
+    )
+}
+
+/// The words a landing stops with in a repository that landed straight on
+/// its default branch (`lands` still `direct`), or that has no GitHub
+/// remote (`switchboard landing`), `name` its `owner/name` or what
+/// stands for it: the direct landing is gone, and Settings' row names a way
+/// through a PR.
+pub fn direct_gone_words(name: &str) -> String {
+    format!(
+        "{name} can't land: the direct landing, straight on the default branch, is gone, and every way now lands through a PR on GitHub. Choose one in Settings' Repositories, on its {name} row, or set \"lands\" for it in {}",
+        crate::files::shown("repos.json")
+    )
+}
+
+/// The words `switchboard landing` stops with in a repository with no
+/// GitHub remote, `name` what stands for it: every way lands through a PR
+/// on GitHub, so it needs an origin there.
+pub fn no_github_words(name: &str) -> String {
+    format!(
+        "{name} can't land: every way lands through a PR on GitHub, and it has no GitHub remote. Point its origin at a repository on GitHub, then choose its way in Settings' Repositories"
     )
 }
 
@@ -850,6 +744,10 @@ pub fn landing_with(
     {
         name = configured;
     }
+    let shown = repo.as_deref().unwrap_or(&key).to_string();
+    if is_direct(&entry_of(&data, &name)) {
+        return Err(direct_gone_words(&shown));
+    }
     let mut entry = landing_entry(&data, &name);
     let old_landing = entry_of(&data, &name)
         .get("landing")
@@ -861,7 +759,7 @@ pub fn landing_with(
         && let Some(landing) = old_landing
         && let Some(old) = old
     {
-        let not_set = not_set_words(repo.as_deref().unwrap_or(&key));
+        let not_set = not_set_words(&shown);
         let (queue_was_on, setup) = old(&name, &landing).map_err(|e| format!("{not_set} ({e})"))?;
         carry_over_in(repos, &name, queue_was_on, setup.as_ref())
             .map_err(|e| format!("{not_set} ({e})"))?;
@@ -891,7 +789,7 @@ pub fn landing_with(
             "repos.json",
         ),
         (None, None) => {
-            return Err(not_set_words(repo.as_deref().unwrap_or(&key)));
+            return Err(not_set_words(&shown));
         }
     };
     Ok(Landing {
@@ -901,7 +799,6 @@ pub fn landing_with(
         why,
         source: source.into(),
         set,
-        steps: steps_of(&entry),
         service: service_of(&entry),
     })
 }
@@ -919,10 +816,6 @@ pub struct Setup {
     pub merge_queue: bool,
     /// The repository allows auto-merge.
     pub auto_merge: bool,
-    /// You can push to the default branch.
-    pub can_push: bool,
-    /// A rule makes the default branch take a pull request.
-    pub requires_pr: bool,
     /// The default branch requires PRs to be up to date.
     pub strict: bool,
     /// A workflow of the default branch runs on a push to `ci/train-*`.
@@ -952,8 +845,6 @@ impl Setup {
             "branch": self.branch,
             "mergeQueue": self.merge_queue,
             "autoMerge": self.auto_merge,
-            "canPush": self.can_push,
-            "requiresPr": self.requires_pr,
             "strict": self.strict,
             "trainCi": self.train_ci,
             "names": self.names.as_ref().map(|n| json!({ "labels": n.labels, "checks": n.checks })),
@@ -967,8 +858,6 @@ impl Setup {
             branch: v.get("branch").and_then(Value::as_str).map(str::to_string),
             merge_queue: on("mergeQueue"),
             auto_merge: on("autoMerge"),
-            can_push: on("canPush"),
-            requires_pr: on("requiresPr"),
             strict: on("strict"),
             train_ci: on("trainCi"),
             names: v.get("names").filter(|n| n.is_object()).map(|n| {
@@ -997,14 +886,11 @@ impl Setup {
     }
 
     /// The way GitHub's rules suggest, which only you choose: GitHub's
-    /// merge queue where there is one, straight on the branch where nothing
-    /// asks for a PR and you can push, else auto-merge where it is allowed,
+    /// merge queue where there is one, else auto-merge where it is allowed,
     /// else Switchboard's merge queue where its CI runs on trains.
     pub fn suggests(&self) -> Option<Way> {
         if self.merge_queue {
             Some(Way::GithubQueue)
-        } else if !self.requires_pr && self.can_push {
-            Some(Way::Direct)
         } else if self.auto_merge {
             Some(Way::AutoMerge)
         } else if self.train_ci && !self.strict {
@@ -1103,11 +989,6 @@ pub fn check(way: Way, setup: Option<&Setup>, entry: &Map<String, Value>) -> Che
         Way::GithubQueue => no(format!("{branch} has no merge queue on GitHub")),
         Way::AutoMerge if s.auto_merge => yes("GitHub allows auto-merge here".into()),
         Way::AutoMerge => no("auto-merge isn't allowed in its settings on GitHub".into()),
-        Way::Direct => match (s.can_push, s.requires_pr) {
-            (true, false) => yes(format!("you can push to {branch}; no rule asks for a PR")),
-            (false, _) => no(format!("you can't push to {branch}")),
-            (true, true) => no(format!("a rule asks for a PR on {branch}")),
-        },
         Way::Service => {
             let service = service.expect("answered above");
             let Some(names) = &s.names else {
@@ -1148,10 +1029,8 @@ pub fn check(way: Way, setup: Option<&Setup>, entry: &Map<String, Value>) -> Che
 }
 
 /// What GitHub says of a repository, for each way's check: its default
-/// branch's merge queue, auto-merge, whether you can push and whether a
-/// rule asks for a PR (branch protection asking for one, a review count at
-/// all, 0 included, or no push for you, or a ruleset with a pull request or
-/// merge queue rule), whether PRs must be up to date, and whether a
+/// branch's merge queue (its own, or a ruleset's), auto-merge, whether PRs
+/// must be up to date, and whether a
 /// workflow runs on a push to `ci/train-*`. A repository on a plan without
 /// rulesets answers 404, which is none; any other failure is a failure to
 /// find out. Asks GitHub, so off the server's task.
@@ -1159,7 +1038,7 @@ pub fn ask_setup(repo: &str, now: i64) -> Result<Setup, String> {
     let (owner, name) = repo.split_once('/').ok_or("not owner/name")?;
     let source = "settings: how a repository lands";
     let data = wait_for(github::graphql(
-        "query($o: String!, $n: String!) { repository(owner: $o, name: $n) { autoMergeAllowed viewerPermission mergeQueue { url } defaultBranchRef { name refUpdateRule { viewerCanPush requiredApprovingReviewCount } } object(expression: \"HEAD:.github/workflows\") { ... on Tree { entries { name object { ... on Blob { text } } } } } } }",
+        "query($o: String!, $n: String!) { repository(owner: $o, name: $n) { autoMergeAllowed mergeQueue { url } defaultBranchRef { name } object(expression: \"HEAD:.github/workflows\") { ... on Tree { entries { name object { ... on Blob { text } } } } } } }",
         json!({ "o": owner, "n": name }),
         source,
     ))
@@ -1225,42 +1104,19 @@ pub fn setup_of(
         .pointer("/defaultBranchRef/name")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let rule = repository.pointer("/defaultBranchRef/refUpdateRule");
-    // With no protection on the branch GitHub gives no rule, and then your
-    // permission on the repository says whether you can push.
-    let can_push = rule
-        .and_then(|r| r.get("viewerCanPush"))
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| {
-            matches!(
-                repository.get("viewerPermission").and_then(Value::as_str),
-                Some("ADMIN" | "MAINTAIN" | "WRITE")
-            )
-        });
-    let reviews = rule.is_some_and(|r| {
-        r.get("requiredApprovingReviewCount")
-            .is_some_and(Value::is_number)
-    });
     let mut setup = Setup {
         at: now,
         branch: branch.clone(),
         merge_queue: repository.get("mergeQueue").is_some_and(Value::is_object),
         auto_merge: repository.get("autoMergeAllowed") == Some(&Value::Bool(true)),
-        can_push,
-        requires_pr: reviews || !can_push,
         strict: false,
         train_ci: false,
         names: None,
     };
-    setup.requires_pr |= setup.merge_queue;
     if let Some(b) = branch.as_deref() {
         for r in rules(b)?.as_array().into_iter().flatten() {
             match r.get("type").and_then(Value::as_str) {
-                Some("pull_request") => setup.requires_pr = true,
-                Some("merge_queue") => {
-                    setup.requires_pr = true;
-                    setup.merge_queue = true;
-                }
+                Some("merge_queue") => setup.merge_queue = true,
                 Some("required_status_checks") => {
                     setup.strict |= r
                         .pointer("/parameters/strict_required_status_checks_policy")
@@ -1472,24 +1328,26 @@ pub fn mark_once_landed(
     Ok(())
 }
 
-/// The way the old settings come to for one repository: `direct` where its
-/// `landing` was `direct`; through a PR otherwise, by Switchboard's merge
+/// The way the old settings come to for one repository: none where its
+/// `landing` was `direct`, a landing that is gone; otherwise by Switchboard's merge
 /// queue where `pr_merge_queue` was on and GitHub says its CI runs on
 /// `ci/train-*`, by GitHub's merge queue where its default branch has one,
 /// else by auto-merge.
-pub fn way_of_old(old: Option<&str>, queue_was_on: bool, setup: Option<&Setup>) -> Way {
-    match (old, setup) {
-        (Some("direct"), _) => Way::Direct,
+pub fn way_of_old(old: Option<&str>, queue_was_on: bool, setup: Option<&Setup>) -> Option<Way> {
+    Some(match (old, setup) {
+        (Some("direct"), _) => return None,
         (_, Some(s)) if queue_was_on && s.train_ci && !s.merge_queue => Way::SwitchboardQueue,
         (_, Some(s)) if s.merge_queue => Way::GithubQueue,
         _ => Way::AutoMerge,
-    }
+    })
 }
 
 /// What carrying `landing` and `pr_merge_queue` over to `lands` does to
 /// repos.json: every entry with no `lands`, and each repository the old
 /// guess had worked out (`guessed`, its key and what it found, which counts
-/// as its `landing`), gets the way `way_of_old` gives, `setup` saying what
+/// as its `landing`), gets the way `way_of_old` gives, or `direct` for one
+/// that landed straight on its default branch, which `landing_with` then
+/// refuses, naming Settings' row (`direct_gone_words`), `setup` saying what
 /// GitHub says of it; `landing` is dropped from every entry. A `lands`
 /// already set stays. What it set, by repository, in the file's order;
 /// `None` when it changes nothing.
@@ -1521,54 +1379,16 @@ pub fn lands_migrated(
             .find(|(k, _)| k.eq_ignore_ascii_case(repo))
             .map(|(_, l)| l.as_str());
         let old = old.as_ref().and_then(Value::as_str).or(worked_out);
-        let way = way_of_old(old, queue_was_on, setup(repo).as_ref());
+        let Some(way) = way_of_old(old, queue_was_on, setup(repo).as_ref()) else {
+            entry.insert("lands".into(), json!("direct"));
+            changed = true;
+            continue;
+        };
         entry.insert("lands".into(), json!(way.key()));
         set.push((repo.clone(), way));
         changed = true;
     }
     changed.then_some((out, set))
-}
-
-/// While the rest of the carrying over waits on GitHub, a repository whose
-/// `landing` was `direct` (set, or as the old guess found it) gets
-/// `direct` at once, since that needs no answer of GitHub's; the rest
-/// wait, `landing` kept for them.
-fn direct_now(path: &Path, data: &Map<String, Value>, guessed: &[(String, String)]) {
-    let guessed_direct = |repo: &str| {
-        guessed
-            .iter()
-            .any(|(k, l)| k.eq_ignore_ascii_case(repo) && l == "direct")
-    };
-    let direct = |repo: &str, e: &Value| {
-        e.get("lands").is_none()
-            && match e.get("landing").and_then(Value::as_str) {
-                Some(old) => old == "direct",
-                None => guessed_direct(repo),
-            }
-    };
-    let new_entry = |d: &Map<String, Value>| {
-        guessed
-            .iter()
-            .any(|(k, l)| l == "direct" && !d.keys().any(|x| x.eq_ignore_ascii_case(k)))
-    };
-    if !new_entry(data) && !data.iter().any(|(k, e)| direct(k, e)) {
-        return;
-    }
-    let _ = change_file(path, |d| {
-        for (k, l) in guessed {
-            if l == "direct" && !d.keys().any(|x| x.eq_ignore_ascii_case(k)) {
-                d.insert(k.clone(), json!({}));
-            }
-        }
-        for (repo, entry) in d.iter_mut() {
-            if direct(repo, entry)
-                && let Some(e) = entry.as_object_mut()
-            {
-                e.shift_remove("landing");
-                e.insert("lands".into(), json!(Way::Direct.key()));
-            }
-        }
-    });
 }
 
 /// Whether GitHub's failure to answer for a repository says it isn't there
@@ -1624,12 +1444,11 @@ pub fn migrate_lands() -> Option<String> {
     };
     let mut asked = std::collections::HashMap::new();
     // With GitHub not to be asked, how a repository can land through a PR
-    // can't be told, so all but `direct` waits until it can.
+    // can't be told, so it waits until it can.
     if !settings::is_on(Key::GITHUB) {
-        direct_now(&path, &data, &guessed);
         return None;
     }
-    if settings::is_on(Key::GITHUB) {
+    {
         let now = util::now_ms();
         // Only those whose way hangs on GitHub's answer: no way set yet,
         // and not direct, set or guessed.
@@ -1670,7 +1489,6 @@ pub fn migrate_lands() -> Option<String> {
         // A failure to ask is tried again next start, so a moment offline
         // never settles a way.
         if failed > 0 {
-            direct_now(&path, &data, &guessed);
             return None;
         }
     }
@@ -1737,28 +1555,6 @@ fn repository_at(dir: &Path) -> Option<(Option<String>, PathBuf, String)> {
     Some((repo, top, key))
 }
 
-/// A direct landing's steps for the repository at `dir`, by the key
-/// `landing_with` reads them under (its `owner/name`, else its shared git
-/// directory), else by origin's URL as its config writes it, which an
-/// `insteadOf` may point elsewhere; an error when repos.json can't be read,
-/// so nothing lands without what it may say. Runs git, so off the server's
-/// task.
-pub fn steps_at(dir: &Path) -> Result<Steps, String> {
-    let (_, _, key) =
-        repository_at(dir).ok_or_else(|| format!("{} isn't in a git repository", dir.display()))?;
-    let data = read()
-        .map_err(|e| format!("{} can't be read ({e}); fix it first", paths::tilde(file())))?;
-    let mut entry = landing_entry(&data, &key);
-    if entry.is_empty()
-        && let Some(configured) = worktree::git(dir, &["config", "--get", "remote.origin.url"])
-            .ok()
-            .and_then(|url| repo_of_url(&url))
-    {
-        entry = landing_entry(&data, &configured);
-    }
-    Ok(steps_of(&entry))
-}
-
 /// Where the work of the repository at `dir` is kept, its `tickets` (one
 /// of `tickets::Kept`'s keys), by the key `landing_with` reads its entry under, else by
 /// origin's URL as its config writes it; `None` when it isn't set, and an
@@ -1790,6 +1586,26 @@ pub fn keys_known(dir: &Path) -> impl Iterator<Item = String> {
     let origin = crate::sources::repo::origin_of(dir).map(|r| r.to_string());
     let common = crate::tabs::git::locate(dir).map(|p| p.common_dir.to_string_lossy().into_owned());
     origin.into_iter().chain(common)
+}
+
+/// Whether the repository at `dir` is still set to the retired direct
+/// landing, from the files alone, as `tickets_known` reads them: its
+/// `lands`, or, not carried over yet, its old `landing`.
+pub fn direct_known(dir: &Path) -> bool {
+    let data = read_safely();
+    // The first key with an entry, origin's first, as the landing reads it.
+    keys_known(dir)
+        .map(|k| entry_of(&data, &k))
+        .find(|e| !e.is_empty())
+        .is_some_and(|e| is_direct(&e))
+}
+
+/// Whether a repository's entry is still set to the retired direct landing:
+/// its `lands`, or, not carried over yet, its old `landing`.
+pub fn is_direct(entry: &Map<String, Value>) -> bool {
+    let text = |key: &str| entry.get(key).and_then(Value::as_str);
+    text("lands") == Some("direct")
+        || (text("lands").is_none() && text("landing") == Some("direct"))
 }
 
 /// The label an issue of the repository at `dir` carries for autopilot to
@@ -1844,24 +1660,6 @@ pub fn name_known(dir: &Path) -> String {
     crate::sources::repo::origin_of(dir)
         .map(|r| r.to_string())
         .unwrap_or_else(|| "This repository".into())
-}
-
-/// Whether `land-lock test` in the worktree holding `dir` waits on CI
-/// rather than running the tests, as it decides: its repository's `testIn`
-/// is `ci` and the landing's record doesn't say CI answered `none`. From
-/// the files alone, as `tickets_known` reads them, so no process starts:
-/// what the sidebar asks on the server's task while one runs, to tell its
-/// wait on CI from a test run.
-pub fn tests_in_ci_known(dir: &Path) -> bool {
-    let Some(top) = dir.ancestors().find(|d| d.join(".git").exists()) else {
-        return false;
-    };
-    let in_ci = crate::sources::repo::origin_of(top).is_some_and(|repo| {
-        steps_of(&landing_entry(&read_safely(), &repo.to_string())).test_in == "ci"
-    });
-    let ci_none = crate::sources::landing::read_record(top)
-        .is_some_and(|r| r.get("ci").and_then(Value::as_str) == Some("none"));
-    in_ci && !ci_none
 }
 
 /// `owner/name` of origin's URL as the config of the repository at `dir`
@@ -1958,8 +1756,7 @@ mod tests {
             assert!(facts.iter().all(|(_, v)| !v.is_empty()));
         }
         assert_eq!(Way::parse("pr"), None, "the old landing isn't a way");
-        assert!(!Way::Direct.through_pr());
-        assert!(Way::Service.through_pr());
+        assert_eq!(Way::parse("direct"), None, "the direct landing is gone");
     }
 
     #[test]
@@ -2014,7 +1811,6 @@ mod tests {
     fn trains_setup() -> Setup {
         Setup {
             auto_merge: true,
-            requires_pr: true,
             train_ci: true,
             ..Setup::default()
         }
@@ -2036,46 +1832,33 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_lands_the_way_its_entry_sets_with_its_steps() {
+    fn a_repository_lands_the_way_its_entry_sets() {
         let Some(r) = rig("repos-entry") else {
             return;
         };
-        std::fs::write(
-            &r.repos,
-            r#"{"acme/direct": {"lands": "direct", "test": "npm test", "squash": false}}"#,
-        )
-        .unwrap();
+        std::fs::write(&r.repos, r#"{"acme/direct": {"lands": "auto-merge"}}"#).unwrap();
         let answer = landing_with(&r.direct, &r.repos, Some(&no_old)).unwrap();
         assert_eq!(
             (answer.lands, answer.source.as_str()),
-            (Way::Direct, "repos.json")
-        );
-        assert_eq!(
-            answer.steps,
-            Steps {
-                test: Some("npm test".into()),
-                test_in: "here".into(),
-                squash: false,
-                review: "review-loop".into(),
-                before_push: String::new(),
-                after_rebase: String::new(),
-            },
-            "what the entry leaves out takes the defaults"
-        );
-        std::fs::write(
-            &r.repos,
-            r#"{"acme/direct": {"lands": "direct", "testIn": "elsewhere"}}"#,
-        )
-        .unwrap();
-        let answer = landing_with(&r.direct, &r.repos, Some(&no_old)).unwrap();
-        assert_eq!(
-            answer.steps.test_in, "here",
-            "a place the tests can't run is left out, so they run in the worktree"
+            (Way::AutoMerge, "repos.json")
         );
         std::fs::write(&r.repos, "{ broken").unwrap();
         let err = landing_with(&r.direct, &r.repos, Some(&no_old)).unwrap_err();
         assert!(err.contains("can't be read"), "{err}");
         let _ = &r.scratch;
+    }
+
+    #[test]
+    fn a_direct_landing_names_settings_row() {
+        let Some(r) = rig("repos-direct") else {
+            return;
+        };
+        std::fs::write(&r.repos, r#"{"acme/direct": {"lands": "direct"}}"#).unwrap();
+        let err = landing_with(&r.direct, &r.repos, Some(&no_old)).unwrap_err();
+        assert!(
+            err.contains("direct landing") && err.contains("Settings' Repositories"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -2189,11 +1972,11 @@ mod tests {
     fn set_repo_keeps_the_rest_of_an_entry_and_never_writes_over_a_file_it_cant_read() {
         let scratch = Scratch::new("repos-set");
         let path = scratch.0.join("repos.json");
-        set_repo_in(&path, "acme/direct", "lands", json!("direct")).unwrap();
-        set_repo_in(&path, "acme/direct", "test", json!("make check")).unwrap();
+        set_repo_in(&path, "acme/direct", "lands", json!("auto-merge")).unwrap();
+        set_repo_in(&path, "acme/direct", "tickets", json!("github")).unwrap();
         assert_eq!(
             read_file(&path).unwrap(),
-            *json!({ "acme/direct": { "lands": "direct", "test": "make check" } })
+            *json!({ "acme/direct": { "lands": "auto-merge", "tickets": "github" } })
                 .as_object()
                 .unwrap()
         );
@@ -2202,13 +1985,23 @@ mod tests {
                 .unwrap_err()
                 .contains("not a value for lands")
         );
+        assert!(
+            set_repo_in(&path, "acme/direct", "lands", json!("direct"))
+                .unwrap_err()
+                .contains("not a value for lands")
+        );
+        assert!(
+            set_repo_in(&path, "acme/direct", "test", json!("make check"))
+                .unwrap_err()
+                .contains("not a landing setting")
+        );
         set_repo_in(&path, "acme/direct", "lands", json!("unset")).unwrap();
         assert_eq!(
             read_file(&path).unwrap(),
-            *json!({ "acme/direct": { "test": "make check" } })
+            *json!({ "acme/direct": { "tickets": "github" } })
                 .as_object()
                 .unwrap(),
-            "unset, the steps kept"
+            "unset, the rest kept"
         );
         set_repo_in(&path, "acme/direct", "serviceLabel", json!(" merge-ready ")).unwrap();
         set_repo_in(&path, "acme/direct", "lands", json!("service")).unwrap();
@@ -2227,19 +2020,6 @@ mod tests {
                 .get("serviceLabel")
                 .is_none()
         );
-        assert!(
-            set_repo_in(&path, "acme/direct", "review", json!("maybe"))
-                .unwrap_err()
-                .contains("not a value")
-        );
-        set_repo_in(&path, "acme/direct", "testIn", json!("ci")).unwrap();
-        set_repo_in(&path, "acme/direct", "afterRebase", json!("make lint")).unwrap();
-        let written = read_file(&path).unwrap();
-        let steps = steps_of(&landing_entry(&written, "acme/direct"));
-        assert_eq!(
-            (steps.test_in.as_str(), steps.after_rebase.as_str()),
-            ("ci", "make lint")
-        );
         set_repo_in(&path, "acme/direct", "tickets", json!("github")).unwrap();
         let written = read_file(&path).unwrap();
         assert_eq!(
@@ -2248,9 +2028,10 @@ mod tests {
         );
         set_repo_in(&path, "acme/direct", "tickets", json!("unset")).unwrap();
         assert!(
-            read_file(&path).unwrap()["acme/direct"]
-                .get("tickets")
-                .is_none()
+            read_file(&path)
+                .unwrap()
+                .get("acme/direct")
+                .is_none_or(|e| e.get("tickets").is_none())
         );
         set_repo_in(&path, "acme/direct", "issueLabel", json!("ready")).unwrap();
         assert!(
@@ -2261,19 +2042,18 @@ mod tests {
         assert!(bak_of(&path).exists(), "the version before is kept");
         std::fs::write(&path, "{ not json").unwrap();
         assert!(
-            set_repo_in(&path, "acme/direct", "lands", json!("direct"))
+            set_repo_in(&path, "acme/direct", "lands", json!("auto-merge"))
                 .unwrap_err()
                 .contains("can't be read")
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
-    fn answer(queue: bool, auto: bool, rule: Value, workflow: &str) -> Value {
+    fn answer(queue: bool, auto: bool, workflow: &str) -> Value {
         json!({ "repository": {
             "autoMergeAllowed": auto,
-            "viewerPermission": "WRITE",
             "mergeQueue": if queue { json!({"url": "u"}) } else { Value::Null },
-            "defaultBranchRef": { "name": "main", "refUpdateRule": rule },
+            "defaultBranchRef": { "name": "main" },
             "object": { "entries": [
                 { "name": "ci.yml", "object": { "text": workflow } },
                 { "name": "README.md", "object": { "text": "ci/train-" } },
@@ -2339,7 +2119,7 @@ mod tests {
     #[test]
     fn the_labels_and_the_checks_on_recent_prs_are_read_and_kept() {
         let none = |_: &str| Ok(Value::Array(Vec::new()));
-        let mut data = answer(false, false, Value::Null, "");
+        let mut data = answer(false, false, "");
         data["repository"]["labels"] =
             json!({ "nodes": [{ "name": "merge-ready" }, { "name": "bug" }] });
         let rollup = |contexts: Value| json!({ "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": contexts } } } }] } });
@@ -2385,46 +2165,33 @@ mod tests {
     #[test]
     fn github_s_answer_says_which_ways_are_set_up_and_a_404_ruleset_is_none() {
         let none = |_: &str| Ok(Value::Array(Vec::new()));
-        let open = setup_of(&answer(false, false, Value::Null, "on: push"), 1, &none).unwrap();
-        assert!(open.can_push && !open.requires_pr && !open.train_ci);
-        assert_eq!(open.suggests(), Some(Way::Direct));
-        let mut read_only = answer(false, false, Value::Null, "");
-        read_only["repository"]["viewerPermission"] = json!("READ");
-        let theirs = setup_of(&read_only, 1, &none).unwrap();
-        assert!(
-            !theirs.can_push && theirs.requires_pr,
-            "no protection, and no push for one who can only read"
-        );
-        let queued = setup_of(&answer(true, false, Value::Null, ""), 1, &none).unwrap();
-        assert!(queued.merge_queue && queued.requires_pr);
+        let open = setup_of(&answer(false, false, "on: push"), 1, &none).unwrap();
+        assert!(!open.merge_queue && !open.train_ci);
+        assert_eq!(open.suggests(), None);
+        let queued = setup_of(&answer(true, false, ""), 1, &none).unwrap();
+        assert!(queued.merge_queue);
         assert_eq!(queued.suggests(), Some(Way::GithubQueue));
-        let protected = setup_of(
+        let trains = setup_of(
             &answer(
                 false,
                 true,
-                json!({"viewerCanPush": true, "requiredApprovingReviewCount": 0}),
                 "on:\n  push:\n    branches: [main, 'ci/train-*']\n",
             ),
             1,
             &none,
         )
         .unwrap();
-        assert!(
-            protected.requires_pr,
-            "protection asking for a PR with no approvals still asks for one"
-        );
-        assert!(protected.train_ci && protected.auto_merge);
-        assert_eq!(protected.suggests(), Some(Way::AutoMerge));
+        assert!(trains.train_ci && trains.auto_merge);
+        assert_eq!(trains.suggests(), Some(Way::AutoMerge));
         let ruleset = |_: &str| {
             Ok(json!([{ "type": "pull_request" },
                 { "type": "required_status_checks", "parameters": { "strict_required_status_checks_policy": true } }]))
         };
-        let strict =
-            setup_of(&answer(false, false, Value::Null, "ci/train-"), 1, &ruleset).unwrap();
-        assert!(strict.requires_pr && strict.strict);
+        let strict = setup_of(&answer(false, false, "ci/train-"), 1, &ruleset).unwrap();
+        assert!(strict.strict);
         let failing = |_: &str| -> Result<Value, String> { Err("500".into()) };
         assert!(
-            setup_of(&answer(false, false, Value::Null, ""), 1, &failing).is_err(),
+            setup_of(&answer(false, false, ""), 1, &failing).is_err(),
             "a ruleset that can't be read is a failure to find out"
         );
     }
@@ -2432,7 +2199,7 @@ mod tests {
     #[test]
     fn a_way_not_set_up_says_what_is_missing() {
         let none = |_: &str| Ok(Value::Array(Vec::new()));
-        let s = setup_of(&answer(false, false, Value::Null, ""), 1, &none).unwrap();
+        let s = setup_of(&answer(false, false, ""), 1, &none).unwrap();
         let empty = Map::new();
         let missing = |way| check(way, Some(&s), &empty);
         assert_eq!(missing(Way::GithubQueue).ok, Some(false));
@@ -2443,7 +2210,6 @@ mod tests {
                 .contains("auto-merge isn't allowed")
         );
         assert!(missing(Way::SwitchboardQueue).words.contains("ci/train-*"));
-        assert_eq!(missing(Way::Direct).ok, Some(true));
         assert_eq!(missing(Way::Service).ok, Some(false));
         let named = json!({ "serviceLabel": "merge-ready", "serviceCheck": "mergebot" });
         let named = named.as_object().unwrap();
@@ -2600,7 +2366,8 @@ mod tests {
         let (out, set) = lands_migrated(data, &guessed, true, &setup).unwrap();
         assert_eq!(
             out["acme/direct"],
-            json!({ "test": "make", "lands": "direct" })
+            json!({ "test": "make", "lands": "direct" }),
+            "a direct landing, gone, gets no way, landing refusing it"
         );
         assert_eq!(out["acme/trains"], json!({ "lands": "switchboard-queue" }));
         assert_eq!(out["acme/plain"]["lands"], "switchboard-queue");
@@ -2618,7 +2385,7 @@ mod tests {
             out["acme/queued"]["lands"], "github-queue",
             "GitHub's queue where it has one"
         );
-        assert_eq!(set.len(), 5);
+        assert_eq!(set.len(), 3);
         let (off, _) = lands_migrated(data, &[], false, &setup).unwrap();
         assert_eq!(
             off["acme/trains"]["lands"], "auto-merge",

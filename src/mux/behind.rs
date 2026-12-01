@@ -12,8 +12,8 @@
 //! `origin/<default>` (else its local default branch) that the build lacks
 //! are counted with git, off the server's task: as the server starts (so a
 //! restart on the latest main counts from there), once an hour on its tick,
-//! whenever a tab says it landed straight on main (`land-lock landed`
-//! setting `@tab_landed`), and whenever the merge queue merges a PR
+//! whenever a tab is marked `@tab_landed`, and whenever the merge queue
+//! merges a PR
 //! (src/merge_queue/serve.rs). Each count first fetches the clone's
 //! `origin/<default>` while Settings' GitHub is on: a PR the merge queue
 //! squash-merges on GitHub, or a push made from another clone, moves

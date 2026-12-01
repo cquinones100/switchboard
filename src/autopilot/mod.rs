@@ -46,19 +46,13 @@
 //! keeps, marks its tabs not landed yet `@land` (as it changes, and each
 //! tab it opens while it is on; the tab's own mark, which its menu and
 //! Settings' land_without_asking set too), which
-//! queue-and-clean's landing on the default branch takes as yes to the push
+//! queue-and-clean takes as yes to opening the PR (`land-lock open-pr`)
 //! once the review loop ended on two clean rounds of the change (and, in
 //! Switchboard's own clone, src/dev.rs, `switchboard leak-check` finds
 //! nothing), and which the review loop reads to settle
 //! medium findings without asking (as it recommends, or with
-//! `review_take_recommended` off by fixing them); "Ask before landing" unmarks them. After
-//! such a landing, `switchboard land-lock autolanded` marks the tab
-//! `@autopilot_autoland`, shown "landed without asking" in the sidebar once
-//! it has landed, and adds "Landed <hash>: <item>" to the notifications
-//! (`landed`, the "autolanded" source), whose menu goes to its tab, with
-//! the autopilot_landing_notices setting on, and otherwise to their history
-//! alone, as dismissed. Both are
-//! tab options too, kept across a restart.
+//! `review_take_recommended` off by fixing them); "Ask before landing"
+//! unmarks them. It is a tab option too, kept across a restart.
 //!
 //! Its menu's "Hands-free", after a yes naming what it decides and what
 //! still stops (and with the autopilot_handsfree setting on), turns "Land
@@ -81,15 +75,12 @@
 //! - `line`: its line in mission control and the menu Enter opens on it.
 //! - `settings_box`: its settings in one box (board 35),
 //!   which starts it while it is off and saves what changed while it is on.
-//! - `landed`: the landings its tabs made without asking, for the
-//!   notifications.
 //! - `view`: its own view in mission control.
 //! - `serve`: the server's side: setting it up, the check on every tick,
 //!   opening the tabs, the notifications.
 
 pub mod eta;
 pub mod issues;
-pub mod landed;
 pub mod line;
 pub mod mode;
 pub mod pilot;
@@ -104,7 +95,7 @@ pub use pilot::Pilot;
 pub use serve::{
     AUTOLAND, CLAIMED, FAILED, HANDS_FREE, ISSUE, ITEM, LAND, LANDED_AT, LEFT, MERGED, NOTE,
     NUDGED, OPENED, PUSHED, REFUSED, START_LIMIT, YOURS, landed_at, landed_something,
-    marked_merged, said_by, target_refused,
+    marked_merged, said_by,
 };
 
 /// Whether the mode has its own view in mission control (the
@@ -138,7 +129,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             WORK_NOTE_CONTINUOUSLY,
             "Autopilot: work a note: keep tabs working through a note's checklist with wt, the next opened as each lands",
-            "Asked from a pane in the note's repository, it asks which note, the branch to land on, how many tabs work at once and a spend limit. Those are its settings box, which starts it. While it is on, it opens mission control on the mode's board and nothing over it: its menu (m) changes or stops it, and opens the settings box.",
+            "Asked from a pane in the note's repository, it asks which note, how many tabs work at once and a spend limit. Those are its settings box, which starts it. While it is on, it opens mission control on the mode's board and nothing over it: its menu (m) changes or stops it, and opens the settings box.",
             &["notes", "worktree", "autopilot"],
             None,
         )

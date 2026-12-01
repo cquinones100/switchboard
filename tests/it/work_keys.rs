@@ -271,9 +271,6 @@ fn tab_marks_a_few_of_a_note_s_items_and_each_marked_gets_a_tab() {
     client.send(b"\t");
     client.wait_text("(2 marked)");
     client.send(b"\r");
-    // Where they land: the default branch, first, as Enter takes it.
-    client.wait_text("Land on");
-    client.send(b"\r");
     wait("a tab for each item marked", || {
         tabs(&server).len() == before + 2
     });
@@ -296,71 +293,6 @@ fn tab_marks_a_few_of_a_note_s_items_and_each_marked_gets_a_tab() {
         ["Fix the login", "Write the docs"],
         "each item's whole first line kept as its tab's full title"
     );
-}
-
-#[test]
-fn land_on_lists_the_branch_picked_last_time_first() {
-    let (server, repo, mut client) = world();
-    lands(&server, &repo, "direct");
-    git(&repo, &["branch", "team/dev"]);
-    git(&repo, &["branch", "a-first-by-name"]);
-    let notes = server.home.join("Notes");
-    std::fs::create_dir_all(&notes).unwrap();
-    std::fs::write(
-        notes.join("Plan.md"),
-        "# Plan\n\n- [ ] Fix the login\n- [ ] Write the docs\n",
-    )
-    .unwrap();
-    let before = tabs(&server).len();
-    server.ok(&["press", "work-on-note"]);
-    client.wait_text("Open in >");
-    client.send(b"\r");
-    client.wait_text("note>");
-    client.send(b"\r");
-    client.wait_text("Every item listed (2)");
-    // The first item alone.
-    client.send(b"\x1b[B");
-    client.send(b"\r");
-    let screen = client.wait_text("Land on");
-    assert!(
-        screen
-            .iter()
-            .any(|l| l.contains("› main (the default branch)")),
-        "nothing picked yet, the default branch first: {screen:#?}"
-    );
-    client.type_text("team/dev");
-    client.wait_text("branch> team/dev");
-    client.send(b"\r");
-    wait("the item's tab", || tabs(&server).len() == before + 1);
-    wait("the pick kept", || {
-        std::fs::read_to_string(server.state.join("work-recent.json"))
-            .is_ok_and(|t| t.contains("team/dev"))
-    });
-
-    server.ok(&["press", "work-on-note"]);
-    client.wait_text("Open in >");
-    client.send(b"\r");
-    client.wait_text("note>");
-    client.send(b"\r");
-    client.wait_text("item");
-    client.send(b"\r");
-    let screen = client.wait_text("Land on");
-    assert!(
-        screen.iter().any(|l| l.contains("› team/dev")),
-        "the branch picked last time first: {screen:#?}"
-    );
-    client.send(b"\x1b");
-}
-
-/// Sets how the repository at `repo` lands in the test's repos.json.
-fn lands(server: &TestServer, repo: &Path, way: &str) {
-    let config = server.home.join(".config/switchboard");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(
-        config.join("repos.json"),
-        serde_json::json!({ repo.join(".git").to_str().unwrap(): { "lands": way } }).to_string(),
-    )
-    .unwrap();
 }
 
 /// Waits for the tab just opened to be in front, its row `row` in the
@@ -716,7 +648,7 @@ fn gw_opens_the_work_on_this_item_box() {
     assert!(text.contains("no plan"), "{text}");
     assert!(text.contains("REPOSITORY"), "{text}");
     assert!(text.contains("~/repo"), "{text}");
-    assert!(text.contains("LANDS ON"), "{text}");
+    assert!(text.contains("LANDS"), "{text}");
     assert!(text.contains("note-speed-up-the-build"), "{text}");
 
     // ↓ to the queue's row, Enter: the item first in the mode's next.
@@ -969,7 +901,7 @@ fn keeps_its_work_in_notes(server: &TestServer, repo: &Path) {
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(
         config.join("repos.json"),
-        r#"{ "o/r": { "tickets": "notes", "lands": "direct" } }"#,
+        r#"{ "o/r": { "tickets": "notes", "lands": "auto-merge" } }"#,
     )
     .unwrap();
     let notes = server.home.join("Notes");

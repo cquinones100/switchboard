@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use super::claude::{LoopRun, Scheduled, SessionRef, Turn};
 use super::text::{self, Badge};
-use crate::facts::{Checks, Landing, Method, PrState};
+use crate::facts::{Checks, Landing, PrState};
 use crate::mux::{PaneId, TabId};
 use crate::tabs::Rgb;
 use crate::ui::kit::Mark;
@@ -68,8 +68,8 @@ impl TabState {
 
 /// The tab option a direct landing leaves, `<short hash> <branch> <clone
 /// branch> <repo>`, the repository its main clone's git directory and the
-/// clone branch what that main clone had checked out, which `switchboard
-/// land-lock landed` sets. It counts only while the tab is in that main
+/// clone branch what that main clone had checked out, which the direct
+/// landing set before it was retired, kept on a tab from then. It counts only while the tab is in that main
 /// clone on that branch (`landed_here`), so a tab gone on to other work, a
 /// worktree, another repository or a new branch, however Claude started
 /// there, isn't filed under Merged; a prompt given in the tab
@@ -296,8 +296,8 @@ pub struct TabModel {
     pub turn: Option<Turn>,
     pub merge: Option<MergeState>,
     /// Landed straight on a branch rather than through a PR, the short
-    /// hash pushed and the branch (`@tab_landed`, which `land-lock landed`
-    /// sets): filed under Merged as GitHub's merged PRs are.
+    /// hash pushed and the branch (`@tab_landed`, which the direct
+    /// landing set before it was retired): filed under Merged as GitHub's merged PRs are.
     pub landed_on: Option<(String, String)>,
     /// Its place in the merge queue.
     pub position: Option<u32>,
@@ -1023,17 +1023,12 @@ pub fn merge_words(tab: &TabModel) -> String {
     }
 }
 
-/// Its place in what lands: `landing`, `3rd in line to land`, or, its PR
-/// in the merge queue, `merging`, `2nd in line to merge`.
+/// Its PR's place in the merge queue: `merging`, `2nd in line to merge`.
 pub fn landing_words(tab: &TabModel) -> String {
     match tab.landing {
         None => String::new(),
-        Some(l) if l.method == Method::Pr && l.holding => "merging".into(),
-        Some(l) if l.method == Method::Pr => {
-            format!("{} in line to merge", text::ordinal(l.line))
-        }
-        Some(l) if l.holding => "landing".into(),
-        Some(l) => format!("{} in line to land", text::ordinal(l.line)),
+        Some(l) if l.holding => "merging".into(),
+        Some(l) => format!("{} in line to merge", text::ordinal(l.line)),
     }
 }
 
@@ -1132,8 +1127,7 @@ pub fn state_only(tab: &TabModel, r: &Rules) -> String {
     let since = when::ago(tab.since, now, Said::Short);
     // A PR landing through the merge queue says its place once, as landing
     // words.
-    let through_queue = tab.landing.is_some_and(|l| l.method == Method::Pr)
-        && tab.merge == Some(MergeState::Queued);
+    let through_queue = tab.landing.is_some() && tab.merge == Some(MergeState::Queued);
     let merge = joined([
         landing_words(tab),
         if through_queue {
@@ -1373,7 +1367,6 @@ pub(crate) mod tests {
         assert_eq!(stage_of(&stopped, &r), Stage::Merged);
         // Still landing, it is under Landing.
         cleaning.landing = Some(Landing {
-            method: Method::Direct,
             holding: true,
             line: 1,
         });
@@ -1809,11 +1802,7 @@ pub(crate) mod tests {
         let r = rules();
         let landing = |n, name: &str, holding, line| {
             let mut t = tab(n, name, TabState::Working);
-            t.landing = Some(Landing {
-                holding,
-                line,
-                method: Method::Direct,
-            });
+            t.landing = Some(Landing { holding, line });
             t
         };
         let tabs = vec![
@@ -1829,8 +1818,8 @@ pub(crate) mod tests {
                 ("Landing", v(&["lander", "first", "second"])),
             ]
         );
-        assert_eq!(state_words(&tabs[1], &r), "working · 3rd in line to land");
-        assert_eq!(state_words(&tabs[2], &r), "working · landing");
+        assert_eq!(state_words(&tabs[1], &r), "working · 3rd in line to merge");
+        assert_eq!(state_words(&tabs[2], &r), "working · merging");
         assert_eq!(badge_state(&tabs[2], &r), Badge::Landing);
 
         // A tab whose PR is in the merge queue lands too, by its place.
@@ -1840,7 +1829,6 @@ pub(crate) mod tests {
         queued.landing = Some(Landing {
             holding: false,
             line: 2,
-            method: Method::Pr,
         });
         assert_eq!(state_words(&queued, &r), "2nd in line to merge");
         let mut all = tabs.clone();
@@ -2300,11 +2288,7 @@ pub(crate) mod tests {
         later.remind_at = Some(now + 600);
         let landing = |n, name: &str, holding| {
             let mut t = tab(n, name, TabState::Working);
-            t.landing = Some(Landing {
-                holding,
-                line: 1,
-                method: Method::Direct,
-            });
+            t.landing = Some(Landing { holding, line: 1 });
             t
         };
         let mut deploy = tab(8, "testing a deploy", TabState::Background);

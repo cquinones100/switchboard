@@ -47,7 +47,7 @@ pub struct Lookup {
 
 /// The daemon's lookups, with their intervals (each file's `_POLL_MS` and
 /// `_SLOW_MS`) and first asks.
-pub const LOOKUPS: [Lookup; 7] = [
+pub const LOOKUPS: [Lookup; 6] = [
     Lookup {
         name: "merges",
         fast: FAST,
@@ -84,21 +84,10 @@ pub const LOOKUPS: [Lookup; 7] = [
         slow: Duration::from_secs(120),
         first: Duration::from_secs(8),
     },
-    // The default branch's CI (mainci.rs): every two minutes, poll_fast or
-    // not, since a run takes minutes to say anything new.
-    Lookup {
-        name: "mainCi",
-        fast: Duration::from_secs(120),
-        slow: Duration::from_secs(120),
-        first: Duration::from_secs(9),
-    },
 ];
 
-/// The lookups that ask GitHub, which its hour's limit slows down.
-const GITHUB_ALL: [&str; 5] = ["merges", "board", "checks", "mergeQueues", "mainCi"];
-
 /// Under this share of GitHub's hour left, its lookups slow down; under
-/// `SCARCE`, all but the default branch's CI stop.
+/// `SCARCE`, they stop.
 pub const LOW: f64 = 0.2;
 pub const SCARCE: f64 = 0.05;
 
@@ -109,7 +98,7 @@ pub enum Budget {
     Plenty,
     /// Under `LOW` left: four times each interval.
     Low,
-    /// Under `SCARCE` left: only `mainCi`.
+    /// Under `SCARCE` left: none of GitHub's.
     Scarce,
 }
 
@@ -124,7 +113,8 @@ impl Budget {
     }
 }
 
-/// The lookups that show PRs, asked again from the `github` file.
+/// The lookups that ask GitHub, which its hour's limit slows down, and
+/// that show PRs, asked again from the `github` file.
 pub const GITHUB_LOOKUPS: [&str; 4] = ["merges", "board", "checks", "mergeQueues"];
 
 struct Entry {
@@ -180,8 +170,8 @@ impl Schedule {
             if entry.busy || (away && entry.last.is_some()) {
                 continue;
             }
-            let github = GITHUB_ALL.contains(&entry.lookup.name);
-            if github && budget == Budget::Scarce && entry.lookup.name != "mainCi" {
+            let github = GITHUB_LOOKUPS.contains(&entry.lookup.name);
+            if github && budget == Budget::Scarce {
                 continue;
             }
             let mut interval = if fast {
@@ -349,10 +339,10 @@ mod tests {
         for name in LOOKUPS.map(|l| l.name) {
             s.done(name);
         }
-        // Under 5%, only the default branch's CI, at four times its two minutes.
+        // Under 5%, none of GitHub's.
         s.set_budget(Budget::Scarce);
         let at = s.due(t0 + S(10_000), false, false);
-        assert!(at.contains(&"mainCi") && at.contains(&"tickets"), "{at:?}");
+        assert!(at.contains(&"tickets"), "{at:?}");
         assert!(
             !at.iter()
                 .any(|n| ["merges", "board", "checks", "mergeQueues"].contains(n))

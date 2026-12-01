@@ -150,27 +150,7 @@ impl Server {
                 },
             );
         }
-        // The landing's push after your yes asked in any tab but one that
-        // lands without asking (`@land`); the wait it makes is marked as any
-        // permission's is.
-        // The git push a session started before `land-lock push` still has
-        // allowed is asked as it was, in a tab of autopilot's that doesn't.
-        let (opened, lands) = self.tabs.get(&tab).map_or((false, false), |t| {
-            (
-                t.opts.contains_key(crate::autopilot::OPENED),
-                t.opts
-                    .get(crate::mux::server::LAND)
-                    .is_some_and(|v| v == "1"),
-            )
-        });
-        let asks_push = hook.event == "PreToolUse"
-            && hook.tool == "Bash"
-            && !lands
-            && (hands_free::is_landing_push(&payload)
-                || (opened && hands_free::is_old_landing_push(&payload)));
-        let answer = if asks_push {
-            None
-        } else if caller.is_some() && hook.agent.is_empty() {
+        let answer = if caller.is_some() && hook.agent.is_empty() {
             self.hands_free_answer(tab, &hook, &payload)
         } else {
             None
@@ -297,9 +277,6 @@ impl Server {
                 self.one_claude(pane);
             }
         }
-        if asks_push {
-            return Reply::ok(hands_free::ask_push());
-        }
         Reply::ok(answer.unwrap_or_default())
     }
 
@@ -322,7 +299,7 @@ impl Server {
             return None;
         }
         // Never once landed: pushed (`@autopilot_pushed`, or
-        // `@autopilot_autoland`, set as the landing pushes), its PR merged
+        // `@autopilot_autoland`, which a tab may carry from before), its PR merged
         // (`@autopilot_merged`) or back in the main clone
         // (`@autopilot_left`); what comes after, such as applying the
         // change, is asked as usual.
@@ -1163,19 +1140,19 @@ fn in_worktree(dir: &std::path::Path) -> bool {
 pub fn land_question(leak_checked: bool) -> (String, Vec<String>) {
     let (kept, asked) = if leak_checked {
         (
-            "Kept: two clean review rounds of the change, leak-check, and the tests of a landing straight on a branch; a repository whose landing runs no review still asks",
+            "Kept: two clean review rounds of the change, and leak-check",
             "Asked after all: anything leak-check finds, an unclear conflict, a failure the branch didn't cause",
         )
     } else {
         (
-            "Kept: two clean review rounds of the change, and the tests of a landing straight on a branch; a repository whose landing runs no review still asks",
+            "Kept: two clean review rounds of the change",
             "Asked after all: an unclear conflict, a failure the branch didn't cause",
         )
     };
     (
         "Land this tab without asking?".into(),
         vec![
-            "Skipped: the question before its first push or its landing's push, and medium review findings, settled as the review loop recommends (or, with its setting off, fixed) without asking, and the deploy-test approval after a merge where the repository has no deploy or test to wait for".into(),
+            "Skipped: the question before its first push and its PR, and medium review findings, settled as the review loop recommends (or, with its setting off, fixed) without asking, and the deploy-test approval after a merge where the repository has no deploy or test to wait for".into(),
             kept.into(),
             asked.into(),
         ],

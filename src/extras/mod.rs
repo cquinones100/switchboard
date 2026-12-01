@@ -49,7 +49,6 @@ pub mod commands {
     pub const HABITS: &str = "habits-report";
     pub const SEND_REPLY: &str = "send-reply";
     pub const UPDATE_MAIN: &str = "update-main";
-    pub const UPDATE_TARGET: &str = "update-target";
     pub const CHECK_SETUP: &str = "check-setup";
     pub const SETUP_PART: &str = "setup-part";
     pub const OPEN_PR_NUMBER: &str = "open-pr-number";
@@ -145,13 +144,6 @@ pub fn manifest() -> Manifest {
             "Update local main to origin's, without switching branches",
             "Runs switchboard update-main in the pane's repository, which only fast-forwards and leaves a checkout with uncommitted changes as it is. What it did shows in a box.",
             &["git", "main", "sync"],
-            None,
-        )
-        .palette(
-            UPDATE_TARGET,
-            "Bring a target branch up to date with the default branch, under its landing lock",
-            "Picks one of the pane's repository's local branches other than its default one, then opens a tab in its main clone running switchboard update-target: under the branch's landing lock it merges origin's default branch into origin's branch, runs the repository's tests and pushes it. A conflict or failing tests leave the merge in its worktree for you, marked red in the Landing view. A landing on the default branch opens the same tab by itself for the branches items land on while Settings' \"Target branches follow the default branch\" (target_follows_default) is on.",
-            &["git", "autopilot", "sync"],
             None,
         )
         .palette(

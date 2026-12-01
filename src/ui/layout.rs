@@ -35,7 +35,6 @@ const VIEWS_BESIDE: usize = most(&[
     crate::routines::view::BESIDE_AT,
     crate::mission::render::SIDE_AT,
     crate::mission::render::PILOT_SIDE_AT,
-    crate::mission::render::LANDING_OUTPUT_AT,
     crate::mission::inbox_board::PANE_AT,
 ]);
 
@@ -68,7 +67,6 @@ mod tests {
         assert!(mission >= crate::routines::view::BESIDE_AT);
         assert!(mission >= crate::mission::render::SIDE_AT);
         assert!(mission >= crate::mission::render::PILOT_SIDE_AT);
-        assert!(mission >= crate::mission::render::LANDING_OUTPUT_AT);
         assert!(mission >= crate::mission::inbox_board::PANE_AT);
         assert!(crate::mission::slack_board::beside(mission));
         assert!(SIDE_BY_SIDE.0 >= crate::autopilot::settings_box::WIDE);

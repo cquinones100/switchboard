@@ -252,16 +252,11 @@ pub fn lay_out(home: &Path, bin: &Path) -> Result<()> {
     let tickets: Map<String, Value> = fixtures::REPOS
         .iter()
         .map(|r| {
-            // The API lands straight on main, as autopilot works it; the
-            // rest through PRs GitHub merges.
-            let (kept, lands) = if r.name == "api" {
-                ("notes", "direct")
-            } else {
-                ("linear", "auto-merge")
-            };
+            // Every repository lands through PRs GitHub merges.
+            let kept = if r.name == "api" { "notes" } else { "linear" };
             (
                 format!("acme/{}", r.name),
-                json!({ "tickets": kept, "lands": lands }),
+                json!({ "tickets": kept, "lands": "auto-merge" }),
             )
         })
         .collect();
@@ -340,8 +335,7 @@ fn file_of(repo: &str, name: &str, line: &str) -> String {
 /// A made-up repository in `~/code`, with a short history on main, its
 /// origin a bare repository in the home that git reaches by the GitHub
 /// address `.gitconfig` sends there, and a worktree (`worktree`) for each
-/// of its PRs' branches and the other branches a tab works on
-/// (`fixtures::BRANCHES`).
+/// of its PRs' branches.
 fn make_repo(home: &Path, repo: &fixtures::Repo) -> Result<()> {
     // git in the demo's home, with its own config and none of yours.
     let git = |dir: &Path, args: &[&str]| {
@@ -402,7 +396,6 @@ fn make_repo(home: &Path, repo: &fixtures::Repo) -> Result<()> {
     let branches = fixtures::PRS
         .iter()
         .map(|p| (p.repo, p.branch, p.title))
-        .chain(fixtures::BRANCHES.iter().copied())
         .filter(|(r, _, _)| *r == repo.name);
     for (_, branch, title) in branches {
         let wt = worktree(home, branch);

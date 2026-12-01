@@ -545,7 +545,7 @@ fn settings_repositories_lists_each_way_and_its_menu_offers_the_five() {
     client.type_text("/acme/widgets lands\r");
     client.wait_text("nothing lands until you choose");
     client.wait_text("not set");
-    // Enter, Change it: the five ways, each with its facts.
+    // Enter, Change it: the four ways, each with its facts.
     client.type_text("\r");
     pick(&mut client, "Change it");
     let screen = client.wait_text("How acme/widgets lands");
@@ -553,7 +553,6 @@ fn settings_repositories_lists_each_way_and_its_menu_offers_the_five() {
         "Switchboard's merge queue",
         "GitHub's merge queue",
         "GitHub's auto-merge",
-        "Straight to the default branch",
         "A merge service…",
     ] {
         assert!(
@@ -2348,35 +2347,22 @@ fn leaving_the_slack_board_marks_only_the_sections_shown_seen() {
 }
 
 // A notification no view lists as an item is shown whole above its choices
-// in the Notifications view, as the Notifications window shows it: a landing
-// made without asking says what it was, then leads to its tab.
+// in the Notifications view, as the Notifications window shows it: what
+// `switchboard notify` added says what it was above its choices.
 #[test]
 fn a_notification_no_view_lists_is_whole_above_its_choices() {
-    let server = start(json!({ "autopilot_landing_notices": true }));
+    let server = start(json!({}));
     let mut client = server.attach(140, 36);
     client.wait_text("$");
-    let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let said = std::process::Command::new(common::BIN)
-        .args(["land-lock", "autolanded", "abc1234", "Make", "the", "thing"])
-        .current_dir(server.dir.path())
-        .env("HOME", &server.home)
-        .env("SWITCHBOARD_STATE_DIR", &server.state)
-        .env("SWITCHBOARD", server.socket())
-        .env("SWITCHBOARD_PANE", &pane)
-        .stdin(std::process::Stdio::null())
+    let said = server
+        .binary(&["notify", "the deploy finished"])
         .output()
         .unwrap();
-    assert!(
-        said.status.success(),
-        "{}",
-        String::from_utf8_lossy(&said.stderr)
-    );
+    // With neither Slack nor the phone to take it, it is a notification.
+    assert_eq!(said.status.code(), Some(1));
     open(&mut client);
     client.type_text("vnotifications\r");
-    client.wait_text("Landed abc1234: Make the thing");
+    client.wait_text("the deploy finished");
     client.type_text("\r");
     let screen = client.wait_text("Dismiss it");
     let all = screen.join("\n");
@@ -2387,10 +2373,9 @@ fn a_notification_no_view_lists_is_whole_above_its_choices() {
             .unwrap_or_else(|| panic!("{text} isn't shown: {all}"))
     };
     assert!(
-        row("Landed on the default branch without asking") < row("Go to its tab"),
+        row("the deploy finished") < row("Dismiss it"),
         "what it was above its choices: {all}"
     );
-    assert!(row("Go to its tab") < row("Dismiss it"), "{all}");
     pick(&mut client, "Dismiss it");
     client.wait_text("dismissed");
 }

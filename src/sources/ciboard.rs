@@ -12,8 +12,7 @@
 //! `ci-logs/<job>.log` in the state directory, where the next look cuts its
 //! failing step again (`failing_step`) and "Read the failing log" reads it;
 //! at most `MAX_LOGS` are read a look, and the logs of jobs no longer
-//! failing go, but those of the default branch's failing CI
-//! (src/sources/mainci.rs), which lists its items here too.
+//! failing go.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -561,11 +560,7 @@ fn read_order(prs: &[&[Failing]]) -> Vec<(usize, usize)> {
 /// those running, then those passing. A failed job's log asked of GitHub
 /// counts against the look's `MAX_LOGS`; one already kept doesn't, so a
 /// later look reads those it had no room for.
-pub async fn fetch(
-    repos: Vec<String>,
-    also_kept: Vec<String>,
-    kept: Kept,
-) -> anyhow::Result<(Vec<Item>, Kept)> {
+pub async fn fetch(repos: Vec<String>, kept: Kept) -> anyhow::Result<(Vec<Item>, Kept)> {
     let query = format!(
         "query($q: String!) {{ search(query: $q, type: ISSUE, first: 50) {{ nodes {{ {FIELDS} }} }} }}"
     );
@@ -654,7 +649,6 @@ pub async fn fetch(
                 .flatten()
                 .filter_map(|c| c["job"].as_str())
         })
-        .chain(also_kept.iter().map(String::as_str))
         .map(|job| format!("{job}.log"))
         .collect();
     if let Ok(mut entries) = tokio::fs::read_dir(paths::state_dir().join("ci-logs")).await {

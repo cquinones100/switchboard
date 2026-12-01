@@ -28,7 +28,7 @@ use super::walk::{Next, Place, Stop, Why};
 use super::{Drawn, PaneRead, SidebarEvent, claude, config, notices, text};
 use crate::agent::State;
 use crate::extras::commands::{GO_TO_TAB, PANE_NAV, SIDEBAR_DEFAULT_WIDTH};
-use crate::facts::{Merge, Method, PrState};
+use crate::facts::{Merge, PrState};
 use crate::mission::TabMenuFrom;
 use crate::mux::compose::colors;
 use crate::mux::input::{Key, KeyCode, Mods, Mouse, MouseButton, MouseKind};
@@ -447,25 +447,10 @@ impl Server {
                 && let Some(file) = reader.transcript(&claude_dir, session)
             {
                 files.insert(file.clone());
-                // Where a landing's `land-lock test` runs: the directory a `cd`
-                // before it named, from the session's, else the session's.
-                let tests_in_ci = |dir: Option<&str>| {
-                    let Some(here) = session.cwd.as_deref().map(std::path::Path::new) else {
-                        return false;
-                    };
-                    let dir = match dir {
-                        Some(d) => match d.strip_prefix("~/") {
-                            Some(rest) => paths::home_join(rest),
-                            None => here.join(d),
-                        },
-                        None => here.to_path_buf(),
-                    };
-                    crate::repos::tests_in_ci_known(&dir)
-                };
                 // A transcript that can't be read leaves the tab shown
                 // without what it would have added, never the others.
                 if let Ok(work) =
-                    reader.background_work(&file, session.started_at.unwrap_or(0), now, tests_in_ci)
+                    reader.background_work(&file, session.started_at.unwrap_or(0), now)
                 {
                     read.work = work;
                 }
@@ -948,7 +933,7 @@ impl Server {
             .and_then(|a| a.doing.clone());
         t.context = agent.and_then(|a| a.context.as_ref()).map(|c| c.used);
         t.loop_skill = agent.and_then(|a| some(&a.loop_name));
-        // A tab with no Claude (update-target's) shows the step its program
+        // A tab with no Claude shows the step its program
         // set on its pane.
         t.phase = agent.and_then(|a| some(&a.phase)).or_else(|| {
             with_parked
@@ -1011,26 +996,24 @@ impl Server {
             t.size = Some((p.additions, p.deletions));
         }
         t.landing = facts.and_then(|f| f.landing);
-        // Straight on its branch behind the lock, else Switchboard's
-        // merge queue when it holds the PR, else GitHub's.
-        t.way = t.landing.map(|l| match l.method {
-            Method::Direct => Way::Direct,
-            Method::Pr
-                if t.pr.is_some_and(|n| {
-                    self.sources.landing.repos.iter().any(|r| {
-                        r.repo
-                            .as_deref()
-                            .zip(t.pr_repo.as_deref())
-                            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-                            && r.prs.line(n).is_some()
-                    })
-                }) =>
-            {
+        // Switchboard's merge queue when it holds the PR, else GitHub's.
+        t.way = t.landing.map(|_| {
+            if t.pr.is_some_and(|n| {
+                self.sources.landing.repos.iter().any(|r| {
+                    r.repo
+                        .as_deref()
+                        .zip(t.pr_repo.as_deref())
+                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                        && r.prs.line(n).is_some()
+                })
+            }) {
                 Way::SwitchboardQueue
+            } else {
+                Way::GithubQueue
             }
-            Method::Pr => Way::GithubQueue,
         });
-        // Landed straight on a branch (`land-lock landed`): Merged, as a
+        // Landed straight on a branch (`@tab_landed`, from before the direct
+        // landing was retired): Merged, as a
         // merged PR is, unless GitHub answered for a PR of its own.
         // Only while the tab is still in the landed repository's main
         // clone, on its branch then, read from git's files.
@@ -3318,11 +3301,10 @@ impl Server {
             }
             return;
         }
-        // The landings made without asking and the landed tabs closed unseen
-        // show the newest on their line (`notices::summary`), which is the
-        // one it leads to.
+        // The landed tabs closed unseen show the newest on their line
+        // (`notices::summary`), which is the one it leads to.
         let id = match source.as_str() {
-            "autolanded" | "landed" => self
+            "landed" => self
                 .notices
                 .get(source)
                 .and_then(|items| items.last())
@@ -3345,7 +3327,7 @@ impl Server {
             "prs" if crate::sources::enabled(crate::sources::PRS) => view("prs"),
             "meeting" | "calendar" if on(settings::Key::VIEW_CALENDAR) => view("calendar"),
             "habits" => Some(crate::mission::Opening::Settings),
-            "autopilot" | "autolanded" => Some(crate::autopilot::opening()),
+            "autopilot" => Some(crate::autopilot::opening()),
             _ => None,
         }
     }

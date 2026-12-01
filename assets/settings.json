@@ -143,7 +143,7 @@
     "key": "landing_queue",
     "category": "Sidebar",
     "label": "Show the landing queue",
-    "description": "Tabs landing on the default branch with queue-and-clean, or waiting their turn, get a Landing group in the sidebar and mission control, in the landing queue's order, which a waiting tab's menu changes; off, they show as Working, and the queue still orders the landings",
+    "description": "Tabs whose PR is in a merge queue get a Landing group in the sidebar and mission control, in the queue's order; off, a tab whose PR is in GitHub's merge queue shows under In merge queue and one in Switchboard's where its Claude's work puts it, and the queue still orders the landings",
     "default": true
   },
   {
@@ -158,20 +158,6 @@
     "category": "Sessions",
     "label": "Remove finished PR review checkouts",
     "description": "Removes the checkout of someone else's PR made for review (wtpr --untrusted, M-p's Review a contributor's PR, in ~/.cache/switchboard/pr-review) once its PR is merged or closed (asked of GitHub while Settings' GitHub is on) or it has gone 14 days unused (no tab in it, and wtpr not run on it again), and only when no tab has it open, no switchboard try runs on it and nothing in it is uncommitted or untracked: hourly and when a tab in one closes, never while you're away. Its try's home and its pr-review branch go with it, and a message counts what went and its size. Off, they stay until you remove them",
-    "default": true
-  },
-  {
-    "key": "target_follows_default",
-    "category": "Sessions",
-    "label": "Target branches follow the default branch",
-    "description": "When a landing pushes to the default branch while autopilot or hand-started items land on another branch, opens a tab in the background that merges the default branch into that branch under its landing lock, runs the repository's tests and pushes it, so the branch and the builds made from it carry the default branch's work; a conflict or failing tests leave the merge in its worktree for you, marked red in the Landing view. Off, a target branch takes the default branch's work only when you merge it yourself; M-p's 'Bring a target branch up to date with the default branch' still runs it by hand",
-    "default": true
-  },
-  {
-    "key": "main_ci_watch",
-    "category": "Sessions",
-    "label": "Watch the default branch's CI",
-    "description": "While autopilot works on a repository, or a tab waits to land on it, and its landings test in CI, Switchboard looks at its default branch's CI every two minutes and tells you when it fails, naming the commit and the line of the log that says why. Off, nothing looks, and you hear of a failing default branch only from the next landing",
     "default": true
   },
   {
@@ -359,7 +345,7 @@
     "key": "notice_to_tab",
     "category": "Mission control",
     "label": "Notifications hand off to a tab",
-    "description": "Every notification's menu, and the Slack, Inbox, Calendar and Autopilot views' and a failing default branch's in the CI view, offers Send it to a tab, which pastes its words and link into the Claude of a tab you pick and sends them (Paste it into a tab, beside it, without sending), and Open a tab for it, which starts a tab with Claude told about it (a failing default branch's in its repository's main clone, told to fix it). Off, the menus keep their own choices only",
+    "description": "Every notification's menu, and the Slack, Inbox, Calendar and Autopilot views', offers Send it to a tab, which pastes its words and link into the Claude of a tab you pick and sends them (Paste it into a tab, beside it, without sending), and Open a tab for it, which starts a tab with Claude told about it. Off, the menus keep their own choices only",
     "default": true
   },
   {
@@ -612,7 +598,7 @@
     "key": "view_landing",
     "category": "Mission control: Landing",
     "label": "Landing view",
-    "description": "While a tab is landing or waiting to land, mission control shows each repository's landing queue or merge queue (everyone's PRs in it, asked of GitHub every 15 seconds), in queue order, with the tab that has each; a waiting one's menu moves it or takes it out",
+    "description": "While a tab is landing or waiting to land, mission control shows each repository's merge queue (everyone's PRs in it, asked of GitHub every 15 seconds, or read from Switchboard's own), in queue order, with the tab that has each; a waiting one's menu moves it or takes it out",
     "default": true
   },
   {
@@ -667,7 +653,7 @@
     "key": "autopilot_landing_notices",
     "category": "Mission control: Autopilot",
     "label": "Notify when autopilot lands",
-    "description": "Puts each item autopilot lands without asking, and each landed tab it closes before you saw it, in the sidebar's notifications, and posts it in your Slack app's DM when one is set up (switchboard notify's Slack step). Off, they show only in the Autopilot view's Landed column, the Notifications view's history (as dismissed) and the item's Done: line",
+    "description": "Puts each landed tab autopilot closes before you saw it in the sidebar's notifications. Off, they show only in the Autopilot view's Landed column, the Notifications view's history (as dismissed) and the item's Done: line",
     "default": false
   },
   {
@@ -682,13 +668,6 @@
     "category": "Mission control: Autopilot",
     "label": "Keep opening tabs while I'm away",
     "description": "Autopilot keeps opening tabs for the note's next items while you're away (the screen locked, or no input for 10 minutes), up to its slots, most tabs open and spend limit, so it works through the note overnight with a terminal attached. Off, it opens nothing while you're away and finishes only the tabs already open",
-    "default": true
-  },
-  {
-    "key": "autopilot_push_rule",
-    "category": "Mission control: Autopilot",
-    "label": "Autopilot's push allowed in auto mode",
-    "description": "A tab autopilot opens in a repository that lands straight on a branch starts its Claude with the landing's push command, switchboard land-lock push, allowed for that session, so Claude Code's auto mode doesn't refuse it; the command pushes without asking only while the tab's \"Land without asking\" is on and its checks pass, and every other push still asks, as does the push after your yes, which no rule allows. Off, the session gets no rule of its own, so auto mode judges the command itself and a tab landing without asking may stop at it",
     "default": true
   },
   {
@@ -1563,7 +1542,7 @@
     "key": "land_without_asking",
     "category": "Safety",
     "label": "Land without asking",
-    "description": "Each tab /wt, wtb or autopilot opens is marked to land without asking (@land), and follows the setting as it changes, a tab's own menu deciding for it meanwhile: queue-and-clean opens its PR with no question once two review rounds of the change came back clean (the PR's CI then running its tests), or pushes its landing once its tests pass too, a push a CLAUDE.md says to ask about (a release's version bump) still asking, and once its PR merges it skips the deploy-test approval where the repository has no deploy or test to wait for; off, it asks before its first push and for that approval",
+    "description": "Each tab /wt, wtb or autopilot opens is marked to land without asking (@land), and follows the setting as it changes, a tab's own menu deciding for it meanwhile: queue-and-clean opens its PR with no question once two review rounds of the change came back clean (the PR's CI then running its tests), a push a CLAUDE.md says to ask about (a release's version bump) still asking, and once its PR merges it skips the deploy-test approval where the repository has no deploy or test to wait for; off, it asks before its first push and for that approval",
     "default": false
   },
   {

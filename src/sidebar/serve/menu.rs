@@ -168,8 +168,7 @@ impl Server {
             return;
         };
         // A source's line names its newest itself.
-        let shows_the_newest = matches!(source.as_str(), "autolanded" | "landed")
-            && !settings::is_on(Key::NOTICES_GROUPED);
+        let shows_the_newest = source == "landed" && !settings::is_on(Key::NOTICES_GROUPED);
         let entries = self.notice_entries();
         let found = if shows_the_newest {
             entries.iter().rfind(|(o, _)| o.same_row(owner))

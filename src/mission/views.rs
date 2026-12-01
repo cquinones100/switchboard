@@ -507,8 +507,7 @@ pub fn ci_state(item: &Item) -> &str {
         .unwrap_or("failing")
 }
 
-/// A failing CI item's failed checks: a PR's each, or the default
-/// branch's first (src/sources/mainci.rs), which lists only that one.
+/// A failing CI item's failed checks: a PR's each.
 pub fn ci_checks(item: &Item) -> Vec<&Value> {
     if ci_state(item) != "failing" {
         return Vec::new();
@@ -1915,7 +1914,6 @@ mod tests {
                 t.landing = Some(crate::facts::Landing {
                     holding: false,
                     line: 3,
-                    method: crate::facts::Method::Direct,
                 })
             }),
             "3rd in the landing queue"
@@ -2173,9 +2171,7 @@ mod tests {
             weekly_limit: 0,
             weekly: None,
             lands_alone: false,
-            target: String::new(),
             drained: false,
-            failing: String::new(),
             way: None,
             hands_free: false,
         };

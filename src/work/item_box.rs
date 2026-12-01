@@ -7,16 +7,14 @@
 //! One list moved with ↑↓, drawn as autopilot's settings box is (board 35):
 //! the item's checkbox and first line with its plan's chip; the
 //! repositories as radio rows, the note's last one marked "the note's" and
-//! chosen first; "Lands on", a field holding the branch last picked for the
-//! repository, its suggestion dim after what is typed (→ takes it), how it
-//! lands under it; what Start opens (the tab's number, the worktree wt
+//! chosen first; how it lands; what Start opens (the tab's number, the worktree wt
 //! names, wt on the item and its plan), or that a worktree has the item
 //! already; then "▶ Start it", the row it opens on, and, while autopilot
 //! works the note, "Next in autopilot's queue". With a tab on the item
 //! already, it says so in place of the rows, its one row "Go to it".
 //!
 //! Choosing another repository closes it with `REPO`, so the server reads
-//! that one's branches, landing and worktrees off its task and opens it
+//! that one's landing and worktrees off its task and opens it
 //! again; Start, Next and Go to it close it with theirs, the choices as
 //! JSON (`Chosen`). Rows are laid out with `kit::columns`, so it fills any
 //! width as board 45 says: 78 columns inside while the screen leaves room,
@@ -74,15 +72,10 @@ pub struct Context {
     pub chosen: usize,
     /// The note's last repository, which "the note's" marks.
     pub note_repo: Option<usize>,
-    /// The branch it lands on as it opens: the one last picked for the
-    /// chosen repository, empty for its default branch.
-    pub target: String,
-    /// The chosen repository's branches, its default one first.
-    pub branches: Vec<String>,
-    /// Its default branch's name, for the words under the field.
+    /// Its default branch's name, for how it lands.
     pub default_branch: String,
-    /// How the chosen repository lands: "direct" or "pr", and what said so
-    /// in words (", as repos.json says"), or why it can't tell.
+    /// How the chosen repository lands: its way's key, and what said so in
+    /// words (", as repos.json says"), or why it can't tell.
     pub landing: Result<(String, String), String>,
     /// The number the tab Start opens takes.
     pub tab: usize,
@@ -101,7 +94,6 @@ pub struct Context {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chosen {
     pub repo: usize,
-    pub target: String,
 }
 
 /// A row of the list, which ↑↓ and Tab move between.
@@ -110,7 +102,6 @@ pub enum Part {
     Repo(usize),
     /// "Another directory…", after the repositories.
     Other,
-    Target,
     Start,
     Next,
     GoTo,
@@ -119,7 +110,6 @@ pub enum Part {
 
 pub struct WorkItemBox {
     ctx: Context,
-    target: String,
     form: Form<Part>,
     /// The first repository shown, when they don't all fit.
     repo_top: usize,
@@ -131,7 +121,6 @@ pub struct WorkItemBox {
 impl WorkItemBox {
     /// The box, its focus on "▶ Start it" (or "Go to it").
     pub fn new(ctx: Context) -> WorkItemBox {
-        let target = ctx.target.clone();
         let focus = if ctx.linked.is_some() {
             Part::GoTo
         } else {
@@ -139,7 +128,6 @@ impl WorkItemBox {
         };
         WorkItemBox {
             ctx,
-            target,
             form: Form::new(focus, Part::Close),
             repo_top: 0,
             followed: None,
@@ -159,7 +147,6 @@ impl WorkItemBox {
         } else {
             out.extend((0..self.ctx.repos.len()).map(Part::Repo));
             out.push(Part::Other);
-            out.push(Part::Target);
             out.push(Part::Start);
             if self.ctx.autopilot {
                 out.push(Part::Next);
@@ -169,27 +156,14 @@ impl WorkItemBox {
     }
 
     fn close(&self, index: usize, repo: usize) -> Step {
-        let chosen = Chosen {
-            repo,
-            target: self.target.trim().to_string(),
-        };
-        form::close_with(index, &chosen)
+        form::close_with(index, &Chosen { repo })
     }
 
     fn press(&mut self, part: Part) -> Step {
-        // A click on the field it is typing in takes the suggestion, as →
-        // does.
-        if part == Part::Target
-            && self.form.focus == Part::Target
-            && let Some(rest) = self.suggestion()
-        {
-            self.target.push_str(&rest);
-            return Step::Redraw;
-        }
         self.form.focus = part;
         match part {
             Part::Repo(i) if i != self.ctx.chosen => self.close(REPO, i),
-            Part::Repo(_) | Part::Target => Step::Redraw,
+            Part::Repo(_) => Step::Redraw,
             Part::Other => self.close(OTHER, self.ctx.chosen),
             Part::Start => self.close(START, self.ctx.chosen),
             Part::Next => self.close(NEXT, self.ctx.chosen),
@@ -198,31 +172,13 @@ impl WorkItemBox {
         }
     }
 
-    /// The rest of the suggested branch for what is typed.
-    fn suggestion(&self) -> Option<String> {
-        let typed = &self.target;
-        self.ctx
-            .branches
-            .iter()
-            .find(|b| b.starts_with(typed.as_str()) && b.len() > typed.len())
-            .map(|b| b[typed.len()..].to_string())
-    }
-
-    /// How the branch typed lands, in words.
+    /// How it lands, in words.
     fn lands(&self) -> String {
-        let branch = match self.target.trim() {
-            "" => self.ctx.default_branch.as_str(),
-            t => t,
-        };
-        let branch = if branch.is_empty() {
-            "the default branch"
-        } else {
-            branch
+        let branch = match self.ctx.default_branch.as_str() {
+            "" => "the default branch",
+            b => b,
         };
         match &self.ctx.landing {
-            Ok((how, said)) if how == "direct" => {
-                format!("straight on {branch} through queue-and-clean{said}")
-            }
             Ok((how, said)) => {
                 let by = crate::repos::Way::parse(how).map_or(how.as_str(), |w| w.label());
                 format!("through a PR to {branch}, by {by}{said}")
@@ -411,16 +367,14 @@ impl WorkItemBox {
         );
         lines.push(BoxLine::blank());
 
-        // Lands on: the branch, its suggestion, how it lands.
+        // How it lands.
         lines.push(BoxLine::spans(kit::label(
-            "Lands on",
+            "Lands",
             Tone::Dim,
             None,
             cols,
             theme,
         )));
-        parts.push((lines.len(), Part::Target));
-        lines.push(BoxLine::spans(self.field(cols, look)).clickable());
         lines.push(BoxLine::spans(vec![
             Span::raw("   "),
             Span::styled(
@@ -529,58 +483,6 @@ impl WorkItemBox {
             .fill(lit.then_some(Surface::Chosen.color(theme)))
             .clickable()
     }
-
-    /// The Lands on field: what is typed, the suggestion's rest dim after
-    /// it, "→ take the suggestion" at its right while there is one.
-    fn field(&self, cols: usize, look: &Look) -> Vec<Span<'static>> {
-        let theme = &look.theme;
-        let focused = self.form.focus == Part::Target;
-        let mut typed = vec![
-            Span::styled(
-                "› ",
-                if focused {
-                    Tone::Accent.bold(theme)
-                } else {
-                    Tone::Dim.bold(theme)
-                },
-            ),
-            Span::styled(self.target.clone(), Tone::Text.style(theme)),
-        ];
-        if focused {
-            typed.push(Span::styled("▏", Tone::Accent.style(theme)));
-        }
-        let suggestion = self.suggestion();
-        let mut right = Vec::new();
-        match &suggestion {
-            Some(rest) => {
-                typed.push(Span::styled(rest.clone(), Tone::Faint.style(theme)));
-                right = kit::hints(&[("→", "take the suggestion")], theme);
-            }
-            None if self.target.is_empty() => {
-                typed.push(Span::styled("the default branch", Tone::Faint.style(theme)));
-            }
-            None => {}
-        }
-        let inner = cols.saturating_sub(3);
-        let room = inner.saturating_sub(kit::spans_width(&right) + 1);
-        let mut line = kit::fit(typed, room, Style::new());
-        if inner > kit::spans_width(&line) + kit::spans_width(&right) {
-            line.extend(right);
-        }
-        let bg = if focused || self.form.hover == Some(Part::Target) {
-            Surface::Chosen.color(theme)
-        } else {
-            Surface::Panel.color(theme)
-        };
-        let mut out = vec![Span::raw(" "), Span::styled(" ", Style::new().bg(bg))];
-        out.extend(
-            kit::fit(line, inner, Style::new())
-                .into_iter()
-                .map(|s| Span::styled(s.content, s.style.bg(bg))),
-        );
-        out.push(Span::styled(" ", Style::new().bg(bg)));
-        out
-    }
 }
 
 /// `text` cut from its start with … to `cols` columns, so a path keeps
@@ -670,32 +572,8 @@ impl Overlay for WorkItemBox {
             KeyCode::Enter => return self.press(self.form.focus),
             _ => {}
         }
-        if self.form.focus != Part::Target {
-            return match k.code {
-                KeyCode::Char(' ') => self.press(self.form.focus),
-                _ => Step::Same,
-            };
-        }
         match k.code {
-            KeyCode::Right => match self.suggestion() {
-                Some(rest) => {
-                    self.target.push_str(&rest);
-                    Step::Redraw
-                }
-                None => Step::Same,
-            },
-            KeyCode::Backspace => {
-                self.target.pop();
-                Step::Redraw
-            }
-            KeyCode::Char('u') if k.mods == Mods::CTRL => {
-                self.target.clear();
-                Step::Redraw
-            }
-            KeyCode::Char(c) if !k.mods.ctrl && !k.mods.alt => {
-                self.target.push(c);
-                Step::Redraw
-            }
+            KeyCode::Char(' ') => self.press(self.form.focus),
             _ => Step::Same,
         }
     }
@@ -723,14 +601,6 @@ impl Overlay for WorkItemBox {
             _ => Step::Same,
         }
     }
-
-    fn paste(&mut self, text: &str, _look: &Look) -> Step {
-        if self.form.focus != Part::Target {
-            return Step::Same;
-        }
-        self.target.push_str(text.trim());
-        Step::Redraw
-    }
 }
 
 #[cfg(test)]
@@ -753,10 +623,8 @@ mod tests {
             ],
             chosen: 0,
             note_repo: Some(0),
-            target: String::new(),
-            branches: vec!["main".into(), "release".into()],
             default_branch: "main".into(),
-            landing: Ok(("direct".into(), ", as Settings sets it".into())),
+            landing: Ok(("switchboard-queue".into(), ", as Settings sets it".into())),
             tab: 10,
             worktree: "note-cycle-through-idle-tabs-with-m-a".into(),
             claimed: false,
@@ -803,7 +671,9 @@ mod tests {
         );
         let flat = shown.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat.contains("straight on main through queue-and-clean, as Settings sets it"),
+            flat.contains(
+                "through a PR to main, by Switchboard's merge queue, as Settings sets it"
+            ),
             "{shown}"
         );
         assert!(flat.contains(
@@ -827,20 +697,10 @@ mod tests {
         };
         assert_eq!(p.index, START);
         let chosen: Chosen = serde_json::from_str(&p.value).unwrap();
-        assert_eq!(
-            chosen,
-            Chosen {
-                repo: 0,
-                target: String::new()
-            }
-        );
+        assert_eq!(chosen, Chosen { repo: 0 });
 
-        // ↑ to the field, then the second repository, Enter.
+        // ↑ to Another directory, then the second repository, Enter.
         let mut b = WorkItemBox::new(ctx());
-        b.key(Key::plain(KeyCode::Up), &look);
-        assert_eq!(b.form.focus, Part::Target);
-        b.key(Key::plain(KeyCode::Right), &look);
-        assert_eq!(b.target, "main");
         b.key(Key::plain(KeyCode::Up), &look);
         assert_eq!(b.form.focus, Part::Other);
         b.key(Key::plain(KeyCode::Up), &look);
@@ -849,13 +709,7 @@ mod tests {
         };
         assert_eq!(p.index, REPO);
         let chosen: Chosen = serde_json::from_str(&p.value).unwrap();
-        assert_eq!(
-            chosen,
-            Chosen {
-                repo: 1,
-                target: "main".into()
-            }
-        );
+        assert_eq!(chosen, Chosen { repo: 1 });
 
         // ↓ from Start to Next.
         let mut b = WorkItemBox::new(ctx());
@@ -864,15 +718,6 @@ mod tests {
             panic!("Enter on Next should close it");
         };
         assert_eq!(p.index, NEXT);
-    }
-
-    #[test]
-    fn a_click_on_the_field_being_typed_in_takes_the_suggestion() {
-        let mut b = WorkItemBox::new(ctx());
-        b.press(Part::Target);
-        assert_eq!(b.target, "");
-        b.press(Part::Target);
-        assert_eq!(b.target, "main");
     }
 
     #[test]

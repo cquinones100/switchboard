@@ -13,8 +13,8 @@
 //!
 //! The scripts put a tab in each of the sidebar's groups: three that settle
 //! in Needs you, one working on and on, one in a review loop, one in a CI
-//! loop, one holding its repository's landing lock (`land-lock take`, run
-//! for real in the demo's repository) and one resumed on a merged PR's
+//! loop, one landing its PR (`land-lock phase`, run for real in the demo's
+//! repository) and one resumed on a merged PR's
 //! branch, its turn shown as history with no hooks, so it is idle rather
 //! than done.
 //!
@@ -52,7 +52,7 @@ enum Step {
     /// Text written as it works.
     Say(&'static str),
     /// A `switchboard` command run for real, saying nothing, as a skill's
-    /// script runs one (`land-lock take`).
+    /// script runs one (`land-lock phase`).
     Run(&'static [&'static str]),
 }
 
@@ -293,21 +293,6 @@ fn script(name: &str) -> Vec<Turn> {
         "landing" => vec![Turn {
             prompt: "/queue-and-clean".into(),
             steps: vec![
-                Run(&["land-lock", "take"]),
-                Run(&["land-lock", "phase", "rebasing"]),
-                Tool(
-                    "Bash",
-                    json!({ "command": "git rebase origin/main", "description": "Rebase onto main" }),
-                    "Successfully rebased and updated refs/heads/abc-19-changelog-page.",
-                    5,
-                ),
-                Run(&["land-lock", "phase", "testing"]),
-                Tool(
-                    "Bash",
-                    json!({ "command": "npm test", "description": "Run the tests" }),
-                    "Tests: 42 passed, 42 total",
-                    16,
-                ),
                 Run(&["land-lock", "phase", "reviewing"]),
                 Tool(
                     "Bash",

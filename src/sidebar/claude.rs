@@ -277,37 +277,16 @@ static MONITOR: LazyLock<Regex> = LazyLock::new(|| {
 /// `wait-deploy`, `gh pr checks --watch`) reads as that loop. Switchboard's
 /// own waits (`SWITCHBOARD_WAITS`) block as `gh run watch` does.
 static WAITS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:while|until|for)\b[\s\S]*\bsleep\b|\bgh run watch\b|\btail -[fF]\b|\bswitchboard (?:land-lock test|wait-ci|wait-deploy)\b")
+    Regex::new(r"\b(?:while|until|for)\b[\s\S]*\bsleep\b|\bgh run watch\b|\btail -[fF]\b|\bswitchboard (?:wait-ci|wait-deploy)\b")
         .expect("a regex")
 });
 /// Switchboard's commands that wait on CI or a deploy, each with what its
-/// watch is named: a landing's `land-lock test` (which waits on CI only
-/// where the repository's tests run there, `Task::landing`), `wait-ci`
-/// and `wait-deploy` (which reads as the deploy loop, `LOOPS`, so its name
-/// shows only where no loop claims it). Any other `switchboard` command (a landing's push,
-/// `land-lock settle`) changes something, so it is work.
-const SWITCHBOARD_WAITS: &[(&[&str], &str)] = &[
-    (&["land-lock", "test"], "CI on the landing"),
-    (&["wait-ci"], "CI"),
-    (&["wait-deploy"], "the deploy"),
-];
-static LANDING_TEST: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bswitchboard land-lock test\b").expect("a regex"));
-
-/// The directory the last `cd` before a command's `land-lock test` moved
-/// to, as written.
-fn dir_of_landing_test(command: &str) -> Option<String> {
-    let mut dir = None;
-    for all in simple_commands(command) {
-        let words: Vec<&str> = all.iter().map(String::as_str).collect();
-        match words.as_slice() {
-            ["cd", to] => dir = Some(to.to_string()),
-            ["switchboard", "land-lock", "test", ..] => return dir,
-            _ => {}
-        }
-    }
-    None
-}
+/// watch is named: `wait-ci` and `wait-deploy` (which reads as the
+/// deploy loop, `LOOPS`, so its name shows only where no loop claims it).
+/// Any other `switchboard` command (a PR's first push, `land-lock
+/// open-pr`) changes something, so it is work.
+const SWITCHBOARD_WAITS: &[(&[&str], &str)] =
+    &[(&["wait-ci"], "CI"), (&["wait-deploy"], "the deploy")];
 
 /// What a background command waits on, by the Switchboard wait it runs.
 fn switchboard_wait(command: &str) -> Option<&'static str> {
@@ -375,7 +354,6 @@ const LOOKS: &[&str] = &[
     "switchboard tabs",
     "switchboard show",
     "switchboard land-lock wait",
-    "switchboard land-lock test",
     "switchboard wait-ci",
     "switchboard wait-deploy",
 ];
@@ -463,13 +441,6 @@ fn only_waits(command: &str) -> bool {
                 .any(|(starts, _)| rest.starts_with(starts)),
             _ => false,
         };
-        // A landing's tests run here with `--here`; a `--command` is what
-        // runs here only where they don't run in CI, which `tests_in_ci`
-        // tells.
-        let runs_tests_here = rest.starts_with(&["land-lock", "test"]) && rest.contains(&"--here");
-        if first == "switchboard" && runs_tests_here {
-            return false;
-        }
         if first == "awk" {
             return awk_only_reads(&rest);
         }
@@ -960,12 +931,6 @@ struct Task {
     until: Option<i64>,
     /// A shell command, rather than an agent or a Monitor watch.
     shell: bool,
-    /// A landing's `land-lock test`, a watch only where the tests run in
-    /// CI (`background_work`'s `tests_in_ci`).
-    landing: bool,
-    /// The directory a `cd` before it moved to, where its landing is,
-    /// when there was one.
-    landing_dir: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1274,8 +1239,6 @@ impl Seen {
                         monitor: None,
                         until: None,
                         shell: true,
-                        landing: false,
-                        landing_dir: None,
                     },
                 );
             }
@@ -1295,8 +1258,6 @@ impl Seen {
                                 monitor: monitor.cloned(),
                                 until: None,
                                 shell: m[0].starts_with("Command"),
-                                landing: LANDING_TEST.is_match(command),
-                                landing_dir: dir_of_landing_test(command),
                             },
                         );
                     }
@@ -1314,8 +1275,6 @@ impl Seen {
                         monitor: Some(description),
                         until: Some(at + minutes * 60_000),
                         shell: false,
-                        landing: false,
-                        landing_dir: None,
                     },
                 );
             }
@@ -1325,7 +1284,7 @@ impl Seen {
     /// What is running, for a session whose process started at `since`
     /// (ms): a task dies with its process, so one started before doesn't
     /// count.
-    fn work(&self, since: i64, now: i64, tests_in_ci: impl Fn(Option<&str>) -> bool) -> Work {
+    fn work(&self, since: i64, now: i64) -> Work {
         let running: Vec<&Task> = self
             .started
             .iter()
@@ -1334,11 +1293,7 @@ impl Seen {
             })
             .map(|(_, t)| t)
             .collect();
-        // A landing's tests count as a watch only where they run in CI;
-        // run here, they are a shell like any other.
-        let watches = |t: &&Task| {
-            t.monitor.is_some() && (!t.landing || tests_in_ci(t.landing_dir.as_deref()))
-        };
+        let watches = |t: &&Task| t.monitor.is_some();
         let monitors = running
             .iter()
             .filter(|t| watches(t))
@@ -1681,17 +1636,7 @@ impl Reader {
     /// API error cut short. The transcript is read only as far as it has
     /// grown since the last look; an error reading it is given back, the
     /// work then reading as none.
-    /// `tests_in_ci` says whether the landing in a directory (the one a
-    /// `cd` before it named, else the session's) runs its tests in CI,
-    /// asked only while a `land-lock test` runs: there it waits on CI, a
-    /// watch, and elsewhere it runs the tests, work.
-    pub fn background_work(
-        &mut self,
-        file: &Path,
-        since: i64,
-        now: i64,
-        tests_in_ci: impl Fn(Option<&str>) -> bool,
-    ) -> std::io::Result<Work> {
+    pub fn background_work(&mut self, file: &Path, since: i64, now: i64) -> std::io::Result<Work> {
         let meta = fs::metadata(file)?;
         if meta.is_dir() {
             return Err(std::io::ErrorKind::IsADirectory.into());
@@ -1707,7 +1652,7 @@ impl Reader {
         }
         seen.cursor = cursor;
         read?;
-        Ok(seen.work(since, now, tests_in_ci))
+        Ok(seen.work(since, now))
     }
 
     /// A transcript's last turn, read from its end: the last `TAIL` bytes,
@@ -1823,16 +1768,8 @@ mod tests {
         let now = crate::util::now_ms();
         let since = now - 10_000;
         let mut r = Reader::default();
-        let count = |r: &mut Reader| {
-            r.background_work(&t.file, since, now, |_| true)
-                .unwrap()
-                .count
-        };
-        let shells = |r: &mut Reader| {
-            r.background_work(&t.file, since, now, |_| true)
-                .unwrap()
-                .shells
-        };
+        let count = |r: &mut Reader| r.background_work(&t.file, since, now).unwrap().count;
+        let shells = |r: &mut Reader| r.background_work(&t.file, since, now).unwrap().shells;
         t.add(&started("old1", now - 60_000));
         t.add(&started("done1", now - 5_000));
         t.add(&[ended("done1", now)]);
@@ -1934,7 +1871,7 @@ mod tests {
             json!({"type": "api-request-blob", "message": {"content": [call, start]}}),
         ]);
         let work = Reader::default()
-            .background_work(&t.file, now - 60_000, now, |_| true)
+            .background_work(&t.file, now - 60_000, now)
             .unwrap();
         assert_eq!(work.count, 1);
         assert_eq!(work.loop_run.unwrap().kind, "review");
@@ -1951,9 +1888,7 @@ mod tests {
             json!({"type": "assistant", "timestamp": at(7_000), "isApiErrorMessage": true, "error": "server_error", "message": {"content": [{"type": "text", "text": "API Error: Connection lost mid-response. The response above may be incomplete."}]}}),
         ]);
         let mut r = Reader::default();
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
         let (text, when) = work.api_error.unwrap();
         assert_eq!(
             text,
@@ -1961,7 +1896,7 @@ mod tests {
         );
         assert_eq!(when, now - 7_000);
         assert_eq!(
-            r.background_work(&t.file, now - 1_000, now, |_| true)
+            r.background_work(&t.file, now - 1_000, now)
                 .unwrap()
                 .api_error,
             None,
@@ -1976,7 +1911,7 @@ mod tests {
             json!({"type": "user", "origin": {"kind": "task-notification"}, "timestamp": at(2_300), "message": {"content": "<task-notification>done</task-notification>"}}),
         ]);
         assert!(
-            r.background_work(&t.file, now - 60_000, now, |_| true)
+            r.background_work(&t.file, now - 60_000, now)
                 .unwrap()
                 .api_error
                 .is_some()
@@ -1985,7 +1920,7 @@ mod tests {
             json!({"type": "user", "timestamp": at(1_000), "message": {"content": "try again"}}),
         ]);
         assert_eq!(
-            r.background_work(&t.file, now - 60_000, now, |_| true)
+            r.background_work(&t.file, now - 60_000, now)
                 .unwrap()
                 .api_error,
             None
@@ -1993,7 +1928,7 @@ mod tests {
         let nested = Transcript::new("nested");
         nested.add(&[json!({"type": "progress", "timestamp": at(2_000), "data": {"type": "agent_progress", "message": {"type": "assistant", "isApiErrorMessage": true}}})]);
         assert_eq!(
-            r.background_work(&nested.file, now - 60_000, now, |_| true)
+            r.background_work(&nested.file, now - 60_000, now)
                 .unwrap()
                 .api_error,
             None
@@ -2013,7 +1948,7 @@ mod tests {
         ]);
         let mut r = Reader::default();
         let interrupted = |r: &mut Reader, since: i64| {
-            r.background_work(&t.file, since, now, |_| true)
+            r.background_work(&t.file, since, now)
                 .unwrap()
                 .interrupted_at
         };
@@ -2059,9 +1994,7 @@ mod tests {
             json!({"type": "user", "timestamp": at(1_000), "origin": {"kind": "task-notification"}, "message": {"content": "<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: \"CI\"</summary>\n<event>checks=pending</event>\n</task-notification>"}}),
         ]);
         let mut r = Reader::default();
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
         assert_eq!(
             (work.count, work.monitors.clone()),
             (1, vec!["CI on #12".to_string()])
@@ -2069,13 +2002,12 @@ mod tests {
         assert_eq!(work.loop_run, None);
         // Past its expiry it is over, whatever was said.
         let later = r
-            .background_work(&t.file, now - 60_000, now + 31 * 60_000, |_| true)
+            .background_work(&t.file, now - 60_000, now + 31 * 60_000)
             .unwrap();
         assert_eq!(later.count, 0);
         t.add(&[json!({"type": "user", "timestamp": at(0), "origin": {"kind": "task-notification"}, "message": {"content": "<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor expired after 30m with no events delivered.</summary>\n</task-notification>"}})]);
         assert_eq!(
-            r.background_work(&t.file, now - 60_000, now, |_| true)
-                .unwrap(),
+            r.background_work(&t.file, now - 60_000, now).unwrap(),
             Work::default()
         );
     }
@@ -2092,8 +2024,7 @@ mod tests {
         ]);
         let mut r = Reader::default();
         assert_eq!(
-            r.background_work(&t.file, now - 60_000, now, |_| true)
-                .unwrap(),
+            r.background_work(&t.file, now - 60_000, now).unwrap(),
             Work::default()
         );
     }
@@ -2136,9 +2067,6 @@ mod tests {
             "while true; do awk -vpattern='done|failed' '$0 ~ pattern' status; sleep 30; done",
             "while true; do awk -v pattern='done|failed' '$0 ~ pattern' status; sleep 30; done",
             "until awk '$2 ~ /a|b/ && $3 != \"x|y\" { print $1 / 2 }' status | grep -q .; do sleep 30; done",
-            "cd /work/repo && switchboard land-lock test --base abc123",
-            "switchboard land-lock test",
-            "switchboard land-lock test --command 'cargo test' --base abc",
             "switchboard wait-ci --repo o/r --sha abc",
             "switchboard wait-deploy --repo o/r",
             "while true; do n=$(gh issue list --state closed --json number | jq length); [ \"$n\" -ge 3 ] && break; sleep 60; done",
@@ -2150,8 +2078,7 @@ mod tests {
             "while true; do cargo test; sleep 30; done",
             "until cargo test; do sleep 30; done",
             "switchboard land-lock push",
-            "switchboard land-lock settle --patch abc",
-            "switchboard land-lock test --here --base abc",
+            "switchboard land-lock open-pr --title t --body-file f",
             "switchboard wait-ci --sha abc && git push",
             "switchboard tabs",
             "gh run watch 123 && cargo build",
@@ -2225,9 +2152,7 @@ mod tests {
             json!({"command": "until grep -q done notes.md; do sleep 30; done; echo ok", "description": "Wait for the items to land", "run_in_background": true}),
         ));
         let mut r = Reader::default();
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
         assert_eq!(
             (work.count, work.monitors),
             (1, vec!["Wait for the items to land".to_string()])
@@ -2237,9 +2162,7 @@ mod tests {
             "b2",
             json!({"command": "gh run watch 123 --exit-status", "run_in_background": true}),
         ));
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
         assert_eq!(work.monitors[1], "gh run watch 123 --exit-status");
         // A test run is work, and a loop's wait reads as its loop.
         t.add(&call(
@@ -2250,9 +2173,7 @@ mod tests {
             "b4",
             json!({"command": "while ! switchboard land-lock wait; do sleep 5; done", "run_in_background": true}),
         ));
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
         assert_eq!((work.count, work.monitors.len()), (4, 2));
         assert_eq!(work.loop_run.map(|l| l.kind), Some("queue"));
         // A watch that reads with `awk` is a watch too.
@@ -2260,58 +2181,30 @@ mod tests {
             "b5",
             json!({"command": DRAIN_WATCH, "description": "Wait for the queue to drain", "run_in_background": true}),
         ));
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
         assert_eq!((work.count, work.monitors.len()), (5, 3));
-        // Switchboard's own waits are watches, named by what they wait on,
-        // a landing's tests only where they run in CI.
-        t.add(&call(
-            "b6",
-            json!({"command": "cd /work/repo && switchboard land-lock test --base abc", "description": "Test the landing", "run_in_background": true}),
-        ));
+        // Switchboard's own waits are watches, named by what they wait on.
         t.add(&call(
             "b7",
             json!({"command": "switchboard wait-ci --repo o/r --sha abc", "run_in_background": true}),
         ));
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
-        assert_eq!((work.count, work.monitors.len()), (7, 5));
-        assert_eq!(work.monitors[3..], ["CI on the landing", "CI"]);
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| false)
-            .unwrap();
-        assert_eq!((work.count, work.monitors.len()), (7, 4));
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
+        assert_eq!((work.count, work.monitors.len()), (6, 4));
         assert_eq!(work.monitors[3], "CI");
-        // Asked about the landing the `cd` before it names.
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |dir| dir == Some("/work/repo"))
-            .unwrap();
-        assert_eq!(work.monitors.len(), 5);
-        assert_eq!(dir_of_landing_test("switchboard land-lock test"), None);
-        assert_eq!(
-            dir_of_landing_test("cd a && cd ~/b && switchboard land-lock test --base c"),
-            Some("~/b".into())
-        );
-        // A landing's push is work.
+        // A PR's first push is work.
         t.add(&call(
             "b8",
-            json!({"command": "switchboard land-lock push", "run_in_background": true}),
+            json!({"command": "switchboard land-lock open-pr --title t --body-file f", "run_in_background": true}),
         ));
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
-        assert_eq!((work.count, work.monitors.len()), (8, 5));
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
+        assert_eq!((work.count, work.monitors.len()), (7, 4));
         // A deploy's wait reads as the deploy loop, as before.
         t.add(&call(
             "b9",
             json!({"command": "switchboard wait-deploy --repo o/r", "run_in_background": true}),
         ));
-        let work = r
-            .background_work(&t.file, now - 60_000, now, |_| true)
-            .unwrap();
-        assert_eq!((work.count, work.monitors.len()), (9, 5));
+        let work = r.background_work(&t.file, now - 60_000, now).unwrap();
+        assert_eq!((work.count, work.monitors.len()), (8, 4));
         assert!(!work.monitors.contains(&"the deploy".to_string()));
     }
 
@@ -2335,10 +2228,7 @@ mod tests {
         t.add(&run("u3", "r2a", review, 4_000));
         t.add(&run("u4", "r2b", review, 4_000));
         let mut r = Reader::default();
-        let work = |r: &mut Reader| {
-            r.background_work(&t.file, now - 60_000, now, |_| true)
-                .unwrap()
-        };
+        let work = |r: &mut Reader| r.background_work(&t.file, now - 60_000, now).unwrap();
         let w = work(&mut r);
         assert_eq!(
             (w.count, w.loop_run),
@@ -2405,7 +2295,7 @@ mod tests {
         )]);
         let mut r = Reader::default();
         assert_eq!(
-            r.background_work(&t.file, now - 120_000, now, |_| true)
+            r.background_work(&t.file, now - 120_000, now)
                 .unwrap()
                 .scheduled,
             Some(Scheduled {
@@ -2414,7 +2304,7 @@ mod tests {
             })
         );
         assert_eq!(
-            r.background_work(&t.file, now - 30_000, now, |_| true)
+            r.background_work(&t.file, now - 30_000, now)
                 .unwrap()
                 .scheduled,
             None,
@@ -2422,8 +2312,7 @@ mod tests {
         );
         t.add(&[wakeup(20_000, json!({"stop": true}))]);
         assert_eq!(
-            r.background_work(&t.file, now - 120_000, now, |_| true)
-                .unwrap(),
+            r.background_work(&t.file, now - 120_000, now).unwrap(),
             Work::default()
         );
         fs::write(&t.file, "").unwrap();
@@ -2432,7 +2321,7 @@ mod tests {
             json!({"delaySeconds": 600, "prompt": "/loop /oncall"}),
         )]);
         assert_eq!(
-            r.background_work(&t.file, now - 60 * 60_000, now, |_| true)
+            r.background_work(&t.file, now - 60 * 60_000, now)
                 .unwrap()
                 .scheduled,
             None,
@@ -2451,7 +2340,7 @@ mod tests {
         ]);
         let mut r = Reader::default();
         let scheduled = r
-            .background_work(&t.file, now - 120_000, now, |_| true)
+            .background_work(&t.file, now - 120_000, now)
             .unwrap()
             .scheduled
             .unwrap();
@@ -2460,8 +2349,7 @@ mod tests {
         assert!(scheduled.at > now && scheduled.at <= now + 5 * 60_000);
         t.add(&[json!({"type": "assistant", "timestamp": iso(now - 1_000), "message": {"content": [{"type": "tool_use", "id": "c2", "name": "CronDelete", "input": {"id": "a03c0408"}}]}})]);
         assert_eq!(
-            r.background_work(&t.file, now - 120_000, now, |_| true)
-                .unwrap(),
+            r.background_work(&t.file, now - 120_000, now).unwrap(),
             Work::default()
         );
     }
@@ -2771,7 +2659,7 @@ mod tests {
         // A transcript that can't be read is an error, not a panic.
         fs::create_dir_all(claude.join("projects/-work/broken.jsonl")).unwrap();
         assert!(
-            r.background_work(&claude.join("projects/-work/broken.jsonl"), 0, 0, |_| true)
+            r.background_work(&claude.join("projects/-work/broken.jsonl"), 0, 0)
                 .is_err()
         );
     }

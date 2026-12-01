@@ -1358,7 +1358,6 @@ mod tests {
         queued.landing = Some(crate::facts::Landing {
             holding: true,
             line: 1,
-            method: crate::facts::Method::Pr,
         });
         queued.way = Some(crate::repos::Way::SwitchboardQueue);
         let tabs = vec![queued, tab(2, "busy", TabState::Working)];
@@ -1559,7 +1558,7 @@ mod tests {
         let notices = [
             notice("meeting", "m", "Design review → 3:00"),
             notice("prs", "merged:x", "PR 212 merged"),
-            notice("ci", "c", "main is failing"),
+            notice("prs", "failing:c", "PR 7 failing"),
             notice("new-notes", "n", "Standup note written"),
         ];
         let mut red = tab(1, "full titles", TabState::Waiting);
@@ -1581,7 +1580,7 @@ mod tests {
         ));
         assert_eq!(text[3], " ◷ Design review → 3:00");
         assert_eq!(text[4], " ✓ PR 212 merged");
-        assert_eq!(text[5], " ✕ main is failing");
+        assert_eq!(text[5], " ✕ PR 7 failing");
         assert_eq!(text[6], " ✎ Standup note written");
         assert!(
             text.iter()

@@ -296,18 +296,6 @@ pub fn item_plan_file(notes: &Path, text: &str, item: &str) -> Option<PathBuf> {
     plan_file(notes, &name)
 }
 
-/// How many `Decided hands-free` lines are indented under the item whose
-/// first line is `item`.
-pub fn item_decided(text: &str, item: &str) -> usize {
-    let lines: Vec<&str> = text.split('\n').collect();
-    lines
-        .iter()
-        .position(|line| ITEM.captures(line).is_some_and(|m| m[1].trim() == item))
-        .map_or(0, |at| {
-            crate::autopilot::landed::decided_in(&item_block(&lines, at))
-        })
-}
-
 /// The item's first line, when the line is an unticked item.
 pub(crate) fn unticked(line: &str) -> Option<String> {
     UNTICKED
@@ -941,18 +929,6 @@ mod tests {
         );
         assert_eq!(item_plan_file(&dir, note, "Not an item"), None);
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn an_item_with_no_plan_counts_the_decisions_written_under_it() {
-        let note = "# Work\n\n- [ ] Make X\n  Decided hands-free: A → B\n\n  - Decided hands-free: C → D\n- [ ] Make Y\n  Decided hands-free: E → F\nDecided hands-free: at the top level\n";
-        assert_eq!(item_decided(note, "Make X"), 2, "blank lines between kept");
-        assert_eq!(
-            item_decided(note, "Make Y"),
-            1,
-            "up to the next top-level line"
-        );
-        assert_eq!(item_decided(note, "Not an item"), 0);
     }
 
     #[test]

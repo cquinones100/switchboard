@@ -52,8 +52,6 @@ pub const ORDER: &[&str] = &[
     "new-notes",
     "inbox",
     "prs",
-    "ci",
-    "autolanded",
     "autopilot",
     "landed",
     "ready",
@@ -73,7 +71,7 @@ pub const NOTIFY_KEPT: usize = 20;
 /// The view a kind of notification is an item of, by its source: a Slack
 /// message is the Slack view's, an Inbox notification the Inbox's, the
 /// meeting about to start an event of the Calendar's, a PR's news the PR
-/// board's, a failing default branch the CI view's, a routine's run that
+/// board's, a routine's run that
 /// failed or was skipped the Routines view's routine. Its menu is that
 /// item's menu there (`mission::choices::notice_choices`), so a new kind
 /// that a view lists names its view here and lists no choices of its own.
@@ -86,7 +84,6 @@ pub fn view_of(source: &str) -> Option<ViewId> {
         "slack" => Some(ViewId::SLACK),
         "inbox" => Some(ViewId::INBOX),
         "meeting" => Some(ViewId::CALENDAR),
-        "ci" => Some(ViewId::CI),
         "prs" => Some(ViewId::PRS),
         _ => None,
     }
@@ -95,15 +92,14 @@ pub fn view_of(source: &str) -> Option<ViewId> {
 /// The kinds no view lists as an item, which lead somewhere of their own
 /// (`mission::choices::notice_leads`): a change on the calendar (the
 /// Calendar lists the day's events, not what changed), a note written for
-/// you, what autopilot said and the landings it tells of (its view's rows
-/// are its tabs), a tab whose diff finished loading, which leads to the
+/// you, what autopilot said and the tabs it closed once landed (its view's
+/// rows are its tabs), a tab whose diff finished loading, which leads to the
 /// tab, a suggestion, and main ahead of the running build
 /// (src/mux/behind.rs), which leads to the restart, and what
 /// `switchboard notify` added, which leads nowhere.
-pub const NO_VIEW: [&str; 9] = [
+pub const NO_VIEW: [&str; 8] = [
     "calendar",
     "new-notes",
-    "autolanded",
     "autopilot",
     "landed",
     "ready",
@@ -116,19 +112,18 @@ pub const NO_VIEW: [&str; 9] = [
 /// with Settings' "Group notifications by source" on (`notices_grouped`,
 /// board 115): its view's name where a view lists it (`view_of`), else its
 /// app's: Calendar for what changed on the calendar, Notes for a note
-/// written for you, Autopilot for what it said and the landings it tells of,
+/// written for you, Autopilot for what it said and the tabs it closed,
 /// Tabs for a tab whose diff finished loading, Switchboard for a suggestion and main ahead of the running build. A new
 /// kind names its group here, which a test holds every kind of `ORDER` to.
 pub fn group_of(source: &str) -> Option<&'static str> {
     match source {
         "slack" => Some("Slack"),
         "inbox" => Some("Inbox"),
-        "ci" => Some("CI"),
         "prs" => Some("PRs"),
         "routines" => Some("Routines"),
         "meeting" | "calendar" => Some("Calendar"),
         "new-notes" => Some("Notes"),
-        "autopilot" | "autolanded" | "landed" => Some("Autopilot"),
+        "autopilot" | "landed" => Some("Autopilot"),
         "ready" => Some("Tabs"),
         "habits" | "behind" | NOTIFY => Some("Switchboard"),
         _ => None,
@@ -161,7 +156,6 @@ pub fn part_of(source: &str, item: &Item) -> Option<String> {
             .or_else(|| text("/where"))
             .map(str::to_string),
         "prs" => text("/pr/repo").map(str::to_string),
-        "ci" => text("/mainCi/repo").map(str::to_string),
         "routines" => item.title.strip_prefix("Routine ").map(str::to_string),
         _ => None,
     }
@@ -186,7 +180,7 @@ pub fn part_name(source: &str, item: &Item) -> Option<String> {
 /// owner, unless another part of the group has the same name without it.
 pub fn part_label(source: &str, part: &str, others: &[&str]) -> String {
     let short = |full: &str| full.rsplit('/').next().unwrap_or(full).to_string();
-    if !matches!(source, "prs" | "ci") {
+    if source != "prs" {
         return part.to_string();
     }
     let name = short(part);
@@ -226,19 +220,14 @@ pub fn words(source: &str, item: &Item) -> String {
                 format!("{who} · {}", item.detail)
             }
         }
-        // A failing default branch's repository and why first, its title
-        // after, so a narrow line keeps them; a routine's why after its
-        // name.
-        "ci" if !item.detail.is_empty() => format!("{} · {}", item.detail, item.title),
         // A meeting about to start and the tickets it names, without the
         // hint that Enter joins it, which a source's line doesn't do.
         "meeting" if !item.detail.is_empty() => {
             format!("{} · {}", without_join_hint(&item.title), item.detail)
         }
         "meeting" => without_join_hint(&item.title),
-        // A note written for you and what wrote it, a landing made without
-        // asking, as their kinds' lines said them, first so a narrow line
-        // keeps them.
+        // A note written for you and what wrote it, as its kind's line said
+        // them, first so a narrow line keeps them.
         "new-notes" => {
             let from = item
                 .data
@@ -250,9 +239,6 @@ pub fn words(source: &str, item: &Item) -> String {
                 None => item.title.clone(),
             }
         }
-        // Its hash and item first, as board 117 draws it, the qualifier
-        // after them where the line has room.
-        "autolanded" => format!("{} · without asking", item.title),
         // A PR's news and its title, as its kind's line had them.
         "prs" if !item.detail.is_empty() => format!("{} · {}", item.title, item.detail),
         // Who did what first, as its kind's line had it, then the ticket.
@@ -321,10 +307,10 @@ pub fn mark_of(source: &str, id: &str) -> Mark {
         "meeting" | "calendar" => Mark::Reminder,
         "slack" | "inbox" => Mark::Mention,
         "new-notes" => Mark::Note,
-        "autolanded" | "landed" | "ready" => Mark::Passed,
+        "landed" | "ready" => Mark::Passed,
         "prs" if id.starts_with("failing:") => Mark::Failed,
         "prs" => Mark::Passed,
-        "ci" | "routines" => Mark::Failed,
+        "routines" => Mark::Failed,
         _ => Mark::Comment,
     }
 }
@@ -379,12 +365,6 @@ pub fn summary(source: &str, items: &[Item]) -> (String, String) {
         ),
         "prs" if one => (first.title.clone(), first.detail.clone()),
         "prs" => (format!("{n} PR updates"), first.title.clone()),
-        // The landings made without asking: the last one, when several.
-        "autolanded" if one => (first.title.clone(), "without asking".into()),
-        "autolanded" => (
-            format!("Landed {n} changes without asking"),
-            items.last().map(|i| i.title.clone()).unwrap_or_default(),
-        ),
         // The landed tabs closed unseen: the last one closed, when several.
         "landed" if one => (first.title.clone(), first.detail.clone()),
         "landed" => (
@@ -800,10 +780,6 @@ mod tests {
         assert_eq!(summary("new-notes", &[note.clone(), note]).0, "2 new notes");
         let note = Item::new("n", "Plan").data(serde_json::json!({ "source": "Fathom" }));
         assert_eq!(words("new-notes", &note), "from Fathom · Plan");
-        assert_eq!(
-            words("autolanded", &Item::new("a", "Landed abc1234")),
-            "Landed abc1234 · without asking"
-        );
         let inbox = Item::new("i", "AB-1 Fix it").detail("Ada commented: looks good");
         assert_eq!(
             summary("inbox", &[inbox]),
@@ -812,11 +788,6 @@ mod tests {
         assert_eq!(
             summary("habits", &[change("Turn off the Slack view")]).0,
             "Suggestion: Turn off the Slack view"
-        );
-        assert_eq!(
-            view_of("ci"),
-            Some(ViewId::CI),
-            "a failing default branch is the CI view's"
         );
         // Every kind says whose item it is, or that it is no view's.
         for source in ORDER {
@@ -896,14 +867,6 @@ mod tests {
         assert_eq!(words("prs", &pr), "PR 3 merged, web-app");
         let inbox = Item::new("i", "AB-1 Fix it").detail("Ada commented: looks good");
         assert_eq!(words("inbox", &inbox), "Ada commented · AB-1 Fix it");
-        let failing = Item::new("c", "main failing at abc1234").detail("o/tools · clippy");
-        assert_eq!(
-            words("ci", &failing),
-            "o/tools · clippy · main failing at abc1234"
-        );
-        let ci = Item::new("c", "Build failing")
-            .data(serde_json::json!({ "mainCi": { "repo": "o/tools" } }));
-        assert_eq!(part_of("ci", &ci).as_deref(), Some("o/tools"));
         let routine = Item::new("routine:r1", "Routine Standup");
         assert_eq!(part_of("routines", &routine).as_deref(), Some("Standup"));
         assert_eq!(part_of("calendar", &Item::new("e", "Standup moved")), None);
@@ -964,8 +927,6 @@ mod tests {
         // A PR's news by what happened to it.
         assert_eq!(mark_of("prs", "merged:x"), Mark::Passed);
         assert_eq!(mark_of("prs", "failing:x"), Mark::Failed);
-        assert_eq!(mark_of("ci", "c"), Mark::Failed);
-        assert_eq!(mark_of("autolanded", "a"), Mark::Passed);
         assert_eq!(mark_of("habits", "h"), Mark::Comment);
     }
 }

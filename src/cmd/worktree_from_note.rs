@@ -3,17 +3,16 @@
 //! branch named after a checklist item of one of
 //! your notes (the notes app's Markdown files, in `$NOTES_DIR` or
 //! `~/Notes`), with Claude opened in it, told to work on the item and its
-//! plan and to land it with /queue-and-clean once the work is done, as
-//! `switchboard landing` says for the repository (src/repos.rs): straight
-//! on the default branch, or through a PR. Ported from
+//! plan and to land it with /queue-and-clean once the work is done, through
+//! a PR, the one way `switchboard landing` names for the repository
+//! (src/repos.rs). Ported from
 //! `bin/worktree-from-note`.
 //!
 //! `<note>` is the note's path, absolute or within the notes directory,
 //! ".md" optional; `<line>` is the item's line number in it, an unticked
 //! `- [ ]` line of the note's top level. Its tab starts as every work tab
 //! does (src/work/tab.rs), sharing with an issue's (worktree_from_issue.rs)
-//! the target, what the branch records, and the push rule an autopilot tab's
-//! Claude starts with (`make_worktree`, `after_claim`, `push_rule`).
+//! the target and what the branch records (`make_worktree`, `after_claim`).
 //!
 //! The note's checklist itself (its items, plans, claims and queue) is
 //! src/tickets/notes.rs.
@@ -26,10 +25,8 @@
 //! repository (`id::migrate_claims`); one it can't place is listed, and
 //! still read by path.
 //!
-//! `--target <branch>` cuts the item's branch from that branch and records
-//! it as the one queue-and-clean lands on, so it is refused in a repository
-//! that lands through PRs, whose PRs go to the default branch: the item
-//! would land there, carrying the target's commits.
+//! `--target <branch>` takes the default branch alone, since every way
+//! lands through a PR to it (`work::tab::target_of`).
 
 use std::fs;
 use std::process::ExitCode;
@@ -42,8 +39,7 @@ use crate::tickets::notes::{
 };
 use crate::work::tab::{
     after_claim, also_from_me, duplicates_first, hand_over, in_hands_free_tab, make_worktree,
-    onto_words, push_rule, refused_by_source, refused_in_autopilot, say_facts, start_point,
-    target_of,
+    onto_words, refused_by_source, refused_in_autopilot, say_facts, start_point, target_of,
 };
 use crate::worktree::{self, Given};
 
@@ -284,14 +280,13 @@ pub(crate) fn run(
     let mut prompt = format!(
         "Work on this checklist item from my note \"{title}\" ({}), line {item} there, as written:\n\n<item>\n{block}\n</item>\n\n{plan_words}{}{}\
          Commit the work on this worktree's branch, following the repository's CLAUDE.md, and don't push it or tick the item in the note. \
-         When the work is done, say so in a line, then land it as /queue-and-clean does, which only I can start, so read the file `switchboard skill-path queue-and-clean` prints and follow it: it asks me before pushing, lands it and ticks the item, as `switchboard landing` says for the repository: straight on {onto}, with the steps it gives, or else through a PR it offers to open, landed the one way it names.",
+         When the work is done, say so in a line, then land it as /queue-and-clean does, which only I can start, so read the file `switchboard skill-path queue-and-clean` prints and follow it: it asks me before pushing, lands it and ticks the item, through a PR onto {onto} it offers to open, landed the one way `switchboard landing` names for the repository.",
         file.display(),
         duplicates_first(Some(&file)),
         check_first(hands_free),
     );
     also_from_me(given, &mut prompt);
-    let settings = push_rule(&path, &root, &start, target);
-    hand_over(given, &root, &path, &prompt, settings, Some(&making))
+    hand_over(given, &root, &path, &prompt, Some(&making))
 }
 
 /// A yes/no question on the terminal, Enter being yes; no terminal, or one

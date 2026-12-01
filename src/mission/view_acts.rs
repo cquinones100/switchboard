@@ -37,9 +37,6 @@ pub enum Whole {
     /// Each conversation shown marked read in Slack up to its newest
     /// message shown: `(channel, ts)`.
     SlackMarkRead(Vec<(String, String)>),
-    /// The failed jobs of each failing default branch's run started again,
-    /// asked first: `(owner/name, run id)`.
-    RerunMain(Vec<(String, String)>),
     /// A ticket typed in, shaped by `/shape` in a tab of the repository at
     /// `dir`, filed in its ticket source (`None` while it isn't set).
     Shape {
@@ -134,10 +131,6 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
         }
         Some(ViewId::CI) if f.github => {
             add("Read CI again now", Whole::Refresh(crate::sources::CI));
-            let runs = main_runs(items);
-            if !runs.is_empty() {
-                add("Re-run main's failed jobs…", Whole::RerunMain(runs));
-            }
         }
         Some(ViewId::LANDING) if f.github => {
             let mut queues: Vec<&str> = items
@@ -192,13 +185,6 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
 pub fn question(act: &Whole) -> Option<String> {
     match act {
         Whole::Do(act) => super::choices::question(act),
-        Whole::RerunMain(runs) => {
-            let n = runs.len();
-            Some(format!(
-                "Run the failed jobs of {n} default branch run{} again on GitHub?",
-                if n == 1 { "" } else { "s" }
-            ))
-        }
         _ => None,
     }
 }
@@ -223,27 +209,6 @@ fn newest_by_channel(messages: &[Item]) -> Vec<(String, String)> {
                 }
             }
             None => out.push((channel, ts)),
-        }
-    }
-    out
-}
-
-/// The runs of the failing default branches the CI view lists
-/// (src/sources/mainci.rs), `(owner/name, run id)`, each once.
-fn main_runs(items: &[Item]) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    for item in items.iter().filter(|i| i.data.get("mainCi").is_some()) {
-        let repo = item.data["mainCi"]["repo"].as_str().unwrap_or("");
-        let runs = item.data["ci"]["checks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c["run"].as_str());
-        for run in runs {
-            let pair = (repo.to_string(), run.to_string());
-            if !repo.is_empty() && !out.contains(&pair) {
-                out.push(pair);
-            }
         }
     }
     out
@@ -285,13 +250,6 @@ mod tests {
         Item::new(id, id).data(json!({ "message": { "channel": channel, "ts": ts } }))
     }
 
-    fn main_ci(repo: &str, run: &str) -> Item {
-        Item::new(format!("main-ci:{repo}"), "main failing").data(json!({
-            "ci": { "checks": [{ "run": run }] },
-            "mainCi": { "repo": repo },
-        }))
-    }
-
     fn ticket() -> Item {
         Item::new("t", "AB-1").target(Target::Url("https://linear.app/acme/issue/AB-1/x".into()))
     }
@@ -323,10 +281,9 @@ mod tests {
                 "Open the PRs waiting on your review on GitHub"
             ]
         );
-        let ci = [main_ci("acme/app", "77")];
         assert_eq!(
-            labels(&of(Some(&ViewId::CI), &ci, &ci, &f)),
-            ["Read CI again now", "Re-run main's failed jobs…"]
+            labels(&of(Some(&ViewId::CI), &[], &[], &f)),
+            ["Read CI again now"]
         );
         let landing = [Item::new("q", "q")
             .data(json!({ "queue": { "queueUrl": "https://github.com/acme/app/queue/main" } }))];
@@ -354,7 +311,7 @@ mod tests {
             ..on()
         };
         for id in [ViewId::PRS, ViewId::CI, ViewId::LANDING, ViewId::TICKETS] {
-            let items = [main_ci("acme/app", "77"), ticket()];
+            let items = [ticket()];
             assert!(
                 of(Some(&id), &items, &items, &f).is_empty(),
                 "{id:?}: {:?}",
@@ -403,29 +360,6 @@ mod tests {
         let list = of(Some(&ViewId::SLACK), &[], &[], &f);
         assert_eq!(labels(&list), ["Check Slack again"]);
         assert_eq!(list[0].1, Whole::CheckSlack { down: true });
-    }
-
-    #[test]
-    fn re_running_main_names_each_failing_run_once() {
-        let items = [
-            main_ci("acme/app", "77"),
-            main_ci("acme/app", "77"),
-            main_ci("acme/lib", "9"),
-            Item::new("pr", "a PR").data(json!({ "ci": { "checks": [{ "run": "5" }] } })),
-        ];
-        let list = of(Some(&ViewId::CI), &items, &items, &on());
-        assert_eq!(
-            list[1].1,
-            Whole::RerunMain(vec![
-                ("acme/app".into(), "77".into()),
-                ("acme/lib".into(), "9".into())
-            ])
-        );
-        // Nothing of main's failing: nothing to run again.
-        assert_eq!(
-            labels(&of(Some(&ViewId::CI), &items[3..], &[], &on())),
-            ["Read CI again now"]
-        );
     }
 
     #[test]

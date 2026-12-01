@@ -20,7 +20,7 @@
 //! from `start_point`), checks its branch for someone else's commits
 //! (`check_branch`), and hands it to Claude through `hand_over`; the
 //! shell function each runs in is `worktree::shell_function`'s. What an item's and an issue's starts share
-//! besides (the target they land on, what the branch records, the tab
+//! besides (the target `--target` names, what the branch records, the tab
 //! autopilot opened them in) is here too.
 
 use crate::settings::Key;
@@ -43,16 +43,14 @@ use crate::worktree::{self, Given};
 pub enum Work {
     /// A Linear ticket's worktree (`wt <ticket>`).
     Ticket(String),
-    /// A GitHub issue's (`wt --issue <owner>/<repo>#<number>`), cut from
-    /// and landing on `target`, empty for the default branch.
-    Issue { reference: String, target: String },
+    /// A GitHub issue's (`wt --issue <owner>/<repo>#<number>`).
+    Issue { reference: String },
     /// A note's checklist item's (`wt --item <line>`, the note's path in
-    /// WT_NOTE), by its line and first line, with `target` as an issue's.
+    /// WT_NOTE), by its line and first line.
     Item {
         note: String,
         line: usize,
         text: String,
-        target: String,
     },
     /// A branch's, made when it is nowhere (`wtb <branch>`).
     Branch(String),
@@ -65,14 +63,6 @@ pub enum Work {
     Shape(String),
 }
 
-/// `wt`'s `--target` and its branch, none for the default branch.
-fn with_target(mut args: Vec<String>, target: &str) -> Vec<String> {
-    if !target.is_empty() {
-        args.extend(["--target".to_string(), target.to_string()]);
-    }
-    args
-}
-
 impl Work {
     /// The new tab's command: an interactive shell of yours that runs the
     /// work and stays a shell once it ends.
@@ -81,18 +71,10 @@ impl Work {
         let wtb = |args: Vec<String>| worktree::tab_running("worktree-from-branch", "wtb", &args);
         match self {
             Work::Ticket(ticket) => wt(vec![ticket.clone()]),
-            Work::Issue { reference, target } => wt(with_target(
-                vec!["--issue".to_string(), reference.clone()],
-                target,
-            )),
-            Work::Item {
-                note, line, target, ..
-            } => {
+            Work::Issue { reference } => wt(vec!["--issue".to_string(), reference.clone()]),
+            Work::Item { note, line, .. } => {
                 let mut command = vec!["env".to_string(), format!("WT_NOTE={note}")];
-                command.extend(wt(with_target(
-                    vec!["--item".to_string(), line.to_string()],
-                    target,
-                )));
+                command.extend(wt(vec!["--item".to_string(), line.to_string()]));
                 command
             }
             Work::Branch(branch) => wtb(vec![branch.clone()]),
@@ -215,8 +197,7 @@ pub(crate) fn start_point(root: &Path, target: Option<&str>) -> Result<String, S
 /// Points origin's `HEAD` in the clone at `default`, the default branch
 /// `switchboard landing --json` names (`repos::main_branch`), when it
 /// names another, fetching that branch first: the branch then starts where
-/// queue-and-clean lands it, and the push rule, read from the start, allows
-/// the push it makes. A fetch or update that fails stops it, since starting
+/// queue-and-clean opens its PR onto. A fetch or update that fails stops it, since starting
 /// from the branch `HEAD` still names would bring the mismatch back.
 pub(crate) fn point_origin_head_at(root: &Path, default: &str) -> Result<(), String> {
     let head = worktree::git(
@@ -352,30 +333,23 @@ pub fn refused_by_source(source: Sources) -> Result<(), String> {
 }
 
 /// The branch an item's worktree is cut from and lands on, as `--target`
-/// names it: none for the default branch, and refused, but for the default
-/// branch named, in a repository that lands through PRs, whose PRs go to the
-/// default branch.
+/// names it: none for the default branch, and refused for any other, since
+/// every way lands through a PR to the default branch.
 pub(crate) fn target_of<'a>(given: &'a Given, root: &Path) -> Result<Option<&'a str>, String> {
-    Ok(match given.last("--target").filter(|t| !t.is_empty()) {
-        Some(target)
-            if crate::repos::landing_carrying(root)?.lands != crate::repos::Way::Direct =>
-        {
-            // Where PRs land, the default branch named is the default
-            // branch, cut from origin's as it is now with no target
-            // recorded, since that is where its PR goes; any other is
-            // refused.
-            let default = crate::repos::main_branch(root);
-            if default.as_deref() != Some(target) {
-                return Err(format!(
-                    "{} lands through PRs, so an item cut from {target} would land on the default branch through a PR, carrying {target}'s commits. \
-                     Start it without --target, or choose Straight to the default branch for the repository in Settings' Repositories",
-                    paths::tilde(root)
-                ));
-            }
-            None
-        }
-        target => target,
-    })
+    let Some(target) = given.last("--target").filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    // The default branch named is the default branch, cut from origin's as
+    // it is now with no target recorded, since that is where its PR goes.
+    crate::repos::landing_carrying(root)?;
+    let default = crate::repos::main_branch(root);
+    if default.as_deref() != Some(target) {
+        return Err(format!(
+            "{} lands through PRs, so an item cut from {target} would land on the default branch through a PR, carrying {target}'s commits. Start it without --target",
+            paths::tilde(root)
+        ));
+    }
+    Ok(None)
 }
 
 /// The one way a worktree command makes its worktree: at `path` on
@@ -527,8 +501,8 @@ pub(crate) fn also_from_me(given: &Given, prompt: &mut String) {
 /// The one way every work command hands its worktree to Claude, once it is
 /// made and checked: the main clone's local settings linked in, its build
 /// cloned (`clone_build`), then Claude told `prompt` (none when empty),
-/// with `settings` for its session (`push_rule`), through the cd-file and
-/// settings-file the shell function reads, or by starting Claude here. A
+/// through the cd-file the shell function reads, or by starting Claude
+/// here. A
 /// step that fails takes back what `making` says the start made, since no
 /// Claude starts.
 pub(crate) fn hand_over(
@@ -536,7 +510,6 @@ pub(crate) fn hand_over(
     root: &Path,
     path: &Path,
     prompt: &str,
-    settings: Option<String>,
     making: Option<&worktree::Making>,
 ) -> Result<ExitCode, String> {
     let undo = |e: String| {
@@ -552,18 +525,16 @@ pub(crate) fn hand_over(
         worktree::write_cd_file(cd_file, &format!("{}\n{prompt}\n", path.display()))
             .map_err(|e| undo(e.to_string()))?;
     }
-    // Read by `wt`'s too: the settings its Claude starts with, empty for none.
+    // A `wt` function from before reads the settings its Claude started
+    // with from a file of their own, left empty.
     if let Some(settings_file) = given.last("--settings-file") {
-        fs::write(settings_file, settings.as_deref().unwrap_or_default())
+        fs::write(settings_file, "")
             .map_err(|e| undo(format!("couldn't write {settings_file}: {e}")))?;
     }
     if given.no_claude {
         return Ok(ExitCode::SUCCESS);
     }
     let mut args = Vec::new();
-    if let Some(settings) = settings {
-        args.extend(["--settings".to_string(), settings]);
-    }
     // After `--`, so a prompt with a leading dash is never one of Claude's
     // flags.
     if !prompt.is_empty() {
@@ -609,56 +580,6 @@ pub(crate) fn failed_in_autopilot(why: &str) {
     }
     let first = why.lines().next().unwrap_or(why);
     let _ = ask(&["set", crate::autopilot::FAILED, first]);
-}
-
-/// The settings a tab of autopilot's starts its Claude with, for that
-/// session alone: the command that makes queue-and-clean's landing push,
-/// `switchboard land-lock push` (src/cmd/land_push.rs), allowed, so Claude
-/// Code's auto mode, which takes an allow rule before its own judgment,
-/// doesn't refuse a push the command's own gate decides.
-/// Only in a tab autopilot opened (`@autopilot`), in a repository landing
-/// straight on a branch that is on a remote, with `autopilot_push_rule` on:
-/// every other tab and push is judged as before. Whether the tab lands
-/// without asking isn't read here, since that is turned on and off while
-/// it works: the command reads it as it pushes, and the server asks the
-/// push after your yes (`--asked`) at its PreToolUse hook while it is off
-/// (src/agent/hands_free.rs's `ask_push`). It is passed on the command
-/// line (`claude --settings`), so it is in no file and no other session
-/// has it; the `wt` function, which starts Claude itself, reads it back
-/// from `--settings-file`.
-pub(crate) fn push_rule(
-    path: &Path,
-    root: &Path,
-    start: &str,
-    target: Option<&str>,
-) -> Option<String> {
-    if !crate::settings::is_on(Key::AUTOPILOT_PUSH_RULE) || !in_autopilot_tab() {
-        return None;
-    }
-    // The default branch on origin, which the item's branch starts from; a
-    // target, the remote branch it tracks. With no remote the landing moves
-    // a local branch, which needs no rule.
-    match target {
-        Some(target) => {
-            tracked(root, target)?;
-        }
-        None => {
-            start.strip_prefix("refs/remotes/origin/")?;
-        }
-    }
-    let lands_direct =
-        crate::repos::landing_for(path).is_ok_and(|l| l.lands == crate::repos::Way::Direct);
-    lands_direct.then(push_settings)
-}
-
-/// Claude Code's settings allowing `switchboard land-lock push`, the
-/// command queue-and-clean's step 9 runs, exactly so, and nothing else:
-/// no `git push`, and not its `--asked` form, which pushes past its gate.
-pub(crate) fn push_settings() -> String {
-    serde_json::json!({
-        "permissions": { "allow": ["Bash(switchboard land-lock push)"] }
-    })
-    .to_string()
 }
 
 /// What every tab autopilot opens is told first, from any source: look
@@ -736,14 +657,6 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_allow_the_landing_command_and_no_git_push() {
-        assert_eq!(
-            push_settings(),
-            r#"{"permissions":{"allow":["Bash(switchboard land-lock push)"]}}"#
-        );
-    }
-
-    #[test]
     fn a_stale_origin_head_follows_the_default_branch_landing_names() {
         let dir = crate::mux::socket::testing::TempDir::new();
         let origin = dir.path().join("origin.git");
@@ -767,8 +680,8 @@ mod tests {
         point_origin_head_at(&clone, "main").unwrap();
         let start = worktree::default_start(&clone, "test").unwrap();
         assert_eq!(start, "refs/remotes/origin/main");
-        // What push_rule allows the push to, and landing's answer without
-        // GitHub, now agree with it.
+        // Where the item starts, and landing's answer without GitHub, now
+        // agree with it.
         assert_eq!(start.strip_prefix("refs/remotes/origin/"), Some("main"));
         assert_eq!(
             crate::tabs::git::default_branch(&clone.join(".git")).as_deref(),

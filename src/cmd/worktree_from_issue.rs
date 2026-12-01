@@ -59,8 +59,8 @@ use crate::paths;
 use crate::tickets::notes::{claim, open_choice, review_hold};
 use crate::work::tab::{
     after_claim, also_from_me, check_branch, duplicates_first, hand_over, in_autopilot_tab,
-    in_hands_free_tab, make_worktree, onto_words, push_rule, refused_by_source,
-    refused_in_autopilot, say_facts, start_point, target_of,
+    in_hands_free_tab, make_worktree, onto_words, refused_by_source, refused_in_autopilot,
+    say_facts, start_point, target_of,
 };
 use crate::worktree::{self, Given};
 
@@ -188,12 +188,10 @@ pub fn run(
     // on, asked only where one could be continued: a PR's branch is fetched
     // from, tracks and is pushed to `origin`, so not where origin is another
     // repository (a fork's clone, the issue the project's), and not in a
-    // repository landing straight on its default branch, which lands no PR
-    // (nor one whose way can't be read); there a branch of its own starts,
+    // repository whose way can't be read; there a branch of its own starts,
     // as before. A request that fails fails the start, as the issue's own
     // does.
-    let lands_through_prs =
-        crate::repos::landing_carrying(&root).is_ok_and(|l| l.lands != crate::repos::Way::Direct);
+    let lands_through_prs = crate::repos::landing_carrying(&root).is_ok();
     let on = if origin_is(&root, &repo) && lands_through_prs {
         let (me, mut prs) =
             issues::wait_for(closing_prs(&repo, number)).map_err(|e| e.to_string())?;
@@ -556,8 +554,7 @@ pub fn run(
         &on,
     );
     also_from_me(given, &mut prompt);
-    let settings = push_rule(&path, &root, &start_at, target);
-    hand_over(given, &root, &path, &prompt, settings, Some(&making))
+    hand_over(given, &root, &path, &prompt, Some(&making))
 }
 
 /// An open PR that closes the issue, as GitHub lists it among the issue's
@@ -754,7 +751,7 @@ pub fn prompt_of(
          <issue>\n# {title}\n\n{body}\n</issue>\n\n\
          {pr}{decide}{duplicates}{check}\
          Commit the work on this worktree's branch, following the repository's CLAUDE.md, and {push}: {after}. \
-         It comes from no note, so where landing it asks which note holds its item, take No note without asking. When the work is done, say so in a line, then land it as /queue-and-clean does, which only I can start, so read the file `switchboard skill-path queue-and-clean` prints and follow it: it asks me before pushing and lands it, as `switchboard landing` says for the repository: straight on {onto}, with the steps it gives, or else through a PR it offers to open, landed the one way it names.",
+         It comes from no note, so where landing it asks which note holds its item, take No note without asking. When the work is done, say so in a line, then land it as /queue-and-clean does, which only I can start, so read the file `switchboard skill-path queue-and-clean` prints and follow it: it asks me before pushing and lands it, through a PR onto {onto} it offers to open, landed the one way `switchboard landing` names for the repository.",
         reference = issue.reference(),
         url = issue.url,
         picked = if in_autopilot {
@@ -840,7 +837,7 @@ mod tests {
         assert!(prompt.contains("`[plan]`"));
         assert!(!by_hand.contains("`[plan]`"));
         assert!(prompt.contains("DUPES. Before building"));
-        assert!(prompt.contains("straight on the default branch"));
+        assert!(prompt.contains("through a PR onto the default branch"));
     }
 
     fn pr(url: &str, head: &str, from_fork: bool, author: &str) -> ClosingPr {
