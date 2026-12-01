@@ -624,7 +624,11 @@ mod tests {
         let mode = Mode::read(&dir);
         assert!(mode.paused, "paused until resumed");
         assert_eq!(mode.said, TARGET_GONE);
-        Mode::update(&dir, |m| m.paused = false).unwrap();
+        Mode::update(&dir, |m| {
+            super::super::line::apply(&super::super::line::Act::Resume, m);
+        })
+        .unwrap();
+        assert_eq!(Mode::read(&dir).said, "", "resumed, it says nothing of it");
         let written = util::read_json(Mode::file(&dir)).unwrap();
         assert!(written.get("target").is_none(), "the target dropped");
         assert!(!Mode::read(&dir).paused, "resumed, it stays so");

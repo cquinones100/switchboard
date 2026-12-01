@@ -366,6 +366,7 @@ pub fn apply(act: &Act, mode: &mut Mode) -> Option<String> {
         Act::Resume => {
             mode.paused = false;
             mode.paused_at = 0;
+            mode.said = super::pilot::unsay(&mode.said, super::mode::TARGET_GONE);
             "Resumed".to_string()
         }
         Act::Skip(text) => {
