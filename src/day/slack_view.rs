@@ -86,7 +86,7 @@ impl MissionView for SlackView {
 
     /// Its conversations move up as new messages come, and it shows only
     /// the chosen one's section.
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 

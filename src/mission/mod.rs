@@ -87,6 +87,7 @@ pub mod keys_view;
 pub mod landing_view;
 pub mod mission_view;
 pub mod nav;
+pub mod notifications_view;
 pub mod pane_search;
 pub mod remind;
 pub mod remind_box;
@@ -124,10 +125,11 @@ use crate::ui::{Look, Overlay, Step, Theme};
 
 #[cfg(feature = "phone")]
 pub(crate) use ci_view::with_check;
+pub use notifications_view::NoticeLook;
+pub(crate) use serve::Notice;
 pub use serve::Opening;
 pub(crate) use serve::TabMenuFrom;
 pub(crate) use serve::{Finish, Ran};
-pub(crate) use serve::{Notice, NoticeLook};
 pub use views::{Group, Revived, Scope, View, ViewId, Worktree};
 
 /// Where Tab has put the focus: a group's name or a view's

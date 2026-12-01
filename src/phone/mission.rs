@@ -25,7 +25,7 @@ use tokio::sync::oneshot;
 use crate::items::Item;
 use crate::mission::choices::{self, Do};
 use crate::mission::view_acts;
-use crate::mission::views::{View, ViewId};
+use crate::mission::views::View;
 use crate::mission::{Finish, Notice, NoticeLook, Ran, with_check};
 use crate::mux::input::{Key, KeyCode, Mods};
 use crate::mux::server::{Answer, Opened, Reply, Server};
@@ -146,7 +146,7 @@ impl Server {
     /// puts away: a notification's as mission control opens its row
     /// (`notice_row_menu`), none for a row it opens no menu for.
     fn phone_menu(&self, view: &View, item: &Item) -> (Vec<choices::Choice>, Notice) {
-        if view.id == ViewId::NOTIFICATIONS {
+        if view.id == crate::mission::notifications_view::ID {
             return self.notice_row_menu(item).unwrap_or_default();
         }
         let menu = Self::phone_menu_item(view, item);

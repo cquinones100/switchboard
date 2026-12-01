@@ -73,7 +73,7 @@ pub struct Asking<'a> {
     pub picker: bool,
     /// The views a client keeps while it shows them (`stays_while_shown`).
     pub kept: &'a [ViewId],
-    pub look: &'a super::serve::NoticeLook,
+    pub look: &'a super::notifications_view::NoticeLook,
     /// The Landing view's data, worked out once for it and Autopilot's.
     pub landing: std::cell::OnceCell<Option<ViewData>>,
 }
@@ -160,7 +160,7 @@ pub trait MissionView: Sync {
         false
     }
     /// Whether the cursor follows the chosen item as its rows move.
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         false
     }
     /// Its items put in the order a client shows them, by what that
@@ -292,6 +292,53 @@ pub trait MissionView: Sync {
     fn enter(&self, _s: &mut Server, _client: ClientId, _m: &Mission, _item: &Item) -> bool {
         false
     }
+    /// Its items' menus among the items it shows (`item_choices` where
+    /// those don't matter).
+    fn item_choices_among(&self, item: &Item, _shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice> {
+        self.item_choices(item, ctx)
+    }
+    /// What an item's menu is opened among, from what the server holds,
+    /// in place of what the view shows.
+    fn menu_among(&self, _s: &Server, _shown: &[Item]) -> Option<Vec<Item>> {
+        None
+    }
+    /// Its item's menu's title.
+    fn menu_title(&self, item: &Item) -> String {
+        item.title.clone()
+    }
+    /// The notification its item's menu is for, put away after it.
+    fn menu_notice(&self, _item: &Item) -> super::serve::Notice {
+        None
+    }
+    /// How many it holds, for the list of views' menu, where that isn't
+    /// its rows but its headings.
+    fn held(&self, _v: &View) -> Option<usize> {
+        None
+    }
+    /// Whether its chosen row is found again by its source and occurrence,
+    /// a heading standing for it once a fold hides it, and it starts at its
+    /// top when brought to the front (`at_top`).
+    fn chosen_by_source(&self) -> bool {
+        false
+    }
+    /// Where the cursor goes once the view is brought to the front and its
+    /// rows are in (`Mission::at_top`).
+    fn at_top(&self, _m: &mut Mission) {}
+    /// Whether `j` and `k` wrap round off its ends.
+    fn wraps(&self) -> bool {
+        false
+    }
+    /// What clearing its filter with Esc does to its cursor.
+    fn filter_cleared(&self, _m: &mut Mission) {}
+    /// When a row of its plain list happened, at the row's end, where it
+    /// says it its own way (`now` the time, `cols` the list's width).
+    fn row_when(&self, _item: &Item, _now: &jiff::Zoned, _cols: usize) -> Option<String> {
+        None
+    }
+    /// Whether `rows_in_list` draws its rows even with none.
+    fn rows_when_empty(&self) -> bool {
+        false
+    }
     /// Its items' menus, with the tabs and settings they offer from.
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice>;
     /// What its item's menu shows above its choices.
@@ -374,6 +421,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &crate::autopilot::mission_view::AutopilotView,
         &super::board_view::PrsView,
         &super::board_view::TicketsView,
+        &super::notifications_view::NotificationsView,
     ]
 }
 

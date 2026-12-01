@@ -93,7 +93,7 @@ impl MissionView for RoutinesView {
         true
     }
 
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 

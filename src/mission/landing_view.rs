@@ -77,7 +77,7 @@ impl MissionView for LandingView {
     }
 
     /// Its waiters by their place in the queue.
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 

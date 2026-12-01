@@ -691,7 +691,7 @@ pub(crate) fn target_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
 pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice> {
     let mut out;
     if let Some(own) = super::mission_view::of(*view) {
-        return own.item_choices(item, ctx);
+        return own.item_choices_among(item, shown, ctx);
     }
     match *view {
         // A row of Reopen (boards 71 to 74): a closed tab reopened where it
@@ -745,7 +745,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
             }
             out.extend(copy);
         }
-        ViewId::NOTIFICATIONS => return notice_choices(item, shown, ctx),
 
         _ => out = target_choices(item, ctx),
     }
@@ -916,33 +915,7 @@ pub fn dismiss_all(shown: &[Item]) -> Option<Do> {
 pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
     let body = match *view {
         id if let Some(own) = super::mission_view::of(id) => own.body(item).unwrap_or_default(),
-        ViewId::NOTIFICATIONS => {
-            let (source, id) = notice_of(item);
-            let mut own = item.clone();
-            own.id = id;
-            return match notices::view_of(&source) {
-                // A failing branch's and a failed routine's why, a PR's
-                // title and who did what on a ticket, which their views show
-                // in a pane of their own rather than a box, and which a
-                // source's line in the sidebar may cut.
-                // A meeting's tickets alone: its lines say what its own
-                // Enter did in the sidebar, which isn't this menu's first.
-                Some(view)
-                    if let Some(body) =
-                        super::mission_view::of(view).and_then(|own| own.notice_body(item)) =>
-                {
-                    Some(body).filter(|b| !b.is_empty())
-                }
 
-                Some(view)
-                    if super::mission_view::of(view).is_some_and(|own| own.notice_whole()) =>
-                {
-                    Some(whole(item)).filter(|b| !b.is_empty())
-                }
-                Some(view) => item_body(&view, &notices::as_its_view_has_it(&source, &own)),
-                None => Some(whole(item)).filter(|b| !b.is_empty()),
-            };
-        }
         _ => String::new(),
     };
     Some(body).filter(|b| !b.is_empty())
@@ -951,12 +924,7 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
 /// The Slack message, or reminder, an item's menu marks seen whatever is
 /// picked in it: the Slack view's item, or its notification.
 pub fn is_slack_message(view: &ViewId, item: &Item) -> bool {
-    let of = match *view {
-        ViewId::NOTIFICATIONS => notices::view_of(&notice_of(item).0),
-        id => Some(id),
-    };
-    of.and_then(super::mission_view::of)
-        .is_some_and(|own| own.marks_seen(item))
+    super::mission_view::of(*view).is_some_and(|own| own.marks_seen(item))
 }
 
 /// What a notification's menu puts away after whatever is picked in it:
@@ -1962,28 +1930,31 @@ mod tests {
         assert_eq!(item_body(&crate::day::slack_view::ID, &message), whole);
         let mut notice = message.clone();
         notice.id = "slack\tD1:1.5".into();
-        assert_eq!(item_body(&ViewId::NOTIFICATIONS, &notice), whole);
+        assert_eq!(
+            item_body(&crate::mission::notifications_view::ID, &notice),
+            whole
+        );
         // The Inbox shows nothing above an item's menu, but its
         // notification, whose words a source's line may cut, shows them.
         let inbox = Item::new("inbox\tn1", "AB-3 Do it").detail("Ada: a comment");
         assert_eq!(item_body(&crate::mission::inbox_view::ID, &inbox), None);
         assert_eq!(
-            item_body(&ViewId::NOTIFICATIONS, &inbox).as_deref(),
+            item_body(&crate::mission::notifications_view::ID, &inbox).as_deref(),
             Some("Ada: a comment")
         );
         // One no view lists is read here alone.
         let mut closed = Item::new("landed\tabc", "Landed: Make the thing");
         closed.lines = vec!["Closed by autopilot once it landed".into()];
         assert_eq!(
-            item_body(&ViewId::NOTIFICATIONS, &closed).as_deref(),
+            item_body(&crate::mission::notifications_view::ID, &closed).as_deref(),
             Some("Closed by autopilot once it landed")
         );
         assert!(is_slack_message(
-            &ViewId::NOTIFICATIONS,
+            &crate::mission::notifications_view::ID,
             &Item::new("slack\tD1:1.5", "DM").data(json!({ "message": {} }))
         ));
         assert!(!is_slack_message(
-            &ViewId::NOTIFICATIONS,
+            &crate::mission::notifications_view::ID,
             &Item::new("inbox\tn1", "AB-3").data(json!({ "message": {} }))
         ));
     }

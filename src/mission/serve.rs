@@ -39,6 +39,7 @@ use super::busy::Busy;
 use super::choices::{self, Choice, Ctx, Do};
 
 use super::mission_view;
+use super::notifications_view::{self, NoticeLook};
 use super::remind;
 use super::views::{self, Scope, View, ViewId};
 use super::{After, Focus, Jump, Mission, MissionEvent, Pane, Snapshot, Spot};
@@ -162,8 +163,6 @@ fn searches_panes(m: &Mission, text: &str) -> bool {
 enum ViewAct {
     /// What it does over all the view shows (`view_acts`).
     Whole(super::view_acts::Whole),
-    /// The Notifications view narrowed to a kind, by its key (1 all).
-    Kind(usize),
 
     /// Autopilot's own menu.
     Autopilot,
@@ -171,21 +170,10 @@ enum ViewAct {
     /// The view's pane beside shown in the list's place, or put away, as
     /// `i` does.
     Alone,
-    /// A day of the Notifications history unfolded.
-    Unfold(String),
-    /// A source of the Notifications view folded to its heading, or
-    /// unfolded.
-    FoldGroup(String, bool),
-    /// Every notification of a source the sidebar shows dismissed, after a
-    /// yes, while they are still the ones its menu opened on (their words,
-    /// `notice_group_words`).
-    DismissGroup(String, Vec<String>),
 
     /// One of a view's own options (`MissionView::view_acts`).
     Own(ViewId, &'static str),
-    /// Every notification the sidebar shows put away, as dismissing each
-    /// alone would.
-    DismissShown,
+
     /// A plugin's view asked again.
     AskAgain(String),
     ViewsAtOnce,
@@ -214,27 +202,6 @@ pub(crate) enum TabMenuFrom {
     SidebarGo,
 }
 
-/// A kept notification's `Notice`: put away after only while the sidebar
-/// still shows it.
-fn kept_notice(item: &Item) -> Notice {
-    notice_for(item, super::history::shown(item))
-}
-
-/// The notification a menu of the Notifications view is for, put away
-/// after what is picked when `dismiss` says so and its kind is one
-/// dismissing puts away (`choices::dismisses`): a suggestion is recorded
-/// too, though its own choices say what becomes of it.
-fn notice_for(item: &Item, dismiss: bool) -> Notice {
-    let (source, id) = choices::notice_of(item);
-    if source.is_empty() {
-        return None;
-    }
-    let dismiss = dismiss && choices::dismisses(item).is_some();
-    let mut own = item.clone();
-    own.id = id;
-    Some((source, own, dismiss))
-}
-
 /// How a notification is put away after what was picked from its menu
 /// (`Server::pick_before`, `pick_after`): `dismissed` when the pick put it
 /// away itself, `leaves_it` when the pick leaves it where it is.
@@ -255,100 +222,6 @@ pub enum Ran {
 /// The server's part of an `OffTask`, once its work is done: what it says.
 pub(crate) type Finish = Box<dyn FnOnce(&mut dyn crate::mux::part::Ctx) -> String + Send>;
 
-/// Whether a row of the Notifications view's history is a notification,
-/// not a day's heading or a fold.
-fn is_a_notice(item: &Item) -> bool {
-    super::history::notice_of(item).is_some()
-}
-
-/// How a client looks at the Notifications view, for its rows: the kind
-/// its keycaps chose, the days it unfolded, and how many rows fit before a
-/// day folds.
-pub struct NoticeLook {
-    kind: usize,
-    unfolded: std::collections::HashSet<String>,
-    screenful: usize,
-    /// A filter's text is on, which looks through every source, folded or
-    /// not.
-    whole: bool,
-    /// Whether the Notifications view is in front (or a cell of several
-    /// views at once): else its rows are only counted, not copied whole.
-    shown: bool,
-    /// That filter's text, which the list by source keeps only the matches
-    /// of before it orders the sources, so they stand by their newest
-    /// match.
-    text: String,
-    /// How many of the newest notifications the list by source holds: a
-    /// phone's screenful for the phone, every one in mission control.
-    most: usize,
-}
-
-impl NoticeLook {
-    /// The rows its own filter finds, all of them with none on.
-    fn matches(&self, mut rows: Vec<Item>) -> Vec<Item> {
-        if !self.whole || self.text.trim().is_empty() {
-            return rows;
-        }
-        // What a sub-heading names it by (a repository's whole name, a
-        // conversation) is found by a filter too.
-        for row in &mut rows {
-            let source = row.id.split_once('\t').map_or("", |(s, _)| s).to_string();
-            // (The name a sub-heading shows, of a row in a part, never an id
-            // it groups by: a Slack row's place, else nothing.)
-            let in_a_part = crate::sidebar::notices::part_of(&source, row).is_some();
-            let part = match source.as_str() {
-                _ if !in_a_part => String::new(),
-                "slack" => row
-                    .data
-                    .get("where")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                _ => crate::sidebar::notices::part_name(&source, row).unwrap_or_default(),
-            };
-            if part.is_empty() || !row.data.is_object() {
-                continue;
-            }
-            let had = row
-                .data
-                .get("search")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            row.data["search"] = serde_json::Value::String(format!("{had} {part}"));
-        }
-        let words = views::Words::new(&self.text.trim().to_lowercase());
-        rows.into_iter()
-            .filter(|r| words.find(&views::search_text(r)))
-            .collect()
-    }
-}
-
-/// A notification's title as its menu says it: a meeting's without the
-/// sidebar's hint that Enter joins it, which isn't this menu's first choice.
-fn menu_title(item: &Item) -> String {
-    if item.id.starts_with("meeting\t") {
-        crate::sidebar::notices::without_join_hint(&item.title)
-    } else {
-        item.title.clone()
-    }
-}
-
-/// A notification as a dismissal question asked about it, so one changed
-/// in place under its id counts as changed.
-fn notice_words(item: &Item) -> String {
-    // What it says, when and what it leads to, but not its data, which a
-    // source fills in after listing it (a Slack thread's replies), nor a
-    // meeting's title, which counts down the minutes to it: neither is a
-    // change to what was asked about.
-    let mut item = item.clone();
-    item.data = serde_json::Value::Null;
-    if item.id.starts_with("meeting\t") {
-        item.title.clear();
-        item.lines.clear();
-    }
-    serde_json::to_string(&item).unwrap_or_default()
-}
-
 /// A view opened by name takes the keys: Tab's focus, wherever it was,
 /// goes to its list, and what was being typed (a filter, the views'
 /// filter, a view's name after v) ends, a filter's text kept.
@@ -361,22 +234,6 @@ fn take_keys(m: &mut Mission) {
     m.jump = None;
     if m.focus.is_some() {
         m.focus = Some(Focus::Item);
-    }
-}
-
-impl NoticeLook {
-    /// Every kind, no day unfolded, and `screenful` rows before a day
-    /// folds: how a client with no keycaps of its own (the phone) looks.
-    pub(crate) fn every(screenful: usize) -> NoticeLook {
-        NoticeLook {
-            kind: 0,
-            unfolded: Default::default(),
-            screenful,
-            whole: true,
-            shown: true,
-            text: String::new(),
-            most: screenful,
-        }
     }
 }
 
@@ -917,24 +774,7 @@ impl Server {
         // opening on it, doesn't vanish under you once it has nothing.
         let mut kept = m.kept.clone();
         kept.extend(shown_staying(&m));
-        let look = NoticeLook {
-            kind: m.notice_kind,
-            unfolded: m.unfolded.clone(),
-            // A text filter looks through every day, folded or not.
-            screenful: if text.is_empty() {
-                (m.laid().1 as usize).saturating_sub(8).max(6)
-            } else {
-                usize::MAX
-            },
-            // Only a filter that is this view's own: one typed in a view
-            // shown beside it leaves its folds.
-            whole: !text.is_empty()
-                && (m.grid.is_none() || m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)),
-            shown: m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
-                || m.grid_has("notifications"),
-            text: text.clone(),
-            most: usize::MAX,
-        };
+        let look = NoticeLook::of(&m, &text);
         let mut all = self.mission_views(m.scope.is_some(), &kept, &look);
         for own in mission_view::all() {
             own.gathered(&mut m, &all);
@@ -997,17 +837,7 @@ impl Server {
         // their time, Landing its waiters by their place in the queue, and
         // Reopen its rows by when, so a row coming in moves them: the cursor
         // follows the chosen one (`MissionView::follows_chosen`).
-        let typing_filter = m.filter.as_ref().is_some_and(|f| f.is_open());
-        let follows = |id: &ViewId| {
-            mission_view::of(*id).is_some_and(|own| own.follows_chosen())
-                // By source, a new notification reorders the sources: the
-                // cursor stays on its heading or its notification.
-                // (Not while its filter is typed, each letter of which
-                // starts the list again from the first row it finds.)
-                || *id == ViewId::NOTIFICATIONS
-                    && settings::is_on(settings::Key::NOTICES_GROUPED)
-                    && !typing_filter
-        };
+        let follows = |id: &ViewId| mission_view::of(*id).is_some_and(|own| own.follows_chosen(&m));
         // What the view in front keeps of the client's choice.
         let front = m.current().and_then(|v| mission_view::of(v.id));
         let kept = front.and_then(|own| own.before_prepare(&m));
@@ -1018,7 +848,9 @@ impl Server {
         // filter just changed: its newest is chosen in the new list.)
         let pilot_chosen = followed
             .as_ref()
-            .filter(|id| !(m.at_top && **id == ViewId::NOTIFICATIONS))
+            .filter(|id| {
+                !(m.at_top && mission_view::of(**id).is_some_and(|own| own.chosen_by_source()))
+            })
             .and_then(|_| m.chosen_item())
             // (Not a heading of a filtered list, which the cursor only
             // stands on once the filter's Esc has put it back at the top.)
@@ -1034,7 +866,11 @@ impl Server {
         // for it once a fold hides its row.
         let chosen_source = pilot_chosen
             .as_ref()
-            .filter(|_| followed == Some(ViewId::NOTIFICATIONS))
+            .filter(|_| {
+                followed
+                    .and_then(mission_view::of)
+                    .is_some_and(|own| own.chosen_by_source())
+            })
             .and_then(|_| m.chosen_item())
             // (Its heading's too, which goes with its last notification.)
             .filter(|i| !super::history::is_part(i))
@@ -1271,10 +1107,7 @@ impl Server {
     pub(crate) fn mission_view_list(
         &mut self,
     ) -> Vec<(views::Group, String, Option<String>, usize)> {
-        let look = NoticeLook {
-            shown: false,
-            ..NoticeLook::every(usize::MAX)
-        };
+        let look = NoticeLook::counted();
         let all = self.mission_views(false, &[], &look);
         views::groups(&all)
             .into_iter()
@@ -1284,9 +1117,8 @@ impl Server {
                 Some(v) => {
                     // Notifications by source: its sources' counts, a folded
                     // one's too.
-                    let rows = (v.id == ViewId::NOTIFICATIONS)
-                        .then(|| super::history::held(&v.data.items))
-                        .flatten()
+                    let rows = mission_view::of(v.id)
+                        .and_then(|own| own.held(v))
                         .unwrap_or_else(|| {
                             v.data.items.iter().filter(|i| !views::is_header(i)).count()
                         });
@@ -1318,7 +1150,6 @@ impl Server {
         kept: &[ViewId],
         look: &NoticeLook,
     ) -> Vec<View> {
-        let on = settings::is_on;
         let mut out: Vec<View> = Vec::new();
         let view = |id: ViewId, title: &str, data: ViewData, loaded: bool| View {
             id,
@@ -1326,92 +1157,6 @@ impl Server {
             data,
             loaded,
         };
-        if Self::notice_history_on() {
-            let entries = self.notice_history.newest_first();
-            let tz = jiff::tz::TimeZone::system();
-            let today = util::local_now().date();
-            let kind = crate::sidebar::history::Kind::of_key(look.kind);
-            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                super::history::grouped(
-                    look.matches(
-                        entries
-                            .iter()
-                            // Every kind: by source, the headings take the
-                            // kinds' place.
-                            .take(look.most)
-                            .map(|e| {
-                                // A folded source's rows only counted, so
-                                // not copied whole (a filter folds none).
-                                let group = crate::sidebar::notices::group_name(&e.source);
-                                let mut row = if !look.shown && look.text.trim().is_empty()
-                                    || !look.whole && self.mission.notice_folded.contains(group)
-                                {
-                                    super::history::folded_row_of(e)
-                                } else {
-                                    super::history::row_of(e)
-                                };
-                                // One still shown whose words changed since
-                                // it came ranks by the change, as the
-                                // sidebar has it.
-                                let changed = self
-                                    .notice_changed
-                                    .get(&(e.source.clone(), e.id.clone()))
-                                    .and_then(|(_, _, changed)| *changed);
-                                if let Some(changed) = changed
-                                    && e.sidebar == Sidebar::Shown
-                                    && changed > e.at
-                                {
-                                    row.time = Some(changed);
-                                }
-                                row
-                            })
-                            .collect(),
-                    ),
-                    &self.mission.notice_folded,
-                    look.whole,
-                )
-            } else {
-                super::history::rows(&entries, kind, &look.unfolded, today, &tz, look.screenful)
-            };
-            let data = ViewData {
-                items,
-                empty: Some("No notifications in the last two weeks.".into()),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
-        } else if on(settings::Key::SIDEBAR_NOTIFICATIONS) {
-            // One by one, in the order of their kinds, as the sidebar and
-            // the Notifications window have them.
-            let me = &*self;
-            let items: Vec<Item> = me
-                .notice_lists()
-                .into_iter()
-                .flat_map(|(source, items)| {
-                    items.iter().map(move |i| {
-                        let mut item = me.notice_dated(source, i);
-                        item.id = format!("{source}\t{}", i.id);
-                        item
-                    })
-                })
-                .collect();
-            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                super::history::grouped(
-                    look.matches(items),
-                    &self.mission.notice_folded,
-                    look.whole,
-                )
-            } else {
-                items
-            };
-            let data = ViewData {
-                items,
-                empty: Some("No notifications.".into()),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
-        }
         // M-j's picker lists the Work map's open tabs.
         if picker {
             let data = ViewData {
@@ -2110,8 +1855,8 @@ impl Server {
                 show_view(m, v);
                 return;
             }
-            Some(Focus::Kind(key)) if press && notice_board(m) => {
-                choose_kind(m, key);
+            Some(Focus::Kind(key)) if press && notifications_view::kinds_shown(m) => {
+                notifications_view::choose_kind(m, key);
                 return;
             }
             Some(Focus::Filter) if press => k = Key::new(KeyCode::Char('/'), Mods::NONE),
@@ -2230,13 +1975,8 @@ impl Server {
             KeyCode::Esc if m.filter.is_some() => {
                 // Esc clears a filter before it closes mission control.
                 m.filter = None;
-                // The Notifications view by source from its top again, on
-                // its first notification, as a filter's edit leaves it.
-                if m.snap.notices_grouped
-                    && m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
-                {
-                    m.cursor = 0;
-                    m.at_top = true;
+                if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                    own.filter_cleared(m);
                 }
             }
             KeyCode::Esc => self.mission_close_from(client, m),
@@ -2252,7 +1992,7 @@ impl Server {
                 }
             }
             KeyCode::Char('v') if none => m.jump = Some(Jump::default()),
-            KeyCode::Enter if notice_history_here(m) => self.notice_enter(client, m),
+
             // The shelf folded to its labels opens on one, and
             // Other repos on its own.
             KeyCode::Enter if shelf_label_chosen(m) || repos_label_chosen(m) => {
@@ -2908,15 +2648,7 @@ impl Server {
         {
             return;
         }
-        if view.id == ViewId::NOTIFICATIONS
-            && let Some(group) = super::history::group_heading(&item)
-        {
-            self.notice_group_menu(client, group, &item);
-            return;
-        }
-        if views::is_header(&item)
-            || (view.id == ViewId::NOTIFICATIONS && super::history::is_part(&item))
-        {
+        if views::is_header(&item) {
             return;
         }
         let item = match mission_view::of(view.id) {
@@ -2935,7 +2667,13 @@ impl Server {
     /// An item's menu in a view, with what the view shows of the item above
     /// its choices (`choices::item_body`): the one box the Slack view, the
     /// Notifications view and the Notifications window draw for an item.
-    fn item_menu(&mut self, client: ClientId, view: &ViewId, item: Item, shown: &[Item]) {
+    pub(crate) fn item_menu(
+        &mut self,
+        client: ClientId,
+        view: &ViewId,
+        item: Item,
+        shown: &[Item],
+    ) {
         let list = self.item_choices(view, &item, shown);
         if list.is_empty() {
             return;
@@ -2948,14 +2686,8 @@ impl Server {
         // A Slack message acted on, whatever was picked, is seen.
         let seen = choices::is_slack_message(view, &item);
         // A notification is dismissed after whatever is picked in its menu.
-        let notice = (*view == ViewId::NOTIFICATIONS)
-            .then(|| notice_for(&item, true))
-            .flatten();
-        let title = if *view == ViewId::NOTIFICATIONS {
-            menu_title(&item)
-        } else {
-            item.title.clone()
-        };
+        let notice = own.and_then(|own| own.menu_notice(&item));
+        let title = own.map_or_else(|| item.title.clone(), |own| own.menu_title(&item));
         // A calendar event's choices keep their keys, unshown (board 54).
         let keyed = mission_view::of(*view).is_some_and(|own| own.menu_keyed());
         self.mission_menu(
@@ -3010,31 +2742,13 @@ impl Server {
             shows: &shows,
         };
 
-        // A notification's menu dismisses every one the sidebar shows, as
-        // the view's own menu does, whatever the view lists beside it.
-        let notices;
-        let shown = if *view == ViewId::NOTIFICATIONS {
-            notices = self.sidebar_notice_items();
-            &notices[..]
-        } else {
-            shown
-        };
+        let among = mission_view::of(*view).and_then(|own| own.menu_among(self, shown));
+        let shown = among.as_deref().unwrap_or(shown);
         let mut list = choices::item_choices(view, item, shown, &ctx);
         // A message with a picture or video in its thread plays it, in the
         // Slack view and in its notification's menu alike, after opening it.
         if let Some(own) = mission_view::of(*view) {
             own.menu_more(self, item, &mut list);
-        } else if *view == ViewId::NOTIFICATIONS && choices::is_slack_message(view, item) {
-            let (source, id) = choices::notice_of(item);
-            let mut own = item.clone();
-            own.id = id;
-            let message = crate::sidebar::notices::as_its_view_has_it(&source, &own);
-            mission_view::MissionView::menu_more(
-                &crate::day::slack_view::SlackView,
-                self,
-                &message,
-                &mut list,
-            );
         }
         list
     }
@@ -3076,27 +2790,6 @@ impl Server {
                     add("Every repository", ViewAct::EveryRepo);
                 }
             }
-            Some(ViewId::NOTIFICATIONS) => {
-                use crate::sidebar::history::Kind;
-                add("Dismiss every notification shown", ViewAct::DismissShown);
-                // The view lists only what the sidebar shows, or by source,
-                // whose headings take the kinds' place: no kinds.
-                if m.snap.notice_counts.is_none() || m.snap.notices_grouped {
-                } else {
-                    for key in 1..=7 {
-                        let name = Kind::of_key(key).map_or("All", Kind::name);
-                        let label = if key == 1 {
-                            "Show every kind".to_string()
-                        } else {
-                            format!("Show only {name}")
-                        };
-                        if key != m.notice_kind {
-                            add(&label, ViewAct::Kind(key));
-                        }
-                    }
-                }
-            }
-
             Some(id) if let Some(name) = id.plugin_name() => {
                 add("Ask it again", ViewAct::AskAgain(name.to_string()));
             }
@@ -3245,16 +2938,6 @@ impl Server {
             .collect()
     }
 
-    /// A menu of one choice over mission control, done as a view's is.
-    fn small_view_menu(&mut self, client: ClientId, title: &str, label: &str, act: ViewAct) {
-        let menu = Menu::new(title.to_string(), vec![MenuOption::new(label)]);
-        self.choose(client, menu, move |server, client, chose| {
-            if chose == Some(0) {
-                server.view_act(client, act);
-            }
-        });
-    }
-
     /// What was picked in a view's menu, done on mission control once it
     /// is back in its overlay.
     fn view_act(&mut self, client: ClientId, act: ViewAct) {
@@ -3266,69 +2949,6 @@ impl Server {
                     own.view_act(self, client, act);
                     self.mission_prepare(client);
                     self.mission_redraw();
-                }
-                return;
-            }
-            ViewAct::DismissGroup(group, opened_on) => {
-                let Some(Do::DismissAll(every_one)) =
-                    choices::dismiss_all(&self.notice_group_shown(&group))
-                else {
-                    self.mission_note(client, format!("Nothing of {group} to dismiss."));
-                    return;
-                };
-                let n = every_one.len();
-                let s = if n == 1 { "" } else { "s" };
-                // What it leaves, a suggestion being put away from its own
-                // menu, so the sidebar's count and the question's agree.
-                let left = self.notice_group_shown(&group).len().saturating_sub(n);
-                let kept = match left {
-                    0 => String::new(),
-                    1 => " Its suggestion stays.".to_string(),
-                    _ => format!(" Its {left} suggestions stay."),
-                };
-                // What was asked about, its words and time too, which a yes
-                // dismisses only while it is still what the source shows;
-                // else it dismisses nothing, so a change is seen first.
-                let asked = self.notice_group_words(&group);
-                // Changed since its menu opened: the menu described others.
-                if asked != opened_on {
-                    self.say(
-                        Some(client),
-                        &format!("{group} changed while its menu was open: nothing dismissed."),
-                    );
-                    return;
-                }
-                self.ask(
-                    client,
-                    Confirm::new(format!("Dismiss {n} notification{s} in {group}?{kept}")),
-                    move |server, client, yes| {
-                        if !yes {
-                            return;
-                        }
-                        // Dismissed as the source holds them now, by what a
-                        // refresh filled in since (a Slack thread's root).
-                        let now = choices::dismiss_all(&server.notice_group_shown(&group));
-                        if let (true, Some(now)) = (server.notice_group_words(&group) == asked, now)
-                        {
-                            server.mission_do(client, now, "");
-                        } else {
-                            // Not what was asked about: nothing dismissed, the
-                            // change left to be seen first.
-                            server.say(
-                                Some(client),
-                                &format!(
-                                    "{group} changed while you were asked: nothing dismissed."
-                                ),
-                            );
-                        }
-                    },
-                );
-                return;
-            }
-            ViewAct::DismissShown => {
-                match choices::dismiss_all(&self.sidebar_notice_items()) {
-                    Some(all) => self.mission_do(client, all, ""),
-                    None => self.mission_note(client, "Nothing in the sidebar to dismiss."),
                 }
                 return;
             }
@@ -3350,27 +2970,7 @@ impl Server {
             return;
         };
         match act {
-            ViewAct::Kind(key) => choose_kind(&mut m, key),
-
             ViewAct::Alone => toggle_alone(&mut m),
-
-            ViewAct::FoldGroup(group, fold) => {
-                // The cursor stays on its heading, where the view lists it
-                // for every client.
-                if fold {
-                    self.mission.notice_folded.insert(group);
-                } else {
-                    self.mission.notice_folded.remove(&group);
-                }
-                // Every client's view lists it so, each taking its rows
-                // again.
-                self.mission_changed();
-            }
-            ViewAct::Unfold(day) => {
-                // On its first notification, under its heading.
-                m.unfolded.insert(day);
-                m.cursor += 1;
-            }
             ViewAct::ViewsAtOnce => {
                 self.views_at_once(client, &mut m);
             }
@@ -3397,297 +2997,6 @@ impl Server {
         self.mission_redraw();
     }
 
-    /// Mission control on its Notifications view, the cursor on the
-    /// notification `id` of `source` where the view lists it, and its menu
-    /// open over it, as the sidebar leads to it with the Notifications
-    /// window off: nothing picked yet, and never a view that doesn't show it
-    /// (its history lists what the sidebar shows only once written).
-    pub(crate) fn mission_on_notice(&mut self, client: ClientId, source: &str, id: &str) {
-        // Its source unfolded, so the view lists it.
-        if settings::is_on(settings::Key::NOTICES_GROUPED)
-            && self
-                .mission
-                .notice_folded
-                .remove(crate::sidebar::notices::group_name(source))
-        {
-            self.mission_changed();
-        }
-        self.open_mission(client, Opening::View("notifications".into()));
-        let wanted = (source.to_string(), id.to_string());
-        if let Some(m) = self.mission_mut(client)
-            && let Some(at) = m
-                .current()
-                .filter(|v| v.id == ViewId::NOTIFICATIONS)
-                .and_then(|v| {
-                    v.data
-                        .items
-                        .iter()
-                        .position(|i| choices::notice_of(i) == wanted)
-                })
-        {
-            m.cursor = at as isize;
-            m.at_top = false;
-        }
-        self.mission_redraw();
-        // A kind's row names its first notification.
-        let item = self
-            .notices
-            .get(source)
-            .and_then(|items| items.iter().find(|i| i.id == id).or(items.first()))
-            .cloned();
-        if let Some(mut item) = item {
-            item.id = format!("{source}\t{}", item.id);
-            self.notice_menu(client, item);
-        }
-    }
-
-    /// Mission control on its Notifications view, the cursor on a source's
-    /// heading where the view lists it, as the sidebar's line for that
-    /// source leads to it.
-    /// Whether the view lists that source: not one whose notifications the
-    /// history no longer keeps.
-    pub(crate) fn mission_on_notice_group(&mut self, client: ClientId, group: &str) -> bool {
-        self.open_mission(client, Opening::View("notifications".into()));
-        let mut found = false;
-        if let Some(m) = self.mission_mut(client)
-            && let Some(at) = m
-                .current()
-                .filter(|v| v.id == ViewId::NOTIFICATIONS)
-                .and_then(|v| {
-                    v.data
-                        .items
-                        .iter()
-                        .position(|i| super::history::group_heading(i) == Some(group))
-                })
-        {
-            m.cursor = at as isize;
-            m.at_top = false;
-            found = true;
-        }
-        self.mission_redraw();
-        found
-    }
-
-    /// A source's heading's menu in the Notifications view, the view opened
-    /// on it, as a right click on its line in the sidebar opens it; whether
-    /// the view lists that source.
-    pub(crate) fn mission_notice_group_menu(&mut self, client: ClientId, group: &str) -> bool {
-        if !self.mission_on_notice_group(client, group) {
-            return false;
-        }
-        let heading = self
-            .mission_mut(client)
-            .and_then(|m| m.chosen_item().cloned());
-        if let Some(heading) = heading {
-            self.notice_group_menu(client, group, &heading);
-        }
-        true
-    }
-
-    /// A notification's menu, over whatever is in front (the Notifications
-    /// window's Enter), as its row in the Notifications view opens it.
-    /// `item.id` is `<source>\t<id>`, as that view gives it.
-    pub(crate) fn notice_menu(&mut self, client: ClientId, item: Item) {
-        self.item_menu(client, &ViewId::NOTIFICATIONS, item, &[]);
-    }
-
-    /// Enter in the Notifications view's history: on a fold, its day
-    /// unfolded, the cursor on its first notification; on a notification,
-    /// its menu (`notice_menu_choices`), what Enter did before it first.
-    fn notice_enter(&mut self, client: ClientId, m: &mut Mission) {
-        let Some(item) = m.chosen_item().cloned() else {
-            return;
-        };
-        if let Some(group) = super::history::group_heading(&item) {
-            self.notice_group_menu(client, group, &item);
-            return;
-        }
-        if let Some(day) = super::history::fold_of(&item) {
-            self.small_view_menu(
-                client,
-                &item.title,
-                "Show them",
-                ViewAct::Unfold(day.to_string()),
-            );
-            return;
-        }
-        if is_a_notice(&item) {
-            self.notice_entry_menu(client, item);
-        }
-    }
-
-    /// A Notifications view row's menu and the notification it puts away,
-    /// as mission control opens it, for a menu opened with no client (the
-    /// phone): with the history on, a notification's row through
-    /// `notice_menu_choices` and `kept_notice`, none for a fold or a row
-    /// whose service is off; else the notification's own menu, put away
-    /// after what is picked.
-    #[cfg(feature = "phone")]
-    pub(crate) fn notice_row_menu(&self, item: &Item) -> Option<(Vec<Choice>, Notice)> {
-        if !Self::notice_history_on() {
-            let list = self.item_choices(&ViewId::NOTIFICATIONS, item, &[]);
-            return Some((list, notice_for(item, true)));
-        }
-        if !is_a_notice(item) {
-            return None;
-        }
-        let (source, _) = choices::notice_of(item);
-        let service = match source.as_str() {
-            "prs" => Some(settings::Key::GITHUB),
-            "inbox" => Some(settings::Key::LINEAR),
-            _ => None,
-        };
-        if service.is_some_and(|key| !settings::is_on(key)) {
-            return None;
-        }
-        Some((self.notice_menu_choices(item), kept_notice(item)))
-    }
-
-    /// The words and times of what a source's dismissal would dismiss,
-    /// sorted, since the window's order may change meanwhile: a dismissal
-    /// goes ahead only while they are what was shown.
-    fn notice_group_words(&self, group: &str) -> Vec<String> {
-        let mut words: Vec<String> = self
-            .notice_group_shown(group)
-            .into_iter()
-            .filter(|i| choices::dismisses(i).is_some())
-            .map(|i| notice_words(&i))
-            .collect();
-        words.sort();
-        words
-    }
-
-    /// Enter on a source's heading (board 116): folding it first, so Enter
-    /// twice folds it and unfolds it again, then dismissing every one of its
-    /// notifications the sidebar shows, which asks first.
-    fn notice_group_menu(&mut self, client: ClientId, group: &str, heading: &Item) {
-        let count = heading
-            .data
-            .get("count")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
-        let folded = super::history::folded(heading);
-        let shown = self.notice_group_shown(group).len();
-        let fold = if folded {
-            format!("Unfold {group}")
-        } else {
-            format!("Fold {group}")
-        };
-        // Under a filter a heading has no menu, by a key or a click: every
-        // source is listed whole there, and its dismissal would reach the
-        // notifications the filter hides.
-        if super::history::under_filter(heading) {
-            return;
-        }
-        let mut list = vec![(fold, ViewAct::FoldGroup(group.to_string(), !folded))];
-        // (Only while one of them can be: a suggestion is put away from
-        // its own menu.)
-        let words = self.notice_group_words(group);
-        if !words.is_empty() {
-            list.push((
-                format!("Dismiss every notification in {group}"),
-                ViewAct::DismissGroup(group.to_string(), words),
-            ));
-        }
-        // Then every source's, as every notification's menu ends.
-        if choices::dismiss_all(&self.sidebar_notice_items()).is_some() {
-            list.push((
-                "Dismiss every notification shown".to_string(),
-                ViewAct::DismissShown,
-            ));
-        }
-        let options: Vec<MenuOption> = list.iter().map(|(l, _)| MenuOption::new(l)).collect();
-        let s = if count == 1 { "" } else { "s" };
-        // How many the sidebar still shows and when the newest came, as
-        // board 116 says them under its title.
-        let now = util::local_now();
-        let newest = heading
-            .data
-            .get("newest")
-            .and_then(serde_json::Value::as_i64)
-            .map(|ms| crate::ui::when::notice(ms, &now))
-            .filter(|w| !w.is_empty())
-            .map(|w| format!(" · newest {w}"))
-            .unwrap_or_default();
-        let menu = Menu::new(format!("{group} · {count} notification{s}"), options)
-            .body(format!("{shown} in the sidebar{newest}"));
-        self.choose(client, menu, move |server, client, chose| {
-            let Some((_, act)) = chose.and_then(|i| list.into_iter().nth(i)) else {
-                return;
-            };
-            // A choice taken: keys typed ahead after it are dropped, so the
-            // question it opens isn't answered unseen.
-            if let Some(at) = server.clients.get_mut(&client) {
-                at.options_taken = at.options_taken.wrapping_add(1);
-            }
-            server.view_act(client, act);
-        });
-    }
-
-    /// The notifications of a source the sidebar shows, each under the id
-    /// the Notifications view gives it.
-    fn notice_group_shown(&self, group: &str) -> Vec<Item> {
-        self.sidebar_notice_items()
-            .into_iter()
-            .filter(|i| super::history::group_of_row(i) == group)
-            .collect()
-    }
-
-    /// A kept notification's menu: its menu as the sidebar's has it, but
-    /// one the sidebar no longer shows is neither put away nor offered to
-    /// be.
-    fn notice_menu_choices(&self, item: &Item) -> Vec<Choice> {
-        let list = self.item_choices(&ViewId::NOTIFICATIONS, item, &[]);
-        if super::history::shown(item) {
-            return list;
-        }
-        list.into_iter()
-            .filter(|c| !choices::puts_away(&c.act))
-            .collect()
-    }
-
-    /// Whether a kept notification's service is turned off (`github` for
-    /// a PR's news, `linear` for the Inbox),
-    /// saying so: its choices would reach it.
-    fn notice_service_off(&mut self, client: ClientId, item: &Item) -> bool {
-        let (source, _) = choices::notice_of(item);
-        let (key, name) = match source.as_str() {
-            "prs" => (settings::Key::GITHUB, "GitHub"),
-            "inbox" => (settings::Key::LINEAR, "Linear"),
-            _ => return false,
-        };
-        if settings::is_on(key) {
-            return false;
-        }
-        self.say(Some(client), &format!("{name} is off in Settings."));
-        true
-    }
-
-    /// A kept notification's whole menu, which Enter opens.
-    fn notice_entry_menu(&mut self, client: ClientId, item: Item) {
-        if self.notice_service_off(client, &item) {
-            return;
-        }
-        let list = self.notice_menu_choices(&item);
-        if list.is_empty() {
-            return;
-        }
-        let body = choices::item_body(&ViewId::NOTIFICATIONS, &item);
-        let seen = choices::is_slack_message(&ViewId::NOTIFICATIONS, &item);
-        let notice = kept_notice(&item);
-        let title = menu_title(&item);
-        self.mission_menu(
-            client,
-            title,
-            body,
-            list,
-            seen.then_some(item),
-            notice,
-            false,
-            0,
-        );
-    }
-
     /// A menu of choices over mission control; the one taken is done. Its
     /// options show no letter keys (board 54): ↑↓ or `/` move, Enter or a
     /// click takes; with `keyed`, each choice's own key takes it too,
@@ -3696,7 +3005,7 @@ impl Server {
     /// is picked recorded as what it led to, and dismissed after it when
     /// its flag says so; `at` the choice chosen as it opens.
     #[allow(clippy::too_many_arguments)]
-    fn mission_menu(
+    pub(crate) fn mission_menu(
         &mut self,
         client: ClientId,
         title: String,
@@ -5645,7 +4954,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     }
                 }
                 Spot::Kind(key) => {
-                    choose_kind(m, key);
+                    notifications_view::choose_kind(m, key);
                     Then::Prepare
                 }
                 Spot::Category(i) => {
@@ -5890,7 +5199,9 @@ fn fit_cursor(m: &mut Mission) {
         None => m.order().len(),
     } as isize;
     m.cursor = m.cursor.min(count - 1).max(floor(m));
-    to_newest_notice(m);
+    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+        own.at_top(m);
+    }
     settle(m);
 }
 
@@ -6024,7 +5335,7 @@ pub(crate) fn row_step(m: &Mission, by: isize) -> isize {
                 to += by;
             }
             if to < 0 || to as usize >= items.len() {
-                if view.id != ViewId::NOTIFICATIONS {
+                if !mission_view::of(view.id).is_some_and(|own| own.wraps()) {
                     return m.cursor;
                 }
                 let rests = |i: &usize| !m.passes_over(&items[*i]);
@@ -6477,45 +5788,6 @@ fn show_view(m: &mut Mission, to: usize) {
     m.scope = None;
 }
 
-/// The Notifications view by source, just brought to the front
-/// (`Mission::at_top`), starts on its newest notification, under the first
-/// heading, as it does under a day's, so Enter acts on it; a heading the
-/// cursor was moved to keeps it.
-fn to_newest_notice(m: &mut Mission) {
-    if !m.at_top || m.cursor != 0 {
-        return;
-    }
-    let Some(items) = m
-        .current()
-        .filter(|v| v.id == ViewId::NOTIFICATIONS)
-        .map(|v| &v.data.items)
-    else {
-        return;
-    };
-    // Its rows not come yet: the choice waits for them.
-    if !items
-        .first()
-        .is_some_and(|i| super::history::group_heading(i).is_some())
-    {
-        return;
-    }
-    // The newest listed, past a folded source's heading; a view with every
-    // source folded stays on its first heading. Once, either way: a later
-    // fold or unfold from another client leaves the cursor on its heading.
-    // The newest by its time, the first listed of equal ones: a split
-    // source lists its parts first, which may hold older ones.
-    let first = items
-        .iter()
-        .enumerate()
-        .filter(|(_, i)| !views::is_header(i) && !super::history::is_part(i))
-        .min_by_key(|(at, i)| (std::cmp::Reverse(i.time.unwrap_or(i64::MIN)), *at))
-        .map(|(at, _)| at);
-    m.at_top = false;
-    if let Some(first) = first {
-        m.cursor = first as isize;
-    }
-}
-
 /// Tab and Shift-Tab with tab_focus: focus a section at a time, in reading
 /// order, round: each view's row in the list of groups and
 /// views, else each view's name; the filter (not on a board), a side panel,
@@ -6555,7 +5827,7 @@ fn move_focus(m: &mut Mission, by: isize) {
     } else {
         order.into_iter().map(Stop::View).collect()
     };
-    if notice_board(m) {
+    if notifications_view::kinds_shown(m) {
         stops.extend((1..=7).map(Stop::Kind));
     }
     if !board {
@@ -6678,26 +5950,6 @@ fn move_focus(m: &mut Mission, by: isize) {
         Stop::Close => m.focus = Some(Focus::Close),
         Stop::Key(k) => m.focus = Some(Focus::Key(k)),
     }
-}
-
-/// Whether the Notifications view in front shows the history with its
-/// keycaps (UX 2.0).
-fn notice_board(m: &Mission) -> bool {
-    notice_history_here(m) && !m.snap.notices_grouped
-}
-
-/// Whether the Notifications view in front shows the history, by day.
-fn notice_history_here(m: &Mission) -> bool {
-    m.snap.notice_counts.is_some() && m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
-}
-
-/// The Notifications view narrowed to a kind's notifications by its key
-/// (1 all), from the top.
-fn choose_kind(m: &mut Mission, key: usize) {
-    m.notice_kind = key;
-    m.cursor = 0;
-    // By source, on the newest of what the kind lists.
-    m.at_top = true;
 }
 
 /// Keys while typing a view's name after `v`: the first view whose name
@@ -7013,7 +6265,7 @@ mod tests {
             ]
         );
         let view = View {
-            id: ViewId::NOTIFICATIONS,
+            id: crate::mission::notifications_view::ID,
             title: "Notifications".into(),
             data: ViewData {
                 items,
@@ -7263,7 +6515,7 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::NOTIFICATIONS, "Notifications"),
+                view(crate::mission::notifications_view::ID, "Notifications"),
                 view(ViewId::WORK_MAP, "Work map"),
                 view(crate::day::calendar_view::ID, "Calendar"),
                 view(crate::mission::board_view::PRS, "PRs"),
@@ -8238,7 +7490,7 @@ mod tests {
         m.view = 1;
         assert_eq!(m.sections(), vec![0, 2]);
         let view = View {
-            id: ViewId::NOTIFICATIONS,
+            id: crate::mission::notifications_view::ID,
             title: "Notifications".into(),
             data: ViewData {
                 items: vec![

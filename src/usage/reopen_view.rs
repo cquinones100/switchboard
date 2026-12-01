@@ -152,7 +152,7 @@ impl MissionView for ReopenView {
     }
 
     /// Its past sessions arrive after the closings.
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 

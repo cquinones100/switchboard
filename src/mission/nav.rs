@@ -117,12 +117,6 @@ fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
     let (n, tone) = match view.id {
         id if let Some(v) = super::mission_view::of(id) => v.nav(view),
 
-        // By source, its notifications whatever is folded or split.
-        ViewId::NOTIFICATIONS => (
-            super::history::held(&view.data.items).unwrap_or_else(|| items.count()),
-            Tone::Accent,
-        ),
-
         ViewId::WORK_MAP => (items.count(), Tone::Dim),
         // Calendar, the relay, Resources, Usage, Keys, Settings, a plugin's.
         _ => (0, Tone::Dim),

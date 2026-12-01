@@ -54,7 +54,6 @@ use crate::{paths, settings};
 pub struct ViewId(&'static str);
 
 impl ViewId {
-    pub const NOTIFICATIONS: ViewId = ViewId("notifications");
     pub const WORK_MAP: ViewId = ViewId("work-map");
 
     /// A view's key, for a view of its own (`MissionView::id`).
@@ -155,7 +154,7 @@ pub fn slug_title(slug: &str) -> String {
 impl ViewId {
     /// Every view but the plugins', in mission control's order.
     pub const BUILT_IN: &[ViewId] = &[
-        ViewId::NOTIFICATIONS,
+        crate::mission::notifications_view::ID,
         crate::day::calendar_view::ID,
         crate::mission::reminders::ID,
         crate::day::slack_view::ID,
@@ -181,7 +180,6 @@ impl ViewId {
             return v.title();
         }
         match *self {
-            ViewId::NOTIFICATIONS => "Notifications",
             ViewId::WORK_MAP => "Work map",
 
             id => id.plugin_name().unwrap_or(id.0),
@@ -204,7 +202,7 @@ impl ViewId {
     /// `shows`, with `on` saying whether a setting is on.
     pub fn shows_with(&self, on: impl Fn(Key) -> bool) -> bool {
         match *self {
-            ViewId::NOTIFICATIONS => on(Key::SIDEBAR_NOTIFICATIONS),
+            crate::mission::notifications_view::ID => on(Key::SIDEBAR_NOTIFICATIONS),
             crate::mission::reminders::ID => on(Key::REMINDERS),
             crate::autopilot::mission_view::ID => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
             crate::mission::settings_view::ID => true,
@@ -220,7 +218,6 @@ impl ViewId {
     pub fn about(&self) -> String {
         let what = match *self {
             id if let Some(v) = super::mission_view::of(id) => v.about(),
-            ViewId::NOTIFICATIONS => "the sidebar's notifications, each one whole",
             ViewId::WORK_MAP => "every piece of work in your repositories",
 
             _ => "a sidebar plugin's view",
@@ -232,9 +229,6 @@ impl ViewId {
     pub fn detail(&self) -> &'static str {
         match *self {
             id if let Some(v) = super::mission_view::of(id) => v.detail(),
-            ViewId::NOTIFICATIONS => {
-                "With Settings' \"Group notifications by source\" (notices_grouped) on, under a heading for where each comes from, the newest source first, Enter opening one's actions or a heading's (fold it, dismiss it); off, by day, or one by one without the history. With \"Notifications' history\" (notification_history) on, every one of the last two weeks, with what it led to. Settings' \"Notifications\" (sidebar_notifications)."
-            }
             ViewId::WORK_MAP => {
                 "M-j's picker: a row for each open tab, with its ticket and where its PR stands. Enter goes to it."
             }
@@ -257,7 +251,6 @@ impl ViewId {
     pub fn tags(&self) -> &'static [&'static str] {
         match *self {
             id if let Some(v) = super::mission_view::of(id) => v.tags(),
-            ViewId::NOTIFICATIONS => &["mission", "notifications"],
             ViewId::WORK_MAP => &["mission", "worktree"],
 
             _ => &["mission", "plugin"],
@@ -292,8 +285,6 @@ fn place(id: &ViewId) -> (Group, u8) {
         id if let Some(v) = super::mission_view::of(id) => v.place(),
 
         ViewId::WORK_MAP => (Group::Work, 4),
-
-        ViewId::NOTIFICATIONS => (Group::Day, 4),
 
         _ => (Group::System, 4),
     }
@@ -378,7 +369,7 @@ pub(crate) fn header(id: &str, title: &str, count: usize) -> Item {
 /// never rests on one, and a filter leaves out those with nothing under
 /// them.
 pub fn grouped(id: &ViewId) -> bool {
-    super::mission_view::of(*id).is_some_and(|own| own.grouped()) || *id == ViewId::NOTIFICATIONS
+    super::mission_view::of(*id).is_some_and(|own| own.grouped())
 }
 
 /// The CI view's sections, in order: its items' `ci.state` (the default
@@ -1448,7 +1439,7 @@ pub fn count_words(view: Option<&View>, tabs: usize) -> String {
             format!("{left} left")
         }
         // By source, its notifications whatever is folded or split.
-        ViewId::NOTIFICATIONS => super::history::held(items)
+        crate::mission::notifications_view::ID => super::history::held(items)
             .unwrap_or_else(|| items.iter().filter(|i| !is_header(i)).count())
             .to_string(),
         _ => items.iter().filter(|i| !is_header(i)).count().to_string(),
@@ -1573,7 +1564,7 @@ mod tests {
             loaded: true,
         };
         let views = vec![
-            v(ViewId::NOTIFICATIONS, "Notifications"),
+            v(crate::mission::notifications_view::ID, "Notifications"),
             v(ViewId::WORK_MAP, "Work map"),
             v(crate::day::calendar_view::ID, "Calendar"),
             v(crate::usage::reopen_view::ID, "Reopen"),

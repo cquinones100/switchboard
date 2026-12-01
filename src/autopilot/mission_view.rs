@@ -107,7 +107,7 @@ impl MissionView for AutopilotView {
     }
 
     /// Its items by how far along they are.
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 

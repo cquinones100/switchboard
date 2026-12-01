@@ -105,7 +105,7 @@ impl MissionView for UsageView {
     }
 
     /// Its tabs by their spend.
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 

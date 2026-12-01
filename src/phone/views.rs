@@ -37,7 +37,7 @@ pub const SHOWN: [ViewId; 6] = [
     crate::autopilot::mission_view::ID,
     crate::mission::board_view::PRS,
     crate::mission::ci_view::ID,
-    ViewId::NOTIFICATIONS,
+    crate::mission::notifications_view::ID,
     crate::usage::usage_view::ID,
 ];
 

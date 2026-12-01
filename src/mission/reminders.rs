@@ -108,7 +108,7 @@ impl MissionView for RemindersView {
     }
 
     /// By their time.
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 

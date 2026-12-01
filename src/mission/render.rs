@@ -1558,7 +1558,7 @@ fn cards(
 /// column narrower for it. They
 /// scroll to keep the chosen card or row in view, so the bar shows where
 /// that is and takes no click.
-fn rows_bar(
+pub(crate) fn rows_bar(
     lines: &mut [Line],
     (total, top, body): (usize, usize, usize),
     cols: usize,
@@ -2087,31 +2087,6 @@ fn when(item: &Item, now_secs: i64) -> String {
     }
 }
 
-/// When a notification came, for its row's end: the clock time alone
-/// under a day's heading (the history), with its day under a source's
-/// heading (`history::grouped`), else the date and the time; a
-/// meeting still to come says when it starts.
-fn notice_when(item: &Item, now: &jiff::Zoned, dated: bool) -> String {
-    let Some(ms) = item.time else {
-        return String::new();
-    };
-    let to_come = ms.div_euclid(1000) > now.timestamp().as_second();
-    // A kept row, or a live one under a source's heading.
-    if (super::history::notice_of(item).is_some() || item.group.is_some()) && !to_come {
-        // Under its source's heading, which names no day, its day too:
-        // with its time where the list has room, else alone.
-        if item.group.is_some() && dated {
-            crate::ui::when::short(ms, now)
-        } else if item.group.is_some() {
-            crate::ui::when::compact(ms, now)
-        } else {
-            crate::ui::when::clock(ms, now)
-        }
-    } else {
-        crate::ui::when::notice(ms, now)
-    }
-}
-
 /// A list: an error or how to set it up, whole; else its rows (a table's
 /// with its columns' names over them and its totals under them), scrolled to
 /// keep the chosen row in sight.
@@ -2173,10 +2148,11 @@ pub(crate) fn list(
         );
         return;
     }
-    if let Some(counts) = snap.notice_counts.as_ref()
-        && view.id == ViewId::NOTIFICATIONS
+    // A view's own rows, even with none where it says so.
+    let own = super::mission_view::of(view.id);
+    if let Some(own) = own.filter(|own| own.rows_when_empty())
+        && own.rows_in_list(view, m, cols, rows, top_row, lines, hits)
     {
-        notice_board(view, counts, cols, rows, m, top_row, lines, hits);
         return;
     }
     if data.items.is_empty() {
@@ -2196,7 +2172,7 @@ pub(crate) fn list(
         }
         return;
     }
-    if let Some(own) = super::mission_view::of(view.id)
+    if let Some(own) = own.filter(|own| !own.rows_when_empty())
         && own.rows_in_list(view, m, cols, rows, top_row, lines, hits)
     {
         return;
@@ -2342,16 +2318,15 @@ pub(crate) fn list(
     let now = jiff::Timestamp::from_second(snap.now_secs)
         .unwrap_or_default()
         .to_zoned(snap.tz.clone());
-    let when_w = if view.id == ViewId::NOTIFICATIONS {
-        shown
-            .iter()
-            .map(|(_, i)| width(&notice_when(i, &now, cols >= DATED_FROM)))
-            .max()
-            .unwrap_or(0)
-            .max(5)
-    } else {
-        5
-    };
+    let own = super::mission_view::of(view.id);
+    let row_when = |item: &Item| own.and_then(|own| own.row_when(item, &now, cols));
+    let when_w = shown
+        .iter()
+        .filter_map(|(_, i)| row_when(i))
+        .map(|w| width(&w))
+        .max()
+        .unwrap_or(0)
+        .max(5);
     // The rows a column narrower while the scroll bar is beside them.
     let full = cols;
     let cols = if snap.rules.scroll_bars && total_rows > room && cols > 1 {
@@ -2383,9 +2358,7 @@ pub(crate) fn list(
         let mut row = Row::default();
         // A source's heading in the Notifications view, open or folded,
         // and a sub-heading under one.
-        if view.id == ViewId::NOTIFICATIONS
-            && (super::history::group_heading(item).is_some() || super::history::is_part(item))
-        {
+        if super::history::group_heading(item).is_some() || super::history::is_part(item) {
             let count = item
                 .data
                 .get("count")
@@ -2523,11 +2496,7 @@ pub(crate) fn list(
         row.put(item.title.clone(), name)
             .put("  ", Style::new())
             .put(detail, fg(theme.dim));
-        let at = if view.id == ViewId::NOTIFICATIONS {
-            notice_when(item, &now, cols >= DATED_FROM)
-        } else {
-            when(item, snap.now_secs)
-        };
+        let at = row_when(item).unwrap_or_else(|| when(item, snap.now_secs));
         let mut spans = row.fitted(cols.saturating_sub(when_w + 1), Style::new());
         spans.push(Span::styled(format!("{at:>when_w$} "), fg(theme.faint)));
         lines.push(Line { spans, fill });
@@ -2857,285 +2826,6 @@ pub(crate) fn hints(
         return with_acts(h.moves, h.enter, h.menu, h.rest);
     }
     with_acts(&[("jk", "move")], ACTS, VIEW, filter)
-}
-
-/// The Notifications view as a history by day (`history`):
-/// a keycap for each kind with its week's count, the one shown lit, and
-/// the week's count and the sidebar's at the right; the column heads over
-/// a dashed rule; then each day's label and its notifications, a row each:
-/// its time, its kind's mark, its title (bright while the sidebar shows
-/// it), what it led to, and whether the sidebar still shows it.
-///
-/// By where they come from (`notices_grouped`, board 115) the headings take
-/// the keycaps' and the days' place: each source's, ▾ open or ▸ folded with
-/// its count, which the cursor rests on; a sub-heading dim under it where it
-/// is split; and each row's time with its day once it isn't today's.
-/// The narrowest the grouped board says a row's day with its time.
-const DATED_FROM: usize = 72;
-
-#[allow(clippy::too_many_arguments)]
-fn notice_board(
-    view: &View,
-    counts: &super::history::Counts,
-    cols: usize,
-    rows: usize,
-    m: &Mission,
-    top_row: usize,
-    lines: &mut Vec<Line>,
-    hits: &mut Vec<HitBox>,
-) {
-    use crate::sidebar::history::Kind;
-    let theme = &m.snap.theme;
-    let caps = m.snap.caps;
-    let grouped = m.snap.notices_grouped;
-    // A chip for each kind, which a click shows alone (as `m`'s menu does).
-    let mut spans = vec![Span::raw(" ")];
-    let mut x = 1;
-    for key in (1..=7).filter(|_| !grouped) {
-        let name = Kind::of_key(key).map_or("All", Kind::name);
-        let lit = m.notice_kind == key;
-        let under = m.hover == Some(Spot::Kind(key)) || m.focus == Some(Focus::Kind(key));
-        let tone = if lit { Tone::Accent } else { Tone::Dim };
-        let mut cap = kit::chip(
-            &format!("{name} {}", counts.keys[key - 1]),
-            tone,
-            caps,
-            theme,
-        );
-        cap.push(Span::raw(" "));
-        if under && !lit {
-            cap = cap
-                .into_iter()
-                .map(|s| {
-                    let style = s.style.bg(kit::Surface::Raised.color(theme));
-                    Span::styled(s.content, style)
-                })
-                .collect();
-        }
-        let w = text::spans_width(&cap);
-        hits.push(HitBox {
-            y: (top_row + lines.len()) as u16,
-            x0: x as u16,
-            x1: (x + w).saturating_sub(1) as u16,
-            spot: Spot::Kind(key),
-        });
-        x += w;
-        spans.extend(cap);
-    }
-    let total = format!(
-        "{} this week · {} in the sidebar ",
-        counts.week, counts.shown
-    );
-    let gap = cols.saturating_sub(x + width(&total));
-    if gap > 0 {
-        spans.push(Span::raw(" ".repeat(gap)));
-        spans.push(Span::styled(total, Tone::Dim.style(theme)));
-    }
-    lines.push(Line {
-        spans: kit::fit(spans, cols, Style::new()),
-        fill: None,
-    });
-    if !grouped {
-        lines.push(Row::default().line(cols, None));
-    }
-    // The rows a column narrower while the scroll bar is beside them: the
-    // heads and their rule take the two lines before them.
-    let items = &view.data.items;
-    let room = rows.saturating_sub(1 + lines.len() + 2).max(1);
-    let full = cols;
-    let cols = if m.snap.rules.scroll_bars && items.len() > room && cols > 1 {
-        cols - 1
-    } else {
-        cols
-    };
-    // The column heads.
-    // Wider where a row's time names its day too ("Nov 13 12:05 PM").
-    // In a narrow cell (several views at once) the clock time alone, so
-    // the title keeps its room.
-    let dated = grouped && cols >= DATED_FROM;
-    let when: usize = if dated {
-        crate::ui::when::SHORT_WIDTH + 1
-    } else {
-        9
-    };
-    const SIDEBAR: usize = 10;
-    let rest = cols.saturating_sub(1 + when + 3 + SIDEBAR);
-    let led_w = (rest * 2 / 5).min(36);
-    let what_w = rest.saturating_sub(led_w + 2);
-    let head = |text: &str| Span::styled(text.to_uppercase(), Tone::Dim.bold(theme));
-    let pad = |n: usize| Span::raw(" ".repeat(n));
-    lines.push(Line {
-        spans: kit::fit(
-            vec![
-                pad(2),
-                head(&format!("{:>w$}", "When", w = when - 2)),
-                pad(3),
-                head(&text::pad("What", what_w)),
-                pad(2),
-                head(&text::pad("What it led to", led_w)),
-                pad(1),
-                head(&format!("{:>w$}", "Sidebar", w = SIDEBAR - 1)),
-            ],
-            cols,
-            Style::new(),
-        ),
-        fill: None,
-    });
-    lines.push(Line {
-        spans: vec![
-            Span::raw(" "),
-            kit::head_rule(cols.saturating_sub(2), theme),
-            Span::raw(" "),
-        ],
-        fill: None,
-    });
-    if items.is_empty() {
-        let empty = view.data.empty.clone().unwrap_or_default();
-        lines.push(
-            Row::default()
-                .put(format!("  {empty}"), fg(theme.dim))
-                .take()
-                .line(cols, None),
-        );
-        return;
-    }
-    let cursor = m.cursor.max(0) as usize;
-    let first = (cursor + 1).saturating_sub(room);
-    let rows_from = lines.len();
-    for (index, item) in items.iter().enumerate().skip(first).take(room) {
-        let chosen = index == cursor && m.cursor >= 0;
-        let lit = !chosen && m.hover == Some(Spot::Index(index as isize));
-        hits.push(HitBox {
-            y: (top_row + lines.len()) as u16,
-            x0: 0,
-            x1: cols.saturating_sub(1) as u16,
-            spot: Spot::Index(index as isize),
-        });
-        let count_of = |item: &Item| {
-            item.data
-                .get("count")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0)
-        };
-        let spans: Vec<Span<'static>> = if let Some(name) = super::history::group_heading(item) {
-            let folded = super::history::folded(item);
-            let mut spans = vec![
-                Span::styled(if folded { " ▸ " } else { " ▾ " }, Tone::Dim.style(theme)),
-                Span::styled(
-                    name.to_uppercase(),
-                    if chosen {
-                        Tone::Text.bold(theme)
-                    } else {
-                        Tone::Dim.bold(theme)
-                    },
-                ),
-                // Under a filter its rows are the matches, not its count.
-                Span::styled(
-                    if super::history::under_filter(item) {
-                        String::new()
-                    } else {
-                        format!(" {}", count_of(item))
-                    },
-                    Tone::Dim.style(theme),
-                ),
-            ];
-            if folded {
-                spans.push(Span::styled("   folded", Tone::Faint.style(theme)));
-            }
-            spans
-        } else if super::history::is_part(item) {
-            vec![
-                Span::styled(format!("   {}", item.title), Tone::Dim.style(theme)),
-                Span::styled(format!("  {}", count_of(item)), Tone::Faint.style(theme)),
-            ]
-        } else if views::is_header(item) {
-            let count = count_of(item) as usize;
-            kit::label(
-                &item.title,
-                Tone::Dim,
-                Some(count),
-                cols.saturating_sub(1),
-                theme,
-            )
-        } else if super::history::fold_of(item).is_some() {
-            vec![
-                Span::styled(
-                    format!(" ▸ {}", item.title.to_uppercase()),
-                    Tone::Dim.bold(theme),
-                ),
-                Span::styled(format!("   {}", item.detail), Tone::Faint.style(theme)),
-            ]
-        } else {
-            let (sidebar, led_to) = super::history::notice_of(item).unwrap_or_default();
-            let shown = sidebar == crate::sidebar::history::Sidebar::Shown.word();
-            let now = jiff::Timestamp::from_second(m.snap.now_secs)
-                .unwrap_or_default()
-                .to_zoned(m.snap.tz.clone());
-            // Its day and time by source, its day alone in a narrow cell,
-            // the clock time alone under its day's heading; a meeting to
-            // come's start too, so it fits the column.
-            let at = item
-                .time
-                .map(|t| {
-                    if dated {
-                        crate::ui::when::short(t, &now)
-                    } else if grouped {
-                        crate::ui::when::compact(t, &now)
-                    } else {
-                        crate::ui::when::clock(t, &now)
-                    }
-                })
-                .unwrap_or_default();
-            let (source, _) = super::choices::notice_of(item);
-            let mark = match crate::sidebar::history::kind_of(&source) {
-                _ if item.state == State::Attention => Mark::Failed,
-                Some(Kind::Landed) => Mark::Landing,
-                Some(Kind::Prs) => Mark::Passed,
-                Some(Kind::Slack) => Mark::Mention,
-                Some(Kind::Inbox) => Mark::Comment,
-                Some(Kind::Calendar) => Mark::Reminder,
-                Some(Kind::Notes) => Mark::Note,
-                None => Mark::Idle,
-            };
-            let title = if shown {
-                Tone::Text.style(theme).fg(theme.bright)
-            } else {
-                Tone::Dim.style(theme)
-            };
-            let state = if shown { Tone::Accent } else { Tone::Faint };
-            vec![
-                Span::styled(format!("{at:>w$} ", w = when - 1), Tone::Faint.style(theme)),
-                kit::mark(mark, m.snap.frame, theme),
-                Span::raw(" "),
-                Span::styled(text::pad(&text::cut(&item.title, what_w), what_w), title),
-                pad(2),
-                Span::styled(
-                    text::pad(&text::cut(led_to, led_w), led_w),
-                    Tone::Dim.style(theme),
-                ),
-                pad(1),
-                Span::styled(
-                    format!("{sidebar:>w$}", w = SIDEBAR - 1),
-                    state.style(theme),
-                ),
-            ]
-        };
-        let mut line = kit::row(spans, cols, chosen, theme);
-        if lit {
-            line = line
-                .into_iter()
-                .map(|s| {
-                    let style = s.style.bg(theme.panel);
-                    Span::styled(s.content, style)
-                })
-                .collect();
-        }
-        lines.push(Line {
-            spans: line,
-            fill: None,
-        });
-    }
-    rows_bar(&mut lines[rows_from..], (items.len(), first, room), full, m);
 }
 
 /// The key a footer's label names: its arrows and words as the keys
@@ -4697,7 +4387,7 @@ pub(crate) mod tests {
                 crate::day::calendar_view::ID,
                 crate::mission::settings_view::ID,
                 crate::mission::keys_view::ID,
-                ViewId::NOTIFICATIONS,
+                crate::mission::notifications_view::ID,
                 crate::mission::inbox_view::ID,
                 crate::mission::landing_view::ID,
                 crate::usage::resources_view::ID,
@@ -5603,7 +5293,11 @@ pub(crate) mod tests {
         ];
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::NOTIFICATIONS, "Notifications", items)],
+            vec![list_view(
+                crate::mission::notifications_view::ID,
+                "Notifications",
+                items,
+            )],
         );
         m.view = 1;
         let text = texts(&screen(&m, 80, 12).0);
@@ -5659,7 +5353,7 @@ pub(crate) mod tests {
         let mut m = mission(
             Vec::new(),
             vec![list_view(
-                ViewId::NOTIFICATIONS,
+                crate::mission::notifications_view::ID,
                 "Notifications",
                 rows(None),
             )],
@@ -5751,7 +5445,7 @@ pub(crate) mod tests {
         let mut m = mission(
             Vec::new(),
             vec![list_view(
-                ViewId::NOTIFICATIONS,
+                crate::mission::notifications_view::ID,
                 "Notifications",
                 rows(&["Inbox"]),
             )],

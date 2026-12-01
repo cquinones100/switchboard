@@ -1305,7 +1305,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             ],
         ),
         made(
-            ViewId::NOTIFICATIONS,
+            crate::mission::notifications_view::ID,
             "Notifications",
             notifications,
             vec![],
