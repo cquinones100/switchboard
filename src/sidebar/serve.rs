@@ -1309,8 +1309,11 @@ impl Server {
             .filter(|s| s.focused)
             .is_some_and(|s| s.filter.is_some());
         let frozen = side.and_then(|s| s.frozen.as_ref());
-        // The health light's mark on the top line first, while it shows.
-        let health = (!searching && !self.health.problems.is_empty()).then_some(Owner::Health);
+        // The health light's mark on the top line first, while it shows: not
+        // while searching, nor in select mode, whose chip takes the line.
+        let selecting = side.is_some_and(|s| s.select.is_some());
+        let health =
+            (!searching && !selecting && !self.health.problems.is_empty()).then_some(Owner::Health);
         let groups = model::grouped(&tabs, frozen, &Rules::now())
             .into_iter()
             .flat_map(|g| {
@@ -3105,7 +3108,13 @@ impl Server {
                     (Some(here), Some(edge)) => here > edge,
                     _ => false,
                 };
-                if half_page && on_tab_short_of_the_edge {
+                // The wheel stays on the list: up from its first row it goes
+                // no further onto the health light's mark.
+                let onto_the_mark = !down
+                    && stops.first() == Some(&Owner::Health)
+                    && self.sidebar.side(&session).cursor.as_ref().and_then(at_of) == Some(1);
+                if onto_the_mark {
+                } else if half_page && on_tab_short_of_the_edge {
                     self.sidebar_scroll_click(client, &session, down);
                 } else {
                     self.sidebar_step_by_mouse(client, &session, down);
