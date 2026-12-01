@@ -1268,7 +1268,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
         views::view_json(&view, &options, acts)
     };
     vec![
-        made(ViewId::LANDING, "Landing", landing, vec![]),
+        made(crate::mission::landing_view::ID, "Landing", landing, vec![]),
         views::autopilot_json(
             made(
                 ViewId::AUTOPILOT,

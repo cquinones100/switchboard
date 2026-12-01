@@ -132,7 +132,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
         Some(crate::mission::ci_view::ID) if f.github => {
             add("Read CI again now", Whole::Refresh(crate::sources::CI));
         }
-        Some(ViewId::LANDING) if f.github => {
+        Some(crate::mission::landing_view::ID) if f.github => {
             let mut queues: Vec<&str> = items
                 .iter()
                 .filter_map(|i| i.data.pointer("/queue/queueUrl")?.as_str())
@@ -288,7 +288,12 @@ mod tests {
         let landing = [Item::new("q", "q")
             .data(json!({ "queue": { "queueUrl": "https://github.com/acme/app/queue/main" } }))];
         assert_eq!(
-            labels(&of(Some(&ViewId::LANDING), &landing, &landing, &f)),
+            labels(&of(
+                Some(&crate::mission::landing_view::ID),
+                &landing,
+                &landing,
+                &f
+            )),
             ["Open the merge queue on GitHub"]
         );
         let tickets = [ticket()];
@@ -313,7 +318,7 @@ mod tests {
         for id in [
             ViewId::PRS,
             crate::mission::ci_view::ID,
-            ViewId::LANDING,
+            crate::mission::landing_view::ID,
             ViewId::TICKETS,
         ] {
             let items = [main_ci("acme/app", "77"), ticket()];

@@ -56,9 +56,26 @@ impl Default for Hints {
 /// view's look.
 pub struct Asking<'a> {
     pub picker: bool,
-    pub keep_landing: bool,
-    pub keep_autopilot: bool,
+    /// The views a client keeps while it shows them (`stays_while_shown`).
+    pub kept: &'a [ViewId],
     pub look: &'a super::serve::NoticeLook,
+    /// The Landing view's data, worked out once for it and Autopilot's.
+    pub landing: std::cell::OnceCell<Option<ViewData>>,
+}
+
+impl Asking<'_> {
+    /// Whether the client keeps view `id` while it shows it.
+    pub fn keeps(&self, id: ViewId) -> bool {
+        self.kept.contains(&id)
+    }
+
+    /// What is landing, for the Landing view and Autopilot's: `None` while
+    /// nothing lands and the client keeps no Landing view.
+    pub fn landing(&self, s: &mut Server) -> Option<&ViewData> {
+        self.landing
+            .get_or_init(|| s.landing_view(self.keeps(super::landing_view::ID)))
+            .as_ref()
+    }
 }
 
 /// What a view keeps of a client's choice while mission control takes its
@@ -82,6 +99,11 @@ pub trait MissionView: Sync {
     /// What it shows, from what the server already holds; `None` while
     /// it is off.
     fn data(&self, s: &mut Server, asking: &Asking<'_>) -> Option<ViewData>;
+    /// Whether it stays in mission control while a client shows it, though
+    /// its data says it has nothing (Landing, Autopilot).
+    fn stays_while_shown(&self) -> bool {
+        false
+    }
     /// Whether its rows sit under headings the cursor passes over, which a
     /// filter leaves out with nothing under them (`views::grouped`).
     fn grouped(&self) -> bool {
@@ -179,6 +201,22 @@ pub trait MissionView: Sync {
     /// A key pressed with it in front, before anything takes the key.
     fn keyed(&self, _s: &mut Server, _m: &Mission) {}
     fn draw(&self, view: &View, m: &Mission, c: Canvas<'_>);
+    /// What it draws in place of the plain list's rows when it is drawn as
+    /// a list (`render::list`), after its heading lines; true when it drew
+    /// them.
+    #[allow(clippy::too_many_arguments)]
+    fn rows_in_list(
+        &self,
+        _v: &View,
+        _m: &Mission,
+        _cols: usize,
+        _rows: usize,
+        _top_row: usize,
+        _lines: &mut Vec<Line>,
+        _hits: &mut Vec<HitBox>,
+    ) -> bool {
+        false
+    }
     /// h and l on its board, where they move between its own sections (a
     /// category, a column); `None` where they do what they do on any list.
     fn side_step(&self, _m: &Mission, _v: &View, _by: isize) -> Option<isize> {
@@ -306,6 +344,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &super::settings_view::SettingsView,
         &crate::day::slack_view::SlackView,
         &super::ci_view::CiView,
+        &super::landing_view::LandingView,
     ]
 }
 

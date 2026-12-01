@@ -33,7 +33,7 @@ use crate::usage::sessions::{self, LIMIT_FULL};
 /// would list it for a client with no view kept in front, but Autopilot,
 /// listed while autopilot is stopped too, as one kept in front is.
 pub const SHOWN: [ViewId; 6] = [
-    ViewId::LANDING,
+    crate::mission::landing_view::ID,
     ViewId::AUTOPILOT,
     ViewId::PRS,
     crate::mission::ci_view::ID,
@@ -252,8 +252,8 @@ pub fn mark(view: &ViewId, item: &Item) -> (&'static str, &'static str) {
     }
     match item.state {
         State::Attention => ("●", "needs"),
-        State::Active if *view == ViewId::LANDING => ("▲", "landing"),
-        State::Idle if *view == ViewId::LANDING => ("✓", "passed"),
+        State::Active if *view == crate::mission::landing_view::ID => ("▲", "landing"),
+        State::Idle if *view == crate::mission::landing_view::ID => ("✓", "passed"),
         State::Active => ("●", "working"),
         State::Idle => ("○", "idle"),
     }
@@ -623,7 +623,7 @@ mod tests {
                 empty: Some("Nothing is landing.".into()),
                 ..ViewData::default()
             },
-            ..view(ViewId::LANDING, Vec::new())
+            ..view(crate::mission::landing_view::ID, Vec::new())
         };
         assert_eq!(line(&empty), "Nothing is landing.");
     }

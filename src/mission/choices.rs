@@ -919,7 +919,7 @@ pub(crate) fn target_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
 
 /// An item's menu in a view after the tabs.
 pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice> {
-    let mut out = Vec::new();
+    let mut out;
     if let Some(own) = super::mission_view::of(*view) {
         return own.item_choices(item, ctx);
     }
@@ -927,107 +927,9 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
         ViewId::PRS | ViewId::TICKETS => return board_choices(item, ctx),
 
         ViewId::AUTOPILOT => {
-            out = pilot_choices(item, ctx);
-            add_hand_offs(&mut out, handoff("autopilot", item), ctx);
-        }
-        ViewId::LANDING if item.data.get("prqueue").is_some_and(Value::is_object) => {
-            // A PR in Switchboard's merge queue.
-            let q = &item.data["prqueue"];
-            let common = PathBuf::from(text(q, "/common"));
-            let number = q.get("number").and_then(Value::as_u64).unwrap_or(0);
-            let flag = |k: &str| q.get(k).and_then(Value::as_bool).unwrap_or(false);
-            if let Some(t) = ctx
-                .tabs
-                .iter()
-                .find(|t| Some(t.id.to_string().as_str()) == q.get("tab").and_then(Value::as_str))
-            {
-                out.push(choice(
-                    'g',
-                    format!("Go to tab {}", t.index),
-                    Do::GoTo(t.id),
-                ));
-            }
-            if !flag("testing") {
-                let moved = |way| Do::PrMove {
-                    common: common.clone(),
-                    number,
-                    way,
-                };
-                if !flag("first") {
-                    out.push(choice(
-                        'n',
-                        "Test it once the trains running are done",
-                        moved("first"),
-                    ));
-                    out.push(choice('u', "Move it up in the merge queue", moved("up")));
-                }
-                if !flag("last") {
-                    out.push(choice(
-                        'b',
-                        "Move it down in the merge queue",
-                        moved("down"),
-                    ));
-                }
-            }
-            out.push(choice(
-                'x',
-                "Take it out of the merge queue",
-                Do::PrLeave {
-                    common: common.clone(),
-                    number,
-                },
-            ));
-            let url = text(q, "/url").to_string();
-            if !url.is_empty() {
-                out.push(choice('o', "Open the PR", Do::Open(url.clone())));
-                out.push(choice('y', "Copy its link", Do::Copy(url)));
-            }
-        }
-        ViewId::LANDING => {
-            // A PR in GitHub's merge queue, or a merged one kept until it
-            // is cleaned up, which has its tab and no URL.
-            let q = item
-                .data
-                .get("queue")
-                .filter(|q| q.is_object())
-                .unwrap_or(&item.data["landed"]);
-            let url = text(q, "/url").to_string();
-            if let Some(t) = ctx
-                .tabs
-                .iter()
-                .find(|t| Some(t.id.to_string().as_str()) == q.get("tab").and_then(Value::as_str))
-            {
-                out.push(choice(
-                    'g',
-                    format!("Go to tab {}, where it is open", t.index),
-                    Do::GoTo(t.id),
-                ));
-            }
-            if crate::worktree::PR_URL.is_match(&url) {
-                out.push(choice(
-                    'v',
-                    "Read the PR here, in a pane beside",
-                    Do::ReadHere(url.clone()),
-                ));
-            }
-            if !url.is_empty() {
-                out.push(choice(
-                    'p',
-                    "Open the PR in the browser",
-                    Do::Open(url.clone()),
-                ));
-            }
-            let queue = text(q, "/queueUrl");
-            if !queue.is_empty() {
-                out.push(choice(
-                    'q',
-                    "Open the merge queue in the browser",
-                    Do::Open(queue.to_string()),
-                ));
-            }
-            if !url.is_empty() {
-                out.push(choice('y', "Copy its link", Do::Copy(url)));
-            }
+            let mut out = pilot_choices(item, ctx);
+            add_hand_offs(&mut out, handoff("autopilot", item, ctx), ctx);
+            return out;
         }
         // A row of Reopen (boards 71 to 74): a closed tab reopened where it
         // was (a sealed review with its sealed try beside it), a past

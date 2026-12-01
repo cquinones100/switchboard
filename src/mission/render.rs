@@ -47,7 +47,7 @@ use crate::ui::when::{self, Said};
 use crate::views::markdown::{Images, PictureRow};
 
 /// The edge of mission control's boxes and its name.
-const ACCENT: Color = Color::Indexed(81);
+pub(crate) const ACCENT: Color = Color::Indexed(81);
 const YELLOW: Color = Color::Indexed(220);
 /// An error, or why a view has nothing.
 pub(crate) const RED: Color = Color::Indexed(167);
@@ -2827,8 +2827,9 @@ pub(crate) fn list(
         }
         return;
     }
-    if view.id == ViewId::LANDING && stage_board_fits(view, cols, snap.now_secs * 1000) {
-        stage_rows(view, cols, rows, m, top_row, lines, hits);
+    if let Some(own) = super::mission_view::of(view.id)
+        && own.rows_in_list(view, m, cols, rows, top_row, lines, hits)
+    {
         return;
     }
     let table = view.table();
@@ -3201,643 +3202,6 @@ pub(crate) fn tone_named(name: &str) -> Tone {
         "dim" => Tone::Dim,
         "text" => Tone::Text,
         _ => Tone::Faint,
-    }
-}
-
-/// UX 2.0's Landing view, as board 193 draws it and board 45 lays it out:
-/// each section's columns are the steps of the way its repository lands
-/// by (`repos::Way::columns`), every way ending in landed and cleaned up.
-/// A cell's widest, its two ends in it: 13 columns of words ("3rd in queue").
-const CELL_MAX: usize = 15;
-/// From this wide every cell is `CELL_MAX`; narrower, each column is as
-/// wide as its widest words.
-const CELLS_FULL_AT: usize = 160;
-/// The worktree column's width on the board, what it keeps before a
-/// waiting cell gives up its words, and the least it narrows to.
-const WORKTREE_W: usize = 37;
-const WORKTREE_MIN: usize = 20;
-/// A waiting cell with no room for its words: the mark alone.
-const WAITING_MARK: &str = "◌";
-
-/// How far a stage of a landing has got.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stage {
-    Done,
-    Running,
-    Waiting,
-    Queued,
-    Failed,
-    /// Waiting on you (Autopilot's view).
-    Asks,
-}
-
-impl Stage {
-    /// Its text's color, its run's background and whether the text is bold.
-    fn tone(self) -> Tone {
-        match self {
-            Stage::Done => Tone::Done,
-            Stage::Running => Tone::Working,
-            Stage::Waiting => Tone::Dim,
-            Stage::Queued => Tone::Landing,
-            Stage::Failed => Tone::Failed,
-            Stage::Asks => Tone::Needs,
-        }
-    }
-
-    /// A stage by the name src/autopilot/view.rs gives its look.
-    fn named(look: &str) -> Stage {
-        match look {
-            "done" => Stage::Done,
-            "running" => Stage::Running,
-            "queued" => Stage::Queued,
-            "failed" => Stage::Failed,
-            "asks" => Stage::Asks,
-            _ => Stage::Waiting,
-        }
-    }
-}
-
-/// A stage's cell: how far it got, its words, and the dim note under it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct StageCell {
-    stage: Stage,
-    label: String,
-    note: String,
-}
-
-fn stage_cell(stage: Stage, label: impl Into<String>) -> StageCell {
-    StageCell {
-        stage,
-        label: label.into(),
-        note: String::new(),
-    }
-}
-
-/// A review loop's cell from what its landing recorded (`record.review`):
-/// its clean rounds once there are two, else its round, its reviewer and
-/// how long ago, waiting on you at its cap; "✓ clean" with no record, since
-/// a tab lands only once its review is clean.
-fn review_cell(r: &serde_json::Value, now_ms: i64) -> StageCell {
-    let number = |k: &str| r.get(k).and_then(serde_json::Value::as_u64);
-    if !r.is_object() {
-        return stage_cell(Stage::Done, "✓ clean");
-    }
-    if number("clean_rounds").unwrap_or(0) >= 2 {
-        return stage_cell(
-            Stage::Done,
-            format!("✓ {} clean", number("clean_rounds").unwrap_or(2)),
-        );
-    }
-    let ago = when::ago(
-        r.get("at")
-            .and_then(serde_json::Value::as_i64)
-            .map(|ms| ms / 1000),
-        now_ms / 1000,
-        Said::Short,
-    );
-    let at_cap = r["at_cap"].as_bool() == Some(true);
-    StageCell {
-        stage: if at_cap { Stage::Asks } else { Stage::Running },
-        label: round_of_cap(r),
-        note: [
-            if at_cap {
-                "waiting on you".to_string()
-            } else {
-                printable(r["reviewer"].as_str().unwrap_or(""))
-            },
-            ago,
-        ]
-        .into_iter()
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · "),
-    }
-}
-
-/// A PR in Switchboard's merge queue's cells (`data.prqueue`), as board 193
-/// draws them: its review from its landing's record, its checks passed
-/// (the queue takes a PR only once they have), its place among those
-/// queued or in its train, the train testing, rerunning or next, and
-/// landed and cleaned up waiting, since a PR leaves the queue as it merges.
-fn prqueue_stages(q: &serde_json::Value, now_ms: i64) -> [StageCell; 6] {
-    let waiting = || stage_cell(Stage::Waiting, "waiting");
-    let place = q["place"].as_u64().unwrap_or(1);
-    let train = q["train"].as_str().map(crate::sources::landing::train_name);
-    // A PR in the train ahead is next, though the queue counts it as
-    // testing too.
-    let next = q["next"].as_bool() == Some(true);
-    let testing = !next && q["testing"].as_bool() == Some(true);
-    let (queued, train_cell) = if testing {
-        let ago = when::ago(
-            q["since"].as_i64().map(|ms| ms / 1000),
-            now_ms / 1000,
-            Said::Short,
-        );
-        let label = if q["rerun"].as_bool() == Some(true) {
-            "rerunning"
-        } else {
-            "testing"
-        };
-        (
-            stage_cell(Stage::Done, format!("✓ {}", ordinal(place))),
-            StageCell {
-                stage: Stage::Running,
-                label: label.into(),
-                note: if ago.is_empty() {
-                    String::new()
-                } else {
-                    format!("CI · {ago}")
-                },
-            },
-        )
-    } else if next {
-        (
-            stage_cell(Stage::Done, "✓ next"),
-            StageCell {
-                stage: Stage::Queued,
-                label: "next".into(),
-                note: train.unwrap_or_default(),
-            },
-        )
-    } else {
-        (stage_cell(Stage::Queued, ordinal(place)), waiting())
-    };
-    // Its train's CI looked passed once: the queue merges it on the next
-    // look that agrees (a job that waits on another shows only once that
-    // one ends), or failed to merge it and tries again.
-    let (train_cell, landed) = match (
-        testing && q["passed"].as_bool() == Some(true),
-        q["mergeFailures"].as_u64().unwrap_or(0),
-    ) {
-        (true, 0) => (stage_cell(Stage::Running, "confirming"), waiting()),
-        (true, n) => (
-            stage_cell(Stage::Done, "✓ passed"),
-            StageCell {
-                stage: Stage::Failed,
-                label: "✕ not merged".into(),
-                note: format!("{n} tries"),
-            },
-        ),
-        _ => (train_cell, waiting()),
-    };
-    [
-        review_cell(&q["record"]["review"], now_ms),
-        stage_cell(Stage::Done, "✓ passed"),
-        queued,
-        train_cell,
-        landed,
-        waiting(),
-    ]
-}
-
-/// A merged PR's cells while its worktree is still there (`data.landed`):
-/// every step done, landed merged, and cleaned up under way while
-/// queue-and-clean cleans it up, else waiting on its worktree.
-fn landed_stages(landed: &serde_json::Value) -> Vec<StageCell> {
-    let way = landed["way"]
-        .as_str()
-        .and_then(Way::parse)
-        .unwrap_or(Way::GithubQueue);
-    let columns = way.columns();
-    let mut out: Vec<StageCell> = columns[..columns.len() - 2]
-        .iter()
-        .map(|_| stage_cell(Stage::Done, "✓"))
-        .collect();
-    out.push(stage_cell(Stage::Done, "✓ merged"));
-    out.push(if landed["cleaning"].as_bool() == Some(true) {
-        stage_cell(Stage::Running, "cleaning…")
-    } else {
-        stage_cell(Stage::Waiting, "worktree left")
-    });
-    out
-}
-
-/// A GitHub merge queue row's stages from what the view holds of it
-/// (`data.queue.state` and `position`), as board 193 draws them: GitHub
-/// lets a PR into the queue only once its checks pass and it is approved,
-/// so those are done, its review unknown to the workspace (a dash); the
-/// queued cell is its place, its checks running, or a failure when it
-/// can't merge; merging is the landed stage running. Cleaned up waits,
-/// since the row leaves the queue once it merges.
-fn queue_stages(queue: &serde_json::Value) -> [StageCell; 6] {
-    let state = queue
-        .get("state")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("");
-    let position = queue
-        .get("position")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0);
-    let waiting = || stage_cell(Stage::Waiting, "waiting");
-    let mut out = [
-        stage_cell(Stage::Waiting, "—"),
-        stage_cell(Stage::Done, "✓ passed"),
-        stage_cell(Stage::Done, "✓ approved"),
-        stage_cell(Stage::Queued, ordinal(position.max(1))),
-        waiting(),
-        waiting(),
-    ];
-    match state {
-        "AWAITING_CHECKS" => out[3] = stage_cell(Stage::Running, "checks…"),
-        "UNMERGEABLE" => out[3] = stage_cell(Stage::Failed, "✕ can't merge"),
-        "MERGEABLE" => out[3] = stage_cell(Stage::Done, "✓ ready"),
-        "LOCKED" => {
-            out[3] = stage_cell(Stage::Done, "✓ ready");
-            out[4] = stage_cell(Stage::Running, "merging…");
-        }
-        _ => {}
-    }
-    out
-}
-
-/// `n` with its English ordinal suffix: 1st, 2nd, 11th.
-fn ordinal(n: u64) -> String {
-    let suffix = match (n % 10, n % 100) {
-        (1, m) if m != 11 => "st",
-        (2, m) if m != 12 => "nd",
-        (3, m) if m != 13 => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
-}
-
-/// An item's stage cells, none for a row that isn't a landing, a PR in a
-/// merge queue or a merged PR kept until it is cleaned up.
-fn stages_of(item: &Item, now_ms: i64) -> Vec<StageCell> {
-    let of = |k: &str| item.data.get(k).filter(|v| v.is_object());
-    if let Some(queue) = of("queue") {
-        queue_stages(queue).to_vec()
-    } else if let Some(q) = of("prqueue") {
-        prqueue_stages(q, now_ms).to_vec()
-    } else if let Some(landed) = of("landed") {
-        landed_stages(landed)
-    } else {
-        Vec::new()
-    }
-}
-
-/// The way a section's heading names (`data.way`).
-fn way_of(item: &Item) -> Option<Way> {
-    item.data
-        .get("way")
-        .and_then(serde_json::Value::as_str)
-        .and_then(Way::parse)
-}
-
-/// The stage names a section's heading puts over its cells: its way's.
-fn heads_of(item: &Item) -> &'static [&'static str] {
-    way_of(item).map_or(&[], Way::columns)
-}
-
-/// A section of the Landing view laid out across `cols`: the worktree
-/// column and each cell's, from x 0 of the line, and whether a waiting
-/// cell shows its mark alone.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct StageLayout {
-    worktree: (usize, usize),
-    cells: Vec<(usize, usize)>,
-    marks: bool,
-}
-
-/// How a section whose cells are `rows` lays out across `cols`, as board
-/// 45 says: the cells at the right edge one column apart, each `CELL_MAX`
-/// from 160 columns, the worktree column stretching over what is left.
-/// Narrower, the cells narrow to their widest words; then, when the
-/// worktree column would be under its width on the board, a waiting cell
-/// shows ◌ alone, so a column where every row waits is three wide; then
-/// the worktree column narrows to 20. `None` when even that doesn't fit.
-fn stage_layout(cols: usize, heads: &[&str], rows: &[Vec<StageCell>]) -> Option<StageLayout> {
-    // A row starts with the pointer and a space, and leaves the last
-    // column empty.
-    let room = cols.saturating_sub(3);
-    let widest = |c: usize, marks: bool| {
-        let words = rows
-            .iter()
-            .filter_map(|r| r.get(c))
-            .map(|cell| {
-                let label = if marks && cell.stage == Stage::Waiting {
-                    WAITING_MARK
-                } else {
-                    cell.label.as_str()
-                };
-                width(label).max(width(&cell.note).saturating_sub(2))
-            })
-            .max()
-            .unwrap_or(1);
-        let all_wait = rows
-            .iter()
-            .all(|r| r.get(c).is_none_or(|cell| cell.stage == Stage::Waiting));
-        let head = if marks && all_wait {
-            0
-        } else {
-            heads.get(c).map_or(0, |h| width(h))
-        };
-        (words.max(head) + 2).min(CELL_MAX)
-    };
-    let widths = |full: bool, marks: bool| -> Vec<usize> {
-        (0..heads.len())
-            .map(|c| if full { CELL_MAX } else { widest(c, marks) })
-            .collect()
-    };
-    let cells_w = |w: &[usize]| w.iter().sum::<usize>() + w.len();
-    let tries = [
-        (cols >= CELLS_FULL_AT, false, WORKTREE_W),
-        (false, false, WORKTREE_W),
-        (false, true, WORKTREE_MIN),
-    ];
-    let (widths, marks) = tries
-        .into_iter()
-        .map(|(full, marks, least)| (widths(full, marks), marks, least))
-        .find(|(w, _, least)| room >= cells_w(w) + least)
-        .map(|(w, marks, _)| (w, marks))?;
-    let mut wanted = vec![Col::Stretch {
-        weight: 1,
-        min: WORKTREE_MIN,
-        max: None,
-    }];
-    wanted.extend(widths.iter().map(|&w| Col::Right { natural: w, cap: w }));
-    let at = kit::columns(&wanted, room, 1, &[]);
-    let place = |c: Option<(usize, usize)>| c.map_or((2, 0), |(x, w)| (x + 2, w));
-    Some(StageLayout {
-        worktree: place(at[0]),
-        cells: at[1..].iter().map(|&c| place(c)).collect(),
-        marks,
-    })
-}
-
-/// Whether every section of the Landing view lays out across `cols`.
-fn stage_board_fits(view: &View, cols: usize, now_ms: i64) -> bool {
-    stage_sections(view, now_ms)
-        .iter()
-        .all(|(heads, rows)| heads.is_empty() || stage_layout(cols, heads, rows).is_some())
-}
-
-/// Each section's stage names and its rows' cells, a section to each
-/// heading (and one before the first, with no names).
-fn stage_sections(view: &View, now_ms: i64) -> Vec<(&'static [&'static str], Vec<Vec<StageCell>>)> {
-    let mut out: Vec<(&'static [&'static str], Vec<Vec<StageCell>>)> = vec![(&[], Vec::new())];
-    for item in &view.data.items {
-        if views::is_header(item) {
-            out.push((heads_of(item), Vec::new()));
-            continue;
-        }
-        let cells = stages_of(item, now_ms);
-        if let Some(last) = out.last_mut()
-            && !cells.is_empty()
-        {
-            last.1.push(cells);
-        }
-    }
-    out
-}
-
-/// A review round with its cap, `round 21 of 20`, as codex-review recorded
-/// it (`round 3` from a build that recorded no cap).
-fn round_of_cap(review: &serde_json::Value) -> String {
-    let round = review["round"].as_u64().unwrap_or(1);
-    match review["cap"].as_u64() {
-        Some(cap) => format!("round {round} of {cap}"),
-        None => format!("round {round}"),
-    }
-}
-
-/// A line of a recorded output as text alone: a tab a space and every
-/// other control character dropped, so an escape sequence in a log (a
-/// clipboard write, a graphics command) is shown inert, never sent to the
-/// terminal.
-fn printable(line: &str) -> String {
-    line.chars()
-        .filter_map(|c| match c {
-            '\t' => Some(' '),
-            c if c.is_control() => None,
-            c => Some(c),
-        })
-        .collect()
-}
-
-/// UX 2.0's Landing view: each repository's queue under its heading (how
-/// it lands, its counts at the right edge) and the stages' names, each
-/// worktree two lines, its name bold with a cell per stage, then a dim
-/// note of where it is with each cell's note under it.
-fn stage_rows(
-    view: &View,
-    cols: usize,
-    rows: usize,
-    m: &Mission,
-    top_row: usize,
-    lines: &mut Vec<Line>,
-    hits: &mut Vec<HitBox>,
-) {
-    let theme = &m.snap.theme;
-    let now_ms = m.snap.now_secs * 1000;
-    let items = &view.data.items;
-    let budget = rows.saturating_sub(1 + lines.len());
-    let cursor = (m.cursor.max(0) as usize).min(items.len().saturating_sub(1));
-    // The rows each item takes: a heading its line, then its stage names
-    // and the dashed rule under them; a landing or a queued PR its row of
-    // cells and its note; anything else a line.
-    let height = |item: &Item| {
-        if views::is_header(item) {
-            if heads_of(item).is_empty() { 1 } else { 3 }
-        } else if stages_of(item, now_ms).is_empty() {
-            1
-        } else {
-            2
-        }
-    };
-    let row_budget = budget;
-    // As many as fit, from as far back of the chosen one as they can, so
-    // it is always in sight.
-    let mut first = cursor;
-    let mut used = items.get(cursor).map_or(0, height);
-    while first > 0 && used + height(&items[first - 1]) <= row_budget {
-        first -= 1;
-        used += height(&items[first]);
-    }
-    let mut shown = 0;
-    let room = items[first.min(items.len())..]
-        .iter()
-        .take_while(|i| {
-            shown += height(i);
-            shown <= row_budget
-        })
-        .count()
-        .max(1);
-    // Each section's layout, by the heading it is under.
-    let layouts: Vec<Option<StageLayout>> = stage_sections(view, now_ms)
-        .iter()
-        .map(|(heads, rows)| stage_layout(cols, heads, rows))
-        .collect();
-    let mut section = items[..first.min(items.len())]
-        .iter()
-        .filter(|i| views::is_header(i))
-        .count();
-    for (index, item) in items.iter().enumerate().skip(first).take(room) {
-        let chosen = index == cursor && m.cursor >= 0;
-        let fill = if chosen {
-            Some(theme.highlight)
-        } else if m.hover == Some(Spot::Index(index as isize)) {
-            Some(theme.panel)
-        } else {
-            None
-        };
-        let mut hit = |lines: &Vec<Line>| {
-            hits.push(HitBox {
-                y: (top_row + lines.len()) as u16,
-                x0: 0,
-                x1: cols.saturating_sub(1) as u16,
-                spot: Spot::Index(index as isize),
-            });
-        };
-        if views::is_header(item) {
-            section += 1;
-        }
-        let layout = layouts.get(section).cloned().flatten();
-        if views::is_header(item) {
-            hit(lines);
-            let right = item
-                .data
-                .get("right")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    item.data
-                        .get("count")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(0)
-                        .to_string()
-                });
-            let room = cols.saturating_sub(1);
-            let at = kit::columns(
-                &[
-                    Col::Stretch {
-                        weight: 1,
-                        min: 1,
-                        max: None,
-                    },
-                    Col::Right {
-                        natural: width(&right),
-                        cap: room / 2,
-                    },
-                ],
-                room,
-                2,
-                &[1],
-            );
-            let mut heading = Vec::new();
-            if let Some(col) = at[0] {
-                // The repository's name, then the way it lands by and when
-                // a tab there is done, dim (board 193).
-                // The repository's name alone where its words follow it.
-                let shown = item
-                    .data
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|_| item.data.get("words").is_some())
-                    .unwrap_or(&item.title);
-                let mut name = vec![Span::styled(format!(" {shown}"), bold(theme.bright))];
-                if let Some(words) = item
-                    .data
-                    .get("words")
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|w| !w.is_empty())
-                {
-                    name.push(Span::styled(format!("   {words}"), fg(theme.dim)));
-                }
-                kit::place(&mut heading, name, col);
-            }
-            if let Some(col) = at[1] {
-                kit::place(&mut heading, vec![Span::styled(right, fg(theme.dim))], col);
-            }
-            lines.push(Line {
-                spans: text::fit_spans(heading, cols, Style::new()),
-                fill,
-            });
-            let names = heads_of(item);
-            if let Some(layout) = layout.filter(|_| !names.is_empty()) {
-                let first = "pull request";
-                let mut heads = Vec::new();
-                kit::place(
-                    &mut heads,
-                    vec![Span::styled(first, fg(theme.dim))],
-                    layout.worktree,
-                );
-                for (name, &col) in names.iter().zip(&layout.cells) {
-                    kit::place(
-                        &mut heads,
-                        vec![Span::styled(kit::centered(name, col.1), fg(theme.dim))],
-                        col,
-                    );
-                }
-                lines.push(Line {
-                    spans: text::fit_spans(heads, cols, Style::new()),
-                    fill: None,
-                });
-                lines.push(Line {
-                    spans: vec![kit::head_rule(cols, theme)],
-                    fill: None,
-                });
-            }
-            continue;
-        }
-        let pointer = if chosen { "▌" } else { " " };
-        let stages = stages_of(item, now_ms);
-        let Some(layout) = layout.filter(|_| !stages.is_empty()) else {
-            hit(lines);
-            let mut row = Row::default();
-            row.put(pointer, fg(ACCENT))
-                .put(" ", Style::new())
-                .put(item.title.clone(), fg(theme.text))
-                .put("  ", Style::new())
-                .put(item.detail.clone(), fg(theme.dim));
-            lines.push(row.line(cols, fill));
-            continue;
-        };
-        let name = item
-            .title
-            .split_once(". ")
-            .map_or(item.title.as_str(), |(_, n)| n);
-        hit(lines);
-        let mut top = vec![Span::styled(pointer, fg(ACCENT)), Span::raw(" ")];
-        kit::place(
-            &mut top,
-            vec![Span::styled(name.to_string(), bold(theme.bright))],
-            layout.worktree,
-        );
-        let mut under = vec![Span::styled(pointer, fg(ACCENT)), Span::raw(" ")];
-        kit::place(
-            &mut under,
-            vec![Span::styled(item.detail.clone(), fg(theme.dim))],
-            layout.worktree,
-        );
-        for (cell, &col) in stages.iter().zip(&layout.cells) {
-            let label = if layout.marks && cell.stage == Stage::Waiting {
-                WAITING_MARK
-            } else {
-                cell.label.as_str()
-            };
-            kit::place(
-                &mut top,
-                kit::cell(label, col.1, cell.stage.tone(), m.snap.caps, theme),
-                col,
-            );
-            if !cell.note.is_empty() {
-                kit::place(
-                    &mut under,
-                    vec![kit::cell_note(&cell.note, col.1, theme)],
-                    col,
-                );
-            }
-        }
-        lines.push(Line {
-            spans: text::fit_spans(top, cols, Style::new()),
-            fill,
-        });
-        hit(lines);
-        lines.push(Line {
-            spans: text::fit_spans(under, cols, Style::new()),
-            fill,
-        });
     }
 }
 
@@ -4247,11 +3611,11 @@ fn pilot_card(item: &Item, at: usize, chosen: bool, hovered: bool, m: &Mission) 
         None => {
             let place = item.data["place"].as_u64().unwrap_or(1);
             (
-                ordinal(place),
+                super::landing_view::ordinal(place),
                 match start_failed {
                     Some(why) => format!("start failed: {why}"),
                     None if place == 1 => "opens next".to_string(),
-                    None => format!("{} in line", ordinal(place)),
+                    None => format!("{} in line", super::landing_view::ordinal(place)),
                 },
                 None,
             )
@@ -4376,7 +3740,10 @@ fn blocker_stands(on: &serde_json::Value) -> String {
     ) {
         (Some(index), Some(column), _) => format!("tab {index}, {}", column.to_lowercase()),
         (_, Some(_), _) => "blocked itself".to_string(),
-        (_, None, Some(place)) => format!("{} in line, no tab yet", ordinal(place)),
+        (_, None, Some(place)) => format!(
+            "{} in line, no tab yet",
+            super::landing_view::ordinal(place)
+        ),
         (_, None, None) => "open, not in line".to_string(),
     }
 }
@@ -4414,7 +3781,7 @@ fn pilot_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Images
             item.data["waitsOn"].as_str().unwrap_or_default()
         ),
         Some(1) => "Opens next".to_string(),
-        Some(n) => format!("Opens {} in line", ordinal(n)),
+        Some(n) => format!("Opens {} in line", super::landing_view::ordinal(n)),
         None => item.detail.clone(),
     };
     let detail = match item.data["startFailed"].as_str() {
@@ -4475,7 +3842,10 @@ fn pilot_about(item: &Item, side_w: usize, theme: &Theme, images: Option<&Images
             .unwrap_or("");
         out.push(vec![
             Span::styled(text::pad(name, 12), fg(theme.dim)),
-            Span::styled(words.to_string(), Stage::named(look).tone().style(theme)),
+            Span::styled(
+                words.to_string(),
+                super::landing_view::Stage::named(look).tone().style(theme),
+            ),
         ]);
     }
     let is_a_card = item.group.is_some();
@@ -4669,20 +4039,6 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         return with_acts(h.moves, h.enter, h.menu, h.rest);
     }
     match view.id {
-        ViewId::LANDING => {
-            let narrow = (m.laid().0 as usize) < LANDING_OUTPUT_AT;
-            let output = m
-                .chosen_item()
-                .is_some_and(|i| i.data["landing"]["record"]["output"].is_object());
-            let rest: &[(&str, &str)] = match (narrow && output, m.alone.contains(&ViewId::LANDING))
-            {
-                (true, true) => &[("i", "back to the list")],
-                (true, false) => &[("i", "its last output")],
-                _ => &[],
-            };
-            with_acts(&[("jk", "move")], ACTS, VIEW, rest)
-        }
-
         ViewId::AUTOPILOT if pilot_board_shown(view, m.laid().0 as usize) => with_acts(
             &[("hl", "column"), ("jk", "move")],
             ACTS,
@@ -4986,7 +4342,7 @@ fn notice_board(
 /// The key a footer's label names: its arrows and words as the keys
 /// they are, a single key as it is written; none for a pair (`jk`, `J K`),
 /// whose rows and pane take the click themselves.
-fn footer_key(label: &str) -> Option<crate::mux::input::Key> {
+pub(crate) fn footer_key(label: &str) -> Option<crate::mux::input::Key> {
     let name = match label {
         "↵" | "Enter" => "Enter",
         "esc" => "Escape",
@@ -5473,12 +4829,6 @@ pub(super) fn finish(
 pub(crate) mod tests {
     use super::*;
 
-    /// A Landing view's section heading for a repository landing `way`.
-    fn landing_header(way: &str, id: &str, title: &str, count: usize) -> Item {
-        let mut h = views::header(id, title, count);
-        h.data["way"] = serde_json::json!(way);
-        h
-    }
     use crate::items::ViewData;
     use crate::mission::Snapshot;
     use crate::mux::TabId;
@@ -6575,7 +5925,7 @@ pub(crate) mod tests {
                 crate::mission::keys_view::ID,
                 ViewId::NOTIFICATIONS,
                 crate::mission::inbox_view::ID,
-                ViewId::LANDING,
+                crate::mission::landing_view::ID,
                 crate::usage::resources_view::ID,
                 crate::usage::usage_view::ID,
                 ViewId::WORK_MAP,
@@ -7080,7 +6430,7 @@ pub(crate) mod tests {
 
     fn work_views() -> Vec<View> {
         vec![
-            list_view(ViewId::LANDING, "Landing", vec![]),
+            list_view(crate::mission::landing_view::ID, "Landing", vec![]),
             list_view(ViewId::AUTOPILOT, "Autopilot", vec![]),
             #[cfg(feature = "routines")]
             list_view(crate::routines::mission_view::ID, "Routines", vec![]),
@@ -8841,95 +8191,6 @@ pub(crate) mod tests {
         for l in &lines {
             assert_eq!(width(&l.text()), 140, "{:?}", l.text());
         }
-    }
-
-    #[test]
-    fn a_recorded_output_s_escape_sequences_are_shown_inert() {
-        assert_eq!(
-            printable("ok\u{1b}]52;c;aGk=\u{7}\tdone\u{9b}2J"),
-            "ok]52;c;aGk= done2J"
-        );
-    }
-
-    #[test]
-    fn each_way_s_section_names_it_and_ends_in_landed_and_cleaned_up() {
-        let mut ours = landing_header("switchboard-queue", "/r:prqueue", "switchboard", 2);
-        ours.data["words"] = serde_json::json!(
-            "lands by Switchboard's merge queue  ·  done when its PR merges on main, then cleaned up"
-        );
-        let in_train = Item::new("prqueue:/r:2040", "1. #2040 calendar RSVP")
-            .detail("testing on ci/train-3 · tab 5")
-            .data(serde_json::json!({ "prqueue": {
-                "testing": true, "train": "ci/train-3", "place": 1,
-                "record": { "review": { "clean_rounds": 2 } },
-            } }));
-        let merging = Item::new("prqueue:/r:2041", "3. #2041 merging")
-            .detail("testing on ci/train-4 · tab 7")
-            .data(serde_json::json!({ "prqueue": {
-                "testing": true, "train": "ci/train-4", "place": 1, "passed": true,
-            } }));
-        let stuck = Item::new("prqueue:/r:2042", "4. #2042 stuck")
-            .detail("testing on ci/train-6 · tab 8")
-            .data(serde_json::json!({ "prqueue": {
-                "testing": true, "train": "ci/train-6", "place": 1, "passed": true,
-                "mergeFailures": 2,
-            } }));
-        let waiting = Item::new("prqueue:/r:219", "2. #219 tab colors")
-            .detail("waiting · tab 6")
-            .data(serde_json::json!({ "prqueue": { "testing": false, "place": 2 } }));
-        let landed = Item::new("landed:@9", "3. #208 billing page")
-            .detail("merged · cleaning up · tab 4")
-            .data(
-                serde_json::json!({ "landed": { "way": "switchboard-queue", "cleaning": true } }),
-            );
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(
-                ViewId::LANDING,
-                "Landing",
-                vec![ours, in_train, merging, stuck, waiting, landed],
-            )],
-        );
-        m.view = 1;
-        let text = texts(&screen(&m, 180, 20).0);
-        let at = text
-            .iter()
-            .position(|l| l.contains("switchboard   lands by Switchboard's merge queue"))
-            .unwrap_or_else(|| panic!("{text:#?}"));
-        assert!(
-            text[at].contains("done when its PR merges on main"),
-            "{}",
-            text[at]
-        );
-        let heads = &text[at + 1];
-        for head in [
-            "pull request",
-            "review",
-            "checks",
-            "queued",
-            "train",
-            "landed",
-            "cleaned up",
-        ] {
-            assert!(heads.contains(head), "{head}: {heads}");
-        }
-        let row = |name: &str| text.iter().position(|l| l.contains(name)).unwrap();
-        let first = &text[row("#2040 calendar RSVP")];
-        assert!(
-            first.contains("✓ 2 clean")
-                && first.contains("✓ passed")
-                && first.contains("✓ 1st")
-                && first.contains("testing"),
-            "{first}"
-        );
-        assert!(text[row("#219 tab colors")].contains("2nd"));
-        assert!(text[row("#2041 merging")].contains("confirming"));
-        assert!(text[row("#2042 stuck")].contains("✕ not merged"));
-        let merged = &text[row("#208 billing page")];
-        assert!(
-            merged.contains("✓ merged") && merged.contains("cleaning…"),
-            "{merged}"
-        );
     }
 
     /// A description of `n` paragraphs, "Line 1" to "Line <n>".

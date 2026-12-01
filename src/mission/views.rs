@@ -58,7 +58,6 @@ impl ViewId {
     pub const WORK_MAP: ViewId = ViewId("work-map");
 
     pub const PRS: ViewId = ViewId("prs");
-    pub const LANDING: ViewId = ViewId("landing");
     /// Autopilot's own view (src/autopilot/view.rs).
     pub const AUTOPILOT: ViewId = ViewId("autopilot");
     pub const TICKETS: ViewId = ViewId("tickets");
@@ -172,7 +171,7 @@ impl ViewId {
         crate::usage::reopen_view::ID,
         ViewId::PRS,
         crate::mission::ci_view::ID,
-        ViewId::LANDING,
+        crate::mission::landing_view::ID,
         ViewId::AUTOPILOT,
         #[cfg(feature = "routines")]
         crate::routines::mission_view::ID,
@@ -195,7 +194,6 @@ impl ViewId {
             ViewId::WORK_MAP => "Work map",
 
             ViewId::PRS => "PRs",
-            ViewId::LANDING => "Landing",
             ViewId::AUTOPILOT => "Autopilot",
             ViewId::TICKETS => "Tickets",
 
@@ -239,9 +237,6 @@ impl ViewId {
             ViewId::WORK_MAP => "every piece of work in your repositories",
 
             ViewId::PRS => "your pull requests by where they stand",
-            ViewId::LANDING => {
-                "what is landing in each repository, its landing queue or merge queue, and which tabs have them"
-            }
             ViewId::AUTOPILOT => "the note autopilot works, a card for each item",
             ViewId::TICKETS => "your Linear issues by state",
 
@@ -263,9 +258,6 @@ impl ViewId {
 
             ViewId::PRS => {
                 "Columns Draft, In review, Changes asked, Approved, Landing (each PR's place in its repository's way) and Merged in the last 7 days, from the repositories your tabs are in, with checks and reviews. Needs GitHub; Settings' \"PR board\" (pr_board)."
-            }
-            ViewId::LANDING => {
-                "There only while something lands. A landing queue's row moves up, down or out from its menu; merge queues are asked of GitHub and hold everyone's PRs. Settings' \"Landing view\" (view_landing)."
             }
             ViewId::AUTOPILOT => {
                 "The note's tabs working and open against its slots and cap, today's spend, and a card for each item in the column where it stands. Settings' \"Autopilot\" (autopilot) and \"Autopilot view\" (view_autopilot)."
@@ -289,7 +281,6 @@ impl ViewId {
             ViewId::WORK_MAP => &["mission", "worktree"],
 
             ViewId::PRS => &["mission", "github", "pr"],
-            ViewId::LANDING => &["mission", "queue", "landing"],
             ViewId::AUTOPILOT => &["mission", "autopilot"],
             ViewId::TICKETS => &["mission", "linear", "ticket"],
 
@@ -323,7 +314,6 @@ impl Group {
 fn place(id: &ViewId) -> (Group, u8) {
     match *id {
         id if let Some(v) = super::mission_view::of(id) => v.place(),
-        ViewId::LANDING => (Group::Work, 1),
         ViewId::AUTOPILOT => (Group::Work, 2),
         ViewId::WORK_MAP => (Group::Work, 4),
 
@@ -418,10 +408,7 @@ pub fn grouped(id: &ViewId) -> bool {
     super::mission_view::of(*id).is_some_and(|own| own.grouped())
         || matches!(
             *id,
-            crate::mission::settings_view::ID
-                | ViewId::LANDING
-                | ViewId::AUTOPILOT
-                | ViewId::NOTIFICATIONS
+            crate::mission::settings_view::ID | ViewId::AUTOPILOT | ViewId::NOTIFICATIONS
         )
 }
 
@@ -1621,7 +1608,7 @@ mod tests {
             v(ViewId::WORK_MAP, "Work map"),
             v(crate::day::calendar_view::ID, "Calendar"),
             v(crate::usage::reopen_view::ID, "Reopen"),
-            v(ViewId::LANDING, "Landing"),
+            v(crate::mission::landing_view::ID, "Landing"),
             v(crate::mission::settings_view::ID, "Settings"),
             v(ViewId::plugin("p"), "Plugin"),
         ];

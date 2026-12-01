@@ -83,6 +83,7 @@ pub mod history;
 pub mod inbox_view;
 pub mod keymap;
 pub mod keys_view;
+pub mod landing_view;
 pub mod mission_view;
 pub mod nav;
 pub mod pane_search;
@@ -454,11 +455,10 @@ pub struct Mission {
     /// When the cards' spinners last turned (ms), which a box over mission
     /// control holds them to for `BOXED_SPIN_MS`.
     pub(crate) spun_at: i64,
-    /// The Landing view kept while this client has it in front, or opens
-    /// on it, with nothing landing.
-    pub keep_landing: bool,
-    /// Autopilot's view kept the same way, with the mode off.
-    pub keep_autopilot: bool,
+    /// The views kept while this client has them in front, or opens on
+    /// them, with nothing to show (`MissionView::stays_while_shown`): the
+    /// Landing view with nothing landing, Autopilot's with the mode off.
+    pub kept: Vec<ViewId>,
     /// Which rows the Reopen view shows (its menu's "Show only tabs" and
     /// "Show only sessions").
     pub reopen_kind: crate::usage::reopen::Kind,
@@ -624,8 +624,7 @@ impl Mission {
             nav_area: None,
             came: None,
             spun_at: 0,
-            keep_landing: false,
-            keep_autopilot: false,
+            kept: Vec::new(),
             reopen_kind: Default::default(),
             alone: Default::default(),
             side: None,

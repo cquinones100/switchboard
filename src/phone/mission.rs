@@ -89,7 +89,7 @@ impl Server {
             p.keep_within(ctx, ViewKind::Usage, USAGE_EVERY)
         });
         let look = NoticeLook::every(views::SCREENFUL);
-        let all = self.mission_views(false, false, true, &look);
+        let all = self.mission_views(false, &[crate::mission::views::ViewId::AUTOPILOT], &look);
         Some(
             views::SHOWN
                 .iter()

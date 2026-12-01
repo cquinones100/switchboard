@@ -503,8 +503,9 @@ impl Server {
         m.fresh = matches!(how, Opening::View(_));
         m.at_top = true;
         // The Landing view opens even with nothing landing, saying so.
-        m.keep_landing = how == Opening::View("landing".into());
-        m.keep_autopilot = how == Opening::View("autopilot".into());
+        m.kept = staying()
+            .filter(|id| how == Opening::View(id.key().into()))
+            .collect();
         if let Opening::Picker(scope) = how {
             m.scope = Some(scope);
             m.picker = true;
@@ -918,15 +919,10 @@ impl Server {
                 words.find(&fields.join(" "))
             });
         }
-        // The Landing view stays while the client has it in front, or is
-        // opening on it, so it doesn't vanish under you once the last
-        // landing ends.
-        let keep_landing = m.keep_landing
-            || m.current().is_some_and(|v| v.id == ViewId::LANDING)
-            || m.grid_has("landing");
-        let keep_autopilot = m.keep_autopilot
-            || m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT)
-            || m.grid_has("autopilot");
+        // A view that stays while the client has it in front, or is
+        // opening on it, doesn't vanish under you once it has nothing.
+        let mut kept = m.kept.clone();
+        kept.extend(shown_staying(&m));
         let look = NoticeLook {
             kind: m.notice_kind,
             unfolded: m.unfolded.clone(),
@@ -945,7 +941,7 @@ impl Server {
             text: text.clone(),
             most: usize::MAX,
         };
-        let mut all = self.mission_views(m.scope.is_some(), keep_landing, keep_autopilot, &look);
+        let mut all = self.mission_views(m.scope.is_some(), &kept, &look);
         for own in mission_view::all() {
             own.gathered(&mut m, &all);
         }
@@ -1018,7 +1014,7 @@ impl Server {
                 ViewId::AUTOPILOT
 
 
-                    | ViewId::LANDING
+
 
             )
                 // By source, a new notification reorders the sources: the
@@ -1144,11 +1140,8 @@ impl Server {
         if m.view > m.snap.views.len() {
             m.view = 0;
         }
-        m.keep_landing = m.current().is_some_and(|v| v.id == ViewId::LANDING);
-        m.keep_autopilot = m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT);
         // A view shown at once stays as the one in front does.
-        m.keep_landing |= m.grid_has("landing");
-        m.keep_autopilot |= m.grid_has("autopilot");
+        m.kept = shown_staying(&m);
         let mut chosen_found = false;
         if let Some((id, occurrence)) = pilot_chosen
             && let Some(at) = m
@@ -1281,16 +1274,10 @@ impl Server {
         if let Some(own) = mission_view::of(*id) {
             return own.came_to(self);
         }
-        match *id {
-            ViewId::LANDING => self.came_to_view(crate::sources::LANDING),
-
-            ViewId::WORK_MAP => {
-                self.mission_worktrees(true);
-                self.mission_revived(true);
-                self.work_out_landing();
-            }
-
-            _ => {}
+        if *id == ViewId::WORK_MAP {
+            self.mission_worktrees(true);
+            self.mission_revived(true);
+            self.work_out_landing();
         }
     }
 
@@ -1305,7 +1292,7 @@ impl Server {
             shown: false,
             ..NoticeLook::every(usize::MAX)
         };
-        let all = self.mission_views(false, false, false, &look);
+        let all = self.mission_views(false, &[], &look);
         views::groups(&all)
             .into_iter()
             .flat_map(|(g, held)| held.into_iter().map(move |at| (g, at)))
@@ -1340,14 +1327,12 @@ impl Server {
 
     /// Every view after the tabs, each only while its setting is on (the
     /// Work map for M-j's picker and Reopen for M-o's whatever their
-    /// settings), Landing
-    /// only while something lands or `keep_landing` (the client has it in
-    /// front), Autopilot only while it is on or `keep_autopilot`.
+    /// settings), Landing only while something lands, Autopilot only while
+    /// it is on, but for the views in `kept` (the client has it in front).
     pub(crate) fn mission_views(
         &mut self,
         picker: bool,
-        keep_landing: bool,
-        keep_autopilot: bool,
+        kept: &[ViewId],
         look: &NoticeLook,
     ) -> Vec<View> {
         let on = settings::is_on;
@@ -1455,9 +1440,9 @@ impl Server {
         }
         let asking = mission_view::Asking {
             picker,
-            keep_landing,
-            keep_autopilot,
+            kept,
             look,
+            landing: Default::default(),
         };
         for own in mission_view::all() {
             if let Some(data) = own.data(self, &asking) {
@@ -1468,20 +1453,18 @@ impl Server {
 
         for (id, name, title) in [
             (ViewId::PRS, crate::sources::PRS, "PRs"),
-            (ViewId::LANDING, crate::sources::LANDING, "Landing"),
+            (ViewId::AUTOPILOT, "", "Autopilot"),
             (ViewId::TICKETS, crate::sources::TICKETS, "Tickets"),
         ] {
-            if id == ViewId::LANDING {
-                let landing = self.landing_view(keep_landing);
-                let landing_items = landing.as_ref().map(|d| d.items.clone());
-                if let Some(d) = landing {
-                    out.push(view(id, title, d, true));
-                }
-                // Autopilot's own view, after Landing.
+            if id == ViewId::AUTOPILOT {
+                let landing_items = asking
+                    .landing(self)
+                    .map(|d| d.items.clone())
+                    .unwrap_or_default();
                 if let Some(items) = self.part::<crate::autopilot::Autopilot>().view(
                     self,
-                    keep_autopilot,
-                    landing_items.as_deref().unwrap_or(&[]),
+                    asking.keeps(ViewId::AUTOPILOT),
+                    &landing_items,
                 ) {
                     let data = ViewData {
                         items,
@@ -5893,6 +5876,23 @@ fn context_menu_key(m: &mut Mission) -> Key {
     }
 }
 
+/// The views that stay while shown (`MissionView::stays_while_shown`)
+/// the client has in front or among several shown at once.
+fn shown_staying(m: &Mission) -> Vec<ViewId> {
+    staying()
+        .filter(|id| m.current().is_some_and(|v| v.id == *id) || m.grid_has(id.key()))
+        .collect()
+}
+
+/// The views that stay while shown.
+fn staying() -> impl Iterator<Item = ViewId> {
+    mission_view::all()
+        .iter()
+        .filter(|own| own.stays_while_shown())
+        .map(|own| own.id())
+        .chain([ViewId::AUTOPILOT])
+}
+
 /// What follows the chosen row of the view in front once it moved (a
 /// click, Tab, a move): `MissionView::chosen_moved`.
 fn chosen_moved(m: &mut Mission) {
@@ -5972,19 +5972,7 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
     }
     let cols = m.laid().0 as usize;
     let chosen = m.chosen_item();
-    if let Some(own) = mission_view::of(v.id) {
-        return own.alone_label(m, cols, chosen);
-    }
-    match v.id {
-        ViewId::LANDING
-            if cols < super::render::LANDING_OUTPUT_AT
-                && chosen.is_some_and(|i| i.data["landing"]["record"]["output"].is_object()) =>
-        {
-            Some("Show its last output")
-        }
-
-        _ => None,
-    }
+    mission_view::of(v.id).and_then(|own| own.alone_label(m, cols, chosen))
 }
 
 /// The first place the cursor can be: -1, the line of the note worked
@@ -7569,7 +7557,7 @@ mod tests {
     fn v_in_a_grid_focuses_a_view_shown_and_leaves_it_for_another() {
         let views = vec![
             view(crate::usage::reopen_view::ID, "Reopen"),
-            view(ViewId::LANDING, "Merge queues"),
+            view(crate::mission::landing_view::ID, "Merge queues"),
             view(crate::mission::inbox_view::ID, "Inbox"),
         ];
         let mut m = mission(1, views);
