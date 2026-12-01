@@ -2211,6 +2211,7 @@ impl Autopilot {
                 if let Some(m) = mine.iter().find(|m| m.tab == tab) {
                     self.keep_landed(ctx, m);
                 }
+                #[cfg(feature = "coordinator")]
                 ctx.with(|c: &mut crate::coordinator::Coordinator, ctx| c.landed(ctx, tab));
             }
         }

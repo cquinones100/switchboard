@@ -101,6 +101,7 @@ pub enum Action {
     ToggleSidebar,
     /// Show the coordinator's conversation beside the tab in front, or
     /// hide it (M-C; src/coordinator).
+    #[cfg(feature = "coordinator")]
     Coordinator,
     /// A new tab running Claude, in a directory picked from the ones you
     /// work in (M-t, M-n; src/work/serve.rs).
@@ -283,6 +284,7 @@ impl Action {
             "toggle-theme" => Action::ToggleTheme,
             "focus-sidebar" => Action::FocusSidebar,
             "toggle-sidebar" => Action::ToggleSidebar,
+            #[cfg(feature = "coordinator")]
             "coordinator" => Action::Coordinator,
             "new-claude-tab" => Action::NewClaudeTab,
             "work-on-tickets" => Action::WorkOnTickets,
@@ -369,6 +371,7 @@ impl Action {
             Action::ToggleTheme => "toggle-theme".into(),
             Action::FocusSidebar => "focus-sidebar".into(),
             Action::ToggleSidebar => "toggle-sidebar".into(),
+            #[cfg(feature = "coordinator")]
             Action::Coordinator => "coordinator".into(),
             Action::NewClaudeTab => "new-claude-tab".into(),
             Action::WorkOnTickets => "work-on-tickets".into(),
@@ -469,6 +472,7 @@ impl Action {
             Action::ToggleTheme => "Toggle light and dark theme".into(),
             Action::FocusSidebar => "Jump into the sidebar, or back out of it".into(),
             Action::ToggleSidebar => "Turn the sidebar on or off".into(),
+            #[cfg(feature = "coordinator")]
             Action::Coordinator => "Talk to the coordinator".into(),
             Action::NewClaudeTab => "New tab, running Claude, in a directory you pick".into(),
             Action::WorkOnTickets => "Start work on tickets in new tabs (wt)".into(),
@@ -625,6 +629,7 @@ impl Action {
             Action::ToggleSidebar => {
                 "Flips Settings' sidebar setting, for every tab. A window narrower than 90 columns has none either way.".into()
             }
+            #[cfg(feature = "coordinator")]
             Action::Coordinator => {
                 "Its conversation beside the tab in front, in the side panel where there is room and over the tab's right half where there isn't, with the keys; Escape gives the keys back to the tab and pressed again it hides. Off in Settings (coordinator), it says so.".into()
             }
@@ -761,6 +766,7 @@ impl Action {
             Action::ToggleTheme => &["theme", "colors"],
             Action::FocusSidebar => &["sidebar", "tabs", "navigate"],
             Action::ToggleSidebar => &["sidebar"],
+            #[cfg(feature = "coordinator")]
             Action::Coordinator => &["tabs", "claude", "coordinator"],
             Action::NewClaudeTab => &["tabs", "claude", "new"],
             Action::WorkOnTickets => &["ticket", "issue", "notes", "worktree", "new"],
@@ -998,6 +1004,7 @@ impl Default for Bindings {
         bind("M-A", NextIdle);
         bind("S-F10", ContextMenu);
         bind("M-c", FocusClaude);
+        #[cfg(feature = "coordinator")]
         bind("M-C", Coordinator);
         bind("M-y", CopyReply);
         bind("M-h", History);
@@ -1191,6 +1198,7 @@ mod tests {
             Action::ToggleTheme,
             Action::FocusSidebar,
             Action::ToggleSidebar,
+            #[cfg(feature = "coordinator")]
             Action::Coordinator,
             Action::MissionControl,
             Action::FindTab,

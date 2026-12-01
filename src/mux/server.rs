@@ -1464,6 +1464,7 @@ impl Server {
                     s.take_graphics(ctx, id, tab, graphics)
                 });
                 self.dirty_tab(tab);
+                #[cfg(feature = "coordinator")]
                 if self.part::<crate::coordinator::Coordinator>().is(id) {
                     self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.output(ctx));
                 }
@@ -3374,11 +3375,14 @@ impl Server {
         match parsed.input {
             Input::Key(key) => self.key(id, key, &parsed.raw, held),
             Input::Mouse(m) => {
-                if !self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.mouse(ctx, id, m)) {
-                    self.mouse(id, m);
+                #[cfg(feature = "coordinator")]
+                if self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.mouse(ctx, id, m)) {
+                    return;
                 }
+                self.mouse(id, m);
             }
             Input::Paste(text) => {
+                #[cfg(feature = "coordinator")]
                 if self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.paste(ctx, id, &text))
                 {
                     return;
@@ -3472,6 +3476,7 @@ impl Server {
                 self.part_mut::<crate::usage::Usage>()
                     .count_key(&key.notation());
             }
+            #[cfg(feature = "coordinator")]
             self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.action(ctx, id, &action));
             if let Action::SelectTab(n) = action {
                 self.select_tab_key(id, n);
@@ -3495,6 +3500,7 @@ impl Server {
             return;
         }
         // The coordinator while it has the keys (src/coordinator).
+        #[cfg(feature = "coordinator")]
         if self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.key(ctx, id, key, raw)) {
             return;
         }
@@ -3820,6 +3826,7 @@ impl Server {
             }
             // Taken by `sidebar_before_action`.
             Action::FocusSidebar | Action::ToggleSidebar => {}
+            #[cfg(feature = "coordinator")]
             Action::Coordinator => {
                 self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.toggle(ctx, id))
             }
@@ -4610,6 +4617,7 @@ impl Server {
         self.with(|h: &mut crate::history::Histories, ctx| h.before_draw(ctx, id));
         self.pictures_before_draw(id);
         self.looks_before_draw(id);
+        #[cfg(feature = "coordinator")]
         self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.before_draw(ctx, id));
         let Some(c) = self.clients.get(&id) else {
             return;
@@ -4622,6 +4630,7 @@ impl Server {
             None => Default::default(),
         };
         // The coordinator over the tab, under any box (src/coordinator).
+        #[cfg(feature = "coordinator")]
         self.part::<crate::coordinator::Coordinator>()
             .draw(self, &mut frame, id);
         // How pictures and pill ends reach this terminal
