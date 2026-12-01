@@ -25,7 +25,7 @@
 //! question or line to type opened over it takes them as any box does.
 //! What an option does runs here (`mission_do`); one that waits on
 //! something (a browser, Linear, git) runs in a task of its own under the
-//! busy box and answers with `Event::Mission`.
+//! busy box and answers with its part's event.
 
 use crate::mux::part::Ctx as _;
 use crate::mux::part::CtxExt;
@@ -46,11 +46,15 @@ use super::views::{self, Scope, View, ViewId};
 use super::{After, Focus, Jump, Mission, MissionEvent, Pane, Snapshot, Spot};
 use crate::agent::screen::{self, Press};
 use crate::items::{Item, Target, ViewData};
+use crate::mission::MissionState;
 use crate::mux::input::{self, Input, Key, KeyCode, Mods, Mouse, MouseButton, MouseKind, Parsed};
 use crate::mux::server::{ClientId, Event, Server};
 use crate::mux::{PaneId, TabId};
 use crate::sidebar::model::{self, Rules};
+use crate::sidebar::serve::Notices;
 use crate::sidebar::text::SPINNER_MS;
+use crate::sources::Sources;
+use crate::tabs::TabNames;
 use crate::ui::kit::nav::{self, Move};
 use crate::ui::menu::{Filter, Filtered};
 use crate::ui::{Confirm, Menu, MenuOption, Outcome, PickItem, Picker, Theme};
@@ -792,7 +796,7 @@ impl Server {
         }
         let sources = super::diagrams::sources(text, place);
         m.diagrams_asked = description;
-        let sources = self.mission.diagrams.ask(sources, light);
+        let sources = self.part_mut::<MissionState>().diagrams.ask(sources, light);
         if sources.is_empty() {
             return;
         }
@@ -804,7 +808,7 @@ impl Server {
         tokio::task::spawn_blocking(move || {
             let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
             crate::views::pictures::draw_diagrams(&sources, light, |source, drawn| {
-                let _ = tx.send(Event::Mission(MissionEvent::Diagram {
+                let _ = tx.send(Event::to::<MissionState>(MissionEvent::Diagram {
                     source: source.to_string(),
                     light,
                     image: drawn.ok().map(|img| super::diagrams::fitted(img, width)),
@@ -816,7 +820,7 @@ impl Server {
     /// Something that may change what mission control shows has happened:
     /// every snapshot taken before it is put together again.
     pub(crate) fn mission_changed(&mut self) {
-        self.mission.changes += 1;
+        self.part_mut::<MissionState>().changes += 1;
     }
 
     /// Whether a client's snapshot was taken since the last change.
@@ -824,7 +828,7 @@ impl Server {
         self.clients
             .get(&client)
             .and_then(|c| c.overlays.find::<Mission>())
-            .is_some_and(|m| m.taken_at == Some(self.mission.changes))
+            .is_some_and(|m| m.taken_at == Some(self.part::<MissionState>().changes))
     }
 
     /// What a standing snapshot takes again: the spinners' frame, and with
@@ -862,12 +866,12 @@ impl Server {
     /// memory, and the branch its directory was last named on. A pane is
     /// drawn again only when its `version` has changed since it was last.
     fn mission_screens(&mut self) -> std::collections::HashMap<TabId, super::Screen> {
-        let mut cache = std::mem::take(&mut self.mission.screens);
+        let mut cache = std::mem::take(&mut self.part_mut::<MissionState>().screens);
         let mut kept = std::collections::HashMap::new();
         let mut out = std::collections::HashMap::new();
         for (&id, tab) in &self.tabs {
             let pane = self
-                .sidebar
+                .part::<crate::sidebar::Sidebar>()
                 .panes
                 .iter()
                 .find(|(p, r)| r.claude && tab.layout.panes().contains(p))
@@ -886,7 +890,7 @@ impl Server {
             };
             let branch = self
                 .tab_path(id)
-                .and_then(|p| self.tab_names.names.branch(p))
+                .and_then(|p| self.part::<TabNames>().names.branch(p))
                 .map(str::to_string);
             // A waiting Claude's numbered options, as its screen shows them,
             // read from its own pane, parked behind a tool in its place too.
@@ -917,7 +921,7 @@ impl Server {
                 },
             );
         }
-        self.mission.screens = kept;
+        self.part_mut::<MissionState>().screens = kept;
         out
     }
 
@@ -957,14 +961,14 @@ impl Server {
         }
         // The note items show in the pane beside the day.
         let fresh = self
-            .mission
+            .part::<MissionState>()
             .calendar_notes
             .get(&item.id)
             .filter(|(at, _)| at.elapsed() < CALENDAR_NOTES_EVERY);
         match fresh {
             Some((_, lines)) => m.snap.calendar_notes = lines.clone(),
             None => {
-                if let Some((_, lines)) = self.mission.calendar_notes.get(&item.id) {
+                if let Some((_, lines)) = self.part::<MissionState>().calendar_notes.get(&item.id) {
                     m.snap.calendar_notes = lines.clone();
                 }
                 self.read_calendar_notes(item.id.clone(), &event);
@@ -1080,14 +1084,14 @@ impl Server {
             return;
         };
         let kept = self
-            .mission
+            .part::<MissionState>()
             .reopen_shot
             .as_ref()
             .filter(|(n, _)| *n == name)
             .map(|(_, shot)| shot.clone());
         let shot = kept.or_else(|| {
             let shot = std::sync::Arc::new(crate::usage::shots::read(&paths::state_dir(), &name)?);
-            self.mission.reopen_shot = Some((name, shot.clone()));
+            self.part_mut::<MissionState>().reopen_shot = Some((name, shot.clone()));
             Some(shot)
         });
         m.snap.reopen_shot = shot;
@@ -1096,10 +1100,12 @@ impl Server {
     /// Reads, off the task, the note items that name an event or what it
     /// names, one read at a time; local alone, never sent.
     fn read_calendar_notes(&mut self, id: String, event: &crate::day::calendar::CalEvent) {
-        if self.mission.calendar_notes_busy || tokio::runtime::Handle::try_current().is_err() {
+        if self.part::<MissionState>().calendar_notes_busy
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
-        self.mission.calendar_notes_busy = true;
+        self.part_mut::<MissionState>().calendar_notes_busy = true;
         let title = event.title.clone();
         // Each ticket or PR by its id and by its link, which a note may
         // name it by instead.
@@ -1112,7 +1118,9 @@ impl Server {
         tokio::task::spawn_blocking(move || {
             let dir = crate::notes::store::notes_dir();
             let lines = super::calendar::notes_naming(&dir, &title, &refs);
-            let _ = tx.send(Event::Mission(MissionEvent::CalendarNotes(id, lines)));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::CalendarNotes(
+                id, lines,
+            )));
         });
     }
 
@@ -1137,7 +1145,7 @@ impl Server {
             .take(INBOX_PHOTOS)
             .filter_map(inbox_board::actor_of)
             .collect();
-        m.snap.inbox_links = self.sources.inbox_links().clone();
+        m.snap.inbox_links = self.part::<Sources>().inbox_links().clone();
         let item = m.chosen_item().cloned();
         let mut people = actors;
         let Some(item) = item else {
@@ -1145,7 +1153,11 @@ impl Server {
             return;
         };
         let ticket = inbox_board::ticket_of(&item).to_string();
-        let held = self.mission.inbox_tickets.get(&ticket).cloned();
+        let held = self
+            .part::<MissionState>()
+            .inbox_tickets
+            .get(&ticket)
+            .cloned();
         if let Some(t) = &held {
             people.extend(inbox_board::people(t, &item));
         }
@@ -1163,14 +1175,14 @@ impl Server {
             (Some(_), None) => true,
         };
         let asked_lately = self
-            .mission
+            .part::<MissionState>()
             .inbox_asked
             .get(&ticket)
             .is_some_and(|at| at.elapsed() < INBOX_TICKET_AGAIN);
         // A copy stands only so long: the ticket may have changed since
         // with nothing new in the Inbox to say so.
         let read_long_ago = self
-            .mission
+            .part::<MissionState>()
             .inbox_asked
             .get(&ticket)
             .is_none_or(|at| at.elapsed() >= INBOX_TICKET_EVERY);
@@ -1194,14 +1206,19 @@ impl Server {
     /// first (the ticket view's), shown at once, then Linear, whose answer
     /// is kept in the cache file too.
     fn read_inbox_ticket(&mut self, ticket: String) {
-        if self.mission.inbox_ticket_busy || tokio::runtime::Handle::try_current().is_err() {
+        if self.part::<MissionState>().inbox_ticket_busy
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
-        self.mission.inbox_ticket_busy = true;
-        self.mission
+        self.part_mut::<MissionState>().inbox_ticket_busy = true;
+        self.part_mut::<MissionState>()
             .inbox_asked
             .insert(ticket.clone(), Instant::now());
-        let cached = !self.mission.inbox_tickets.contains_key(&ticket);
+        let cached = !self
+            .part::<MissionState>()
+            .inbox_tickets
+            .contains_key(&ticket);
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let file = crate::views::ticket::cache_file(&ticket);
@@ -1212,7 +1229,7 @@ impl Server {
                     .ok()
                     .flatten();
                 if copy.is_some() {
-                    let _ = tx.send(Event::Mission(MissionEvent::InboxTicket {
+                    let _ = tx.send(Event::to::<MissionState>(MissionEvent::InboxTicket {
                         ticket: ticket.clone(),
                         value: copy,
                         last: false,
@@ -1233,7 +1250,7 @@ impl Server {
                 }
                 Err(why) => serde_json::json!({ "error": why }),
             };
-            let _ = tx.send(Event::Mission(MissionEvent::InboxTicket {
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::InboxTicket {
                 ticket,
                 value: Some(value),
                 last: true,
@@ -1290,7 +1307,10 @@ impl Server {
                 .await
                 .err()
                 .map(|e| first_line(&e));
-            let _ = tx.send(Event::Mission(MissionEvent::InboxRead { id, error }));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::InboxRead {
+                id,
+                error,
+            }));
         });
     }
 
@@ -1597,11 +1617,14 @@ impl Server {
                 .filter(|_| settings::is_on(settings::Key::VIEW_IMAGES))
                 .and_then(|c| self.graphics_of(c))
                 .map(|g| g.cell),
-            diagrams: self.mission.diagrams.ready(crate::status::theme::light()),
+            diagrams: self
+                .part::<MissionState>()
+                .diagrams
+                .ready(crate::status::theme::light()),
             notices_grouped: settings::is_on(settings::Key::NOTICES_GROUPED),
             notice_counts: Self::notice_history_on().then(|| {
                 super::history::counts(
-                    &self.notice_history.newest_first(),
+                    &self.part::<Notices>().history.newest_first(),
                     util::local_now().date(),
                     &jiff::tz::TimeZone::system(),
                 )
@@ -1725,7 +1748,7 @@ impl Server {
         self.slack_board_extras(&mut m);
         self.reopen_extras(&mut m);
         self.search_panes(client, &mut m, &text);
-        m.taken_at = Some(self.mission.changes);
+        m.taken_at = Some(self.part::<MissionState>().changes);
         // The view brought to the front: counted, and its source told.
         let now_view = m.current().map(|v| (v.id, base_title(v)));
         let title = now_view
@@ -1909,7 +1932,9 @@ impl Server {
             loaded,
         };
         if Self::notice_history_on() {
-            let entries = self.notice_history.newest_first();
+            let notices = self.part::<Notices>();
+            let folded = &self.part::<MissionState>().notice_folded;
+            let entries = notices.history.newest_first();
             let tz = jiff::tz::TimeZone::system();
             let today = util::local_now().date();
             let kind = crate::sidebar::history::Kind::of_key(look.kind);
@@ -1926,7 +1951,7 @@ impl Server {
                                 // not copied whole (a filter folds none).
                                 let group = crate::sidebar::notices::group_name(&e.source);
                                 let mut row = if !look.shown && look.text.trim().is_empty()
-                                    || !look.whole && self.mission.notice_folded.contains(group)
+                                    || !look.whole && folded.contains(group)
                                 {
                                     super::history::folded_row_of(e)
                                 } else {
@@ -1935,8 +1960,8 @@ impl Server {
                                 // One still shown whose words changed since
                                 // it came ranks by the change, as the
                                 // sidebar has it.
-                                let changed = self
-                                    .notice_changed
+                                let changed = notices
+                                    .changed
                                     .get(&(e.source.clone(), e.id.clone()))
                                     .and_then(|(_, _, changed)| *changed);
                                 if let Some(changed) = changed
@@ -1949,7 +1974,7 @@ impl Server {
                             })
                             .collect(),
                     ),
-                    &self.mission.notice_folded,
+                    folded,
                     look.whole,
                 )
             } else {
@@ -1980,7 +2005,7 @@ impl Server {
             let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
                 super::history::grouped(
                     look.matches(items),
-                    &self.mission.notice_folded,
+                    &self.part::<MissionState>().notice_folded,
                     look.whole,
                 )
             } else {
@@ -1999,15 +2024,15 @@ impl Server {
         let reopen = on(settings::Key::VIEW_REOPEN) || picker;
         let map = (picker || reopen).then(|| {
             let tabs = self.sidebar_all_tabs();
-            let trees: Vec<views::Worktree> =
-                self.mission.worktrees.values().flatten().cloned().collect();
-            let pr_of = |p: &Path| self.sources.untabbed_pr(p).cloned();
+            let state = self.part::<MissionState>();
+            let trees: Vec<views::Worktree> = state.worktrees.values().flatten().cloned().collect();
+            let pr_of = |p: &Path| self.part::<Sources>().untabbed_pr(p).cloned();
             let facts = views::MapFacts {
-                landings: self.mission.landings.clone(),
-                counts: self.mission.counts.clone(),
+                landings: state.landings.clone(),
+                counts: state.counts.clone(),
                 now_secs: util::now_ms() / 1000,
             };
-            views::work_map(&tabs, &trees, &self.mission.revived, &pr_of, &facts)
+            views::work_map(&tabs, &trees, &state.revived, &pr_of, &facts)
         });
         if picker && let Some(items) = &map {
             let data = ViewData {
@@ -2056,7 +2081,7 @@ impl Server {
                 .filter_map(|t| {
                     let path = t.path.as_ref()?;
                     let tree = self
-                        .mission
+                        .part::<MissionState>()
                         .worktrees
                         .values()
                         .flatten()
@@ -2071,7 +2096,11 @@ impl Server {
                     Some((tree.path.clone(), url))
                 })
                 .collect();
-            let pr_of = |p: &Path| self.sources.untabbed_pr(p).map(|pr| pr.url.clone());
+            let pr_of = |p: &Path| {
+                self.part::<Sources>()
+                    .untabbed_pr(p)
+                    .map(|pr| pr.url.clone())
+            };
             crate::usage::reopen::mark_sessions(&mut d.items, &tabbed, &pr_of);
             out.push(view(ViewId::REOPEN, "Reopen", d, true));
         }
@@ -2103,7 +2132,7 @@ impl Server {
                 }
                 continue;
             }
-            if let Some(d) = self.sources.view(name) {
+            if let Some(d) = self.part::<Sources>().view(name) {
                 let mut d = d.clone();
                 if id == ViewId::PRS {
                     d.items = self.landing_prs(d.items);
@@ -2156,7 +2185,7 @@ impl Server {
     /// Your own files' Settings rows, each repository's landing first (from
     /// repos.json), read again at most every `OWN_EVERY`.
     fn mission_own(&mut self) -> Vec<Item> {
-        if let Some((at, items)) = &self.mission.own
+        if let Some((at, items)) = &self.part::<MissionState>().own
             && at.elapsed() < OWN_EVERY
         {
             return items.clone();
@@ -2168,7 +2197,7 @@ impl Server {
             .collect::<Vec<_>>();
         let mut items = crate::usage::own::landing_items(&repos);
         items.extend(crate::usage::own::own_items(&crate::usage::own::own_dir()));
-        self.mission.own = Some((Instant::now(), items.clone()));
+        self.part_mut::<MissionState>().own = Some((Instant::now(), items.clone()));
         items
     }
 
@@ -2197,10 +2226,10 @@ impl Server {
     /// background, unless a read is under way or one was made within
     /// `WORKTREES_EVERY` (`now` asks regardless of the time).
     pub(crate) fn mission_worktrees(&mut self, now: bool) {
-        if self.mission.worktrees_busy
+        if self.part::<MissionState>().worktrees_busy
             || (!now
                 && self
-                    .mission
+                    .part::<MissionState>()
                     .worktrees_at
                     .is_some_and(|at| at.elapsed() < WORKTREES_EVERY))
             || tokio::runtime::Handle::try_current().is_err()
@@ -2224,13 +2253,13 @@ impl Server {
                 mains.push(main);
             }
         }
-        self.mission.worktrees_busy = true;
-        self.mission.worktrees_at = Some(Instant::now());
+        self.part_mut::<MissionState>().worktrees_busy = true;
+        self.part_mut::<MissionState>().worktrees_at = Some(Instant::now());
         let tx = self.tx.clone();
         // Every repository the map heads: the tabs', and those only worktrees
         // with no tab are known in.
         let mut heads = mains.clone();
-        for r in &self.mission.revived {
+        for r in &self.part::<MissionState>().revived {
             if !r.repo.as_os_str().is_empty() && !heads.contains(&r.repo) {
                 heads.push(r.repo.clone());
             }
@@ -2264,7 +2293,9 @@ impl Server {
                     found.insert(main.clone(), trees);
                 }
             }
-            let _ = tx.send(Event::Mission(MissionEvent::Worktrees(found, landings)));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Worktrees(
+                found, landings,
+            )));
         });
     }
 
@@ -2273,10 +2304,10 @@ impl Server {
     /// daemon read bin/wt-revive. Until that command gives rows, the map
     /// has the worktrees of the tabs' repositories alone.
     pub(crate) fn mission_revived(&mut self, now: bool) {
-        if self.mission.revived_busy
+        if self.part::<MissionState>().revived_busy
             || (!now
                 && self
-                    .mission
+                    .part::<MissionState>()
                     .revived_at
                     .is_some_and(|at| at.elapsed() < WORKTREES_EVERY))
             || tokio::runtime::Handle::try_current().is_err()
@@ -2286,8 +2317,8 @@ impl Server {
         let Ok(exe) = crate::util::exe() else {
             return;
         };
-        self.mission.revived_busy = true;
-        self.mission.revived_at = Some(Instant::now());
+        self.part_mut::<MissionState>().revived_busy = true;
+        self.part_mut::<MissionState>().revived_at = Some(Instant::now());
         let tx = self.tx.clone();
         // A look that fails keeps the rows the last one gave, and one that
         // hangs is given up (and ended) after REVIVED_TIMEOUT, as the daemon
@@ -2305,7 +2336,7 @@ impl Server {
                             .filter_map(|l| serde_json::from_str(l).ok())
                             .collect()
                     });
-            let _ = tx.send(Event::Mission(MissionEvent::Revived(rows)));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Revived(rows)));
         });
     }
 
@@ -2313,13 +2344,13 @@ impl Server {
 
     /// The spinners' next turn, timed once.
     fn mission_spin_later(&mut self) {
-        if self.mission.spin_pending {
+        if self.part::<MissionState>().spin_pending {
             return;
         }
-        self.mission.spin_pending = true;
+        self.part_mut::<MissionState>().spin_pending = true;
         self.send_later(
             Duration::from_millis(SPINNER_MS),
-            Event::Mission(MissionEvent::Spin),
+            Event::to::<MissionState>(MissionEvent::Spin),
         );
     }
 
@@ -2327,7 +2358,7 @@ impl Server {
     pub fn mission_event(&mut self, event: MissionEvent) {
         match event {
             MissionEvent::Spin => {
-                self.mission.spin_pending = false;
+                self.part_mut::<MissionState>().spin_pending = false;
                 let mut again = false;
                 for c in self.clients.values_mut() {
                     let kinds = c.overlays.kinds();
@@ -2400,10 +2431,11 @@ impl Server {
                 }
             }
             MissionEvent::Worktrees(found, landings) => {
-                self.mission.worktrees_busy = false;
-                if found != self.mission.worktrees || landings != self.mission.landings {
-                    self.mission.worktrees = found;
-                    self.mission.landings = landings;
+                let state = self.part_mut::<MissionState>();
+                state.worktrees_busy = false;
+                if found != state.worktrees || landings != state.landings {
+                    state.worktrees = found;
+                    state.landings = landings;
                     self.untabbed_prs();
                     self.mission_redraw();
                 }
@@ -2413,7 +2445,11 @@ impl Server {
                 light,
                 image,
             } => {
-                if self.mission.diagrams.got(&source, light, image) {
+                if self
+                    .part_mut::<MissionState>()
+                    .diagrams
+                    .got(&source, light, image)
+                {
                     self.mission_redraw();
                 }
             }
@@ -2423,7 +2459,7 @@ impl Server {
                 last,
             } => {
                 if last {
-                    self.mission.inbox_ticket_busy = false;
+                    self.part_mut::<MissionState>().inbox_ticket_busy = false;
                     // A notification chosen meanwhile, whose read waited on
                     // this one, is asked for as the snapshot is taken again.
                     self.mission_changed();
@@ -2432,16 +2468,13 @@ impl Server {
                 // A failed read keeps the copy it had, but not an earlier
                 // failure, which the latest replaces.
                 let failed = value.as_ref().is_some_and(|v| v.get("error").is_some());
-                let kept = failed
-                    && self
-                        .mission
-                        .inbox_tickets
-                        .get(&ticket)
-                        .is_some_and(|t| t.get("error").is_none());
+                let tickets = &mut self.part_mut::<MissionState>().inbox_tickets;
+                let had = tickets.get(&ticket);
+                let kept = failed && had.is_some_and(|t| t.get("error").is_none());
                 if let Some(value) = value.filter(|_| !kept)
-                    && self.mission.inbox_tickets.get(&ticket) != Some(&value)
+                    && had != Some(&value)
                 {
-                    self.mission.inbox_tickets.insert(ticket, value);
+                    tickets.insert(ticket, value);
                     self.mission_changed();
                     self.mission_redraw();
                 }
@@ -2451,15 +2484,11 @@ impl Server {
                 Some(why) => self.say(None, &format!("Couldn't mark it read in Linear: {why}")),
             },
             MissionEvent::CalendarNotes(id, lines) => {
-                self.mission.calendar_notes_busy = false;
-                let changed = self
-                    .mission
-                    .calendar_notes
-                    .get(&id)
-                    .is_none_or(|(_, had)| *had != lines);
-                self.mission
-                    .calendar_notes
-                    .insert(id, (Instant::now(), lines));
+                let state = self.part_mut::<MissionState>();
+                state.calendar_notes_busy = false;
+                let notes = &mut state.calendar_notes;
+                let changed = notes.get(&id).is_none_or(|(_, had)| *had != lines);
+                notes.insert(id, (Instant::now(), lines));
                 if changed {
                     self.mission_changed();
                     self.mission_redraw();
@@ -2470,7 +2499,11 @@ impl Server {
                 turn_at,
                 text,
             } => {
-                if self.mission.summaries.got(&session, turn_at, text) {
+                if self
+                    .part_mut::<MissionState>()
+                    .summaries
+                    .got(&session, turn_at, text)
+                {
                     self.mission_changed();
                     self.mission_redraw();
                 }
@@ -2490,16 +2523,18 @@ impl Server {
                 }
             }
             MissionEvent::Counted(tree, counts) => {
-                self.mission.counting = None;
-                self.mission.counts.insert(tree, counts);
+                let state = self.part_mut::<MissionState>();
+                state.counting = None;
+                state.counts.insert(tree, counts);
                 self.mission_redraw();
             }
             MissionEvent::Revived(rows) => {
-                self.mission.revived_busy = false;
+                let state = self.part_mut::<MissionState>();
+                state.revived_busy = false;
                 if let Some(rows) = rows
-                    && rows != self.mission.revived
+                    && rows != state.revived
                 {
-                    self.mission.revived = rows;
+                    state.revived = rows;
                     self.untabbed_prs();
                     self.mission_redraw();
                 }
@@ -2665,7 +2700,7 @@ impl Server {
             && m.calendar_day.is_none()
             && m.filter.as_ref().is_none_or(|f| f.typed().is_empty())
             && settings::is_on(settings::Key::CALENDAR_CHANGES)
-            && self.notices.contains_key("calendar");
+            && self.part::<Notices>().list.contains_key("calendar");
         if looked {
             self.with(|p: &mut crate::day::Day, ctx| p.calendar_looked_at(ctx));
         }
@@ -2693,7 +2728,7 @@ impl Server {
         if !stands {
             self.mission_prepare(client);
         }
-        if let Some(after) = self.mission.after_key.take() {
+        if let Some(after) = self.part_mut::<MissionState>().after_key.take() {
             after(self);
         }
     }
@@ -2756,9 +2791,10 @@ impl Server {
                 if let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) {
                     self.trail_view_is(&session, m.trail_view(), walked);
                 }
-                self.mission.after_key = Some(Box::new(move |server: &mut Server| {
-                    server.act(client, a);
-                }));
+                self.part_mut::<MissionState>().after_key =
+                    Some(Box::new(move |server: &mut Server| {
+                        server.act(client, a);
+                    }));
                 return;
             }
             // Its key for the notifications closes it and goes there, once
@@ -2776,15 +2812,16 @@ impl Server {
                 self.part_mut::<crate::usage::Usage>()
                     .count_key(&key.notation());
                 self.mission_close_from(client, m);
-                self.mission.after_key = Some(Box::new(move |server: &mut Server| {
-                    let action =
-                        crate::mux::keys::Action::part(crate::extras::commands::NOTIFICATIONS);
-                    if !server.sidebar_before_action(client, &action).0 {
-                        server.with(|p: &mut crate::extras::Extras, ctx| {
-                            p.go_to_notifications(ctx, client)
-                        });
-                    }
-                }));
+                self.part_mut::<MissionState>().after_key =
+                    Some(Box::new(move |server: &mut Server| {
+                        let action =
+                            crate::mux::keys::Action::part(crate::extras::commands::NOTIFICATIONS);
+                        if !server.sidebar_before_action(client, &action).0 {
+                            server.with(|p: &mut crate::extras::Extras, ctx| {
+                                p.go_to_notifications(ctx, client)
+                            });
+                        }
+                    }));
                 return;
             }
             Some(crate::mux::keys::Action::Palette) => {
@@ -3185,15 +3222,15 @@ impl Server {
         let shown: String = name.chars().filter(|c| !c.is_control()).collect();
         let shown = crate::ui::draw::cut(&shown, 60);
         let (tx, row, over) = (self.tx.clone(), item.id.clone(), note.clone());
-        self.mission.slack_launches += 1;
-        let launch = self.mission.slack_launches;
+        self.part_mut::<MissionState>().slack_launches += 1;
+        let launch = self.part::<MissionState>().slack_launches;
         m.slack_launch = launch;
         tokio::task::spawn_blocking(move || {
             if let Err(why) = crate::platform::preview(&file) {
                 eprintln!(
                     "switchboard server: Slack file {id} chosen from {row}: showing {shown}: {why:#}"
                 );
-                let _ = tx.send(Event::Mission(MissionEvent::SlackUnshown {
+                let _ = tx.send(Event::to::<MissionState>(MissionEvent::SlackUnshown {
                     client,
                     launch,
                     over,
@@ -3213,7 +3250,11 @@ impl Server {
             Some(m) => (m, true),
             None => {
                 let mut m = Mission::new();
-                m.slack_shown = self.mission.slack_shown.get(&client).cloned();
+                m.slack_shown = self
+                    .part::<MissionState>()
+                    .slack_shown
+                    .get(&client)
+                    .cloned();
                 (m, false)
             }
         };
@@ -3223,7 +3264,9 @@ impl Server {
             self.mission_redraw();
         } else {
             if let Some(shown) = m.slack_shown {
-                self.mission.slack_shown.insert(client, shown);
+                self.part_mut::<MissionState>()
+                    .slack_shown
+                    .insert(client, shown);
             }
             if let Some(note) = m.note {
                 self.say(Some(client), &note);
@@ -3259,7 +3302,9 @@ impl Server {
     /// a row counted starts nothing), one count at a time, so the cursor
     /// running down the rows counts the one it settles on.
     fn work_map_count(&mut self, client: ClientId) {
-        if self.mission.counting.is_some() || tokio::runtime::Handle::try_current().is_err() {
+        if self.part::<MissionState>().counting.is_some()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
         let Some(m) = self
@@ -3284,14 +3329,21 @@ impl Server {
             return;
         };
         let upstream_at = |r: &str| watched_at(&tree, r);
-        if !views::needs_count(&self.mission.counts, &tree, &head, &upstream_at) {
+        if !views::needs_count(
+            &self.part::<MissionState>().counts,
+            &tree,
+            &head,
+            &upstream_at,
+        ) {
             return;
         }
-        self.mission.counting = Some(tree.clone());
+        self.part_mut::<MissionState>().counting = Some(tree.clone());
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let counts = count_branch(&tree, head);
-            let _ = tx.send(Event::Mission(MissionEvent::Counted(tree, counts)));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Counted(
+                tree, counts,
+            )));
         });
     }
 
@@ -3341,7 +3393,7 @@ impl Server {
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let found = super::pane_search::search(&copies, &text);
-            let _ = tx.send(Event::Mission(MissionEvent::PanesSearched {
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::PanesSearched {
                 client,
                 text,
                 found,
@@ -4504,9 +4556,9 @@ impl Server {
                 // The cursor stays on its heading, where the view lists it
                 // for every client.
                 if fold {
-                    self.mission.notice_folded.insert(group);
+                    self.part_mut::<MissionState>().notice_folded.insert(group);
                 } else {
-                    self.mission.notice_folded.remove(&group);
+                    self.part_mut::<MissionState>().notice_folded.remove(&group);
                 }
                 // Every client's view lists it so, each taking its rows
                 // again.
@@ -4552,7 +4604,7 @@ impl Server {
         // Its source unfolded, so the view lists it.
         if settings::is_on(settings::Key::NOTICES_GROUPED)
             && self
-                .mission
+                .part_mut::<MissionState>()
                 .notice_folded
                 .remove(crate::sidebar::notices::group_name(source))
         {
@@ -4577,7 +4629,8 @@ impl Server {
         self.mission_redraw();
         // A kind's row names its first notification.
         let item = self
-            .notices
+            .part::<Notices>()
+            .list
             .get(source)
             .and_then(|items| items.iter().find(|i| i.id == id).or(items.first()))
             .cloned();
@@ -4981,7 +5034,12 @@ impl Server {
             "habits" => {}
             // Kept nowhere but its list, which it leaves.
             crate::sidebar::notices::NOTIFY => {
-                let mut items = self.notices.get(source).cloned().unwrap_or_default();
+                let mut items = self
+                    .part::<Notices>()
+                    .list
+                    .get(source)
+                    .cloned()
+                    .unwrap_or_default();
                 items.retain(|i| i.id != item.id);
                 self.set_notices(source, items);
             }
@@ -5839,7 +5897,7 @@ impl Server {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let (note, after) = work.await;
-            let _ = tx.send(Event::Mission(MissionEvent::Done {
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Done {
                 client,
                 note,
                 after,
@@ -5852,7 +5910,7 @@ impl Server {
     fn inbox_dropped(&mut self, id: &str) {
         self.notice_history_mark("inbox", id, Sidebar::Read, true);
         self.led_to("inbox", id, None, "marked read in Linear");
-        self.sources.drop_inbox_item(id);
+        self.part_mut::<Sources>().drop_inbox_item(id);
         self.inbox_notices();
         self.refresh_sources(Some(crate::sources::INBOX));
     }
@@ -6031,7 +6089,9 @@ impl Server {
             After::Worktrees => {
                 // A worktree just removed leaves the rows wt-revive gave at
                 // once, not at its next look.
-                self.mission.revived.retain(|r| r.tree.is_dir());
+                self.part_mut::<MissionState>()
+                    .revived
+                    .retain(|r| r.tree.is_dir());
                 self.mission_worktrees(true);
                 self.mission_revived(true);
             }
@@ -6209,7 +6269,7 @@ impl Server {
         if let Some(pane) = self.mission_new_tab(client, dir, None, name) {
             self.send_later(
                 TYPE_AFTER,
-                Event::Mission(MissionEvent::Press {
+                Event::to::<MissionState>(MissionEvent::Press {
                     pane,
                     presses: vec![
                         Press::Text(command.to_string()),
@@ -6283,7 +6343,7 @@ impl Server {
                     if !left.is_empty() {
                         self.send_later(
                             Duration::from_millis(screen::PASTE_SETTLE_MS),
-                            Event::Mission(MissionEvent::Press {
+                            Event::to::<MissionState>(MissionEvent::Press {
                                 pane,
                                 presses: left,
                             }),
@@ -6355,7 +6415,7 @@ impl Server {
                     self.press(pane, screen::presses(&found, &a));
                     self.send_later(
                         REANSWER_AFTER,
-                        Event::Mission(MissionEvent::Reanswer {
+                        Event::to::<MissionState>(MissionEvent::Reanswer {
                             client,
                             tab,
                             note: screen::answer_said(&a),
@@ -6808,7 +6868,7 @@ impl Server {
                             Ok(false) => format!("{device} wasn't paired."),
                             Err(e) => format!("Couldn't unpair {device}: {e}"),
                         };
-                        server.mission.own = None;
+                        server.part_mut::<MissionState>().own = None;
                         server.mission_note(client, said);
                     },
                 );
@@ -6848,7 +6908,7 @@ impl Server {
                         Ok(()) => format!("Saved {label} in {}", crate::files::shown(&file)),
                         Err(e) => format!("Not saved: {e}"),
                     };
-                    server.mission.own = None;
+                    server.part_mut::<MissionState>().own = None;
                     server.mission_note(client, said);
                 });
             }
@@ -6878,7 +6938,7 @@ impl Server {
                         if file == "sidebar.json" {
                             server.sidebar_load();
                         }
-                        server.mission.own = None;
+                        server.part_mut::<MissionState>().own = None;
                         // Which file of your rules' repository is read:
                         // ~/.claude/CLAUDE.md is written again to import it.
                         if file == "claude.json" && saved.is_ok() {
@@ -6914,7 +6974,7 @@ impl Server {
                     ),
                     Err(e) => format!("Not saved: {e}"),
                 };
-                server.mission.own = None;
+                server.part_mut::<MissionState>().own = None;
                 server.mission_note(client, said);
             };
             // Autopilot landing there without asking would start taking
@@ -6929,7 +6989,7 @@ impl Server {
                         if yes {
                             write(server, client);
                         } else {
-                            server.mission.own = None;
+                            server.part_mut::<MissionState>().own = None;
                             server.mission_note(client, "Not saved".to_string());
                         }
                     },
@@ -7043,7 +7103,7 @@ impl Server {
             })
             .collect();
         let landing_now = self
-            .sources
+            .part::<Sources>()
             .landing
             .repos
             .iter()
@@ -7116,7 +7176,7 @@ impl Server {
                             };
                             let comment = p.value.trim().to_string();
                             if label.is_empty() && comment.is_empty() {
-                                server.mission.own = None;
+                                server.part_mut::<MissionState>().own = None;
                                 server.mission_note(
                                     client,
                                     "Not saved: a merge service needs the label or the comment that hands it a PR",
@@ -7179,7 +7239,7 @@ impl Server {
             Ok(()) => format!("{repo} lands by {} from its next landing", way.label()),
             Err(e) => format!("Not saved: {e}"),
         };
-        self.mission.own = None;
+        self.part_mut::<MissionState>().own = None;
         self.mission_note(client, said);
     }
 
@@ -7231,14 +7291,14 @@ impl Server {
                 now - s.at < crate::repos::DAY_MS && service.as_ref().is_none_or(|v| s.knows(v))
             });
             let asked = self
-                .mission
+                .part::<MissionState>()
                 .landing_asked
                 .get(&repo)
                 .is_some_and(|at| at.elapsed() < LANDING_RETRY);
             if fresh || asked {
                 continue;
             }
-            self.mission
+            self.part_mut::<MissionState>()
                 .landing_asked
                 .insert(repo.clone(), Instant::now());
             due.push(repo);
@@ -7312,7 +7372,7 @@ impl Server {
     }
 
     fn save_rules(&mut self, client: ClientId, dir: &Path, repo: Option<&str>, path: Option<&str>) {
-        self.mission.own = None;
+        self.part_mut::<MissionState>().own = None;
         match crate::usage::own::write_rules(dir, repo, path) {
             Ok(()) => {
                 let (_, words) = crate::usage::own::rules_source(
@@ -9317,7 +9377,10 @@ async fn open_under_busy(
     let opened = tokio::task::spawn_blocking(move || {
         if crate::links::says_it() {
             let text = crate::links::opening_words(&url);
-            let _ = tx.send(Event::Mission(MissionEvent::Relabel { client, text }));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Relabel {
+                client,
+                text,
+            }));
         }
         crate::links::open_url_watched(&url)
     })
@@ -9329,6 +9392,10 @@ async fn open_under_busy(
         Err(e) => Some(format!("Couldn't open it: {e}")),
     }
 }
+
+crate::mux::part::core_part!(
+    MissionState, "mission control", MissionEvent => mission_event; tick: mission_tick
+);
 
 #[cfg(test)]
 mod tests {

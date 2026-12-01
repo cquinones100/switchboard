@@ -414,7 +414,7 @@ impl Server {
         if was_in_front
             && let Some((name, current)) = session
             && current == tab_id
-            && !self.sidebar.focused(&name)
+            && !self.sidebar_focused(&name)
         {
             self.focus_pane(parked);
         }

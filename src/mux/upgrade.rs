@@ -533,7 +533,7 @@ impl Server {
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let checked = check(&binary);
-            let _ = tx.send(Event::Upgrade(UpgradeEvent::Checked(checked)));
+            let _ = tx.send(Event::to::<Restart>(UpgradeEvent::Checked(checked)));
         });
     }
 
@@ -626,11 +626,11 @@ impl Server {
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let report = |report: super::latest::Report| {
-                let _ = tx.send(Event::Upgrade(UpgradeEvent::Progress(report)));
+                let _ = tx.send(Event::to::<Restart>(UpgradeEvent::Progress(report)));
             };
             let result =
                 super::latest::bring_up_to_date(&paths::home(), &binary, build_first, &report);
-            let _ = tx.send(Event::Upgrade(UpgradeEvent::Built(client, result)));
+            let _ = tx.send(Event::to::<Restart>(UpgradeEvent::Built(client, result)));
         });
     }
 
@@ -668,7 +668,7 @@ impl Server {
         let working = self.build_row().is_some_and(|r| r.spins());
         if working && !self.upgrade.ticking && tokio::runtime::Handle::try_current().is_ok() {
             self.upgrade.ticking = true;
-            self.send_later(BUILD_TICK, Event::Upgrade(UpgradeEvent::Tick));
+            self.send_later(BUILD_TICK, Event::to::<Restart>(UpgradeEvent::Tick));
         }
         let shown = self.upgrade.shown.clone();
         for c in self.clients.values_mut() {
@@ -694,7 +694,7 @@ impl Server {
             self.build_changed();
         }
         let at = self
-            .sidebar
+            .part::<crate::sidebar::Sidebar>()
             .drawn
             .get(&client)
             .map(|d| (d.area.right() + 1, d.area.y + 1))
@@ -740,7 +740,7 @@ impl Server {
         if tokio::runtime::Handle::try_current().is_ok() {
             self.send_later(
                 super::build_row::RESTARTED_FOR + Duration::from_millis(50),
-                Event::Upgrade(UpgradeEvent::RestartedDue),
+                Event::to::<Restart>(UpgradeEvent::RestartedDue),
             );
         }
     }
@@ -1339,7 +1339,10 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
                 let list = super::latest::checkout()
                     .map(|c| brought(&c.dir, &old, &new))
                     .unwrap_or_default();
-                let _ = tx.send(Event::Upgrade(UpgradeEvent::Brought(Box::new(done), list)));
+                let _ = tx.send(Event::to::<Restart>(UpgradeEvent::Brought(
+                    Box::new(done),
+                    list,
+                )));
             });
         }
         _ => server.restart_done(done, Vec::new()),
@@ -1420,6 +1423,28 @@ fn adopt_pane(server: &Server, handed: HandedPane, extended_keys: bool) -> Resul
     // the pane holds its copy.
     drop(unsafe { OwnedFd::from_raw_fd(handed.fd) });
     Ok(pane)
+}
+
+/// The restart's part: it hears the check of the build, the build's
+/// progress and the restart's timers (`UpgradeEvent`), while the restart's
+/// state stays the multiplexer's (`Server::upgrade`), which hands itself
+/// over.
+pub struct Restart;
+
+impl super::part::Part for Restart {
+    fn name(&self) -> &'static str {
+        "the restart on a new build"
+    }
+
+    fn on_event(&mut self, ctx: &mut dyn super::part::Ctx, event: Box<dyn std::any::Any + Send>) {
+        if let Ok(event) = event.downcast::<UpgradeEvent>() {
+            ctx.upgrade_event(*event);
+        }
+    }
+
+    fn stateless() -> Option<Self> {
+        Some(Restart)
+    }
 }
 
 #[cfg(test)]

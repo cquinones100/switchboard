@@ -259,23 +259,34 @@ pub trait Ctx {
     /// Every client drawn again.
     fn redraw_everywhere(&mut self);
 
+    /// The core parts' ticks and events, run on the server once the part is
+    /// back in the registry (`when_back`), since what they do reaches the
+    /// multiplexer, which reaches them again.
+    fn settings_reloaded(&mut self, first: bool, land_changed: bool);
+    fn tab_lookup(&mut self, answer: crate::tabs::names::Answer);
+    fn sources_tick(&mut self);
+    fn source_answer(&mut self, answer: crate::sources::serve::Answer);
+    fn sidebar_tick(&mut self);
+    fn sidebar_event(&mut self, event: crate::sidebar::SidebarEvent);
+    fn persist_tick(&mut self);
+    fn restore_layout_read(&mut self, read: crate::mux::persist::LayoutRead);
+    fn mission_tick(&mut self);
+    fn mission_event(&mut self, event: crate::mission::MissionEvent);
+    fn statusline_tick(&mut self);
+    fn unprompted_tick(&mut self);
+    fn agent_seen(&mut self, tab: TabId);
+    fn ui_event(&mut self, event: crate::ui::UiEvent);
+    fn upgrade_event(&mut self, event: crate::mux::upgrade::UpgradeEvent);
+
     /// The Claude panes' states and options (src/agent).
     fn agents(&self) -> &crate::agent::Agents;
     fn agents_mut(&mut self) -> &mut crate::agent::Agents;
-
-    /// The landing queues as the last lookup read them (src/sources).
-    fn landing(&self) -> &crate::sources::landing::Read;
 
     /// The notifications' history read from its files (src/sidebar/history.rs).
     fn notice_history_read(
         &mut self,
         read: std::collections::BTreeMap<String, Vec<crate::sidebar::history::Entry>>,
     );
-    /// The history's changed days written.
-    fn notice_history_written(&mut self);
-    /// The notifications' history takes what a source said last as its
-    /// answer, even when it said nothing (src/sidebar/serve/history.rs).
-    fn notice_answered(&mut self, source: &str);
 
     fn pane(&self, id: PaneId) -> Option<&PaneSlot>;
     fn pane_mut(&mut self, id: PaneId) -> Option<&mut PaneSlot>;
@@ -331,8 +342,6 @@ pub trait Ctx {
 
     fn panes(&self) -> &HashMap<PaneId, PaneSlot>;
     fn sessions(&self) -> &[Session];
-    /// The notifications each source last gave (src/items).
-    fn notices(&self) -> &BTreeMap<String, Vec<crate::items::Item>>;
     /// Whether a tab's plan note is being looked for, off the task
     /// (src/tabs/beside.rs).
     fn plan_looked_for(&mut self, tab: TabId, looking: bool);
@@ -341,10 +350,6 @@ pub trait Ctx {
     /// Autopilot's mode: as it holds it, else, while autopilot runs (a tab
     /// it closes reaching Notes), as it last wrote it.
     fn autopilot_mode(&self) -> crate::autopilot::Mode;
-    /// What GitHub and Linear's lookups last said (src/sources).
-    fn sources(&self) -> &crate::sources::Sources;
-    /// What the tabs' names were last made from (src/tabs).
-    fn tab_names(&self) -> &crate::tabs::TabNames;
     fn tabs(&self) -> &HashMap<TabId, Tab>;
     /// Mission control's lists of worktrees read again, after some were
     /// removed (src/mission).
@@ -1218,9 +1223,51 @@ pub fn holds(when: &When) -> bool {
     }
 }
 
+/// A core part (ARCHITECTURE.md's "The parts"): its state is in the
+/// registry and its work is the server's own methods, which reach the part
+/// again, so its tick and its events run them through `Ctx` once it is back
+/// (`when_back`): `core_part!(Type, "name", Event => method; tick: method)`.
+macro_rules! core_part {
+    ($part:ty, $name:literal, $event:ty => $on:ident $(; tick: $tick:ident)?) => {
+        impl $crate::mux::part::Part for $part {
+            fn name(&self) -> &'static str {
+                $name
+            }
+            $(fn on_tick(&mut self, ctx: &mut dyn $crate::mux::part::Ctx) {
+                ctx.when_back::<Self>(|ctx| ctx.$tick());
+            })?
+            fn on_event(
+                &mut self,
+                ctx: &mut dyn $crate::mux::part::Ctx,
+                event: Box<dyn std::any::Any + Send>,
+            ) {
+                if let Ok(event) = event.downcast::<$event>() {
+                    ctx.when_back::<Self>(move |ctx| ctx.$on(*event));
+                }
+            }
+        }
+    };
+}
+pub(crate) use core_part;
+
 /// The server's parts, in the order they tick.
 pub fn registry() -> Parts {
     let mut parts = Parts::default();
+    // The core: the settings, presence, the tabs' names, the lookups, the
+    // sidebar, the layout's save, mission control, the agents and the
+    // notifications tick first, in this order, so what draws after what
+    // stays as it was.
+    parts.add(crate::mux::server::SettingsReload::default());
+    parts.add(crate::presence::Watch::default());
+    parts.add(crate::tabs::TabNames::default());
+    parts.add(crate::sources::Sources::default());
+    parts.add(crate::sidebar::Sidebar::default());
+    parts.add(crate::mux::persist::Persist::default());
+    parts.add(crate::mission::MissionState::default());
+    parts.add(crate::agent::serve::Claudes);
+    parts.add(crate::sidebar::serve::Notices::default());
+    parts.add(crate::ui::Ui::default());
+    parts.add(crate::mux::upgrade::Restart);
     parts.add(crate::mux::sixel::Sixel::new());
     parts.add(crate::status::HeaderClock::default());
     parts.add(crate::mux::behind::Behind::default());

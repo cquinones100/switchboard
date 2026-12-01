@@ -33,6 +33,10 @@ use super::proto::{self, ClientMsg, ServerMsg};
 use super::trail::{Place, Trail};
 use super::{Direction, PaneEvent, PaneId, TabId, TermNotice, socket};
 use crate::settings;
+use crate::sidebar::Sidebar;
+use crate::sidebar::serve::Notices;
+use crate::tabs::TabNames;
+use crate::ui::Ui;
 use crate::ui::when::{self, Said};
 use crate::{paths, util};
 
@@ -78,8 +82,6 @@ pub fn land_renamed(
 const TICK: Duration = Duration::from_secs(2);
 /// Two clicks this close together are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-/// How often whether you're at the computer is read again.
-const PRESENCE_EVERY: Duration = Duration::from_secs(60);
 /// Idle this long counts as away (the sidebar daemon's AWAY_MS).
 pub const AWAY_MS: f64 = 10.0 * 60_000.0;
 /// Lines the wheel scrolls at a time.
@@ -144,25 +146,6 @@ pub enum Event {
     /// Time for a client's held tab digits to go to their tab, unless
     /// another digit put the wait off (src/mux/tab_digits.rs).
     TabDigits(ClientId),
-    /// The save `restore-layout` asked for, read (src/mux/persist.rs).
-    RestoreLayout(Box<super::persist::LayoutRead>),
-    /// A tab focused `agent::SEEN_DELAY` ago, to clear what it showed as
-    /// finished if it is still in front (src/agent).
-    AgentSeen(TabId),
-    /// Whether you're at the computer, as last read (see `away`).
-    Presence(crate::presence::Presence),
-    /// A PR or ticket lookup for the tab names answered (src/tabs).
-    TabLookup(crate::tabs::Answer),
-    /// A GitHub, Linear or landing-queue lookup answered (src/sources).
-    Sources(crate::sources::Answer),
-    /// The overlays' timers (src/ui).
-    Ui(crate::ui::UiEvent),
-    /// The sidebar's timers (src/sidebar).
-    Sidebar(crate::sidebar::SidebarEvent),
-    /// Mission control's timers and background work (src/mission).
-    Mission(crate::mission::MissionEvent),
-    /// The check of a new build to restart on answered (src/mux/upgrade.rs).
-    Upgrade(super::upgrade::UpgradeEvent),
     /// Something to run on the server's task, sent from off it
     /// (`CtxExt::off_task`).
     Run(super::part::Run),
@@ -550,29 +533,6 @@ pub struct Server {
     /// What GitHub and the landing queue say of each tab (src/facts.rs),
     /// written by the sources, read by the sidebar.
     pub facts: crate::facts::Facts,
-    /// The sidebar's notifications, by the source that gave them
-    /// ("calendar", "new-notes", "habits", "autopilot"): each source sets
-    /// its whole list, which the sidebar shows under the tabs.
-    pub notices: BTreeMap<String, Vec<crate::items::Item>>,
-    /// Each notification with no time of its own, by its source and id:
-    /// its words, when this server first saw it, and when they last
-    /// changed after that, what orders it among the sources
-    /// (`notice_time`), since one updated in place (autopilot's said
-    /// line) is new again.
-    pub notice_changed: HashMap<(String, String), (String, i64, Option<i64>)>,
-    /// When the history says each notification with no time of its own
-    /// came, by its source and id, looked up as its source's list or the
-    /// history changes rather than on every draw.
-    pub notice_came: HashMap<(String, String), i64>,
-    /// Every notification of the last two weeks, by day, and whether a
-    /// write of its changed days is under way (src/sidebar/history.rs).
-    pub notice_history: crate::sidebar::history::History,
-    pub(crate) notice_history_writing: bool,
-    /// What each tab is called and the color it wears (src/tabs).
-    pub tab_names: crate::tabs::TabNames,
-    /// What GitHub and Linear say for the views, and the lookups behind
-    /// `facts` (src/sources).
-    pub sources: crate::sources::Sources,
     pub(super) next_tab: u32,
     pub(super) next_pane: u32,
     pub quit: bool,
@@ -584,34 +544,6 @@ pub struct Server {
     /// until one has, `last_input` is no key, and counts only where the
     /// desktop can't say how long you've been idle.
     pub typed: bool,
-    /// The settings file's modification time when last read, so a change
-    /// made in the Settings view or by hand takes effect on the next tick,
-    /// and the settings list's in the clone the build came from
-    /// (src/assets.rs), so a default or option landed there does too.
-    settings_seen: (
-        Option<std::time::SystemTime>,
-        Option<std::time::SystemTime>,
-        Option<std::time::SystemTime>,
-    ),
-    /// Settings' `land_without_asking` when the settings were last read,
-    /// so the tabs opened for work (`LAND_WORK`) follow it as it changes.
-    land_setting: Option<bool>,
-    /// What the desktop says of whether you're at the computer, read at
-    /// most every `PRESENCE_EVERY` off the server's task (src/presence.rs).
-    presence: crate::presence::Desktop,
-    presence_asked: Option<Instant>,
-    /// Saving the layout and restoring it (`persist`).
-    pub(super) persist: super::persist::Persist,
-    /// What the overlays keep across clients: the tips shown (src/ui).
-    pub ui: crate::ui::Ui,
-    /// The sidebar's state: what was read of each pane's Claude, each
-    /// session's focus and cursor, where each client's was drawn
-    /// (src/sidebar).
-    pub sidebar: crate::sidebar::Sidebar,
-    /// Mission control's state across clients: the worktrees the Work map
-    /// lists (src/mission).
-    pub mission: crate::mission::MissionState,
-    /// The computer kept awake while tabs work (src/awake).
     /// The parts, ticked and handed their events in order (src/mux/part.rs).
     pub parts: super::part::Parts,
     /// What the terminal attached last says of itself: its cell's size
@@ -619,6 +551,45 @@ pub struct Server {
     pub terminal: super::terminal::Terminal,
     /// A restart on a new build under way (src/mux/upgrade.rs).
     pub(super) upgrade: super::upgrade::Upgrade,
+}
+
+/// Reads the settings again when their files change (or go), so
+/// `settings::is_on` follows them, as the sidebar daemon's watch did.
+#[derive(Default)]
+pub struct SettingsReload {
+    /// The settings file's modification time when last read, the settings
+    /// list's in the clone the build came from (src/assets.rs), so a
+    /// default or option landed there takes effect too, and this
+    /// computer's own file's, which says whether the rest come from a
+    /// repository (src/files).
+    seen: [Option<std::time::SystemTime>; 3],
+    /// Settings' `land_without_asking` when last read (`LAND_WORK`).
+    land: Option<bool>,
+}
+
+impl super::part::Part for SettingsReload {
+    fn name(&self) -> &'static str {
+        "the settings"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn super::part::Ctx) {
+        let modified = |file: PathBuf| std::fs::metadata(file).and_then(|m| m.modified()).ok();
+        let seen = [
+            modified(settings::settings_file()),
+            crate::assets::dir().and_then(|dir| modified(dir.join("settings.json"))),
+            modified(settings::local_settings_file()),
+        ];
+        if seen == self.seen {
+            return;
+        }
+        let first = self.seen == [None; 3];
+        self.seen = seen;
+        settings::reload_settings();
+        let land = settings::is_on(settings::Key::LAND_WITHOUT_ASKING);
+        let land_changed = self.land.is_some_and(|was| was != land);
+        self.land = Some(land);
+        ctx.settings_reloaded(first, land_changed);
+    }
 }
 
 // ── Running it ──────────────────────────────────────────────────────────────
@@ -715,7 +686,10 @@ async fn run(handover: Option<PathBuf>) -> Result<()> {
                     ),
                     None => "Switchboard took its hooks, skills and instructions out of ~/.claude: it loads as a plugin in its panes now. A tab open from before has none of it until it is reopened or the workspace restarts (switchboard kill-server, then switchboard).".into(),
                 };
-                let _ = said.send(Event::Ui(crate::ui::UiEvent::Said { client: None, text }));
+                let _ = said.send(Event::to::<Ui>(crate::ui::UiEvent::Said {
+                    client: None,
+                    text,
+                }));
             }
             // The cargo, npm and pnpm the panes find first, which put heavy
             // work through the queue (src/cmd/slot.rs); not in a demo,
@@ -766,7 +740,10 @@ async fn run(handover: Option<PathBuf>) -> Result<()> {
         let tx = server.tx.clone();
         tokio::task::spawn_blocking(move || {
             if let Some(text) = crate::repos::migrate_lands() {
-                let _ = tx.send(Event::Ui(crate::ui::UiEvent::Said { client: None, text }));
+                let _ = tx.send(Event::to::<Ui>(crate::ui::UiEvent::Said {
+                    client: None,
+                    text,
+                }));
             }
         });
     }
@@ -1277,13 +1254,6 @@ impl Server {
             bindings: Bindings::default(),
             agents: crate::agent::Agents::default(),
             facts: crate::facts::Facts::default(),
-            notices: BTreeMap::new(),
-            notice_changed: HashMap::new(),
-            notice_came: HashMap::new(),
-            notice_history: Default::default(),
-            notice_history_writing: false,
-            tab_names: Default::default(),
-            sources: Default::default(),
             opening_beside: false,
             plans_looked_for: Default::default(),
             next_tab: 1,
@@ -1291,14 +1261,6 @@ impl Server {
             quit: false,
             last_input: Instant::now(),
             typed: false,
-            settings_seen: (None, None, None),
-            land_setting: None,
-            presence: Default::default(),
-            presence_asked: None,
-            persist: Default::default(),
-            ui: Default::default(),
-            sidebar: Default::default(),
-            mission: Default::default(),
             terminal: Default::default(),
             parts: super::part::registry(),
             upgrade: Default::default(),
@@ -1308,12 +1270,12 @@ impl Server {
     pub fn handle(&mut self, event: Event) {
         // A client's keys count for mission control as `dispatch` says;
         // a spinner's turn changes only its frame.
-        if !matches!(
-            event,
-            Event::Input(..)
-                | Event::FlushInput(_)
-                | Event::Mission(crate::mission::MissionEvent::Spin)
-        ) {
+        let spin = |e: &Box<dyn std::any::Any + Send>| {
+            matches!(e.downcast_ref(), Some(crate::mission::MissionEvent::Spin))
+        };
+        if !matches!(&event, Event::Input(..) | Event::FlushInput(_))
+            && !matches!(&event, Event::Part(_, e) if spin(e))
+        {
             self.mission_changed();
         }
         // The parts hear that something changed after anything but a key,
@@ -1418,31 +1380,9 @@ impl Server {
                     self.flush_later(id, input::PASTE_TIMEOUT);
                 }
             }
-            Event::RestoreLayout(read) => self.restore_layout_read(*read),
-            Event::AgentSeen(tab) => self.agent_seen(tab),
-            Event::Presence(p) => self.presence.take(p),
-            Event::TabLookup(answer) => self.tab_lookup(answer),
-            Event::Sources(answer) => self.source_answer(answer),
-            Event::Ui(event) => self.ui_event(event),
-            Event::Sidebar(event) => self.sidebar_event(event),
-            Event::Mission(event) => self.mission_event(event),
-            Event::Upgrade(event) => self.upgrade_event(event),
             Event::Part(id, event) => self.part_event(id, event),
             Event::Run(run) => run(self),
-            Event::Tick => {
-                self.reload_settings_if_changed();
-                self.with(|p: &mut crate::extras::Extras, ctx| p.reload_keys_if_changed(ctx));
-                self.ask_presence();
-                self.refresh_names();
-                self.sources_tick();
-                self.sidebar_tick();
-                super::persist::tick(self);
-                self.mission_tick();
-                self.statusline_tick();
-                self.unprompted_tick();
-                self.notice_history_tick();
-                self.parts_tick();
-            }
+            Event::Tick => self.parts_tick(),
             Event::Quit => self.quit = true,
         }
     }
@@ -1462,7 +1402,7 @@ impl Server {
                 slot.pane.pass_graphics(allowed);
                 let notices = slot.pane.process(&bytes);
                 let tab = slot.tab;
-                self.sidebar.output(id);
+                self.part_mut::<Sidebar>().output(id);
                 self.part_mut::<crate::history::Histories>().touched(id);
                 if !allowed {
                     self.part_mut::<super::sixel::Sixel>().forget_images(id);
@@ -1498,33 +1438,15 @@ impl Server {
         }
     }
 
-    /// Reads the settings again when their file has changed (or gone), so
-    /// `settings::is_on` follows the file, as the sidebar daemon's watch did,
-    /// and draws every client again with them.
-    fn reload_settings_if_changed(&mut self) {
-        let modified =
-            |file: std::path::PathBuf| std::fs::metadata(file).and_then(|m| m.modified()).ok();
-        // This computer's own file too, which says whether the rest come
-        // from a repository (src/files).
-        let seen = (
-            modified(crate::settings::settings_file()),
-            crate::assets::dir().and_then(|dir| modified(dir.join("settings.json"))),
-            modified(crate::settings::local_settings_file()),
-        );
-        if seen == self.settings_seen {
-            return;
-        }
-        let first = self.settings_seen == (None, None, None) && seen != (None, None, None);
-        self.settings_seen = seen;
-        crate::settings::reload_settings();
+    /// The settings read again (`SettingsReload`), drawn with everywhere:
+    /// the tabs opened for work follow "Land without asking" when it
+    /// changed, a tab's own menu deciding for it meanwhile.
+    pub(crate) fn settings_reloaded(&mut self, first: bool, land_changed: bool) {
         // The phone's drawer offers Close tab as phone_close_tabs says, and
         // the app buzzes as phone_haptics does and draws Mermaid as
         // phone_mermaid does.
         self.parts_changed(None);
-        // The tabs opened for work follow "Land without asking" as it
-        // changes, a tab's own menu deciding for it meanwhile.
-        let land = crate::settings::is_on(settings::Key::LAND_WITHOUT_ASKING);
-        if self.land_setting.is_some_and(|was| was != land) {
+        if land_changed {
             let work: Vec<TabId> = self
                 .tabs
                 .iter()
@@ -1536,7 +1458,6 @@ impl Server {
                 self.dirty_tab(tab);
             }
         }
-        self.land_setting = Some(land);
         // Your PRs' news follows its setting at once, and the terminals'
         // own colors theirs.
         self.pr_notices();
@@ -1551,7 +1472,7 @@ impl Server {
         self.mission_changed();
         // The history's arrival times looked up again, which its setting
         // turns on or off.
-        let sources: Vec<String> = self.notices.keys().cloned().collect();
+        let sources: Vec<String> = self.part::<Notices>().list.keys().cloned().collect();
         for source in sources {
             self.notice_came_refresh(&source);
         }
@@ -1565,21 +1486,23 @@ impl Server {
     /// Sets a source's notifications (an empty list takes them away) and
     /// draws every client again when they changed.
     pub fn set_notices(&mut self, source: &str, items: Vec<crate::items::Item>) {
-        let changed =
-            self.notices.get(source).map(Vec::as_slice).unwrap_or(&[]) != items.as_slice();
+        let notices = self.part_mut::<Notices>();
+        let had = notices.list.get(source).map(Vec::as_slice).unwrap_or(&[]);
+        let changed = had != items.as_slice();
         // An untimed one first seen now, or whose words changed now; an
         // unchanged list, given again on every tick, has nothing new.
         let now = crate::util::now_ms();
         if changed {
-            self.notice_changed
+            notices
+                .changed
                 .retain(|(s, id), _| s != source || items.iter().any(|i| i.id == *id));
         }
         for item in items.iter().filter(|i| changed && i.time.is_none()) {
             let words = format!("{}\n{}", item.title, item.detail);
             let key = (source.to_string(), item.id.clone());
-            match self.notice_changed.get_mut(&key) {
+            match notices.changed.get_mut(&key) {
                 None => {
-                    self.notice_changed.insert(key, (words, now, None));
+                    notices.changed.insert(key, (words, now, None));
                 }
                 Some((was, _, changed)) if *was != words => {
                     *was = words;
@@ -1589,20 +1512,21 @@ impl Server {
             }
         }
         if items.is_empty() {
-            self.notices.remove(source);
+            notices.list.remove(source);
         } else {
-            self.notices.insert(source.to_string(), items);
+            notices.list.insert(source.to_string(), items);
         }
         self.notice_history_record(source);
         // An unchanged list, which sources give again on every tick, keeps
         // what was looked up, unless one of its untimed notifications has
         // none yet (the history just took it in).
+        let notices = self.part::<Notices>();
         let unlooked = Self::notice_history_on()
-            && self.notices.get(source).is_some_and(|items| {
+            && notices.list.get(source).is_some_and(|items| {
                 items.iter().any(|i| {
                     i.time.is_none()
-                        && !self
-                            .notice_came
+                        && !notices
+                            .came
                             .contains_key(&(source.to_string(), i.id.clone()))
                 })
             });
@@ -1618,24 +1542,6 @@ impl Server {
                 c.dirty = true;
             }
         }
-    }
-
-    /// Reads whether you're at the computer again, once `PRESENCE_EVERY` has
-    /// passed, off the server's task, as the sidebar daemon checked once a
-    /// minute.
-    fn ask_presence(&mut self) {
-        if self
-            .presence_asked
-            .is_some_and(|at| at.elapsed() < PRESENCE_EVERY)
-        {
-            return;
-        }
-        self.presence_asked = Some(Instant::now());
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let p = crate::presence::read_presence_async().await;
-            let _ = tx.send(Event::Presence(p));
-        });
     }
 
     /// Whether you're away, for pausing the lookups that only matter while
@@ -1656,7 +1562,8 @@ impl Server {
             return true;
         }
         let since = self.last_input.elapsed().as_secs_f64() * 1000.0;
-        crate::presence::away_by(&self.presence.with_workspace(since, self.typed), AWAY_MS)
+        let desktop = &self.part::<crate::presence::Watch>().desktop;
+        crate::presence::away_by(&desktop.with_workspace(since, self.typed), AWAY_MS)
     }
 
     /// The soonest a pane's held frame must be shown.
@@ -2242,11 +2149,15 @@ impl Server {
             self.notify(move |this: &mut crate::autopilot::Autopilot, _| this.tab_closing(&opts));
         }
         self.tabs.remove(&tab);
-        if self.notices.contains_key(crate::agent::READY_SOURCE) {
+        if self
+            .part::<Notices>()
+            .list
+            .contains_key(crate::agent::READY_SOURCE)
+        {
             self.ready_notices();
         }
         // A tab closed drops out of the sidebar's select mode.
-        for side in self.sidebar.sides.values_mut() {
+        for side in self.part_mut::<Sidebar>().sides.values_mut() {
             if let Some(picked) = side.select.as_mut() {
                 picked.remove(&tab);
             }
@@ -2290,7 +2201,11 @@ impl Server {
     /// end; with no sessions left, the server ends too.
     fn session_ended(&mut self, name: &str) {
         // Its Notifications window's rows as drawn go with it.
-        self.sidebar.windows.drawn.borrow_mut().remove(name);
+        self.part::<Sidebar>()
+            .windows
+            .drawn
+            .borrow_mut()
+            .remove(name);
         let other = self.sessions.first().map(|s| s.name.clone());
         for client in self.clients.values_mut().filter(|c| c.session == name) {
             match &other {
@@ -2633,12 +2548,6 @@ impl Server {
     /// Names a tab from its pane's directory (src/tabs).
     pub(super) fn refresh_name(&mut self, tab_id: TabId) {
         self.name_tab(tab_id);
-    }
-
-    /// Names every tab, as window-names.sh did for every window of the
-    /// session: a lookup answered for one directory can rename any of them.
-    fn refresh_names(&mut self) {
-        self.name_all_tabs();
     }
 
     // ── Clients ──────────────────────────────────────────────────────────────
@@ -2988,7 +2897,7 @@ impl Server {
                 return false;
             };
             c.overlays.lets_through()
-                && !self.sidebar.focused(&c.session)
+                && !self.sidebar_focused(&c.session)
                 && self.current_pane(id) == Some(pane)
         });
         let live = self
@@ -3470,7 +3379,7 @@ impl Server {
                 && !s
                     .clients
                     .get(&id)
-                    .is_some_and(|c| s.sidebar.focused(&c.session))
+                    .is_some_and(|c| s.sidebar_focused(&c.session))
         };
         // A resize key pressed with the sidebar's keys moves its edge.
         if fate == crate::extras::KeyFate::Bindings
@@ -4202,7 +4111,12 @@ impl Server {
             // Off every pane (a line, or the columns beside a capped one),
             // what the mouse lit in the Notifications window goes out.
             if m.kind == MouseKind::Move
-                && self.sidebar.windows.hover.remove(&id).is_some()
+                && self
+                    .part_mut::<Sidebar>()
+                    .windows
+                    .hover
+                    .remove(&id)
+                    .is_some()
                 && let Some(session) = self.clients.get(&id).map(|c| c.session.clone())
             {
                 self.dirty_session(&session);
@@ -4715,7 +4629,7 @@ impl Server {
         let cols = frame.area().width;
         let palette = crate::status::theme::palette();
         // With the sidebar focused, no pane has the focus.
-        let side_focused = self.sidebar.focused(&s.name);
+        let side_focused = self.sidebar_focused(&s.name);
         let mut cursor = None;
         let mut drawn = Vec::new();
         let mut spare_keys = Vec::new();
@@ -4970,7 +4884,7 @@ impl Server {
             // last worked it out: a worktree's own path, deep under the
             // clone, would push the state and M-a's next off the line.
             path: self
-                .tab_names
+                .part::<TabNames>()
                 .shown
                 .get(&tab)
                 .and_then(|shown| shown.repo_dir.as_deref())
@@ -4978,7 +4892,7 @@ impl Server {
                 .map(crate::paths::tilde)
                 .unwrap_or_default(),
             branch: dir
-                .and_then(|d| self.tab_names.names.branch(d))
+                .and_then(|d| self.part::<TabNames>().names.branch(d))
                 .unwrap_or_default()
                 .to_string(),
             state,

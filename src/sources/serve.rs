@@ -1,6 +1,6 @@
 //! The sources on the server: on every tick, the lookups `schedule` says are
 //! due are started off the server's task, each answering with
-//! `Event::Sources`; the answers are kept in `Sources`, each view's
+//! its part's event; the answers are kept in `Sources`, each view's
 //! `ViewData` built from them, and every tab's facts (`Server.facts`) worked
 //! out again from what is known, so the sidebar and mission control read
 //! only what is already here. The daemon's lookups (lib/sidebar/daemon.js's
@@ -31,14 +31,18 @@ use super::landing::{self, Read};
 use super::repo::{self, PrKey};
 use super::schedule::{Budget, GITHUB_LOOKUPS};
 use super::{
-    CI, INBOX, LANDING, PRS, TICKETS, TabInfo, VIEWS, ciboard, enabled, inbox, pr_repos_of,
-    prboard, prnotices, prs, queues, repos_of, setup, tickets,
+    CI, INBOX, LANDING, PRS, Sources, TICKETS, TabInfo, VIEWS, ciboard, enabled, inbox,
+    pr_repos_of, prboard, prnotices, prs, queues, repos_of, setup, tickets,
 };
 use crate::facts::{Facts, Landing, Merge, PrFacts, PrState, TabFacts};
 use crate::integrations::github::{self, Repo};
 use crate::items::{Item, ViewData};
+use crate::mission::MissionState;
 use crate::mux::server::{Event, Reply, Server};
 use crate::mux::{PaneId, TabId};
+use crate::sidebar::Sidebar;
+use crate::sidebar::serve::Notices;
+use crate::tabs::TabNames;
 use crate::ui::when::{self, Said};
 use crate::{paths, settings, util};
 
@@ -135,10 +139,10 @@ impl Server {
     pub fn sources_tick(&mut self) {
         let now = Instant::now();
         let tabs = self.source_tabs();
-        if self.github_file_appended() && self.sources.schedule.github_now(now) {
+        if self.github_file_appended() && self.part_mut::<Sources>().schedule.github_now(now) {
             let _ = std::fs::write(github_file(), "");
             for name in GITHUB_LOOKUPS {
-                if self.sources.schedule.ask(name, now) {
+                if self.part_mut::<Sources>().schedule.ask(name, now) {
                     self.start_lookup_named(name, &tabs);
                 }
             }
@@ -147,7 +151,7 @@ impl Server {
         let fast = settings::is_on(Key::POLL_FAST);
         let limit = github::tightest_limit();
         let budget = Budget::of(limit.map(|l| l.left()));
-        if self.sources.schedule.set_budget(budget) == Budget::Plenty
+        if self.part_mut::<Sources>().schedule.set_budget(budget) == Budget::Plenty
             && budget != Budget::Plenty
             && let Some(limit) = limit
         {
@@ -159,7 +163,7 @@ impl Server {
                 ),
             );
         }
-        for name in self.sources.schedule.due(now, fast, away) {
+        for name in self.part_mut::<Sources>().schedule.due(now, fast, away) {
             self.start_lookup_named(name, &tabs);
         }
         // A tab's PR not asked about yet is asked about now, and so is a
@@ -170,9 +174,9 @@ impl Server {
             && tabs
                 .iter()
                 .flat_map(|t| t.keys.iter().chain(&t.listed))
-                .chain(self.sources.untabbed.values().flatten())
-                .any(|k| !self.sources.asked.contains(k))
-            && self.sources.schedule.ask("merges", now)
+                .chain(self.part::<Sources>().untabbed.values().flatten())
+                .any(|k| !self.part::<Sources>().asked.contains(k))
+            && self.part_mut::<Sources>().schedule.ask("merges", now)
         {
             self.start_lookup_named("merges", &tabs);
         }
@@ -180,7 +184,7 @@ impl Server {
         self.sources_tabs_changed(&tabs);
         self.update_facts(&tabs);
         self.views_follow(None);
-        if !enabled(INBOX) && self.notices.contains_key("inbox") {
+        if !enabled(INBOX) && self.part::<Notices>().list.contains_key("inbox") {
             self.set_notices("inbox", Vec::new());
         }
     }
@@ -197,28 +201,29 @@ impl Server {
         };
         match answer {
             Answer::Merges(result) => {
-                self.sources.schedule.done("merges");
+                self.part_mut::<Sources>().schedule.done("merges");
                 match result {
                     Ok(found) => {
-                        self.sources.known.extend(found);
+                        self.part_mut::<Sources>().known.extend(found);
                         self.drop_finished_prs();
                     }
                     Err(e) => eprintln!("merge states: {e}"),
                 }
             }
             Answer::Board { scope, at, result } => {
-                self.sources.schedule.done("board");
-                let view = self.sources.views.entry(PRS).or_default();
+                let sources = self.part_mut::<Sources>();
+                sources.schedule.done("board");
+                let view = sources.views.entry(PRS).or_default();
                 match result {
                     Ok((open, merged)) => {
-                        view.items = self.sources.board.take(&scope, at, open, merged);
+                        view.items = sources.board.take(&scope, at, open, merged);
                         setup::answered(view);
                         let board = view.items.clone();
                         self.name_tabs_from_board(&tabs, &board);
-                        let news = self.sources.pr_known.take(&board, &scope, util::now_ms());
+                        let sources = self.part_mut::<Sources>();
+                        let news = sources.pr_known.take(&board, &scope, util::now_ms());
                         if !news.is_empty() {
-                            self.sources.pr_notices =
-                                prnotices::kept_with(&self.sources.pr_notices, news);
+                            sources.pr_notices = prnotices::kept_with(&sources.pr_notices, news);
                         }
                         self.pr_notices();
                     }
@@ -226,45 +231,48 @@ impl Server {
                 }
             }
             Answer::Checks(result) => {
-                self.sources.schedule.done("checks");
-                let view = self.sources.views.entry(CI).or_default();
+                let sources = self.part_mut::<Sources>();
+                sources.schedule.done("checks");
+                let view = sources.views.entry(CI).or_default();
                 match result {
                     Ok((items, kept)) => {
-                        self.sources.checks = items;
-                        self.sources.ci_kept = kept;
                         setup::answered(view);
+                        sources.checks = items;
+                        sources.ci_kept = kept;
                     }
                     Err(e) => setup::failed(view, &e, "your pull requests' checks"),
                 }
                 self.ci_view_items();
             }
             Answer::Queues { repos, result } => {
-                self.sources.schedule.done("mergeQueues");
+                let sources = self.part_mut::<Sources>();
+                sources.schedule.done("mergeQueues");
                 // How the merge queues were last asked, for the Landing view.
-                let view = self.sources.views.entry(LANDING).or_default();
+                let view = sources.views.entry(LANDING).or_default();
                 match result {
                     Ok((data, failed)) => {
-                        self.sources.queues.take(&repos, &data, &failed);
                         setup::answered(view);
+                        sources.queues.take(&repos, &data, &failed);
                     }
                     Err(e) => setup::failed(view, &e, "the merge queues"),
                 }
             }
             Answer::Tickets(result) => {
-                self.sources.schedule.done("tickets");
-                let view = self.sources.views.entry(TICKETS).or_default();
+                let sources = self.part_mut::<Sources>();
+                sources.schedule.done("tickets");
+                let view = sources.views.entry(TICKETS).or_default();
                 match result {
                     Ok(issues) => {
                         view.items = tickets::board_from(&issues, &tabs);
-                        self.sources.kept.ticket_issues = Some(issues);
                         setup::answered(view);
+                        sources.kept.ticket_issues = Some(issues);
                     }
                     Err(e) => setup::failed(view, &e, "your tickets"),
                 }
             }
             Answer::Inbox(result) => {
-                self.sources.schedule.done("linearInbox");
-                let view = self.sources.views.entry(INBOX).or_default();
+                self.part_mut::<Sources>().schedule.done("linearInbox");
+                let view = self.part_mut::<Sources>().views.entry(INBOX).or_default();
                 match result {
                     Ok(nodes) => {
                         // Those dismissed leave the view as they leave the
@@ -279,13 +287,13 @@ impl Server {
                 self.inbox_links_ask(&tabs);
             }
             Answer::InboxLinks(found) => {
-                self.sources.kept.inbox_links_busy = false;
-                self.sources.kept.inbox_links = found;
+                self.part_mut::<Sources>().kept.inbox_links_busy = false;
+                self.part_mut::<Sources>().kept.inbox_links = found;
                 self.mission_changed();
             }
             Answer::Landing(read) => {
-                self.sources.kept.landing_busy = false;
-                self.sources.landing = read;
+                self.part_mut::<Sources>().kept.landing_busy = false;
+                self.part_mut::<Sources>().landing = read;
             }
         }
         self.update_facts(&tabs);
@@ -319,7 +327,7 @@ impl Server {
                     .and_then(|pr| serde_json::to_string(pr).ok());
                 (crate::views::PR_VIEW, known)
             } else if slot.opts.contains_key(crate::views::TICKET_ID) {
-                let issues = self.sources.kept.ticket_issues.iter().flatten();
+                let issues = self.part::<Sources>().kept.ticket_issues.iter().flatten();
                 let known = slot
                     .opts
                     .get(crate::views::TICKET_ID)
@@ -328,7 +336,7 @@ impl Server {
             } else {
                 continue;
             };
-            let seen_before = self.sources.kept.views_seen.get(&pane);
+            let seen_before = self.part::<Sources>().kept.views_seen.get(&pane);
             let before = seen_before.cloned().flatten();
             if let Some(known) = &known
                 && (answered == Some(mark) || view_reads_again(seen_before, Some(known)))
@@ -343,18 +351,18 @@ impl Server {
             }
             seen.insert(pane, known.or(before));
         }
-        for pane in self.sources.kept.views_seen.keys() {
+        for pane in self.part::<Sources>().kept.views_seen.keys() {
             if !seen.contains_key(pane) {
                 let _ = std::fs::remove_file(follow::socket_for(&pane.to_string()));
             }
         }
-        self.sources.kept.views_seen = seen;
+        self.part_mut::<Sources>().kept.views_seen = seen;
     }
 
     /// The Inbox's items as notifications, those dismissed there left out,
     /// while the view is on.
     pub(crate) fn inbox_notices(&mut self) {
-        let items = match self.sources.views.get(INBOX) {
+        let items = match self.part::<Sources>().views.get(INBOX) {
             Some(view) if enabled(INBOX) => inbox::notices(&paths::state_dir(), &view.items),
             _ => Vec::new(),
         };
@@ -363,8 +371,8 @@ impl Server {
 
     // The CI view's items: your PRs'.
     fn ci_view_items(&mut self) {
-        let items = self.sources.checks.clone();
-        let view = self.sources.views.entry(CI).or_default();
+        let items = self.part::<Sources>().checks.clone();
+        let view = self.part_mut::<Sources>().views.entry(CI).or_default();
         if view.items != items {
             view.items = items;
             self.redraw_everywhere();
@@ -376,7 +384,7 @@ impl Server {
     pub(crate) fn pr_notices(&mut self) {
         let items =
             if crate::settings::is_on(Key::PR_NOTICES) && crate::settings::is_on(Key::GITHUB) {
-                self.sources.pr_notices.clone()
+                self.part::<Sources>().pr_notices.clone()
             } else {
                 Vec::new()
             };
@@ -385,7 +393,9 @@ impl Server {
 
     /// Dismisses one of your PRs' news.
     pub fn pr_notice_dismiss(&mut self, item: &Item) {
-        self.sources.pr_notices.retain(|i| i.id != item.id);
+        self.part_mut::<Sources>()
+            .pr_notices
+            .retain(|i| i.id != item.id);
         self.pr_notices();
     }
 
@@ -393,7 +403,8 @@ impl Server {
     /// the Inbox view, and stays unread in Linear.
     pub fn inbox_dismiss(&mut self, item: &Item) {
         inbox::dismiss(&paths::state_dir(), item);
-        self.sources.drop_inbox_item(inbox::notification_of(item));
+        self.part_mut::<Sources>()
+            .drop_inbox_item(inbox::notification_of(item));
         self.inbox_notices();
     }
 
@@ -403,7 +414,7 @@ impl Server {
     /// alone, and never in a contributor's PR checked out for review.
     fn inbox_links_ask(&mut self, tabs: &[TabInfo]) {
         let mut tickets: Vec<String> = self
-            .sources
+            .part::<Sources>()
             .views
             .get(INBOX)
             .map(|v| {
@@ -417,7 +428,7 @@ impl Server {
             .unwrap_or_default();
         tickets.sort();
         tickets.dedup();
-        let kept = &mut self.sources.kept;
+        let kept = &mut self.part_mut::<Sources>().kept;
         let fresh = kept.inbox_links_for == tickets
             && kept
                 .inbox_links_at
@@ -441,7 +452,7 @@ impl Server {
             clones.sort();
             clones.dedup();
             let found = inbox::links(&clones, &tickets);
-            let _ = tx.send(Event::Sources(Answer::InboxLinks(found)));
+            let _ = tx.send(Event::to::<Sources>(Answer::InboxLinks(found)));
         });
     }
 
@@ -458,7 +469,11 @@ impl Server {
                 .collect(),
         };
         for name in names {
-            if self.sources.schedule.ask(name, Instant::now()) {
+            if self
+                .part_mut::<Sources>()
+                .schedule
+                .ask(name, Instant::now())
+            {
                 self.start_lookup_named(name, &tabs);
             }
         }
@@ -477,14 +492,14 @@ impl Server {
             return;
         };
         if self
-            .sources
+            .part::<Sources>()
             .came
             .get(view)
             .is_some_and(|at| at.elapsed() < every)
         {
             return;
         }
-        self.sources.came.insert(view, Instant::now());
+        self.part_mut::<Sources>().came.insert(view, Instant::now());
         self.refresh_sources(Some(view));
     }
 
@@ -499,7 +514,7 @@ impl Server {
                         let data = if *v == LANDING {
                             self.landing_view(true)
                         } else {
-                            self.sources.view(v).cloned()
+                            self.part::<Sources>().view(v).cloned()
                         };
                         let data = data
                             .map(|d| serde_json::to_value(d).unwrap_or(Value::Null))
@@ -558,7 +573,14 @@ impl Server {
                     .into_iter()
                     .chain(panes.iter().copied())
                     .find_map(|p| {
-                        let cwd = self.sidebar.panes.get(&p)?.session.as_ref()?.cwd.as_ref()?;
+                        let cwd = self
+                            .part::<Sidebar>()
+                            .panes
+                            .get(&p)?
+                            .session
+                            .as_ref()?
+                            .cwd
+                            .as_ref()?;
                         Some(PathBuf::from(cwd))
                     });
                 let mut dirs: Vec<PathBuf> = claude_dir.into_iter().collect();
@@ -570,7 +592,7 @@ impl Server {
                 let with_parked = self.tab_panes(*id);
                 let sessions: Vec<String> = with_parked
                     .iter()
-                    .filter_map(|p| self.sidebar.panes.get(p)?.session.as_ref())
+                    .filter_map(|p| self.part::<Sidebar>().panes.get(p)?.session.as_ref())
                     .map(|s| s.session_id.clone())
                     .filter(|id| !id.is_empty())
                     .collect();
@@ -619,7 +641,7 @@ impl Server {
                 });
             }
         }
-        let kept = &mut self.sources.kept;
+        let kept = &mut self.part_mut::<Sources>().kept;
         let mut remotes = |dir: &Path| kept.remotes(dir);
         for tab in &mut tabs {
             let here = tab.path.as_deref().map(&mut remotes).unwrap_or_default();
@@ -652,19 +674,19 @@ impl Server {
             .filter_map(|t| self.tab_path(t).map(Path::to_path_buf))
             .collect();
         let mut trees: Vec<(PathBuf, String)> = self
-            .mission
+            .part::<MissionState>()
             .worktrees
             .values()
             .flatten()
             .filter(|w| !w.main)
             .filter_map(|w| Some((w.path.clone(), w.branch.clone()?)))
             .collect();
-        for r in &self.mission.revived {
+        for r in &self.part::<MissionState>().revived {
             if !r.branch.is_empty() && !trees.iter().any(|(p, _)| *p == r.tree) {
                 trees.push((r.tree.clone(), r.branch.clone()));
             }
         }
-        let kept = &mut self.sources.kept;
+        let kept = &mut self.part_mut::<Sources>().kept;
         let mut found = HashMap::new();
         for (path, branch) in trees.into_iter().filter(|(p, _)| !tabs.contains(p)) {
             let keys = repo::branch_keys(&kept.remotes(&path), &branch);
@@ -672,7 +694,7 @@ impl Server {
                 found.insert(path, keys);
             }
         }
-        self.sources.untabbed = found;
+        self.part_mut::<Sources>().untabbed = found;
     }
 
     // Has the tab names ask at once for the PR of a tab's branch with none
@@ -696,10 +718,11 @@ impl Server {
             };
             if prboard::pr_of_branch(board, origin, tab.upstream.as_ref(), &place.branch).is_some()
             {
-                soon |= self
-                    .tab_names
-                    .names
-                    .ask_soon(&place.common_dir, &place.branch, now);
+                soon |= self.part_mut::<TabNames>().names.ask_soon(
+                    &place.common_dir,
+                    &place.branch,
+                    now,
+                );
             }
         }
         if soon {
@@ -711,7 +734,7 @@ impl Server {
     // once when its settings are off or it has nothing to ask about.
     fn start_lookup_named(&mut self, name: &'static str, tabs: &[TabInfo]) {
         if !self.start_lookup_inner(name, tabs) {
-            self.sources.schedule.done(name);
+            self.part_mut::<Sources>().schedule.done(name);
         }
     }
 
@@ -721,7 +744,7 @@ impl Server {
         }
         let tx = self.tx.clone();
         let send = move |answer: Answer| {
-            let _ = tx.send(Event::Sources(answer));
+            let _ = tx.send(Event::to::<Sources>(answer));
         };
         let mut repos = repos_of(tabs);
         match name {
@@ -734,7 +757,7 @@ impl Server {
                 for key in tabs
                     .iter()
                     .flat_map(|t| t.keys.iter().chain(&t.listed))
-                    .chain(self.sources.untabbed.values().flatten())
+                    .chain(self.part::<Sources>().untabbed.values().flatten())
                 {
                     if !keys.contains(key) {
                         keys.push(key.clone());
@@ -743,7 +766,9 @@ impl Server {
                 if keys.is_empty() {
                     return false;
                 }
-                self.sources.asked.extend(keys.iter().cloned());
+                self.part_mut::<Sources>()
+                    .asked
+                    .extend(keys.iter().cloned());
                 tokio::spawn(async move { send(Answer::Merges(prs::fetch(keys).await)) });
             }
             "board" => {
@@ -752,12 +777,12 @@ impl Server {
                 }
                 let repos = pr_repos_of(tabs);
                 if repos.is_empty() {
-                    setup::no_repos(self.sources.views.entry(PRS).or_default());
+                    setup::no_repos(self.part_mut::<Sources>().views.entry(PRS).or_default());
                     return false;
                 }
                 let scope = prboard::scope_of(&repos);
                 let at = util::now_ms();
-                let with_merged = self.sources.board.wants_merged(&scope, at);
+                let with_merged = self.part::<Sources>().board.wants_merged(&scope, at);
                 tokio::spawn(async move {
                     let result = prboard::fetch(scope.clone(), with_merged, at).await;
                     send(Answer::Board { scope, at, result });
@@ -769,10 +794,10 @@ impl Server {
                 }
                 let repos = pr_repos_of(tabs);
                 if repos.is_empty() {
-                    setup::no_repos(self.sources.views.entry(CI).or_default());
+                    setup::no_repos(self.part_mut::<Sources>().views.entry(CI).or_default());
                     return false;
                 }
-                let checks = self.sources.ci_kept.clone();
+                let checks = self.part::<Sources>().ci_kept.clone();
                 tokio::spawn(async move {
                     send(Answer::Checks(ciboard::fetch(repos, checks).await));
                 });
@@ -785,8 +810,8 @@ impl Server {
                 // No repository to ask about is nothing wrong: nothing lands
                 // through a merge queue.
                 if repos.is_empty() {
-                    self.sources.queues = queues::Queues::default();
-                    setup::answered(self.sources.views.entry(LANDING).or_default());
+                    self.part_mut::<Sources>().queues = queues::Queues::default();
+                    setup::answered(self.part_mut::<Sources>().views.entry(LANDING).or_default());
                     return false;
                 }
                 tokio::spawn(async move {
@@ -819,7 +844,7 @@ impl Server {
         // A queue holding a PR is read as long as it does, so a repository
         // whose way changed finishes what it queued.
         let queued = self
-            .sources
+            .part::<Sources>()
             .landing
             .repos
             .iter()
@@ -830,13 +855,15 @@ impl Server {
                     == Some(crate::repos::Way::SwitchboardQueue)
             });
         if !settings::is_on(Key::LANDING_QUEUE) && !enabled(LANDING) && !merge_queue {
-            self.sources.landing = Read::default();
+            self.part_mut::<Sources>().landing = Read::default();
             return;
         }
-        if self.sources.kept.landing_busy || tokio::runtime::Handle::try_current().is_err() {
+        if self.part::<Sources>().kept.landing_busy
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
-        self.sources.kept.landing_busy = true;
+        self.part_mut::<Sources>().kept.landing_busy = true;
         let places: Vec<landing::TabPlace> = tabs
             .iter()
             .map(|t| landing::TabPlace {
@@ -849,7 +876,7 @@ impl Server {
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let read = landing::landing_of(&places);
-            let _ = tx.send(Event::Sources(Answer::Landing(read)));
+            let _ = tx.send(Event::to::<Sources>(Answer::Landing(read)));
         });
     }
 
@@ -859,14 +886,14 @@ impl Server {
             .iter()
             .map(|t| (t.id, t.index, t.name.clone(), t.pr, t.repo.clone()))
             .collect();
-        if seen == self.sources.kept.tabs_seen {
+        if seen == self.part::<Sources>().kept.tabs_seen {
             return;
         }
-        self.sources.kept.tabs_seen = seen;
-        if let (Some(view), Some(issues)) = (
-            self.sources.views.get_mut(TICKETS),
-            &self.sources.kept.ticket_issues,
-        ) {
+        self.part_mut::<Sources>().kept.tabs_seen = seen;
+        let sources = self.part_mut::<Sources>();
+        if let (Some(view), Some(issues)) =
+            (sources.views.get_mut(TICKETS), &sources.kept.ticket_issues)
+        {
             view.items = tickets::board_from(issues, tabs);
         }
         self.redraw_everywhere();
@@ -885,14 +912,18 @@ impl Server {
                 .keys
                 .iter()
                 .filter(|_| github)
-                .find_map(|k| self.sources.known.get(k))
+                .find_map(|k| self.part::<Sources>().known.get(k))
                 .cloned();
             let landing = pr
                 .as_ref()
-                .and_then(|p| merging(p, &self.sources.queues))
+                .and_then(|p| merging(p, &self.part::<Sources>().queues))
                 .or_else(|| {
                     pr.as_ref()
-                        .and_then(|p| our_queue(p, &self.sources.landing))
+                        .and_then(|p| merging(p, &self.part::<Sources>().queues))
+                })
+                .or_else(|| {
+                    pr.as_ref()
+                        .and_then(|p| our_queue(p, &self.part::<Sources>().landing))
                 })
                 .filter(|_| landing_queue);
             if pr.is_some() || landing.is_some() {
@@ -906,13 +937,14 @@ impl Server {
             self.facts = facts;
             self.redraw_everywhere();
         }
+        let sources = self.part_mut::<Sources>();
         let keys: HashSet<&PrKey> = tabs
             .iter()
             .flat_map(|t| t.keys.iter().chain(&t.listed))
-            .chain(self.sources.untabbed.values().flatten())
+            .chain(sources.untabbed.values().flatten())
             .collect();
-        if self.sources.known.len() > 4 * keys.len() + 64 {
-            self.sources.known.retain(|k, _| keys.contains(k));
+        if sources.known.len() > 4 * keys.len() + 64 {
+            sources.known.retain(|k, _| keys.contains(k));
         }
     }
 
@@ -926,7 +958,7 @@ impl Server {
     /// identifier: none until it has answered, or for a ticket it doesn't
     /// list.
     pub(crate) fn ticket_held(&self, id: &str) -> Option<&Value> {
-        self.sources
+        self.part::<Sources>()
             .kept
             .ticket_issues
             .iter()
@@ -939,7 +971,7 @@ impl Server {
     /// and how long its CI has run, the train it is next in, or its place
     /// in line; `None` while the queue doesn't hold it.
     pub fn our_queue_words(&self, repo: &str, number: u64) -> Option<String> {
-        let r = self.sources.landing.repos.iter().find(|r| {
+        let r = self.part::<Sources>().landing.repos.iter().find(|r| {
             r.repo
                 .as_deref()
                 .is_some_and(|n| n.eq_ignore_ascii_case(repo))
@@ -994,7 +1026,7 @@ impl Server {
     /// failing once a merge of it failed.
     pub fn train_runs(&self) -> Vec<Item> {
         let mut out = Vec::new();
-        for r in &self.sources.landing.repos {
+        for r in &self.part::<Sources>().landing.repos {
             let repo = r.repo.clone().unwrap_or_else(|| r.name.clone());
             for (t, ahead) in [(r.prs.train.as_ref(), false), (r.prs.ahead.as_ref(), true)] {
                 let Some(t) = t else { continue };
@@ -1065,7 +1097,7 @@ impl Server {
                     return item;
                 };
                 let github = self
-                    .sources
+                    .part::<Sources>()
                     .queues
                     .by_repo
                     .iter()
@@ -1096,7 +1128,7 @@ impl Server {
     /// A PR's description as the PR board's lookup last read it, by its
     /// URL: none until it has answered, or for a PR it doesn't list.
     pub(crate) fn pr_body_held(&self, url: &str) -> Option<String> {
-        let board = self.sources.views.get(PRS)?;
+        let board = self.part::<Sources>().views.get(PRS)?;
         board
             .items
             .iter()
@@ -1114,7 +1146,7 @@ impl Server {
             number: pr.number,
         };
         settings::is_on(Key::GITHUB)
-            .then(|| self.sources.known.get(&key))
+            .then(|| self.part::<Sources>().known.get(&key))
             .flatten()
     }
 
@@ -1160,7 +1192,7 @@ impl Server {
     // once the tab is in front of someone (`tabs::prs`).
     fn drop_finished_prs(&mut self) {
         let finished: Vec<PrKey> = self
-            .sources
+            .part::<Sources>()
             .known
             .iter()
             .filter(|(_, f)| f.state != crate::facts::PrState::Open)
@@ -1264,7 +1296,12 @@ impl Server {
             return None;
         }
         let github = settings::is_on(Key::GITHUB);
-        let status = self.sources.views.get(LANDING).cloned().unwrap_or_default();
+        let status = self
+            .part::<Sources>()
+            .views
+            .get(LANDING)
+            .cloned()
+            .unwrap_or_default();
         let infos = self.source_tabs();
         let models = self.sidebar_all_tabs();
         let tabs: Vec<landing::ViewTab> = models
@@ -1285,9 +1322,9 @@ impl Server {
                             && t.pr_state == Some(PrState::Merged)
                             && t.loop_skill.as_deref() == Some("queue")
                     })
-                    .zip(self.sources.landing.linked.get(&t.id).cloned())
+                    .zip(self.part::<Sources>().landing.linked.get(&t.id).cloned())
                     .filter(|(_, common)| {
-                        self.sources.landing.repos.iter().any(|r| {
+                        self.part::<Sources>().landing.repos.iter().any(|r| {
                             r.common == *common
                                 && r.repo
                                     .as_deref()
@@ -1297,7 +1334,7 @@ impl Server {
                     }),
             })
             .collect();
-        let by_repo = &self.sources.queues.by_repo;
+        let by_repo = &self.part::<Sources>().queues.by_repo;
         let queued = |repo: &str| -> Vec<Item> {
             if !github {
                 return Vec::new();
@@ -1309,8 +1346,8 @@ impl Server {
                 .collect();
             queues::queue_items(&one, &infos)
         };
-        let items = landing::view_items(&self.sources.landing.repos, &queued, &tabs);
-        let unanswered = &self.sources.queues.unanswered;
+        let items = landing::view_items(&self.part::<Sources>().landing.repos, &queued, &tabs);
+        let unanswered = &self.part::<Sources>().queues.unanswered;
         let error = github
             .then(|| {
                 status.error.clone().or_else(|| {
@@ -1342,6 +1379,8 @@ impl Server {
 pub fn github_file() -> PathBuf {
     paths::state_dir().join("github")
 }
+
+crate::mux::part::core_part!(Sources, "the lookups", Answer => source_answer; tick: sources_tick);
 
 #[cfg(test)]
 mod tests {

@@ -19,6 +19,8 @@ use super::state::{QUESTION_KINDS, State};
 use super::{hands_free, sessions};
 use crate::mux::server::{ClientId, Event, Reply, Server};
 use crate::mux::{PaneId, TabId};
+use crate::sidebar::Sidebar;
+use crate::sidebar::serve::Notices;
 use crate::{settings, util};
 
 /// A tab whose pane finished loading while you were elsewhere, by what
@@ -517,7 +519,7 @@ impl Server {
         let now_ms = util::now_ms();
         let now = util::now_secs();
         for pane in self.agents.waiting() {
-            let read = self.sidebar.panes.get(&pane);
+            let read = self.part::<Sidebar>().panes.get(&pane);
             let claude_in_front = read.is_some_and(|r| r.claude);
             let session_idle = read
                 .and_then(|r| r.session.as_ref())
@@ -645,7 +647,12 @@ impl Server {
     /// The notifications of the tabs marked ready, one a tab, each keeping
     /// the time it came at.
     pub(crate) fn ready_notices(&mut self) {
-        let before = self.notices.get(READY_SOURCE).cloned().unwrap_or_default();
+        let before = self
+            .part::<Notices>()
+            .list
+            .get(READY_SOURCE)
+            .cloned()
+            .unwrap_or_default();
         let now = util::now_ms();
         let mut items = Vec::new();
         for s in &self.sessions {
@@ -696,7 +703,7 @@ impl Server {
     /// A tab was focused: a second later, if it is still in front, it has
     /// been seen (the pane-focus-in hook's `agent-state.sh seen`).
     pub fn agent_focus(&mut self, tab: TabId) {
-        self.send_later(SEEN_DELAY, Event::AgentSeen(tab));
+        self.send_later(SEEN_DELAY, Event::to::<Claudes>(tab));
     }
 
     /// A second after a tab was focused: still in front, its finished panes
@@ -876,7 +883,7 @@ impl Server {
         };
         let transcript = |server: &Server| {
             server
-                .sidebar
+                .part::<Sidebar>()
                 .panes
                 .get(&pane)
                 .and_then(|read| read.transcript.clone())
@@ -1157,6 +1164,36 @@ pub fn land_question(leak_checked: bool) -> (String, Vec<String>) {
             asked.into(),
         ],
     )
+}
+
+/// The agents' part: their state is the server's own (`Server::agents`),
+/// so it keeps none, and ticks the statusline and the unprompted check, and
+/// hears a tab focused `SEEN_DELAY` ago.
+pub struct Claudes;
+
+impl crate::mux::part::Part for Claudes {
+    fn name(&self) -> &'static str {
+        "the agents"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn crate::mux::part::Ctx) {
+        ctx.statusline_tick();
+        ctx.unprompted_tick();
+    }
+
+    fn on_event(
+        &mut self,
+        ctx: &mut dyn crate::mux::part::Ctx,
+        event: Box<dyn std::any::Any + Send>,
+    ) {
+        if let Ok(tab) = event.downcast::<TabId>() {
+            ctx.agent_seen(*tab);
+        }
+    }
+
+    fn stateless() -> Option<Self> {
+        Some(Claudes)
+    }
 }
 
 #[cfg(test)]

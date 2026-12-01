@@ -25,7 +25,7 @@
 //!   their answers, and what mission control reads (`Sources::view`).
 //!
 //! Every lookup runs in a task of its own and answers with
-//! `Event::Sources`; the server keeps only what the last answer said, so a
+//! its part's event; the server keeps only what the last answer said, so a
 //! draw never waits on the network, and a failed look keeps what was known
 //! with its error above it.
 
