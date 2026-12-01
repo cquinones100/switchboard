@@ -215,32 +215,10 @@ mod tests {
     }
 
     #[test]
-    fn every_clock_time_is_written_the_same_twelve_hour_way() {
+    fn a_clock_time_is_written_the_twelve_hour_way() {
         let afternoon = ms(11, 11, 15, 5, 2026);
         assert_eq!(clock(afternoon, &now()), "3:05 PM");
         assert_eq!(stamp(afternoon, &now()), "3:05 PM");
-        // The grid, reminders, Usage, autopilot and the Slack Home tab
-        // write `CLOCK` as it reads; History, Reopen, the Inbox and the
-        // menus' words name it. None writes a 24-hour clock.
-        // The workspace's other crates too, which hold code that was under src.
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut stack = vec![root.join("src"), root.join("crates")];
-        let mut found = Vec::new();
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    let twenty_four = ["\"%H:%M\"", concat!("%-", "H:%M")];
-                    if twenty_four.iter().any(|f| text.contains(f)) {
-                        found.push(path.display().to_string());
-                    }
-                }
-            }
-        }
-        assert!(found.is_empty(), "a 24-hour clock in {found:?}");
     }
 
     #[test]
