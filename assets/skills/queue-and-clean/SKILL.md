@@ -74,13 +74,26 @@ Arguments: a PR number, if one was given. Otherwise use the current branch's PR;
 
 ## Keeping the tab's name
 
-First of all, before "Before watching" or "No PR", and only when `$SWITCHBOARD_PANE` is set: pin the tab's title as its name, while it still comes from the worktree's branch (its ticket and PR). Once the worktree is gone and the pane restarts in the main clone, on its default branch, the title would change to the repository's name; a name of its own wins over the branch. When `switchboard show @tab_name` prints nothing, run:
+First of all, before "Before watching" or "No PR", and only when `$SWITCHBOARD_PANE` is set: pin the tab's title as its name, while it still comes from the worktree's branch (its ticket and PR). Once the worktree is gone and the pane restarts in the main clone, on its default branch, the title would change to the repository's name; a name of its own wins over the branch. When `switchboard show @tab_name` prints nothing, check whether the branch's PR is your own, in the worktree's repository rather than a fork's and written by the signed-in user:
+
+```
+gh pr view <number-if-given> --json author,isCrossRepository --jq '"\(.author.login) \(.isCrossRepository)"'
+gh api user --jq .login
+```
+
+When the first prints the second's login followed by `false`, pin the label with the PR's title in it:
+
+```
+switchboard set @tab_name "$(switchboard show @tab_label | sed -E 's/^#[0-9]+ //')"
+```
+
+Otherwise (someone else's PR, a fork's, no PR, or either command failing), pin it with the directory's name in place of the PR's title:
 
 ```
 switchboard set @tab_name "$(switchboard show @tab_label_without_pr_title | sed -E 's/^#[0-9]+ //')"
 ```
 
-The `sed` takes off the `#<PR> ` the label starts with when the branch has a PR, which the tab puts in front of its name itself, so it isn't shown twice. A PR's title is left out of it, the directory's name in its place, since anything that reads the name for a ticket's ID or hands it to Claude would take the title, anyone's words, as it. Skip it when the label it prints is empty. A tab with a name of its own already (`/wt`'s, autopilot's, one you gave it) keeps it, and a full title it keeps in `@tab_title` is left as it is.
+The `sed` takes off the `#<PR> ` the label starts with when the branch has a PR, which the tab puts in front of its name itself, so it isn't shown twice. Another's PR title is left out, since anything that reads the name for a ticket's ID or hands it to Claude would take the title, anyone's words, as it; your own PR's title is your words, so the tab keeps it. Skip it when the label it prints is empty. A tab with a name of its own already (`/wt`'s, autopilot's, one you gave it) keeps it, and a full title it keeps in `@tab_title` is left as it is.
 
 ## How it lands
 
