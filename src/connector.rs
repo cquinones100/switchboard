@@ -13,11 +13,11 @@
 //!
 //! A connector that isn't connected, or whose sign-in has lapsed, fails with
 //! `not_connected` set and a message saying what to do, and each call records
-//! how its service answered in the state directory:
-//! `connectors.json` (`{ "Slack": { ok, at, message } }`) for the views, and
-//! `connectors-down`, a `<service>\t<when>` line for each one down. So a
-//! feature that is on and can't reach its connector says so where it shows,
-//! rather than failing quietly.
+//! how its service answered in the state directory, in
+//! `connectors.json` (`{ "Slack": { ok, at, message } }`), which the views
+//! and the health light (src/health.rs) read. So a feature that is on and
+//! can't reach its connector says so where it shows, rather than failing
+//! quietly.
 //!
 //! A call nobody waits on (the Slack look, the meeting notes:
 //! `call_in_background`) isn't made while its connector was last found not
@@ -183,7 +183,8 @@ pub fn service_of(tool: &str) -> String {
         .replace('_', " ")
 }
 
-fn read_status() -> Map<String, Value> {
+/// What `connectors.json` holds: each service's last answer.
+pub fn read_status() -> Map<String, Value> {
     util::read_json_object(status_file())
 }
 
@@ -209,28 +210,10 @@ fn record(service: &str, ok: bool, message: Option<&str>) {
         entry.insert("message".into(), Value::from(m));
     }
     status.insert(service.to_string(), Value::Object(entry));
-    let dir = paths::state_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
+    if std::fs::create_dir_all(paths::state_dir()).is_err() {
         return;
     }
-    let _ = util::write_atomic(
-        status_file(),
-        util::json_compact(&Value::Object(status.clone())),
-    );
-    let down: String = status
-        .iter()
-        .filter(|(_, s)| s.get("ok").and_then(Value::as_bool) != Some(true))
-        .map(|(name, s)| {
-            format!(
-                "{name}\t{}\n",
-                s.get("at")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0)
-                    .div_euclid(1000)
-            )
-        })
-        .collect();
-    let _ = util::write_atomic(dir.join("connectors-down"), down);
+    let _ = util::write_atomic(status_file(), util::json_compact(&Value::Object(status)));
 }
 
 /// The services down, each with when Claude Code was last asked whether it
@@ -377,8 +360,8 @@ pub async fn check(service: &str) -> Connection {
 }
 
 /// Asks Claude Code whether a connector down is connected now, noting when
-/// it was asked, and marks it connected when it is, which takes it out of
-/// `connectors-down` and lets its background calls go out again.
+/// it was asked, and marks it connected when it is, which lets its background
+/// calls go out again.
 pub async fn check_again(service: &str) -> Connection {
     let now = util::now_ms();
     let connection = check(service).await;

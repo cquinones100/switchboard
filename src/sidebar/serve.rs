@@ -1309,7 +1309,9 @@ impl Server {
             .filter(|s| s.focused)
             .is_some_and(|s| s.filter.is_some());
         let frozen = side.and_then(|s| s.frozen.as_ref());
-        model::grouped(&tabs, frozen, &Rules::now())
+        // The health light's mark on the top line first, while it shows.
+        let health = (!searching && !self.health.problems.is_empty()).then_some(Owner::Health);
+        let groups = model::grouped(&tabs, frozen, &Rules::now())
             .into_iter()
             .flat_map(|g| {
                 let heading = (!searching).then_some(Owner::Group(g.stage));
@@ -1319,8 +1321,8 @@ impl Server {
                     g.tabs.iter().map(|t| Owner::Tab(t.id)).collect()
                 };
                 heading.into_iter().chain(shown)
-            })
-            .collect()
+            });
+        health.into_iter().chain(groups).collect()
     }
 
     /// What half a page (C-d, C-u, the wheel) lands on: the stops but an
@@ -1443,6 +1445,7 @@ impl Server {
             .collect();
         let build = self.build_row();
         let buttons = Some(self.sidebar_buttons(s, client, &r));
+        let health = self.health.words();
         let view = View {
             focused,
             cursor: side.and_then(|x| x.cursor.as_ref()),
@@ -1470,6 +1473,7 @@ impl Server {
             coordinator: self.part::<crate::coordinator::Coordinator>().row(self),
             #[cfg(not(feature = "coordinator"))]
             coordinator: None,
+            health: health.as_deref().map(|w| (w, self.health.problems.len())),
         };
         let out = render::sidebar_lines(
             &tabs,
@@ -1513,6 +1517,7 @@ impl Server {
             scroll: out.scroll,
             spins: out.spins,
             reminders_at: out.reminders_at,
+            health_at: out.health_at,
             buttons_at: out.buttons_at,
         })
     }
@@ -2263,6 +2268,14 @@ impl Server {
             self.sidebar_step_rows(session, stops, on_notice, at, by);
             return;
         }
+        // On the health light's mark, Enter or Space opens the box of what
+        // stopped, as a click does.
+        if cursor == Owner::Health
+            && (k.code == KeyCode::Enter || k.code == KeyCode::Char(' ') && none)
+        {
+            self.health_box(client);
+            return;
+        }
         // On a group's heading, Enter or Space folds or unfolds it, as a
         // click does; on a folded one, l or the right arrow unfolds it too.
         if let Some(stage) = on_heading
@@ -2987,10 +3000,13 @@ impl Server {
             .find(|(_, from, to)| on_top((*from, *to)))
             .map(|(o, _, _)| o.clone());
         let on_reminders = d.reminders_at.is_some_and(on_top);
+        let on_health = d.health_at.is_some_and(on_top);
         Some(if on_button.is_some() {
             on_button
         } else if on_reminders {
             Some(Owner::Reminders)
+        } else if on_health {
+            Some(Owner::Health)
         } else {
             (col < d.area.right())
                 .then(|| d.owners.get((row - d.area.y) as usize).cloned().flatten())
@@ -3184,6 +3200,8 @@ impl Server {
                     self.sidebar_leave(&session);
                     self.open_mission(client, crate::mission::Opening::View("reminders".into()));
                 }
+                // The health light: the box of what stopped (board 203).
+                Some(Owner::Health) => self.health_box(client),
                 None => {}
             },
             (MouseKind::Press, MouseButton::Right) => {

@@ -183,6 +183,8 @@ pub enum Action {
     /// The computer kept awake whatever runs, until pressed again
     /// (src/awake).
     KeepAwake,
+    /// The box of what the health light names as stopped (src/health.rs).
+    Health,
     /// The menu a right click would open, for what is chosen: the
     /// sidebar's row, mission control's item (S-F10).
     ContextMenu,
@@ -289,6 +291,7 @@ impl Action {
             "hide-build-row" => Action::HideBuildRow,
             "restore-layout" => Action::RestoreLayout,
             "keep-awake" => Action::KeepAwake,
+            "health" => Action::Health,
             "context-menu" => Action::ContextMenu,
             _ => {
                 if let Some(d) = name.strip_prefix("select-pane-") {
@@ -377,6 +380,7 @@ impl Action {
             Action::HideBuildRow => "hide-build-row".into(),
             Action::RestoreLayout => "restore-layout".into(),
             Action::KeepAwake => "keep-awake".into(),
+            Action::Health => "health".into(),
             Action::ContextMenu => "context-menu".into(),
         }
     }
@@ -487,6 +491,7 @@ impl Action {
             Action::KeepAwake => {
                 "Keep the computer awake until I say, or back to only while tabs work".into()
             }
+            Action::Health => "What stopped: the health light's problems and where to look".into(),
             Action::ContextMenu => {
                 "Open the menu a right click would, for what is chosen: the sidebar's row, mission control's item".into()
             }
@@ -672,6 +677,9 @@ impl Action {
             Action::RestoreLayout => {
                 "For when the tabs didn't come back after a restart: the tabs kept from before the server last started (layout.json.start) open beside the one tab you have, each Claude resumed. It refuses while other tabs are open.".into()
             }
+            Action::Health => {
+                "What the red ● on the sidebar's top line names: saves that failed or went unanswered, a view not updating, a Claude connector not connected and GitHub's hour's limit running low, each with where to look (Settings' health_light).".into()
+            }
             Action::KeepAwake => {
                 "Held whatever the tabs do, through a restart on a new build too, until chosen again, which goes back to Settings' \"Keep the computer awake while tabs work\" (keep_awake). A ☕ shows while it holds; the display still sleeps.".into()
             }
@@ -758,6 +766,7 @@ impl Action {
             Action::HideBuildRow => &["switchboard", "restart", "build", "hide", "close"],
             Action::RestoreLayout => &["tabs", "restore", "restart", "layout"],
             Action::KeepAwake => &["system", "sleep", "awake"],
+            Action::Health => &["system", "health", "stopped", "saves", "connectors"],
             Action::ContextMenu => &["mouse", "menus"],
         };
         tags.to_vec()
@@ -862,6 +871,7 @@ impl Action {
             Action::HideBuildRow,
             Action::RestoreLayout,
             Action::KeepAwake,
+            Action::Health,
         ]
         .into_iter()
         // The parts' commands no key is bound to by default, but for a
@@ -1143,6 +1153,7 @@ mod tests {
             Action::HideBuildRow,
             Action::RestoreLayout,
             Action::KeepAwake,
+            Action::Health,
             Action::ContextMenu,
             Action::ShapeNote,
             Action::ShapeNewTicket,

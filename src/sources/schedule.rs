@@ -24,6 +24,10 @@
 //! limit resets; what you ask for by a key (`ask`) is asked all the same.
 //! Linear's lookups go on as they were.
 //!
+//! A lookup still waiting on its answer after `STUCK` is reported by the
+//! health light (src/health.rs) as the view it feeds not updating
+//! (`stuck`), since it is never asked again until it answers.
+//!
 //! Time is passed in, so the tests can say what happens when.
 
 use std::time::{Duration, Instant};
@@ -35,11 +39,13 @@ pub const SLACK: Duration = Duration::from_secs(1);
 /// The least time between two asks from the `github` file.
 pub const GITHUB_NOW: Duration = Duration::from_secs(15);
 
-/// One lookup the schedule keeps: its name, its intervals, and how long
+/// One lookup the schedule keeps: its name, the words the health light
+/// (src/health.rs) names the view it feeds by, its intervals, and how long
 /// after starting it is first asked.
 #[derive(Clone, Copy, Debug)]
 pub struct Lookup {
     pub name: &'static str,
+    pub label: &'static str,
     pub fast: Duration,
     pub slow: Duration,
     pub first: Duration,
@@ -50,41 +56,60 @@ pub struct Lookup {
 pub const LOOKUPS: [Lookup; 6] = [
     Lookup {
         name: "merges",
+        label: "Tabs' PRs",
         fast: FAST,
         slow: Duration::from_secs(60),
         first: Duration::from_secs(2),
     },
     Lookup {
         name: "board",
+        label: "PRs",
         fast: Duration::from_secs(30),
         slow: Duration::from_secs(120),
         first: Duration::from_secs(4),
     },
     Lookup {
         name: "tickets",
+        label: "Tickets",
         fast: FAST,
         slow: Duration::from_secs(120),
         first: Duration::from_secs(5),
     },
     Lookup {
         name: "checks",
+        label: "CI",
         fast: FAST,
         slow: Duration::from_secs(120),
         first: Duration::from_secs(7),
     },
     Lookup {
         name: "mergeQueues",
+        label: "Landing",
         fast: FAST,
         slow: Duration::from_secs(60),
         first: Duration::from_secs(7),
     },
     Lookup {
         name: "linearInbox",
+        label: "Inbox",
         fast: FAST,
         slow: Duration::from_secs(120),
         first: Duration::from_secs(8),
     },
 ];
+
+/// How long a lookup may wait on its answer before it counts as stuck.
+const STUCK: Duration = Duration::from_secs(300);
+
+/// How long a lookup may wait on its answer before the health light names
+/// it: `STUCK`, or `SWITCHBOARD_STUCK_LOOKUP_MS` in its place, which the
+/// tests set.
+pub fn stuck_after() -> Duration {
+    std::env::var("SWITCHBOARD_STUCK_LOOKUP_MS")
+        .ok()
+        .and_then(|ms| ms.trim().parse().ok())
+        .map_or(STUCK, Duration::from_millis)
+}
 
 /// Under this share of GitHub's hour left, its lookups slow down; under
 /// `SCARCE`, they stop.
@@ -223,6 +248,22 @@ impl Schedule {
         self.entries.iter().any(|e| e.lookup.name == name && e.busy)
     }
 
+    /// The labels of the lookups waiting on their answer for more than
+    /// `after`, each once, in the schedule's order.
+    pub fn stuck(&self, now: Instant, after: Duration) -> Vec<&'static str> {
+        let mut labels = Vec::new();
+        for entry in &self.entries {
+            let waited = entry.last.map(|at| now.saturating_duration_since(at));
+            if entry.busy
+                && waited.is_some_and(|w| w > after)
+                && !labels.contains(&entry.lookup.label)
+            {
+                labels.push(entry.lookup.label);
+            }
+        }
+        labels
+    }
+
     /// Paces GitHub's lookups by what is left of its hour (`due`), giving
     /// the budget it had.
     pub fn set_budget(&mut self, budget: Budget) -> Budget {
@@ -252,6 +293,7 @@ mod tests {
     fn one(fast: u64, slow: u64, first: u64) -> Vec<Lookup> {
         vec![Lookup {
             name: "x",
+            label: "X",
             fast: S(fast),
             slow: S(slow),
             first: S(first),
@@ -357,5 +399,37 @@ mod tests {
         assert!(s.github_now(t0));
         assert!(!s.github_now(t0 + S(14)));
         assert!(s.github_now(t0 + S(15)));
+    }
+
+    #[test]
+    fn a_lookup_waiting_past_its_limit_is_stuck_until_it_answers() {
+        let t0 = Instant::now();
+        let lookup = |name, label| Lookup {
+            name,
+            label,
+            fast: S(15),
+            slow: S(60),
+            first: S(0),
+        };
+        let lookups = [
+            lookup("a", "CI"),
+            lookup("b", "CI"),
+            lookup("c", "Tickets"),
+            lookup("d", "PRs"),
+        ];
+        let mut s = Schedule::new(&lookups, t0);
+        assert_eq!(s.due(t0, false, false).len(), 4);
+        s.done("d");
+        assert!(s.stuck(t0 + S(300), S(300)).is_empty(), "not yet");
+        // Two lookups that feed CI, named once.
+        assert_eq!(s.stuck(t0 + S(301), S(300)), vec!["CI", "Tickets"]);
+        s.done("a");
+        s.done("c");
+        assert_eq!(s.stuck(t0 + S(301), S(300)), vec!["CI"], "b still waits");
+        s.done("b");
+        assert!(
+            s.stuck(t0 + S(301), S(300)).is_empty(),
+            "every one answered"
+        );
     }
 }

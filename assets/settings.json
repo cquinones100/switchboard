@@ -169,6 +169,13 @@
     "scope": "computer"
   },
   {
+    "key": "health_light",
+    "category": "Sidebar",
+    "label": "Health light",
+    "description": "A red ● on the sidebar's top line (with the sidebar hidden, at the right end of the tab header) naming what quietly stopped: saves that failed or went unanswered for five minutes, a lookup waiting on its answer for five minutes (its view not updating), a Claude connector not connected in the last two hours, and GitHub's hour's limit under 20%; a click on it, its Tab stop or M-p's \"What stopped\" lists each and where to look. Off, nothing is checked or shown",
+    "default": true
+  },
+  {
     "key": "sidebar_notifications",
     "category": "Sidebar",
     "label": "Notifications",

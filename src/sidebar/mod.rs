@@ -203,6 +203,8 @@ pub struct Drawn {
     pub spins: bool,
     /// The columns of its top line the ⏰ chip takes, while it shows.
     pub reminders_at: Option<(usize, usize)>,
+    /// The columns of the top line the health light's mark takes.
+    pub health_at: Option<(usize, usize)>,
     /// The columns of its top line each of the workspace's own buttons
     /// takes.
     pub buttons_at: Vec<(Owner, usize, usize)>,

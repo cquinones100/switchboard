@@ -5,7 +5,10 @@
 //!
 //! With the sidebar hidden, its first row starts with the workspace's own
 //! buttons, as the sidebar's top line does (boards 57 to 60): ← and → back
-//! and forward through the tabs visited, and ⊞ mission control.
+//! and forward through the tabs visited, and ⊞ mission control; and its
+//! right end has the health light (src/health.rs), a red ● and what stopped,
+//! joined by commas and cut to fit, in place of where M-a goes next (board
+//! 202), which a click opens the box of.
 //!
 //! Its first row is filled with the tab's own color (the one its number
 //! has in the sidebar, src/tabs/color.rs), and on it, dark, the state's
@@ -150,6 +153,9 @@ pub enum Button {
     /// M-h, the tab's history (src/history).
     History,
     Commands,
+    /// The health light at the first row's right end, with the sidebar
+    /// hidden.
+    Health,
     /// A row of the hints in the spare columns beside a lone pane
     /// (src/mux/beside.rs), which go where the header's keys go.
     Beside(super::beside::Beside),
@@ -166,6 +172,7 @@ impl Button {
             Button::Show(shown) => shown.action(),
             Button::History => Action::History,
             Button::Commands => Action::Palette,
+            Button::Health => Action::Health,
             Button::Beside(beside) => beside.action(),
         }
     }
@@ -211,6 +218,9 @@ pub struct Header {
     /// The workspace's own buttons, while the sidebar that otherwise
     /// holds them is hidden.
     pub nav: Option<Nav>,
+    /// What the health light names as stopped, joined by commas, shown with
+    /// the sidebar hidden (`nav`); `None` while all is well.
+    pub health: Option<String>,
 }
 
 /// What the workspace's own buttons show: whether ← and → are drawn and
@@ -339,6 +349,21 @@ pub fn draw(
         let width = crate::sidebar::text::width(v) as u16 + 1;
         area.right().saturating_sub(width).max(area.x)
     });
+    // The health light at the right end, in place of where M-a goes next,
+    // given up to two fifths of the row (board 202).
+    let health = h
+        .health
+        .as_ref()
+        .filter(|_| h.nav.is_some() && h.viewing.is_none())
+        .map(|words| {
+            let room = (area.width as usize * 2 / 5).max(12);
+            let said = format!(" ● {} ", text::cut(words, room.saturating_sub(4)));
+            let at = area
+                .right()
+                .saturating_sub(text::width(&said) as u16)
+                .max(area.x);
+            (said, at)
+        });
     let joined = |parts: &[&str]| text::width(&parts.join(" · "));
     let must: Vec<&str> = std::iter::once(h.path.as_str())
         .chain(state.as_deref())
@@ -374,7 +399,7 @@ pub fn draw(
     let next = h
         .next
         .as_ref()
-        .filter(|_| h.viewing.is_none())
+        .filter(|_| h.viewing.is_none() && health.is_none())
         .and_then(|(number, name)| {
             let key = format!("M-a next: {number} ");
             let least = NEXT_NAME_MIN.min(text::width(name));
@@ -394,6 +419,7 @@ pub fn draw(
             (next, at)
         });
     let right = viewing_at
+        .or(health.as_ref().map(|(_, at)| *at))
         .or(next.as_ref().map(|(_, at)| *at))
         .unwrap_or(first.right());
     let name = text::cut(&h.name, name_room(right).max(NAME_MIN));
@@ -460,6 +486,16 @@ pub fn draw(
         && *at > end + 1
     {
         compose::put(buf, *at, first, next, band.fg(words_fg));
+    }
+    if let Some((said, at)) = &health {
+        let lit = hover == Some(Button::Health);
+        let bg = if lit { theme.panel } else { Color::Reset };
+        let red = kit::Tone::Failed.fg(&theme);
+        let end = compose::put(buf, *at, first, said, Style::new().bg(bg).fg(red));
+        if let Some(cell) = buf.cell_mut((*at + 1, first.y)) {
+            cell.set_style(Style::new().bg(bg).fg(red).add_modifier(Modifier::BOLD));
+        }
+        keys.push((Rect::new(*at, first.y, end - *at, 1), Button::Health));
     }
     if area.height < 3 {
         return keys;
@@ -563,7 +599,49 @@ mod tests {
             context: None,
             prs: None,
             nav: None,
+            health: None,
         }
+    }
+
+    #[test]
+    fn with_the_sidebar_hidden_the_health_light_takes_m_as_place_at_the_right_end() {
+        let area = Rect::new(0, 0, 120, ROWS);
+        let mut buf = Buffer::empty(area);
+        let h = Header {
+            nav: Some(Nav {
+                trail: None,
+                needs: 0,
+            }),
+            next: Some((3, "billing".into())),
+            health: Some("saves 7m old, Linear not connected".into()),
+            ..header(Shown::Claude)
+        };
+        let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+        let first = text(&buf, 0);
+        assert!(
+            first
+                .trim_end()
+                .ends_with(" ● saves 7m old, Linear not connected"),
+            "{first:?}"
+        );
+        assert!(!first.contains("M-a next"), "in its place: {first:?}");
+        let (at, _) = *keys.iter().find(|(_, b)| *b == Button::Health).unwrap();
+        assert_eq!(at.right(), 120);
+        assert_eq!(Button::Health.action(), Action::Health);
+        // A long list is cut to two fifths of the row.
+        let mut buf = Buffer::empty(area);
+        let h = Header {
+            health: Some("saves 7m old, Linear not connected, GitHub: 12% of the hour left".into()),
+            ..h
+        };
+        draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+        let first = text(&buf, 0);
+        assert!(first.trim_end().ends_with('…'), "{first:?}");
+        // With the sidebar shown, the sidebar has it.
+        let mut buf = Buffer::empty(area);
+        let h = Header { nav: None, ..h };
+        draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+        assert!(text(&buf, 0).contains("M-a next: 3 billing"));
     }
 
     #[test]
@@ -1033,6 +1111,7 @@ mod history_tests {
             context: None,
             prs: None,
             nav: None,
+            health: None,
         };
         let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
         let row: String = (0..120).map(|x| buf[(x, 2)].symbol().to_string()).collect();
@@ -1071,6 +1150,7 @@ mod viewing_tests {
             context: None,
             prs: None,
             nav: None,
+            health: None,
         };
         draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
         let first: String = (0..70).map(|x| buf[(x, 0)].symbol().to_string()).collect();

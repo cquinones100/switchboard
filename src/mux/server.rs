@@ -573,6 +573,8 @@ pub struct Server {
     /// What GitHub and Linear say for the views, and the lookups behind
     /// `facts` (src/sources).
     pub sources: crate::sources::Sources,
+    /// What the health light names as stopped (src/health.rs).
+    pub health: crate::health::Health,
     pub(super) next_tab: u32,
     pub(super) next_pane: u32,
     pub quit: bool,
@@ -1284,6 +1286,7 @@ impl Server {
             notice_history_writing: false,
             tab_names: Default::default(),
             sources: Default::default(),
+            health: Default::default(),
             opening_beside: false,
             plans_looked_for: Default::default(),
             next_tab: 1,
@@ -1437,6 +1440,7 @@ impl Server {
                 self.sources_tick();
                 self.sidebar_tick();
                 super::persist::tick(self);
+                self.health_tick();
                 self.mission_tick();
                 self.statusline_tick();
                 self.unprompted_tick();
@@ -3828,6 +3832,7 @@ impl Server {
                 self.restore_layout_asked(super::persist::Asker::Client(id), None)
             }
             Action::KeepAwake => self.with(|a: &mut crate::awake::Awake, ctx| a.by_hand(ctx, id)),
+            Action::Health => self.health_box(id),
             // The context-menu key is the sidebar's (`sidebar_before_action`)
             // or passed on to the pane by `key`; picked from the palette, it
             // opens mission control's or the Notifications window's menu, as
@@ -4999,6 +5004,7 @@ impl Server {
             context: self.tab_context(tab).map(|c| c.used),
             prs: self.tab_pr_place(tab),
             nav: None,
+            health: self.health.words(),
         }
     }
 
