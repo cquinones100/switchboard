@@ -35,7 +35,7 @@ Working straight on the default branch, with no branch or PR, "the branch" here 
 Before the first round, run `switchboard landing` and read the way its first line prints, which decides where this review sits and what the push question at the end pushes:
 
 - `switchboard-queue`, `github-queue`, `auto-merge` or `service`: the work lands through a PR, which every one of those ways reviews with this loop before the branch's first push, so the PR opens on a reviewed change. The push at the end pushes the branch to its own remote copy, never to the default branch, and nothing here merges the PR: that way does, through `/queue-and-clean`.
-- When it fails because no way is set (a way that is gone, or no GitHub remote, stops there as it says), Switchboard decides nothing there: review and ask whether to push as the rest of this file says, the default branch's commits too when working straight on it.
+- When it fails (no way set, a way that is gone, or no GitHub remote), Switchboard decides nothing there: review and ask whether to push as the rest of this file says, the default branch's commits too when working straight on it.
 
 ## Only this repository
 

@@ -680,8 +680,8 @@ pub const REPOSITORIES: &str = "Repositories";
 /// one way its work lands, with whether that way is set up as GitHub last
 /// said (`repos::check`) and when a tab there is done, or, while none is
 /// set, that nothing lands, with the way GitHub's rules suggest; then where
-/// its work is kept, and, for a merge service, its label and check, and,
-/// landing straight, its steps. Each row's `repo_setting` says what Enter
+/// its work is kept, and, for a merge service, its label and check. Each
+/// row's `repo_setting` says what Enter
 /// changes.
 pub fn landing_items(repos: &[String]) -> Vec<Item> {
     let file = crate::repos::setup_file();

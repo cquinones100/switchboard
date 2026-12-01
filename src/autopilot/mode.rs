@@ -331,10 +331,10 @@ impl Mode {
             weekly_limit: count("weeklyLimit", d.weekly_limit).min(100),
             land_without_asking: flag("landWithoutAsking", d.land_without_asking),
             hands_free: flag("handsFree", d.hands_free),
-            said: if target_gone {
-                TARGET_GONE.to_string()
-            } else {
-                text("said").unwrap_or_default()
+            said: match (target_gone, text("said").unwrap_or_default()) {
+                (true, said) if said.is_empty() => TARGET_GONE.to_string(),
+                (true, said) => format!("{said}. {TARGET_GONE}"),
+                (false, said) => said,
             },
             closed: match map.get("closed") {
                 Some(Value::Array(list)) => list
