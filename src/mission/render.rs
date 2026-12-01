@@ -2777,7 +2777,7 @@ pub(crate) fn list(
         .head
         .get("note")
         .and_then(serde_json::Value::as_str)
-        .filter(|_| view.id == ViewId::SLACK)
+        .filter(|_| view.id == crate::day::slack_view::ID)
     {
         for w in text::wrap(note, cols.saturating_sub(4)) {
             lines.push(
@@ -3856,12 +3856,6 @@ pub fn pilot_board_shown(v: &View, cols: usize) -> bool {
         && v.loaded
         && v.data.setup.is_none()
         && !v.data.items.is_empty()
-}
-
-/// Whether the Slack view is drawn as its board: once
-/// something is saved.
-pub fn slack_board_shown(v: &View) -> bool {
-    v.id == ViewId::SLACK && v.loaded && v.data.at.is_some()
 }
 
 /// An image atom (src/ui/images.rs) a board places once its lines are
@@ -5069,10 +5063,14 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
     const VIEW: &str = "view actions";
     let filter: &[(&str, &str)] = &[("/", "filter")];
     match m.pane_now() {
-        super::Pane::Panel if view.is_some_and(|v| v.id == ViewId::SLACK) => {
-            return with(&[("jk", "section"), ("l", "its messages"), ("m", VIEW)]);
+        super::Pane::Panel => {
+            return with(
+                view.and_then(|v| super::mission_view::of(v.id))
+                    .map_or(&[("jk", "category"), ("Enter", "its options")], |own| {
+                        own.panel_hints()
+                    }),
+            );
         }
-        super::Pane::Panel => return with(&[("jk", "category"), ("Enter", "its options")]),
         super::Pane::Beside => {
             return with(&[
                 ("jk", "scroll"),
@@ -5091,20 +5089,6 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         return with_acts(h.moves, h.enter, h.menu, h.rest);
     }
     match view.id {
-        ViewId::SLACK if slack_board_shown(view) => {
-            let mut keys = Vec::new();
-            let threads = crate::settings::is_on(settings::Key::SLACK_THREADS);
-            if threads && !super::slack_board::beside(m.laid().0 as usize) {
-                keys.push(("i", "thread"));
-            }
-            keys.push(("/", "filter"));
-            let hl = if m.panes().contains(&super::Pane::Panel) {
-                ("hl", "sections, messages, thread")
-            } else {
-                ("hl", "section")
-            };
-            with_acts(&[("jk", "move"), hl], ACTS, VIEW, &keys)
-        }
         ViewId::LANDING => {
             let narrow = (m.laid().0 as usize) < LANDING_OUTPUT_AT;
             let output = m
@@ -5832,47 +5816,6 @@ pub(super) fn body(
                         board(v, columns, cols, room, m, theme, top, lines, hits);
                     }
                 }
-            } else if slack_board_shown(v) {
-                let look = super::slack_board::Look {
-                    cols,
-                    rows: rows.saturating_sub(1 + lines.len()),
-                    top_row: lines.len(),
-                    cursor: usize::try_from(m.cursor).ok(),
-                    theme,
-                    caps: snap.caps,
-                    now_ms: snap.now_secs * 1000,
-                    tz: &snap.tz,
-                    thread: snap.slack_thread.as_ref(),
-                    threads_on: crate::settings::is_on(settings::Key::SLACK_THREADS),
-                    pictures: &snap.slack_pictures,
-                    graphics: snap.cell.is_some(),
-                    work: &snap.slack_work,
-                    tabs: if snap.all_tabs.is_empty() {
-                        &snap.tabs
-                    } else {
-                        &snap.all_tabs
-                    },
-                    side_top: m.side_top(),
-                    thread_open: m.alone.contains(&ViewId::SLACK),
-                    failed: snap.slack_thread_failed.as_deref(),
-                    files_failed: &snap.slack_files_failed,
-                    files_kept: &snap.slack_files_kept,
-                    hover: match m.hover {
-                        Some(Spot::Index(i)) => usize::try_from(i).ok(),
-                        _ => None,
-                    },
-                    hover_section: match m.hover {
-                        Some(Spot::Choose(i)) => usize::try_from(i).ok(),
-                        _ => None,
-                    },
-                    sections_focused: m.pane_now() == super::Pane::Panel,
-                    emoji_on: crate::day::slack_emoji::on(),
-                    emoji: &snap.slack_emoji,
-                };
-                let (board, at, images) = super::slack_board::board(v, &look);
-                lines.extend(board);
-                hits.extend(at);
-                meters.extend(images);
             } else {
                 list(v, cols, rows, m, 0, lines, hits);
             }
@@ -7064,7 +7007,7 @@ pub(crate) mod tests {
                 ViewId::WORK_MAP,
                 ViewId::CI,
                 ViewId::PRS,
-                ViewId::SLACK,
+                crate::day::slack_view::ID,
                 crate::mission::reminders::ID,
             ] {
                 let mut m = mission(vec![tab(1, "one")], vec![list_view(id, "V", Vec::new())]);

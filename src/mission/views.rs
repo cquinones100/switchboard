@@ -57,8 +57,6 @@ impl ViewId {
     pub const NOTIFICATIONS: ViewId = ViewId("notifications");
     pub const WORK_MAP: ViewId = ViewId("work-map");
 
-    pub const SLACK: ViewId = ViewId("slack");
-
     pub const PRS: ViewId = ViewId("prs");
     pub const CI: ViewId = ViewId("ci");
     pub const LANDING: ViewId = ViewId("landing");
@@ -171,7 +169,7 @@ impl ViewId {
         ViewId::NOTIFICATIONS,
         crate::day::calendar_view::ID,
         crate::mission::reminders::ID,
-        ViewId::SLACK,
+        crate::day::slack_view::ID,
         crate::usage::reopen_view::ID,
         ViewId::PRS,
         ViewId::CI,
@@ -196,8 +194,6 @@ impl ViewId {
         match *self {
             ViewId::NOTIFICATIONS => "Notifications",
             ViewId::WORK_MAP => "Work map",
-
-            ViewId::SLACK => "Slack",
 
             ViewId::PRS => "PRs",
             ViewId::CI => "CI",
@@ -244,8 +240,6 @@ impl ViewId {
             ViewId::NOTIFICATIONS => "the sidebar's notifications, each one whole",
             ViewId::WORK_MAP => "every piece of work in your repositories",
 
-            ViewId::SLACK => "what is new for you on Slack",
-
             ViewId::PRS => "your pull requests by where they stand",
             ViewId::CI => "your pull requests failing, running and passing",
             ViewId::LANDING => {
@@ -270,9 +264,6 @@ impl ViewId {
                 "M-j's picker: a row for each open tab, with its ticket and where its PR stands. Enter goes to it."
             }
 
-            ViewId::SLACK => {
-                "From the last day: direct messages and mentions first, then replies in your threads and the channels in slack-updates.json; with your own Slack sign-in (switchboard setup slack-user), your reminders that are due too. Enter opens one in Slack or a tab for its thread, or marks a reminder complete. Settings' \"Slack\" (view_slack)."
-            }
             ViewId::PRS => {
                 "Columns Draft, In review, Changes asked, Approved, Landing (each PR's place in its repository's way) and Merged in the last 7 days, from the repositories your tabs are in, with checks and reviews. Needs GitHub; Settings' \"PR board\" (pr_board)."
             }
@@ -302,8 +293,6 @@ impl ViewId {
             id if let Some(v) = super::mission_view::of(id) => v.tags(),
             ViewId::NOTIFICATIONS => &["mission", "notifications"],
             ViewId::WORK_MAP => &["mission", "worktree"],
-
-            ViewId::SLACK => &["mission", "slack"],
 
             ViewId::PRS => &["mission", "github", "pr"],
             ViewId::CI => &["mission", "github", "ci"],
@@ -348,8 +337,6 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::PRS => (Group::Code, 0),
         ViewId::TICKETS => (Group::Code, 1),
         ViewId::CI => (Group::Code, 2),
-
-        ViewId::SLACK => (Group::Day, 2),
 
         ViewId::NOTIFICATIONS => (Group::Day, 4),
 
@@ -1490,7 +1477,7 @@ pub fn count_words(view: Option<&View>, tabs: usize) -> String {
     };
     let items = &view.data.items;
     match view.id {
-        ViewId::SLACK => {
+        crate::day::slack_view::ID => {
             // Each message of a thread's row on the Slack board.
             let new = items
                 .iter()
@@ -1582,7 +1569,7 @@ mod tests {
         };
         let message = |n: u32, old: bool| Item::new(n.to_string(), "m").data(json!({ "old": old }));
         let slack = view(
-            ViewId::SLACK,
+            crate::day::slack_view::ID,
             vec![
                 message(1, false),
                 message(2, false),

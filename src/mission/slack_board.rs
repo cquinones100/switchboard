@@ -2190,7 +2190,7 @@ mod tests {
 
     fn view() -> View {
         View {
-            id: ViewId::SLACK,
+            id: crate::day::slack_view::ID,
             title: "Slack".into(),
             data: ViewData {
                 items: vec![
@@ -2508,7 +2508,7 @@ mod tests {
         let mut items = items;
         in_order(&mut items, by_thread);
         View {
-            id: ViewId::SLACK,
+            id: crate::day::slack_view::ID,
             title: "Slack".into(),
             data: ViewData {
                 items,

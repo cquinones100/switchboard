@@ -536,9 +536,10 @@ pub struct Mission {
     /// Whether Slack was shown as the view was last put together, alone or
     /// among several, so that it is seen once it no longer shows.
     pub slack_was_shown: bool,
-    /// The Slack board was opened by name, so its next drawing opens its
-    /// section at the newest row, even while it was already in front.
-    pub slack_fresh: bool,
+    /// The view in front was just brought there, or opened by name while
+    /// in front, until the view is put together again: the Slack board
+    /// then opens its section at the newest row.
+    pub fresh: bool,
     /// The Slack board's messages shown since it came to the front, by
     /// item ID: its sections show one at a time, so leaving marks only
     /// these seen while others were never shown; `None` while the board
@@ -647,7 +648,7 @@ impl Mission {
             cells: Vec::new(),
             cell_front: None,
             slack_was_shown: false,
-            slack_fresh: false,
+            fresh: false,
             slack_viewed: Default::default(),
             slack_all: Default::default(),
             pane: None,
@@ -771,7 +772,9 @@ impl Mission {
     /// it opens alone, else `kept`.
     pub fn first_row(&self, at: usize, kept: isize) -> isize {
         match at.checked_sub(1).and_then(|i| self.snap.views.get(i)) {
-            Some(v) if v.id == ViewId::SLACK => slack_board::section_step(&v.data.items, kept, 0),
+            Some(v) if v.id == crate::day::slack_view::ID => {
+                slack_board::section_step(&v.data.items, kept, 0)
+            }
             _ => kept,
         }
     }
@@ -1023,12 +1026,12 @@ impl Mission {
         }
         let panel = self.current().is_some_and(|v| {
             v.id == settings_view::ID && settings_view::board_shown(self)
-                || render::slack_board_shown(v)
+                || crate::day::slack_view::board_shown(v)
                     && slack_board::column(self.laid().0 as usize)
                     && !v.data.items.is_empty()
                     // Not while the thread is in the list's place, the
                     // sections hidden with it.
-                    && !(self.alone.contains(&ViewId::SLACK)
+                    && !(self.alone.contains(&crate::day::slack_view::ID)
                         && crate::settings::is_on(settings::Key::SLACK_THREADS)
                         && !slack_board::beside(self.laid().0 as usize))
         });
@@ -1065,7 +1068,7 @@ impl Mission {
         let cols = self.laid().0 as usize;
         view.columns().is_some()
             || render::pilot_board_shown(view, cols)
-            || render::slack_board_shown(view)
+            || crate::day::slack_view::board_shown(view)
             || mission_view::of(view.id).is_some_and(|own| own.side_by_side(view, self))
     }
 
@@ -1241,7 +1244,9 @@ impl Mission {
         }
         let now = self.pane_now();
         let lit = |pane: Pane| pane == now || Self::previews(now, pane);
-        let sections = self.current().is_some_and(render::slack_board_shown);
+        let sections = self
+            .current()
+            .is_some_and(crate::day::slack_view::board_shown);
         // A pane drawn in the list's place previews nothing shown, so it
         // is greyed while the list has the keys; its board marks it so.
         let list_drawn = !self.hits.iter().any(|h| {

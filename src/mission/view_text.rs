@@ -27,7 +27,7 @@ pub struct Text {
 pub fn from_of(id: &ViewId, item: &Item) -> String {
     let get = |k: &str| item.data.get(k).and_then(Value::as_str).unwrap_or("");
     match *id {
-        ViewId::SLACK => slack_from(get("where"), get("from")),
+        crate::day::slack_view::ID => slack_from(get("where"), get("from")),
         ViewId::PRS if item.data.pointer("/pr/number").is_some() => {
             let n = item.data.pointer("/pr/number").and_then(Value::as_u64);
             format!("PR #{}", n.unwrap_or_default())
@@ -106,7 +106,7 @@ pub fn item_texts(id: &ViewId, item: &Item) -> Vec<Text> {
     }
     // A Slack thread's row stands for every message of it the look found,
     // each its own sender's.
-    if *id == ViewId::SLACK && item.data.get("members").is_some() {
+    if *id == crate::day::slack_view::ID && item.data.get("members").is_some() {
         for member in super::slack_board::members(item) {
             texts.extend(item_texts(id, &member));
         }
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn the_slack_views_links_list_the_chosen_thread_first_then_the_others_newest_first() {
         let v = view(
-            ViewId::SLACK,
+            crate::day::slack_view::ID,
             vec![
                 slack(
                     "a",
@@ -235,7 +235,7 @@ mod tests {
         let older = slack("o", 1, "#dev", "Ada", "spec at https://a.example/spec");
         let mut row = slack("n", 2, "#dev", "Bo", "agreed");
         row.data["members"] = json!([older, row.clone()]);
-        let links = view(ViewId::SLACK, vec![row]).links(None, Vec::new());
+        let links = view(crate::day::slack_view::ID, vec![row]).links(None, Vec::new());
         assert_eq!(links[0].text, "Slack · #dev · Ada");
         assert_eq!(links[0].url, "https://a.example/spec");
     }
@@ -244,7 +244,7 @@ mod tests {
     fn a_threads_first_message_is_its_senders_not_the_replys() {
         let mut reply = slack("r", 1, "#dev", "Bo", "agreed");
         reply.data["root"] = json!({ "from": "Ada", "text": "see the spec", "links": ["[the spec](https://s.example/spec)"] });
-        let links = view(ViewId::SLACK, vec![reply]).links(Some(0), Vec::new());
+        let links = view(crate::day::slack_view::ID, vec![reply]).links(Some(0), Vec::new());
         assert_eq!(links[0].text, "the spec · Slack · #dev · Ada");
     }
 

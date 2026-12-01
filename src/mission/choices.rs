@@ -1131,57 +1131,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                 out.push(choice('y', "Copy its link", Do::Copy(url)));
             }
         }
-        // One of your reminders: completing it in Slack, asked first,
-        // where Slack lists it, then dismissing it here.
-        ViewId::SLACK if item.data.get("reminder").is_some() => {
-            let id = text(&item.data, "/reminder").to_string();
-            out.push(choice(
-                'c',
-                "Mark it complete",
-                Do::SlackReminderDone {
-                    id,
-                    text: whole(item),
-                },
-            ));
-            if let Target::Url(url) = &item.target {
-                out.push(choice('o', "Open it in Slack", Do::Open(url.clone())));
-            }
-            out.push(choice(
-                'x',
-                "Dismiss it",
-                Do::SlackDismiss(vec![item.clone()]),
-            ));
-        }
-        // Opening it, replying (board 107), a tab for its thread, sending
-        // it to a tab, its link, then dismissing.
-        ViewId::SLACK => {
-            if let Target::Url(url) = &item.target {
-                out.push(choice('o', "Open it in Slack", Do::Open(url.clone())));
-            }
-            if ctx.slack_reply {
-                for (reply, key) in crate::day::slack_reply::replies_of(item)
-                    .into_iter()
-                    .zip(['r', 'R'])
-                {
-                    out.push(choice(key, reply.label(), Do::SlackReply(Box::new(reply))));
-                }
-            }
-            if let Target::Url(url) = &item.target {
-                let thread = handoff("slack", item);
-                if let Some(h) = thread.clone() {
-                    out.push(choice('t', "Open a tab for it", Do::TabFor(h)));
-                }
-                add_hand_offs(&mut out, thread, ctx);
-                out.push(choice('y', "Copy its link", Do::Copy(url.clone())));
-            }
-            if item.data.get("message").is_some() {
-                out.push(choice(
-                    'x',
-                    "Dismiss it, until its thread gets a reply",
-                    Do::SlackDismiss(super::slack_board::members(item)),
-                ));
-            }
-        }
         // A row of Reopen (boards 71 to 74): a closed tab reopened where it
         // was (a sealed review with its sealed try beside it), a past
         // session resumed in a new tab, a worktree no tab has open opened
@@ -1403,7 +1352,7 @@ pub fn dismiss_all(shown: &[Item]) -> Option<Do> {
 /// Notifications window draw one box for one item.
 pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
     let body = match *view {
-        ViewId::SLACK => whole(item),
+        id if let Some(own) = super::mission_view::of(id) => own.body(item).unwrap_or_default(),
         ViewId::NOTIFICATIONS => {
             let (source, id) = notice_of(item);
             let mut own = item.clone();
@@ -1439,12 +1388,12 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
 /// The Slack message, or reminder, an item's menu marks seen whatever is
 /// picked in it: the Slack view's item, or its notification.
 pub fn is_slack_message(view: &ViewId, item: &Item) -> bool {
-    let from_slack = match *view {
-        ViewId::SLACK => true,
-        ViewId::NOTIFICATIONS => notices::view_of(&notice_of(item).0) == Some(ViewId::SLACK),
-        _ => false,
+    let of = match *view {
+        ViewId::NOTIFICATIONS => notices::view_of(&notice_of(item).0),
+        id => Some(id),
     };
-    from_slack && (item.data.get("message").is_some() || item.data.get("reminder").is_some())
+    of.and_then(super::mission_view::of)
+        .is_some_and(|own| own.marks_seen(item))
 }
 
 /// What a notification's menu puts away after whatever is picked in it:
@@ -1723,7 +1672,7 @@ mod tests {
         let event = Item::new("e1", "Standup").data(json!({ "title": "Standup" }));
         let pilot = Item::new("autopilot:next:0", "One").data(json!({ "next": "One" }));
         let shown = [
-            (ViewId::SLACK, &message),
+            (crate::day::slack_view::ID, &message),
             (crate::mission::inbox_view::ID, &inbox),
             (crate::day::calendar_view::ID, &event),
             (ViewId::AUTOPILOT, &pilot),
@@ -1757,7 +1706,7 @@ mod tests {
             let choices = item_choices(&view, item, &[], &c);
             let left: Vec<(char, String)> = handed(&choices);
             // The Slack view's own tab for a thread stays, and its link.
-            if view == ViewId::SLACK {
+            if view == crate::day::slack_view::ID {
                 assert_eq!(left, [('t', "Open a tab for it".to_string())]);
                 assert!(choices.iter().any(|c| c.label == "Copy its link"));
             } else {
@@ -2077,7 +2026,7 @@ mod tests {
             .target(Target::Url("https://app.slack.com/client/T1/later".into()))
             .data(json!({ "kind": "reminder", "reminder": "Rm1", "old": false }));
         reminder.lines = vec!["water".into(), "the plants".into()];
-        let choices = item_choices(&ViewId::SLACK, &reminder, &[], &ctx);
+        let choices = item_choices(&crate::day::slack_view::ID, &reminder, &[], &ctx);
         assert_eq!(
             choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
             ["Mark it complete", "Open it in Slack", "Dismiss it"]
@@ -2090,7 +2039,7 @@ mod tests {
             }
         );
         assert_eq!(choices[2].act, Do::SlackDismiss(vec![reminder.clone()]));
-        assert!(is_slack_message(&ViewId::SLACK, &reminder));
+        assert!(is_slack_message(&crate::day::slack_view::ID, &reminder));
         // Its notification: shown in the view first, never handed to a tab.
         let mut notice = reminder.clone();
         notice.id = "slack\treminder:Rm1".into();
@@ -2126,7 +2075,7 @@ mod tests {
                 "message": { "channel": "D1", "ts": "3.5" } }));
         let off = ctx(&tabs, &repo);
         for item in [&in_channel, &dm] {
-            let choices = item_choices(&ViewId::SLACK, item, &[], &off);
+            let choices = item_choices(&crate::day::slack_view::ID, item, &[], &off);
             assert!(
                 !choices.iter().any(|c| matches!(c.act, Do::SlackReply(_))),
                 "off by default"
@@ -2137,7 +2086,7 @@ mod tests {
             ..ctx(&tabs, &repo)
         };
         let labels = |item: &Item| {
-            item_choices(&ViewId::SLACK, item, &[], &on)
+            item_choices(&crate::day::slack_view::ID, item, &[], &on)
                 .into_iter()
                 .map(|c| c.label)
                 .collect::<Vec<_>>()
@@ -2151,7 +2100,7 @@ mod tests {
                 "Reply in #web-app"
             ]
         );
-        let choices = item_choices(&ViewId::SLACK, &in_channel, &[], &on);
+        let choices = item_choices(&crate::day::slack_view::ID, &in_channel, &[], &on);
         match &choices[1].act {
             Do::SlackReply(r) => {
                 assert_eq!(
@@ -2260,7 +2209,7 @@ mod tests {
         assert_eq!(
             choices[0].act,
             Do::ShowIn {
-                view: ViewId::SLACK,
+                view: crate::day::slack_view::ID,
                 id: "D1:1.5".into()
             }
         );
@@ -2272,7 +2221,7 @@ mod tests {
         assert_eq!(keys(&notice_choices(&bare, &[], &c)), "ix");
         // With the Slack view off, nothing offers to show it there.
         let no_slack = Ctx {
-            shows: &|v| *v != ViewId::SLACK,
+            shows: &|v| *v != crate::day::slack_view::ID,
             ..ctx(&tabs, &repo)
         };
         assert_eq!(
@@ -2405,7 +2354,7 @@ mod tests {
         let mut message = Item::new("D1:1.5", "DM Ada").detail("its first line");
         message.lines = vec!["its first line".into(), "its second".into()];
         let whole = Some("its first line\nits second".to_string());
-        assert_eq!(item_body(&ViewId::SLACK, &message), whole);
+        assert_eq!(item_body(&crate::day::slack_view::ID, &message), whole);
         let mut notice = message.clone();
         notice.id = "slack\tD1:1.5".into();
         assert_eq!(item_body(&ViewId::NOTIFICATIONS, &notice), whole);

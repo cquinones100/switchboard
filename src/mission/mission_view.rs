@@ -133,6 +133,18 @@ pub trait MissionView: Sync {
     fn after_prepare(&self, _m: &mut Mission, _kept: Kept, _chosen_found: bool) -> bool {
         false
     }
+    /// What it takes from every view gathered, before the filter, as
+    /// mission control puts a client's views together, whether it is in
+    /// front or not.
+    fn gathered(&self, _m: &mut Mission, _all: &[View]) {}
+    /// What it does each time mission control puts a client's views
+    /// together, whether it is in front, a cell among several, or neither.
+    fn every_prepare(&self, _s: &mut Server, _m: &mut Mission) {}
+    /// The items it shows, what an item's menu and its `m` menu are opened
+    /// among.
+    fn shown(&self, _m: &Mission, v: &View) -> Vec<Item> {
+        v.data.items.clone()
+    }
     /// What follows the chosen row once it moved (a click, Tab, a move).
     fn chosen_moved(&self, _m: &mut Mission) {}
     /// Whether an item is chosen for Enter to act on.
@@ -215,6 +227,27 @@ pub trait MissionView: Sync {
     }
     /// Its items' menus, with the tabs and settings they offer from.
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice>;
+    /// What its item's menu shows above its choices.
+    fn body(&self, _item: &Item) -> Option<String> {
+        None
+    }
+    /// What opening an item's menu does beyond it.
+    fn item_opened(&self, _s: &mut Server, _item: &Item) {}
+    /// Whether an item acted on, whatever was picked in its menu, is seen.
+    fn marks_seen(&self, _item: &Item) -> bool {
+        false
+    }
+    /// What an item's menu offers beyond `item_choices` from what the
+    /// server holds.
+    fn menu_more(&self, _s: &Server, _item: &Item, _list: &mut Vec<Choice>) {}
+    /// Whether column `col` is its panel, where the wheel walks the panel.
+    fn panel_at(&self, _m: &Mission, _col: u16) -> bool {
+        false
+    }
+    /// Whether Esc clears a kept filter before it puts the pane beside back.
+    fn filter_before_back(&self) -> bool {
+        false
+    }
     /// Whether a notification from it shows its whole text in its menu.
     fn notice_whole(&self) -> bool {
         false
@@ -262,6 +295,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &super::inbox_view::InboxView,
         &crate::usage::reopen_view::ReopenView,
         &super::settings_view::SettingsView,
+        &crate::day::slack_view::SlackView,
     ]
 }
 

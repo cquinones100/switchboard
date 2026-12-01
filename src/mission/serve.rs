@@ -492,7 +492,7 @@ impl Server {
         }
         .filter(|at| m.grid_shown().iter().any(|(_, shown)| shown == at));
         if let Some(at) = shown_by_name {
-            m.slack_fresh = how == Opening::View("slack".into());
+            m.fresh = matches!(how, Opening::View(_));
             show_view(&mut m, at);
             take_keys(&mut m);
             self.put_mission(client, m);
@@ -502,7 +502,7 @@ impl Server {
         m.scope = None;
         m.picker = false;
         m.cursor = 0;
-        m.slack_fresh = how == Opening::View("slack".into());
+        m.fresh = matches!(how, Opening::View(_));
         m.at_top = true;
         // The Landing view opens even with nothing landing, saying so.
         m.keep_landing = how == Opening::View("landing".into());
@@ -864,99 +864,6 @@ impl Server {
         out
     }
 
-    /// What the Slack board in front draws beyond its items: the chosen
-    /// message's thread and its pictures (`Day::slack_extras`), and the
-    /// photos of the people it shows.
-    fn slack_board_extras(&mut self, m: &mut Mission) {
-        // A Slack cell without the focus, among views shown at once, shows
-        // its first section, which has been shown too.
-        let cell = m
-            .grid_shown()
-            .into_iter()
-            .filter(|(_, at)| *at != m.view)
-            .filter_map(|(_, at)| at.checked_sub(1).and_then(|i| m.snap.views.get(i)))
-            .find(|v| super::render::slack_board_shown(v))
-            .cloned();
-        // The workspace's own emoji in what the boards show: a cell's first
-        // section, then the board in front's rows and thread.
-        let mut emoji_names: Vec<String> = Vec::new();
-        if let Some(v) = cell {
-            let first = super::slack_board::shown(&v.data.items, -1);
-            emoji_names.extend(
-                first
-                    .iter()
-                    .flat_map(|i| super::slack_board::words_of(&v.data.items[*i]))
-                    .flat_map(|text| {
-                        crate::day::slack_emoji::custom_names(&text).collect::<Vec<_>>()
-                    }),
-            );
-            m.slack_viewed.get_or_insert_default().extend(
-                first
-                    .into_iter()
-                    .flat_map(|i| super::slack_board::members(&v.data.items[i]))
-                    .map(|item| (item.id.clone(), item)),
-            );
-        }
-        let Some(view) = m
-            .current()
-            .filter(|v| super::render::slack_board_shown(v))
-            .cloned()
-        else {
-            // The board isn't in front, so it shows no thread: a Slack
-            // cell without the focus, among views shown at once, has no
-            // message chosen.
-            self.part_mut::<crate::day::Day>().slack_pane_shows(None);
-            m.alone.remove(&ViewId::SLACK);
-            m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
-                e.slack_emoji(ctx, emoji_names)
-            });
-            return;
-        };
-        // What the board shows has been shown, every message of a thread's
-        // row.
-        let shown = slack_shown(m, &view);
-        m.slack_viewed.get_or_insert_default().extend(
-            shown
-                .into_iter()
-                .flat_map(|i| super::slack_board::members(&view.data.items[i]))
-                .map(|item| (item.id.clone(), item)),
-        );
-        // Its thread beside the list, or in its place: opened once it has
-        // shown a moment.
-        let pane_shown = settings::is_on(settings::Key::SLACK_THREADS)
-            && (super::slack_board::beside(m.laid().0 as usize)
-                || m.alone.contains(&ViewId::SLACK));
-        self.part_mut::<crate::day::Day>()
-            .slack_pane_shows(m.chosen_item().filter(|_| pane_shown));
-        let extras = self.with(|p: &mut crate::day::Day, ctx| p.slack_extras(ctx, m.chosen_item()));
-        let (thread, pictures) = (extras.thread, extras.pictures);
-        m.snap.slack_thread_failed = extras.failed;
-        m.snap.slack_files_failed = extras.unread;
-        m.snap.slack_files_kept = extras.kept;
-        for who in super::slack_board::people(&view, thread.as_ref()) {
-            if let Some(photo) = self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
-            {
-                m.snap.photos.insert(who, photo);
-            }
-        }
-        emoji_names.extend(
-            slack_shown(m, &view)
-                .into_iter()
-                .flat_map(|i| super::slack_board::words_of(&view.data.items[i]))
-                .chain(
-                    thread
-                        .iter()
-                        .flat_map(|t| t.messages.iter().map(|s| s.text.clone())),
-                )
-                .flat_map(|text| crate::day::slack_emoji::custom_names(&text).collect::<Vec<_>>()),
-        );
-        m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
-            e.slack_emoji(ctx, emoji_names)
-        });
-        m.snap.slack_thread = thread;
-        m.snap.slack_pictures = pictures;
-    }
-
     /// Puts together what a client's mission control shows, and does what
     /// bringing a view to the front does.
     pub(crate) fn mission_prepare(&mut self, client: ClientId) {
@@ -1041,21 +948,8 @@ impl Server {
             most: usize::MAX,
         };
         let mut all = self.mission_views(m.scope.is_some(), keep_landing, keep_autopilot, &look);
-        // What the Slack board's From your work reads: today's Calendar and
-        // the Tickets as they are, whatever day the Calendar shows or the
-        // filter leaves.
-        let slack_work: Vec<View> = if m.current().is_some_and(|v| v.id == ViewId::SLACK) {
-            all.iter()
-                .filter(|v| matches!(v.id, crate::day::calendar_view::ID | ViewId::TICKETS))
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        };
-        // The Slack look whole, for what leaving the board marks seen,
-        // kept while the view is turned off.
-        if let Some(v) = all.iter().find(|v| v.id == ViewId::SLACK) {
-            m.slack_all = v.data.items.iter().map(|i| i.id.clone()).collect();
+        for own in mission_view::all() {
+            own.gathered(&mut m, &all);
         }
         // What a view shows this client of its own (the Calendar on
         // another day than today).
@@ -1102,14 +996,6 @@ impl Server {
                     own.order(&m, &mut v.data.items);
                 }
 
-                // The Slack board lists its messages by section, so each
-                // section's are together, oldest to newest.
-                if v.id == ViewId::SLACK {
-                    super::slack_board::in_order(
-                        &mut v.data.items,
-                        settings::is_on(settings::Key::SLACK_THREADS),
-                    );
-                }
                 v
             })
             .collect();
@@ -1136,7 +1022,7 @@ impl Server {
 
                     | ViewId::LANDING
 
-            ) || *id == ViewId::SLACK
+            )
                 // By source, a new notification reorders the sources: the
                 // cursor stays on its heading or its notification.
                 // (Not while its filter is typed, each letter of which
@@ -1176,13 +1062,7 @@ impl Server {
             // (Its heading's too, which goes with its last notification.)
             .filter(|i| !super::history::is_part(i))
             .and_then(|i| i.group.clone());
-        // The Slack board's chosen row: its section, and whether it was
-        // that section's newest.
-        let slack_before = m.current().filter(|v| v.id == ViewId::SLACK).and_then(|v| {
-            let items = &v.data.items;
-            super::slack_board::section_key_at(items, m.cursor)
-                .map(|key| (key, super::slack_board::on_newest(items, m.cursor)))
-        });
+
         if let Some(id) = was
             && views.get(m.view.wrapping_sub(1)).map(|v| &v.id) != Some(&id)
         {
@@ -1253,7 +1133,7 @@ impl Server {
             slack_pictures: Default::default(),
             slack_emoji: Default::default(),
             reopen_shot: None,
-            slack_work,
+            slack_work: std::mem::take(&mut m.snap.slack_work),
             slack_thread_failed: None,
             slack_files_failed: Default::default(),
             slack_files_kept: Default::default(),
@@ -1317,44 +1197,9 @@ impl Server {
             m.cursor = at as isize;
             chosen_found = true;
         }
-        // The Slack board opens its section at the newest row, as Slack
-        // opens a conversation: brought to the front, or opened by name
-        // while in front. A cursor on a section's newest row follows a new
-        // message landing below it, and one whose row went (dismissed)
-        // stays in its section, on its newest, or, with the section gone,
-        // goes to the newest of the one now in its place. Rows arriving
-        // where there were none open it too.
-        let slack_to = m.current().filter(|v| v.id == ViewId::SLACK).and_then(|v| {
-            let items = &v.data.items;
-            let opened = m.slack_fresh || !m.slack_was_shown;
-            match &slack_before {
-                _ if opened => Some(super::slack_board::section_step(items, m.cursor, 0)),
-                None => Some(super::slack_board::section_step(items, m.cursor, 0)),
-                // An older row gone leaves the cursor on the row after it,
-                // in the same section.
-                Some((key, newest)) if *newest || !chosen_found => {
-                    match super::slack_board::newest_in(items, key) {
-                        Some(at) if *newest => Some(at),
-                        Some(_) => None,
-                        // The last section gone: the one now last.
-                        None => Some(super::slack_board::section_step(
-                            items,
-                            m.cursor.min(items.len() as isize - 1),
-                            0,
-                        )),
-                    }
-                }
-                _ => None,
-            }
-        });
-        if m.current().is_some_and(|v| v.id == ViewId::SLACK) {
-            m.slack_fresh = false;
-        }
-        if let Some(to) = slack_to {
-            m.cursor = to;
-        }
         let front = m.current().and_then(|v| mission_view::of(v.id));
         let follow = front.is_some_and(|own| own.after_prepare(&mut m, kept, chosen_found));
+        m.fresh = false;
         m.settle_grid();
         fit_cursor(&mut m);
         if follow && let Some(own) = front {
@@ -1364,7 +1209,9 @@ impl Server {
             own.extras(self, &mut m);
         }
 
-        self.slack_board_extras(&mut m);
+        for own in mission_view::all() {
+            own.every_prepare(self, &mut m);
+        }
 
         self.search_panes(client, &mut m, &text);
         m.taken_at = Some(self.mission.changes);
@@ -1388,18 +1235,7 @@ impl Server {
             .map(|v| v.id)
             .collect();
         let picker = m.picker;
-        // Slack is left once it shows neither in front nor beside it, the
-        // focus moving between views shown at once leaving nothing.
-        let slack_now = title == "Slack" || m.grid_has("slack");
-        let slack_left = std::mem::replace(&mut m.slack_was_shown, slack_now) && !slack_now;
-        let slack_seen = m.slack_seen();
-        if slack_left {
-            m.slack_viewed = None;
-        }
         self.put_mission(client, m);
-        if slack_left {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, slack_seen));
-        }
         if came.as_deref() != Some(&title) {
             if !picker {
                 self.part_mut::<crate::usage::Usage>().count_view(&title);
@@ -1430,9 +1266,6 @@ impl Server {
             match id {
                 id if let Some(own) = mission_view::of(id) => own.while_shown(self),
 
-                ViewId::SLACK if settings::is_on(settings::Key::SLACK_BACKGROUND) => {
-                    self.part_mut::<crate::day::Day>().connector_shown("Slack")
-                }
                 ViewId::WORK_MAP => {
                     self.mission_worktrees(false);
                     self.mission_revived(false);
@@ -1454,7 +1287,6 @@ impl Server {
             ViewId::CI => self.came_to_view(crate::sources::CI),
             ViewId::LANDING => self.came_to_view(crate::sources::LANDING),
 
-            ViewId::SLACK => self.with(|p: &mut crate::day::Day, ctx| p.slack_opened(ctx)),
             ViewId::WORK_MAP => {
                 self.mission_worktrees(true);
                 self.mission_revived(true);
@@ -1635,12 +1467,6 @@ impl Server {
                 let loaded = views::loaded(&data);
                 out.push(view(own.id(), own.title(), data, loaded));
             }
-        }
-
-        if on(settings::Key::VIEW_SLACK) {
-            let d = self.part_mut::<crate::day::Day>().slack.clone();
-            let loaded = views::loaded(&d);
-            out.push(view(ViewId::SLACK, "Slack", d, loaded));
         }
 
         for (id, name, title) in [
@@ -2448,10 +2274,6 @@ impl Server {
             return;
         }
 
-        if Self::slack_board_key(m, k) {
-            return;
-        }
-
         let count = match m.current() {
             Some(v) => v.data.items.len(),
             None => m.order().len(),
@@ -2551,157 +2373,6 @@ impl Server {
                 }
             }
             _ => {}
-        }
-    }
-
-    /// The Slack board's own keys: `h` and `l` move the focus between the
-    /// sections, the messages and the thread, as `C-w` and a direction do
-    /// (with the sections folded into a line, or Settings' `ctrl_w_panes`
-    /// off, they change the section);
-    /// `j` and `k` in the messages stay within the section; `i` (or Esc)
-    /// shows or hides the thread in the list's place on a screen too
-    /// narrow for both. Enter opens the message's menu, as in every view,
-    /// which plays its video or shows its picture. True when it took the
-    /// key.
-    fn slack_board_key(m: &mut Mission, k: Key) -> bool {
-        let shown = m.current().is_some_and(super::render::slack_board_shown);
-        let step = nav::step(k);
-        if !shown || !(plain(&k) || k.code == KeyCode::Enter || step.is_some()) {
-            return false;
-        }
-        // With the sections folded into a line, or no panes to move
-        // between (Settings' `ctrl_w_panes` off), h and l change the
-        // section.
-        let folded =
-            !super::slack_board::column(m.laid().0 as usize) || !m.panes().contains(&Pane::Panel);
-        if let Some(by) = step.and_then(Move::cols) {
-            if folded {
-                if let Some(v) = m.current() {
-                    m.cursor = super::slack_board::section_step(&v.data.items, m.cursor, by);
-                }
-            } else {
-                let panes = m.panes();
-                let at = panes.iter().position(|p| *p == m.pane_now()).unwrap_or(0);
-                if let Some(to) = at.checked_add_signed(by).and_then(|i| panes.get(i)) {
-                    m.pane = Some((m.view, *to));
-                }
-            }
-            if m.focus.is_some() {
-                m.focus = Some(Focus::Item);
-            }
-            return true;
-        }
-        if let Some(by) = step.and_then(Move::rows)
-            && m.pane_now() == Pane::List
-        {
-            if let Some(v) = m.current() {
-                m.cursor = super::slack_board::row_step(&v.data.items, m.cursor, by);
-            }
-            if m.focus.is_some() {
-                m.focus = Some(Focus::Item);
-            }
-            return true;
-        }
-        false
-    }
-
-    /// The chosen Slack message's video played or picture shown with Quick
-    /// Look: the one clicked in its thread (`slack_clicked`), else, picked
-    /// again from its menu, the thread's next after the one shown last, so
-    /// each is reached from the keyboard too. Threads and pictures turned
-    /// off in Settings show nothing.
-    fn slack_play(&mut self, client: ClientId, m: &mut Mission, item: Option<Item>) {
-        let clicked = m.slack_clicked.take();
-        if !settings::is_on(settings::Key::SLACK_THREADS) {
-            return;
-        }
-        let Some(item) = item.or_else(|| m.chosen_item().cloned()) else {
-            return;
-        };
-        let (files, clicked) = self
-            .part::<crate::day::Day>()
-            .slack_playable(&item, clicked);
-        if files.is_empty() {
-            self.say(
-                Some(client),
-                "No picture or video of it is on this computer yet: they are read once its thread is.",
-            );
-            return;
-        }
-        let at = match (&clicked, &m.slack_shown) {
-            (Some(id), _) => files.iter().position(|f| f.0 == *id),
-            (None, Some((shown_on, id))) if *shown_on == item.id => files
-                .iter()
-                .position(|f| f.0 == *id)
-                .map(|i| (i + 1) % files.len()),
-            _ => None,
-        }
-        .unwrap_or(0);
-        let (id, name, file, video) = files[at].clone();
-        m.slack_shown = Some((item.id.clone(), id.clone()));
-        // Quick Look alone, never the app its type names: the file is
-        // whatever a message's sender uploaded. One it couldn't show is
-        // said (`MissionEvent::SlackUnshown`) and logged, since the choice was already
-        // told it would show.
-        let doing = if video { "Playing" } else { "Showing" };
-        let note = if files.len() > 1 {
-            format!(
-                "{doing} {name} ({} of {}): its menu again for the next.",
-                at + 1,
-                files.len()
-            )
-        } else {
-            format!("{doing} {name}.")
-        };
-        // The name is its sender's: in the failure and the log without
-        // control characters and cut short, so it stays on its line and a
-        // box wraps it.
-        let shown: String = name.chars().filter(|c| !c.is_control()).collect();
-        let shown = crate::ui::draw::cut(&shown, 60);
-        let (tx, row, over) = (self.tx.clone(), item.id.clone(), note.clone());
-        self.mission.slack_launches += 1;
-        let launch = self.mission.slack_launches;
-        m.slack_launch = launch;
-        tokio::task::spawn_blocking(move || {
-            if let Err(why) = crate::platform::preview(&file) {
-                eprintln!(
-                    "switchboard server: Slack file {id} chosen from {row}: showing {shown}: {why:#}"
-                );
-                let _ = tx.send(Event::Mission(MissionEvent::SlackUnshown {
-                    client,
-                    launch,
-                    over,
-                    text: format!("Couldn't show {shown}: {why:#}"),
-                }));
-            }
-        });
-        m.note = Some(note);
-    }
-
-    /// Runs `slack_play` once mission control is back in its overlay (a
-    /// pick from a message's menu, `item`, or a click on a picture of the
-    /// chosen one); from the Notifications window, with no mission control,
-    /// on a mission of its own, what it did said in a box.
-    fn slack_play_now(&mut self, client: ClientId, item: Option<Item>) {
-        let (mut m, open) = match self.take_mission(client) {
-            Some(m) => (m, true),
-            None => {
-                let mut m = Mission::new();
-                m.slack_shown = self.mission.slack_shown.get(&client).cloned();
-                (m, false)
-            }
-        };
-        self.slack_play(client, &mut m, item);
-        if open {
-            self.put_mission(client, m);
-            self.mission_redraw();
-        } else {
-            if let Some(shown) = m.slack_shown {
-                self.mission.slack_shown.insert(client, shown);
-            }
-            if let Some(note) = m.note {
-                self.say(Some(client), &note);
-            }
         }
     }
 
@@ -3352,15 +3023,11 @@ impl Server {
             Some(n) if view.id == ViewId::CI => with_check(item, n),
             _ => item,
         };
-        // The Slack board shows one section at a time, what its item's
-        // menu is opened among.
-        let shown: Vec<Item> = if super::render::slack_board_shown(&view) {
-            slack_shown(m, &view)
-                .into_iter()
-                .map(|i| view.data.items[i].clone())
-                .collect()
-        } else {
-            view.data.items.clone()
+        // What its item's menu is opened among (the Slack board's one
+        // section).
+        let shown = match mission_view::of(view.id) {
+            Some(own) => own.shown(m, &view),
+            None => view.data.items.clone(),
         };
         self.item_menu(client, &view.id, item, &shown);
     }
@@ -3374,9 +3041,9 @@ impl Server {
             return;
         }
         let body = choices::item_body(view, &item);
-        // Opened in the Slack view: read in Slack too, while that is on.
-        if *view == ViewId::SLACK {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_item_opened(ctx, &item));
+        let own = mission_view::of(*view);
+        if let Some(own) = own {
+            own.item_opened(self, &item);
         }
         // A Slack message acted on, whatever was picked, is seen.
         let seen = choices::is_slack_message(view, &item);
@@ -3455,33 +3122,18 @@ impl Server {
         let mut list = choices::item_choices(view, item, shown, &ctx);
         // A message with a picture or video in its thread plays it, in the
         // Slack view and in its notification's menu alike, after opening it.
-        let message = match *view {
-            ViewId::SLACK => Some(item.clone()),
-            ViewId::NOTIFICATIONS if choices::is_slack_message(view, item) => {
-                let (source, id) = choices::notice_of(item);
-                let mut own = item.clone();
-                own.id = id;
-                Some(crate::sidebar::notices::as_its_view_has_it(&source, &own))
-            }
-            _ => None,
-        };
-        let playable = message.filter(|m| {
-            settings::is_on(settings::Key::SLACK_THREADS)
-                && !self
-                    .part::<crate::day::Day>()
-                    .slack_playable(m, None)
-                    .0
-                    .is_empty()
-        });
-        if let Some(message) = playable {
-            let at = 1.min(list.len());
-            list.insert(
-                at,
-                Choice {
-                    key: 'p',
-                    label: "Play its video or show its picture".into(),
-                    act: Do::SlackPlay(Box::new(message)),
-                },
+        if let Some(own) = mission_view::of(*view) {
+            own.menu_more(self, item, &mut list);
+        } else if *view == ViewId::NOTIFICATIONS && choices::is_slack_message(view, item) {
+            let (source, id) = choices::notice_of(item);
+            let mut own = item.clone();
+            own.id = id;
+            let message = crate::sidebar::notices::as_its_view_has_it(&source, &own);
+            mission_view::MissionView::menu_more(
+                &crate::day::slack_view::SlackView,
+                self,
+                &message,
+                &mut list,
             );
         }
         list
@@ -3496,10 +3148,7 @@ impl Server {
         let view = m.current().cloned();
         // What it does over all it shows first, then what it shows.
         let shown: Vec<Item> = match &view {
-            Some(v) if super::render::slack_board_shown(v) => slack_shown(m, v)
-                .into_iter()
-                .map(|i| v.data.items[i].clone())
-                .collect(),
+            Some(v) if let Some(own) = mission_view::of(v.id) => own.shown(m, v),
             Some(v) => v.data.items.clone(),
             None => Vec::new(),
         };
@@ -4262,7 +3911,7 @@ impl Server {
         let kept_in_its_view = matches!(
             c,
             Do::ShowIn {
-                view: ViewId::SLACK | crate::mission::inbox_view::ID,
+                view: crate::day::slack_view::ID | crate::mission::inbox_view::ID,
                 ..
             }
         );
@@ -4420,7 +4069,7 @@ impl Server {
                 if let Some(at) = m.grid_shown().first().map(|(_, at)| *at) {
                     m.view = at;
                     m.cursor = 0;
-                    m.slack_fresh = m.current().is_some_and(|v| v.id == ViewId::SLACK);
+                    m.fresh = true;
                 }
             }
             (Outcome::Yes, Some(choice)) if choice.views.len() == 1 => {
@@ -5133,7 +4782,7 @@ impl Server {
     }
 
     /// As `mission_busy`, the work itself saying what the server does after.
-    fn mission_busy_with<F>(&mut self, client: ClientId, label: &str, work: F)
+    pub(crate) fn mission_busy_with<F>(&mut self, client: ClientId, label: &str, work: F)
     where
         F: std::future::Future<Output = (Option<String>, Option<After>)> + Send + 'static,
     {
@@ -5150,173 +4799,6 @@ impl Server {
                 note,
                 after,
             }));
-        });
-    }
-
-    /// The Slack view's reply box (board 108), `text` typed to start with.
-    /// Send leaves the text, as typed, as Settings' `slack_send_as` says,
-    /// for the conversation and thread the item named: as a draft in Slack
-    /// (board 109), with nothing asked since nothing is sent, or at once,
-    /// which asks first, naming who can read it, a no coming back to the
-    /// box with the text kept, and only a yes sending.
-    pub(crate) fn slack_reply_box(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        text: &str,
-    ) {
-        self.slack_reply_box_with(client, reply, text, None);
-    }
-
-    /// `slack_reply_box`, saying in the box why the last Send didn't send.
-    fn slack_reply_box_with(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        text: &str,
-        failed: Option<String>,
-    ) {
-        use crate::day::slack_reply::Way;
-        let boxed = super::reply_box::ReplyBox::new(reply.clone(), text)
-            .failed(failed)
-            .as_draft(Way::now() == Way::Draft);
-        self.open(
-            client,
-            Box::new(boxed),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
-                let Outcome::Picked(p) = outcome else {
-                    return;
-                };
-                let text = p.query;
-                // As the setting says now, were it changed under the box.
-                if Way::now() == Way::Draft {
-                    server.slack_reply_deliver(client, reply, text, Way::Draft);
-                    return;
-                }
-                let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-                let quoted = format!("\"{}\"", crate::ui::draw::cut(first, 60));
-                let question = Confirm::new(reply.question()).list(vec![reply.readers(), quoted]);
-                server.ask(client, question, move |server, client, yes| {
-                    if !yes {
-                        server.slack_reply_box(client, reply, &text);
-                        return;
-                    }
-                    server.slack_reply_deliver(client, reply, text, Way::Now);
-                });
-            })),
-        );
-    }
-
-    /// Leaves `text` for where `reply` says, as `way` says, through
-    /// `slack_reply::deliver`, the one way a message leaves as you. A draft
-    /// made: its conversation opened in Slack, the thread for a thread's
-    /// reply, so the draft is in front of you, and the box left behind
-    /// saying where it is. Sent: said, and what came before it read. Not
-    /// delivered: said why, the reply's box back with the text kept.
-    fn slack_reply_deliver(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        text: String,
-        way: crate::day::slack_reply::Way,
-    ) {
-        use crate::day::slack_reply::{Delivered, Way, deliver};
-        let tx = self.tx.clone();
-        let label = match way {
-            Way::Draft => "Making the draft",
-            Way::Now => "Sending it",
-        };
-        self.mission_busy_with(client, label, async move {
-            match deliver(&crate::day::ClaudeNow, &reply, &text, way).await {
-                Ok(Delivered::Drafted(link)) => {
-                    let opening = match link.clone() {
-                        Some(link) => open_under_busy(tx, client, link).await,
-                        None => None,
-                    };
-                    let drafted = After::SlackDrafted {
-                        reply: Box::new(reply),
-                        link,
-                        opening,
-                    };
-                    (None, Some(drafted))
-                }
-                Ok(Delivered::Sent(ts)) => (
-                    Some(format!("Sent to {}.", reply.place)),
-                    Some(After::SlackReplied {
-                        channel: reply.channel.clone(),
-                        thread: reply.thread.clone(),
-                        ts,
-                        shown: reply.shown.clone(),
-                    }),
-                ),
-                Err(none) if way == Way::Draft => (
-                    None,
-                    Some(After::SlackNoDraft {
-                        reply: Box::new(reply),
-                        text,
-                        why: none.why,
-                        draft_there: none.draft_there,
-                    }),
-                ),
-                Err(none) => (
-                    None,
-                    Some(After::SlackReplyAgain {
-                        reply: Box::new(reply),
-                        text,
-                        why: none.why,
-                    }),
-                ),
-            }
-        });
-    }
-
-    /// The box a draft leaves behind: where it is, "OK" chosen, and "Take
-    /// me to the draft", which opens it again.
-    fn slack_drafted(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        link: Option<String>,
-        opening: Option<String>,
-    ) {
-        let mut body = reply.drafted();
-        if let Some(said) = opening {
-            body.push_str(&format!("\n{said}"));
-        }
-        let mut options = vec![MenuOption::new("OK")];
-        if link.is_some() {
-            options.push(MenuOption::new("Take me to the draft"));
-        }
-        let menu = Menu::new("A draft in Slack", options).body(body);
-        self.choose(client, menu, move |server, client, chose| {
-            if let (Some(1), Some(link)) = (chose, link) {
-                server.mission_do(client, Do::Open(link), "Take me to the draft");
-            }
-        });
-    }
-
-    /// The box a draft Slack didn't make leaves: why, and, where a draft
-    /// is already there, "Take me to it"; then the reply's box again with
-    /// the text kept.
-    fn slack_no_draft(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        text: String,
-        why: String,
-        draft_there: bool,
-    ) {
-        let there = reply.link.clone().filter(|_| draft_there);
-        let mut options = vec![MenuOption::new("OK")];
-        if there.is_some() {
-            options.push(MenuOption::new("Take me to it"));
-        }
-        let menu = Menu::new("No draft made", options).body(why);
-        self.choose(client, menu, move |server, client, chose| {
-            server.slack_reply_box(client, reply, &text);
-            if let (Some(1), Some(link)) = (chose, there) {
-                server.mission_do(client, Do::Open(link), "Take me to it");
-            }
         });
     }
 
@@ -6116,11 +5598,12 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
             }
             // The wheel over the Slack board's sections walks them, which
             // take the focus, as a click on one gives it.
-            if slack_sections_at(m, mouse.col)
-                && let Some(v) = m.current()
+            if let Some(v) = m.current()
+                && let Some(own) = mission_view::of(v.id)
+                && own.panel_at(m, mouse.col)
             {
                 let by = if up { -1 } else { 1 };
-                m.cursor = super::slack_board::section_step(&v.data.items, m.cursor, by);
+                m.cursor = own.panel_step(v, m.cursor, by);
                 m.pane = Some((m.view, Pane::Panel));
                 return Then::Prepare;
             }
@@ -6211,7 +5694,13 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 // it leaves the focus where it is.
                 Spot::Side(_) | Spot::PaneBar { .. } => Some(Pane::Beside),
                 Spot::Category(_) => Some(Pane::Panel),
-                Spot::Choose(_) if slack_sections_at(m, mouse.col) => Some(Pane::Panel),
+                Spot::Choose(_)
+                    if m.current()
+                        .and_then(|v| mission_view::of(v.id))
+                        .is_some_and(|own| own.panel_at(m, mouse.col)) =>
+                {
+                    Some(Pane::Panel)
+                }
                 Spot::Index(_)
                 | Spot::Menu(_)
                 | Spot::Part(..)
@@ -6393,37 +5882,6 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
     }
 }
 
-/// The Slack board's messages on screen, by their places in `view`: the
-/// chosen section's, or with the thread in the list's place on a narrow
-/// screen, the chosen message alone.
-fn slack_shown(m: &Mission, view: &View) -> Vec<usize> {
-    let thread_alone = m.alone.contains(&ViewId::SLACK)
-        && settings::is_on(settings::Key::SLACK_THREADS)
-        && !super::slack_board::beside(m.laid().0 as usize);
-    if thread_alone {
-        usize::try_from(m.cursor)
-            .ok()
-            .filter(|c| *c < view.data.items.len())
-            .into_iter()
-            .collect()
-    } else {
-        super::slack_board::shown(&view.data.items, m.cursor)
-    }
-}
-
-/// Whether column `col` is the Slack board's sections column, its own
-/// pane, in the view in front, where its sections were last drawn (a cell
-/// of views shown at once starts where it is).
-fn slack_sections_at(m: &Mission, col: u16) -> bool {
-    let shown = m.current().is_some_and(super::render::slack_board_shown);
-    shown
-        && m.hits.iter().any(|h| {
-            matches!(h.spot, Spot::Choose(_))
-                && usize::from(h.x1 - h.x0) + 1 == super::slack_board::SECTIONS_W
-                && (h.x0..=h.x1).contains(&col)
-        })
-}
-
 // ── Moving about ────────────────────────────────────────────────────────────
 
 /// Chooses the chosen CI item's failed check `n`, or its own row with
@@ -6544,9 +6002,12 @@ fn remove_one_worktree(dir: &Path) -> String {
 fn alone_key(m: &mut Mission, k: Key) -> bool {
     let i = k.code == KeyCode::Char('i') && plain(&k);
     let alone = m.current().is_some_and(|v| m.alone.contains(&v.id));
-    // Esc goes back first, but past a kept filter on Slack, as it always has.
-    let slack = m.current().is_some_and(|v| v.id == ViewId::SLACK);
-    let back = alone && k.code == KeyCode::Esc && !(slack && m.filter.is_some());
+    // Esc goes back first, but past a kept filter where a view says so.
+    let filter_first = m
+        .current()
+        .and_then(|v| mission_view::of(v.id))
+        .is_some_and(|own| own.filter_before_back());
+    let back = alone && k.code == KeyCode::Esc && !(filter_first && m.filter.is_some());
     if (i && alone_label(m).is_some()) || back {
         toggle_alone(m);
         return true;
@@ -6579,14 +6040,6 @@ fn alone_label(m: &Mission) -> Option<&'static str> {
         return own.alone_label(m, cols, chosen);
     }
     match v.id {
-        ViewId::SLACK
-            if super::render::slack_board_shown(v)
-                && !super::slack_board::beside(cols)
-                && settings::is_on(settings::Key::SLACK_THREADS) =>
-        {
-            Some("Show the chosen thread")
-        }
-
         ViewId::LANDING
             if cols < super::render::LANDING_OUTPUT_AT
                 && chosen.is_some_and(|i| i.data["landing"]["record"]["output"].is_object()) =>
@@ -6698,10 +6151,9 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     // l move a day, the Slack board's chosen message its thread, and the
     // Reminders view's keys move its day and act on its reminders, so each
     // takes its snapshot again.
-    if m.current().is_some_and(|v| {
-        mission_view::of(v.id).is_some_and(|own| own.moves_prepare(v))
-            || super::render::slack_board_shown(v)
-    }) {
+    if m.current()
+        .is_some_and(|v| mission_view::of(v.id).is_some_and(|own| own.moves_prepare(v)))
+    {
         return false;
     }
 
@@ -6962,14 +6414,10 @@ fn pane_key(m: &mut Mission, k: Key) -> bool {
                 }
                 _ => return false,
             };
-            if let Some(view) = m.current() {
-                m.cursor = if view.id == ViewId::SLACK {
-                    super::slack_board::section_step(&view.data.items, m.cursor, by)
-                } else if let Some(own) = mission_view::of(view.id) {
-                    own.panel_step(view, m.cursor, by)
-                } else {
-                    m.cursor
-                };
+            if let Some(view) = m.current()
+                && let Some(own) = mission_view::of(view.id)
+            {
+                m.cursor = own.panel_step(view, m.cursor, by);
             }
             true
         }
@@ -7298,9 +6746,8 @@ fn show_view(m: &mut Mission, to: usize) {
         m.focus = Some(Focus::Item);
     }
     m.cursor = 0;
-    // The Slack board brought to the front opens at its newest row, even
-    // picked again while in front.
-    m.slack_fresh = m.current().is_some_and(|v| v.id == ViewId::SLACK);
+    // Brought to the front, even picked again while in front.
+    m.fresh = true;
     // Its newest chosen once its rows are taken (`fit_cursor`), which a
     // view not shown before has only counted.
     m.at_top = true;
@@ -7410,10 +6857,10 @@ fn move_focus(m: &mut Mission, by: isize) {
     // Beside a side panel (Settings' categories, the Slack board's
     // sections) the list shows only the part the panel chose, which the
     // cursor names, so the list's stop is where the cursor is.
-    let panel_chooses = m.current().is_some_and(|v| {
-        mission_view::of(v.id).is_some_and(|own| own.panel_chooses(m, v))
-            || super::render::slack_board_shown(v)
-    }) && (floor(m)..count as isize).contains(&m.cursor)
+    let panel_chooses = m
+        .current()
+        .is_some_and(|v| mission_view::of(v.id).is_some_and(|own| own.panel_chooses(m, v)))
+        && (floor(m)..count as isize).contains(&m.cursor)
         && !heading(m.cursor);
     if starts.is_empty() && panel_chooses {
         starts.push(m.cursor);
@@ -7576,7 +7023,7 @@ fn jump_key(m: &mut Mission, k: Key) {
 /// Opens `url` under a busy box, which says where it is opening as soon as
 /// that is read and lasts until the browser comes to the front; gives what
 /// to say when it didn't open or hasn't shown yet.
-async fn open_under_busy(
+pub(crate) async fn open_under_busy(
     tx: tokio::sync::mpsc::UnboundedSender<Event>,
     client: ClientId,
     url: String,

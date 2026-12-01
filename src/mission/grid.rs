@@ -1106,7 +1106,7 @@ mod tests {
                 ],
             ),
             view(
-                ViewId::SLACK,
+                crate::day::slack_view::ID,
                 "Slack",
                 (1..=5).map(|n| message(n, n == 3)).collect(),
             ),

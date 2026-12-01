@@ -93,7 +93,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
                 Whole::Do(Do::Press(Action::NextNeedsYou)),
             );
         }
-        Some(ViewId::SLACK) => {
+        Some(crate::day::slack_view::ID) => {
             let messages: Vec<Item> = shown
                 .iter()
                 .filter(|i| i.data.get("message").is_some())
@@ -267,7 +267,7 @@ mod tests {
         );
         let shown = [message("a", "C1", "1.0")];
         assert_eq!(
-            labels(&of(Some(&ViewId::SLACK), &shown, &shown, &f)),
+            labels(&of(Some(&crate::day::slack_view::ID), &shown, &shown, &f)),
             [
                 "Dismiss every message shown",
                 "Mark every message shown read in Slack",
@@ -341,7 +341,7 @@ mod tests {
         }));
         let other = message("c", "C2", "5.0");
         let shown = [row.clone(), other.clone()];
-        let list = of(Some(&ViewId::SLACK), &shown, &shown, &f);
+        let list = of(Some(&crate::day::slack_view::ID), &shown, &shown, &f);
         let Whole::Do(Do::SlackDismiss(dismissed)) = &list[0].1 else {
             panic!("{list:?}");
         };
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(list[2].1, Whole::CheckSlack { down: false });
         f.slack_down = true;
         f.slack_mark_read = false;
-        let list = of(Some(&ViewId::SLACK), &[], &[], &f);
+        let list = of(Some(&crate::day::slack_view::ID), &[], &[], &f);
         assert_eq!(labels(&list), ["Check Slack again"]);
         assert_eq!(list[0].1, Whole::CheckSlack { down: true });
     }
