@@ -526,6 +526,8 @@ pub trait Ctx {
     /// Before M-v opens beside a narrow lone pane: what is beside the pane
     /// now (a tool standing in beside it, Notes, a view, a link read, a CI
     fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)>;
+    /// What `clear_beside` would keep and close, changing nothing.
+    fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside>;
     /// Ends a pane M-w closed and takes it out, leaving its tab: the tab's
     /// last pane (beside Notes, or left last while M-w's question waited)
     fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool);

@@ -88,7 +88,10 @@ pub const KEYS: &[(&str, &str)] = &[
     ),
     ("t", "new tab running Claude there (M-t)"),
     ("i", "its full title"),
-    ("d L", "its diff, or lazygit, in its pane's place"),
+    (
+        "d L",
+        "its diff, or lazygit (replacing a view beside a narrow pane), in its pane's place",
+    ),
     (
         "v",
         "select several tabs (space or v each, ↵ m what to do, esc)",

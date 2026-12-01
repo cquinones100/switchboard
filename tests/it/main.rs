@@ -30,6 +30,7 @@ mod headless;
 mod land_lock;
 mod land_settle;
 mod land_test;
+mod lazygit_beside;
 mod leak_check;
 mod links;
 mod mission;

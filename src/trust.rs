@@ -149,6 +149,10 @@ pub fn is_untrusted_without_git(dir: &Path) -> bool {
 }
 
 fn marked_in_file(dir: &Path) -> bool {
+    // The worktree's top, as git finds it from a folder inside it.
+    let Some(dir) = dir.ancestors().find(|d| d.join(".git").exists()) else {
+        return false;
+    };
     let dot_git = dir.join(".git");
     let git_dir = if dot_git.is_dir() {
         dot_git
@@ -734,6 +738,11 @@ mod tests {
         sh(&main, &["config", "extensions.worktreeConfig", "true"]);
         sh(&moved, &["config", "--worktree", MARK, "true"]);
         assert!(marked(&moved) && is_untrusted_of(&home, &moved));
+        // Read from the file too, from a folder inside it as from its top.
+        let inside = moved.join("src");
+        fs::create_dir_all(&inside).unwrap();
+        assert!(marked_in_file(&moved) && marked_in_file(&inside));
+        assert!(!marked_in_file(&main));
         assert!(
             !marked(&main),
             "the main clone isn't marked by its worktree's config"

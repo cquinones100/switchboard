@@ -79,8 +79,8 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         )
         .palette(
             LAZYGIT,
-            "Open lazygit in place of this pane, or quit it; quitting brings the pane back",
-            "It runs in the pane's directory, the pane parked behind it, and quits with its own Ctrl-c rather than q, which would land in a commit message. lazygit isn't shipped with Switchboard; without it, a box says so.",
+            "Open lazygit beside this pane, or in its place, or quit it",
+            "Beside a narrow lone pane it takes the side panel, closing the one view there as M-v does; else it takes the pane's place, the pane parked behind it. It runs in the pane's directory, and quits with its own Ctrl-c rather than q, which would land in a commit message. lazygit isn't shipped with Switchboard; without it, a box says so.",
             &["git", "commit", "stage"],
             None,
         )

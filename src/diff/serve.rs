@@ -164,17 +164,30 @@ impl Diff {
             );
             return;
         }
-        let Some(pane) = ctx.current_pane(client) else {
+        let Some(focused) = ctx.current_pane(client) else {
             return;
         };
+        // Like M-v, lazygit takes the side panel from the one view beside a
+        // narrow lone pane; a stack there, two views, or a view another is
+        // parked behind (which closing it would bring back) leave it
+        // opening as before. Decided before anything closes.
+        let replacing = ctx.pane_tab(focused).and_then(|tab| ctx.beside(tab)).filter(|b| {
+            matches!(b.views.as_slice(), [view] if ctx.parked_of(*view).is_none_or(|p| p == b.lone))
+        });
+        let pane = replacing.as_ref().map_or(focused, |b| b.lone);
         // lazygit runs the repository's own commands (its hooks, its
-        // config's), so never on a worktree of someone else's PR, which
-        // the review tab is about: known by its path alone, on the
-        // server's task (src/trust.rs).
-        if let Some(dir) = ctx
-            .pane_dir(pane)
-            .filter(|d| crate::trust::in_review_dir(d))
-        {
+        // config's), so never on a worktree of someone else's PR: its own
+        // directory or the tab's, in the review folder or marked so, read
+        // without running git, on the server's task (src/trust.rs).
+        let tab_dir = ctx
+            .pane_tab(pane)
+            .and_then(|tab| ctx.tab_opt(tab, crate::mux::server::TAB_DIR))
+            .map(PathBuf::from);
+        let untrusted = [ctx.pane_own_dir(pane), tab_dir]
+            .into_iter()
+            .flatten()
+            .find(|d| crate::trust::is_untrusted_without_git(d));
+        if let Some(dir) = untrusted {
             ctx.say(
                 Some(client),
                 &format!(
@@ -184,12 +197,14 @@ impl Diff {
             );
             return;
         }
-        if let Err(e) = ctx.open_in_place(
-            pane,
-            LAZYGIT,
-            crate::setup::lazygit::command(),
-            Some(client),
-        ) {
+        let command = crate::setup::lazygit::command();
+        let opened = match replacing.and_then(|b| ctx.clear_beside(ctx.pane_tab(b.lone)?)) {
+            Some((lone, width)) => {
+                ctx.open_in_place_keeping(lone, LAZYGIT, command, Some(client), Some(width))
+            }
+            None => ctx.open_in_place(pane, LAZYGIT, command, Some(client)),
+        };
+        if let Err(e) = opened {
             ctx.say(Some(client), &format!("Couldn't open lazygit: {e}"));
         }
     }

@@ -597,6 +597,9 @@ impl Ctx for Server {
     fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)> {
         Server::clear_beside(self, tab_id)
     }
+    fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside> {
+        Server::beside(self, tab_id)
+    }
     fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool) {
         Server::close_only_pane(self, pane, keep_tab)
     }
