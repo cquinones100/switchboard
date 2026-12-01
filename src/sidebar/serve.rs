@@ -1326,12 +1326,14 @@ impl Server {
     }
 
     /// What half a page (C-d, C-u, the wheel) lands on: the stops but an
-    /// open group's heading, so it always lands on a tab or a folded line.
+    /// open group's heading and the health light's mark, so it always lands on a tab or a folded line.
     fn sidebar_page_stops(&self, session: &str) -> Vec<Owner> {
         self.sidebar_stops(session)
             .into_iter()
             .filter(|o| match o {
                 Owner::Group(stage) => self.sidebar_group_folded(session, *stage),
+                // The health light's mark is no row of the list.
+                Owner::Health => false,
                 _ => true,
             })
             .collect()

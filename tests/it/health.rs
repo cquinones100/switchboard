@@ -109,9 +109,7 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
     client.send(format!("\x1b[<2;{col};1M\x1b[<2;{col};1m").as_bytes());
     client.wait_text("● Fathom not connected");
     client.send(b"\x1b");
-    client.wait_for("the box closed", |s| {
-        !s.join("\n").contains("What stopped")
-    });
+    client.wait_for("the box closed", |s| !s.join("\n").contains("What stopped"));
 
     // M-p's action.
     server.ok(&["press", "health"]);
