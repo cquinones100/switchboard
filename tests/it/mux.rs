@@ -1720,6 +1720,24 @@ fn with_the_pictures_menu_off_a_click_closes_the_pictures() {
 }
 
 #[test]
+fn pictures_beside_stacked_panes_come_back_once_zoomed_out() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("SIDE PANEL");
+    client.type_text(&format!("{ALT}J"));
+    client.wait_for("two stacked panes", |_| widths(&server.list()) == [80, 80]);
+    let shot = picture_at(&server, "shot.png");
+    server.ok(&["look", &shot]);
+    client.wait_text("shot.png   tab 1 · ");
+    client.type_text(&format!("{ALT}="));
+    client.wait_for("the zoomed pane over the pictures", |s| {
+        widths(&server.list()).contains(&240) && cell_of(s, "shot.png   tab 1 · ").is_none()
+    });
+    client.type_text(&format!("{ALT}="));
+    client.wait_text("shot.png   tab 1 · ");
+}
+
+#[test]
 fn pictures_beside_a_pane_stay_up_through_the_keys_typed_into_it() {
     let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
     let mut client = server.attach_as("xterm-ghostty", 240, 40);

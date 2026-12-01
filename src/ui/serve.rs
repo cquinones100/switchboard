@@ -883,6 +883,10 @@ impl Server {
         if self.graphics_of(c).is_none() {
             return Spare::Gone("this terminal doesn't draw the workspace's images");
         }
+        // A zoomed pane covers the side panel until zoomed out again.
+        if t.zoomed {
+            return Spare::Hidden;
+        }
         let pane = s.area_for(t);
         let Some(room) = crate::mux::beside::spare_of(s.spread_for(t), pane)
             .filter(|r| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT)
