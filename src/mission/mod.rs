@@ -524,8 +524,9 @@ pub struct Mission {
     /// The day the Calendar view shows (YYYY-MM-DD), `h` and `l` moving
     /// it; `None` is today.
     pub calendar_day: Option<String>,
-    /// The Slack thread's picture a click chose, for the `p` it presses.
-    pub slack_clicked: Option<usize>,
+    /// The picture a click chose in what the view in front shows (a Slack
+    /// thread's), which the view shows (`MissionView::picture_clicked`).
+    pub picture_clicked: Option<usize>,
     /// The Slack file `p` last showed, by the message's item ID and the
     /// file's ID, for the next `p` to step past.
     pub slack_shown: Option<(String, String)>,
@@ -657,7 +658,7 @@ impl Mission {
             at_top: false,
             resources_sort: crate::usage::resources_view::Sort::default(),
             calendar_day: None,
-            slack_clicked: None,
+            picture_clicked: None,
             slack_shown: None,
             slack_launch: 0,
             reminders_day: None,

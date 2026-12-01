@@ -4,11 +4,8 @@
 //! what those do, all in the one `MissionView` it implements, which
 //! `all` lists. The rest of mission control (`render`, `serve`, `choices`,
 //! `nav`) asks the view in front through it rather than naming the view,
-//! so a view comes and goes with its module, a plugin's included.
-//!
-//! The views not yet moved to a module of their own are still drawn and
-//! served by the code that names their `ViewId`; each such place asks
-//! `of` first.
+//! so a view comes and goes with its module, a plugin's included. A
+//! plugin's sidebar view, which has none, is drawn as the plain list.
 
 use super::choices::{Choice, Ctx};
 use super::views::{Group, View, ViewId};
@@ -188,7 +185,29 @@ pub trait MissionView: Sync {
     fn gathered(&self, _m: &mut Mission, _all: &[View]) {}
     /// What it does each time mission control puts a client's views
     /// together, whether it is in front, a cell among several, or neither.
-    fn every_prepare(&self, _s: &mut Server, _client: ClientId, _m: &mut Mission) {}
+    fn every_prepare(&self, _s: &mut Server, _client: ClientId, _m: &mut Mission) -> Option<Then> {
+        None
+    }
+    /// A spot of its own clicked (a failed check's line, a day of a month):
+    /// `Some(true)` presses Enter on it, `Some(false)` takes the view again.
+    fn clicked(&self, _m: &mut Mission, _spot: super::Spot) -> Option<bool> {
+        None
+    }
+    /// A picture it shows clicked (`Mission::picture_clicked`).
+    fn picture_clicked(&self, _s: &mut Server, _client: ClientId) {}
+    /// What it keeps of a client's choice through a notification's "Show it
+    /// in" opening on it, given back after (`after_show_in`).
+    fn before_show_in(&self, _m: &Mission) -> Kept {
+        None
+    }
+    fn after_show_in(&self, _m: &mut Mission, _kept: Kept) {}
+    /// Whether a notification shown in it stays listed until dismissed there.
+    fn keeps_shown_in(&self) -> bool {
+        false
+    }
+    /// An item acted on from a menu, whatever was picked, that a view marks
+    /// seen (`marks_seen`).
+    fn acted(&self, _s: &mut Server, _item: &Item) {}
     /// What it shows a client in place of the filter's usual narrowing
     /// (`views::shown`), from what that client has (a search of the panes).
     fn filtered(

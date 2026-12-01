@@ -397,18 +397,19 @@ impl Server {
     /// it (`MissionView::stands_for`, a Slack message's thread row). The
     /// view's first row while it no longer lists it.
     fn show_in_view(&mut self, client: ClientId, view: &ViewId, id: &str) {
-        // The Slack board opens on its first section before the cursor
-        // reaches the item, which never showed it: what it had viewed
-        // before stands, and only the item's section counts as shown.
-        let viewed_before = self
+        // What the view keeps of the client's choice through opening on it
+        // (the Slack board, what it had viewed before).
+        let own = mission_view::of(*view);
+        let kept = self
             .mission_mut(client)
-            .and_then(|m| m.slack_viewed.clone());
+            .and_then(|m| own.and_then(|own| own.before_show_in(m)));
         self.open_mission(client, Opening::View(view.slug()));
         let Some(m) = self.mission_mut(client) else {
             return;
         };
-        m.slack_viewed = viewed_before;
-        let own = mission_view::of(*view);
+        if let Some(own) = own {
+            own.after_show_in(m, kept);
+        }
         let stands_for = |item: &Item| own.map_or(item.id == id, |own| own.stands_for(item, id));
         let at = m
             .current()
@@ -982,9 +983,10 @@ impl Server {
             own.extras(self, &mut m);
         }
 
-        for own in mission_view::all() {
-            own.every_prepare(self, client, &mut m);
-        }
+        let after: Vec<mission_view::Then> = mission_view::all()
+            .iter()
+            .filter_map(|own| own.every_prepare(self, client, &mut m))
+            .collect();
 
         m.taken_at = Some(self.mission.changes);
         // The view brought to the front: counted, and its source told.
@@ -1008,6 +1010,11 @@ impl Server {
             .collect();
         let picker = m.picker;
         self.put_mission(client, m);
+        // What a view does once the client's snapshot is taken, so a change
+        // it makes is taken up at the next draw.
+        for then in after {
+            then(self);
+        }
         if came.as_deref() != Some(&title) {
             if !picker {
                 self.part_mut::<crate::usage::Usage>().count_view(&title);
@@ -2081,7 +2088,15 @@ impl Server {
                 self.mission_prepare(client);
                 self.mission_dirty(client);
             }
-            Then::SlackPlay => self.slack_play_now(client, None),
+            Then::Picture => {
+                let own = self
+                    .mission_mut(client)
+                    .and_then(|m| m.current())
+                    .and_then(|v| mission_view::of(v.id));
+                if let Some(own) = own {
+                    own.picture_clicked(self, client);
+                }
+            }
             // Part `n` of the chosen row (a blocked card's after line).
             Then::Part(n) => {
                 let own = self
@@ -2832,19 +2847,18 @@ impl Server {
         // The restart may yet refuse or fail its build, so the notification
         // that main is ahead stays until a build at or past main takes over.
         let restarting = matches!(c, Do::Restart);
-        // Shown in the Slack view or the Inbox, an item stays listed there,
-        // since dismissing either takes it out of the view it is being shown
-        // in: a Slack message seen puts its notification away, an Inbox one
-        // stays until it is dismissed from the view.
-        let kept_in_its_view = matches!(
-            c,
-            Do::ShowIn {
-                view: crate::day::slack_view::ID | crate::mission::inbox_view::ID,
-                ..
+        // Shown in a view that lists it until it is dismissed there (the
+        // Slack view, the Inbox), an item's notification stays listed.
+        let kept_in_its_view = match c {
+            Do::ShowIn { view, .. } => {
+                mission_view::of(*view).is_some_and(|own| own.keeps_shown_in())
             }
-        );
+            _ => false,
+        };
         if let Some(item) = seen.filter(|_| !playing) {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_item_acted(ctx, item));
+            for own in mission_view::all() {
+                own.acted(self, item);
+            }
         }
         if let Some((source, item, _)) = notice {
             self.notice_led_to_by(source, item, c, label);
@@ -4370,8 +4384,9 @@ enum Then {
     Press(Key),
     /// A view or the cursor changed: shown again.
     Prepare,
-    /// A picture in a Slack thread clicked: shown.
-    SlackPlay,
+    /// A picture the view in front shows clicked: shown
+    /// (`MissionView::picture_clicked`).
+    Picture,
     /// Part `n` of the chosen row's switch clicked: set.
     Part(usize),
 }
@@ -4657,11 +4672,13 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     chosen_moved(m);
                     Then::Enter
                 }
-                Spot::Check(i, n) if i == m.cursor && m.chosen_check() == Some(n) => Then::Enter,
-                Spot::Check(i, n) => {
-                    m.cursor = i;
-                    super::ci_view::choose_check(m, Some(n));
-                    Then::Prepare
+                spot @ (Spot::Check(..) | Spot::Day(_)) => {
+                    let own = m.current().and_then(|v| mission_view::of(v.id));
+                    match own.and_then(|own| own.clicked(m, spot)) {
+                        Some(true) => Then::Enter,
+                        Some(false) => Then::Prepare,
+                        None => Then::Nothing,
+                    }
                 }
                 Spot::Key(k) => Then::Press(k),
                 // A row's menu button or a setting's switch: chosen and
@@ -4684,12 +4701,10 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 Spot::Index(i) => {
                     m.cursor = i;
                     m.at_top = false;
-                    super::ci_view::choose_check(m, None);
+                    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                        own.clicked(m, Spot::Index(i));
+                    }
                     chosen_moved(m);
-                    Then::Prepare
-                }
-                Spot::Day(day) => {
-                    super::reminders::choose_day(m, day);
                     Then::Prepare
                 }
                 Spot::Side(_) | Spot::InPlace => Then::Redraw,
@@ -4726,8 +4741,8 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     if let Some(f) = m.filter.as_mut() {
                         f.keep();
                     }
-                    m.slack_clicked = Some(n);
-                    Then::SlackPlay
+                    m.picture_clicked = Some(n);
+                    Then::Picture
                 }
             }
         }
@@ -4757,14 +4772,18 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
             // reaches it rather than a focused pane.
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
-            super::ci_view::choose_check(m, None);
+            if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                own.clicked(m, Spot::Index(i));
+            }
             chosen_moved(m);
             true
         }
-        Some(Spot::Check(i, n)) => {
+        Some(spot @ Spot::Check(i, _)) => {
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
-            super::ci_view::choose_check(m, Some(n));
+            if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                own.clicked(m, spot);
+            }
             true
         }
         Some(Spot::Side(_)) | None if !on_bar && !on_footer => false,
@@ -6725,8 +6744,8 @@ mod tests {
             row: 5,
             mods: Mods::NONE,
         };
-        assert_eq!(mouse_in(&mut m, click, true), Then::SlackPlay);
-        assert_eq!(m.slack_clicked, Some(2));
+        assert_eq!(mouse_in(&mut m, click, true), Then::Picture);
+        assert_eq!(m.picture_clicked, Some(2));
         assert!(
             !m.filter.as_ref().unwrap().is_open(),
             "the filter done typing"

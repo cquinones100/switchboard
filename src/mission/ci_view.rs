@@ -100,6 +100,23 @@ impl MissionView for CiView {
         }
     }
 
+    /// A failed check's line clicked: chosen, Enter on it once it is; a
+    /// PR's own row clicked leaves its checks unchosen.
+    fn clicked(&self, m: &mut Mission, spot: Spot) -> Option<bool> {
+        let Spot::Check(i, n) = spot else {
+            if matches!(spot, Spot::Index(_)) {
+                choose_check(m, None);
+            }
+            return None;
+        };
+        if i == m.cursor && m.chosen_check() == Some(n) {
+            return Some(true);
+        }
+        m.cursor = i;
+        choose_check(m, Some(n));
+        Some(false)
+    }
+
     /// Its menu is for the failed check chosen under its PR.
     fn menu_item(&self, m: &Mission, item: Item) -> Item {
         match m.chosen_check() {

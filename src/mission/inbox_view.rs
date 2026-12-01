@@ -147,6 +147,11 @@ impl MissionView for InboxView {
         out
     }
 
+    /// One shown in it stays until it is dismissed from the view.
+    fn keeps_shown_in(&self) -> bool {
+        true
+    }
+
     /// Who did what on its ticket.
     fn notice_whole(&self) -> bool {
         true

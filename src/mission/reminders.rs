@@ -135,6 +135,15 @@ impl MissionView for RemindersView {
         }
     }
 
+    /// A day of the month clicked: chosen.
+    fn clicked(&self, m: &mut Mission, spot: Spot) -> Option<bool> {
+        let Spot::Day(day) = spot else {
+            return None;
+        };
+        choose_day(m, day);
+        Some(false)
+    }
+
     /// The month chooses within its chosen day alone.
     fn has_chosen(&self, m: &Mission, v: &View) -> bool {
         chosen(m, v).is_some()

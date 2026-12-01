@@ -8,23 +8,13 @@
 //! many items each has), the counts of tabs waiting, finished and working,
 //! and the filter; two rows and a rule (`grouped_bar`), the
 //! groups of views by feature over the views of the one in front; at the
-//! bottom the keys, or what the last action did. In
-//! between, the view in front:
-//!
-//! - the tabs as cards in stages (`grid`): each row of the screen a shelf
-//!   of stage boxes side by side, a stage that doesn't fit in the room left
-//!   starting the next shelf, each card the tab's badge, number and name in
-//!   its top edge, what it is doing, and its latest turn: your prompt, then
-//!   the end of what Claude said or the tool call it is stopped on;
-//! - a board (the PR and ticket boards): a column for each place, side by
-//!   side, each item two lines;
-//! - the Autopilot view as a board of cards (`pilot_board`),
-//!   each with a meter placed as an image over the lines (`Image`);
-//! - a table (Resources): its columns' names, its rows, and a totals row;
-//!   with room, the Resources view's own board (`usage::resources_view`);
-//! - any other view, one row per item, a heading over each group, Settings'
-//!   rows as name, value and what the option does; with room,
-//!   Settings as the board `settings_view` draws.
+//! bottom the keys, or what the last action did. In between, the view in
+//! front, which draws itself (`MissionView::draw`, the Tabs view's cards
+//! `tabs_view`), most of them as the plain list (`list`) where they have
+//! no board or no room for it: one row per item, a heading over each
+//! group, a table's columns and totals, a setting's name, value and what
+//! it does; and what the views' boards share: the pane beside a board
+//! (`side_width`, `About`), the images placed over the lines (`Image`).
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;

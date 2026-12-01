@@ -101,13 +101,19 @@ impl MissionView for WorkMapView {
     }
 
     /// What the panes show searched for the picker's filter, off the task.
-    fn every_prepare(&self, s: &mut Server, client: ClientId, m: &mut Mission) {
+    fn every_prepare(
+        &self,
+        s: &mut Server,
+        client: ClientId,
+        m: &mut Mission,
+    ) -> Option<super::mission_view::Then> {
         let text = m
             .filter
             .as_ref()
             .map(|f| f.typed().trim().to_lowercase())
             .unwrap_or_default();
         s.search_panes(client, m, &text);
+        None
     }
 
     fn while_shown(&self, s: &mut Server) {

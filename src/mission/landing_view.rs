@@ -904,7 +904,7 @@ fn review_line(review: &serde_json::Value, now_ms: i64) -> String {
 }
 
 /// The keys the chosen worktree's detail offers: Enter its menu, and on a
-/// narrow screen `i` its last output over the list (`serve::landing_key`).
+/// narrow screen `i` its last output over the list (`Mission::alone`).
 fn landing_keys(landing: &serde_json::Value, narrow: bool) -> Vec<(&'static str, &'static str)> {
     let mut keys = vec![(
         "Enter",

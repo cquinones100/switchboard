@@ -142,15 +142,51 @@ impl MissionView for SlackView {
     /// Its thread, pictures, photos and emoji, whether it is in front or a
     /// cell among views shown at once; and once it shows neither in front
     /// nor beside it, what it showed is seen.
-    fn every_prepare(&self, s: &mut Server, _client: ClientId, m: &mut Mission) {
+    fn every_prepare(
+        &self,
+        s: &mut Server,
+        _client: ClientId,
+        m: &mut Mission,
+    ) -> Option<crate::mission::mission_view::Then> {
         s.slack_board_extras(m);
         let now = m.current().is_some_and(|v| v.id == ID) || m.grid_has("slack");
         let left = std::mem::replace(&mut m.slack_was_shown, now) && !now;
-        if left {
-            let seen = m.slack_seen();
-            m.slack_viewed = None;
-            s.with(|p: &mut super::Day, ctx| p.slack_left(ctx, seen));
+        if !left {
+            return None;
         }
+        let seen = m.slack_seen();
+        m.slack_viewed = None;
+        Some(Box::new(move |s: &mut Server| {
+            s.with(|p: &mut super::Day, ctx| p.slack_left(ctx, seen))
+        }))
+    }
+
+    /// A picture in the chosen message's thread: shown.
+    fn picture_clicked(&self, s: &mut Server, client: ClientId) {
+        s.slack_play_now(client, None);
+    }
+
+    /// The board opens on its first section before the cursor reaches the
+    /// item, which never showed it: what it had viewed before stands, and
+    /// only the item's section counts as shown.
+    fn before_show_in(&self, m: &Mission) -> Kept {
+        Some(Box::new(m.slack_viewed.clone()))
+    }
+
+    fn after_show_in(&self, m: &mut Mission, kept: Kept) {
+        if let Some(viewed) = kept.and_then(|k| k.downcast().ok()) {
+            m.slack_viewed = *viewed;
+        }
+    }
+
+    /// A message seen puts its notification away.
+    fn keeps_shown_in(&self) -> bool {
+        true
+    }
+
+    /// A message acted on, whatever was picked, is seen.
+    fn acted(&self, s: &mut Server, item: &Item) {
+        s.with(|p: &mut super::Day, ctx| p.slack_item_acted(ctx, item));
     }
 
     /// Left while shown, in front or among several views, what it showed
@@ -594,12 +630,12 @@ impl Server {
     }
 
     /// The chosen Slack message's video played or picture shown with Quick
-    /// Look: the one clicked in its thread (`slack_clicked`), else, picked
+    /// Look: the one clicked in its thread (`picture_clicked`), else, picked
     /// again from its menu, the thread's next after the one shown last, so
     /// each is reached from the keyboard too. Threads and pictures turned
     /// off in Settings show nothing.
     fn slack_play(&mut self, client: ClientId, m: &mut Mission, item: Option<Item>) {
-        let clicked = m.slack_clicked.take();
+        let clicked = m.picture_clicked.take();
         if !settings::is_on(settings::Key::SLACK_THREADS) {
             return;
         }
