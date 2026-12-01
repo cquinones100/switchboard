@@ -229,6 +229,20 @@ pub fn hits_in(text: &str, test: bool, words: &[String]) -> Vec<(&'static str, S
         .collect()
 }
 
+/// The kind of a `#<number>` hit, which on a repository's own issue names its
+/// own issues and PRs.
+pub const PR_NUMBER: &str = "PR number";
+
+/// What text Switchboard posts on an issue of the repository it is checked
+/// for holds: `hits_in`'s, but a `#<number>`, which there names that
+/// repository's own issues and PRs.
+pub fn hits_on_own_issue(text: &str, words: &[String]) -> Vec<(&'static str, String)> {
+    hits_in(text, false, words)
+        .into_iter()
+        .filter(|(kind, _)| *kind != PR_NUMBER)
+        .collect()
+}
+
 /// Each hit's kind, the text shown and the whole match (a token's shown
 /// cut short).
 fn found_in(text: &str, lines: Lines, words: &[String]) -> Vec<(&'static str, String, String)> {
@@ -262,7 +276,7 @@ fn found_in(text: &str, lines: Lines, words: &[String]) -> Vec<(&'static str, St
             let number = whole.as_str();
             let color = COLOR.is_match(number) && COLOR_BEFORE.is_match(&text[..whole.start()]);
             if !["#123", "#12345"].contains(&number) && !color {
-                hits.push(("PR number", number.to_string(), number.to_string()));
+                hits.push((PR_NUMBER, number.to_string(), number.to_string()));
             }
         }
     }

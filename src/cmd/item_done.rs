@@ -367,8 +367,9 @@ fn run(given: &Given, notes: &Path, close: Close, merged: Merged) -> Result<Vec<
 
 /// Step 3: the issue closed with the `Done:` line `done` as its comment, when
 /// asked to (`--close-issue`) and, in Switchboard's clone
-/// (`dev::is_switchboard_clone`), leak-check's scan finds nothing in it,
-/// since it is public; the line saying what became of it.
+/// (`dev::is_switchboard_clone`), leak-check's scan finds nothing in it but a
+/// `#<number>`, which names the repository's own issues and PRs there, since
+/// it is public; the line saying what became of it.
 #[allow(clippy::too_many_arguments)]
 fn close_issue(
     given: &Given,
@@ -396,7 +397,7 @@ fn close_issue(
         Vec::new()
     } else {
         match leak_check::read_words(&leak_check::words_file()) {
-            Ok(words) => leak_check::hits_in(done, false, &words),
+            Ok(words) => leak_check::hits_on_own_issue(done, &words),
             Err(e) => return format!("left open: {repo}#{number}: leak-check couldn't look: {e}"),
         }
     };
@@ -1184,6 +1185,48 @@ mod tests {
             out.iter()
                 .any(|l| l.starts_with("left open: acme/widgets#12: leak-check found")),
             "in Switchboard's clone a home path stays here: {out:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // There a `#<number>` names the repository's own issues and PRs, so
+        // it is posted, and a ticket ID still isn't.
+        let (dir, main, wt, notes) = issue_setup("own-number", "issue/12-x");
+        git_scratch(
+            &main,
+            &["config", "branch.issue/12-x.wtnIssue", "acme/widgets#12"],
+        );
+        as_switchboard(&main, &wt);
+        let given = Given {
+            close_issue: true,
+            says: format!("It follows #{}.", 481),
+            ..given_for(&wt)
+        };
+        let closed = |_: &Repo, _: u64, _: &str, _: &str| Ok(Closed::Closed);
+        let out = run(&given, &notes, &closed, &merged).unwrap();
+        assert!(
+            out.contains(&"closed: acme/widgets#12".to_string()),
+            "{out:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        // Built here, so the made-up numbers are no hit of the repository's own.
+        let (dir, main, wt, notes) = issue_setup("own-ticket", "issue/12-x");
+        git_scratch(
+            &main,
+            &["config", "branch.issue/12-x.wtnIssue", "acme/widgets#12"],
+        );
+        as_switchboard(&main, &wt);
+        let given = Given {
+            close_issue: true,
+            says: format!("It follows #{} and {}-123.", 481, "WID"),
+            ..given_for(&wt)
+        };
+        let out = run(&given, &notes, &never, &merged).unwrap();
+        assert!(
+            out.contains(&format!(
+                "left open: acme/widgets#12: leak-check found ticket ID \"{}-123\" in its comment",
+                "WID"
+            )),
+            "{out:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
 
