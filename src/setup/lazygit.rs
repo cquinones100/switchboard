@@ -1,6 +1,7 @@
 //! The `lazygit` part: Switchboard's own lazygit settings, so lazygit in
-//! a pane's place (`M-p`'s "Open lazygit in place of this pane") quits on
-//! Esc, as the diff and the views do, and the pane behind it comes back.
+//! a pane's place (`M-p`'s "Open lazygit beside this pane, or in its
+//! place") quits on Esc, as the diff and the views do, and the pane behind
+//! it comes back.
 //! The tmux version linked its own `lazygit/config.yml`, removed with it
 //! (commit e7e32268), whose `quitOnTopLevelReturn: true` is all of it that
 //! Switchboard needs; its delta renderer and custom commands were that

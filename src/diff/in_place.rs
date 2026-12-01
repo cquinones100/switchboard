@@ -32,10 +32,13 @@
 //! them less, the pane narrowed while one is open and capped again once it closes. New with the lone pane's
 //! cap, with no tmux-version file behind it.
 //!
-//! The PR view (M-v) opens there even when something else is beside the
-//! pane already (the ticket, the note, a link read, the diff, lazygit,
-//! another view): `clear_beside` closes that, and the view takes its
-//! columns, the pane keeping the width it had (UX 2.0 boards 155 and 156).
+//! The PR view (M-v) and the code viewer open there even when something
+//! else is beside the pane already (the ticket, the note, a link read, the
+//! diff, lazygit, another view): `clear_beside` closes that, and the view
+//! takes its columns, the pane keeping the width it had (UX 2.0 boards 155
+//! and 156). lazygit does the same when exactly one view is there with
+//! nothing parked behind it, asking `beside` first, which changes nothing,
+//! so a refusal closes nothing.
 
 use crate::settings::Key;
 use anyhow::{Result, anyhow};
@@ -85,6 +88,14 @@ fn share_width(percent: Option<u32>, spread: u16, spare: u16) -> u16 {
 fn share_percent(value: &serde_json::Value) -> Option<u32> {
     let percent = value.as_u64().or_else(|| value.as_str()?.parse().ok())?;
     u32::try_from(percent.min(100)).ok()
+}
+
+/// What is beside a narrow lone pane that `clear_beside` would close: the
+/// pane, the width it has, and the views beside it.
+pub struct Beside {
+    pub lone: PaneId,
+    pub width: u16,
+    pub views: Vec<PaneId>,
 }
 
 impl Server {
@@ -218,6 +229,24 @@ impl Server {
     /// least `BESIDE_LEAST` columns would be spare beside it alone and are
     /// right of it now; nothing is closed otherwise.
     pub fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)> {
+        let Beside { lone, width, views } = self.beside(tab_id)?;
+        for pane in views {
+            let notes = self
+                .panes
+                .get(&pane)
+                .is_some_and(|s| s.opts.contains_key("@notes_pane"));
+            if !(notes && self.with(|p: &mut crate::notes::serve::Notes, ctx| p.close(ctx, pane))) {
+                self.kill_pane(pane);
+            }
+            if notes {
+                self.set_tab_opt(tab_id, "@notes_beside", None);
+            }
+        }
+        Some((lone, width))
+    }
+
+    /// What `clear_beside` would keep and close, changing nothing.
+    pub fn beside(&self, tab_id: TabId) -> Option<Beside> {
         if !crate::settings::is_on(Key::VIEWS_BESIDE_NARROW_PANE) {
             return None;
         }
@@ -249,7 +278,7 @@ impl Server {
                     .parked_of(*p)
                     .is_some_and(|parked| panes.contains(&parked))
         };
-        let (others, lone): (Vec<PaneId>, Vec<PaneId>) = panes.iter().partition(|p| beside(p));
+        let (views, lone): (Vec<PaneId>, Vec<PaneId>) = panes.iter().partition(|p| beside(p));
         let [lone] = lone.as_slice() else {
             return None;
         };
@@ -273,20 +302,11 @@ impl Server {
         if !at_left || spread.width.saturating_sub(at.width + 1) < BESIDE_LEAST {
             return None;
         }
-        let (lone, width) = (*lone, at.width);
-        for pane in others {
-            let notes = self
-                .panes
-                .get(&pane)
-                .is_some_and(|s| s.opts.contains_key("@notes_pane"));
-            if !(notes && self.with(|p: &mut crate::notes::serve::Notes, ctx| p.close(ctx, pane))) {
-                self.kill_pane(pane);
-            }
-            if notes {
-                self.set_tab_opt(tab_id, "@notes_beside", None);
-            }
-        }
-        Some((lone, width))
+        Some(Beside {
+            lone: *lone,
+            width: at.width,
+            views,
+        })
     }
 
     /// The pane a tool's pane stands in for, while it is still there.
