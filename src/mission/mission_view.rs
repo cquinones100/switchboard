@@ -184,7 +184,22 @@ pub trait MissionView: Sync {
     fn gathered(&self, _m: &mut Mission, _all: &[View]) {}
     /// What it does each time mission control puts a client's views
     /// together, whether it is in front, a cell among several, or neither.
-    fn every_prepare(&self, _s: &mut Server, _m: &mut Mission) {}
+    fn every_prepare(&self, _s: &mut Server, _client: ClientId, _m: &mut Mission) {}
+    /// What it shows a client in place of the filter's usual narrowing
+    /// (`views::shown`), from what that client has (a search of the panes).
+    fn filtered(
+        &self,
+        _m: &Mission,
+        _v: &View,
+        _text: &str,
+        _folds: &super::views::Folds,
+    ) -> Option<View> {
+        None
+    }
+    /// Its name in the grouped bar.
+    fn bar_title(&self) -> &'static str {
+        self.title()
+    }
     /// The items it shows, what an item's menu and its `m` menu are opened
     /// among.
     fn shown(&self, _m: &Mission, v: &View) -> Vec<Item> {
@@ -422,6 +437,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &super::board_view::PrsView,
         &super::board_view::TicketsView,
         &super::notifications_view::NotificationsView,
+        &super::work_map_view::WorkMapView,
     ]
 }
 

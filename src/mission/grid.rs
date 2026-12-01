@@ -1320,7 +1320,7 @@ mod tests {
         assert!(!m.passes_over(&items[1]), "a tab's row");
         // A heading Enter acts on (the Work map's) stays a row to rest on.
         m.snap.views.push(View {
-            id: super::views::ViewId::WORK_MAP,
+            id: crate::mission::work_map_view::ID,
             title: "Work map".into(),
             data: crate::items::ViewData {
                 items: vec![views::header("repo:app", "app", 1)],

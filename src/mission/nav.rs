@@ -14,7 +14,7 @@
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use super::views::{self, Group, ViewId};
+use super::views::{self, Group};
 use super::{Focus, HitBox, Mission, Spot};
 use crate::sidebar::model;
 use crate::sidebar::render::Line;
@@ -111,15 +111,11 @@ fn fact(m: &Mission, place: usize, short: bool) -> Option<(String, Tone)> {
         let n = m.snap.tabs.len();
         return (n > 0).then(|| (n.to_string(), Tone::Dim));
     };
-    let items = view.data.items.iter().filter(|i| !views::is_header(i));
     // A view of things to deal with says how many; one of settings,
-    // figures or keys says nothing.
-    let (n, tone) = match view.id {
-        id if let Some(v) = super::mission_view::of(id) => v.nav(view),
-
-        ViewId::WORK_MAP => (items.count(), Tone::Dim),
-        // Calendar, the relay, Resources, Usage, Keys, Settings, a plugin's.
-        _ => (0, Tone::Dim),
+    // figures or keys says nothing, as a plugin's does.
+    let (n, tone) = match super::mission_view::of(view.id) {
+        Some(own) => own.nav(view),
+        None => (0, Tone::Dim),
     };
     if n == 0 {
         return None;

@@ -106,6 +106,7 @@ pub mod view_acts;
 pub mod view_text;
 pub mod views;
 pub mod views_box;
+pub mod work_map_view;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

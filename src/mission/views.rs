@@ -54,8 +54,6 @@ use crate::{paths, settings};
 pub struct ViewId(&'static str);
 
 impl ViewId {
-    pub const WORK_MAP: ViewId = ViewId("work-map");
-
     /// A view's key, for a view of its own (`MissionView::id`).
     pub const fn new(key: &'static str) -> ViewId {
         ViewId(key)
@@ -176,13 +174,9 @@ impl ViewId {
     /// Its title in mission control; a plugin's view by the plugin's name,
     /// since the title it shows can come from what the plugin answers.
     pub fn title(&self) -> &str {
-        if let Some(v) = super::mission_view::of(*self) {
-            return v.title();
-        }
-        match *self {
-            ViewId::WORK_MAP => "Work map",
-
-            id => id.plugin_name().unwrap_or(id.0),
+        match super::mission_view::of(*self) {
+            Some(v) => v.title(),
+            None => self.plugin_name().unwrap_or(self.0),
         }
     }
 
@@ -216,31 +210,15 @@ impl ViewId {
 
     /// M-p's words for it.
     pub fn about(&self) -> String {
-        let what = match *self {
-            id if let Some(v) = super::mission_view::of(id) => v.about(),
-            ViewId::WORK_MAP => "every piece of work in your repositories",
-
-            _ => "a sidebar plugin's view",
-        };
+        let what = super::mission_view::of(*self).map_or("a sidebar plugin's view", |v| v.about());
         format!("Mission control: {}, {what}", self.title())
     }
 
     /// More on it than `about`, for the palette's preview.
     pub fn detail(&self) -> &'static str {
-        match *self {
-            id if let Some(v) = super::mission_view::of(id) => v.detail(),
-            ViewId::WORK_MAP => {
-                "M-j's picker: a row for each open tab, with its ticket and where its PR stands. Enter goes to it."
-            }
-
-            crate::mission::board_view::PRS => {
-                "Columns Draft, In review, Changes asked, Approved, Landing (each PR's place in its repository's way) and Merged in the last 7 days, from the repositories your tabs are in, with checks and reviews. Needs GitHub; Settings' \"PR board\" (pr_board)."
-            }
-            crate::mission::board_view::TICKETS => {
-                "Columns Todo, In progress, In review and Done, then the tickets canceled, in the last 7 days, an urgent one marked as needing you. Enter starts work or shapes it in a new tab. Needs Linear; Settings' \"Ticket board\" (ticket_board)."
-            }
-
-            _ => {
+        match super::mission_view::of(*self) {
+            Some(v) => v.detail(),
+            None => {
                 "The items its source last answered, as sidebar.json and sidebar-plugins/ set it up; r looks again."
             }
         }
@@ -249,12 +227,7 @@ impl ViewId {
     /// Its tags in M-p: `#github` and `#linear` take it out while that
     /// service is off.
     pub fn tags(&self) -> &'static [&'static str] {
-        match *self {
-            id if let Some(v) = super::mission_view::of(id) => v.tags(),
-            ViewId::WORK_MAP => &["mission", "worktree"],
-
-            _ => &["mission", "plugin"],
-        }
+        super::mission_view::of(*self).map_or(&["mission", "plugin"], |v| v.tags())
     }
 }
 
@@ -281,13 +254,7 @@ impl Group {
 /// A view's group and its place in it, after the tabs, which lead Work.
 /// Each plugin's view comes after Keys.
 fn place(id: &ViewId) -> (Group, u8) {
-    match *id {
-        id if let Some(v) = super::mission_view::of(id) => v.place(),
-
-        ViewId::WORK_MAP => (Group::Work, 4),
-
-        _ => (Group::System, 4),
-    }
+    super::mission_view::of(*id).map_or((Group::System, 4), |v| v.place())
 }
 
 /// The bar's groups that have a view, each with its views in their order,
@@ -312,9 +279,9 @@ pub fn groups(views: &[View]) -> Vec<(Group, Vec<usize>)> {
 
 /// A view's name in the grouped bar, where the Work map is the Map.
 pub fn bar_title(view: &View) -> &str {
-    match view.id {
-        ViewId::WORK_MAP => "Map",
-        _ => &view.title,
+    match super::mission_view::of(view.id) {
+        Some(own) => own.bar_title(),
+        None => &view.title,
     }
 }
 
@@ -470,7 +437,7 @@ impl Words {
 /// work.
 pub fn shown(view: &View, filter: &str, scope: Option<Scope>, folds: &Folds) -> View {
     let text = filter.trim().to_lowercase();
-    let work_map = view.id == ViewId::WORK_MAP;
+    let work_map = view.id == crate::mission::work_map_view::ID;
     let scope = scope.filter(|_| work_map);
     if !work_map && (text.is_empty() || view.columns().is_some()) {
         return view.clone();
@@ -1565,7 +1532,7 @@ mod tests {
         };
         let views = vec![
             v(crate::mission::notifications_view::ID, "Notifications"),
-            v(ViewId::WORK_MAP, "Work map"),
+            v(crate::mission::work_map_view::ID, "Work map"),
             v(crate::day::calendar_view::ID, "Calendar"),
             v(crate::usage::reopen_view::ID, "Reopen"),
             v(crate::mission::landing_view::ID, "Landing"),
@@ -1615,7 +1582,7 @@ mod tests {
 
     fn map_view(items: Vec<Item>) -> View {
         View {
-            id: ViewId::WORK_MAP,
+            id: crate::mission::work_map_view::ID,
             title: "Work map".into(),
             data: ViewData {
                 items,
@@ -2146,7 +2113,7 @@ mod tests {
         assert_eq!(ViewId::plugin("deploys").title(), "deploys");
         assert!(crate::mission::board_view::PRS.tags().contains(&"github"));
         assert!(crate::mission::inbox_view::ID.tags().contains(&"linear"));
-        assert_eq!(ViewId::WORK_MAP.slug(), "work-map");
+        assert_eq!(crate::mission::work_map_view::ID.slug(), "work-map");
     }
 
     #[test]

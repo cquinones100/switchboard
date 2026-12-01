@@ -81,7 +81,7 @@ pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec
     let mut out: Vec<(String, Whole)> = Vec::new();
     let mut add = |label: &str, act: Whole| out.push((label.to_string(), act));
     match id.copied() {
-        None | Some(ViewId::WORK_MAP) => {
+        None | Some(crate::mission::work_map_view::ID) => {
             if !f.merged.is_empty() {
                 add(
                     "Close every merged tab…",

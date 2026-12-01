@@ -32,7 +32,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use regex::Regex;
 
-use super::views::{self, View, ViewId};
+use super::views::{self, View};
 use super::{Focus, HitBox, Mission, Spot};
 use crate::items::{Item, State};
 use crate::mux::input::{Key, KeyCode, Mods};
@@ -2157,10 +2157,7 @@ pub(crate) fn list(
     }
     if data.items.is_empty() {
         if data.error.is_none() {
-            let empty = data.empty.clone().unwrap_or_else(|| match view.id {
-                ViewId::WORK_MAP => views::work_map_empty(),
-                _ => "Nothing here.".into(),
-            });
+            let empty = data.empty.clone().unwrap_or_else(|| "Nothing here.".into());
             for w in text::wrap(&empty, cols.saturating_sub(4)) {
                 lines.push(
                     Row::default()
@@ -4392,7 +4389,7 @@ pub(crate) mod tests {
                 crate::mission::landing_view::ID,
                 crate::usage::resources_view::ID,
                 crate::usage::usage_view::ID,
-                ViewId::WORK_MAP,
+                crate::mission::work_map_view::ID,
                 crate::mission::ci_view::ID,
                 crate::mission::board_view::PRS,
                 crate::day::slack_view::ID,
@@ -4624,7 +4621,11 @@ pub(crate) mod tests {
         (m, now)
     }
 
-    pub(crate) fn list_view(id: ViewId, title: &str, items: Vec<Item>) -> View {
+    pub(crate) fn list_view(
+        id: crate::mission::views::ViewId,
+        title: &str,
+        items: Vec<Item>,
+    ) -> View {
         View {
             id,
             title: title.into(),
@@ -4866,7 +4867,7 @@ pub(crate) mod tests {
         let mut m = mission(
             vec![tab(1, "api")],
             vec![
-                list_view(ViewId::WORK_MAP, "Work map", vec![]),
+                list_view(crate::mission::work_map_view::ID, "Work map", vec![]),
                 list_view(crate::mission::board_view::PRS, "PRs", vec![]),
                 list_view(crate::mission::settings_view::ID, "Settings", vec![]),
             ],
@@ -4898,7 +4899,7 @@ pub(crate) mod tests {
             list_view(crate::autopilot::mission_view::ID, "Autopilot", vec![]),
             #[cfg(feature = "routines")]
             list_view(crate::routines::mission_view::ID, "Routines", vec![]),
-            list_view(ViewId::WORK_MAP, "Work map", vec![]),
+            list_view(crate::mission::work_map_view::ID, "Work map", vec![]),
             list_view(crate::usage::reopen_view::ID, "Reopen", vec![]),
         ]
     }
@@ -4908,7 +4909,7 @@ pub(crate) mod tests {
         let mut m = mission(
             vec![tab(1, "api")],
             vec![
-                list_view(ViewId::WORK_MAP, "Work map", vec![]),
+                list_view(crate::mission::work_map_view::ID, "Work map", vec![]),
                 list_view(crate::mission::board_view::PRS, "PRs", vec![]),
                 list_view(crate::mission::settings_view::ID, "Settings", vec![]),
                 list_view(crate::mission::keys_view::ID, "Keys", vec![]),

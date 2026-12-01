@@ -689,66 +689,10 @@ pub(crate) fn target_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
 
 /// An item's menu in a view after the tabs.
 pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice> {
-    let mut out;
-    if let Some(own) = super::mission_view::of(*view) {
-        return own.item_choices_among(item, shown, ctx);
+    match super::mission_view::of(*view) {
+        Some(own) => own.item_choices_among(item, shown, ctx),
+        None => target_choices(item, ctx),
     }
-    match *view {
-        // A row of Reopen (boards 71 to 74): a closed tab reopened where it
-        // was (a sealed review with its sealed try beside it), a past
-        // session resumed in a new tab, a worktree no tab has open opened
-        // in a tab, or the merged worktrees' fold line shown; then what
-        // else each offers; what removes or forgets last, asking first.
-
-        // A row of the Work map: its tab, or a tab opened there resuming
-        // its Claude, then its diff and lazygit (in the tab's pane's place,
-        // or for work no tab is in, in a tab of their own there), removing
-        // merged work, and copying its directory.
-        ViewId::WORK_MAP => {
-            let all = target_choices(item, ctx);
-            let (copy, first): (Vec<Choice>, Vec<Choice>) =
-                all.into_iter().partition(|c| matches!(c.act, Do::Copy(_)));
-            out = first;
-            match &item.target {
-                Target::Tab(t) => {
-                    if let Some((pane, text)) = super::pane_search::match_of(item) {
-                        out.push(choice(
-                            'f',
-                            "Go to the match",
-                            Do::GoToMatch {
-                                tab: *t,
-                                pane,
-                                text,
-                            },
-                        ));
-                    }
-                    out.push(choice('d', "Its diff (M-d)", Do::Diff(*t)));
-                    out.push(choice('L', "lazygit", Do::Lazygit(*t)));
-                }
-                Target::Dir(d) => {
-                    let tool = |lazygit| Do::ToolIn {
-                        dir: d.clone(),
-                        lazygit,
-                    };
-                    out.push(choice('d', "Its diff (M-d)", tool(false)));
-                    out.push(choice('L', "lazygit", tool(true)));
-                }
-                Target::Url(_) | Target::None => {}
-            }
-            let merged = item.data.get("merged").and_then(Value::as_bool) == Some(true);
-            if let (true, Target::Dir(d)) = (merged, &item.target) {
-                out.push(choice(
-                    'x',
-                    "Remove this merged worktree",
-                    Do::RemoveWorktree(d.clone()),
-                ));
-            }
-            out.extend(copy);
-        }
-
-        _ => out = target_choices(item, ctx),
-    }
-    out
 }
 
 /// An item's message whole, as it was written: its lines, else its detail.
@@ -1990,14 +1934,14 @@ mod tests {
         let repo = |_: &Path| Vec::new();
         let c = ctx(&tabs, &repo);
         let open = Item::new("/r/wt/ab-1", "AB-1  Fix it").target(Target::Tab(TabId(3)));
-        let choices = item_choices(&ViewId::WORK_MAP, &open, &[], &c);
+        let choices = item_choices(&crate::mission::work_map_view::ID, &open, &[], &c);
         assert_eq!(keys(&choices), "gdL");
         assert_eq!(choices[1].act, Do::Diff(TabId(3)));
         let dir = PathBuf::from("/r/wt/ab-5");
         let merged = Item::new("/r/wt/ab-5", "AB-5  done")
             .target(Target::Dir(dir.clone()))
             .data(json!({ "merged": true }));
-        let choices = item_choices(&ViewId::WORK_MAP, &merged, &[], &c);
+        let choices = item_choices(&crate::mission::work_map_view::ID, &merged, &[], &c);
         assert_eq!(keys(&choices), "odLxy");
         assert_eq!(
             choices[2].act,

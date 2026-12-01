@@ -55,13 +55,6 @@ use crate::ui::menu::{Filter, Filtered};
 use crate::ui::{Confirm, Menu, MenuOption, Outcome, PickItem, Picker, Theme};
 use crate::usage::ViewKind;
 use crate::{paths, settings, util};
-
-/// How often the worktrees of the tabs' repositories are read again while
-/// Reopen (or M-j's picker) is wanted.
-const WORKTREES_EVERY: Duration = Duration::from_secs(60);
-
-/// How long `wt-revive --json` may take before the look is given up.
-const REVIVED_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long after a tab opens its shell is typed into: it has drawn its
 /// prompt by then.
 const TYPE_AFTER: Duration = Duration::from_millis(500);
@@ -151,14 +144,6 @@ pub(super) const KEYS: &[(&str, &str)] = &[
 
 /// The view menu's way to autopilot: its settings box
 /// (`autopilot_menu`), else its menu.
-/// Whether M-j's picker searches what the panes show for this filter.
-fn searches_panes(m: &Mission, text: &str) -> bool {
-    m.picker
-        && m.scope == Some(Scope::Tabs)
-        && !text.is_empty()
-        && settings::is_on(settings::Key::TAB_SEARCH_PANES)
-}
-
 /// What an option of a view's menu (`m`) does.
 enum ViewAct {
     /// What it does over all the view shows (`view_acts`).
@@ -375,7 +360,7 @@ impl Server {
             Opening::Settings => find(&m, &|v| v.id == crate::mission::settings_view::ID),
             Opening::View(slug) => find(&m, &|v| v.slug() == *slug),
             Opening::Picker(Scope::Reopen) => find(&m, &|v| v.id == crate::usage::reopen_view::ID),
-            Opening::Picker(_) => find(&m, &|v| v.id == ViewId::WORK_MAP),
+            Opening::Picker(_) => find(&m, &|v| v.id == crate::mission::work_map_view::ID),
         };
         // The view opened starts on its list.
         m.pane = None;
@@ -795,31 +780,17 @@ impl Server {
         } else {
             m.folds.clone()
         };
-        // M-j's picker with a filter finds tabs by what their panes show
-        // too: what the search for this text found, or while it runs, what
-        // the last one found that still holds it.
-        let panes_searched = searches_panes(&m, &text).then(|| match &m.panes_found {
-            Some((was, found)) if *was == text => found.clone(),
-            Some((_, found)) => super::pane_search::narrowed(found, &text),
-            None => std::collections::HashMap::new(),
-        });
         let views: Vec<View> = all
             .iter()
             .map(|v| {
-                if let Some(found) = panes_searched.as_ref().filter(|_| v.id == ViewId::WORK_MAP) {
-                    let mut shown = views::shown(v, "", m.scope, &folds);
-                    shown.data.items = super::pane_search::found_items(&v.data.items, &text, found);
+                let own = mission_view::of(v.id);
+                if let Some(shown) = own.and_then(|own| own.filtered(&m, v, &text, &folds)) {
                     return shown;
                 }
                 let filtered = !gridded || focused_id.as_ref() == Some(&v.id);
                 views::shown(v, if filtered { &text } else { "" }, m.scope, &folds)
             })
             .map(|mut v| {
-                // M-j's picker lists rows to pick, with no repository's
-                // heading for Enter to land on.
-                if m.picker && v.id == ViewId::WORK_MAP {
-                    v.data.items.retain(|i| !views::is_repo_heading(i));
-                }
                 if let Some(own) = mission_view::of(v.id) {
                     own.order(&m, &mut v.data.items);
                 }
@@ -1020,10 +991,9 @@ impl Server {
         }
 
         for own in mission_view::all() {
-            own.every_prepare(self, &mut m);
+            own.every_prepare(self, client, &mut m);
         }
 
-        self.search_panes(client, &mut m, &text);
         m.taken_at = Some(self.mission.changes);
         // The view brought to the front: counted, and its source told.
         let now_view = m.current().map(|v| (v.id, base_title(v)));
@@ -1075,11 +1045,6 @@ impl Server {
         for id in shown_ids {
             match id {
                 id if let Some(own) = mission_view::of(id) => own.while_shown(self),
-
-                ViewId::WORK_MAP => {
-                    self.mission_worktrees(false);
-                    self.mission_revived(false);
-                }
                 _ => {}
             }
         }
@@ -1091,12 +1056,7 @@ impl Server {
     /// Going to a view asks its source again, as the daemon's `cameTo` did.
     fn mission_came_to(&mut self, id: &ViewId) {
         if let Some(own) = mission_view::of(*id) {
-            return own.came_to(self);
-        }
-        if *id == ViewId::WORK_MAP {
-            self.mission_worktrees(true);
-            self.mission_revived(true);
-            self.work_out_landing();
+            own.came_to(self);
         }
     }
 
@@ -1157,15 +1117,7 @@ impl Server {
             data,
             loaded,
         };
-        // M-j's picker lists the Work map's open tabs.
-        if picker {
-            let data = ViewData {
-                items: self.work_map_rows(),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::WORK_MAP, "Work map", data, true));
-        }
+
         let asking = mission_view::Asking {
             picker,
             kept,
@@ -1183,139 +1135,6 @@ impl Server {
             out.push(view(ViewId::plugin(&p.name), &p.title, p.data, p.loaded));
         }
         out
-    }
-
-    /// The Work map's rows: every open tab and every worktree of the tabs'
-    /// repositories, with where its PR stands.
-    pub(crate) fn work_map_rows(&self) -> Vec<Item> {
-        let tabs = self.sidebar_all_tabs();
-        let trees: Vec<views::Worktree> =
-            self.mission.worktrees.values().flatten().cloned().collect();
-        let pr_of = |p: &Path| self.sources.untabbed_pr(p).cloned();
-        let facts = views::MapFacts {
-            landings: self.mission.landings.clone(),
-            counts: self.mission.counts.clone(),
-            now_secs: util::now_ms() / 1000,
-        };
-        views::work_map(&tabs, &trees, &self.mission.revived, &pr_of, &facts)
-    }
-
-    // ── The Work map's sources ──────────────────────────────────────────────
-
-    /// Reads the worktrees of the tabs' repositories again, in the
-    /// background, unless a read is under way or one was made within
-    /// `WORKTREES_EVERY` (`now` asks regardless of the time).
-    pub(crate) fn mission_worktrees(&mut self, now: bool) {
-        if self.mission.worktrees_busy
-            || (!now
-                && self
-                    .mission
-                    .worktrees_at
-                    .is_some_and(|at| at.elapsed() < WORKTREES_EVERY))
-            || tokio::runtime::Handle::try_current().is_err()
-        {
-            return;
-        }
-        let mut mains: Vec<PathBuf> = Vec::new();
-        for tab in self.sidebar_all_tabs() {
-            let Some(path) = tab.path else {
-                continue;
-            };
-            let Some((_, common)) = crate::sources::landing::git_of(&path) else {
-                continue;
-            };
-            let main = if common.file_name().is_some_and(|n| n == ".git") {
-                common.parent().map(Path::to_path_buf)
-            } else {
-                None
-            };
-            if let Some(main) = main.filter(|m| !mains.contains(m)) {
-                mains.push(main);
-            }
-        }
-        self.mission.worktrees_busy = true;
-        self.mission.worktrees_at = Some(Instant::now());
-        let tx = self.tx.clone();
-        // Every repository the map heads: the tabs', and those only worktrees
-        // with no tab are known in.
-        let mut heads = mains.clone();
-        for r in &self.mission.revived {
-            if !r.repo.as_os_str().is_empty() && !heads.contains(&r.repo) {
-                heads.push(r.repo.clone());
-            }
-        }
-        tokio::task::spawn_blocking(move || {
-            let mut found = std::collections::HashMap::new();
-            let mut landings = std::collections::HashMap::new();
-            for main in heads {
-                // How it lands, as repos.json sets it.
-                let lands = crate::repos::lands_known(&main)
-                    .map(|way| format!("lands through a PR, by {}", way.label()));
-                if let Some(lands) = lands {
-                    landings.insert(main, lands);
-                }
-            }
-            for main in mains {
-                let out = util::output_of(
-                    std::process::Command::new("git")
-                        .arg("-C")
-                        .arg(&main)
-                        .args(["worktree", "list", "--porcelain"]),
-                );
-                if let Ok(out) = out {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    // Never someone else's PR, which no Claude is started
-                    // in (src/trust.rs), by its path alone.
-                    let trees = views::parse_worktrees(&main, &text)
-                        .into_iter()
-                        .filter(|w| !crate::trust::in_review_dir(&w.path))
-                        .collect();
-                    found.insert(main.clone(), trees);
-                }
-            }
-            let _ = tx.send(Event::Mission(MissionEvent::Worktrees(found, landings)));
-        });
-    }
-
-    /// Asks for the worktrees no tab is in that are known elsewhere: what
-    /// `switchboard wt-revive --json` prints, one JSON row a line, as the
-    /// daemon read bin/wt-revive. Until that command gives rows, the map
-    /// has the worktrees of the tabs' repositories alone.
-    pub(crate) fn mission_revived(&mut self, now: bool) {
-        if self.mission.revived_busy
-            || (!now
-                && self
-                    .mission
-                    .revived_at
-                    .is_some_and(|at| at.elapsed() < WORKTREES_EVERY))
-            || tokio::runtime::Handle::try_current().is_err()
-        {
-            return;
-        }
-        let Ok(exe) = crate::util::exe() else {
-            return;
-        };
-        self.mission.revived_busy = true;
-        self.mission.revived_at = Some(Instant::now());
-        let tx = self.tx.clone();
-        // A look that fails keeps the rows the last one gave, and one that
-        // hangs is given up (and ended) after REVIVED_TIMEOUT, as the daemon
-        // gave bin/wt-revive 30 seconds, so the next look can start.
-        tokio::spawn(async move {
-            let mut cmd = tokio::process::Command::new(exe);
-            cmd.arg("wt-revive").arg("--json").arg(paths::home());
-            let rows: Option<Vec<views::Revived>> =
-                crate::util::run_async(&mut cmd, Some(REVIVED_TIMEOUT))
-                    .await
-                    .ok()
-                    .map(|o| {
-                        String::from_utf8_lossy(&o.stdout)
-                            .lines()
-                            .filter_map(|l| serde_json::from_str(l).ok())
-                            .collect()
-                    });
-            let _ = tx.send(Event::Mission(MissionEvent::Revived(rows)));
-        });
     }
 
     // ── Timers and events ───────────────────────────────────────────────────
@@ -1463,16 +1282,7 @@ impl Server {
                 client,
                 text,
                 found,
-            } => {
-                if let Some(c) = self.clients.get_mut(&client) {
-                    c.dirty = true;
-                }
-                if let Some(m) = self.mission_mut(client) {
-                    m.panes_searching = None;
-                    m.panes_found = Some((text, found));
-                    m.taken_at = None;
-                }
-            }
+            } => super::work_map_view::panes_searched(self, client, text, found),
             MissionEvent::Counted(tree, counts) => {
                 self.mission.counting = None;
                 self.mission.counts.insert(tree, counts);
@@ -2020,60 +1830,6 @@ impl Server {
             }
             _ => {}
         }
-    }
-
-    /// Searches what the open tabs' panes show for M-j's picker's filter
-    /// (`tab_search_panes`), off the server's task: each pane's screen and
-    /// the last `tab_search_lines` of its scrollback copied as plain lines
-    /// (a pane parked behind a tool left out),
-    /// a copy kept while its pane's output stands. One search runs at a
-    /// time; the filter typed on while it runs is searched for once it
-    /// answers.
-    fn search_panes(&mut self, client: ClientId, m: &mut Mission, text: &str) {
-        if !searches_panes(m, text) {
-            m.panes_found = None;
-            m.pane_copies.clear();
-            return;
-        }
-        let searched = m.panes_found.as_ref().is_some_and(|(was, _)| was == text);
-        if searched || m.panes_searching.is_some() {
-            return;
-        }
-        if tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        let lines = super::pane_search::lines_setting(
-            settings::cached(settings::Key::TAB_SEARCH_LINES).as_ref(),
-        );
-        let mut copies = Vec::new();
-        let mut kept = std::collections::HashMap::new();
-        for (id, slot) in self.searchable_panes() {
-            let version = slot.pane.version();
-            let copied = match m.pane_copies.get(&id) {
-                Some((v, n, copy)) if *v == version && *n == lines => copy.clone(),
-                _ => {
-                    std::sync::Arc::new(slot.pane.text(lines).lines().map(str::to_string).collect())
-                }
-            };
-            kept.insert(id, (version, lines, copied.clone()));
-            copies.push(super::pane_search::Copied {
-                tab: slot.tab,
-                pane: id,
-                lines: copied,
-            });
-        }
-        m.pane_copies = kept;
-        m.panes_searching = Some(text.to_string());
-        let text = text.to_string();
-        let tx = self.tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let found = super::pane_search::search(&copies, &text);
-            let _ = tx.send(Event::Mission(MissionEvent::PanesSearched {
-                client,
-                text,
-                found,
-            }));
-        });
     }
 
     /// The panes a search of what the tabs show reads (M-j's picker, M-F's
@@ -6516,7 +6272,7 @@ mod tests {
             1,
             vec![
                 view(crate::mission::notifications_view::ID, "Notifications"),
-                view(ViewId::WORK_MAP, "Work map"),
+                view(crate::mission::work_map_view::ID, "Work map"),
                 view(crate::day::calendar_view::ID, "Calendar"),
                 view(crate::mission::board_view::PRS, "PRs"),
                 view(crate::mission::ci_view::ID, "CI"),
@@ -6559,7 +6315,7 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::WORK_MAP, "Work map"),
+                view(crate::mission::work_map_view::ID, "Work map"),
                 view(crate::mission::board_view::PRS, "PRs"),
                 view(crate::mission::settings_view::ID, "Settings"),
             ],
@@ -6601,7 +6357,7 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::WORK_MAP, "Work map"),
+                view(crate::mission::work_map_view::ID, "Work map"),
                 view(crate::mission::board_view::PRS, "PRs"),
                 view(crate::mission::settings_view::ID, "Settings"),
             ],
@@ -7104,7 +6860,7 @@ mod tests {
     fn a_click_chooses_a_view_or_a_row_and_a_second_click_takes_it() {
         // A plain list: the Reopen view's board needs its rows' kinds.
         let plain = View {
-            id: ViewId::WORK_MAP,
+            id: crate::mission::work_map_view::ID,
             ..list("Closed", 3)
         };
         let mut m = mission(2, vec![plain]);
@@ -7509,7 +7265,7 @@ mod tests {
         // folded one, with nothing under it, is a section of its own, and
         // the line merged work folds under stays in its repository's.
         let view = View {
-            id: ViewId::WORK_MAP,
+            id: crate::mission::work_map_view::ID,
             title: "Work map".into(),
             data: ViewData {
                 items: vec![

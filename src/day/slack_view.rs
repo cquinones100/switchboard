@@ -142,7 +142,7 @@ impl MissionView for SlackView {
     /// Its thread, pictures, photos and emoji, whether it is in front or a
     /// cell among views shown at once; and once it shows neither in front
     /// nor beside it, what it showed is seen.
-    fn every_prepare(&self, s: &mut Server, m: &mut Mission) {
+    fn every_prepare(&self, s: &mut Server, _client: ClientId, m: &mut Mission) {
         s.slack_board_extras(m);
         let now = m.current().is_some_and(|v| v.id == ID) || m.grid_has("slack");
         let left = std::mem::replace(&mut m.slack_was_shown, now) && !now;
