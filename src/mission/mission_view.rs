@@ -196,8 +196,9 @@ pub trait MissionView: Sync {
     /// A picture it shows clicked (`Mission::picture_clicked`).
     fn picture_clicked(&self, _s: &mut Server, _client: ClientId) {}
     /// What it keeps of a client's choice through a notification's "Show it
-    /// in" opening on it, given back after (`after_show_in`).
-    fn before_show_in(&self, _m: &Mission) -> Kept {
+    /// in" opening on it (`None` with mission control closed), given back
+    /// after (`after_show_in`).
+    fn before_show_in(&self, _m: Option<&Mission>) -> Kept {
         None
     }
     fn after_show_in(&self, _m: &mut Mission, _kept: Kept) {}

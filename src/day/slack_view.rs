@@ -169,8 +169,8 @@ impl MissionView for SlackView {
     /// The board opens on its first section before the cursor reaches the
     /// item, which never showed it: what it had viewed before stands, and
     /// only the item's section counts as shown.
-    fn before_show_in(&self, m: &Mission) -> Kept {
-        Some(Box::new(m.slack_viewed.clone()))
+    fn before_show_in(&self, m: Option<&Mission>) -> Kept {
+        Some(Box::new(m.and_then(|m| m.slack_viewed.clone())))
     }
 
     fn after_show_in(&self, m: &mut Mission, kept: Kept) {

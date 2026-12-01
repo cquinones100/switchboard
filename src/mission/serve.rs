@@ -400,9 +400,8 @@ impl Server {
         // What the view keeps of the client's choice through opening on it
         // (the Slack board, what it had viewed before).
         let own = mission_view::of(*view);
-        let kept = self
-            .mission_mut(client)
-            .and_then(|m| own.and_then(|own| own.before_show_in(m)));
+        let open = self.mission_mut(client).map(|m| &*m);
+        let kept = own.and_then(|own| own.before_show_in(open));
         self.open_mission(client, Opening::View(view.slug()));
         let Some(m) = self.mission_mut(client) else {
             return;
