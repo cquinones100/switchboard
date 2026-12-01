@@ -216,7 +216,7 @@ impl MissionView for ReopenView {
         None
     }
 
-    fn view_acts(&self, m: &Mission) -> Vec<(String, &'static str)> {
+    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
         [
             ("Show only tabs", Kind::Tabs, TABS),
             ("Show only sessions", Kind::Sessions, SESSIONS),

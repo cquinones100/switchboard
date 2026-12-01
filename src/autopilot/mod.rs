@@ -82,6 +82,7 @@
 pub mod eta;
 pub mod issues;
 pub mod line;
+pub mod mission_view;
 pub mod mode;
 pub mod pilot;
 pub mod place;

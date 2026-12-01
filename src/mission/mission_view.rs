@@ -29,6 +29,21 @@ pub struct Canvas<'a> {
     pub lines: &'a mut Vec<Line>,
     pub hits: &'a mut Vec<HitBox>,
     pub meters: &'a mut Vec<Image>,
+    /// The diagrams it places over its lines (`render::Picture`).
+    pub pictures: &'a mut Vec<super::render::Picture>,
+}
+
+/// The pane a board shows its chosen item in, beside it from `at` columns
+/// (its `share` of them, leaving the board at least `board_min`), else
+/// under it, from `board_at` columns: the item's Markdown `field`, read
+/// for `place`.
+pub struct Beside {
+    pub at: usize,
+    pub share: usize,
+    pub board_min: usize,
+    pub board_at: usize,
+    pub field: &'static str,
+    pub place: &'static str,
 }
 
 /// The keys mission control's footer names on a view's list, in the
@@ -247,6 +262,12 @@ pub trait MissionView: Sync {
     fn offers_its_settings(&self) -> bool {
         true
     }
+    /// The pane its board shows its chosen item in, Markdown and all.
+    fn beside(&self) -> Option<Beside> {
+        None
+    }
+    /// Part `n` of its chosen row clicked (a blocked card's after line).
+    fn part_clicked(&self, _s: &mut Server, _client: ClientId, _n: usize) {}
     /// What `i` says while its pane is in the list's place.
     fn back_label(&self) -> &'static str {
         "Back to the list"
@@ -317,12 +338,13 @@ pub trait MissionView: Sync {
     /// say after.
     fn act(&self, s: &mut Server, client: ClientId, item: &str, act: &str) -> Option<String>;
     /// Its own options in its `m` menu: each label and what it does.
-    fn view_acts(&self, _m: &Mission) -> Vec<(String, &'static str)> {
+    fn view_acts(&self, _s: &Server, _m: &Mission) -> Vec<(String, &'static str)> {
         Vec::new()
     }
     /// What an option of its `m` menu does (`view_acts`), mission control
     /// taking the view again after.
     fn view_act(&self, _s: &mut Server, _client: ClientId, _act: &str) {}
+
     /// A key of its own while it is in front; true when it took it.
     fn key(&self, _s: &mut Server, _client: ClientId, _m: &mut Mission, _k: Key) -> bool {
         false
@@ -345,6 +367,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         &crate::day::slack_view::SlackView,
         &super::ci_view::CiView,
         &super::landing_view::LandingView,
+        &crate::autopilot::mission_view::AutopilotView,
     ]
 }
 

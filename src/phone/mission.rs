@@ -89,7 +89,7 @@ impl Server {
             p.keep_within(ctx, ViewKind::Usage, USAGE_EVERY)
         });
         let look = NoticeLook::every(views::SCREENFUL);
-        let all = self.mission_views(false, &[crate::mission::views::ViewId::AUTOPILOT], &look);
+        let all = self.mission_views(false, &[crate::autopilot::mission_view::ID], &look);
         Some(
             views::SHOWN
                 .iter()
@@ -158,19 +158,20 @@ impl Server {
     /// menu lists it, then what `view_acts` gives that the phone keeps.
     fn phone_view_options(&self, view: &View) -> Vec<(Offered, ViewOption)> {
         let mode = &self.autopilot_mode();
-        let pilot =
-            (view.id == ViewId::AUTOPILOT && settings::is_on(settings::Key::AUTOPILOT) && mode.on)
-                .then(|| {
-                    let pause = !mode.paused;
-                    let label = if pause { views::PAUSE } else { views::RESUME };
-                    (
-                        Offered {
-                            label: label.to_string(),
-                            kind: views::pause_kind(pause),
-                        },
-                        ViewOption::Pause(pause),
-                    )
-                });
+        let pilot = (view.id == crate::autopilot::mission_view::ID
+            && settings::is_on(settings::Key::AUTOPILOT)
+            && mode.on)
+            .then(|| {
+                let pause = !mode.paused;
+                let label = if pause { views::PAUSE } else { views::RESUME };
+                (
+                    Offered {
+                        label: label.to_string(),
+                        kind: views::pause_kind(pause),
+                    },
+                    ViewOption::Pause(pause),
+                )
+            });
         let facts = view_acts::Facts {
             github: settings::is_on(settings::Key::GITHUB),
             linear: settings::is_on(settings::Key::LINEAR),
@@ -201,7 +202,7 @@ impl Server {
         // The run the Autopilot view's card shows (board 200).
         let run = shown
             .iter()
-            .any(|v| v.id == ViewId::AUTOPILOT)
+            .any(|v| v.id == crate::autopilot::mission_view::ID)
             .then(|| self.with(|this: &mut crate::autopilot::Autopilot, ctx| this.board(ctx)));
         let pane_of = self.phone_pane_of();
         let now = crate::util::now_ms().div_euclid(1000);
@@ -224,7 +225,7 @@ impl Server {
                     .collect();
                 let made = views::view_json(v, &options, acts);
                 match &run {
-                    Some(run) if v.id == ViewId::AUTOPILOT => {
+                    Some(run) if v.id == crate::autopilot::mission_view::ID => {
                         views::autopilot_json(made, run.clone())
                     }
                     _ => made,

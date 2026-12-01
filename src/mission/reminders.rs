@@ -182,7 +182,7 @@ impl MissionView for RemindersView {
         None
     }
 
-    fn view_acts(&self, m: &Mission) -> Vec<(String, &'static str)> {
+    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
         let day = chosen_day(m);
         vec![
             (

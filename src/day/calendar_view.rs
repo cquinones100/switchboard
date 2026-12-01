@@ -252,7 +252,7 @@ impl MissionView for CalendarView {
     }
 
     /// Today and the days either side, while it has a day to show.
-    fn view_acts(&self, m: &Mission) -> Vec<(String, &'static str)> {
+    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
         if m.current().is_some_and(|v| v.data.setup.is_some()) {
             return Vec::new();
         }

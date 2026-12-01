@@ -196,7 +196,7 @@ impl MissionView for RoutinesView {
         })
     }
 
-    fn view_acts(&self, _m: &Mission) -> Vec<(String, &'static str)> {
+    fn view_acts(&self, _s: &Server, _m: &Mission) -> Vec<(String, &'static str)> {
         vec![("New routine…".into(), NEW)]
     }
 

@@ -58,8 +58,7 @@ impl ViewId {
     pub const WORK_MAP: ViewId = ViewId("work-map");
 
     pub const PRS: ViewId = ViewId("prs");
-    /// Autopilot's own view (src/autopilot/view.rs).
-    pub const AUTOPILOT: ViewId = ViewId("autopilot");
+
     pub const TICKETS: ViewId = ViewId("tickets");
 
     /// A view's key, for a view of its own (`MissionView::id`).
@@ -172,7 +171,7 @@ impl ViewId {
         ViewId::PRS,
         crate::mission::ci_view::ID,
         crate::mission::landing_view::ID,
-        ViewId::AUTOPILOT,
+        crate::autopilot::mission_view::ID,
         #[cfg(feature = "routines")]
         crate::routines::mission_view::ID,
         ViewId::TICKETS,
@@ -194,7 +193,7 @@ impl ViewId {
             ViewId::WORK_MAP => "Work map",
 
             ViewId::PRS => "PRs",
-            ViewId::AUTOPILOT => "Autopilot",
+
             ViewId::TICKETS => "Tickets",
 
             id => id.plugin_name().unwrap_or(id.0),
@@ -219,7 +218,7 @@ impl ViewId {
         match *self {
             ViewId::NOTIFICATIONS => on(Key::SIDEBAR_NOTIFICATIONS),
             crate::mission::reminders::ID => on(Key::REMINDERS),
-            ViewId::AUTOPILOT => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
+            crate::autopilot::mission_view::ID => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
             crate::mission::settings_view::ID => true,
             id if id.plugin_name().is_some() => true,
             built_in => crate::usage::habits::VIEWS
@@ -237,7 +236,7 @@ impl ViewId {
             ViewId::WORK_MAP => "every piece of work in your repositories",
 
             ViewId::PRS => "your pull requests by where they stand",
-            ViewId::AUTOPILOT => "the note autopilot works, a card for each item",
+
             ViewId::TICKETS => "your Linear issues by state",
 
             _ => "a sidebar plugin's view",
@@ -259,9 +258,6 @@ impl ViewId {
             ViewId::PRS => {
                 "Columns Draft, In review, Changes asked, Approved, Landing (each PR's place in its repository's way) and Merged in the last 7 days, from the repositories your tabs are in, with checks and reviews. Needs GitHub; Settings' \"PR board\" (pr_board)."
             }
-            ViewId::AUTOPILOT => {
-                "The note's tabs working and open against its slots and cap, today's spend, and a card for each item in the column where it stands. Settings' \"Autopilot\" (autopilot) and \"Autopilot view\" (view_autopilot)."
-            }
             ViewId::TICKETS => {
                 "Columns Todo, In progress, In review and Done, then the tickets canceled, in the last 7 days, an urgent one marked as needing you. Enter starts work or shapes it in a new tab. Needs Linear; Settings' \"Ticket board\" (ticket_board)."
             }
@@ -281,7 +277,7 @@ impl ViewId {
             ViewId::WORK_MAP => &["mission", "worktree"],
 
             ViewId::PRS => &["mission", "github", "pr"],
-            ViewId::AUTOPILOT => &["mission", "autopilot"],
+
             ViewId::TICKETS => &["mission", "linear", "ticket"],
 
             _ => &["mission", "plugin"],
@@ -314,7 +310,7 @@ impl Group {
 fn place(id: &ViewId) -> (Group, u8) {
     match *id {
         id if let Some(v) = super::mission_view::of(id) => v.place(),
-        ViewId::AUTOPILOT => (Group::Work, 2),
+
         ViewId::WORK_MAP => (Group::Work, 4),
 
         ViewId::PRS => (Group::Code, 0),
@@ -405,11 +401,7 @@ pub(crate) fn header(id: &str, title: &str, count: usize) -> Item {
 /// never rests on one, and a filter leaves out those with nothing under
 /// them.
 pub fn grouped(id: &ViewId) -> bool {
-    super::mission_view::of(*id).is_some_and(|own| own.grouped())
-        || matches!(
-            *id,
-            crate::mission::settings_view::ID | ViewId::AUTOPILOT | ViewId::NOTIFICATIONS
-        )
+    super::mission_view::of(*id).is_some_and(|own| own.grouped()) || *id == ViewId::NOTIFICATIONS
 }
 
 /// The CI view's sections, in order: its items' `ci.state` (the default
@@ -2117,7 +2109,7 @@ mod tests {
             leak_checked: true,
         };
         let view = View {
-            id: ViewId::AUTOPILOT,
+            id: crate::autopilot::mission_view::ID,
             title: "Autopilot".into(),
             data: ViewData {
                 items: crate::autopilot::view::items(

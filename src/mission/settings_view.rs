@@ -170,7 +170,7 @@ impl MissionView for SettingsView {
         None
     }
 
-    fn view_acts(&self, m: &Mission) -> Vec<(String, &'static str)> {
+    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
         let (_, file) = super::settings_edit::settings_file_of(m.chosen_item());
         vec![(format!("Open {file} in your editor"), EDIT_FILE)]
     }

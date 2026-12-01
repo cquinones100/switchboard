@@ -158,10 +158,6 @@ fn searches_panes(m: &Mission, text: &str) -> bool {
         && settings::is_on(settings::Key::TAB_SEARCH_PANES)
 }
 
-fn autopilot_label() -> &'static str {
-    "Autopilot's settings…"
-}
-
 /// What an option of a view's menu (`m`) does.
 enum ViewAct {
     /// What it does over all the view shows (`view_acts`).
@@ -171,8 +167,6 @@ enum ViewAct {
 
     /// Autopilot's own menu.
     Autopilot,
-    /// A change to autopilot as a whole, as its menu's option would make.
-    Pilot(crate::autopilot::Act),
 
     /// The view's pane beside shown in the list's place, or put away, as
     /// `i` does.
@@ -1001,22 +995,11 @@ impl Server {
         // CI by whether their checks fail, run or pass, Resources by each
         // tab's CPU or memory, Usage its tabs by their spend, Reminders by
         // their time, Landing its waiters by their place in the queue, and
-        // Reopen its rows by when, the past sessions arriving after the
-        // closings, so a stage, a check, a reading, a reminder, J and K or a
-        // row coming in moves them: the cursor follows the chosen one. So
-        // does the Slack board, whose conversations move up as new messages
-        // come and which shows only the chosen one's section.
+        // Reopen its rows by when, so a row coming in moves them: the cursor
+        // follows the chosen one (`MissionView::follows_chosen`).
         let typing_filter = m.filter.as_ref().is_some_and(|f| f.is_open());
         let follows = |id: &ViewId| {
             mission_view::of(*id).is_some_and(|own| own.follows_chosen())
-                || matches!(
-                *id,
-                ViewId::AUTOPILOT
-
-
-
-
-            )
                 // By source, a new notification reorders the sources: the
                 // cursor stays on its heading or its notification.
                 // (Not while its filter is typed, each letter of which
@@ -1453,28 +1436,8 @@ impl Server {
 
         for (id, name, title) in [
             (ViewId::PRS, crate::sources::PRS, "PRs"),
-            (ViewId::AUTOPILOT, "", "Autopilot"),
             (ViewId::TICKETS, crate::sources::TICKETS, "Tickets"),
         ] {
-            if id == ViewId::AUTOPILOT {
-                let landing_items = asking
-                    .landing(self)
-                    .map(|d| d.items.clone())
-                    .unwrap_or_default();
-                if let Some(items) = self.part::<crate::autopilot::Autopilot>().view(
-                    self,
-                    asking.keeps(ViewId::AUTOPILOT),
-                    &landing_items,
-                ) {
-                    let data = ViewData {
-                        items,
-                        at: Some(1),
-                        ..ViewData::default()
-                    };
-                    out.push(view(ViewId::AUTOPILOT, "Autopilot", data, true));
-                }
-                continue;
-            }
             if let Some(d) = self.sources.view(name) {
                 let mut d = d.clone();
                 if id == ViewId::PRS {
@@ -1505,25 +1468,6 @@ impl Server {
             now_secs: util::now_ms() / 1000,
         };
         views::work_map(&tabs, &trees, &self.mission.revived, &pr_of, &facts)
-    }
-
-    /// A click on the `n`th after line of the chosen blocked card: to the
-    /// item it names, as that item's choice in the card's menu goes.
-    fn pilot_blocker(&mut self, client: ClientId, n: usize) {
-        let Some(item) = self
-            .mission_mut(client)
-            .and_then(|m| m.chosen_item().cloned())
-        else {
-            return;
-        };
-        let list = self.item_choices(&ViewId::AUTOPILOT, &item, &[]);
-        match super::choices::blocker_act(&item, n, &list) {
-            Some(c) => self.mission_do(client, c.act, &c.label),
-            None => self.say(
-                Some(client),
-                "No tab is working that item and it has no plan to open.",
-            ),
-        }
     }
 
     // ── The Work map's sources ──────────────────────────────────────────────
@@ -2662,13 +2606,14 @@ impl Server {
                 self.mission_dirty(client);
             }
             Then::SlackPlay => self.slack_play_now(client, None),
-            // A blocked card's after line on the Autopilot board.
+            // Part `n` of the chosen row (a blocked card's after line).
             Then::Part(n) => {
-                let on_autopilot = self
+                let own = self
                     .mission_mut(client)
-                    .is_some_and(|m| m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT));
-                if on_autopilot {
-                    self.pilot_blocker(client, n);
+                    .and_then(|m| m.current())
+                    .and_then(|v| mission_view::of(v.id));
+                if let Some(own) = own {
+                    own.part_clicked(self, client, n);
                 }
             }
         }
@@ -2972,10 +2917,10 @@ impl Server {
         let Some(item) = m.chosen_item().cloned() else {
             return;
         };
-
-        // Autopilot's view's heading opens its menu.
-        if view.id == ViewId::AUTOPILOT && item.id == crate::autopilot::view::HEADING {
-            self.autopilot_menu(client);
+        // What the view does itself (Autopilot's heading opens its menu).
+        if let Some(own) = mission_view::of(view.id)
+            && own.enter(self, client, m, &item)
+        {
             return;
         }
         if view.id == ViewId::NOTIFICATIONS
@@ -2989,12 +2934,6 @@ impl Server {
         {
             return;
         }
-        if let Some(own) = mission_view::of(view.id)
-            && own.enter(self, client, m, &item)
-        {
-            return;
-        }
-
         let item = match mission_view::of(view.id) {
             Some(own) => own.menu_item(m, item),
             None => item,
@@ -3136,14 +3075,17 @@ impl Server {
             add(&label, ViewAct::Whole(act));
         }
         if let Some(own) = view.as_ref().and_then(|v| mission_view::of(v.id)) {
-            for (label, act) in own.view_acts(m) {
+            for (label, act) in own.view_acts(self, m) {
                 add(&label, ViewAct::Own(own.id(), act));
             }
         }
         match view.as_ref().map(|v| v.id) {
             None => {
                 if m.snap.pilot.is_some() {
-                    add(autopilot_label(), ViewAct::Autopilot);
+                    add(
+                        crate::autopilot::mission_view::SETTINGS_LABEL,
+                        ViewAct::Autopilot,
+                    );
                 }
                 if m.snap.repo_filter.is_some() {
                     add("Every repository", ViewAct::EveryRepo);
@@ -3167,40 +3109,6 @@ impl Server {
                             add(&label, ViewAct::Kind(key));
                         }
                     }
-                }
-            }
-
-            Some(ViewId::AUTOPILOT) => {
-                use crate::autopilot::Act;
-                add(autopilot_label(), ViewAct::Autopilot);
-                // What changes autopilot as a whole, kept off its cards' menus.
-                let mode = &self.part::<crate::autopilot::Autopilot>().mode;
-                if mode.on {
-                    if mode.paused {
-                        add(crate::autopilot::line::RESUME, ViewAct::Pilot(Act::Resume));
-                    } else {
-                        add(crate::autopilot::line::PAUSE, ViewAct::Pilot(Act::Pause));
-                    }
-                    if mode.land_without_asking {
-                        add("Ask before landing", ViewAct::Pilot(Act::AskBeforeLanding));
-                    } else {
-                        add(
-                            "Land without asking",
-                            ViewAct::Pilot(Act::LandWithoutAsking),
-                        );
-                    }
-                    if mode.hands_free {
-                        add("Ask me again: hands-free off", ViewAct::Pilot(Act::AskMe));
-                    } else if settings::is_on(settings::Key::AUTOPILOT_HANDSFREE) {
-                        add("Hands-free: decide for me", ViewAct::Pilot(Act::HandsFree));
-                    }
-                    if mode.skipped_here().next().is_some() {
-                        add(
-                            "Take the skipped items again",
-                            ViewAct::Pilot(Act::Unskip(None)),
-                        );
-                    }
-                    add("Stop working the note", ViewAct::Pilot(Act::Stop));
                 }
             }
 
@@ -3367,7 +3275,6 @@ impl Server {
     fn view_act(&mut self, client: ClientId, act: ViewAct) {
         match act {
             ViewAct::Autopilot => return self.autopilot_menu(client),
-            ViewAct::Pilot(act) => return self.mission_do(client, Do::Autopilot(act), ""),
 
             ViewAct::Own(id, act) => {
                 if let Some(own) = mission_view::of(id) {
@@ -5890,7 +5797,6 @@ fn staying() -> impl Iterator<Item = ViewId> {
         .iter()
         .filter(|own| own.stays_while_shown())
         .map(|own| own.id())
-        .chain([ViewId::AUTOPILOT])
 }
 
 /// What follows the chosen row of the view in front once it moved (a
@@ -6314,9 +6220,7 @@ fn side_step(m: &Mission, by: isize) -> isize {
     if let Some(to) = mission_view::of(view.id).and_then(|own| own.side_step(m, view, by)) {
         return to;
     }
-    if super::render::pilot_board_shown(view, m.laid().0 as usize) {
-        return pilot_side_step(m, &view.data.items, by);
-    }
+
     let Some(columns) = view.columns() else {
         return m.cursor;
     };
@@ -6376,38 +6280,6 @@ fn side_step(m: &Mission, by: isize) -> isize {
             return (starts[c] + row.min(counts[c] - 1)) as isize;
         }
         i += by;
-    }
-    m.cursor
-}
-
-/// h and l on the Autopilot board: the next column with cards in it, at
-/// the same row as far as it reaches. Its items aren't in their columns'
-/// order alone (headings lead them and the skipped), so each column
-/// is found by its items' group.
-fn pilot_side_step(m: &Mission, items: &[crate::items::Item], by: isize) -> isize {
-    let columns: Vec<Vec<usize>> = crate::autopilot::view::COLUMNS
-        .iter()
-        .map(|c| {
-            (0..items.len())
-                .filter(|&i| items[i].group.as_deref() == Some(*c))
-                .collect()
-        })
-        .collect();
-    let cursor = m.cursor.max(0) as usize;
-    let Some((at, row)) = columns
-        .iter()
-        .enumerate()
-        .find_map(|(c, held)| Some((c, held.iter().position(|&i| i == cursor)?)))
-    else {
-        return m.cursor;
-    };
-    let mut c = at as isize + by;
-    while c >= 0 && (c as usize) < columns.len() {
-        let held = &columns[c as usize];
-        if let Some(&last) = held.last() {
-            return held.get(row).copied().unwrap_or(last) as isize;
-        }
-        c += by;
     }
     m.cursor
 }
@@ -7734,7 +7606,7 @@ mod tests {
             }
         };
         let board = View {
-            id: ViewId::AUTOPILOT,
+            id: crate::autopilot::mission_view::ID,
             title: "Autopilot".into(),
             data: ViewData {
                 items: vec![
@@ -7771,7 +7643,7 @@ mod tests {
             let mut m = mission(
                 0,
                 vec![View {
-                    id: ViewId::AUTOPILOT,
+                    id: crate::autopilot::mission_view::ID,
                     title: "Autopilot".into(),
                     data: ViewData {
                         items,

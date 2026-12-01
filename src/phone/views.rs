@@ -34,7 +34,7 @@ use crate::usage::sessions::{self, LIMIT_FULL};
 /// listed while autopilot is stopped too, as one kept in front is.
 pub const SHOWN: [ViewId; 6] = [
     crate::mission::landing_view::ID,
-    ViewId::AUTOPILOT,
+    crate::autopilot::mission_view::ID,
     ViewId::PRS,
     crate::mission::ci_view::ID,
     ViewId::NOTIFICATIONS,
@@ -176,7 +176,7 @@ pub struct Group<'a> {
 /// (Autopilot's heading) left out, as the phone's list says it.
 pub fn groups(view: &View) -> Vec<Group<'_>> {
     let items = view.data.items.iter().filter(|i| !views::is_summary(i));
-    let columns = if view.id == ViewId::AUTOPILOT {
+    let columns = if view.id == crate::autopilot::mission_view::ID {
         Some(&AUTOPILOT_ORDER[..])
     } else {
         view.columns()
@@ -572,7 +572,7 @@ mod tests {
             }
         }
         items.extend(tabs);
-        let v = view(ViewId::AUTOPILOT, items);
+        let v = view(crate::autopilot::mission_view::ID, items);
         let made = view_json(&v, &|_| Vec::new(), Vec::new());
         let run = json!({ "on": true, "paused": false, "slots": 3 });
         let out = autopilot_json(made, run.clone());

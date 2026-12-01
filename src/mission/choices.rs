@@ -486,137 +486,8 @@ pub fn every_choice(option: &crate::settings::Setting) -> Vec<Choice> {
     out
 }
 
-/// A blocked card's way to an item it waits on (`view::blockers`): the
-/// tab working it while one of autopilot's is open on it, else its plan
-/// note; nothing when it has neither.
-fn blocker_choice(on: &Value, ctx: &Ctx<'_>) -> Option<Choice> {
-    let item = on["item"].as_str().unwrap_or_default();
-    let tab = on["tab"]
-        .as_str()
-        .and_then(|t| ctx.tabs.iter().find(|m| m.id.to_string() == t));
-    if let Some(t) = tab {
-        return Some(choice(
-            'b',
-            format!("Go to tab {}: {item}", t.index),
-            Do::GoTo(t.id),
-        ));
-    }
-    let plan = on["plan"].as_str().filter(|p| !p.is_empty())?;
-    Some(choice(
-        'b',
-        format!("Open the plan of: {item}"),
-        Do::OpenNote(plan.to_string()),
-    ))
-}
-
-/// What a click on the `n`th after line of a blocked card does: the act of
-/// its choice in the card's menu (`list`, `pilot_choices`), found by where
-/// it leads, since an item with no tab and no plan has no choice: its tab
-/// while the menu goes there, else its plan, as the menu falls back to it
-/// once the tab has closed.
-pub fn blocker_act(item: &Item, n: usize, list: &[Choice]) -> Option<Choice> {
-    let on = item.data["after"].get(n)?;
-    let tab = on["tab"].as_str();
-    let plan = on["plan"].as_str();
-    let to_tab = list
-        .iter()
-        .find(|c| matches!(&c.act, Do::GoTo(t) if tab == Some(t.to_string().as_str())));
-    let to_plan = list
-        .iter()
-        .find(|c| matches!(&c.act, Do::OpenNote(p) if plan == Some(p.as_str())));
-    to_tab.or(to_plan).cloned()
-}
-
-/// A card's menu in Autopilot's view (src/autopilot/view.rs): for a
-/// blocked one (boards 113 and 114), first a choice per item it waits on
-/// (`blocker_choice`) and its own plan in Notes; then its tab, its
-/// item skipped (an item to open next too) or a skipped one taken again;
-/// for an issue in line or blocked, "Put next", "Move up" and "Move down",
-/// which change its priority label (`view::say_priorities`).
-/// What changes the whole mode is on the view's own menu (`m`,
-/// `Server::view_menu`), not on every card.
-fn pilot_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
-    use crate::autopilot::Act;
-    let mut out = Vec::new();
-    if let Some(after) = item.data["after"].as_array() {
-        out.extend(after.iter().filter_map(|on| blocker_choice(on, ctx)));
-        if let Some(file) = item.data["planFile"].as_str() {
-            out.push(choice(
-                'p',
-                "Open its plan in Notes",
-                Do::OpenNote(file.to_string()),
-            ));
-        }
-    }
-    let tab = item
-        .data
-        .pointer("/pilot/tab")
-        .and_then(Value::as_str)
-        // A landing whose tab is closed names a tab id another may have since.
-        .filter(|_| item.data.pointer("/pilot/closed") != Some(&Value::Bool(true)))
-        .and_then(|t| ctx.tabs.iter().find(|m| m.id.to_string() == t));
-    if let Some(t) = tab {
-        out.push(choice(
-            'g',
-            format!("Go to tab {}", t.index),
-            Do::GoTo(t.id),
-        ));
-    }
-    // A landed item has nothing left to skip.
-    let landed = item.data.pointer("/pilot/left") == Some(&Value::Bool(true));
-    let skip = item
-        .data
-        .pointer("/pilot/item")
-        .filter(|_| !landed)
-        .or_else(|| item.data.get("next"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    if let Some(text) = skip {
-        out.push(choice(
-            's',
-            format!("Skip its item: {text}"),
-            Do::Autopilot(Act::Skip(text.to_string())),
-        ));
-    }
-    if let Some(text) = item.data.get("skipped").and_then(Value::as_str) {
-        out.push(choice(
-            't',
-            "Take this item again",
-            Do::Autopilot(Act::Unskip(Some(text.to_string()))),
-        ));
-    }
-    if let (Some(text), Some(p)) = (
-        item.data["next"].as_str(),
-        item.data["priority"].as_u64().map(|p| p as u8),
-    ) {
-        use crate::autopilot::issues::{HIGHEST, LOWEST};
-        let to = |n: u8| Do::Autopilot(Act::Priority(text.to_string(), n));
-        // At the highest too, since another issue there may come first.
-        out.push(choice(
-            'n',
-            format!("Put next (priority {HIGHEST})"),
-            to(HIGHEST),
-        ));
-        // One below the highest moves up by "Put next".
-        if p > HIGHEST + 1 {
-            out.push(choice(
-                'u',
-                format!("Move up (priority {})", p - 1),
-                to(p - 1),
-            ));
-        }
-        if p < LOWEST {
-            out.push(choice(
-                'd',
-                format!("Move down (priority {})", p + 1),
-                to(p + 1),
-            ));
-        }
-    }
-    out
-}
-
-/// A tab's menu. `all` every tab, for closing the merged ones together; `title`
+/// A tab's menu. `waiter` is its place in the landing queue when it waits
+/// there; `all` every tab, for closing the merged ones together; `title`
 /// the tab_title setting, for showing its whole title.
 pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool, title: bool) -> Vec<Choice> {
     let mut out = vec![choice(
@@ -926,11 +797,6 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
     match *view {
         ViewId::PRS | ViewId::TICKETS => return board_choices(item, ctx),
 
-        ViewId::AUTOPILOT => {
-            let mut out = pilot_choices(item, ctx);
-            add_hand_offs(&mut out, handoff("autopilot", item, ctx), ctx);
-            return out;
-        }
         // A row of Reopen (boards 71 to 74): a closed tab reopened where it
         // was (a sealed review with its sealed try beside it), a past
         // session resumed in a new tab, a worktree no tab has open opened
@@ -1475,7 +1341,7 @@ mod tests {
             (crate::day::slack_view::ID, &message),
             (crate::mission::inbox_view::ID, &inbox),
             (crate::day::calendar_view::ID, &event),
-            (ViewId::AUTOPILOT, &pilot),
+            (crate::autopilot::mission_view::ID, &pilot),
         ];
         for (view, item) in shown {
             assert_eq!(
@@ -1539,7 +1405,7 @@ mod tests {
                 { "item": "Its tab closed", "tab": "@9", "index": 9, "column": "Working", "plan": "Plans/Plan - Closed.md" },
             ],
         }));
-        let list = item_choices(&ViewId::AUTOPILOT, &item, &[], &c);
+        let list = item_choices(&crate::autopilot::mission_view::ID, &item, &[], &c);
         let menu: Vec<(&str, &Do)> = list.iter().map(|c| (c.label.as_str(), &c.act)).collect();
         assert_eq!(
             menu[..5],
@@ -1565,7 +1431,8 @@ mod tests {
         );
         // A click on an after line does what its choice does; one with no
         // tab and no plan leads nowhere.
-        let act = |n: usize| blocker_act(&item, n, &list).map(|c| c.act);
+        let act =
+            |n: usize| crate::autopilot::mission_view::blocker_act(&item, n, &list).map(|c| c.act);
         assert_eq!(act(0), Some(Do::GoTo(TabId(3))));
         assert_eq!(act(1), Some(Do::OpenNote("Plans/Plan - In line.md".into())));
         assert_eq!(act(2), None);
@@ -1578,7 +1445,7 @@ mod tests {
         // An item in line, not blocked, keeps its menu.
         let next = Item::new("next:One", "1. One")
             .data(json!({ "next": "One", "place": 1, "planFile": "Plans/Plan - One.md" }));
-        let labels: Vec<String> = item_choices(&ViewId::AUTOPILOT, &next, &[], &c)
+        let labels: Vec<String> = item_choices(&crate::autopilot::mission_view::ID, &next, &[], &c)
             .into_iter()
             .map(|c| c.label)
             .collect();
@@ -1589,10 +1456,15 @@ mod tests {
     fn an_autopilot_cards_menu_keeps_to_its_item_and_leaves_the_mode_to_the_views_menu() {
         let repo = |_: &Path| Vec::new();
         let labels = |item: &Item| -> Vec<String> {
-            item_choices(&ViewId::AUTOPILOT, item, &[], &ctx(&[], &repo))
-                .into_iter()
-                .map(|c| c.label)
-                .collect()
+            item_choices(
+                &crate::autopilot::mission_view::ID,
+                item,
+                &[],
+                &ctx(&[], &repo),
+            )
+            .into_iter()
+            .map(|c| c.label)
+            .collect()
         };
         let next = labels(&Item::new("autopilot:next:0", "One").data(json!({ "next": "One" })));
         assert_eq!(next[0], "Skip its item: One");
@@ -1624,13 +1496,18 @@ mod tests {
             let text = "acme/widgets#4: Fix it";
             let item = Item::new(format!("next:{text}"), text)
                 .data(json!({ "next": text, "place": 2, "priority": p }));
-            item_choices(&ViewId::AUTOPILOT, &item, &[], &ctx(&[], &repo))
-                .into_iter()
-                .filter_map(|c| match c.act {
-                    Do::Autopilot(Act::Priority(_, to)) => Some((c.label, to)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
+            item_choices(
+                &crate::autopilot::mission_view::ID,
+                &item,
+                &[],
+                &ctx(&[], &repo),
+            )
+            .into_iter()
+            .filter_map(|c| match c.act {
+                Do::Autopilot(Act::Priority(_, to)) => Some((c.label, to)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
         };
         assert_eq!(
             menu(3),

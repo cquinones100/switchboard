@@ -1066,9 +1066,7 @@ impl Mission {
     /// Whether the view in front is a board whose sections stand side by
     /// side or in a panel of their own.
     fn side_by_side(&self, view: &View) -> bool {
-        let cols = self.laid().0 as usize;
         view.columns().is_some()
-            || render::pilot_board_shown(view, cols)
             || crate::day::slack_view::board_shown(view)
             || mission_view::of(view.id).is_some_and(|own| own.side_by_side(view, self))
     }

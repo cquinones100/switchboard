@@ -1271,7 +1271,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
         made(crate::mission::landing_view::ID, "Landing", landing, vec![]),
         views::autopilot_json(
             made(
-                ViewId::AUTOPILOT,
+                crate::autopilot::mission_view::ID,
                 "Autopilot",
                 autopilot,
                 vec![(views::PAUSE, views::pause_kind(true))],
