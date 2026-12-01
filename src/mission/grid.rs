@@ -454,7 +454,7 @@ fn draw_cell(
         let mut hits = Vec::new();
         let mut meters = Vec::new();
         match view {
-            Some(v) if v.id == ViewId::USAGE && v.loaded => {
+            Some(v) if v.id == crate::usage::usage_view::ID && v.loaded => {
                 usage(m, v, w, h, &mut lines, &mut hits, &mut meters)
             }
             Some(v) if v.id == ViewId::CALENDAR && super::calendar::is_day(v) => {
@@ -570,7 +570,7 @@ pub fn hidden(view: &View, item: &crate::items::Item, rows: usize, today: bool) 
         ViewId::CALENDAR if super::calendar::is_day(view) => {
             (today && item.state == State::Idle) || item.group.as_deref() == Some("All day")
         }
-        ViewId::USAGE if view.loaded => {
+        crate::usage::usage_view::ID if view.loaded => {
             let session = crate::usage::sessions::is_session_row(item);
             !session && (!item.id.starts_with("tab:") || item.detail == "nothing today")
         }
@@ -726,7 +726,7 @@ fn usage(
         else {
             continue;
         };
-        let color = super::usage_board::color_of(t, theme);
+        let color = crate::usage::usage_view::color_of(t, theme);
         let mut spans = Vec::new();
         if let Some(col) = at[0] {
             let (number, rest) = name.split_once(' ').unwrap_or((name, ""));
@@ -1117,7 +1117,7 @@ mod tests {
                 vec![Item::new("a", "Fix the build"), Item::new("b", "Ship it")],
             ),
             view(
-                ViewId::USAGE,
+                crate::usage::usage_view::ID,
                 "Usage",
                 vec![
                     Item::new("spent", "Spent today $8.41").data(json!({ "model": model })),
@@ -1255,7 +1255,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::USAGE)
+            .find(|v| v.id == crate::usage::usage_view::ID)
             .unwrap();
         usage.data.items.retain(|i| i.id != "tab:tab:2");
         let (lines, ..) = drawn(&mut filtered, 125, 24);
@@ -1376,7 +1376,7 @@ mod tests {
             .snap
             .views
             .iter_mut()
-            .find(|v| v.id == ViewId::USAGE)
+            .find(|v| v.id == crate::usage::usage_view::ID)
             .unwrap();
         let mut model: Model =
             serde_json::from_value(usage.data.items[0].data["model"].clone()).unwrap();

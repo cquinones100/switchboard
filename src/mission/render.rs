@@ -5146,9 +5146,7 @@ fn hints(m: &Mission, view: Option<&View>, beside: bool, resizes: bool) -> Vec<(
         ViewId::PRS | ViewId::TICKETS => {
             with_acts(&[("hl", "column"), ("jk", "move")], ACTS, VIEW, &[])
         }
-        ViewId::USAGE if m.laid().0 as usize >= super::usage_board::BOARD_AT => {
-            with_acts(&[("jk", "tab or service")], ACTS, VIEW, filter)
-        }
+
         _ => with_acts(&[("jk", "move")], ACTS, VIEW, filter),
     }
 }
@@ -5852,10 +5850,6 @@ pub(super) fn body(
                         board(v, columns, cols, room, m, theme, top, lines, hits);
                     }
                 }
-            } else if v.id == ViewId::USAGE
-                && cols >= super::usage_board::BOARD_AT
-                && super::usage_board::board(v, m, cols, rows, lines, hits, meters)
-            {
             } else if super::inbox_board::shown(v) {
                 super::inbox_board::board(v, cols, rows, m, lines, hits, meters);
             } else if super::reopen_board::shown(v) {
@@ -7110,7 +7104,7 @@ pub(crate) mod tests {
                 ViewId::INBOX,
                 ViewId::LANDING,
                 crate::usage::resources_view::ID,
-                ViewId::USAGE,
+                crate::usage::usage_view::ID,
                 ViewId::WORK_MAP,
                 ViewId::CI,
                 ViewId::PRS,
@@ -9741,7 +9735,11 @@ pub(crate) mod tests {
         let items = charts::items(base, &model);
         let mut m = mission(
             Vec::new(),
-            vec![list_view(ViewId::USAGE, "Usage", items.clone())],
+            vec![list_view(
+                crate::usage::usage_view::ID,
+                "Usage",
+                items.clone(),
+            )],
         );
         m.view = 1;
         m.size = (160, 40);

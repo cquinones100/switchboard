@@ -96,7 +96,7 @@ pub mod settings_board;
 pub mod slack_board;
 pub mod summary;
 pub mod text_box;
-pub mod usage_board;
+
 pub mod view_acts;
 pub mod view_text;
 pub mod views;
@@ -1138,7 +1138,7 @@ impl Mission {
             return Vec::new();
         }
         let kind = |item: &crate::items::Item| -> Option<String> {
-            if view.id == ViewId::USAGE {
+            if view.id == crate::usage::usage_view::ID {
                 return item.id.split_once(':').map(|(kind, _)| kind.to_string());
             }
             if inbox_board::shown(view) {
@@ -1317,7 +1317,7 @@ impl Mission {
     /// out, as today's board leaves them (the week's board and the plain
     /// list show them).
     pub fn week_only_hidden(&self) -> bool {
-        !self.usage_week && self.laid().0 as usize >= usage_board::BOARD_AT
+        !self.usage_week && self.laid().0 as usize >= crate::usage::usage_view::BOARD_AT
     }
 
     /// The view in front as back and forward know it (`View::slug`, the

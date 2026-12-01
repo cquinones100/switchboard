@@ -83,8 +83,9 @@ pub trait MissionView: Sync {
     fn grouped(&self) -> bool {
         false
     }
-    /// Whether it is drawn as its board rather than the plain list, on a
-    /// main area `cols` wide.
+    /// Whether it is drawn as a board that shows where it is by the row
+    /// chosen (the group of the chosen key), on a main area `cols` wide:
+    /// shown at once beside another view, it keeps that row.
     fn boarded(&self, _v: &View, _m: &Mission, _cols: usize) -> bool {
         false
     }
@@ -169,6 +170,7 @@ pub fn all() -> &'static [&'static dyn MissionView] {
         #[cfg(feature = "routines")]
         &crate::routines::mission_view::RoutinesView,
         &crate::usage::resources_view::ResourcesView,
+        &crate::usage::usage_view::UsageView,
         &super::keys_view::KeysView,
     ]
 }

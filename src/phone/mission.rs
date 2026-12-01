@@ -208,7 +208,7 @@ impl Server {
         let out: Vec<Value> = shown
             .iter()
             .map(|v| {
-                if v.id == ViewId::USAGE {
+                if v.id == crate::usage::usage_view::ID {
                     return views::usage_json(v, now, &pane_of);
                 }
                 let options = |item: &Item| {
@@ -310,7 +310,7 @@ impl Server {
             return answer(reply, Reply::fail(GONE));
         };
         // Usage only shows on the phone.
-        if view.id == ViewId::USAGE {
+        if view.id == crate::usage::usage_view::ID {
             return answer(
                 reply,
                 Reply::fail("Nothing on the Usage view acts from the phone."),

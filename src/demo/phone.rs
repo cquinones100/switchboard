@@ -1383,7 +1383,7 @@ fn usage(now_ms: i64) -> Value {
         ..Model::default()
     };
     let view = View {
-        id: ViewId::USAGE,
+        id: crate::usage::usage_view::ID,
         title: "Usage".into(),
         data: ViewData {
             items: charts::items(vec![Item::new("spent", "$14.20 today")], &model),

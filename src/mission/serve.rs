@@ -193,8 +193,7 @@ enum ViewAct {
     Whole(super::view_acts::Whole),
     /// The Notifications view narrowed to a kind, by its key (1 all).
     Kind(usize),
-    /// The Usage view between today and this week.
-    UsageWeek,
+
     /// A file opened in your editor: the Settings view's.
     EditFile(PathBuf, String),
     /// Autopilot's own menu.
@@ -1490,7 +1489,6 @@ impl Server {
                 *id,
                 ViewId::AUTOPILOT
                     | ViewId::CI
-                    | ViewId::USAGE
                     | ViewId::REMINDERS
                     | ViewId::LANDING
                     | ViewId::REOPEN
@@ -1795,9 +1793,6 @@ impl Server {
         for id in shown_ids {
             match id {
                 id if let Some(own) = mission_view::of(id) => own.while_shown(self),
-                ViewId::USAGE => {
-                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Usage))
-                }
 
                 ViewId::REOPEN => {
                     self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
@@ -2117,15 +2112,6 @@ impl Server {
                 let loaded = views::loaded(&d);
                 out.push(view(id, title, d, loaded));
             }
-        }
-        if on(ViewKind::Usage.setting()) {
-            let mut d = self.part::<crate::usage::Usage>().view(ViewKind::Usage);
-            d.empty = Some(
-                "No Claude session has reported its usage yet today: each one does as its statusline draws."
-                    .into(),
-            );
-            let loaded = views::loaded(&d);
-            out.push(view(ViewId::USAGE, ViewKind::Usage.title(), d, loaded));
         }
 
         let own = self.mission_own();
@@ -3931,13 +3917,7 @@ impl Server {
         {
             return;
         }
-        if view.id == ViewId::USAGE
-            && item.data.get("tab_key").is_some()
-            && !matches!(item.target, Target::Tab(t) if self.tabs.contains_key(&t))
-        {
-            self.say(Some(client), "That tab has closed.");
-            return;
-        }
+
         // The CI view's menu is for the failed check chosen under its PR.
         let item = match m.chosen_check() {
             Some(n) if view.id == ViewId::CI => with_check(item, n),
@@ -4137,14 +4117,6 @@ impl Server {
                     }
                 }
             }
-            Some(ViewId::USAGE) => add(
-                if m.usage_week {
-                    "Show today"
-                } else {
-                    "Show this week"
-                },
-                ViewAct::UsageWeek,
-            ),
 
             Some(ViewId::SETTINGS) => {
                 let (dir, file) = settings_file_of(m.chosen_item());
@@ -4468,10 +4440,7 @@ impl Server {
         };
         match act {
             ViewAct::Kind(key) => choose_kind(&mut m, key),
-            ViewAct::UsageWeek => {
-                m.usage_week = !m.usage_week;
-                settle(&mut m);
-            }
+
             ViewAct::ReopenKind(kind) => {
                 m.reopen_kind = kind;
                 m.cursor = 0;
@@ -8405,7 +8374,7 @@ fn repos_label_chosen(m: &Mission) -> bool {
     })
 }
 
-fn settle(m: &mut Mission) {
+pub(crate) fn settle(m: &mut Mission) {
     let Some(view) = m
         .current()
         .filter(|v| views::grouped(&v.id) || m.grid.is_some())
@@ -9048,7 +9017,7 @@ fn move_focus(m: &mut Mission, by: isize) {
             let item = v.data.items.get(i as usize);
             (views::grouped(&v.id)
                 && item.is_some_and(|it| views::is_header(it) && !views::is_summary(it)))
-                || ((v.id == ViewId::USAGE || m.grid.is_some())
+                || ((v.id == crate::usage::usage_view::ID || m.grid.is_some())
                     && item.is_some_and(|i| m.passes_over(i)))
         })
     };
@@ -9673,7 +9642,7 @@ mod tests {
     fn usage_sections() -> Mission {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let usage = View {
-            id: ViewId::USAGE,
+            id: crate::usage::usage_view::ID,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![
@@ -9955,7 +9924,7 @@ mod tests {
     fn shift_tab_passes_over_the_usage_rows_the_cursor_does() {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let usage = View {
-            id: ViewId::USAGE,
+            id: crate::usage::usage_view::ID,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![
@@ -10890,7 +10859,7 @@ mod tests {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let row = |id: &str| Item::new(id, id);
         let view = View {
-            id: ViewId::USAGE,
+            id: crate::usage::usage_view::ID,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![

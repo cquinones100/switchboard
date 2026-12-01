@@ -38,7 +38,7 @@ pub const SHOWN: [ViewId; 6] = [
     ViewId::PRS,
     ViewId::CI,
     ViewId::NOTIFICATIONS,
-    ViewId::USAGE,
+    crate::usage::usage_view::ID,
 ];
 
 /// How many of today's tabs by spend the Usage view lists.
@@ -657,7 +657,7 @@ mod tests {
         let items = charts::items(vec![Item::new("spent", "$14.20 today")], &model);
         View {
             loaded: true,
-            ..view(ViewId::USAGE, items)
+            ..view(crate::usage::usage_view::ID, items)
         }
     }
 
@@ -723,7 +723,7 @@ mod tests {
         assert_eq!(limits[2]["tone"], "passed");
         let loading = View {
             loaded: false,
-            ..view(ViewId::USAGE, Vec::new())
+            ..view(crate::usage::usage_view::ID, Vec::new())
         };
         let u = usage_json(&loading, 1_000, &none);
         assert_eq!(u["line"], "Loading…");

@@ -30,6 +30,7 @@ pub mod resources_view;
 pub mod serve;
 pub mod sessions;
 pub mod shots;
+pub mod usage_view;
 
 use std::collections::HashMap;
 use std::time::{Instant, SystemTime};

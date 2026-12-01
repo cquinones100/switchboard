@@ -69,7 +69,7 @@ impl ViewId {
     pub const AUTOPILOT: ViewId = ViewId("autopilot");
     pub const TICKETS: ViewId = ViewId("tickets");
     pub const INBOX: ViewId = ViewId("inbox");
-    pub const USAGE: ViewId = ViewId("usage");
+
     pub const SETTINGS: ViewId = ViewId("settings");
 
     /// A view's key, for a view of its own (`MissionView::id`).
@@ -188,7 +188,7 @@ impl ViewId {
         ViewId::TICKETS,
         ViewId::INBOX,
         crate::usage::resources_view::ID,
-        ViewId::USAGE,
+        crate::usage::usage_view::ID,
         super::keys_view::ID,
         ViewId::SETTINGS,
     ];
@@ -212,7 +212,7 @@ impl ViewId {
             ViewId::AUTOPILOT => "Autopilot",
             ViewId::TICKETS => "Tickets",
             ViewId::INBOX => "Inbox",
-            ViewId::USAGE => "Usage",
+
             ViewId::SETTINGS => "Settings",
             id => id.plugin_name().unwrap_or(id.0),
         }
@@ -264,7 +264,6 @@ impl ViewId {
             ViewId::AUTOPILOT => "the note autopilot works, a card for each item",
             ViewId::TICKETS => "your Linear issues by state",
             ViewId::INBOX => "your unread Linear mentions, comments and assignments",
-            ViewId::USAGE => "today's Claude spend and the rate limits",
 
             ViewId::SETTINGS => "turn the workspace's options on and off",
             _ => "a sidebar plugin's view",
@@ -312,9 +311,6 @@ impl ViewId {
             ViewId::INBOX => {
                 "Newest first, each in the sidebar's notifications too; status changes are left out. Enter offers what the Tickets board does, and marks it read in Linear. Needs Linear; Settings' \"Inbox\" (view_inbox)."
             }
-            ViewId::USAGE => {
-                "Spend at API prices as Claude Code estimates it, interactive sessions only, and when each limit resets; below, today's requests to services outside the computer, then each open Claude session's context, model and age, the fullest first. Settings' \"Usage\" (usage)."
-            }
 
             ViewId::SETTINGS => {
                 "The same as M-p's \"Settings\": every option under its category, then your own files' settings."
@@ -342,7 +338,6 @@ impl ViewId {
             ViewId::AUTOPILOT => &["mission", "autopilot"],
             ViewId::TICKETS => &["mission", "linear", "ticket"],
             ViewId::INBOX => &["mission", "linear", "inbox"],
-            ViewId::USAGE => &["mission", "claude", "usage", "cost"],
 
             ViewId::SETTINGS => &["mission", "settings"],
             _ => &["mission", "plugin"],
@@ -387,7 +382,7 @@ fn place(id: &ViewId) -> (Group, u8) {
         ViewId::SLACK => (Group::Day, 2),
         ViewId::INBOX => (Group::Day, 3),
         ViewId::NOTIFICATIONS => (Group::Day, 4),
-        ViewId::USAGE => (Group::System, 0),
+
         ViewId::SETTINGS => (Group::System, 2),
 
         _ => (Group::System, 4),
@@ -481,7 +476,6 @@ pub fn grouped(id: &ViewId) -> bool {
                 | ViewId::AUTOPILOT
                 | ViewId::CI
                 | ViewId::NOTIFICATIONS
-                | ViewId::USAGE
                 | ViewId::REOPEN
         )
 }
@@ -1539,7 +1533,7 @@ pub fn count_words(view: Option<&View>, tabs: usize) -> String {
             format!("{new} new")
         }
         ViewId::INBOX => format!("{} unread", items.len()),
-        ViewId::USAGE => {
+        crate::usage::usage_view::ID => {
             let spent = crate::usage::charts::model_of(items).map_or(0.0, |m| m.today.total);
             format!("${spent:.2} today")
         }
@@ -1650,7 +1644,7 @@ mod tests {
             ..Default::default()
         };
         let usage = view(
-            ViewId::USAGE,
+            crate::usage::usage_view::ID,
             vec![Item::new("spent", "Spent today").data(json!({ "model": model }))],
         );
         assert_eq!(count_words(Some(&usage), 0), "$8.41 today");
