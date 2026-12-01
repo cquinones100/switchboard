@@ -57,6 +57,7 @@ fn page_options() -> app::Options {
         menu_mouse: false,
         pointer: false,
         resize: false,
+        side_by_side: on(settings::Key::DIFF_SIDE_BY_SIDE),
     }
 }
 

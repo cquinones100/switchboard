@@ -216,6 +216,10 @@ pub struct Options {
     /// keys set it, and the width kept is the one it opens at
     /// (diff_list_resize); off, it is `LIST_WIDTH`.
     pub resize: bool,
+    /// The reading column and the talk's Steps and Code draw a change
+    /// side by side where they are `SIDE_BY_SIDE` wide (diff_side_by_side);
+    /// off, removed over added however wide.
+    pub side_by_side: bool,
 }
 
 impl Options {
@@ -244,6 +248,7 @@ impl Options {
             keep: true,
             menu_mouse: on("menu_mouse"),
             resize: on("diff_list_resize"),
+            side_by_side: on("diff_side_by_side"),
             haiku: true,
             server: host().in_pane(),
             clipboard: true,
@@ -5287,6 +5292,7 @@ mod tests {
             menu_mouse: true,
             pointer: false,
             resize: true,
+            side_by_side: true,
         }
     }
 
@@ -8254,7 +8260,8 @@ mod tests {
                 .trim_start()
                 .starts_with("◀ the count every step")
         );
-        // Wide enough, beside it.
+        // Wide enough, beside it, with the hunk removed over added.
+        app.opts.side_by_side = false;
         app.resize(200, 40);
         let shown = screen(&mut app);
         let line = line_with(&shown, "pub fn count_signups() -> usize {");
@@ -8636,6 +8643,83 @@ mod tests {
         assert!(shown[row].contains("1 - fn  spaced"), "{}", shown[row]);
         assert!(shown[row + 1].contains("1 + fn spaced"));
         assert!(shown[row + 1].contains("fn spaced() {}"));
+    }
+
+    #[test]
+    fn a_talk_s_hunks_are_side_by_side_their_lit_lines_lit_and_each_note_under_its_line() {
+        let mut app = talk_app();
+        app.resize(170, 40);
+        key(&mut app, KeyCode::Right);
+        key(&mut app, KeyCode::Right);
+        assert_eq!((app.talker.zoom, app.talk_page()), (talk::Zoom::Steps, 2));
+        let chosen = Surface::Chosen.color(&app.theme());
+        for zoom in [talk::Zoom::Steps, talk::Zoom::Code] {
+            assert_eq!(app.talker.zoom, zoom);
+            let shown = screen(&mut app);
+            // The new file at the right of the divide, its note on a row
+            // of its own under it.
+            let line = line_with(&shown, "pub fn count_signups() -> usize {");
+            // The hunk's divide, after the flow's edge at Steps.
+            let flow = usize::from(zoom == talk::Zoom::Steps);
+            let divide = shown[line].rfind('│').unwrap();
+            assert_eq!(shown[line].matches('│').count(), flow + 1, "{zoom:?}");
+            assert!(shown[line].find("pub fn count_signups").unwrap() > divide);
+            assert!(!shown[line].contains("◀"));
+            assert!(
+                shown[line + 1].contains("       ◀ the count every step"),
+                "{zoom:?}: {}",
+                shown[line + 1]
+            );
+            press(&mut app, "+");
+        }
+        // Code's test, its case lit and its note under it.
+        let shown = screen(&mut app);
+        let test = line_with(&shown, "the example's test");
+        let case = test + 1 + line_with(&shown[test + 1..], "fn counts() {");
+        assert_eq!(shown[case].matches('│').count(), 1);
+        assert!(shown[case + 1].contains("◀ event 42, in and out"));
+        assert!(!shown[case].contains("◀"));
+        let x = shown[case].find("fn counts").unwrap();
+        let x = shown[case][..x].chars().count() as u16;
+        assert_eq!(draw(&mut app)[(x, case as u16)].bg, chosen);
+    }
+
+    #[test]
+    fn with_diff_side_by_side_off_every_mode_draws_removed_over_added() {
+        let mut app = talk_app();
+        app.opts.side_by_side = false;
+        app.resize(170, 40);
+        key(&mut app, KeyCode::Right);
+        key(&mut app, KeyCode::Right);
+        for zoom in [talk::Zoom::Steps, talk::Zoom::Code] {
+            assert_eq!(app.talker.zoom, zoom);
+            let shown = screen(&mut app);
+            let line = line_with(&shown, "pub fn count_signups() -> usize {");
+            assert!(
+                shown[line].contains("1 + pub fn count_signups"),
+                "{}",
+                shown[line]
+            );
+            let flow = usize::from(zoom == talk::Zoom::Steps);
+            assert_eq!(
+                shown[line].matches('│').count(),
+                flow,
+                "the flow's edge alone"
+            );
+            press(&mut app, "+");
+        }
+        // The column reading the story too.
+        let mut app = map_app_with(Options {
+            side_by_side: false,
+            ..opts()
+        });
+        app.cols = 170;
+        app.relay();
+        app.go_to_section(5);
+        let shown = screen(&mut app);
+        let row = line_with(&shown, "fn  spaced() {}");
+        assert!(shown[row].contains("1 - fn  spaced"), "{}", shown[row]);
+        assert!(shown[row + 1].contains("1 + fn spaced"));
     }
 
     #[test]

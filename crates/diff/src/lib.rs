@@ -157,6 +157,11 @@ pub fn manifest() -> Manifest {
                     "Resize the diff's file list",
                     "A drag of M-d's file list's right edge, lit under the mouse, or the pane resize keys (C-M-S-h and C-M-S-l) while the list has the keys, gives the list a width of its own, from 24 columns to half the diff's width, which every diff opens at after, E going between it and the longest path; the diff's menu (m, or a right click) has \"Use the file list's default width\". Off, the list takes the width it had before (30 columns, or its longest path with diff_list_wide and E), its edge takes no drag and the pane resize keys move the pane's divider",
                 ),
+            Setting::new("diff_side_by_side", true)
+                .said(
+                    "Diff side by side",
+                    "M-d draws a change side by side, the old lines at the left and the new beside them, wherever its column is at least 121 columns wide: in the story read down one column and in the talk's Steps and Code zooms, a step's lit lines lit on both sides and each margin note on a row under its line; off, they draw every change removed over added. Narrower, a change is always removed over added; the files view shows the old side and the new either way",
+                ),
             Setting::new("diff_beside_share", json!("75"))
                 .said(
                     "Diff's share in the side panel",

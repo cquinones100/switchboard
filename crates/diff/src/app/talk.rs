@@ -1717,7 +1717,9 @@ impl App {
     /// A hunk's rows: its lines numbered and marked on their surface, a
     /// line's margin note right of it (`◀` and the note) where the pane
     /// holds both, else on a row of its own under the line; the lines
-    /// `lit` on the chosen surface.
+    /// `lit` on the chosen surface. Side by side, as the reading column
+    /// shows a change, where diff_side_by_side is on and the pane has room,
+    /// each note on a row of its own under its line's, across both sides.
     #[allow(clippy::too_many_arguments)]
     fn hunk_rows(
         &self,
@@ -1736,6 +1738,68 @@ impl App {
             .get(&reading::hunk_key(path, lines))
             .and_then(Option::as_ref);
         const LEAD: usize = 7;
+        let note_rows = |note: &str| {
+            wrap(note, cols.saturating_sub(LEAD + 2).max(10))
+                .into_iter()
+                .enumerate()
+                .map(|(j, line)| {
+                    TRow::of(vec![
+                        Span::raw(" ".repeat(LEAD)),
+                        Span::styled(if j == 0 { "◀ " } else { "  " }, Tone::Accent.bold(theme)),
+                        Span::styled(line, Tone::Dim.style(theme)),
+                    ])
+                })
+                .collect::<Vec<_>>()
+        };
+        if self.opts.side_by_side && cols >= reading::SIDE_BY_SIDE {
+            // A line's place on its sides: the old's number for a line
+            // removed, the new's for one added, both for one kept.
+            let at = |i: usize| {
+                let (mark, _, old, new) = &lines[i];
+                let old = old.filter(|_| *mark != '+').map(|o| (false, o));
+                let new = new.filter(|_| *mark != '-').map(|n| (true, n));
+                old.into_iter().chain(new)
+            };
+            let lit: Vec<(bool, usize)> = lit
+                .map(|(a, b)| {
+                    (a..=b.min(lines.len().saturating_sub(1)))
+                        .flat_map(at)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (from, to) = (window.0.min(lines.len()), window.1.min(lines.len()));
+            let shown = &lines[from..to];
+            let shown_colors = colors.map(|c| &c[from.min(c.len())..to.min(c.len())]);
+            let sides =
+                reading::side_by_side(shown, shown_colors, &lit, cols, self.palette(), theme);
+            let holds = |row: &(Vec<Span<'static>>, Option<usize>, Option<usize>),
+                         place: (bool, usize)| {
+                match place {
+                    (true, n) => row.1 == Some(n),
+                    (false, o) => row.2 == Some(o),
+                }
+            };
+            // Each note under the last row holding its line.
+            let mut under: Vec<Vec<&str>> = vec![Vec::new(); sides.len()];
+            for (i, note) in notes {
+                if !(from..to).contains(i) {
+                    continue;
+                }
+                if let Some(place) = at(*i).next()
+                    && let Some(last) = sides.iter().rposition(|row| holds(row, place))
+                {
+                    under[last].push(note);
+                }
+            }
+            let mut rows = Vec::new();
+            for ((spans, ..), notes) in sides.into_iter().zip(under) {
+                rows.push(TRow::of(spans));
+                for note in notes {
+                    rows.extend(note_rows(note));
+                }
+            }
+            return rows;
+        }
         let longest = lines
             .iter()
             .map(|(_, t, ..)| width(&t.replace('\t', "    ")))
@@ -1829,16 +1893,7 @@ impl App {
                 rows.push(TRow::of(spans));
             }
             if let Some(note) = note.filter(|n| !beside(n)) {
-                for (j, line) in wrap(note, cols.saturating_sub(LEAD + 2).max(10))
-                    .into_iter()
-                    .enumerate()
-                {
-                    rows.push(TRow::of(vec![
-                        Span::raw(" ".repeat(LEAD)),
-                        Span::styled(if j == 0 { "◀ " } else { "  " }, Tone::Accent.bold(theme)),
-                        Span::styled(line, Tone::Dim.style(theme)),
-                    ]));
-                }
+                rows.extend(note_rows(note));
             }
         }
         rows

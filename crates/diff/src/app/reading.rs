@@ -235,7 +235,7 @@ type OutlineRow = (Vec<Span<'static>>, Option<usize>);
 
 /// The column's width from which a change is shown side by side: each
 /// side at least 60 columns, as boards 144 and 145 say.
-const SIDE_BY_SIDE: usize = 121;
+pub(super) const SIDE_BY_SIDE: usize = 121;
 /// The widest a page's prose is laid out, its changes under it taking the
 /// column's whole width.
 pub(super) const PROSE: usize = 88;
@@ -426,11 +426,13 @@ pub(super) fn colored_spans(
 /// a line only one side has facing a gap, a long line going on in rows
 /// under it, the code in its `colors` where they are known. Each row with
 /// the new and the old line it is at; a missing newline at the end said
-/// under its line, across both.
+/// under its line, across both. The lines `lit` names (the new side's
+/// or the old's, by number) are on the chosen surface instead.
 #[allow(clippy::type_complexity)]
-fn side_by_side(
+pub(super) fn side_by_side(
     lines: &[HunkLine],
-    colors: Option<&HunkColors>,
+    colors: Option<&[(Option<Vec<Hl>>, Option<Vec<Hl>>)]>,
+    lit: &[(bool, usize)],
     cols: usize,
     (old_bg, old_word, new_bg, new_word): (
         ratatui::style::Color,
@@ -531,6 +533,20 @@ fn side_by_side(
             Kind::Changed => (old_bg, new_bg),
             Kind::Removed => (old_bg, sunken),
             Kind::Added => (sunken, new_bg),
+        };
+        let chosen = Surface::Chosen.color(theme);
+        let is_lit = |new_side: bool, at: Option<usize>, side: &[(usize, String, Colors)]| {
+            at.is_some_and(|i| lit.contains(&(new_side, side[i].0)))
+        };
+        let left_bg = if is_lit(false, row.old, &old) {
+            chosen
+        } else {
+            left_bg
+        };
+        let right_bg = if is_lit(true, row.new, &new) {
+            chosen
+        } else {
+            right_bg
         };
         let left_line = row.old.map(|i| {
             let (number, text, colors) = &old[i];
@@ -2443,23 +2459,29 @@ impl App {
                     .and_then(Option::as_ref);
                 // Side by side where the column has room, as Files mode
                 // shows a change; one column, removed over added, where not.
-                if cols >= SIDE_BY_SIDE {
+                let wide = self.opts.side_by_side && cols >= SIDE_BY_SIDE;
+                if wide {
                     let target = |new: Option<usize>, old: Option<usize>| Does::Change {
                         path: path.clone(),
                         run: hunk.run,
                         new,
                         old,
                     };
-                    for (spans, new, old) in
-                        side_by_side(&lines, colors, cols, self.palette(), theme)
-                    {
+                    for (spans, new, old) in side_by_side(
+                        &lines,
+                        colors.map(Vec::as_slice),
+                        &[],
+                        cols,
+                        self.palette(),
+                        theme,
+                    ) {
                         rows.push(Row {
                             does: target(new, old),
                             ..plain(spans)
                         });
                     }
                 }
-                let narrow = lines.iter().enumerate().filter(|_| cols < SIDE_BY_SIDE);
+                let narrow = lines.iter().enumerate().filter(|_| !wide);
                 for (i, (mark, line, old, new)) in narrow {
                     let (mark, old, new) = (*mark, *old, *new);
                     if mark == '\\' {
@@ -3501,6 +3523,31 @@ mod tests {
         let colors = hunk_colors("bin/deploy", "bin/deploy", &added).expect("known by its shebang");
         assert!(colors.iter().all(|(o, n)| o.is_none() && n.is_some()));
         assert!(colors[1].1.as_ref().is_some_and(|runs| !runs.is_empty()));
+    }
+
+    #[test]
+    fn a_line_lit_side_by_side_is_lit_on_both_its_sides() {
+        let theme = switchboard_ui::Theme::DARK;
+        let lines: Vec<HunkLine> = vec![
+            ('-', "let a = 1;".into(), Some(4), None),
+            ('+', "let a = 2;".into(), None, Some(4)),
+            (' ', "done();".into(), Some(5), Some(5)),
+        ];
+        use ratatui::style::Color;
+        let palette = (Color::Red, Color::Red, Color::Green, Color::Green);
+        let chosen = Surface::Chosen.color(&theme);
+        let rows = side_by_side(&lines, None, &[(false, 4), (true, 4)], 130, palette, &theme);
+        // The changed line on one row: the old at the left, the new at the
+        // right, both on the chosen surface; the kept line under it isn't.
+        let (spans, new, old) = &rows[0];
+        assert_eq!((*new, *old), (Some(4), Some(4)));
+        let divide = spans.iter().position(|s| s.content == "│").unwrap();
+        // Each side's number, and the words that didn't change, on it.
+        assert_eq!(spans[0].style.bg, Some(chosen));
+        assert_eq!(spans[divide + 1].style.bg, Some(chosen));
+        assert_eq!(spans[1].content, "let a = ");
+        assert_eq!(spans[1].style.bg, Some(chosen));
+        assert!(rows[1].0.iter().all(|s| s.style.bg != Some(chosen)));
     }
 
     #[test]

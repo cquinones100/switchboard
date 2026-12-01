@@ -63,6 +63,7 @@ The first line of the screen is its header: its name, the repository and what th
 | Open the diff on what changes | `diff_story_map` | on |
 | Open the diff as a talk | `diff_story_talk` | on |
 | Uncommitted changes in M-d | `diff_uncommitted` | on |
+| Diff side by side | `diff_side_by_side` | on |
 | Diff file list wide | `diff_list_wide` | on |
 | Check for a newer switchboard-diff | `diff_update_check` | on |
 
