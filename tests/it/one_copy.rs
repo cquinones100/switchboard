@@ -327,54 +327,32 @@ fn part_actions(files: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// The statements of `Event::Tick`'s arm in the server but `parts_tick`.
+/// The statements of `Event::Tick`'s arm in the server but `parts_tick`,
+/// comments aside: a block ends at its brace, one expression at its first
+/// comma outside brackets (or the match's own brace).
 fn tick_calls(files: &[(String, String)]) -> Vec<String> {
     let Some((_, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
         return Vec::new();
     };
+    let text = Regex::new(r"(?s)//[^\n]*|/\*.*?\*/")
+        .unwrap()
+        .replace_all(text, "");
     let Some(start) = text.find("Event::Tick =>") else {
         return Vec::new();
     };
     let arm = text[start + "Event::Tick =>".len()..].trim_start();
-    // An arm of one expression ends at its first comma outside brackets,
-    // comments aside, a block at its brace.
-    let Some(body) = arm.strip_prefix('{') else {
-        let arm = Regex::new(r"//[^\n]*").unwrap().replace_all(arm, "");
-        let mut depth = 0;
-        let end = arm
-            .char_indices()
-            .find(|&(_, c)| {
-                depth += match c {
-                    '(' | '[' | '{' => 1,
-                    ')' | ']' | '}' => -1,
-                    _ => 0,
-                };
-                c == ',' && depth == 0
-            })
-            .map_or(arm.len(), |(i, _)| i);
-        return calls_but_parts_tick(&arm[..end]);
-    };
-    let mut depth = 1;
-    let end = body
-        .char_indices()
-        .find(|&(_, c)| {
-            depth += match c {
-                '{' => 1,
-                '}' => -1,
-                _ => 0,
-            };
-            depth == 0
-        })
-        .map_or(body.len(), |(i, _)| i);
-    calls_but_parts_tick(&body[..end])
-}
-
-/// The statements of an arm's body but `self.parts_tick()`.
-fn calls_but_parts_tick(body: &str) -> Vec<String> {
+    let mut depth = 0;
+    let end = arm.char_indices().find(|&(_, c)| {
+        depth += match c {
+            '(' | '[' | '{' => 1,
+            ')' | ']' | '}' => -1,
+            _ => 0,
+        };
+        depth < 0 || depth == 0 && (c == ',' || c == '}')
+    });
+    let arm = &arm[..end.map_or(arm.len(), |(i, _)| i)];
     let space = Regex::new(r"\s+").unwrap();
-    let comment = Regex::new(r"//[^\n]*").unwrap();
-    comment
-        .replace_all(body, "")
+    arm.trim_start_matches('{')
         .split(';')
         .map(|s| space.replace_all(s.trim(), " ").into_owned())
         .filter(|s| !s.is_empty() && s != "self.parts_tick()")
@@ -602,15 +580,14 @@ fn a_new_copy_fails() {
         tick_calls(&files),
         ["self.thing_tick()", "other::tick(self)"]
     );
-    let one_expression = |arm: &str| {
-        let server = format!(
-            "match event {{\n    Event::Tick => {arm}\n    Event::Quit => self.quit(),\n}}"
-        );
+    let arm = |arm: &str| {
+        let server =
+            format!("// Event::Tick => self.parts_tick(),\nEvent::Tick => {arm}\nQuit => x,");
         tick_calls(&[("src/mux/server.rs".to_string(), server)])
     };
-    assert!(one_expression("self.parts_tick(), // the parts").is_empty());
+    assert!(arm("self.parts_tick() /* the parts */, // the parts").is_empty());
     assert_eq!(
-        one_expression("self.thing_tick(), // the thing"),
+        arm("self.thing_tick(), // the thing"),
         ["self.thing_tick()"]
     );
     assert_eq!(
