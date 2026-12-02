@@ -410,11 +410,6 @@ pub trait MissionView: Sync {
     fn list_rows(&self, _shown: &[&Item], _cols: usize) -> Option<ListRows> {
         None
     }
-    /// What a row of its plain list says after its title, where not its
-    /// detail.
-    fn row_detail(&self, _item: &Item) -> Option<String> {
-        None
-    }
     /// How many keycaps of its own it shows over its rows (the
     /// Notifications view's kinds), keyed from 1, each a Tab stop and a
     /// click (`Spot::Kind`).

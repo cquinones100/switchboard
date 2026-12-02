@@ -47,6 +47,8 @@ pub const ID: ViewId = ViewId::new("reopen");
 pub const MERGED_OPEN: &str = "reopen";
 
 /// Its `m` menu's options: only tabs, only sessions, both.
+/// The merged worktrees' row's Show them or Hide them.
+const SHOW_MERGED: &str = "show-merged";
 const TABS: &str = "tabs";
 const SESSIONS: &str = "sessions";
 const BOTH: &str = "both";
@@ -214,7 +216,17 @@ impl MissionView for ReopenView {
         reopen_choices(item)
     }
 
-    fn act(&self, _s: &mut Server, _client: ClientId, _item: &str, _act: &str) -> Option<String> {
+    /// The merged worktrees' row shown or folded.
+    fn act(&self, s: &mut Server, client: ClientId, _item: &str, act: &str) -> Option<String> {
+        if act != SHOW_MERGED {
+            return None;
+        }
+        let mut m = s.take_mission(client)?;
+        m.folds.merged(MERGED_OPEN);
+        m.taken_at = None;
+        s.put_mission(client, m);
+        s.mission_prepare(client);
+        s.mission_redraw();
         None
     }
 
@@ -411,7 +423,15 @@ fn reopen_choices(item: &Item) -> Vec<Choice> {
             } else {
                 "Show them"
             };
-            out.push(choice('s', label, Do::ShowMerged));
+            out.push(choice(
+                's',
+                label,
+                Do::View {
+                    view: ID,
+                    item: item.id.clone(),
+                    act: SHOW_MERGED,
+                },
+            ));
             let n = trees.len();
             let label = if n == 1 {
                 "Remove it…".to_string()

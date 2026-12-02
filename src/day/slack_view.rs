@@ -144,7 +144,7 @@ impl MissionView for SlackView {
             .and_then(|b| *b);
         let to = m.current().and_then(|v| {
             let items = &v.data.items;
-            let opened = m.fresh || !m.slack_was_shown;
+            let opened = m.fresh == Some(ID) || !m.slack_was_shown;
             match &before {
                 _ if opened => Some(slack_board::section_step(items, m.cursor, 0)),
                 None => Some(slack_board::section_step(items, m.cursor, 0)),

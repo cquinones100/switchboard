@@ -980,9 +980,17 @@ pub(crate) fn list(
             }
             continue;
         }
-        let detail = own
-            .and_then(|own| own.row_detail(item))
-            .unwrap_or_else(|| item.detail.clone());
+        // A kept notification says what it led to and whether the sidebar
+        // still shows it in its detail's place, a shape any row takes by its
+        // data.
+        let detail = match super::history::notice_of(item) {
+            Some((sidebar, led_to)) => [led_to, sidebar]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
+            None => item.detail.clone(),
+        };
         row.put(item.title.clone(), name)
             .put("  ", Style::new())
             .put(detail, fg(theme.dim));

@@ -326,7 +326,6 @@ impl Server {
         }
         .filter(|at| m.grid_shown().iter().any(|(_, shown)| shown == at));
         if let Some(at) = shown_by_name {
-            m.fresh = matches!(how, Opening::View(_));
             show_view(&mut m, at);
             take_keys(&mut m);
             self.put_mission(client, m);
@@ -336,7 +335,13 @@ impl Server {
         m.scope = None;
         m.picker = false;
         m.cursor = 0;
-        m.fresh = matches!(how, Opening::View(_));
+        m.fresh = match &how {
+            Opening::View(key) => mission_view::all()
+                .iter()
+                .map(|own| own.id())
+                .find(|id| id.key() == key.as_str()),
+            _ => None,
+        };
         m.at_top = true;
         // The Landing view opens even with nothing landing, saying so.
         m.kept = staying()
@@ -972,7 +977,7 @@ impl Server {
         }
         let front = m.current().and_then(|v| mission_view::of(v.id));
         let follow = front.is_some_and(|own| own.after_prepare(&mut m, kept, chosen_found));
-        m.fresh = false;
+        m.fresh = None;
         m.settle_grid();
         fit_cursor(&mut m);
         if follow && let Some(own) = front {
@@ -3013,7 +3018,7 @@ impl Server {
                 if let Some(at) = m.grid_shown().first().map(|(_, at)| *at) {
                     m.view = at;
                     m.cursor = 0;
-                    m.fresh = true;
+                    m.fresh = m.current().map(|v| v.id);
                 }
             }
             (Outcome::Yes, Some(choice)) if choice.views.len() == 1 => {
@@ -3472,16 +3477,6 @@ impl Server {
                 self.with(|p: &mut crate::notes::serve::Notes, ctx| {
                     p.open_note(ctx, client, &note)
                 });
-            }
-            Do::ShowMerged => {
-                let Some(mut m) = self.take_mission(client) else {
-                    return;
-                };
-                m.folds.merged(crate::usage::reopen_view::MERGED_OPEN);
-                m.taken_at = None;
-                self.put_mission(client, m);
-                self.mission_prepare(client);
-                self.mission_redraw();
             }
             Do::RemoveWorktrees(dirs) => {
                 let n = dirs.len();
@@ -5443,7 +5438,7 @@ fn show_view(m: &mut Mission, to: usize) {
     }
     m.cursor = 0;
     // Brought to the front, even picked again while in front.
-    m.fresh = true;
+    m.fresh = m.current().map(|v| v.id);
     // Its newest chosen once its rows are taken (`fit_cursor`), which a
     // view not shown before has only counted.
     m.at_top = true;

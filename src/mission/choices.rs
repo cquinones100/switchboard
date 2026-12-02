@@ -152,8 +152,6 @@ pub enum Do {
     /// Worktrees removed together (Reopen's merged ones), asked first,
     /// naming each.
     RemoveWorktrees(Vec<PathBuf>),
-    /// Reopen's merged worktrees shown under their fold line, or folded.
-    ShowMerged,
     /// A closed tab's note opened in Notes, by its file name.
     OpenTabNote(String),
     /// A suggestion's menu.

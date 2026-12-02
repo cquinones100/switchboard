@@ -187,17 +187,6 @@ impl MissionView for NotificationsView {
         }))
     }
 
-    /// What a kept notification led to and whether the sidebar still shows
-    /// it.
-    fn row_detail(&self, item: &Item) -> Option<String> {
-        let (sidebar, led_to) = history::notice_of(item)?;
-        let said: Vec<_> = [led_to, sidebar]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect();
-        Some(said.join(" · "))
-    }
-
     /// The rows in place of the list's even with none.
     fn rows_when_empty(&self) -> bool {
         true

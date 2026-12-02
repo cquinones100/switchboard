@@ -559,10 +559,10 @@ pub struct Mission {
     /// Whether Slack was shown as the view was last put together, alone or
     /// among several, so that it is seen once it no longer shows.
     pub slack_was_shown: bool,
-    /// The view in front was just brought there, or opened by name while
-    /// in front, until the view is put together again: the Slack board
-    /// then opens its section at the newest row.
-    pub fresh: bool,
+    /// The view just brought to the front, or opened by name while in
+    /// front, until the view is put together again: the Slack board then
+    /// opens its section at the newest row.
+    pub fresh: Option<ViewId>,
     /// The Slack board's messages shown since it came to the front, by
     /// item ID: its sections show one at a time, so leaving marks only
     /// these seen while others were never shown; `None` while the board
@@ -670,7 +670,7 @@ impl Mission {
             cells: Vec::new(),
             cell_front: None,
             slack_was_shown: false,
-            fresh: false,
+            fresh: None,
             slack_viewed: Default::default(),
             slack_all: Default::default(),
             pane: None,
