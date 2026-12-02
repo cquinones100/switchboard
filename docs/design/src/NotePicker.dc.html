@@ -168,53 +168,67 @@ tint(35, 159, 1, 'D1');
 {
 // M-e IN A TAB WITH NO NOTE: "Which note is this tab's?" Every note, the most recently changed first, each with how long
 // ago it changed at the right. Above them, under SUGGESTED, at most three the tab is likely about (the note last shown
-// beside it, then notes naming its ticket or PR, sharing words with its name, or naming its repository), so Enter takes
-// the first; each is in its place below too. Keep whatever is open is last. The labels are never stopped on.
+// beside it, then notes naming its ticket or PR, sharing words with its name, or naming its repository), reached
+// with Down past the labels; each is in its place below too. Keep whatever is open is last. The labels are never stopped on.
+// First of all, under NEW NOTE and chosen as the list opens, a row naming a note for the tab (its name as the title shows
+// it, the PR number, a leading # and what a file name can't hold left out): Enter on it writes that note in the notes
+// directory's top folder, its first line # and the name, links it to the tab and brings Notes beside the tab on it. When
+// the top folder holds that note already (the file the store's naming gives the name), the row reads Open "<name>" and
+// links it, writing nothing. M-e and M-p's "Choose this tab's note" show the same list.
 const noteRow = (X, W, y, name, age, chosen) => { option(X, y, W, name, age, chosen); };
 {
 const X = 37, W = 59;
-box(X, 4, W, 27, 'Which note is this tab\'s? 1 planning');
+box(X, 4, W, 31, 'Which note is this tab\'s? 1 planning');
 input(X + 1, 6, W - 2, '', 'type to narrow', null);
 rule(X + 1, 7, W - 2);
-label(X + 2, 8, 'Suggested', 'd'); for (let i = X + 2; i < X + 11; i++) g[8][i].bg = 'E';
-noteRow(X, W, 9, 'Rust port notes', '3d', true);
-noteRow(X, W, 10, 'Switchboard Notes', '2h');
-noteRow(X, W, 11, 'Plans/Plan - Fork parity', '6d');
-label(X + 2, 13, 'Every note', 'd', 41, X + W - 3); for (let i = X + 2; i < X + W - 2; i++) g[13][i].bg = 'E';
-noteRow(X, W, 14, 'Standup notes from the spring', '12m');
-noteRow(X, W, 15, 'Switchboard Notes', '2h');
-noteRow(X, W, 16, 'Weekend Plans', '9h');
-noteRow(X, W, 17, 'Rust port notes', '3d');
-noteRow(X, W, 18, 'Plans/Plan - Fork parity', '6d');
-noteRow(X, W, 19, 'Standup', '3mo');
-noteRow(X, W, 20, 'Reading list', '2y');
-T(X + 4, 21, ['…', 'd', '', 'E']);
-noteRow(X, W, 22, 'Keep whatever is open', '');
-T(X + 2, 24, ['As it opens: Enter takes the first suggestion. Up from', 'd', '', 'E']);
-T(X + 2, 25, ['it goes round to Keep whatever is open, past the labels.', 'd', '', 'E']);
-T(X + 2, 26, ['Esc asks again next time.', 'd', '', 'E']);
-rule(X + 1, 28, W - 2);
-keys(X + 2, 29, [['↑↓', 'move'], ['↵', 'choose'], ['esc', 'close']]);
+label(X + 2, 8, 'New note', 'd'); for (let i = X + 2; i < X + 10; i++) g[8][i].bg = 'E';
+noteRow(X, W, 9, 'New note "planning"', '', true);
+label(X + 2, 11, 'Suggested', 'd'); for (let i = X + 2; i < X + 11; i++) g[11][i].bg = 'E';
+noteRow(X, W, 12, 'Rust port notes', '3d');
+noteRow(X, W, 13, 'Switchboard Notes', '2h');
+noteRow(X, W, 14, 'Plans/Plan - Fork parity', '6d');
+label(X + 2, 16, 'Every note', 'd', 41, X + W - 3); for (let i = X + 2; i < X + W - 2; i++) g[16][i].bg = 'E';
+noteRow(X, W, 17, 'Standup notes from the spring', '12m');
+noteRow(X, W, 18, 'Switchboard Notes', '2h');
+noteRow(X, W, 19, 'Weekend Plans', '9h');
+noteRow(X, W, 20, 'Rust port notes', '3d');
+noteRow(X, W, 21, 'Plans/Plan - Fork parity', '6d');
+noteRow(X, W, 22, 'Standup', '3mo');
+noteRow(X, W, 23, 'Reading list', '2y');
+T(X + 4, 24, ['…', 'd', '', 'E']);
+noteRow(X, W, 25, 'Keep whatever is open', '');
+T(X + 2, 27, ['As it opens: Enter makes the note named for the tab.', 'd', '', 'E']);
+T(X + 2, 28, ['Down past the labels to a suggestion; Up goes round to', 'd', '', 'E']);
+T(X + 2, 29, ['Keep whatever is open. Esc asks again next time.', 'd', '', 'E']);
+rule(X + 1, 32, W - 2);
+keys(X + 2, 33, [['↑↓', 'move'], ['↵', 'choose'], ['esc', 'close']]);
 }
 {
 // TYPING: the suggestions and their label go; the matches stay newest first, not best match first, so the note changed
 // today leads an old one whose name matches more tightly. Names holding what is typed as written come before those
-// matched only as letters scattered through them. An age is never matched.
+// matched only as letters scattered through them. An age is never matched. The new note's row follows what is typed and
+// stays first and chosen, whatever matches, so Enter on a name nobody has makes that note; when the top folder holds that
+// note (Standup.md for standup, whatever its case; Release- plan.md for Release: plan), it reads Open "<name>" and links
+// it. The count takes it in.
 const X = 99, W = 59;
-box(X, 4, W, 27, 'Which note is this tab\'s? 1 planning');
+box(X, 4, W, 31, 'Which note is this tab\'s? 1 planning');
 input(X + 1, 6, W - 2, 'standup', '', null);
-R(X + W - 3, 6, '3/41', 'd', '', '2');
+R(X + W - 3, 6, '4/42', 'd', '', '2');
 rule(X + 1, 7, W - 2);
+label(X + 2, 8, 'New note', 'd'); for (let i = X + 2; i < X + 10; i++) g[8][i].bg = 'E';
+noteRow(X, W, 9, 'Open "Standup"', '', true);
 const hit = (x, y, from, n, bg) => { for (let i = 0; i < n; i++) { const c = g[y][x + from + i]; g[y][x + from + i] = { c: c.c, fg: 'a', bg: bg, f: c.f }; } };
-noteRow(X, W, 8, 'Standup notes from the spring', '12m', true); hit(X + 4, 8, 0, 7, '4');
-noteRow(X, W, 9, 'Standup', '3mo'); hit(X + 4, 9, 0, 7, 'E');
-noteRow(X, W, 10, 'Sprint tasks and dev updates', '1h');
-for (const i of [0, 5, 8, 14, 15, 21, 22]) hit(X + 4, 10, i, 1, 'E');
+noteRow(X, W, 11, 'Standup notes from the spring', '12m'); hit(X + 4, 11, 0, 7, 'E');
+noteRow(X, W, 12, 'Standup', '3mo'); hit(X + 4, 12, 0, 7, 'E');
+noteRow(X, W, 13, 'Sprint tasks and dev updates', '1h');
+for (const i of [0, 5, 8, 14, 15, 21, 22]) hit(X + 4, 13, i, 1, 'E');
 T(X + 2, 24, ['Typed: no suggestions. Newest first among the names', 'd', '', 'E']);
 T(X + 2, 25, ['holding standup as written; a name matched only by', 'd', '', 'E']);
 T(X + 2, 26, ['scattered letters comes after them, however new.', 'd', '', 'E']);
-rule(X + 1, 28, W - 2);
-keys(X + 2, 29, [['↑↓', 'move'], ['↵', 'choose'], ['esc', 'close']]);
+T(X + 2, 28, ['The row follows what is typed, first and chosen: New', 'd', '', 'E']);
+T(X + 2, 29, ['note for a name nobody has, Open for Standup.md here.', 'd', '', 'E']);
+rule(X + 1, 32, W - 2);
+keys(X + 2, 33, [['↑↓', 'move'], ['↵', 'choose'], ['esc', 'close']]);
 }
 backdrop();
 }

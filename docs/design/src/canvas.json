@@ -518,7 +518,7 @@
       "page": "design"
     },
     "NotePicker.dc.html": {
-      "title": "126. Which note is this tab's (M-e with none): every note newest first with its age, at most three suggestions above under a label, and typing keeps the matches newest first, written matches before scattered ones",
+      "title": "126. Which note is this tab's (M-e with none): a new note named for the tab, or for what is typed, first and chosen, or Open when that note is there; every note newest first with its age, at most three suggestions above under a label, and typing keeps the matches newest first, written matches before scattered ones",
       "page": "design"
     },
     "TabPrsLabel.dc.html": {
