@@ -212,7 +212,7 @@ The relay's DM, threads and Home tab.
 
 ## Proposal: which note is the tab's
 
-- [126. Which note is this tab's (M-e with none): every note newest first with its age, at most three suggestions above under a label, and typing keeps the matches newest first, written matches before scattered ones](https://cquinones100.github.io/switchboard/design/126.html)
+- [126. Which note is this tab's (M-e with none): a new note named for the tab, or for what is typed, first and chosen, or Open when that note is there; every note newest first with its age, at most three suggestions above under a label, and typing keeps the matches newest first, written matches before scattered ones](https://cquinones100.github.io/switchboard/design/126.html)
 
 ## A tab following several prs
 
