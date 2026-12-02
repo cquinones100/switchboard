@@ -222,6 +222,10 @@ pub fn page_bytes(shot: &Shot, cols: u16, id: u32, ids: [u32; 2]) -> String {
     out
 }
 
+/// What the footer says while a read asked for is under way, which a
+/// drawing leaves too.
+const READING: &str = "reading it again…";
+
 /// How the footer starts saying a read failed, which a drawing leaves.
 const READ_FAILED: &str = "Couldn't read it again";
 
@@ -350,7 +354,8 @@ impl App {
 
     fn laid(&mut self, n: u64, result: Result<Drawing, String>) {
         self.busy = false;
-        self.relaying = false;
+        // Pages of the new size end it; a failed drawing leaves the old ones.
+        self.relaying &= result.is_err();
         match result {
             Ok(drawing) => {
                 let from = self.shots.get(self.at).map_or(0.0, |s| s.from);
@@ -363,7 +368,7 @@ impl App {
                 self.complete = drawing.complete;
                 self.renderer.forget_others(n);
                 // A read's failure stays said; the drawing's own words go.
-                if !self.said.starts_with(READ_FAILED) {
+                if !self.said.starts_with(READ_FAILED) && self.said != READING {
                     self.said = if drawing.loaded { "" } else { NO_CDN }.into();
                 }
             }
@@ -371,7 +376,7 @@ impl App {
             // A newer text waiting is drawn rather than this failure said.
             Err(e) if self.shots.is_empty() => {
                 (self.unread, self.complete) = (true, false);
-                if std::mem::take(&mut self.again) {
+                if std::mem::take(&mut self.again) | std::mem::take(&mut self.recheck) {
                     return self.lay_out();
                 }
                 // A read's failure said meanwhile, under no page, is said too.
@@ -485,7 +490,7 @@ impl App {
         if asked && self.shots.is_empty() {
             self.footer("Reading it again…");
         } else if asked {
-            self.said = "reading it again…".into();
+            self.said = READING.into();
             self.draw();
         }
         let _ = self.reads.send((self.asked.clone(), asked));
