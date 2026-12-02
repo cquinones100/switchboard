@@ -922,10 +922,6 @@ impl Server {
                 .and_then(|p| merging(p, &self.part::<Sources>().queues))
                 .or_else(|| {
                     pr.as_ref()
-                        .and_then(|p| merging(p, &self.part::<Sources>().queues))
-                })
-                .or_else(|| {
-                    pr.as_ref()
                         .and_then(|p| our_queue(p, &self.part::<Sources>().landing))
                 })
                 .filter(|_| landing_queue);
