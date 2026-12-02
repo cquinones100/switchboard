@@ -364,8 +364,12 @@ impl App {
                 }
             }
             // Nothing drawn: r and a reread read and draw it again.
+            // A newer text waiting is drawn rather than this failure said.
             Err(e) if self.shots.is_empty() => {
                 (self.unread, self.complete) = (true, false);
+                if std::mem::take(&mut self.again) {
+                    return self.lay_out();
+                }
                 return self.fail(&e);
             }
             Err(e) => {
@@ -429,6 +433,12 @@ impl App {
             Err(e) if self.parts.is_none() => {
                 self.unread = true;
                 self.fail(&e)
+            }
+            // No page to say it under, nor one being drawn: the failure
+            // screen says it.
+            Err(e) if asked && self.shots.is_empty() && !self.busy => {
+                self.unread = true;
+                self.fail(&format!("{READ_FAILED}: {e}"));
             }
             Err(e) if asked => {
                 // The service's words, without what the terminal would act on.
