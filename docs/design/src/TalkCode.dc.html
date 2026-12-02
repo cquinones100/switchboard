@@ -200,13 +200,15 @@ T(X + 1, 10, ['Instead  ', 'd', 'b', '2'], ['of folding in the browser: every ro
 T(X + 1, 11, ['Watch    ', 'y', 'b', '2'], ['a ZIP of exactly five must show; one of four must not.', 'd', '', '2']);
 // SIDE BY SIDE, wherever the column is at least 121 wide: old lines at the left, new beside them, a │ between;
 // a line one side lacks faces a sunken gap. A margin note is a row of its own under its line, across both sides, ◀ then
-// the note, indented past the line numbers. lit false: outside the test's case, dim with no tint; same: on both sides.
+// the note, indented past the line numbers. lit false: outside the test's case, dim with no tint; lit: in its case, on the
+// chosen surface on each side it has; same: on both sides.
 const sbs = (x, y, w, rows) => { const hw = Math.floor((w - 1) / 2); let yy = y;
   const side = (sx, ln, bg, dim) => { if (!ln) { fill(sx, yy, hw, 1, '1'); return; } fill(sx, yy, hw, 1, bg); R(sx + 3, yy, String(ln[0]), 'f', '', bg); put(sx + 6, yy, clip(ln[1], hw - 7), dim ? 'd' : 't', '', bg); };
   for (const r of rows) {
     if (r.note) { put(x + 6, yy, '◀ ', 'a', 'b'); put(x + 8, yy, r.note, 'd'); yy++; continue; }
     const dim = r.lit === false, ctx = r.same || dim;
-    side(x, r.o, dim ? '0' : ctx ? (r.lit ? '2' : '0') : 'R', dim); put(x + hw, yy, '│', 'L'); side(x + hw + 1, r.n, dim ? '0' : ctx ? (r.lit ? '2' : '0') : 'G', dim); yy++; }
+    const bg = (d) => dim ? '0' : r.lit ? '2' : ctx ? '0' : d;
+    side(x, r.o, bg('R'), dim); put(x + hw, yy, '│', 'L'); side(x + hw + 1, r.n, bg('G'), dim); yy++; }
   return yy; };
 
 const W2 = W - X - 2;
@@ -219,11 +221,11 @@ y = sbs(X, y + 1, W2, [n(6, '  return foldSmallZips(countByZip(rows), 5);'), { n
 // row only the old side has inside the case is lit too. An added test lights only its new side, the old side a gap.
 T(X, y, ['tests/signups-by-zip.spec.ts', 't', 'b'], ['   +3 −4', 'd'], ['   the example\'s test', 'a']);
 sbs(X, y + 1, W2, [
-  { o: [12, "it('lists every ZIP with its count', () => {"], n: [12, "it('folds a ZIP under five into Other', () => {"] },
-  { o: [13, '  expect(countByZip(event42))'], n: [13, '  expect(signupsByZip(event42, 5))'] },
-  { o: [14, "    .toEqual([z('10001', 12), z('10002', 8), z('10003', 3)]);"], n: [14, "    .toEqual([z('10001', 12), z('10002', 8), z('Other', 3)]);"] },
+  { o: [12, "it('lists every ZIP with its count', () => {"], n: [12, "it('folds a ZIP under five into Other', () => {"], lit: true },
+  { o: [13, '  expect(countByZip(event42))'], n: [13, '  expect(signupsByZip(event42, 5))'], lit: true },
+  { o: [14, "    .toEqual([z('10001', 12), z('10002', 8), z('10003', 3)]);"], n: [14, "    .toEqual([z('10001', 12), z('10002', 8), z('Other', 3)]);"], lit: true },
   { note: "event 42's counts, in and out" },
-  { o: [15, '  expect(event42.rows).toHaveLength(23);'] },
+  { o: [15, '  expect(event42.rows).toHaveLength(23);'], lit: true },
   { o: [16, '});'], n: [15, '});'], same: true, lit: true },
   { o: [18, "it('keeps a ZIP of exactly five', () => { … });"], n: [17, "it('keeps a ZIP of exactly five', () => { … });"], lit: false },
   { o: [22, "it('returns no Other row when none is under five', () => { … });"], n: [21, "it('returns no Other row when none is under five', () => { … });"], lit: false }]);
