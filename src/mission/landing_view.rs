@@ -1,10 +1,9 @@
 //! The Landing view (`MissionView`): what is landing in each repository,
-//! its landing queue or merge queue, and which tabs have them, from the
-//! Landing source; there only while something lands, or while a client
-//! has it in front. Each landing a row of stage cells, its way's columns,
-//! the chosen one's detail under the board and its last output behind `i`
-//! on a narrow screen; each row's menu moves it in its queue, takes it out
-//! or goes to its tab.
+//! its merge queue, and which tabs have them, from the Landing source;
+//! there only while something lands, or while a client has it in front.
+//! Each landing a row of stage cells, its way's columns, and the chosen
+//! one's detail under the board; a row's menu moves it in Switchboard's
+//! merge queue or takes it out, opens GitHub's, or goes to its tab.
 
 use ratatui::style::Style;
 use ratatui::text::Span;

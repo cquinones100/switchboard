@@ -994,7 +994,10 @@ pub(crate) fn list(
         row.put(item.title.clone(), name)
             .put("  ", Style::new())
             .put(detail, fg(theme.dim));
-        let at = row_when(item).unwrap_or_else(|| when(item, snap.now_secs));
+        // In the row's own width, short of the scroll bar.
+        let at = own
+            .and_then(|own| own.row_when(item, &now, cols))
+            .unwrap_or_else(|| when(item, snap.now_secs));
         let mut spans = row.fitted(cols.saturating_sub(when_w + 1), Style::new());
         spans.push(Span::styled(format!("{at:>when_w$} "), fg(theme.faint)));
         lines.push(Line { spans, fill });
