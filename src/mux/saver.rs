@@ -146,14 +146,15 @@ impl Saver {
 
     /// The oldest write unanswered landed or failed, at `now`.
     fn answered(&mut self, landed: bool, now: Instant) -> Answer {
-        self.unanswered.pop_front();
+        let sent = self.unanswered.pop_front();
         if landed {
             self.landed_at = Some(now);
             self.failed_at = None;
             return Answer::Landed;
         }
         let first = self.failed_at.is_none();
-        self.failed_at.get_or_insert(now);
+        // Stopped since it was sent, should none have landed.
+        self.failed_at.get_or_insert(sent.unwrap_or(now));
         Answer::Failed { first }
     }
 }

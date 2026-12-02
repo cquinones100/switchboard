@@ -471,6 +471,19 @@ impl Menu {
         self.shown.len() + usize::from(look.close)
     }
 
+    /// Its options replaced, its search, the option chosen (by its place,
+    /// within those shown) and where it opened kept: a box that follows
+    /// what it lists while it is open.
+    pub fn set_options(&mut self, options: Vec<MenuOption>) {
+        let (at, on_close) = (self.cursor, self.cursor == self.shown.len());
+        self.options = options;
+        self.refilter();
+        self.cursor = match on_close {
+            true => self.shown.len(),
+            false => at.min(self.shown.len().saturating_sub(1)),
+        };
+    }
+
     fn refilter(&mut self) {
         let labels: Vec<&str> = self.options.iter().map(|o| o.label.as_str()).collect();
         self.shown = self.filter.shown(&labels);

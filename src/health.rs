@@ -26,7 +26,6 @@
 //! checks nothing and nothing is shown; the parts keep their own records
 //! either way.
 
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
@@ -75,9 +74,6 @@ impl Problem {
 #[derive(Default)]
 pub struct Health {
     pub problems: Vec<Problem>,
-    /// The clients whose box of what stopped was under another when what
-    /// stopped changed, drawn again once it is in front.
-    behind: HashSet<ClientId>,
 }
 
 impl Health {
@@ -106,7 +102,7 @@ pub fn saves(stopped: Option<Duration>) -> Option<Problem> {
     Some(Problem::new(
         "saves",
         format!("saves {span} old"),
-        format!("Saving has stopped for {span}; a write that failed says why in {log}"),
+        format!("No save has landed for {span}; a write that failed says why in {log}"),
     ))
 }
 
@@ -162,11 +158,11 @@ pub fn github_limit(limit: Option<github::Limit>, now: &jiff::Zoned) -> Option<P
             "GitHub",
             format!("GitHub: {}% of the hour left", (left * 100.0).floor()),
             format!(
-                "Its lookups {} until the limit resets at {}",
+                "{} until the limit resets at {}",
                 if left < schedule::SCARCE {
-                    "stop"
+                    "Its lookups wait for you to go to their views"
                 } else {
-                    "slow down"
+                    "Its lookups slow down"
                 },
                 when::clock(limit.reset.saturating_mul(1000), now)
             ),
@@ -208,81 +204,48 @@ impl Part for Health {
         } else {
             Vec::new()
         };
-        self.redraw_uncovered(ctx);
         if problems == self.problems {
             return;
         }
-        // What the box lists, but for how many minutes old saving is.
-        let listed = |list: &[Problem]| {
-            list.iter()
-                .map(|p| match p.source.as_str() {
-                    "saves" => Problem::new("saves", "", ""),
-                    _ => p.clone(),
-                })
-                .collect::<Vec<_>>()
-        };
-        let changed = listed(&problems) != listed(&self.problems);
         self.problems = problems;
         ctx.redraw_everywhere();
-        if !changed {
-            return;
-        }
         // An open box follows what stopped (board 203): closed once all is
-        // well, else drawn again with what stopped now while it is the box
-        // in front, so one opened over it stays there. A count of minutes
-        // going up alone leaves it, its cursor and its search, as it is.
-        let well = self.problems.is_empty();
-        let open: Vec<(ClientId, bool)> = ctx
+        // well, else its rows changed where it is, under another box or in
+        // front, keeping its cursor, its search and where Esc goes back to.
+        let open: Vec<ClientId> = ctx
             .clients()
             .iter()
             .filter(|(_, c)| c.overlays.layers.iter().any(|l| l.overlay.kind() == BOX))
-            .map(|(id, c)| {
-                let on_top = c
-                    .overlays
-                    .layers
-                    .last()
-                    .is_some_and(|l| l.overlay.kind() == BOX);
-                (*id, on_top)
-            })
+            .map(|(id, _)| *id)
             .collect();
-        for (client, on_top) in open {
-            if well || on_top {
+        for client in open {
+            if self.problems.is_empty() {
                 ctx.close_overlays(client, BOX);
+                continue;
             }
-            if !well && on_top {
-                self.open_box(ctx, client);
-            }
-            if !well && !on_top {
-                self.behind.insert(client);
+            let rows = self.rows();
+            let layers = ctx
+                .clients_mut()
+                .get_mut(&client)
+                .map(|c| &mut c.overlays.layers);
+            for layer in layers.into_iter().flatten() {
+                if layer.overlay.kind() == BOX
+                    && let Some(menu) = layer.overlay.as_any_mut().downcast_mut::<Menu>()
+                {
+                    menu.set_options(rows.clone());
+                }
             }
         }
     }
 }
 
 impl Health {
-    /// Draws again a box of what stopped that was under another when what
-    /// stopped changed, once what covered it has closed; forgets one
-    /// closed meanwhile.
-    fn redraw_uncovered(&mut self, ctx: &mut dyn Ctx) {
-        if self.behind.is_empty() {
-            return;
-        }
-        let mut front = Vec::new();
-        self.behind.retain(|id| {
-            let layers = ctx.clients().get(id).map(|c| &c.overlays.layers);
-            let open = layers.is_some_and(|l| l.iter().any(|l| l.overlay.kind() == BOX));
-            let on_top = layers
-                .and_then(|l| l.last())
-                .is_some_and(|l| l.overlay.kind() == BOX);
-            if on_top {
-                front.push(*id);
-            }
-            open && !on_top
-        });
-        for client in front {
-            ctx.close_overlays(client, BOX);
-            self.open_box(ctx, client);
-        }
+    /// The box's rows: each problem, where to look on the line under it.
+    fn rows(&self) -> Vec<MenuOption> {
+        self.problems
+            .iter()
+            .map(|p| MenuOption::new(format!("● {}", p.what)).detail(p.look.clone()))
+            .collect()
     }
 
     /// The box listing each problem and where to look (board 203), from a
@@ -298,14 +261,9 @@ impl Health {
             ctx.say(Some(client), words);
             return;
         }
-        let options = self
-            .problems
-            .iter()
-            .map(|p| MenuOption::new(format!("● {}", p.what)).detail(p.look.clone()))
-            .collect();
         ctx.choose(
             client,
-            Menu::new("Health", options).named(BOX),
+            Menu::new("Health", self.rows()).named(BOX),
             |_, _, _| {},
         );
     }

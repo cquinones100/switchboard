@@ -379,17 +379,25 @@ pub fn draw(
     // given up to two fifths of the row (board 202), and never the name's
     // least; before the moment a tab's history shows, while it shows one.
     let health_end = viewing_at.map_or(area.right(), |at| at.saturating_sub(1));
-    let health = h.nav.as_ref().and_then(|n| n.health.as_ref()).map(|words| {
-        let name_least = name_x as usize + NAME_MIN.min(text::width(&h.name)) + 1;
-        let room = (area.width as usize * 2 / 5)
-            .max(12)
-            .min((health_end as usize).saturating_sub(name_least));
-        let said = format!(" ● {} ", text::cut(words, room.saturating_sub(4)));
-        let at = health_end
-            .saturating_sub(text::width(&said) as u16)
-            .max(area.x);
-        (said, at)
-    });
+    let health = h
+        .nav
+        .as_ref()
+        .and_then(|n| n.health.as_ref())
+        .and_then(|words| {
+            let name_least = name_x as usize + NAME_MIN.min(text::width(&h.name)) + 1;
+            let room = (area.width as usize * 2 / 5)
+                .max(12)
+                .min((health_end as usize).saturating_sub(name_least));
+            // Too little room even for the mark: none, rather than over the name.
+            if room < 5 {
+                return None;
+            }
+            let said = format!(" ● {} ", text::cut(words, room.saturating_sub(4)));
+            let at = health_end
+                .saturating_sub(text::width(&said) as u16)
+                .max(area.x);
+            Some((said, at))
+        });
     // Its name is cut to what the least of those leaves (a long item's
     // title is the usual name), and it gives way only below a few columns.
     const NEXT_NAME_MIN: usize = 6;
