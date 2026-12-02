@@ -368,7 +368,9 @@ impl App {
                 // The pages shown are an older text's: the next read draws
                 // them again, even when its text is the same.
                 self.complete = false;
-                self.said = e;
+                if !self.said.starts_with(READ_FAILED) {
+                    self.said = e;
+                }
             }
         }
         if std::mem::take(&mut self.recheck) && !self.complete {
@@ -501,7 +503,7 @@ impl App {
         // the keys' place, which still work.
         let room = (self.view.cols as usize).saturating_sub(2);
         let mut text = if self.said.is_empty() {
-            let keys = format!("{page}   j k space b: page   {AGAIN}   q: close");
+            let keys = format!("{page}   {AGAIN}   j k space b: page   q: close");
             crate::ui::draw::cut(&keys, room)
         } else {
             // The read again too where the reason still fits beside it.
@@ -555,7 +557,9 @@ impl App {
             KeyCode::Char(' ') | KeyCode::PageDown => self.at = (self.at + 1).min(last),
             KeyCode::Char('b') | KeyCode::PageUp => self.at = self.at.saturating_sub(1),
             // Tab chooses the footer's "r: read again", Enter presses it.
-            KeyCode::Tab | KeyCode::BackTab => self.chosen = !self.chosen,
+            KeyCode::Tab | KeyCode::BackTab if self.again_at.is_some() => {
+                self.chosen = !self.chosen
+            }
             KeyCode::Enter if self.chosen => {
                 self.read_again(true);
                 return true;
