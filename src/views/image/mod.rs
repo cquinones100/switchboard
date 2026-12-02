@@ -402,8 +402,11 @@ impl App {
         if asked {
             self.said.clear();
         }
-        // The PR found stays what is read, however its description read.
-        self.asked = next;
+        // The PR found stays what is read, however its description read,
+        // and a lookup by branch queued before it was found never undoes it.
+        if !(matches!(next, Asked::Pr(_)) && matches!(self.asked, Asked::Numbered { .. })) {
+            self.asked = next;
+        }
         match result {
             Ok(parts) => {
                 // A read that failed with nothing shown gives way to this.
@@ -603,6 +606,8 @@ impl App {
             return;
         }
         self.resized = None;
+        // The footer's read again isn't drawn until the pages are again.
+        (self.again_at, self.chosen) = (None, false);
         self.view = View::new(cols, rows, self.cell);
         if self.failed.is_some() || self.parts.is_none() {
             return;
