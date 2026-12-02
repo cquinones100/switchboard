@@ -1813,21 +1813,7 @@ impl Server {
 
             // The shelf folded to its labels opens on one, and
             // Other repos on its own.
-            KeyCode::Enter
-                if super::tabs_view::shelf_label_chosen(m)
-                    || super::tabs_view::repos_label_chosen(m) =>
-            {
-                // The cursor stays on the label's first tab as the rest
-                // of the group comes out around it.
-                let chosen = super::tabs_view::chosen_tab(m);
-                // On a narrow screen Other repos is folded with the shelf
-                // too, so its label opens both.
-                m.other_repos_open |= super::tabs_view::repos_label_chosen(m);
-                m.shelf_open |= super::tabs_view::shelf_label_chosen(m);
-                if let Some(at) = chosen.and_then(|t| m.order().iter().position(|x| *x == t)) {
-                    m.cursor = at as isize;
-                }
-            }
+            KeyCode::Enter if super::tabs_view::open_label(m) => {}
             KeyCode::Enter => self.mission_enter(client, m),
             KeyCode::Char(c @ '1'..='9') if none && m.view == 0 => {
                 let n = c.to_digit(10).unwrap_or(0) as usize;

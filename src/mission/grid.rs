@@ -24,7 +24,6 @@ use serde::{Deserialize, Serialize};
 use super::render::{self, Image, Picture, Shape};
 use super::views::{self, View};
 use super::{HitBox, Mission, Spot};
-use crate::items::State;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::width;
 use crate::ui::Theme;
@@ -559,29 +558,7 @@ fn dim_line(text: &str, w: usize, theme: &Theme) -> Line {
 /// its open Claude sessions, and
 /// the PR and ticket boards' week row when it doesn't fit.
 pub fn hidden(view: &View, item: &crate::items::Item, rows: usize, today: bool) -> bool {
-    match view.id {
-        // A board with no room for a card shows none of its items.
-        crate::mission::board_view::PRS | crate::mission::board_view::TICKETS
-            if !super::board_view::cards_fit(rows) =>
-        {
-            true
-        }
-        crate::mission::board_view::PRS | crate::mission::board_view::TICKETS
-            if !super::board_view::week_row_fits(rows) =>
-        {
-            view.columns()
-                .and_then(|c| c.last())
-                .is_some_and(|week| item.group.as_deref() == Some(*week))
-        }
-        crate::day::calendar_view::ID if super::calendar::is_day(view) => {
-            (today && item.state == State::Idle) || item.group.as_deref() == Some("All day")
-        }
-        crate::usage::usage_view::ID if view.loaded => {
-            let session = crate::usage::sessions::is_session_row(item);
-            !session && (!item.id.starts_with("tab:") || item.detail == "nothing today")
-        }
-        _ => false,
-    }
+    super::mission_view::of(view.id).is_some_and(|own| own.hidden_in_cell(view, item, rows, today))
 }
 
 /// A row of a cell's list before it is placed: its spans, the item it is,
@@ -1072,7 +1049,11 @@ mod tests {
         };
         let event = |n: u32, title: &str, start: &str, end: &str, over: bool| {
             Item::new(n.to_string(), title)
-                .state(if over { State::Idle } else { State::Active })
+                .state(if over {
+                    crate::items::State::Idle
+                } else {
+                    crate::items::State::Active
+                })
                 .data(json!({ "title": title, "start": start, "end": end, "you": "going" }))
         };
         let mut m = Mission::new();

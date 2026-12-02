@@ -35,6 +35,13 @@ const DAY_AFTER: &str = "day-after";
 pub struct CalendarView;
 
 impl MissionView for CalendarView {
+    /// A day's cell leaves out what is over today and the all-day events.
+    fn hidden_in_cell(&self, view: &View, item: &Item, _rows: usize, today: bool) -> bool {
+        crate::mission::calendar::is_day(view)
+            && ((today && item.state == crate::items::State::Idle)
+                || item.group.as_deref() == Some("All day"))
+    }
+
     fn id(&self) -> ViewId {
         ID
     }

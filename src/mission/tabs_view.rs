@@ -813,6 +813,25 @@ pub(crate) fn whole_acts(f: &Facts) -> Vec<(String, Whole)> {
     out
 }
 
+/// Enter on the shelf folded to its labels opens it, and on Other repos
+/// opens that, the cursor staying on the label's first tab as the rest of
+/// the group comes out around it; false with neither label chosen.
+pub(crate) fn open_label(m: &mut Mission) -> bool {
+    let (shelf, repos) = (shelf_label_chosen(m), repos_label_chosen(m));
+    if !shelf && !repos {
+        return false;
+    }
+    let chosen = chosen_tab(m);
+    // On a narrow screen Other repos is folded with the shelf too, so its
+    // label opens both.
+    m.other_repos_open |= repos;
+    m.shelf_open |= shelf;
+    if let Some(at) = chosen.and_then(|t| m.order().iter().position(|x| *x == t)) {
+        m.cursor = at as isize;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

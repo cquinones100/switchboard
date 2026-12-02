@@ -40,6 +40,10 @@ pub struct PrsView;
 pub struct TicketsView;
 
 impl MissionView for PrsView {
+    fn hidden_in_cell(&self, view: &View, item: &Item, rows: usize, _today: bool) -> bool {
+        hidden_in_cell(view, item, rows)
+    }
+
     /// Every PR read again, and those waiting on your review.
     fn whole_acts(&self, _items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
         if !f.github {
@@ -132,6 +136,10 @@ impl MissionView for PrsView {
 }
 
 impl MissionView for TicketsView {
+    fn hidden_in_cell(&self, view: &View, item: &Item, rows: usize, _today: bool) -> bool {
+        hidden_in_cell(view, item, rows)
+    }
+
     /// Every ticket read again, a ticket shaped in the front pane's
     /// repository, and where its source lists them.
     fn whole_acts(&self, items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
@@ -934,6 +942,19 @@ fn columns_step(m: &Mission, view: &View, by: isize) -> isize {
         i += by;
     }
     m.cursor
+}
+
+/// A board's items its cell among several views leaves out: all of them
+/// with no room for a card, and the week row's without room for it.
+fn hidden_in_cell(view: &View, item: &Item, rows: usize) -> bool {
+    if !cards_fit(rows) {
+        return true;
+    }
+    !week_row_fits(rows)
+        && view
+            .columns()
+            .and_then(|c| c.last())
+            .is_some_and(|week| item.group.as_deref() == Some(*week))
 }
 
 #[cfg(test)]

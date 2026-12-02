@@ -410,6 +410,11 @@ pub trait MissionView: Sync {
     fn list_rows(&self, _shown: &[&Item], _cols: usize) -> Option<ListRows> {
         None
     }
+    /// Whether its cell among several views at once, `rows` tall, leaves
+    /// `item` out (`grid::hidden`), `today` while it shows today.
+    fn hidden_in_cell(&self, _view: &View, _item: &Item, _rows: usize, _today: bool) -> bool {
+        false
+    }
     /// How many keycaps of its own it shows over its rows (the
     /// Notifications view's kinds), keyed from 1, each a Tab stop and a
     /// click (`Spot::Kind`).

@@ -48,6 +48,13 @@ const WEEK_OR_TODAY: &str = "week-or-today";
 pub struct UsageView;
 
 impl MissionView for UsageView {
+    /// Its cell keeps its sessions and the tabs that spent today.
+    fn hidden_in_cell(&self, view: &View, item: &Item, _rows: usize, _today: bool) -> bool {
+        view.loaded
+            && !crate::usage::sessions::is_session_row(item)
+            && (!item.id.starts_with("tab:") || item.detail == "nothing today")
+    }
+
     fn id(&self) -> ViewId {
         ID
     }
