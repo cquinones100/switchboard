@@ -460,9 +460,11 @@ pub fn draw(
     facts.extend(state);
     facts.extend(extra);
     let facts_room = Rect {
-        width: viewing_at.map_or(first.width, |_| {
-            right.saturating_sub(2).saturating_sub(first.x)
-        }),
+        width: viewing_at
+            .or(health.as_ref().map(|(_, at)| *at))
+            .map_or(first.width, |_| {
+                right.saturating_sub(2).saturating_sub(first.x)
+            }),
         ..first
     };
     let end = compose::put(

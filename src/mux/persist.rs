@@ -541,7 +541,9 @@ pub fn shutdown(server: &mut Server) {
             && !shrinking
             && let Err(e) = p.save(server, true)
         {
-            eprintln!("switchboard server: saving the layout: {e}");
+            // Said where it can be: server.log, on the disk that may be full.
+            use std::io::Write as _;
+            let _ = writeln!(io::stderr(), "switchboard server: saving the layout: {e}");
         }
     }
     let answers = p.saver.finish(Instant::now());

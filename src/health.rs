@@ -106,7 +106,7 @@ pub fn saves(stopped: Option<Duration>) -> Option<Problem> {
     Some(Problem::new(
         "saves",
         format!("saves {span} old"),
-        format!("The layout's last save landed {span} ago; why the next didn't is in {log}"),
+        format!("The layout's last save landed {span} ago; a write that failed says why in {log}"),
     ))
 }
 
@@ -154,7 +154,7 @@ pub fn connectors(status: &Map<String, Value>, now_ms: i64) -> Vec<Problem> {
 
 /// GitHub's hour's limit, from its tightest reading, while under
 /// `schedule::LOW` is left.
-pub fn github_limit(limit: Option<github::Limit>, now_ms: i64) -> Option<Problem> {
+pub fn github_limit(limit: Option<github::Limit>, now: &jiff::Zoned) -> Option<Problem> {
     let limit = limit?;
     let left = limit.left();
     (left < schedule::LOW).then(|| {
@@ -162,8 +162,8 @@ pub fn github_limit(limit: Option<github::Limit>, now_ms: i64) -> Option<Problem
             "GitHub",
             format!("GitHub: {}% of the hour left", (left * 100.0).floor()),
             format!(
-                "Its lookups slow down until the limit resets, {}",
-                when::until(limit.reset, now_ms)
+                "Its lookups slow down until the limit resets at {}",
+                when::clock(limit.reset * 1000, now)
             ),
         )
     })
@@ -198,7 +198,7 @@ impl Part for Health {
                 .into_iter()
                 .chain(lookups(&ctx.sources().stuck(now, after), after))
                 .chain(connectors(&connector::read_status(), util::now_ms()))
-                .chain(github_limit(github::tightest_limit(), util::now_ms()))
+                .chain(github_limit(github::tightest_limit(), &jiff::Zoned::now()))
                 .collect()
         } else {
             Vec::new()
@@ -313,13 +313,18 @@ impl Server {
     }
 
     /// Whether the health light's mark is a Tab stop in a session's
-    /// sidebar: while it shows on the top line, which select mode's chip
-    /// takes, and not while a / search is typed, whose Tab steps through its
+    /// sidebar: while it shows on the top line (drawn there for one of the
+    /// session's clients, which a narrow sidebar's chips may leave no room
+    /// for, and select mode's chip takes), and not while a / search is typed, whose Tab steps through its
     /// matches. It is no row of the list, so only Tab from the last stop and
     /// Shift-Tab from the first reach it; the list's own moves never do.
     pub(crate) fn sidebar_health_stop(&self, session: &str) -> bool {
         let side = self.sidebar.sides.get(session);
+        let drawn = self.sidebar.drawn.iter().any(|(id, d)| {
+            d.health_at.is_some() && self.clients.get(id).is_some_and(|c| c.session == session)
+        });
         !self.part::<Health>().problems.is_empty()
+            && drawn
             && side.is_none_or(|s| {
                 s.select.is_none() && s.filter.as_ref().is_none_or(|f| !f.is_open())
             })
@@ -410,10 +415,12 @@ mod tests {
             limit: 5000,
             reset: 1_000 + 30 * 60,
         };
-        assert_eq!(github_limit(None, 1_000_000), None);
-        assert_eq!(github_limit(Some(limit(1000)), 1_000_000), None);
-        let p = github_limit(Some(limit(600)), 1_000_000).unwrap();
+        let now = jiff::Zoned::now();
+        assert_eq!(github_limit(None, &now), None);
+        assert_eq!(github_limit(Some(limit(1000)), &now), None);
+        let p = github_limit(Some(limit(600)), &now).unwrap();
         assert_eq!(p.what, "GitHub: 12% of the hour left");
-        assert!(p.look.ends_with("in 30m"), "{}", p.look);
+        let at = when::clock(limit(600).reset * 1000, &now);
+        assert!(p.look.ends_with(&format!("resets at {at}")), "{}", p.look);
     }
 }
