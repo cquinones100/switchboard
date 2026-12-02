@@ -215,7 +215,9 @@ pub const SEARCH_KEYS: &str = "↑↓ move  ↵ take  esc all";
 /// end of its row unless `unshown` (a menu that shows no letter keys, as
 /// board 54's, still taking them); or, in the key's place, a word about it
 /// (`aside`, board 158's "✓ set by you"); and what it is, shown under
-/// the options while it is chosen (`about`, board 192's facts of a way).
+/// the options while it is chosen (`about`, board 192's facts of a way);
+/// and a line under its row, dim, whether chosen or not (`detail`, board
+/// 203's where to look under each problem).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuOption {
     pub label: String,
@@ -225,6 +227,7 @@ pub struct MenuOption {
     /// A heading and rows of a label and its words, shown under the
     /// options while this one is chosen.
     pub about: Option<(String, Vec<(String, String)>)>,
+    pub detail: String,
 }
 
 impl MenuOption {
@@ -235,6 +238,7 @@ impl MenuOption {
             unshown: false,
             aside: String::new(),
             about: None,
+            detail: String::new(),
         }
     }
 
@@ -242,6 +246,13 @@ impl MenuOption {
     /// each row's label dim and its words beside it, wrapped under them.
     pub fn about(mut self, heading: impl Into<String>, rows: Vec<(String, String)>) -> MenuOption {
         self.about = Some((heading.into(), rows));
+        self
+    }
+
+    /// A line under its row, dim, shown whether it is chosen or not, which
+    /// a click on takes it as its row does.
+    pub fn detail(mut self, text: impl Into<String>) -> MenuOption {
+        self.detail = text.into();
         self
     }
 
@@ -262,6 +273,16 @@ impl MenuOption {
         self.unshown = true;
         self
     }
+}
+
+/// A line of a menu's options: a heading over the options after it, an
+/// option's row, or the line under it (`MenuOption::detail`), each by the
+/// option's place among those shown, wrapped to as many lines as it takes.
+#[derive(Debug, PartialEq, Eq)]
+enum Row {
+    Heading(String),
+    Option(usize),
+    Detail(usize, String),
 }
 
 pub struct Menu {
@@ -603,16 +624,21 @@ impl Overlay for Menu {
         };
         // The rows of options: each option, under its heading when the
         // search is closed.
-        let rows: Vec<Result<usize, String>> = self
+        let rows: Vec<Row> = self
             .shown
             .iter()
             .enumerate()
             .flat_map(|(at, i)| {
                 let heading = self.heading_at(*i).filter(|_| !searching);
-                heading
-                    .map(|h| Err(h.to_string()))
+                let detail = draw::wrap(&self.options[*i].detail, inner.saturating_sub(5))
                     .into_iter()
-                    .chain([Ok(at)])
+                    .filter(|l| !l.is_empty())
+                    .map(move |l| Row::Detail(at, l));
+                heading
+                    .map(|h| Row::Heading(h.to_string()))
+                    .into_iter()
+                    .chain([Row::Option(at)])
+                    .chain(detail)
             })
             .collect();
         let total = rows.len();
@@ -624,10 +650,10 @@ impl Overlay for Menu {
         };
         let cursor_row = rows
             .iter()
-            .position(|r| *r == Ok(self.cursor.min(n.saturating_sub(1))))
+            .position(|r| *r == Row::Option(self.cursor.min(n.saturating_sub(1))))
             .unwrap_or(0);
         // Its heading in sight with it.
-        let lead = usize::from(cursor_row > 0 && rows[cursor_row - 1].is_err());
+        let lead = usize::from(cursor_row > 0 && matches!(rows[cursor_row - 1], Row::Heading(_)));
         let first = (cursor_row - lead)
             .saturating_sub(fits.saturating_sub(lead) / 2)
             .min(total.saturating_sub(fits));
@@ -675,8 +701,18 @@ impl Overlay for Menu {
         let key_col = labels.iter().map(|l| draw::width(l)).max().unwrap_or(0) + 5;
         for row in rows.iter().skip(first).take(fits) {
             let at = match row {
-                Ok(at) => *at,
-                Err(heading) => {
+                Row::Option(at) => *at,
+                Row::Detail(at, text) => {
+                    let chosen = *at == self.cursor;
+                    self.option_lines.push((lines.len(), *at));
+                    lines.push(
+                        BoxLine::text(format!("     {text}"), look.dim())
+                            .fill(chosen.then_some(look.theme.highlight))
+                            .clickable(),
+                    );
+                    continue;
+                }
+                Row::Heading(heading) => {
                     lines.push(BoxLine::spans(super::kit::label(
                         heading,
                         super::kit::Tone::Dim,

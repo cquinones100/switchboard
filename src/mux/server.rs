@@ -4071,7 +4071,8 @@ impl Server {
                 self.act(id, button.action());
             }
             // A right click on ← or → opens the trail, on ⊞ mission
-            // control's views, as on the sidebar's.
+            // control's views, as on the sidebar's, and on the health
+            // light its box, as a left click does.
             if m.kind == MouseKind::Press
                 && m.button == MouseButton::Right
                 && crate::settings::is_on(settings::Key::MENU_MOUSE)
@@ -4086,6 +4087,7 @@ impl Server {
                         self.sidebar_trail_menu(id, &session)
                     }
                     super::header::Button::Mission => self.sidebar_views_menu(id),
+                    super::header::Button::Health => self.health_box(id),
                     _ => {}
                 }
             }

@@ -350,21 +350,17 @@ pub fn draw(
         area.right().saturating_sub(width).max(area.x)
     });
     // The health light at the right end, in place of where M-a goes next,
-    // given up to two fifths of the row (board 202).
-    let health = h
-        .nav
-        .as_ref()
-        .and_then(|n| n.health.as_ref())
-        .filter(|_| h.viewing.is_none())
-        .map(|words| {
-            let room = (area.width as usize * 2 / 5).max(12);
-            let said = format!(" ● {} ", text::cut(words, room.saturating_sub(4)));
-            let at = area
-                .right()
-                .saturating_sub(text::width(&said) as u16)
-                .max(area.x);
-            (said, at)
-        });
+    // given up to two fifths of the row (board 202); before the moment a
+    // tab's history shows, while it shows one.
+    let health_end = viewing_at.map_or(area.right(), |at| at.saturating_sub(1));
+    let health = h.nav.as_ref().and_then(|n| n.health.as_ref()).map(|words| {
+        let room = (area.width as usize * 2 / 5).max(12);
+        let said = format!(" ● {} ", text::cut(words, room.saturating_sub(4)));
+        let at = health_end
+            .saturating_sub(text::width(&said) as u16)
+            .max(area.x);
+        (said, at)
+    });
     let joined = |parts: &[&str]| text::width(&parts.join(" · "));
     let must: Vec<&str> = std::iter::once(h.path.as_str())
         .chain(state.as_deref())
@@ -419,8 +415,10 @@ pub fn draw(
             let at = area.right().saturating_sub(text::width(&next) as u16);
             (next, at)
         });
-    let right = viewing_at
-        .or(health.as_ref().map(|(_, at)| *at))
+    let right = health
+        .as_ref()
+        .map(|(_, at)| *at)
+        .or(viewing_at)
         .or(next.as_ref().map(|(_, at)| *at))
         .unwrap_or(first.right());
     let name = text::cut(&h.name, name_room(right).max(NAME_MIN));
@@ -462,8 +460,8 @@ pub fn draw(
     facts.extend(state);
     facts.extend(extra);
     let facts_room = Rect {
-        width: viewing_at.map_or(first.width, |at| {
-            at.saturating_sub(2).saturating_sub(first.x)
+        width: viewing_at.map_or(first.width, |_| {
+            right.saturating_sub(2).saturating_sub(first.x)
         }),
         ..first
     };
@@ -648,6 +646,25 @@ mod tests {
         let h = Header { nav: None, ..h };
         draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
         assert!(text(&buf, 0).contains("M-a next: 3 billing"));
+        // While a moment of the tab's history shows, before it.
+        let mut buf = Buffer::empty(area);
+        let h = Header {
+            nav: Some(Nav {
+                trail: None,
+                needs: 0,
+                health: Some("saves 7m old".into()),
+            }),
+            viewing: Some("viewing 2:14 PM".into()),
+            ..header(Shown::Claude)
+        };
+        draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+        let first = text(&buf, 0);
+        assert!(
+            first
+                .trim_end()
+                .ends_with(" ● saves 7m old  viewing 2:14 PM"),
+            "{first:?}"
+        );
     }
 
     #[test]

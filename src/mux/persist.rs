@@ -599,15 +599,18 @@ impl Persist {
     /// was written, so the next tick writes again, the first of a run of
     /// failures at once, the rest `MIN_GAP` apart as any write.
     fn took(&mut self, answers: Vec<Answer>) {
-        for answer in answers {
-            if let Answer::Failed { first } = answer {
-                if first {
-                    self.written_at = None;
-                }
-                self.written = None;
-                self.written_shape = None;
-            }
+        // Answers come in the order the writes were sent, so only the last
+        // says whether what is on disk is what was last written: a write
+        // that failed before a newer one landed leaves nothing to write
+        // again.
+        if !matches!(answers.last(), Some(Answer::Failed { .. })) {
+            return;
         }
+        if answers.contains(&Answer::Failed { first: true }) {
+            self.written_at = None;
+        }
+        self.written = None;
+        self.written_shape = None;
     }
 
     fn tick(&mut self, server: &Server) {
@@ -837,12 +840,21 @@ impl Persist {
 
     /// Hands a file to the writer (src/mux/saver.rs).
     fn send(&mut self, json: String, done: Option<channel::SyncSender<io::Result<()>>>) {
-        let job = Job {
-            dir: paths::state_dir(),
-            json,
-            done,
-        };
-        let answer = self.saver.send(job, Instant::now());
+        let dir = paths::state_dir();
+        let now = Instant::now();
+        // The first write since the server started counts how old saving
+        // is from the file an earlier server left, should it fail.
+        if !self.saver.has_landed() {
+            let age = std::fs::metadata(dir.join(FILE))
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok());
+            if let Some(age) = age {
+                self.saver.landed_before(age, now);
+            }
+        }
+        let job = Job { dir, json, done };
+        let answer = self.saver.send(job, now);
         self.took(answer.into_iter().collect());
     }
 
@@ -1756,6 +1768,25 @@ mod tests {
             !shrink_waits(None, 1, soon, hold),
             "nothing written yet, nothing waits"
         );
+    }
+
+    #[test]
+    fn a_failed_write_is_written_again_unless_a_newer_one_landed() {
+        let written = |p: &Persist| (p.written.is_some(), p.written_at.is_some());
+        let mut p = Persist {
+            written: Some(1),
+            written_shape: Some(1),
+            written_at: Some(Instant::now()),
+            ..Persist::default()
+        };
+        p.took(vec![Answer::Failed { first: true }, Answer::Landed]);
+        assert_eq!(written(&p), (true, true), "the newer one landed");
+        p.took(vec![Answer::Landed, Answer::Failed { first: true }]);
+        assert_eq!(written(&p), (false, false), "written again at once");
+        p.written = Some(1);
+        p.written_at = Some(Instant::now());
+        p.took(vec![Answer::Failed { first: false }]);
+        assert_eq!(written(&p), (false, true), "again after the gap");
     }
 
     #[test]

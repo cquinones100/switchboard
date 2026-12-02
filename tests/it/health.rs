@@ -45,6 +45,14 @@ fn fathom(server: &TestServer, ok: bool) {
     .unwrap();
 }
 
+/// Puts a folder with something in it where the file before each write is
+/// kept (layout.json.1), so the next save fails, whatever a save before it
+/// left there.
+fn block(kept: &std::path::Path) {
+    let _ = std::fs::remove_file(kept);
+    std::fs::create_dir_all(kept.join("in-the-way")).unwrap();
+}
+
 fn with(more: serde_json::Value) -> serde_json::Value {
     let mut all = json!({ "notifications": false, "tips": false });
     for (k, v) in more.as_object().unwrap() {
@@ -71,12 +79,11 @@ fn a_save_that_fails_is_named_until_one_lands() {
     // The file before each write is kept as layout.json.1, which can't be
     // where a folder with something in it is.
     let blocked = server.state.join("layout.json.1");
-    std::fs::create_dir_all(blocked.join("in-the-way")).unwrap();
+    block(&blocked);
     let (code, _, err) = server.run(&["save"]);
     assert_ne!(code, 0, "the save failed: {err}");
     wait_mark(&mut client, Some(1));
     server.ok(&["press", "health"]);
-    client.wait_text("Where to look");
     client.wait_text("● saves <1m old");
     client.wait_text("server.log");
     // Out of the way, the next save lands, and the box left open closes
@@ -85,7 +92,7 @@ fn a_save_that_fails_is_named_until_one_lands() {
     server.ok(&["save"]);
     wait_mark(&mut client, None);
     client.wait_for("the box closed by itself", |s| {
-        !s.join("\n").contains("Where to look")
+        !s.join("\n").contains("server.log")
     });
 }
 
@@ -101,12 +108,11 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
     let screen = client.screen();
     let col = top(&screen).chars().position(|c| c == '●').unwrap() + 1;
     client.send(format!("\x1b[<0;{col};1M\x1b[<0;{col};1m").as_bytes());
-    client.wait_text("Where to look");
     client.wait_text("● Fathom not connected");
     client.wait_text("run /mcp and sign in");
     client.send(b"\x1b");
     client.wait_for("the box closed", |s| {
-        !s.join("\n").contains("Where to look")
+        !s.join("\n").contains("run /mcp and sign in")
     });
 
     // A right click on it opens the same box, as any item's menu.
@@ -114,7 +120,7 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
     client.wait_text("● Fathom not connected");
     client.send(b"\x1b");
     client.wait_for("the box closed", |s| {
-        !s.join("\n").contains("Where to look")
+        !s.join("\n").contains("run /mcp and sign in")
     });
 
     // M-p's action.
@@ -122,7 +128,7 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
     client.wait_text("● Fathom not connected");
     client.send(b"\x1b");
     client.wait_for("the box closed", |s| {
-        !s.join("\n").contains("Where to look")
+        !s.join("\n").contains("run /mcp and sign in")
     });
 
     // Its Tab stop, the sidebar's first, before the group's heading and
@@ -133,10 +139,10 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
         top(s).contains("● Fathom not conn")
     });
     client.send(b"\r");
-    client.wait_text("Where to look");
+    client.wait_text("run /mcp and sign in");
     client.send(b"\x1b");
     client.wait_for("the box closed", |s| {
-        !s.join("\n").contains("Where to look")
+        !s.join("\n").contains("run /mcp and sign in")
     });
 
     // Connected again: gone, the cursor still on the mark going back to the
@@ -159,7 +165,14 @@ fn with_the_sidebar_hidden_the_tab_header_names_what_stopped() {
     });
     let col = screen[0].trim_end().chars().count() - 2;
     client.send(format!("\x1b[<0;{col};1M\x1b[<0;{col};1m").as_bytes());
-    client.wait_text("Where to look");
+    client.wait_text("run /mcp and sign in");
+    client.send(b"\x1b");
+    client.wait_for("the box closed", |s| {
+        !s.join("\n").contains("run /mcp and sign in")
+    });
+    // A right click on it opens the same box.
+    client.send(format!("\x1b[<2;{col};1M\x1b[<2;{col};1m").as_bytes());
+    client.wait_text("run /mcp and sign in");
     client.send(b"\x1b");
     fathom(&server, true);
     client.wait_for("the header's health light gone", |s| !s[0].contains('●'));
@@ -175,7 +188,7 @@ fn with_the_health_light_off_nothing_is_named() {
     client.send(b"\x1b");
     // A save failing and a connector down, named by nothing.
     server.ok(&["save"]);
-    std::fs::create_dir_all(server.state.join("layout.json.1/in-the-way")).unwrap();
+    block(&server.state.join("layout.json.1"));
     assert_ne!(server.run(&["save"]).0, 0);
     fathom(&server, false);
     let deadline = common::deadline(std::time::Duration::from_secs(3));

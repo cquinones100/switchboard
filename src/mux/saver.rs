@@ -73,6 +73,17 @@ impl Saver {
         Some(now.saturating_duration_since(since))
     }
 
+    /// Whether a write has landed since the server started, or
+    /// `landed_before` said when one did.
+    pub fn has_landed(&self) -> bool {
+        self.landed_at.is_some()
+    }
+
+    /// A write landed `age` before `now`: the save an earlier server left.
+    pub fn landed_before(&mut self, age: Duration, now: Instant) {
+        self.landed_at = now.checked_sub(age).or(Some(now));
+    }
+
     /// Hands a file to the writer thread, started the first time; written
     /// here when no thread can be, giving what became of it then.
     pub fn send(&mut self, job: Job, now: Instant) -> Option<Answer> {

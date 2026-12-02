@@ -26,6 +26,7 @@
 //! checks nothing and nothing is shown; the parts keep their own records
 //! either way.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
@@ -74,6 +75,9 @@ impl Problem {
 #[derive(Default)]
 pub struct Health {
     pub problems: Vec<Problem>,
+    /// The clients whose box of what stopped was under another when what
+    /// stopped changed, drawn again once it is in front.
+    behind: HashSet<ClientId>,
 }
 
 impl Health {
@@ -199,6 +203,7 @@ impl Part for Health {
         } else {
             Vec::new()
         };
+        self.redraw_uncovered(ctx);
         if problems == self.problems {
             return;
         }
@@ -234,15 +239,42 @@ impl Part for Health {
             if !well && on_top {
                 self.open_box(ctx, client);
             }
+            if !well && !on_top {
+                self.behind.insert(client);
+            }
         }
     }
 }
 
 impl Health {
+    /// Draws again a box of what stopped that was under another when what
+    /// stopped changed, once what covered it has closed; forgets one
+    /// closed meanwhile.
+    fn redraw_uncovered(&mut self, ctx: &mut dyn Ctx) {
+        if self.behind.is_empty() {
+            return;
+        }
+        let mut front = Vec::new();
+        self.behind.retain(|id| {
+            let layers = ctx.clients().get(id).map(|c| &c.overlays.layers);
+            let open = layers.is_some_and(|l| l.iter().any(|l| l.overlay.kind() == BOX));
+            let on_top = layers
+                .and_then(|l| l.last())
+                .is_some_and(|l| l.overlay.kind() == BOX);
+            if on_top {
+                front.push(*id);
+            }
+            open && !on_top
+        });
+        for client in front {
+            ctx.close_overlays(client, BOX);
+            self.open_box(ctx, client);
+        }
+    }
+
     /// The box listing each problem and where to look (board 203), from a
     /// click on the mark, its Tab stop or the palette: each problem an
-    /// option, where to look under the options for the one chosen, as a
-    /// menu shows what an option is.
+    /// option, where to look on the line under it.
     pub fn open_box(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         if self.problems.is_empty() {
             let words = if settings::is_on(SettingKey::HEALTH_LIGHT) {
@@ -256,10 +288,7 @@ impl Health {
         let options = self
             .problems
             .iter()
-            .map(|p| {
-                MenuOption::new(format!("● {}", p.what))
-                    .about("Where to look", vec![(String::new(), p.look.clone())])
-            })
+            .map(|p| MenuOption::new(format!("● {}", p.what)).detail(p.look.clone()))
             .collect();
         ctx.choose(
             client,
