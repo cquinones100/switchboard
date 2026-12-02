@@ -337,10 +337,10 @@ fn tick_calls(files: &[(String, String)]) -> Vec<String> {
     let text = Regex::new(r"(?s)//[^\n]*|/\*.*?\*/")
         .unwrap()
         .replace_all(text, "");
-    let Some(start) = text.find("Event::Tick =>") else {
-        return Vec::new();
+    let Some(start) = Regex::new(r"Event::Tick\s*=>").unwrap().find(&text) else {
+        return vec!["no Event::Tick arm found".to_string()];
     };
-    let arm = text[start + "Event::Tick =>".len()..].trim_start();
+    let arm = text[start.end()..].trim_start();
     let mut depth = 0;
     let end = arm.char_indices().find(|&(_, c)| {
         depth += match c {
@@ -581,8 +581,9 @@ fn a_new_copy_fails() {
         ["self.thing_tick()", "other::tick(self)"]
     );
     let arm = |arm: &str| {
-        let server =
-            format!("// Event::Tick => self.parts_tick(),\nEvent::Tick => {arm}\nQuit => x,");
+        let server = format!(
+            "// Event::Tick => self.parts_tick(),\nEvent::Tick /* each */ => {arm}\nQuit => x,"
+        );
         tick_calls(&[("src/mux/server.rs".to_string(), server)])
     };
     assert!(arm("self.parts_tick() /* the parts */, // the parts").is_empty());
