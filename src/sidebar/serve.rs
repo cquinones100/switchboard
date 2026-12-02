@@ -1517,6 +1517,7 @@ impl Server {
             spins: out.spins,
             reminders_at: out.reminders_at,
             health_at: out.health_at,
+            health_fits: out.health_fits,
             buttons_at: out.buttons_at,
         })
     }

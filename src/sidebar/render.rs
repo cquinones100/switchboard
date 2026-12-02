@@ -296,6 +296,10 @@ pub struct Lines {
     /// The columns the health light's mark takes, from and to, while it
     /// shows, which a click there takes for `Owner::Health`.
     pub health_at: Option<(usize, usize)>,
+    /// Whether the mark has room on the top line once all that gives way
+    /// to it has (the count, the ☕, the chips), whatever is under the mouse:
+    /// what makes it a Tab stop.
+    pub health_fits: bool,
 }
 
 /// The columns a landing tab's name keeps before the way's chip after it
@@ -460,6 +464,8 @@ pub fn sidebar_lines(
     };
     let mut reminders_at = None;
     let mut health_at = None;
+    let mut health_fits = false;
+    let mut repo_drawn = false;
     let mut buttons_at = Vec::new();
     // The health light named in full, under the mouse or the cursor: the
     // line after the buttons says what stopped (board 201).
@@ -488,6 +494,10 @@ pub fn sidebar_lines(
     pill_row.put(" ", Style::new());
     if let Some(b) = view.buttons {
         buttons_at = buttons(&mut pill_row, b, view.hover, view.caps, theme);
+    }
+    if let Some((_, n)) = view.health {
+        let after: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
+        health_fits = after + 2 + width(&format!("● {n}")) <= cols;
     }
     // Under the mouse, a button names where it goes in place of the
     // rest of the line.
@@ -549,11 +559,14 @@ pub fn sidebar_lines(
         let mark = view.health.map(|(_, n)| format!("● {n}"));
         let before: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
         let cup = if view.awake { 3 } else { 0 };
-        let right = mark.as_deref().map_or(width("/ filter"), |m| width(m) + 2);
-        let repo_room = cols.saturating_sub(before + cup + right + 2);
+        let right = mark
+            .as_deref()
+            .map_or(width("/ filter") + 2, |m| width(m) + 2);
+        let repo_room = cols.saturating_sub(before + cup + right);
         // Its × alone takes four columns, which the mark comes before.
-        if mark.is_none() || repo_room >= 4 {
+        if view.repo.is_some() && (mark.is_none() || repo_room >= 4) {
             repo_chip(&mut pill_row, repo_room);
+            repo_drawn = true;
         }
         // The count gives way to the mark where a narrow sidebar has room
         // for only one of them.
@@ -1219,7 +1232,7 @@ pub fn sidebar_lines(
     head_owners.extend(top_owners);
     if view.selected.is_some() {
         head_owners[0] = Some(Owner::SelectChip);
-    } else if view.repo.is_some() {
+    } else if repo_drawn {
         head_owners[0] = Some(Owner::RepoChip);
     }
     if build_row {
@@ -1288,6 +1301,7 @@ pub fn sidebar_lines(
         spins,
         reminders_at,
         health_at,
+        health_fits,
         buttons_at: buttons_at
             .into_iter()
             .filter(|(_, from, _)| *from < cols)
