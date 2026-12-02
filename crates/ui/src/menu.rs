@@ -471,16 +471,24 @@ impl Menu {
         self.shown.len() + usize::from(look.close)
     }
 
-    /// Its options replaced, its search, the option chosen (by its place,
-    /// within those shown) and where it opened kept: a box that follows
-    /// what it lists while it is open.
+    /// Its options replaced, its search, the option chosen (by its label,
+    /// else its place among those shown) and where it opened kept: a box
+    /// that follows what it lists while it is open.
     pub fn set_options(&mut self, options: Vec<MenuOption>) {
-        let (at, on_close) = (self.cursor, self.cursor == self.shown.len());
+        let at = self.cursor;
+        let on_close = !self.shown.is_empty() && at == self.shown.len();
+        let chosen = self.shown.get(at).map(|&i| self.options[i].label.clone());
         self.options = options;
         self.refilter();
-        self.cursor = match on_close {
-            true => self.shown.len(),
-            false => at.min(self.shown.len().saturating_sub(1)),
+        let same = chosen.and_then(|label| {
+            self.shown
+                .iter()
+                .position(|&i| self.options[i].label == label)
+        });
+        self.cursor = match (on_close, same) {
+            (true, _) => self.shown.len(),
+            (_, Some(same)) => same,
+            _ => at.min(self.shown.len().saturating_sub(1)),
         };
     }
 
@@ -1142,6 +1150,22 @@ mod tests {
         assert_eq!(wrap_step(3, 3, false), 2, "from the close button");
         assert_eq!(wrap_step(3, 3, true), 0);
         assert_eq!(wrap_step(0, 0, true), 0);
+    }
+
+    #[test]
+    fn options_replaced_keep_the_chosen_one_and_the_search() {
+        let look = Look::default();
+        let opts = |labels: &[&str]| labels.iter().map(|l| MenuOption::new(*l)).collect();
+        let mut m = Menu::new("Health", opts(&["saves", "Fathom", "GitHub"])).at(1);
+        m.set_options(opts(&["Fathom", "GitHub"]));
+        assert_eq!(m.cursor(), 0, "Fathom still chosen, the row above it gone");
+        m.set_options(opts(&["Linear", "GitHub"]));
+        assert_eq!(m.cursor(), 0, "gone: its place");
+        // A search that matched nothing chooses the first match it gains.
+        m.key(Key::plain(KeyCode::Char('/')), &look);
+        typed(&mut m, "slack", &look);
+        m.set_options(opts(&["Linear", "Slack"]));
+        assert_eq!(m.cursor(), 1, "Slack, the one match, chosen");
     }
 
     #[test]

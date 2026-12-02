@@ -153,19 +153,19 @@ pub fn connectors(status: &Map<String, Value>, now_ms: i64) -> Vec<Problem> {
 pub fn github_limit(limit: Option<github::Limit>, now: &jiff::Zoned) -> Option<Problem> {
     let limit = limit?;
     let left = limit.left();
+    let at = when::clock(limit.reset.saturating_mul(1000), now);
+    let look = if left < schedule::SCARCE {
+        format!(
+            "Its lookups wait until the limit resets at {at}; CI, Landing and the Inbox still ask as you go to them"
+        )
+    } else {
+        format!("Its lookups slow down until the limit resets at {at}")
+    };
     (left < schedule::LOW).then(|| {
         Problem::new(
             "GitHub",
             format!("GitHub: {}% of the hour left", (left * 100.0).floor()),
-            format!(
-                "{} until the limit resets at {}",
-                if left < schedule::SCARCE {
-                    "Its lookups wait for you to go to their views"
-                } else {
-                    "Its lookups slow down"
-                },
-                when::clock(limit.reset.saturating_mul(1000), now)
-            ),
+            look,
         )
     })
 }
