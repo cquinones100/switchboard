@@ -651,7 +651,9 @@ fn the_health_light_names_a_lookup_stuck_and_githubs_limit_running_low_until_eac
             return None;
         }
         if request.text().contains("mergeQueue {") {
-            while h.load(Ordering::SeqCst) {
+            // Held until told otherwise, or the test's patience is up.
+            let until = common::deadline(Duration::from_secs(60));
+            while h.load(Ordering::SeqCst) && std::time::Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }

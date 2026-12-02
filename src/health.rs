@@ -106,7 +106,7 @@ pub fn saves(stopped: Option<Duration>) -> Option<Problem> {
     Some(Problem::new(
         "saves",
         format!("saves {span} old"),
-        format!("The layout's last save landed {span} ago; a write that failed says why in {log}"),
+        format!("Saving has stopped for {span}; a write that failed says why in {log}"),
     ))
 }
 
@@ -162,8 +162,13 @@ pub fn github_limit(limit: Option<github::Limit>, now: &jiff::Zoned) -> Option<P
             "GitHub",
             format!("GitHub: {}% of the hour left", (left * 100.0).floor()),
             format!(
-                "Its lookups slow down until the limit resets at {}",
-                when::clock(limit.reset * 1000, now)
+                "Its lookups {} until the limit resets at {}",
+                if left < schedule::SCARCE {
+                    "stop"
+                } else {
+                    "slow down"
+                },
+                when::clock(limit.reset.saturating_mul(1000), now)
             ),
         )
     })

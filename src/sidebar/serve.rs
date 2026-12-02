@@ -1815,7 +1815,7 @@ impl Server {
             .get(&session)
             .and_then(|s| s.cursor.as_ref())
         {
-            Some(Owner::Group(_)) => true,
+            Some(Owner::Group(_) | Owner::Health) => true,
             Some(Owner::Tab(t)) => Some(*t) != current || !self.sidebar_order(&session).contains(t),
             _ => false,
         };
