@@ -538,14 +538,16 @@ pub fn sidebar_lines(
         let cup = if view.awake { 3 } else { 0 };
         let right = mark.as_deref().map_or(width("/ filter"), |m| width(m) + 1);
         repo_chip(&mut pill_row, cols.saturating_sub(before + cup + right + 2));
-        if view.repo.is_none() {
+        // The count gives way to the mark where a narrow sidebar has room
+        // for only one of them.
+        let mark_w = mark.as_deref().map_or(0, |m| 2 + width(m));
+        let before: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
+        if view.repo.is_none() && (mark.is_none() || before + width(&said) + mark_w <= cols) {
             pill_row.put(said.clone(), fg(theme.dim));
         }
         let mut used: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
         let cup = kit::mark(Mark::Awake, 0, theme);
-        // The ☕ gives way to the mark where a narrow sidebar has room for
-        // only one of them.
-        let mark_w = mark.as_deref().map_or(0, |m| 2 + width(m));
+        // So does the ☕.
         if view.awake && (mark.is_none() || used + 2 + width(&cup.content) + mark_w <= cols) {
             used += 2 + width(&cup.content);
             pill_row.put("  ", Style::new());

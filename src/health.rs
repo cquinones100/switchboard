@@ -210,11 +210,9 @@ impl Part for Health {
         // What the box lists, but for how many minutes old saving is.
         let listed = |list: &[Problem]| {
             list.iter()
-                .map(|p| {
-                    (
-                        p.source.clone(),
-                        (p.source != "saves").then(|| p.what.clone()),
-                    )
+                .map(|p| match p.source.as_str() {
+                    "saves" => Problem::new("saves", "", ""),
+                    _ => p.clone(),
                 })
                 .collect::<Vec<_>>()
         };

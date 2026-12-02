@@ -7,7 +7,7 @@
 //! can say what happens when.
 
 use std::collections::VecDeque;
-use std::io;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::mpsc as channel;
 use std::thread::JoinHandle;
@@ -79,6 +79,11 @@ impl Saver {
         self.landed_at.is_some()
     }
 
+    /// Whether a write sent is still unanswered.
+    pub fn pending(&self) -> bool {
+        !self.unanswered.is_empty()
+    }
+
     /// A write landed `age` before `now`: the save an earlier server left.
     pub fn landed_before(&mut self, age: Duration, now: Instant) {
         self.landed_at = now.checked_sub(age).or(Some(now));
@@ -106,7 +111,15 @@ impl Saver {
             Some(w) => w.tx.send(job).err().map(|channel::SendError(job)| job),
             None => Some(job),
         };
-        inline.map(|job| self.answered(run_job(job), now))
+        let job = inline?;
+        // A thread that ended took what it hadn't answered with it: those
+        // writes failed, and only this one is waited on.
+        if self.writer.take().is_some() && self.unanswered.len() > 1 {
+            self.failed_at.get_or_insert(now);
+        }
+        self.unanswered.clear();
+        self.unanswered.push_back(now);
+        Some(self.answered(run_job(job), now))
     }
 
     /// What the writer thread said of the writes sent since last asked.
@@ -149,8 +162,9 @@ impl Saver {
 fn run_job(job: Job) -> bool {
     let result = super::persist::write_file(&job.dir, &job.json);
     let landed = result.is_ok();
+    // Said where it can be: server.log, on the disk that may be full.
     if let Err(e) = &result {
-        eprintln!("switchboard server: saving the layout: {e}");
+        let _ = writeln!(io::stderr(), "switchboard server: saving the layout: {e}");
     }
     if let Some(done) = job.done {
         let _ = done.send(result);

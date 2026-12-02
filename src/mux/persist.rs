@@ -595,15 +595,16 @@ pub fn save_now(server: &mut Server) -> Result<PathBuf> {
 }
 
 impl Persist {
-    /// What the writer said of the writes sent: a failed one forgets what
-    /// was written, so the next tick writes again, the first of a run of
-    /// failures at once, the rest `MIN_GAP` apart as any write.
+    /// What the writer said of the writes sent: a failed one, the last sent
+    /// with none unanswered after it, forgets what was written, so the next
+    /// tick writes again, the first of a run of failures at once, the rest
+    /// `MIN_GAP` apart as any write.
     fn took(&mut self, answers: Vec<Answer>) {
         // Answers come in the order the writes were sent, so only the last
         // says whether what is on disk is what was last written: a write
-        // that failed before a newer one landed leaves nothing to write
-        // again.
-        if !matches!(answers.last(), Some(Answer::Failed { .. })) {
+        // that failed before a newer one landed, or one still unanswered,
+        // leaves nothing to write again yet.
+        if !matches!(answers.last(), Some(Answer::Failed { .. })) || self.saver.pending() {
             return;
         }
         if answers.contains(&Answer::Failed { first: true }) {
