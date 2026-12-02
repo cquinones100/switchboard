@@ -237,6 +237,10 @@ pub struct Pager {
     read_at: Option<SystemTime>,
     /// Whether r asked for the read under way, which then says how it went.
     asked: bool,
+    /// Whether taking the focus after `follow::STALE` reads again, as the
+    /// PR and ticket views do; the followers that read only when asked
+    /// don't (`Follow::on_focus`).
+    on_focus: bool,
     /// Since when the view has been without the focus.
     unfocused: Option<Instant>,
     /// A board's menu, while it is up.
@@ -257,6 +261,9 @@ pub struct Pager {
 
 /// The prompt line's words for the menu, which a click opens.
 const VIEW_ACTIONS: &str = "m view actions";
+
+/// The menu's title for a follower with no board of its own.
+const FOLLOWER_MENU: &str = "This view";
 
 /// What the prompt line says while r's read is under way.
 const READING: &str = "Reading it again...";
@@ -297,6 +304,7 @@ impl Pager {
             follows: false,
             read_at: None,
             asked: false,
+            on_focus: true,
             unfocused: None,
             menu: None,
             any_motion: false,
@@ -340,16 +348,84 @@ impl Pager {
             Update::Show(content) => {
                 if !matches!(content, Content::Failed(_)) {
                     self.read_at = Some(now);
+                    self.clear_failed_read();
                 }
                 self.set_content(content);
             }
-            Update::Same => self.read_at = Some(now),
+            Update::Same => {
+                self.read_at = Some(now);
+                self.clear_failed_read();
+            }
             Update::Kept(why) if self.asked => {
                 self.note = Some(format!("Couldn't read it again: {why}"));
             }
             Update::Kept(_) => {}
+            // M-p's "Read this view again": as r, the read said.
+            Update::Asked => {
+                self.note = Some(READING.into());
+                self.asked = true;
+                return;
+            }
         }
         self.asked = false;
+    }
+
+    /// A read's failure said goes once a later read succeeds.
+    fn clear_failed_read(&mut self) {
+        if self
+            .note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Couldn't read it again"))
+        {
+            self.note = None;
+        }
+    }
+
+    /// The columns the prompt line's keys have: the pane's, less how old
+    /// the copy is at its right end while that is said.
+    fn prompt_room(&self, now: SystemTime) -> usize {
+        let age = self
+            .age(now)
+            .filter(|_| self.typing.is_none() && self.note.is_none())
+            .map(|age| crate::ui::draw::width(&age))
+            .filter(|wide| *wide < self.cols);
+        match age {
+            Some(wide) => self.cols.saturating_sub(wide + 2),
+            None => self.cols,
+        }
+    }
+
+    /// Whether a follower's keys fit the prompt line's `room` beside the
+    /// rest of what it says there, which comes first: left out when not,
+    /// so the line never wraps and scrolls the page.
+    fn hint_fits(&self, room: usize) -> bool {
+        let Some(hint) = self.follower_hint() else {
+            return false;
+        };
+        let end = if self.markdown.is_some() && self.at_end() {
+            6
+        } else {
+            0
+        };
+        let full = self.has_cursor() && self.full_at(self.cursor).is_some();
+        let full = if full { 24 } else { 0 };
+        crate::ui::draw::width(&hint) + 2 + end + full < room
+    }
+
+    /// The keys a follower with no board shows on its prompt line, the menu
+    /// first, which a click opens; none for any other view.
+    fn follower_hint(&self) -> Option<String> {
+        let shown = matches!(
+            self.content,
+            Content::Markdown { .. } | Content::Log(_) | Content::Text { .. }
+        );
+        // With a cursor, m is Vim's mark, so the menu is the click alone.
+        let actions = if self.has_cursor() {
+            &VIEW_ACTIONS[2..]
+        } else {
+            VIEW_ACTIONS
+        };
+        (self.follows && shown).then(|| format!("{actions} · r read again"))
     }
 
     /// The focus taken or lost. Whether to read again: taken after
@@ -360,7 +436,9 @@ impl Pager {
             return false;
         }
         let since = self.unfocused.take();
-        self.follows && since.is_some_and(|at| now.duration_since(at) >= follow::STALE)
+        self.follows
+            && self.on_focus
+            && since.is_some_and(|at| now.duration_since(at) >= follow::STALE)
     }
 
     /// How old the copy shown is, once that is worth saying.
@@ -494,8 +572,12 @@ impl Pager {
     }
 
     /// Shows new content: Markdown laid out where the old was, at the line
-    /// holding what was at the top.
+    /// holding what was at the top; a log or plain text read again at the
+    /// same top line, cut to the new copy's length, only the first opening
+    /// at its end or its line.
     pub fn set_content(&mut self, content: Content) {
+        let plain = |c: &Content| matches!(c, Content::Log(_) | Content::Text { .. });
+        let kept_top = (plain(&self.content) && plain(&content)).then_some(self.top);
         let anchor = self
             .laid_out()
             .then(|| self.doc.lines.get(self.top))
@@ -511,6 +593,7 @@ impl Pager {
         self.lay_out();
         self.top = match anchor {
             Some(anchor) if self.laid_out() => self.doc.line_at(anchor),
+            _ if let Some(top) = kept_top => top,
             _ if matches!(self.content, Content::Log(_)) => self.last_top(),
             // A couple of lines above it, to read it in.
             _ if let Content::Text { line, .. } = self.content => line.saturating_sub(3),
@@ -648,7 +731,9 @@ impl Pager {
                     lines.push(said(&line, style));
                 }
                 lines.push(vec![]);
-                let keys = if self.url.is_some() {
+                let keys = if self.url.is_some() && self.follows {
+                    "r reads it again · o opens it in the browser · any other key closes"
+                } else if self.url.is_some() {
                     "o opens it in the browser · any other key closes"
                 } else if self.follows {
                     "r reads it again · any other key closes"
@@ -1132,6 +1217,15 @@ impl Pager {
             let back = key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT);
             return self.next_box(!back);
         }
+        // A follower with no boxes: Tab opens its menu of reading it again.
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            && self.boxes.is_empty()
+            && vim_idle
+            && !matches!(self.content, Content::Board(_))
+            && self.follower_hint().is_some()
+        {
+            return self.open_menu(None);
+        }
         if key.code == KeyCode::Enter
             && !self.has_cursor()
             && let Some(at) = self.enter_box()
@@ -1227,6 +1321,8 @@ impl Pager {
     fn menu_of(&self) -> Option<(&str, &[(String, board::Do)])> {
         let (title, actions) = match &self.content {
             Content::Board(b) => (b.title.as_str(), b.actions.as_slice()),
+            // A follower with no board: a menu of reading it again alone.
+            _ if self.follower_hint().is_some() => (FOLLOWER_MENU, &[][..]),
             _ => return None,
         };
         // One with a menu (a title) that reads again has it with that alone.
@@ -1375,6 +1471,13 @@ impl Pager {
         if self.menu_of().is_none() || self.typing.is_some() || self.note.is_some() {
             return false;
         }
+        if let Some(hint) = self.follower_hint() {
+            // On the hint only while the prompt line draws it (not over
+            // Visual mode's words, nor when it doesn't fit).
+            let drawn = self.prompt(self.prompt_room(SystemTime::now()));
+            let actions = hint.split(" · ").next().unwrap_or_default();
+            return drawn.contains(&hint) && col < actions.len();
+        }
         let Content::Board(b) = &self.content else {
             return false;
         };
@@ -1404,7 +1507,13 @@ impl Pager {
                 KeyCode::Char('q' | 'Q') if !ctrl => return Some(Act::Quit),
                 KeyCode::Esc => return Some(Act::Quit),
                 KeyCode::Char('c') if ctrl => return Some(Act::Same),
-                KeyCode::Char('m') if !ctrl && self.menu_of().is_some() => {
+                // A board's menu; a follower with none leaves m to Vim's
+                // marks, its menu a click away.
+                KeyCode::Char('m')
+                    if !ctrl
+                        && matches!(self.content, Content::Board(_))
+                        && self.menu_of().is_some() =>
+                {
                     return Some(self.open_menu(None));
                 }
                 KeyCode::Char('o') if !ctrl => {
@@ -1846,10 +1955,7 @@ impl Pager {
             .filter(|_| self.typing.is_none() && self.note.is_none())
             .map(|age| (crate::ui::draw::width(&age), age))
             .filter(|(wide, _)| *wide < self.cols);
-        let room = match &age {
-            Some((wide, _)) => self.cols.saturating_sub(wide + 2),
-            None => self.cols,
-        };
+        let room = self.prompt_room(now);
         out.push_str(&self.prompt(room));
         if let Some((wide, age)) = age {
             out.push_str(&format!(
@@ -1942,6 +2048,9 @@ impl Pager {
             return line.ansi(&[], 0, room, &[]);
         }
         let mut out = String::new();
+        if let Some(hint) = self.follower_hint().filter(|_| self.hint_fits(room)) {
+            out.push_str(&format!("\x1b[38;5;{DIM}m{hint}\x1b[0m  "));
+        }
         if self.markdown.is_some() && self.at_end() {
             out.push_str("\x1b[7m(END)\x1b[0m ");
         }
@@ -2113,6 +2222,11 @@ pub fn run_following(content: Content, follow: Follow) -> ExitCode {
     run_with(content, None, None, true, Some(follow))
 }
 
+/// `run_following` for a page `url` names, which o opens.
+pub fn run_following_at(content: Content, follow: Follow, url: Option<String>) -> ExitCode {
+    run_with(content, None, url, true, Some(follow))
+}
+
 /// `run` for a file of yours or a note, whose picture links are never
 /// fetched, since a link is your words and nothing of a note leaves the
 /// computer; its diagrams are drawn here as anywhere, and a person's photo
@@ -2144,6 +2258,7 @@ fn run_with(
         .with_box_keys(crate::settings::is_on(settings::Key::VIEW_BOX_KEYS));
     if let Some(follow) = &follow {
         pager = pager.following(follow.read_at);
+        pager.on_focus = follow.on_focus;
     }
     let (pictures_tx, pictures) = channel();
     // A link opened from here: what was said meanwhile, and how it went.
@@ -2961,11 +3076,58 @@ mod tests {
     }
 
     #[test]
+    fn a_log_read_again_keeps_its_top_line_cut_to_the_new_copy() {
+        let log = |n: usize, word: &str| -> String {
+            (0..n).map(|i| format!("step {i} {word}\n")).collect()
+        };
+        let mut pager = Pager::new(Content::Log(log(80, "first")), 80, 10);
+        let end = pager.top;
+        assert!(end > 0, "the first copy opens at its end");
+        pager.key(key(KeyCode::Char('g')));
+        pager.key(key(KeyCode::Char('j')));
+        let top = pager.top;
+        pager.update(
+            Update::Show(Content::Log(log(80, "second"))),
+            SystemTime::now(),
+        );
+        assert_eq!(pager.top, top, "where it was, not the end");
+        pager.update(
+            Update::Show(Content::Log(log(4, "short"))),
+            SystemTime::now(),
+        );
+        assert_eq!(pager.top, 0, "cut to a shorter copy");
+    }
+
+    #[test]
+    fn a_follower_with_no_board_has_a_menu_of_reading_it_again() {
+        let following = Pager::new(markdown("# A page"), 80, 10).following(None);
+        let (title, actions) = following.menu_of().expect("a menu");
+        assert_eq!((title, actions.len()), (FOLLOWER_MENU, 0));
+        assert!(following.prompt(80).contains(VIEW_ACTIONS));
+        assert!(following.on_view_actions(0));
+        assert!(
+            !following.prompt(20).contains(VIEW_ACTIONS),
+            "cut where it doesn't fit"
+        );
+        let plain = Pager::new(markdown("# A file"), 80, 10);
+        assert!(plain.menu_of().is_none() && !plain.prompt(80).contains(VIEW_ACTIONS));
+    }
+
+    #[test]
+    fn a_follower_reading_only_when_asked_ignores_the_focus() {
+        let start = Instant::now();
+        let mut pager = Pager::new(markdown("# A page"), 80, 10).following(None);
+        pager.on_focus = false;
+        pager.focus(false, start);
+        assert!(!pager.focus(true, start + follow::STALE * 2));
+    }
+
+    #[test]
     fn a_followed_view_says_how_old_its_copy_is_once_it_is_stale() {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let later = |minutes: u64| at + Duration::from_secs(minutes * 60);
         let mut pager = Pager::new(markdown("# A PR"), 80, 10).following(Some(at));
-        assert!(!pager.frame_at(later(4)).contains("read "));
+        assert!(!pager.frame_at(later(4)).contains(" ago"));
         let frame = pager.frame_at(later(12));
         assert!(
             frame.contains(&format!("\x1b[10;69H\x1b[38;5;{DIM}mread 12m ago")),

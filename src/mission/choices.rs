@@ -170,9 +170,11 @@ pub enum Do {
     Autopilot(crate::autopilot::Act),
     /// M-p's "Restart Switchboard on the latest main" (src/mux/upgrade.rs).
     Restart,
-    /// A CI job's kept log, read in a pane beside the one you're in, from
-    /// `line` (its failing step's first), or from its end with none.
+    /// A CI job's log, read in a pane beside the one you're in, from
+    /// `line` (its failing step's first), or from its end with none: the
+    /// copy kept, else GitHub's, read again from `repo` on GitHub.
     ReadLog {
+        repo: String,
         job: String,
         name: String,
         line: Option<usize>,
@@ -975,9 +977,11 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                     Do::GoTo(t.id),
                 ));
             }
-            // The failing job's log, kept when the view read why it failed.
+            // The failing job's log: the copy kept when the view read why it
+            // failed, else GitHub's.
             let job = text(ci, "/job");
-            if !job.is_empty() && ci.get("logged").and_then(Value::as_bool) == Some(true) {
+            let repo = text(ci, "/repo");
+            if !job.is_empty() && !repo.is_empty() {
                 let name = text(ci, "/jobName");
                 let line = ci
                     .get("checks")
@@ -992,6 +996,7 @@ pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -
                     'l',
                     format!("Read the failing log ({name}) in a pane beside"),
                     Do::ReadLog {
+                        repo: repo.to_string(),
                         job: job.to_string(),
                         name: name.to_string(),
                         line,
@@ -2230,7 +2235,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_pr_reads_its_kept_log_beside_when_there_is_one() {
+    fn a_failing_pr_reads_its_jobs_log_beside_kept_or_not() {
         let mut open = tab(2, "#12 the fix");
         open.pr = Some(12);
         let tabs = vec![open];
@@ -2252,13 +2257,15 @@ mod tests {
         assert_eq!(
             choices[2].act,
             Do::ReadLog {
+                repo: "acme/app".into(),
                 job: "77".into(),
                 name: "test".into(),
                 line: None,
             }
         );
+        // With no copy kept, GitHub's is read.
         let choices = item_choices(&ViewId::CI, &ci(false), &[], &ctx(&tabs, &repo));
-        assert_eq!(keys(&choices), "cgovpy", "no log kept, nothing to read");
+        assert_eq!(keys(&choices), "cglovpy");
     }
 
     #[test]

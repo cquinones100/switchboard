@@ -394,6 +394,11 @@ pub(crate) fn cache_file(id: &str) -> std::path::PathBuf {
 /// The ticket view: the last copy at once, then the ticket read again, and
 /// again as it changes (`follow`).
 pub fn main(id: Option<String>) -> ExitCode {
+    main_at(id, None)
+}
+
+/// `main` for a Linear link read in the link reader: `url`, which o opens.
+pub fn main_at(id: Option<String>, url: Option<String>) -> ExitCode {
     let Some(id) = id else {
         return pager::run(
             Content::Failed("No Linear ticket in this branch or tab name.".into()),
@@ -409,7 +414,7 @@ pub fn main(id: Option<String>) -> ExitCode {
     };
     let read = move || util::block_on(fetch(&id));
     let file = move || Some(cache.clone());
-    pager::run_following(initial, follow::start(cached, file, read, content))
+    pager::run_following_at(initial, follow::start(cached, file, read, content), url)
 }
 
 #[cfg(test)]

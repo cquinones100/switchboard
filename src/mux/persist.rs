@@ -1292,9 +1292,11 @@ impl Persist {
 
 /// What makes a pane a tool standing in for another, or one waiting behind
 /// a tool (src/diff/in_place.rs), and the resize keys a diff took
-/// (`@resize_keys`): a restored pane is a shell, and its ids may be given
-/// to others (`renumber`), so none of them comes back.
+/// (`@resize_keys`), and mission control's CI log (`@ci_log`), a pager no
+/// restore starts again: a restored pane is a shell, and its ids may be
+/// given to others (`renumber`), so none of them comes back.
 const TOOL_MARKS: &[&str] = &[
+    "@ci_log",
     crate::diff::in_place::PARKED_PANE,
     crate::diff::in_place::IN_PLACE,
     crate::diff::in_place::PANE_PARKED,
@@ -1350,25 +1352,31 @@ fn restore_tab(
         if let Some(slot) = server.panes.get_mut(&id) {
             // The pane comes back as its shell, so what said what its
             // program was, or allowed it, stays behind with it.
-            // A view started again keeps the marks the keys find it by.
-            let view_again = command_line(pane).is_some()
-                && pane
-                    .command
-                    .as_ref()
-                    .and_then(|a| a.get(1))
-                    .is_some_and(|c| c == "ticket-view");
+            // A view started again keeps the marks the keys find it by, and
+            // the PR view (its checks among them) and the ticket view follow,
+            // whichever build saved them.
+            let program = pane.command.as_ref().and_then(|a| a.get(1));
+            let relaunched = command_line(pane).is_some() && pane.claude.is_none();
+            let view_again = relaunched && program.is_some_and(|c| c == "ticket-view");
+            let pr_again = relaunched && program.is_some_and(|c| c == "pr-view");
             slot.opts = pane
                 .opts
                 .iter()
                 .filter(|(name, _)| {
-                    let kept = view_again
+                    let kept = (view_again
                         && [crate::views::TICKET_VIEW, crate::views::TICKET_ID]
-                            .contains(&name.as_str());
+                            .contains(&name.as_str()))
+                        || (pr_again && name.as_str() == crate::views::PR_VIEW);
                     kept || (!super::respawn::PROGRAM_MARKS.contains(&name.as_str())
                         && !TOOL_MARKS.contains(&name.as_str()))
                 })
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect();
+            let view = ["@pr_view", "@checks_view", "@ticket_view"];
+            if (view_again || pr_again) && view.iter().any(|m| slot.opts.contains_key(*m)) {
+                slot.opts
+                    .insert(crate::views::VIEW_FOLLOWS.into(), "1".into());
+            }
         }
         started.push(id);
     }

@@ -26,9 +26,17 @@
 //! src/mux/graphics.rs. Two ids take turns, a
 //! page taking the one the page before it didn't, so every cell changes
 //! from one page to the next and is drawn again. j, k, the arrows,
-//! Space and b page; g and G go to the ends; r draws the page again; q
-//! gives the pane back. A resize lays the pages out again for the new size,
-//! once the resizes stop, and shows the page holding what was at the top.
+//! Space and b page; g and G go to the ends; q gives the pane back. A
+//! resize lays the pages out again for the new size, once the resizes
+//! stop, and shows the page holding what was at the top.
+//!
+//! It follows as the PR view does (src/views/follow.rs), reading again
+//! only when asked: on r, a click on the footer's "r: read again" (lit
+//! under the mouse, and chosen by Tab for Enter), and
+//! `reread` on its socket (M-p's "Read this view again"), the pages shown
+//! staying until the new read is drawn, and the footer saying why when one
+//! asked for can't be read. A PR's pictures read again the PR they opened
+//! on, by its number, never the branch the checkout has moved to since.
 
 use crate::settings::Key;
 use std::io::Write;
@@ -64,6 +72,9 @@ use render::{Drawing, NEEDS_CHROME, Renderer, Shot, View};
 pub const PR_TOOL: &str = "pr-image";
 pub const TICKET_TOOL: &str = "ticket-image";
 
+/// The footer's hint for reading it again, which a click on it does.
+const AGAIN: &str = "r: read again";
+
 /// What asked, for the request audit.
 const SOURCE: &str = "PR as an image";
 /// How long a run of resizes has to stop for before the pages are laid out
@@ -75,6 +86,8 @@ const SETTLE: Duration = Duration::from_millis(250);
 pub enum Asked {
     /// The PR of the branch checked out in this directory.
     Pr(PathBuf),
+    /// A PR by its number: the one `Pr` found as the view opened.
+    Numbered { repo: github::Repo, number: u64 },
     /// A Linear ticket, by its identifier in capitals.
     Ticket(String),
 }
@@ -82,7 +95,7 @@ pub enum Asked {
 impl Asked {
     fn what(&self) -> &'static str {
         match self {
-            Asked::Pr(_) => "PR",
+            Asked::Pr(_) | Asked::Numbered { .. } => "PR",
             Asked::Ticket(_) => "ticket",
         }
     }
@@ -109,6 +122,7 @@ pub fn asked(args: &[String]) -> Result<Asked, String> {
 fn cache_file(asked: &Asked) -> Option<PathBuf> {
     let key = match asked {
         Asked::Ticket(id) => id.clone(),
+        Asked::Numbered { repo, number } => format!("{}/{}#{number}", repo.owner, repo.name),
         Asked::Pr(dir) => {
             let place = crate::tabs::git::locate(dir)?;
             format!("{}:{}", place.git_dir.display(), place.branch)
@@ -121,18 +135,31 @@ fn cache_file(asked: &Asked) -> Option<PathBuf> {
     )
 }
 
-/// The PR or ticket read anew, or why it can't be, in words for the person.
-async fn fetch(asked: &Asked) -> Result<Parts, String> {
+/// The PR or ticket read anew, or why it can't be, in words for the person,
+/// with what to read the next time: a branch's PR by the number found, kept
+/// even when its description then can't be read.
+async fn fetch(asked: &Asked) -> (Result<Parts, String>, Asked) {
+    let Asked::Pr(dir) = asked else {
+        return (read(asked).await, asked.clone());
+    };
+    let found = match github::branch_pr(dir, SOURCE).await {
+        Ok(Some((repo, pr))) => Asked::Numbered {
+            repo,
+            number: pr.number,
+        },
+        Ok(None) => return (Err("No PR for this branch.".into()), asked.clone()),
+        Err(e) => return (Err(e.to_string()), asked.clone()),
+    };
+    (read(&found).await, found)
+}
+
+/// The PR by its number or the ticket read anew, or why it can't be.
+async fn read(asked: &Asked) -> Result<Parts, String> {
     match asked {
-        Asked::Pr(dir) => {
-            let found = github::branch_pr(dir, SOURCE)
-                .await
-                .map_err(|e| e.to_string())?;
-            let Some((repo, pr)) = found else {
-                return Err("No PR for this branch.".into());
-            };
+        Asked::Pr(_) => Err("No PR for this branch.".into()),
+        Asked::Numbered { repo, number } => {
             let full = github::rest_rendered(
-                &format!("repos/{}/{}/pulls/{}", repo.owner, repo.name, pr.number),
+                &format!("repos/{}/{}/pulls/{number}", repo.owner, repo.name),
                 SOURCE,
             )
             .await
@@ -195,9 +222,21 @@ pub fn page_bytes(shot: &Shot, cols: u16, id: u32, ids: [u32; 2]) -> String {
     out
 }
 
+/// What the footer says while a read asked for is under way, which a
+/// drawing leaves too.
+const READING: &str = "reading it again…";
+
+/// How the footer starts saying a read failed, which a drawing leaves.
+const READ_FAILED: &str = "Couldn't read it again";
+
+/// What the footer says of pages drawn without Mermaid.
+const NO_CDN: &str = "drawn without Mermaid and marked: the CDN couldn't be reached";
+
 /// What the work off the view's own thread hands back.
 enum Msg {
-    Fresh(Result<Parts, String>),
+    /// A read, and whether it was asked for (r, a click, `reread`), which
+    /// says why when it fails.
+    Fresh((Result<Parts, String>, Asked), bool),
     Laid(u64, Result<Drawing, String>),
 }
 
@@ -228,7 +267,25 @@ struct App {
     ids: [u32; 2],
     drawings: u64,
     resized: Option<(Instant, u16, u16)>,
+    /// The pages shown are for the size before a resize, being laid out
+    /// again: the footer's read again isn't offered on them.
+    relaying: bool,
     tx: Sender<Msg>,
+    /// The reader (`reader`): one read at a time, those asked meanwhile
+    /// answered by one.
+    reads: Sender<(Asked, bool)>,
+    /// The footer's "r: read again", by its columns, for a click.
+    again_at: Option<(u16, u16)>,
+    /// Whether the mouse is over it, which lights it.
+    hover: bool,
+    /// Whether Tab has chosen it, for Enter.
+    chosen: bool,
+    /// The view says why its read failed, with nothing to show: r and
+    /// `reread` try again, where a view that can't draw at all only closes.
+    unread: bool,
+    /// The branch checked out as a PR's pictures opened, while no read has
+    /// found its PR's number: another branch's PR is never read in its place.
+    opened_on: Option<String>,
 }
 
 impl App {
@@ -246,9 +303,16 @@ impl App {
     }
 
     fn fail(&mut self, message: &str) {
-        self.failed = Some(message.to_string());
+        // A service's words among them, without what the terminal acts on.
+        let message: String = message.chars().filter(|c| !c.is_control()).collect();
+        self.failed = Some(message.clone());
+        let keys = if self.unread {
+            "r reads it again · any other key closes"
+        } else {
+            "Press any key to close."
+        };
         self.write(&format!(
-            "\x1b[H\x1b[2J\r\n  \x1b[31m{message}\x1b[0m\r\n\r\n  \x1b[38;5;244mPress any key to close.\x1b[0m"
+            "\x1b[H\x1b[2J\r\n  \x1b[31m{message}\x1b[0m\r\n\r\n  \x1b[38;5;244m{keys}\x1b[0m"
         ));
     }
 
@@ -290,6 +354,8 @@ impl App {
 
     fn laid(&mut self, n: u64, result: Result<Drawing, String>) {
         self.busy = false;
+        // Pages of the new size end it; a failed drawing leaves the old ones.
+        self.relaying &= result.is_err();
         match result {
             Ok(drawing) => {
                 let from = self.shots.get(self.at).map_or(0.0, |s| s.from);
@@ -301,14 +367,31 @@ impl App {
                 self.shots = drawing.shots;
                 self.complete = drawing.complete;
                 self.renderer.forget_others(n);
-                self.said = if drawing.loaded {
-                    String::new()
-                } else {
-                    "drawn without Mermaid and marked: the CDN couldn't be reached".into()
-                };
+                // A read's failure stays said; the drawing's own words go.
+                if !self.said.starts_with(READ_FAILED) && self.said != READING {
+                    self.said = if drawing.loaded { "" } else { NO_CDN }.into();
+                }
             }
-            Err(e) if self.shots.is_empty() => return self.fail(&e),
-            Err(e) => self.said = e,
+            // Nothing drawn: r and a reread read and draw it again.
+            // A newer text waiting is drawn rather than this failure said.
+            Err(e) if self.shots.is_empty() => {
+                (self.unread, self.complete) = (true, false);
+                if std::mem::take(&mut self.again) | std::mem::take(&mut self.recheck) {
+                    return self.lay_out();
+                }
+                // A read's failure said meanwhile, under no page, is said too.
+                let read = std::mem::take(&mut self.said);
+                let read = read.starts_with(READ_FAILED).then(|| format!("{read}. "));
+                return self.fail(&format!("{}{e}", read.unwrap_or_default()));
+            }
+            Err(e) => {
+                // The pages shown are an older text's: the next read draws
+                // them again, even when its text is the same.
+                self.complete = false;
+                if !self.said.starts_with(READ_FAILED) {
+                    self.said = e;
+                }
+            }
         }
         if std::mem::take(&mut self.recheck) && !self.complete {
             self.again = true;
@@ -324,9 +407,22 @@ impl App {
     /// The PR or ticket read anew: kept even when it shows the same, for
     /// its pictures' fresh signatures, and drawn again when it changed, or
     /// when something the pages shown loaded had failed.
-    fn fresh(&mut self, result: Result<Parts, String>) {
+    fn fresh(&mut self, (result, next): (Result<Parts, String>, Asked), asked: bool) {
+        if asked {
+            self.said.clear();
+        }
+        // The PR found stays what is read, however its description read,
+        // and a lookup by branch queued before it was found never undoes it.
+        if !(matches!(next, Asked::Pr(_)) && matches!(self.asked, Asked::Numbered { .. })) {
+            self.asked = next;
+        }
         match result {
             Ok(parts) => {
+                // A read that failed with nothing shown gives way to this.
+                if std::mem::take(&mut self.unread) {
+                    self.failed = None;
+                    self.write("\x1b[H\x1b[2J");
+                }
                 if self.parts.as_ref() != Some(&parts)
                     && let Some(file) = &self.last_read
                 {
@@ -344,9 +440,82 @@ impl App {
                 } else if !self.complete {
                     self.lay_out();
                 }
+                // The footer's "reading it again" goes once it is read.
+                if asked && !self.busy {
+                    self.draw();
+                }
             }
-            Err(e) if self.parts.is_none() => self.fail(&e),
+            Err(e) if self.parts.is_none() => {
+                self.unread = true;
+                self.fail(&e)
+            }
+            // No page to say it under, nor one being drawn: the failure
+            // screen says it.
+            Err(e) if asked && self.shots.is_empty() && !self.busy => {
+                self.unread = true;
+                self.fail(&format!("{READ_FAILED}: {e}"));
+            }
+            Err(e) if asked => {
+                // The service's words, without what the terminal would act on.
+                let e: String = e.chars().filter(|c| !c.is_control()).collect();
+                self.said = format!("{READ_FAILED}: {e}");
+                self.draw();
+            }
             Err(_) => {}
+        }
+    }
+
+    /// The PR or ticket read again, off this thread, the pages shown
+    /// staying until the new read is drawn; `asked` says why when it
+    /// can't be read.
+    fn read_again(&mut self, asked: bool) {
+        if self.failed.is_some() && !self.unread {
+            return;
+        }
+        if let Asked::Pr(dir) = &self.asked
+            && self.opened_on.is_some()
+            && crate::tabs::git::locate(dir).map(|p| p.branch) != self.opened_on
+        {
+            let why = "the checkout is on another branch now";
+            if self.shots.is_empty() {
+                // Nothing to show, and no read can find its PR now.
+                self.unread = false;
+                self.fail(&format!("Couldn't read it again: {why}."));
+            } else if asked {
+                self.said = format!("{READ_FAILED}: {why}");
+                self.draw();
+            }
+            return;
+        }
+        if asked && self.shots.is_empty() {
+            self.footer("Reading it again…");
+        } else if asked {
+            self.said = READING.into();
+            self.draw();
+        }
+        let _ = self.reads.send((self.asked.clone(), asked));
+    }
+
+    /// A click: the footer's "r: read again" reads it again.
+    fn click(&mut self, col: u16, row: u16) {
+        if self.on_again(col, row) {
+            self.read_again(true);
+        }
+    }
+
+    /// Whether a cell is on the footer's "r: read again".
+    fn on_again(&self, col: u16, row: u16) -> bool {
+        self.again_at
+            .is_some_and(|(from, to)| row == self.view.rows && (from..to).contains(&col))
+    }
+
+    /// The mouse moved: the footer's "r: read again" lit under it, while
+    /// Settings' hover_highlight is on.
+    fn moved(&mut self, col: u16, row: u16) {
+        let hover = self.on_again(col, row) && settings::is_on(Key::HOVER_HIGHLIGHT);
+        if hover != self.hover {
+            self.hover = hover;
+            self.draw();
         }
     }
 
@@ -357,13 +526,35 @@ impl App {
         let id = self.ids[(self.drawings % 2) as usize];
         self.drawings += 1;
         self.write(&page_bytes(shot, self.view.cols, id, self.ids));
-        let mut text = format!(
-            "page {}/{}   j k space b: page   r: redraw   q: close",
-            self.at + 1,
-            self.shots.len()
-        );
-        if !self.said.is_empty() {
-            text.push_str(&format!("   \x1b[31m{}", self.said));
+        let page = format!("page {}/{}", self.at + 1, self.shots.len());
+        // Cut to the row, past the column it starts in and the last one, as
+        // a footer that wrapped would scroll the page; what was said takes
+        // the keys' place, which still work.
+        let room = (self.view.cols as usize).saturating_sub(2);
+        let mut text = if self.said.is_empty() {
+            let keys = format!("{page}   {AGAIN}   j k space b: page   q: close");
+            crate::ui::draw::cut(&keys, room)
+        } else {
+            // The read again too where the reason still fits beside it.
+            let full = format!("{page}   {AGAIN}   ");
+            let fits = crate::ui::draw::width(&full) + crate::ui::draw::width(&self.said) <= room;
+            let keys = if fits { full } else { format!("{page}   ") };
+            let said = room.saturating_sub(crate::ui::draw::width(&keys));
+            format!("{keys}\x1b[31m{}", crate::ui::draw::cut(&self.said, said))
+        };
+        // The footer starts a column in.
+        self.again_at = text.find(AGAIN).map(|at| {
+            let from = crate::ui::draw::width(&text[..at]) as u16 + 1;
+            (from, from + AGAIN.len() as u16)
+        });
+        if self.relaying {
+            self.again_at = None;
+        }
+        // Not chosen while it isn't drawn.
+        self.chosen &= self.again_at.is_some();
+        // Lit under the mouse, or while Tab has chosen it.
+        if self.hover || self.chosen {
+            text = text.replace(AGAIN, &format!("\x1b[7m{AGAIN}\x1b[27m"));
         }
         self.footer(&text);
     }
@@ -371,11 +562,35 @@ impl App {
     /// A key; false once the view is to close.
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {
         if self.failed.is_some() {
+            // A read that failed with nothing to show is tried again.
+            if self.unread && code == KeyCode::Char('r') {
+                self.read_again(true);
+                return true;
+            }
             return false;
         }
         let ctrl_c = code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL);
         if matches!(code, KeyCode::Char('q') | KeyCode::Esc) || ctrl_c {
             return false;
+        }
+        // r, and the footer's read again by Tab and Enter, while the pages
+        // are drawn too, the first among them: the reader takes it after.
+        let control = self.again_at.is_some();
+        match code {
+            KeyCode::Char('r') => {
+                self.read_again(true);
+                return true;
+            }
+            KeyCode::Enter if self.chosen && control => {
+                self.read_again(true);
+                return true;
+            }
+            KeyCode::Tab | KeyCode::BackTab if control => {
+                self.chosen = !self.chosen;
+                self.draw();
+                return true;
+            }
+            _ => {}
         }
         if self.busy || self.shots.is_empty() {
             return true;
@@ -388,7 +603,6 @@ impl App {
             _ if let Some(by) = moved => self.at = self.at.saturating_add_signed(by).min(last),
             KeyCode::Char(' ') | KeyCode::PageDown => self.at = (self.at + 1).min(last),
             KeyCode::Char('b') | KeyCode::PageUp => self.at = self.at.saturating_sub(1),
-            KeyCode::Char('r') => {}
             _ => return true,
         }
         self.draw();
@@ -404,6 +618,8 @@ impl App {
             return;
         }
         self.resized = None;
+        // The footer's read again isn't drawn until the pages are again.
+        (self.again_at, self.chosen, self.relaying) = (None, false, true);
         self.view = View::new(cols, rows, self.cell);
         if self.failed.is_some() || self.parts.is_none() {
             return;
@@ -412,6 +628,28 @@ impl App {
         self.footer("Laying it out for the new size…");
         self.lay_out();
     }
+}
+
+/// The thread that reads the PR or ticket, a request at a time, as
+/// `follow`'s worker does: those that came while it read are answered by
+/// one read, of what the last asked for, said when any was asked for.
+fn reader(tx: Sender<Msg>) -> Sender<(Asked, bool)> {
+    let (reads, asked) = channel::<(Asked, bool)>();
+    std::thread::spawn(move || {
+        while let Ok(first) = asked.recv() {
+            let (what, said) = asked
+                .try_iter()
+                .fold(first, |(_, said), (what, now)| (what, said || now));
+            crate::settings::reload_settings();
+            if tx
+                .send(Msg::Fresh(util::block_on(fetch(&what)), said))
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    reads
 }
 
 /// The terminal as the view wants it while it runs, and put back however it
@@ -425,7 +663,8 @@ impl Screen {
     fn enter(ids: [u32; 2]) -> std::io::Result<Screen> {
         terminal::enable_raw_mode()?;
         let mut out = std::io::stdout();
-        out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J")?;
+        // A click on the footer reads it again, lit under the mouse.
+        out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[H\x1b[2J")?;
         out.flush()?;
         Ok(Screen { ids })
     }
@@ -437,7 +676,7 @@ impl Drop for Screen {
         for id in self.ids {
             let _ = out.write_all(graphics::take_back(id).as_bytes());
         }
-        let _ = out.write_all(b"\x1b[0m\x1b[H\x1b[2J\x1b[?25h\x1b[?1049l");
+        let _ = out.write_all(b"\x1b[?1006l\x1b[?1003l\x1b[0m\x1b[H\x1b[2J\x1b[?25h\x1b[?1049l");
         let _ = out.flush();
         let _ = terminal::disable_raw_mode();
     }
@@ -537,7 +776,17 @@ pub fn main(args: Vec<String>) -> ExitCode {
         ids,
         drawings: 0,
         resized: None,
+        relaying: false,
         tx: tx.clone(),
+        reads: reader(tx.clone()),
+        again_at: None,
+        hover: false,
+        chosen: false,
+        unread: false,
+        opened_on: match &asked {
+            Asked::Pr(dir) => crate::tabs::git::locate(dir).map(|p| p.branch),
+            _ => None,
+        },
     };
     if let Some(why) = cannot_draw(chrome.is_some() || ready.is_some(), graphics::apps_draw()) {
         app.fail(why);
@@ -549,15 +798,20 @@ pub fn main(args: Vec<String>) -> ExitCode {
             }
             None => app.footer(&format!("Reading the {}…", app.asked.what())),
         }
-        let fetching = asked.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(Msg::Fresh(util::block_on(fetch(&fetching))));
-        });
+        app.read_again(false);
     }
+    // Asked on its socket as the PR view is: `reread` alone says how it
+    // went, the lookups' word (never sent to it) quiet.
+    let (asks_tx, asks) = channel();
+    let _listening = crate::views::follow::listen_here(asks_tx);
     loop {
+        while let Ok(ask) = asks.try_recv() {
+            use crate::views::follow::Ask;
+            app.read_again(matches!(ask, Ask::Asked | Ask::Now));
+        }
         while let Ok(msg) = rx.try_recv() {
             match msg {
-                Msg::Fresh(result) => app.fresh(result),
+                Msg::Fresh(result, asked) => app.fresh(result, asked),
                 Msg::Laid(n, result) => app.laid(n, result),
             }
         }
@@ -570,6 +824,22 @@ pub fn main(args: Vec<String>) -> ExitCode {
                     }
                 }
                 Ok(Event::Resize(c, r)) => app.resized = Some((Instant::now(), c, r)),
+                // The wheel pages three a step, as the workspace's three keys
+                // a step did while the view took no mouse.
+                Ok(Event::Mouse(m)) => match m.kind {
+                    event::MouseEventKind::Down(event::MouseButton::Left) => {
+                        app.click(m.column, m.row)
+                    }
+                    event::MouseEventKind::ScrollDown | event::MouseEventKind::ScrollUp => {
+                        let down = m.kind == event::MouseEventKind::ScrollDown;
+                        let key = KeyCode::Char(if down { 'j' } else { 'k' });
+                        for _ in 0..3 {
+                            app.key(key, KeyModifiers::NONE);
+                        }
+                    }
+                    event::MouseEventKind::Moved => app.moved(m.column, m.row),
+                    _ => {}
+                },
                 Ok(_) => {}
                 Err(_) => break,
             },
@@ -599,7 +869,7 @@ fn dump(
     }
     let parts = match cached {
         Some(p) => p,
-        None => match util::block_on(fetch(asked)) {
+        None => match util::block_on(fetch(asked)).0 {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("{e}");
@@ -708,6 +978,9 @@ impl Views {
                 // pane-in-place.sh set allow-passthrough for it.
                 if let Some(slot) = ctx.pane_mut(view) {
                     slot.opts.insert("@allow_passthrough".into(), "1".into());
+                    // It follows, which M-p's "Read this view again" asks.
+                    slot.opts
+                        .insert(crate::views::VIEW_FOLLOWS.into(), "1".into());
                 }
             }
             Err(e) => ctx.say(Some(client), &format!("Couldn't open the image view: {e}")),

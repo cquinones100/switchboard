@@ -62,6 +62,10 @@ const AUTOMATIC: &str = "automatic";
 pub const LINK_VIEW: &str = "@link_view";
 pub const LINK_URL: &str = "@link_url";
 pub const CHECKS_VIEW: &str = "@checks_view";
+/// A view that follows what it shows (`follow`), which M-p's "Read this
+/// view again" asks on its socket (src/views/again.rs): set as the server
+/// opens one, and gone with its program (`respawn::PROGRAM_MARKS`).
+pub const VIEW_FOLLOWS: &str = "@view_follows";
 
 /// The share of the pane a view takes, as tmux.conf's `split-window -l`.
 /// The longest a link's opening message stays up, closed before then when
@@ -175,6 +179,7 @@ impl Views {
             commands::COPY_PR_NUMBER => self.copy_pr(ctx, client, false),
             commands::COPY_PR_URL => self.copy_pr(ctx, client, true),
             commands::CLEAR_IMAGE_CACHE => self.clear_image_cache(ctx, client),
+            commands::REFRESH_VIEW => self.read_again(ctx, client),
             _ => {}
         }
     }
@@ -298,6 +303,7 @@ impl Views {
         {
             slot.opts.insert(TICKET_ID.into(), arg);
             slot.opts.insert(TICKET_VIEW.into(), "1".into());
+            slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
         }
     }
 
@@ -349,6 +355,7 @@ impl Views {
                 Ok(view) => {
                     if let Some(slot) = ctx.pane_mut(view) {
                         slot.opts.insert(mark.to_string(), "1".into());
+                        slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
                     }
                     Some(view)
                 }
@@ -367,8 +374,14 @@ impl Views {
             false,
         ) {
             Ok(view) => {
+                // The checks view and mission control's CI log follow; a
+                // link reader does by its link (`read_beside`).
+                let follows = mark == CHECKS_VIEW || mark == super::again::CI_LOG;
                 if let Some(slot) = ctx.pane_mut(view) {
                     slot.opts.insert(mark.to_string(), "1".into());
+                    if follows {
+                        slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
+                    }
                 }
                 Some(view)
             }
@@ -404,9 +417,15 @@ impl Views {
         ) && let Some(slot) = ctx.pane_mut(view)
         {
             slot.opts.insert(LINK_URL.into(), url.to_string());
+            // A web page, a GitHub PR and a Linear issue follow, by the
+            // link's address; a document, a note and Slack read once.
+            if page::follows(url) {
+                slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
+            }
+            let kind = page::kind_of(url, std::path::Path::new("")).ok();
             // A Linear link is read by the ticket view, which follows its
             // ticket here as M-i's does.
-            if let Ok(page::Kind::Ticket(id)) = page::kind_of(url, std::path::Path::new("")) {
+            if let Some(page::Kind::Ticket(id)) = kind {
                 slot.opts.insert(TICKET_ID.into(), id);
                 ctx.views_follow(None);
             }
@@ -460,6 +479,7 @@ impl Views {
                 Ok(view) => {
                     if let Some(slot) = ctx.pane_mut(view) {
                         slot.opts.insert(PR_VIEW.into(), "1".into());
+                        slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
                     }
                     Some(view)
                 }

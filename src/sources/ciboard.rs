@@ -395,25 +395,34 @@ pub fn progress_item(pr: &Value) -> Option<Item> {
     )
 }
 
+/// A job's log as GitHub has it now, past any copy kept; `None` when
+/// GitHub gives none.
+pub(crate) async fn fetch_log(
+    repo: &str,
+    job: &str,
+    source: &str,
+) -> anyhow::Result<Option<String>> {
+    let answer = github::rest(
+        "GET",
+        &format!("repos/{repo}/actions/jobs/{job}/logs"),
+        None,
+        source,
+    )
+    .await?;
+    Ok(match answer {
+        Value::String(text) => Some(text),
+        Value::Null => None,
+        other => Some(other.to_string()),
+    })
+}
+
 // A job's log, from the file kept of it, else from GitHub, kept then.
 pub(crate) async fn read_log(repo: &str, job: &str) -> Option<String> {
     let file = log_file(job);
     if let Ok(log) = tokio::fs::read_to_string(&file).await {
         return Some(log);
     }
-    let answer = github::rest(
-        "GET",
-        &format!("repos/{repo}/actions/jobs/{job}/logs"),
-        None,
-        "sidebar: CI",
-    )
-    .await
-    .ok()?;
-    let log = match answer {
-        Value::String(text) => text,
-        Value::Null => return None,
-        other => other.to_string(),
-    };
+    let log = fetch_log(repo, job, "sidebar: CI").await.ok()??;
     if let Some(dir) = file.parent() {
         let _ = tokio::fs::create_dir_all(dir).await;
     }

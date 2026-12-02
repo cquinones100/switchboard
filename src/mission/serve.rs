@@ -5645,7 +5645,9 @@ impl Server {
             Do::Autopilot(act) => self.with(|this: &mut crate::autopilot::Autopilot, ctx| {
                 this.autopilot_act(ctx, client, act)
             }),
-            Do::ReadLog { job, name, line } => self.read_ci_log(client, &job, &name, line),
+            Do::ReadLog {
+                repo, job, line, ..
+            } => self.read_ci_log(client, &repo, &job, line),
             Do::OpenNote(rel) => {
                 self.mission_close(client);
                 self.with(|p: &mut crate::day::Day, ctx| p.new_note_open(ctx, client, &rel));
@@ -5772,24 +5774,27 @@ impl Server {
         }
     }
 
-    /// A CI job's kept log in a pane beside the one you're in, in place of
-    /// one read there before, paged from `line` (its failing step's first)
-    /// or else from its end (`switchboard view --log`), as the CI view's
-    /// "Read the failing log" showed it in a popup with `less +G`.
-    fn read_ci_log(&mut self, client: ClientId, job: &str, name: &str, line: Option<usize>) {
-        const MARK: &str = "@ci_log";
-        let file = crate::sources::ciboard::log_file(job);
-        if !file.is_file() {
-            self.mission_note(client, format!("{name}'s log is no longer kept."));
-            return;
-        }
-        self.page_beside(client, MARK, &file, line);
+    /// A CI job's log in a pane beside the one you're in, in place of one
+    /// read there before, paged from `line` (its failing step's first) or
+    /// else from its end (`switchboard view --log --repo --job`), as the CI
+    /// view's "Read the failing log" showed it in a popup with `less +G`:
+    /// the copy the lookup kept, else GitHub's, and GitHub's again on r and
+    /// on M-p's "Read this view again".
+    fn read_ci_log(&mut self, client: ClientId, repo: &str, job: &str, line: Option<usize>) {
+        let mut args = vec!["view".to_string(), "--log".into()];
+        args.extend(line.map(|n| format!("+{n}")));
+        args.extend([
+            "--repo".into(),
+            repo.to_string(),
+            "--job".into(),
+            job.to_string(),
+        ]);
+        self.page_beside(client, crate::views::again::CI_LOG, args);
     }
 
-    /// A file paged in a pane beside the one you're in (`switchboard view
-    /// --log`), marked `mark`, in place of one with that mark read there
-    /// before, from `line` or else from its end.
-    fn page_beside(&mut self, client: ClientId, mark: &str, file: &Path, line: Option<usize>) {
+    /// `switchboard <args>` paging in a pane beside the one you're in,
+    /// marked `mark`, in place of one with that mark read there before.
+    fn page_beside(&mut self, client: ClientId, mark: &str, args: Vec<String>) {
         self.mission_close(client);
         let Some(pane) = self.current_pane(client) else {
             return;
@@ -5810,9 +5815,6 @@ impl Server {
                 }
             }
         }
-        let mut args = vec!["view".to_string(), "--log".into()];
-        args.extend(line.map(|n| format!("+{n}")));
-        args.push(file.to_string_lossy().into_owned());
         self.with(|p: &mut crate::views::Views, ctx| p.open_beside(ctx, beside, mark, args, 50));
     }
 
@@ -9691,6 +9693,7 @@ mod tests {
         };
         let first = acts(with_check(item.clone(), 0));
         assert!(first.contains(&Do::ReadLog {
+            repo: "acme/app".into(),
             job: "77".into(),
             name: "test".into(),
             line: Some(40),

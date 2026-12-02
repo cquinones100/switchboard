@@ -23,6 +23,8 @@
 //! - `board`: the PR and the ticket as UX 2.0's boards draw them, a column
 //!   and a panel beside it.
 //! - `follow`: how the PR and ticket views read again what they show.
+//! - `again`: M-p's "Read this view again", for the PR, ticket, link,
+//!   checks, CI log and image views.
 //! - `menu`: a board's menu in the pager (the PR view's `m`).
 //! - `pr`: the branch's PR (pr-view.sh, pr-view.js's `prepare`).
 //! - `ticket`: a Linear ticket (ticket-view.sh, pr-view.js's `ticket`),
@@ -49,6 +51,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+pub mod again;
 pub mod board;
 pub mod conversation;
 pub mod follow;
@@ -66,7 +69,9 @@ pub mod search;
 pub mod search_box;
 pub mod seen;
 pub mod serve;
-pub(crate) use serve::{LINK_URL, LINK_VIEW, PR_VIEW, TAB_TICKET, TICKET_ID, TICKET_VIEW, exe};
+pub(crate) use serve::{
+    LINK_URL, LINK_VIEW, PR_VIEW, TAB_TICKET, TICKET_ID, TICKET_VIEW, VIEW_FOLLOWS, exe,
+};
 pub mod shown;
 pub mod ticket;
 
@@ -105,6 +110,7 @@ pub mod commands {
     pub const COPY_PR_NUMBER: &str = "copy-pr-number";
     pub const COPY_PR_URL: &str = "copy-pr-url";
     pub const CLEAR_IMAGE_CACHE: &str = "clear-image-cache";
+    pub const REFRESH_VIEW: &str = "refresh-view";
 }
 
 /// Its commands, for the palette and keys.json, each with its key by
@@ -315,6 +321,13 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
             None,
         )
         .palette(
+            REFRESH_VIEW,
+            "Read this view again: the PR, ticket, link, checks, CI log or image view in front or beside",
+            "Acts on the focused pane when it is one of these views, else on the one in its tab, the focus staying where it is; it is listed only when there is one, and while its service (GitHub or Linear) is on. The view reads again as r makes it, the copy shown, and where you were in it, staying until the new one is read, and says why when it can't be read.",
+            &["views"],
+            None,
+        )
+        .palette(
             CLEAR_IMAGE_CACHE,
             "Clear the PR and ticket image cache: the pictures, stylesheet and pages the image views keep",
             "After a yes, everything under the image views' caches goes, the text last read included, so the next image view fetches and draws again. With Settings' \"Cache PR and ticket images\" off, nothing is kept anyway.",
@@ -386,6 +399,9 @@ fn dir_arg(arg: Option<&String>) -> PathBuf {
 /// `view +<line> <file>`, any file as plain text from that line, as the
 /// diff's `gf` opens one it doesn't change.
 pub fn view_main(args: Vec<String>) -> ExitCode {
+    if let Some(job) = JobLog::of(&args) {
+        return job.run();
+    }
     if let [flag, at, file] = args.as_slice()
         && flag == "--log"
         && let Some(line) = at.strip_prefix('+').and_then(|n| n.parse().ok())
@@ -420,7 +436,9 @@ pub fn view_main(args: Vec<String>) -> ExitCode {
         return pager::run(content, None, None);
     }
     let [file] = args.as_slice() else {
-        eprintln!("Usage: switchboard view <file.md> | --log [+<line>] <file> | +<line> <file>");
+        eprintln!(
+            "Usage: switchboard view <file.md> | --log [+<line>] <file> | --log [+<line>] --repo <owner/name> --job <id> | +<line> <file>"
+        );
         return ExitCode::from(2);
     };
     let content = match std::fs::read_to_string(file) {
@@ -431,6 +449,64 @@ pub fn view_main(args: Vec<String>) -> ExitCode {
         Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e}")),
     };
     pager::run_local(content)
+}
+
+/// `view --log [+<line>] --repo <owner/name> --job <id>`: a CI job's log
+/// that follows (`follow::start_when_asked`), as mission control's CI log
+/// reads it: the copy the CI lookup kept, else GitHub's first, and GitHub's
+/// on each read after, on r and on `reread`, the copy shown staying when
+/// GitHub can't give one.
+struct JobLog {
+    repo: String,
+    job: String,
+    line: Option<usize>,
+}
+
+impl JobLog {
+    fn of(args: &[String]) -> Option<JobLog> {
+        let mut args = args.iter().map(String::as_str);
+        if args.next()? != "--log" {
+            return None;
+        }
+        let (mut repo, mut job, mut line) = (None, None, None);
+        while let Some(arg) = args.next() {
+            match arg {
+                "--repo" => repo = Some(args.next()?.to_string()),
+                "--job" => job = Some(args.next()?.to_string()),
+                at => line = Some(at.strip_prefix('+')?.parse().ok()?),
+            }
+        }
+        Some(JobLog {
+            repo: repo?,
+            job: job?,
+            line,
+        })
+    }
+
+    fn run(self) -> ExitCode {
+        let JobLog { repo, job, line } = self;
+        let kept = std::fs::read_to_string(crate::sources::ciboard::log_file(&job)).ok();
+        let content = move |copy: &serde_json::Value| {
+            let text = crate::sources::ciboard::readable(copy.as_str().unwrap_or_default());
+            match line {
+                Some(line) => pager::Content::Text { text, line },
+                None => pager::Content::Log(text),
+            }
+        };
+        let read = move || match crate::util::block_on(crate::sources::ciboard::fetch_log(
+            &repo, &job, "CI log",
+        )) {
+            Ok(Some(log)) => Ok(serde_json::Value::String(log)),
+            Ok(None) => Err("GitHub has no log for this job.".to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        let cached = kept.map(serde_json::Value::String);
+        let initial = match &cached {
+            Some(copy) => content(copy),
+            None => pager::Content::Loading("Reading the log...".into()),
+        };
+        pager::run_following(initial, follow::start_when_asked(cached, read, content))
+    }
 }
 
 /// `switchboard pr-view [dir]`, `pr-view --checks [dir]` for the PR's
@@ -500,4 +576,35 @@ pub fn link_view_main(args: Vec<String>) -> ExitCode {
         return ExitCode::from(2);
     };
     page::main(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn a_job_log_is_named_by_its_repository_and_job() {
+        let job = JobLog::of(&args(&[
+            "--log", "+40", "--repo", "acme/app", "--job", "77",
+        ]))
+        .expect("a job's log");
+        assert_eq!(
+            (job.repo.as_str(), job.job.as_str(), job.line),
+            ("acme/app", "77", Some(40))
+        );
+        let job = JobLog::of(&args(&["--log", "--repo", "acme/app", "--job", "77"])).unwrap();
+        assert_eq!(job.line, None);
+        for other in [
+            &["--log", "/tmp/a.log"][..],
+            &["--log", "+3", "/tmp/a.log"],
+            &["--log", "--repo", "acme/app"],
+            &["notes.md"],
+        ] {
+            assert!(JobLog::of(&args(other)).is_none(), "{other:?}");
+        }
+    }
 }

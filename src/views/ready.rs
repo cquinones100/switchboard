@@ -747,13 +747,18 @@ async fn failing_text(repo: &github::Repo, of: &str, contexts: &Value, complete:
                 "M-v failing log",
             )
             .await;
-            if let Ok(Value::String(log)) = log {
-                let lines: Vec<&str> = log.lines().collect();
-                let tail: Vec<String> = lines[lines.len().saturating_sub(25)..]
-                    .iter()
-                    .map(|l| STAMP.replace(l, "").into_owned())
-                    .collect();
-                out.push_str(&format!("```\n{}\n```\n\n", tail.join("\n")));
+            match log {
+                Ok(Value::String(log)) => {
+                    let lines: Vec<&str> = log.lines().collect();
+                    let tail: Vec<String> = lines[lines.len().saturating_sub(25)..]
+                        .iter()
+                        .map(|l| STAMP.replace(l, "").into_owned())
+                        .collect();
+                    out.push_str(&format!("```\n{}\n```\n\n", tail.join("\n")));
+                }
+                // Said, so a read again that lost the log doesn't hide it.
+                Err(e) => out.push_str(&format!("_Couldn't read its log: {e}_\n\n")),
+                Ok(_) => out.push_str("_GitHub sent no log for it._\n\n"),
             }
         }
     }
@@ -767,20 +772,16 @@ async fn failing_text(repo: &github::Repo, of: &str, contexts: &Value, complete:
 
 /// `switchboard pr-view --checks [dir]`: the failing checks, paged.
 pub fn checks_main(dir: PathBuf) -> ExitCode {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(match util::block_on(failing_markdown(&dir)) {
-            Ok(text) => Content::Markdown {
-                text,
-                place: super::pr::PLACE.into(),
-            },
-            Err(why) => Content::Failed(why),
-        });
-    });
-    pager::run(
+    // It follows (`follow::start_when_asked`): read again on r and on
+    // `reread`, the checks shown staying until the new ones are read.
+    let read = move || util::block_on(failing_markdown(&dir)).map(serde_json::Value::String);
+    let content = |copy: &serde_json::Value| Content::Markdown {
+        text: copy.as_str().unwrap_or_default().to_string(),
+        place: super::pr::PLACE.into(),
+    };
+    pager::run_following(
         Content::Loading("Reading the checks...".into()),
-        Some(rx),
-        None,
+        super::follow::start_when_asked(None, read, content),
     )
 }
 
