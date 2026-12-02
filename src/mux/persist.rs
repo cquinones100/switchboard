@@ -505,6 +505,9 @@ pub struct Persist {
     contents_at: Option<Instant>,
     restored: Option<Restored>,
     saver: Saver,
+    /// Whether the first write since the start has looked for how old the
+    /// save an earlier server left is, which it does once.
+    age_read: bool,
 }
 
 fn hash_of(text: &str) -> u64 {
@@ -847,7 +850,8 @@ impl Persist {
         let now = Instant::now();
         // The first write since the server started counts how old saving
         // is from the file an earlier server left, should it fail.
-        if !self.saver.has_landed() {
+        if !self.saver.has_landed() && !self.age_read {
+            self.age_read = true;
             let age = [FILE.to_string(), format!("{FILE}.1")]
                 .iter()
                 .find_map(|name| std::fs::metadata(dir.join(name)).ok())

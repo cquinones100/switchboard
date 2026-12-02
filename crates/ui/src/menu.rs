@@ -477,6 +477,8 @@ impl Menu {
     pub fn set_options(&mut self, options: Vec<MenuOption>) {
         let at = self.cursor;
         let on_close = !self.shown.is_empty() && at == self.shown.len();
+        // What was drawn no longer says which row is where.
+        self.option_lines.clear();
         let chosen = self.shown.get(at).map(|&i| self.options[i].label.clone());
         self.options = options;
         self.refilter();
@@ -918,7 +920,10 @@ impl Overlay for Menu {
         let n = self.shown.len();
         match draw::gesture(&mouse) {
             Gesture::Click if look.mouse => match (hit, option) {
-                (_, Some(o)) => Step::Close(Outcome::Chose(self.shown[o])),
+                (_, Some(o)) => match self.shown.get(o) {
+                    Some(&i) => Step::Close(Outcome::Chose(i)),
+                    None => Step::Same,
+                },
                 (Hit::Line(i, col), _) if Some(i) == self.search_line => {
                     self.filter.click(col as usize);
                     Step::Redraw
