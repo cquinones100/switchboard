@@ -386,7 +386,7 @@ pub fn draw(
         .and_then(|words| {
             // The name, the path and the state at their least keep their room.
             let name_least =
-                name_x as usize + NAME_MIN.min(text::width(&h.name)) + 3 + least_facts + 1;
+                name_x as usize + NAME_MIN.min(text::width(&h.name)) + 3 + least_facts + 2;
             let room = (area.width as usize * 2 / 5)
                 .max(12)
                 .min((health_end as usize).saturating_sub(name_least));

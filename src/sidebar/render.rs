@@ -549,8 +549,12 @@ pub fn sidebar_lines(
         let mark = view.health.map(|(_, n)| format!("● {n}"));
         let before: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
         let cup = if view.awake { 3 } else { 0 };
-        let right = mark.as_deref().map_or(width("/ filter"), |m| width(m) + 1);
-        repo_chip(&mut pill_row, cols.saturating_sub(before + cup + right + 2));
+        let right = mark.as_deref().map_or(width("/ filter"), |m| width(m) + 2);
+        let repo_room = cols.saturating_sub(before + cup + right + 2);
+        // Its × alone takes four columns, which the mark comes before.
+        if mark.is_none() || repo_room >= 4 {
+            repo_chip(&mut pill_row, repo_room);
+        }
         // The count gives way to the mark where a narrow sidebar has room
         // for only one of them.
         let mark_w = mark.as_deref().map_or(0, |m| 2 + width(m));
