@@ -493,13 +493,16 @@ impl App {
         let page = format!("page {}/{}", self.at + 1, self.shots.len());
         // Cut to the row, past the column it starts in and the last one, as
         // a footer that wrapped would scroll the page; what was said takes
-        // the paging keys' place, which still work.
+        // the keys' place, which still work.
         let room = (self.view.cols as usize).saturating_sub(2);
         let mut text = if self.said.is_empty() {
             let keys = format!("{page}   j k space b: page   {AGAIN}   q: close");
             crate::ui::draw::cut(&keys, room)
         } else {
-            let keys = crate::ui::draw::cut(&format!("{page}   {AGAIN}   "), room);
+            // The read again too where the reason still fits beside it.
+            let full = format!("{page}   {AGAIN}   ");
+            let fits = crate::ui::draw::width(&full) + crate::ui::draw::width(&self.said) <= room;
+            let keys = if fits { full } else { format!("{page}   ") };
             let said = room.saturating_sub(crate::ui::draw::width(&keys));
             format!("{keys}\x1b[31m{}", crate::ui::draw::cut(&self.said, said))
         };
@@ -529,6 +532,11 @@ impl App {
         if matches!(code, KeyCode::Char('q') | KeyCode::Esc) || ctrl_c {
             return false;
         }
+        // r while the pages are drawn too: the reader takes it after.
+        if code == KeyCode::Char('r') && !self.shots.is_empty() {
+            self.read_again(true);
+            return true;
+        }
         if self.busy || self.shots.is_empty() {
             return true;
         }
@@ -540,10 +548,6 @@ impl App {
             _ if let Some(by) = moved => self.at = self.at.saturating_add_signed(by).min(last),
             KeyCode::Char(' ') | KeyCode::PageDown => self.at = (self.at + 1).min(last),
             KeyCode::Char('b') | KeyCode::PageUp => self.at = self.at.saturating_sub(1),
-            KeyCode::Char('r') => {
-                self.read_again(true);
-                return true;
-            }
             // Tab chooses the footer's "r: read again", Enter presses it.
             KeyCode::Tab | KeyCode::BackTab => self.chosen = !self.chosen,
             KeyCode::Enter if self.chosen => {
