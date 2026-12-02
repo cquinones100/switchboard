@@ -290,7 +290,9 @@ impl App {
     }
 
     fn fail(&mut self, message: &str) {
-        self.failed = Some(message.to_string());
+        // A service's words among them, without what the terminal acts on.
+        let message: String = message.chars().filter(|c| !c.is_control()).collect();
+        self.failed = Some(message.clone());
         let keys = if self.unread {
             "r reads it again · any other key closes"
         } else {
@@ -357,7 +359,12 @@ impl App {
                 };
             }
             Err(e) if self.shots.is_empty() => return self.fail(&e),
-            Err(e) => self.said = e,
+            Err(e) => {
+                // The pages shown are an older text's: the next read draws
+                // them again, even when its text is the same.
+                self.complete = false;
+                self.said = e;
+            }
         }
         if std::mem::take(&mut self.recheck) && !self.complete {
             self.again = true;
@@ -493,12 +500,17 @@ impl App {
             let from = crate::ui::draw::width(&text[..at]) as u16 + 1;
             (from, from + AGAIN.len() as u16)
         });
+        let plain = text.clone();
         // Lit under the mouse, or while Tab has chosen it.
         if self.hover || self.chosen {
             text = text.replace(AGAIN, &format!("\x1b[7m{AGAIN}\x1b[27m"));
         }
         if !self.said.is_empty() {
-            text.push_str(&format!("   \x1b[31m{}", self.said));
+            // Cut to the row, as a footer that wrapped would scroll the page.
+            let used = crate::ui::draw::width(&plain) + 4;
+            let room = (self.view.cols as usize).saturating_sub(used);
+            let said = crate::ui::draw::cut(&self.said, room);
+            text.push_str(&format!("   \x1b[31m{said}"));
         }
         self.footer(&text);
     }

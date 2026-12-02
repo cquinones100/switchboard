@@ -1352,15 +1352,13 @@ fn restore_tab(
         if let Some(slot) = server.panes.get_mut(&id) {
             // The pane comes back as its shell, so what said what its
             // program was, or allowed it, stays behind with it.
-            // A view started again keeps the marks the keys find it by,
-            // and the PR view (its checks among them) and the ticket view
-            // that they follow.
+            // A view started again keeps the marks the keys find it by, and
+            // the PR view (its checks among them) and the ticket view follow,
+            // whichever build saved them.
             let program = pane.command.as_ref().and_then(|a| a.get(1));
             let relaunched = command_line(pane).is_some() && pane.claude.is_none();
             let view_again = relaunched && program.is_some_and(|c| c == "ticket-view");
             let pr_again = relaunched && program.is_some_and(|c| c == "pr-view");
-            let follows_again =
-                relaunched && program.is_some_and(|c| c == "ticket-view" || c == "pr-view");
             slot.opts = pane
                 .opts
                 .iter()
@@ -1368,13 +1366,16 @@ fn restore_tab(
                     let kept = (view_again
                         && [crate::views::TICKET_VIEW, crate::views::TICKET_ID]
                             .contains(&name.as_str()))
-                        || (follows_again && name.as_str() == crate::views::VIEW_FOLLOWS)
                         || (pr_again && name.as_str() == crate::views::PR_VIEW);
                     kept || (!super::respawn::PROGRAM_MARKS.contains(&name.as_str())
                         && !TOOL_MARKS.contains(&name.as_str()))
                 })
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect();
+            if view_again || pr_again {
+                slot.opts
+                    .insert(crate::views::VIEW_FOLLOWS.into(), "1".into());
+            }
         }
         started.push(id);
     }
