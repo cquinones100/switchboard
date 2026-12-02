@@ -3,8 +3,9 @@
 //! too), so a view left open went on showing the checks, reviewers and
 //! state of that moment. The link reader (a web page, a GitHub PR, a Linear
 //! issue), the checks view, mission control's CI log and the PR or ticket
-//! as pictures follow too, through the same socket and worker
-//! (`start_when_asked`, `listen_here`), reading again only when asked:
+//! as pictures follow too, through the same socket (`listen_here`) and,
+//! but the pictures, which read on a thread of their own, the same worker
+//! (`start_when_asked`), reading again only when asked:
 //! on `r` and on `reread`, never on the focus or the lookups' word.
 //!
 //! A view reads again when it is told to, never on a timer of its own, so

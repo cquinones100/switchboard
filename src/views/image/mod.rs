@@ -263,6 +263,9 @@ struct App {
     ids: [u32; 2],
     drawings: u64,
     resized: Option<(Instant, u16, u16)>,
+    /// The pages shown are for the size before a resize, being laid out
+    /// again: the footer's read again isn't offered on them.
+    relaying: bool,
     tx: Sender<Msg>,
     /// The reader (`reader`): one read at a time, those asked meanwhile
     /// answered by one.
@@ -347,6 +350,7 @@ impl App {
 
     fn laid(&mut self, n: u64, result: Result<Drawing, String>) {
         self.busy = false;
+        self.relaying = false;
         match result {
             Ok(drawing) => {
                 let from = self.shots.get(self.at).map_or(0.0, |s| s.from);
@@ -538,6 +542,9 @@ impl App {
             let from = crate::ui::draw::width(&text[..at]) as u16 + 1;
             (from, from + AGAIN.len() as u16)
         });
+        if self.relaying {
+            self.again_at = None;
+        }
         // Not chosen while it isn't drawn.
         self.chosen &= self.again_at.is_some();
         // Lit under the mouse, or while Tab has chosen it.
@@ -607,7 +614,7 @@ impl App {
         }
         self.resized = None;
         // The footer's read again isn't drawn until the pages are again.
-        (self.again_at, self.chosen) = (None, false);
+        (self.again_at, self.chosen, self.relaying) = (None, false, true);
         self.view = View::new(cols, rows, self.cell);
         if self.failed.is_some() || self.parts.is_none() {
             return;
@@ -764,6 +771,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
         ids,
         drawings: 0,
         resized: None,
+        relaying: false,
         tx: tx.clone(),
         reads: reader(tx.clone()),
         again_at: None,

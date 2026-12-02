@@ -52,7 +52,11 @@ static PULL: LazyLock<Regex> = LazyLock::new(|| {
 static NOTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^https://([a-z0-9-]+\.)?notion\.(so|site|com)/").unwrap());
 static GOOGLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^https://docs\.google\.com/(document|presentation)/d/([A-Za-z0-9_-]+)").unwrap()
+    // An account's address (/u/0/) and any case of the host are the same document.
+    Regex::new(
+        r"(?i)^https://docs\.google\.com/(document|presentation)/(?:u/\d+/)?d/([A-Za-z0-9_-]+)",
+    )
+    .unwrap()
 });
 
 /// What a link is, to the link view.
