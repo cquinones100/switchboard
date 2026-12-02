@@ -579,7 +579,7 @@ pub fn take_written_panes(server: &mut Server, written: Option<usize>) {
 }
 
 /// How long saving has been stopped, for the health light
-/// (`Persist::stopped`).
+/// (`Saver::stopped`).
 pub fn stopped(server: &Server, now: Instant) -> Option<Duration> {
     server.persist.saver.stopped(now, saver::stopped_after())
 }

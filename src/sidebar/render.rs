@@ -473,7 +473,9 @@ pub fn sidebar_lines(
         && (view.hover == Some(&Owner::Health)
             || view.focused && view.cursor == Some(&Owner::Health));
     // The place ← or → goes to while the mouse is over it, and its arrow.
-    let going: Option<(&Going, &str)> = match (view.buttons, view.hover) {
+    // The sidebar's cursor on the mark names it whatever the mouse is over.
+    let keyed_health = view.health.is_some() && view.focused && view.cursor == Some(&Owner::Health);
+    let going: Option<(&Going, &str)> = match (view.buttons, view.hover.filter(|_| !keyed_health)) {
         (Some(b), Some(Owner::Back)) => b
             .trail
             .as_ref()
@@ -518,7 +520,7 @@ pub fn sidebar_lines(
                 .put(tab.name.clone(), fg(theme.text));
             true
         }
-        (None, Some(Owner::Mission)) if view.buttons.is_some() => {
+        (None, Some(Owner::Mission)) if view.buttons.is_some() && !keyed_health => {
             pill_row.put("Mission control", bold(theme.text));
             true
         }

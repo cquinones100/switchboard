@@ -7,7 +7,7 @@
 //! What it watches, each from the record its own part keeps:
 //!
 //! - saves: a layout write that failed, or went unanswered for
-//!   `persist::stopped_after`, as `saves Nm old`, `N` from the last write
+//!   `saver::stopped_after`, as `saves Nm old`, `N` from the last write
 //!   that landed (src/mux/persist.rs).
 //! - lookups: one still waiting on its answer after
 //!   `schedule::stuck_after`, which is never asked again until it answers,
@@ -95,7 +95,7 @@ impl Health {
     }
 }
 
-/// Saving, stopped for `stopped` (`Persist::stopped`).
+/// Saving, stopped for `stopped` (`persist::stopped`).
 pub fn saves(stopped: Option<Duration>) -> Option<Problem> {
     let span = when::span(stopped?.as_secs() as i64);
     let log = paths::tilde(paths::state_dir().join("server.log"));
@@ -132,7 +132,7 @@ pub fn connectors(status: &Map<String, Value>, now_ms: i64) -> Vec<Problem> {
         .filter(|(_, s)| {
             s.get("at")
                 .and_then(Value::as_i64)
-                .is_some_and(|at| now_ms - at < CONNECTOR_FOR_MS)
+                .is_some_and(|at| (0..CONNECTOR_FOR_MS).contains(&(now_ms.saturating_sub(at))))
         })
         .map(|(service, s)| {
             let look = s
