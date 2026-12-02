@@ -380,7 +380,7 @@ fn case_lines(lines: &[HunkLine], test: &str) -> Option<(usize, usize)> {
     let first = depth(&lines[start].1);
     let mut end = start;
     let kept = lines.iter().enumerate().skip(start + 1);
-    for (i, (_, text, ..)) in kept.filter(|(_, l)| l.0 != '-').take(11) {
+    for (i, (_, text, ..)) in kept.filter(|(_, l)| matches!(l.0, '+' | ' ')).take(11) {
         end = i;
         let t = text.trim_start();
         if depth(text) <= first && (t.starts_with('}') || t.starts_with(')') || t == "end") {

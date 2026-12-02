@@ -88,9 +88,13 @@ pub(super) fn talk_rows(
             .rposition(|row| places.iter().any(|&p| holds(row, p)))?;
         Some((first, last))
     };
+    // Taken by the new side's lines among them where there are any, so a
+    // deletion that falls among them in the patch's order but is aligned
+    // past them doesn't stretch the span.
     let span_of = |sides: &[Aligned], from: usize, to: usize| {
         let places: Vec<(bool, usize)> = (from..=to).flat_map(at).collect();
-        span_at(sides, &places)
+        let new: Vec<(bool, usize)> = places.iter().copied().filter(|p| p.0).collect();
+        span_at(sides, if new.is_empty() { &places } else { &new })
     };
     let end = lines.len().saturating_sub(1);
     let aligned = side_by_side(lines, colors, &[], cols, palette, theme);
@@ -116,22 +120,14 @@ pub(super) fn talk_rows(
         side_by_side(lines, colors, &lit, cols, palette, theme)
     };
     // The window applied after aligning the whole hunk, keeping
-    // each of its lines beside its partner. Its new side decides
-    // its rows, so a deletion that falls in it in the patch's order
-    // but is aligned far below doesn't stretch it.
+    // each of its lines beside its partner.
     let (from, to) = (window.0.min(lines.len()), window.1.min(lines.len()));
     let whole = from == 0 && to == lines.len();
     let all = (0, sides.len().saturating_sub(1));
     let (first, last) = if whole || to == from {
         all
     } else {
-        let new: Vec<(bool, usize)> = (from..to).flat_map(at).filter(|p| p.0).collect();
-        let found = if new.is_empty() {
-            span_of(&sides, from, to - 1)
-        } else {
-            span_at(&sides, &new)
-        };
-        found.unwrap_or(all)
+        span_of(&sides, from, to - 1).unwrap_or(all)
     };
     let sides: Vec<Aligned> = sides
         .into_iter()
