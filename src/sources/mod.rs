@@ -12,7 +12,7 @@
 //!   fork's clone the project its `upstream` remote names, read from git's
 //!   config file rather than by running git.
 //! - `prs`: every tab's pull request, in one GraphQL query, into
-//!   `Server.facts` (lib/sidebar/prs.js).
+//!   `Sources::facts` (lib/sidebar/prs.js).
 //! - `landing`: what lands in each repository a tab is in, and each tab's
 //!   place in it: Switchboard's merge queue and GitHub's; mission
 //!   control's Landing view.
@@ -25,7 +25,7 @@
 //!   their answers, and what mission control reads (`Sources::view`).
 //!
 //! Every lookup runs in a task of its own and answers with
-//! `Event::Sources`; the server keeps only what the last answer said, so a
+//! its part's event; the server keeps only what the last answer said, so a
 //! draw never waits on the network, and a failed look keeps what was known
 //! with its error above it.
 
@@ -137,6 +137,9 @@ impl Default for TabInfo {
 /// What the sources keep on the server.
 #[derive(Default)]
 pub struct Sources {
+    /// What GitHub and the landing queue say of each tab (src/facts.rs),
+    /// worked out from the lookups, read by the sidebar.
+    pub facts: crate::facts::Facts,
     schedule: schedule::Schedule,
     /// What GitHub last said of each PR the tabs lead to.
     known: HashMap<PrKey, PrFacts>,

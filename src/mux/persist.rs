@@ -65,6 +65,7 @@ use super::pane::Pane;
 use super::server::{Server, Session, new_tab};
 use super::trail::Trail;
 use super::{PaneId, TabId, procinfo};
+use crate::sidebar::Sidebar;
 use crate::{paths, settings, util};
 
 /// The file, in the state directory.
@@ -527,10 +528,10 @@ fn hash_of(text: &str) -> u64 {
 /// On the server's tick: types what a restore left to type, and saves when
 /// the layout has changed and held, or what panes show is due to be read.
 pub fn tick(server: &mut Server) {
-    let mut p = std::mem::take(&mut server.persist);
+    let mut p = std::mem::take(server.part_mut::<Persist>());
     p.type_restored(server);
     p.tick(server);
-    server.persist = p;
+    *server.part_mut::<Persist>() = p;
 }
 
 /// Before the server ends: a last save, unless panes have gone since the
@@ -540,7 +541,7 @@ pub fn tick(server: &mut Server) {
 /// `switchboard kill-server` ended it (`ended_by_hand`), when the save from
 /// before they went stays.
 pub fn shutdown(server: &mut Server) {
-    let mut p = std::mem::take(&mut server.persist);
+    let mut p = std::mem::take(server.part_mut::<Persist>());
     if !server.sessions.is_empty() {
         let now: HashSet<PaneId> = server.panes.keys().copied().collect();
         let held_for = p.count_since.map_or(Duration::ZERO, |t| t.elapsed());
@@ -557,14 +558,14 @@ pub fn shutdown(server: &mut Server) {
         drop(w.tx);
         let _ = w.thread.join();
     }
-    server.persist = p;
+    *server.part_mut::<Persist>() = p;
 }
 
 /// Waits for a save being written to be done, before the server hands
 /// itself to a new build (src/mux/upgrade.rs), which would end the thread
 /// writing it; the next save starts the thread again.
 pub fn finish_writing(server: &mut Server) {
-    if let Some(w) = server.persist.writer.take() {
+    if let Some(w) = server.part_mut::<Persist>().writer.take() {
         drop(w.tx);
         let _ = w.thread.join();
     }
@@ -573,20 +574,20 @@ pub fn finish_writing(server: &mut Server) {
 /// `switchboard kill-server`: the server ends because you asked, so the last
 /// save is made even while a layout that lost panes is held.
 pub fn ended_by_hand(server: &mut Server) {
-    server.persist.ended_by_hand = true;
+    server.part_mut::<Persist>().ended_by_hand = true;
 }
 
 /// How many panes the last save held, handed to a new build
 /// (src/mux/upgrade.rs).
 pub fn written_panes(server: &Server) -> Option<usize> {
-    server.persist.written_panes
+    server.part::<Persist>().written_panes
 }
 
 /// Takes up the count `written_panes` handed over, so a layout that lost
 /// panes before an upgrade holds `SHRINK_HOLD` from it, counted again from
 /// the new build's first tick.
 pub fn take_written_panes(server: &mut Server, written: Option<usize>) {
-    server.persist.written_panes = written;
+    server.part_mut::<Persist>().written_panes = written;
 }
 
 /// `switchboard save`: saves now, giving the file.
@@ -594,9 +595,9 @@ pub fn save_now(server: &mut Server) -> Result<PathBuf> {
     if server.sessions.is_empty() {
         bail!("there are no tabs to save");
     }
-    let mut p = std::mem::take(&mut server.persist);
+    let mut p = std::mem::take(server.part_mut::<Persist>());
     let saved = p.save(server, true);
-    server.persist = p;
+    *server.part_mut::<Persist>() = p;
     saved?;
     Ok(paths::state_dir().join(FILE))
 }
@@ -793,7 +794,7 @@ impl Persist {
                     panes,
                 });
             }
-            let side = server.sidebar.sides.get(&s.name);
+            let side = server.part::<Sidebar>().sides.get(&s.name);
             sessions.push(SavedSession {
                 name: s.name.clone(),
                 cols: s.cols,
@@ -901,9 +902,9 @@ pub fn restore(server: &mut Server) {
     let Some(saved) = load_from(&dir) else {
         return;
     };
-    let mut p = std::mem::take(&mut server.persist);
+    let mut p = std::mem::take(server.part_mut::<Persist>());
     p.restore(server, saved);
-    server.persist = p;
+    *server.part_mut::<Persist>() = p;
     server.number_tabs();
 }
 
@@ -962,12 +963,12 @@ impl Server {
         let read = move || {
             let saved = read_layout(&file);
             let sessions = claude_sessions();
-            let _ = tx.send(super::server::Event::RestoreLayout(Box::new(LayoutRead {
+            let _ = tx.send(super::server::Event::to::<Persist>(LayoutRead {
                 asker,
                 own,
                 saved,
                 sessions,
-            })));
+            }));
         };
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::task::spawn_blocking(read);
@@ -1065,9 +1066,9 @@ fn restore_layout(
     }
     renumber(server, &mut saved, !own);
     let before = server.tabs.len();
-    let mut p = std::mem::take(&mut server.persist);
+    let mut p = std::mem::take(server.part_mut::<Persist>());
     p.restore(server, saved);
-    server.persist = p;
+    *server.part_mut::<Persist>() = p;
     server.number_tabs();
     let names: Vec<String> = server.sessions.iter().map(|s| s.name.clone()).collect();
     for name in names {
@@ -1219,7 +1220,7 @@ impl Persist {
                 // The session keeps its own filter and folds; the saved
                 // order of the repositories goes behind its own.
                 server
-                    .sidebar
+                    .part_mut::<Sidebar>()
                     .side(&ss.name)
                     .add_recent(ss.sidebar_repo, ss.sidebar_repo_recent);
                 continue;
@@ -1231,7 +1232,7 @@ impl Persist {
             };
             let last = ss.last.filter(|t| tabs.contains(t) && *t != current);
             let sidebar = server.sidebar_columns(cols, ss.sidebar_width);
-            let side = server.sidebar.side(&ss.name);
+            let side = server.part_mut::<Sidebar>().side(&ss.name);
             restore_folds(side, &ss.sidebar_folded, ss.sidebar_notices_folded);
             side.restore_repo(
                 ss.sidebar_repo,
@@ -1417,23 +1418,23 @@ pub fn layout_now(server: &Server) -> Saved {
             last: s.last,
             trail: s.trail.clone(),
             sidebar_repo: server
-                .sidebar
+                .part::<Sidebar>()
                 .sides
                 .get(&s.name)
                 .and_then(|x| x.repo.clone()),
             sidebar_repo_open: server
-                .sidebar
+                .part::<Sidebar>()
                 .sides
                 .get(&s.name)
                 .is_some_and(|x| x.repo.is_some() && x.repo_open),
             sidebar_repo_recent: server
-                .sidebar
+                .part::<Sidebar>()
                 .sides
                 .get(&s.name)
                 .map(|x| x.repo_recent.clone())
                 .unwrap_or_default(),
-            sidebar_folded: folds_of(server.sidebar.sides.get(&s.name)).0,
-            sidebar_notices_folded: folds_of(server.sidebar.sides.get(&s.name)).1,
+            sidebar_folded: folds_of(server.part::<Sidebar>().sides.get(&s.name)).0,
+            sidebar_notices_folded: folds_of(server.part::<Sidebar>().sides.get(&s.name)).1,
             sidebar_width: s.sidebar_width,
             tabs: s
                 .tabs
@@ -1552,7 +1553,7 @@ pub fn adopt_layout(server: &mut Server, saved: Saved) {
         };
         let last = ss.last.filter(|t| tabs.contains(t) && *t != current);
         let sidebar = server.sidebar_columns(cols, ss.sidebar_width);
-        let side = server.sidebar.side(&ss.name);
+        let side = server.part_mut::<Sidebar>().side(&ss.name);
         restore_folds(side, &ss.sidebar_folded, ss.sidebar_notices_folded);
         side.restore_repo(
             ss.sidebar_repo,
@@ -1625,6 +1626,10 @@ pub fn adopt_layout(server: &mut Server, saved: Saved) {
         server.refresh_name(t);
     }
 }
+
+crate::mux::part::core_part!(
+    Persist, "the layout's save", LayoutRead => restore_layout_read; tick: persist_tick
+);
 
 #[cfg(test)]
 mod tests {

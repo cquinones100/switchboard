@@ -4,7 +4,7 @@
 //! for the header, `switchboard list` and later parts (the sidebar, the
 //! Slack relay) to read, as the window's `@tab_label` was, and the lookups a
 //! directory needs run in background tasks that answer with
-//! `Event::TabLookup`, so neither a focus nor a draw ever waits on the
+//! its part's event, so neither a focus nor a draw ever waits on the
 //! network or starts a process.
 
 use crate::mux::part::CtxExt;
@@ -20,8 +20,11 @@ use super::names::{Answer, Ask};
 use super::prs::{self, TabPr};
 use super::{git, title};
 use crate::integrations::github::Repo;
+use crate::mission::MissionState;
 use crate::mux::TabId;
 use crate::mux::server::{ClientId, Event, Server};
+use crate::sources::Sources;
+use crate::tabs::TabNames;
 use crate::ui::{Menu, MenuOption};
 
 /// Where the PRs and titles found are kept for the next server, as
@@ -76,10 +79,10 @@ impl Server {
     pub fn name_tab(&mut self, tab_id: TabId) {
         // The PRs and titles the last server found, before anything is
         // asked for again.
-        if !self.tab_names.restored {
-            self.tab_names.restored = true;
+        if !self.part::<TabNames>().restored {
+            self.part_mut::<TabNames>().restored = true;
             if let Some(saved) = util::read_json(names_file()) {
-                let names = &mut self.tab_names.names;
+                let names = &mut self.part_mut::<TabNames>().names;
                 names.restore(&saved, Instant::now(), util::now_secs());
             }
         }
@@ -121,18 +124,21 @@ impl Server {
             return;
         };
         if dir != said
-            && let Some(shown) = self.tab_names.shown.get_mut(&tab_id)
+            && let Some(shown) = self.part_mut::<TabNames>().shown.get_mut(&tab_id)
         {
             shown.path = Some(dir);
             shown.gone = true;
             return;
         }
         self.keep_cleaned_name(tab_id, &dir);
-        let (facts, asks) = self.tab_names.names.facts(&dir, Instant::now());
+        let (facts, asks) = self
+            .part_mut::<TabNames>()
+            .names
+            .facts(&dir, Instant::now());
         for ask in asks {
             self.start_lookup(ask);
         }
-        let switches = self.tab_names.names.last_switches();
+        let switches = self.part::<TabNames>().names.last_switches();
         let tint = switches
             .colors
             .apart
@@ -169,8 +175,8 @@ impl Server {
             path: Some(dir),
             gone: false,
         };
-        if self.tab_names.shown.get(&tab_id) != Some(&shown) {
-            self.tab_names.shown.insert(tab_id, shown);
+        if self.part::<TabNames>().shown.get(&tab_id) != Some(&shown) {
+            self.part_mut::<TabNames>().shown.insert(tab_id, shown);
             if self
                 .tabs
                 .get(&tab_id)
@@ -195,7 +201,7 @@ impl Server {
     /// name is its `@tab_name`, so it is saved with the layout, and `/wt`,
     /// `wt` and a rename replace it as they do any other.
     fn keep_cleaned_name(&mut self, tab_id: TabId, dir: &Path) {
-        let Some(shown) = self.tab_names.shown.get(&tab_id) else {
+        let Some(shown) = self.part::<TabNames>().shown.get(&tab_id) else {
             return;
         };
         let worktree_removed = shown.gone && shown.worktree.as_ref().is_some_and(|w| !w.exists());
@@ -245,22 +251,25 @@ impl Server {
             self.name_tab(id);
         }
         let tabs = &self.tabs;
-        self.tab_names.shown.retain(|id, _| tabs.contains_key(id));
-        self.tab_names.names.prune(Instant::now());
+        self.parts
+            .get_mut::<TabNames>()
+            .shown
+            .retain(|id, _| tabs.contains_key(id));
+        self.part_mut::<TabNames>().names.prune(Instant::now());
     }
 
-    /// A lookup's answer, from `Event::TabLookup`: the tabs are named again
+    /// A lookup's answer, from its part's event: the tabs are named again
     /// when it changed what they show.
     pub fn tab_lookup(&mut self, answer: Answer) {
         let now = Instant::now();
-        if self.tab_names.names.answer(answer, now) {
-            let saved = self.tab_names.names.saved(now, util::now_secs());
+        if self.part_mut::<TabNames>().names.answer(answer, now) {
+            let saved = self.part::<TabNames>().names.saved(now, util::now_secs());
             let _ = util::write_atomic(names_file(), saved.to_string());
             self.name_all_tabs();
         }
     }
 
-    // Runs a lookup off the server task, answering with `Event::TabLookup`.
+    // Runs a lookup off the server task, answering with its part's event.
     // A branch's PR isn't asked for while GitHub's lookups are slowed down
     // for its hour's limit (`sources::schedule::Budget`): the PR board's
     // answer still names it, and the lookup, unanswered, is asked again
@@ -279,7 +288,7 @@ impl Server {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let answer = ask.run().await;
-            let _ = tx.send(Event::TabLookup(answer));
+            let _ = tx.send(Event::to::<TabNames>(answer));
         });
     }
 
@@ -315,7 +324,7 @@ impl Server {
 
     /// `tab_facts_label` with its directory's name in place of a PR's title.
     fn tab_facts_without_pr_title(&self, tab: TabId) -> String {
-        self.tab_names
+        self.part::<TabNames>()
             .shown
             .get(&tab)
             .map(|s| s.untitled.clone().unwrap_or_else(|| s.label.clone()))
@@ -327,7 +336,7 @@ impl Server {
     /// ticket and title, else its current PR's title, else its directory's
     /// name.
     fn tab_facts_label(&self, tab: TabId) -> String {
-        let shown = self.tab_names.shown.get(&tab);
+        let shown = self.part::<TabNames>().shown.get(&tab);
         let by_pr = shown.and_then(|s| s.untitled.as_deref()).map(|untitled| {
             match self.tab_pr_title(tab) {
                 Some(title) => label::pr_label(untitled, &title),
@@ -343,12 +352,12 @@ impl Server {
     /// The color the tab wears: its project's, or gray with
     /// `tab_colors` `gray`; `None` before its directory is known.
     pub fn tab_color(&self, tab: TabId) -> Option<Rgb> {
-        self.tab_names.shown.get(&tab)?.color
+        self.part::<TabNames>().shown.get(&tab)?.color
     }
 
     /// The directory the tab's name was worked out from (`@tab_path`).
     pub fn tab_path(&self, tab: TabId) -> Option<&Path> {
-        self.tab_names.shown.get(&tab)?.path.as_deref()
+        self.part::<TabNames>().shown.get(&tab)?.path.as_deref()
     }
 
     /// The tab's current PR's number (`tabs::prs`): the one picked, else
@@ -362,7 +371,7 @@ impl Server {
     pub fn tab_pr_title(&self, tab: TabId) -> Option<String> {
         let current = self.tab_current_pr(tab)?;
         if self.tab_branch_pr(tab).is_some_and(|b| b.same(&current)) {
-            return self.tab_names.shown.get(&tab)?.pr_title.clone();
+            return self.part::<TabNames>().shown.get(&tab)?.pr_title.clone();
         }
         self.tab_pr_facts(&current)
             .map(|f| f.title.clone())
@@ -371,7 +380,7 @@ impl Server {
 
     /// The PR of the tab's branch, as the tab names last found it.
     fn tab_branch_pr(&self, tab: TabId) -> Option<TabPr> {
-        let shown = self.tab_names.shown.get(&tab)?;
+        let shown = self.part::<TabNames>().shown.get(&tab)?;
         Some(TabPr {
             number: shown.pr?,
             repo: shown.pr_repo.clone(),
@@ -437,11 +446,13 @@ impl Server {
         if !made.iter().any(|m| m.same(pr)) {
             return false;
         }
-        let shown = self.tab_names.shown.get(&tab);
+        let shown = self.part::<TabNames>().shown.get(&tab);
         // Origin's, or in a fork's clone upstream's too, where its PRs open.
         // Unknown only until the lookups have read the directory's remotes;
         // read with no GitHub repository among them, it is another's.
-        let repos = self.tab_path(tab).and_then(|p| self.sources.repos_kept(p));
+        let repos = self
+            .tab_path(tab)
+            .and_then(|p| self.part::<Sources>().repos_kept(p));
         let same_repo = match (repos, &pr.repo) {
             (Some(repos), Some(repo)) => {
                 let repo = repo.to_string();
@@ -515,7 +526,7 @@ impl Server {
             .flat_map(|s| s.tabs.clone())
             .filter_map(|t| self.tab_path(t).map(Path::to_path_buf));
         let trees = self
-            .mission
+            .part::<MissionState>()
             .worktrees
             .values()
             .flatten()
@@ -696,7 +707,7 @@ impl Server {
             .filter(|(_, t)| t.opts.get(prs::LIST).is_some_and(|v| !v.is_empty()))
             .map(|(id, _)| *id)
             .collect();
-        let mut seen = std::mem::take(&mut self.tab_names.finished_seen);
+        let mut seen = std::mem::take(&mut self.part_mut::<TabNames>().finished_seen);
         seen.retain(|(id, _)| ids.contains(id));
         for id in ids {
             let in_front = self.tab_in_front(id);
@@ -707,7 +718,11 @@ impl Server {
                 .iter()
                 .filter(|p| self.landed_pr_stays(id, p, &all))
                 .collect();
-            let branch = self.tab_names.shown.get(&id).and_then(|s| s.branch.clone());
+            let branch = self
+                .part::<TabNames>()
+                .shown
+                .get(&id)
+                .and_then(|s| s.branch.clone());
             let on_head = |p: &TabPr| {
                 self.tab_pr_facts(p).is_some_and(|f| {
                     !f.head.is_empty() && branch.as_deref() == Some(f.head.as_str())
@@ -754,7 +769,7 @@ impl Server {
                 self.dirty_tab_everywhere(id);
             }
         }
-        self.tab_names.finished_seen = seen;
+        self.part_mut::<TabNames>().finished_seen = seen;
     }
 
     /// Redraws whatever shows a tab: its session's header, the sidebars and
@@ -769,7 +784,7 @@ impl Server {
     /// The ticket the tab's branch is for, its GitHub issue or Linear
     /// ticket, as its directory's facts last said (`tabs::names`).
     pub fn tab_ticket(&self, tab: TabId) -> Option<&crate::tickets::Ticket> {
-        self.tab_names.shown.get(&tab)?.ticket.as_ref()
+        self.part::<TabNames>().shown.get(&tab)?.ticket.as_ref()
     }
 
     /// The repository the tab's PR is in, when its lookup said: origin's,
@@ -854,3 +869,7 @@ impl Server {
         });
     }
 }
+
+crate::mux::part::core_part!(
+    TabNames, "the tabs' names", crate::tabs::Answer => tab_lookup; tick: name_all_tabs
+);

@@ -37,6 +37,7 @@ use crate::items::Item;
 use crate::mux::part::{Ctx, Part};
 use crate::mux::server::Event;
 use crate::settings;
+use crate::sidebar::serve::Notices;
 use crate::worktree::git;
 
 /// The setting that turns the notification off.
@@ -201,7 +202,10 @@ impl Behind {
         let (Some(clone), Some(commit), true) = (clone, built_from(), settings::is_on(SETTING))
         else {
             self.found = None;
-            ctx.notice_answered(SOURCE);
+            ctx.part_mut::<Notices>()
+                .history
+                .answered
+                .insert(SOURCE.into());
             self.show(ctx);
             return;
         };
@@ -233,7 +237,10 @@ impl Behind {
         // counts as one otherwise).
         if found.is_some() {
             self.found = found;
-            ctx.notice_answered(SOURCE);
+            ctx.part_mut::<Notices>()
+                .history
+                .answered
+                .insert(SOURCE.into());
         }
         if std::mem::take(&mut self.again) {
             self.check(ctx);

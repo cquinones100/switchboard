@@ -5,9 +5,10 @@
 //! time, all off the server's task but the recording itself.
 
 use crate::settings::Key;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::super::history::{self, Entry, Sidebar};
+use crate::mux::part::{Ctx, Part};
 use crate::mux::server::{Event, Server};
 use crate::{settings, util};
 
@@ -37,13 +38,13 @@ impl Server {
     /// stands in for what was kept of the same notification, and a source
     /// yet to answer is recorded when it does.
     pub(crate) fn notice_history_read(&mut self, read: BTreeMap<String, Vec<Entry>>) {
-        let h = &mut self.notice_history;
+        let h = &mut self.part_mut::<Notices>().history;
         h.take_loaded(read);
         let sources = h.answered.clone();
         for source in sources {
             self.notice_history_record(&source);
         }
-        let shown: Vec<String> = self.notices.keys().cloned().collect();
+        let shown: Vec<String> = self.part::<Notices>().list.keys().cloned().collect();
         for source in shown {
             self.notice_came_refresh(&source);
         }
@@ -53,12 +54,13 @@ impl Server {
     /// When the history says each of a source's untimed notifications came,
     /// kept for `notice_time`, which the sidebar asks on every draw.
     pub(crate) fn notice_came_refresh(&mut self, source: &str) {
-        self.notice_came.retain(|(s, _), _| s != source);
+        let notices = self.part_mut::<Notices>();
+        notices.came.retain(|(s, _), _| s != source);
         if !Self::notice_history_on() {
             return;
         }
-        let ids: Vec<String> = self
-            .notices
+        let ids: Vec<String> = notices
+            .list
             .get(source)
             .map(|items| {
                 items
@@ -69,8 +71,8 @@ impl Server {
             })
             .unwrap_or_default();
         for id in ids {
-            if let Some(at) = self.notice_history.came(source, &id) {
-                self.notice_came.insert((source.to_string(), id), at);
+            if let Some(at) = notices.history.came(source, &id) {
+                notices.came.insert((source.to_string(), id), at);
             }
         }
     }
@@ -80,19 +82,17 @@ impl Server {
         // A source counts as having answered once it lists something: an
         // empty list may be one it gives before it has read anything (the
         // calendar before its feed answers).
-        if self.notices.contains_key(source) {
-            self.notice_history.answered.insert(source.to_string());
+        let notices = self.part_mut::<Notices>();
+        let h = &mut notices.history;
+        if notices.list.contains_key(source) {
+            h.answered.insert(source.to_string());
         }
-        let answered = self.notice_history.answered.contains(source);
-        if !Self::notice_history_on() || !self.notice_history.loaded || !answered {
+        if !Self::notice_history_on() || !h.loaded || !h.answered.contains(source) {
             return;
         }
-        let items = self.notices.get(source).cloned().unwrap_or_default();
+        let items = notices.list.get(source).map(Vec::as_slice).unwrap_or(&[]);
         let tz = jiff::tz::TimeZone::system();
-        if self
-            .notice_history
-            .record(source, &items, util::now_ms(), &tz)
-        {
+        if h.record(source, items, util::now_ms(), &tz) {
             self.mission_changed();
         }
     }
@@ -100,7 +100,8 @@ impl Server {
     /// A notification put out of the sidebar by you: dismissed, or read.
     /// With `late`, read over dismissed too (`History::mark`).
     pub(crate) fn notice_history_mark(&mut self, source: &str, id: &str, how: Sidebar, late: bool) {
-        if Self::notice_history_on() && self.notice_history.mark(source, id, how, late) {
+        let h = &mut self.part_mut::<Notices>().history;
+        if Self::notice_history_on() && h.mark(source, id, how, late) {
             self.mission_changed();
         }
     }
@@ -111,7 +112,8 @@ impl Server {
         let ids: Vec<String> = match id {
             Some(id) => vec![id.to_string()],
             None => self
-                .notices
+                .part::<Notices>()
+                .list
                 .get(source)
                 .map(|items| items.iter().map(|i| i.id.clone()).collect())
                 .unwrap_or_default(),
@@ -137,22 +139,50 @@ impl Server {
     /// the occurrence that came at `occurrence` when given, else its
     /// latest.
     pub(crate) fn led_to(&mut self, source: &str, id: &str, occurrence: Option<i64>, words: &str) {
-        if Self::notice_history_on()
-            && self
-                .notice_history
-                .led_to(source, id, occurrence, words, util::now_ms())
-        {
+        let h = &mut self.part_mut::<Notices>().history;
+        if Self::notice_history_on() && h.led_to(source, id, occurrence, words, util::now_ms()) {
             self.mission_changed();
         }
     }
+}
 
-    /// On the tick: the days past the kept ones let go, and the changed
-    /// days written, once the files have been read and no write is under
-    /// way.
-    pub(crate) fn notice_history_tick(&mut self) {
+/// The sidebar's notifications and their history.
+#[derive(Default)]
+pub struct Notices {
+    /// By the source that gave them ("calendar", "new-notes", "habits",
+    /// "autopilot"): each source sets its whole list, which the sidebar
+    /// shows under the tabs.
+    pub list: BTreeMap<String, Vec<crate::items::Item>>,
+    /// Each notification with no time of its own, by its source and id:
+    /// its words, when this server first saw it, and when they last
+    /// changed after that, what orders it among the sources
+    /// (`notice_time`), since one updated in place (autopilot's said
+    /// line) is new again.
+    pub changed: HashMap<(String, String), (String, i64, Option<i64>)>,
+    /// When the history says each notification with no time of its own
+    /// came, by its source and id, looked up as its source's list or the
+    /// history changes rather than on every draw.
+    pub came: HashMap<(String, String), i64>,
+    /// Every notification of the last two weeks, by day, and whether a
+    /// write of its changed days is under way (src/sidebar/history.rs).
+    pub history: history::History,
+    writing: bool,
+}
+
+/// The history's changed days written.
+struct Written;
+
+impl Part for Notices {
+    fn name(&self) -> &'static str {
+        "the notifications"
+    }
+
+    /// The days past the kept ones let go, and the changed days written,
+    /// once the files have been read and no write is under way.
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
         // Off, nothing more is kept.
-        let h = &mut self.notice_history;
-        if !Self::notice_history_on() || !h.loaded || self.notice_history_writing {
+        let h = &mut self.history;
+        if !Server::notice_history_on() || !h.loaded || self.writing {
             return;
         }
         let today = history::day_of(util::now_ms(), &jiff::tz::TimeZone::system());
@@ -161,11 +191,17 @@ impl Server {
         if days.is_empty() && gone.is_empty() {
             return;
         }
-        self.notice_history_writing = true;
-        let tx = self.tx.clone();
+        self.writing = true;
+        let to = ctx.to::<Self>();
         tokio::task::spawn_blocking(move || {
             history::write(&history::dir(), &days, &gone);
-            let _ = tx.send(Event::Run(Box::new(|ctx| ctx.notice_history_written())));
+            to.send(Written);
         });
+    }
+
+    fn on_event(&mut self, _ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
+        if event.is::<Written>() {
+            self.writing = false;
+        }
     }
 }

@@ -5,9 +5,12 @@
 use super::super::{Direction, PaneId, TabId};
 use super::*;
 use crate::agent::State;
+use crate::mission::MissionState;
 use crate::mux::server::{Client, ClientId, Event, Opened, PaneSlot, Server, Session, Tab};
 use crate::mux::upgrade::Handover;
 use crate::settings::Key;
+use crate::sidebar::Sidebar;
+use crate::tabs::TabNames;
 use crate::tabs::prs::TabPr;
 use crate::ui::Overlay;
 use std::any::{Any, TypeId};
@@ -130,6 +133,21 @@ impl Server {
     }
 }
 
+/// `Ctx`'s methods that are the server's own of the same name, written as a
+/// line each: `fn name(arg: T) -> R;` calls `Server::name(self, arg)`.
+macro_rules! forward {
+    (&self: $($(#[$a:meta])* fn $n:ident($($x:ident: $t:ty),* $(,)?) $(-> $r:ty)?;)*) => {
+        $($(#[$a])* fn $n(&self, $($x: $t),*) $(-> $r)? {
+            Server::$n(self, $($x),*)
+        })*
+    };
+    (&mut self: $($(#[$a:meta])* fn $n:ident($($x:ident: $t:ty),* $(,)?) $(-> $r:ty)?;)*) => {
+        $($(#[$a])* fn $n(&mut self, $($x: $t),*) $(-> $r)? {
+            Server::$n(self, $($x),*)
+        })*
+    };
+}
+
 impl Ctx for Server {
     fn parts(&self) -> &Parts {
         &self.parts
@@ -143,12 +161,8 @@ impl Ctx for Server {
         self.tx.clone()
     }
 
-    fn send_later(&self, after: Duration, event: Event) {
-        Server::send_later(self, after, event);
-    }
-
-    fn redraw_everywhere(&mut self) {
-        Server::redraw_everywhere(self);
+    fn persist_tick(&mut self) {
+        crate::mux::persist::tick(self);
     }
 
     fn agents(&self) -> &crate::agent::Agents {
@@ -157,25 +171,6 @@ impl Ctx for Server {
 
     fn agents_mut(&mut self) -> &mut crate::agent::Agents {
         &mut self.agents
-    }
-
-    fn landing(&self) -> &crate::sources::landing::Read {
-        &self.sources.landing
-    }
-
-    fn notice_history_read(
-        &mut self,
-        read: std::collections::BTreeMap<String, Vec<crate::sidebar::history::Entry>>,
-    ) {
-        Server::notice_history_read(self, read);
-    }
-
-    fn notice_history_written(&mut self) {
-        self.notice_history_writing = false;
-    }
-
-    fn notice_answered(&mut self, source: &str) {
-        self.notice_history.answered.insert(source.to_string());
     }
 
     fn pane(&self, id: PaneId) -> Option<&PaneSlot> {
@@ -188,21 +183,6 @@ impl Ctx for Server {
 
     fn take_pane(&mut self, id: PaneId) -> Option<PaneSlot> {
         self.panes.remove(&id)
-    }
-
-    fn spawn_pane(
-        &mut self,
-        tab: TabId,
-        cwd: Option<PathBuf>,
-        command: Option<Vec<String>>,
-        cols: u16,
-        rows: u16,
-    ) -> anyhow::Result<PaneId> {
-        Server::spawn_pane(self, tab, cwd, command, cols, rows)
-    }
-
-    fn pane_own_dir(&self, id: PaneId) -> Option<PathBuf> {
-        Server::pane_own_dir(self, id)
     }
 
     fn clients(&self) -> &BTreeMap<ClientId, Client> {
@@ -225,10 +205,6 @@ impl Ctx for Server {
         self.clients.get_mut(&id)
     }
 
-    fn session(&self, name: &str) -> Option<&Session> {
-        Server::session(self, name)
-    }
-
     fn tab(&self, id: TabId) -> Option<&Tab> {
         self.tabs.get(&id)
     }
@@ -237,48 +213,12 @@ impl Ctx for Server {
         self.tabs.get_mut(&id)
     }
 
-    fn tab_number(&self, tab: TabId) -> usize {
-        Server::tab_number(self, tab)
-    }
-
-    fn tab_label_without_pr_title(&self, tab: TabId) -> String {
-        Server::tab_label_without_pr_title(self, tab)
-    }
-
     fn facts(&self) -> &crate::facts::Facts {
-        &self.facts
-    }
-
-    fn say(&mut self, client: Option<ClientId>, text: &str) {
-        Server::say(self, client, text);
-    }
-
-    fn prompt_shown(&self, pane: PaneId) -> bool {
-        Server::prompt_shown(self, pane)
-    }
-
-    fn type_into_claude(&mut self, pane: PaneId, presses: Vec<crate::agent::screen::Press>) {
-        Server::type_into_claude(self, pane, presses);
-    }
-
-    fn agent_json(&self, pane: PaneId) -> serde_json::Value {
-        Server::agent_json(self, pane)
-    }
-
-    fn sidebar_focused(&self, session: &str) -> bool {
-        self.sidebar.focused(session)
-    }
-
-    fn sidebar_leave(&mut self, session: &str) {
-        Server::sidebar_leave(self, session);
+        &self.part::<crate::sources::Sources>().facts
     }
 
     fn sidebar_row(&self, pane: PaneId) -> Option<&crate::sidebar::PaneRead> {
-        self.sidebar.panes.get(&pane)
-    }
-
-    fn sidebar_all_tabs(&self) -> Vec<crate::sidebar::TabModel> {
-        Server::sidebar_all_tabs(self)
+        self.part::<Sidebar>().panes.get(&pane)
     }
 
     fn panes(&self) -> &HashMap<PaneId, PaneSlot> {
@@ -293,10 +233,6 @@ impl Ctx for Server {
         }
     }
 
-    fn sources(&self) -> &crate::sources::Sources {
-        &self.sources
-    }
-
     fn autopilot_mode(&self) -> crate::autopilot::Mode {
         match self.parts.try_get::<crate::autopilot::Autopilot>() {
             Some(autopilot) => autopilot.mode.clone(),
@@ -308,14 +244,6 @@ impl Ctx for Server {
         self.part::<crate::autopilot::Autopilot>()
     }
 
-    fn tab_names(&self) -> &crate::tabs::TabNames {
-        &self.tab_names
-    }
-
-    fn notices(&self) -> &BTreeMap<String, Vec<crate::items::Item>> {
-        &self.notices
-    }
-
     fn sessions(&self) -> &[Session] {
         &self.sessions
     }
@@ -325,23 +253,17 @@ impl Ctx for Server {
     }
 
     fn mission_worktrees_removed(&mut self) {
-        self.mission.revived.retain(|r| r.tree.is_dir());
+        self.part_mut::<MissionState>()
+            .revived
+            .retain(|r| r.tree.is_dir());
         self.mission_worktrees(true);
         self.mission_revived(true);
-    }
-
-    fn latest_client(&self) -> Option<ClientId> {
-        Server::latest_client(self)
     }
 
     fn pick_dir_boxed(&mut self, client: ClientId, title: &str, then: Then1<PathBuf>) {
         self.with(|w: &mut crate::work::serve::StartWork, ctx| {
             w.pick_dir_for(ctx, client, title, then)
         });
-    }
-
-    fn about_next(&mut self, client: ClientId, tab: TabId) {
-        Server::about_next(self, client, tab);
     }
 
     fn open(&mut self, client: ClientId, overlay: Box<dyn Overlay>, then: Option<Then>) {
@@ -351,47 +273,11 @@ impl Ctx for Server {
         Server::open(self, client, overlay, then);
     }
 
-    fn replace_program(
-        &mut self,
-        pane: PaneId,
-        command: Option<Vec<String>>,
-    ) -> anyhow::Result<()> {
-        Server::replace_program(self, pane, command)
-    }
-
-    fn pane_dir(&self, pane: PaneId) -> Option<PathBuf> {
-        Server::pane_dir(self, pane)
-    }
-
-    fn tab_claude_pane(&self, tab: TabId) -> Option<PaneId> {
-        Server::tab_claude_pane(self, tab)
-    }
-
-    fn tab_path(&self, tab: TabId) -> Option<&std::path::Path> {
-        Server::tab_path(self, tab)
-    }
-
     fn tab_branch(&self, tab: TabId) -> Option<String> {
-        self.tab_names
+        self.part::<TabNames>()
             .shown
             .get(&tab)
             .and_then(|s| s.branch.clone())
-    }
-
-    fn tab_current_pr(&self, tab: TabId) -> Option<crate::tabs::prs::TabPr> {
-        Server::tab_current_pr(self, tab)
-    }
-
-    fn tab_current_pr_elsewhere(&self, tab: TabId) -> Option<crate::tabs::prs::TabPr> {
-        Server::tab_current_pr_elsewhere(self, tab)
-    }
-
-    fn tab_pr_facts(&self, pr: &crate::tabs::prs::TabPr) -> Option<&crate::facts::PrFacts> {
-        Server::tab_pr_facts(self, pr)
-    }
-
-    fn pr_body_held(&self, url: &str) -> Option<String> {
-        Server::pr_body_held(self, url)
     }
 
     fn tab_ticket_at(&self, tab: TabId, dir: &std::path::Path) -> Option<crate::tickets::Ticket> {
@@ -401,10 +287,6 @@ impl Ctx for Server {
 
     fn ticket_known_short(&self, tab: TabId) -> Option<String> {
         crate::views::Views::ticket_known_short(self, tab)
-    }
-
-    fn ticket_held(&self, id: &str) -> Option<&serde_json::Value> {
-        Server::ticket_held(self, id)
     }
 
     fn note_for(&self, tab: TabId) -> Option<String> {
@@ -432,20 +314,6 @@ impl Ctx for Server {
             .stoppable(self, pane)
     }
 
-    #[cfg(feature = "phone")]
-    fn phone_views_now(&mut self) -> Option<serde_json::Value> {
-        Server::phone_views_now(self)
-    }
-
-    #[cfg(feature = "phone")]
-    fn phone_finished(&mut self, done: crate::phone::mission::Finished) {
-        Server::phone_finished(self, done);
-    }
-
-    fn tip(&mut self, name: &str, client: Option<ClientId>) -> bool {
-        Server::tip(self, name, client)
-    }
-
     fn routines_running(&self) -> usize {
         #[cfg(feature = "routines")]
         return self
@@ -468,303 +336,32 @@ impl Ctx for Server {
         }
     }
 
-    fn away(&self) -> bool {
-        Server::away(self)
-    }
-    fn pane_dir_as_said(&self, pane: PaneId) -> Option<PathBuf> {
-        Server::pane_dir_as_said(self, pane)
-    }
-    fn pane_own_dir_as_said(&self, pane: PaneId) -> Option<PathBuf> {
-        Server::pane_own_dir_as_said(self, pane)
-    }
-
-    fn mission_changed(&mut self) {
-        Server::mission_changed(self)
-    }
-
     fn usage_slots_changed(&mut self) {
         self.with(|u: &mut crate::usage::Usage, ctx| u.slots_changed(ctx))
-    }
-
-    fn close_overlays(&mut self, client: ClientId, kind: &str) {
-        Server::close_overlays(self, client, kind)
-    }
-    fn unpark_beside(&mut self, parked: PaneId) -> bool {
-        Server::unpark_beside(self, parked)
-    }
-    fn focus_pane(&mut self, pane: PaneId) {
-        Server::focus_pane(self, pane)
-    }
-    fn leave_copy(&mut self, pane: PaneId) {
-        Server::leave_copy(self, pane)
-    }
-    fn mission_go(&mut self, client: ClientId, tab: TabId) {
-        Server::mission_go(self, client, tab)
-    }
-    fn tab_panes(&self, tab: TabId) -> Vec<PaneId> {
-        Server::tab_panes(self, tab)
-    }
-
-    fn new_tab(
-        &mut self,
-        session: &str,
-        cwd: Option<PathBuf>,
-        command: Option<Vec<String>>,
-        name: Option<String>,
-        opened: Opened,
-    ) -> anyhow::Result<(TabId, PaneId)> {
-        Server::new_tab(self, session, cwd, command, name, opened)
     }
 
     fn calendar_needs_tab(&mut self) -> bool {
         self.part_mut::<crate::day::Day>().calendar_needs_tab()
     }
-    fn current_pane(&self, id: ClientId) -> Option<PaneId> {
-        Server::current_pane(self, id)
-    }
-    fn mission_note(&mut self, client: ClientId, note: String) {
-        Server::mission_note(self, client, note)
-    }
-    fn runs_claude(&self, pane: PaneId) -> bool {
-        Server::runs_claude(self, pane)
-    }
-    fn set_notices(&mut self, source: &str, items: Vec<crate::items::Item>) {
-        Server::set_notices(self, source, items)
-    }
-    fn set_tab_opt(&mut self, tab: TabId, name: &str, value: Option<&str>) {
-        Server::set_tab_opt(self, tab, name, value)
-    }
-    fn tab_own_name(&self, tab: TabId) -> Option<&str> {
-        Server::tab_own_name(self, tab)
-    }
-
-    fn pane_colors(&self) -> crate::mux::terminal::Colors {
-        Server::pane_colors(self)
-    }
-    fn pass_graphics(&mut self, tab: TabId, commands: Vec<Vec<u8>>) {
-        Server::pass_graphics(self, tab, commands)
-    }
-    fn picture_cell(&self) -> (u16, u16) {
-        Server::picture_cell(self)
-    }
-
-    fn dirty_tab(&mut self, tab: TabId) {
-        Server::dirty_tab(self, tab)
-    }
-    fn is_notices_tab(&self, tab: TabId) -> bool {
-        Server::is_notices_tab(self, tab)
-    }
-    fn name_tab(&mut self, tab_id: TabId) {
-        Server::name_tab(self, tab_id)
-    }
-    fn panes_with_parked(&self, tab: TabId) -> Vec<PaneId> {
-        Server::panes_with_parked(self, tab)
-    }
-    fn split(
-        &mut self,
-        target: PaneId,
-        side: Direction,
-        cwd: Option<PathBuf>,
-        command: Option<Vec<String>>,
-        percent: Option<u16>,
-        background: bool,
-    ) -> anyhow::Result<PaneId> {
-        Server::split(self, target, side, cwd, command, percent, background)
-    }
-    fn tab_agent(&self, tab: TabId) -> Option<State> {
-        Server::tab_agent(self, tab)
-    }
-    fn tab_label(&self, tab: TabId) -> String {
-        Server::tab_label(self, tab)
-    }
-
-    fn notice_history_mark(
-        &mut self,
-        source: &str,
-        id: &str,
-        how: crate::sidebar::history::Sidebar,
-        late: bool,
-    ) {
-        Server::notice_history_mark(self, source, id, how, late)
-    }
-    fn notices_dismissed(&mut self, source: &str, id: Option<&str>) {
-        Server::notices_dismissed(self, source, id)
-    }
     fn open_note(&mut self, client: ClientId, rel: &str) {
         self.with(|p: &mut crate::notes::serve::Notes, ctx| p.open_note(ctx, client, rel))
     }
 
-    fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)> {
-        Server::clear_beside(self, tab_id)
-    }
-    fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside> {
-        Server::beside(self, tab_id)
-    }
-    fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool) {
-        Server::close_only_pane(self, pane, keep_tab)
-    }
-    fn go_to_tab(&mut self, client: ClientId, tab: TabId) {
-        Server::go_to_tab(self, client, tab)
-    }
-    fn in_front_of(&self, parked: PaneId) -> Option<PaneId> {
-        Server::in_front_of(self, parked)
-    }
-    fn kill_pane(&mut self, pane: PaneId) {
-        Server::kill_pane(self, pane)
-    }
-    fn message_shown(&self, client: ClientId) -> Option<String> {
-        Server::message_shown(self, client)
-    }
     fn open_code(&mut self, client: ClientId) {
         self.with(|p: &mut crate::code::serve::Code, ctx| p.open_code(ctx, client))
-    }
-    fn open_in_place(
-        &mut self,
-        pane: PaneId,
-        tool: &str,
-        command: Vec<String>,
-        client: Option<ClientId>,
-    ) -> anyhow::Result<PaneId> {
-        Server::open_in_place(self, pane, tool, command, client)
-    }
-    fn open_in_place_keeping(
-        &mut self,
-        pane: PaneId,
-        tool: &str,
-        command: Vec<String>,
-        client: Option<ClientId>,
-        keep: Option<u16>,
-    ) -> anyhow::Result<PaneId> {
-        Server::open_in_place_keeping(self, pane, tool, command, client, keep)
-    }
-    fn parked(&self, pane: PaneId) -> bool {
-        Server::parked(self, pane)
-    }
-    fn parked_of(&self, tool: PaneId) -> Option<PaneId> {
-        Server::parked_of(self, tool)
-    }
-    fn say_for(&mut self, client: Option<ClientId>, text: &str, seconds: u64) {
-        Server::say_for(self, client, text, seconds)
     }
     fn shown_in(&self, pane: PaneId) -> Option<String> {
         self.part::<crate::notes::serve::Notes>()
             .shown_in(self, pane)
     }
-    fn tab_numbered(&self, n: usize) -> Option<TabId> {
-        Server::tab_numbered(self, n)
-    }
-    fn tab_prs(&self, tab: TabId) -> Vec<TabPr> {
-        Server::tab_prs(self, tab)
-    }
-    fn to_clipboard(&mut self, client: Option<ClientId>, text: &str) {
-        Server::to_clipboard(self, client, text)
-    }
-    fn tool_for(&self, pane: PaneId) -> Option<PaneId> {
-        Server::tool_for(self, pane)
-    }
-    fn unsay(&mut self, client: ClientId) {
-        Server::unsay(self, client)
-    }
-    fn views_follow(&mut self, answered: Option<&str>) {
-        Server::views_follow(self, answered)
-    }
-
-    fn mission_go_to_match(
-        &mut self,
-        client: crate::mux::server::ClientId,
-        tab: crate::mux::TabId,
-        pane: crate::mux::PaneId,
-        text: &str,
-    ) {
-        Server::mission_go_to_match(self, client, tab, pane, text)
-    }
-    fn searchable_panes(&self) -> Vec<(crate::mux::PaneId, &crate::mux::server::PaneSlot)> {
-        Server::searchable_panes(self)
-    }
-
-    fn beside_check(&mut self, tab: crate::mux::TabId) {
-        Server::beside_check(self, tab)
-    }
     fn notes_show(&mut self, tab: crate::mux::TabId) {
         self.with(|p: &mut crate::notes::serve::Notes, ctx| p.show(ctx, tab))
-    }
-    fn open_palette_with(
-        &mut self,
-        client: crate::mux::server::ClientId,
-        front: Option<(crate::notes::socket::InFront, std::path::PathBuf)>,
-    ) {
-        Server::open_palette_with(self, client, front)
-    }
-
-    fn beside_done(&mut self, tab: crate::mux::TabId) {
-        Server::beside_done(self, tab)
-    }
-    fn break_pane_to(
-        &mut self,
-        pane: crate::mux::PaneId,
-        select: bool,
-    ) -> anyhow::Result<crate::mux::TabId> {
-        Server::break_pane_to(self, pane, select)
-    }
-    fn dir_of(&self, pane: crate::mux::PaneId) -> Option<std::path::PathBuf> {
-        Server::dir_of(self, pane)
-    }
-    fn dirty_everywhere(&mut self, tab: crate::mux::TabId) {
-        Server::dirty_everywhere(self, tab)
-    }
-    fn go_to_pane(&mut self, client: crate::mux::server::ClientId, pane: crate::mux::PaneId) {
-        Server::go_to_pane(self, client, pane)
-    }
-    fn pane_count(&self, tab: crate::mux::TabId) -> usize {
-        Server::pane_count(self, tab)
-    }
-    fn pane_marked(&self, pane: crate::mux::PaneId, name: &str) -> bool {
-        Server::pane_marked(self, pane, name)
-    }
-    fn pane_tab(&self, pane: crate::mux::PaneId) -> Option<crate::mux::TabId> {
-        Server::pane_tab(self, pane)
-    }
-    fn relayout(&mut self, tab_id: crate::mux::TabId) {
-        Server::relayout(self, tab_id)
-    }
-    fn set_pane_opt(&mut self, pane: crate::mux::PaneId, name: &str, value: Option<&str>) {
-        Server::set_pane_opt(self, pane, name, value)
-    }
-    fn tab_opt(&self, tab: crate::mux::TabId, name: &str) -> Option<String> {
-        Server::tab_opt(self, tab, name)
     }
     fn tab_to_end(&mut self, tab: crate::mux::TabId) {
         self.with(|this: &mut crate::work::serve::StartWork, ctx| this.tab_to_end(ctx, tab))
     }
-    fn take_out(&mut self, pane: crate::mux::PaneId) -> Option<crate::mux::TabId> {
-        Server::take_out(self, pane)
-    }
-
-    fn checkout_of_pr(&self, pr: &crate::tabs::prs::TabPr) -> Result<std::path::PathBuf, String> {
-        Server::checkout_of_pr(self, pr)
-    }
-    fn tab_picked_pr_elsewhere(&self, tab: crate::mux::TabId) -> Option<crate::tabs::prs::TabPr> {
-        Server::tab_picked_pr_elsewhere(self, tab)
-    }
-    fn tool_beside(&mut self, client: crate::mux::server::ClientId, beside: bool) {
-        Server::tool_beside(self, client, beside)
-    }
-
-    fn act(&mut self, id: crate::mux::server::ClientId, action: crate::mux::keys::Action) {
-        Server::act(self, id, action)
-    }
     fn front(&mut self, client: crate::mux::server::ClientId, tabs: &[crate::mux::TabId]) {
         self.with(|this: &mut crate::work::serve::StartWork, ctx| this.front(ctx, client, tabs))
-    }
-    fn mission_redraw(&mut self) {
-        Server::mission_redraw(self)
-    }
-    fn open_mission(
-        &mut self,
-        client: crate::mux::server::ClientId,
-        how: crate::mission::serve::Opening,
-    ) {
-        Server::open_mission(self, client, how)
     }
     fn open_work_tab(
         &mut self,
@@ -777,48 +374,6 @@ impl Ctx for Server {
             this.open_work_tab(ctx, client, dir, work, opened)
         })
     }
-    fn own_width(&self, tab: crate::mux::TabId) -> Option<Option<u16>> {
-        Server::own_width(self, tab)
-    }
-    fn press(&mut self, pane: crate::mux::PaneId, presses: Vec<crate::agent::screen::Press>) {
-        Server::press(self, pane, presses)
-    }
-    fn prompt_of(&self, tab: crate::mux::TabId) -> Option<crate::agent::screen::Prompt> {
-        Server::prompt_of(self, tab)
-    }
-    fn rename_tab(&mut self, client: crate::mux::server::ClientId, tab: crate::mux::TabId) {
-        Server::rename_tab(self, client, tab)
-    }
-    fn select_tab(&mut self, session: &str, tab: crate::mux::TabId) {
-        Server::select_tab(self, session, tab)
-    }
-    fn set_own_width(&mut self, tab: crate::mux::TabId, cap: Option<Option<u16>>) {
-        Server::set_own_width(self, tab, cap)
-    }
-    fn sidebar_pick_repo(&mut self, client: crate::mux::server::ClientId) {
-        Server::sidebar_pick_repo(self, client)
-    }
-    fn sidebar_select_start(&mut self, client: crate::mux::server::ClientId) {
-        Server::sidebar_select_start(self, client)
-    }
-    fn sidebar_set_repo(&mut self, session: &str, repo: Option<std::path::PathBuf>) {
-        Server::sidebar_set_repo(self, session, repo)
-    }
-    fn sidebar_set_width(&mut self, session: &str, width: Option<i32>) -> bool {
-        Server::sidebar_set_width(self, session, width)
-    }
-    fn sidebar_to_notices(&mut self, client: crate::mux::server::ClientId) {
-        Server::sidebar_to_notices(self, client)
-    }
-    fn sidebar_trail_menu(&mut self, client: crate::mux::server::ClientId, session: &str) {
-        Server::sidebar_trail_menu(self, client, session)
-    }
-    fn sidebar_views_menu(&mut self, client: crate::mux::server::ClientId) {
-        Server::sidebar_views_menu(self, client)
-    }
-    fn switch_client(&mut self, id: crate::mux::server::ClientId, session: &str) {
-        Server::switch_client(self, id, session)
-    }
     fn tab_at_end(
         &mut self,
         client: crate::mux::server::ClientId,
@@ -830,34 +385,6 @@ impl Ctx for Server {
             this.tab_at_end(ctx, client, dir, command, opened)
         })
     }
-    fn tip_was_seen(&mut self, name: &str) -> bool {
-        Server::tip_was_seen(self, name)
-    }
-
-    fn kill_tab(&mut self, tab: crate::mux::TabId) {
-        Server::kill_tab(self, tab)
-    }
-    fn set_pin(&mut self, tab: crate::mux::TabId, pin: bool) {
-        Server::set_pin(self, tab, pin)
-    }
-    fn write_reminder(&mut self, tab: crate::mux::TabId, reminder: Option<(i64, &str)>) {
-        Server::write_reminder(self, tab, reminder)
-    }
-
-    fn name_all_tabs(&mut self) {
-        Server::name_all_tabs(self)
-    }
-    fn tab_pr(&self, tab: crate::mux::TabId) -> Option<u64> {
-        Server::tab_pr(self, tab)
-    }
-    fn tab_pr_repo(&self, tab: crate::mux::TabId) -> Option<crate::integrations::github::Repo> {
-        Server::tab_pr_repo(self, tab)
-    }
-
-    fn drop_finished_tab_prs(&mut self, done: &dyn Fn(&crate::tabs::prs::TabPr) -> bool) {
-        Server::drop_finished_tab_prs(self, done)
-    }
-
     fn ask_items(
         &mut self,
         client: crate::mux::server::ClientId,
@@ -1013,19 +540,6 @@ impl Ctx for Server {
     fn autopilot_switch_note(&mut self, client: crate::mux::server::ClientId, note: String) {
         self.with(|this: &mut crate::autopilot::Autopilot, ctx| this.switch_note(ctx, client, note))
     }
-    fn dirty_session(&mut self, name: &str) {
-        Server::dirty_session(self, name)
-    }
-    fn notices_last(&mut self, session: &str) {
-        Server::notices_last(self, session)
-    }
-    fn session_mut(&mut self, name: &str) -> Option<&mut crate::mux::server::Session> {
-        Server::session_mut(self, name)
-    }
-    fn session_of_tab(&self, tab: crate::mux::TabId) -> Option<&crate::mux::server::Session> {
-        Server::session_of_tab(self, tab)
-    }
-
     fn autopilot_work_note(
         &mut self,
         client: crate::mux::server::ClientId,
@@ -1037,58 +551,206 @@ impl Ctx for Server {
         })
     }
 
-    fn away_now(&self) -> bool {
-        Server::away_now(self)
-    }
-    fn land_as_set(&mut self, tab: crate::mux::TabId) {
-        Server::land_as_set(self, tab)
-    }
-    fn led_to(&mut self, source: &str, id: &str, occurrence: Option<i64>, words: &str) {
-        Server::led_to(self, source, id, occurrence, words)
-    }
-    fn mission_ran(
-        &mut self,
-        client: crate::mux::server::ClientId,
-        label: &str,
-        ran: crate::mission::serve::Ran,
-    ) {
-        Server::mission_ran(self, client, label, ran)
-    }
-    fn notices_put_away(&mut self, source: &str, items: Vec<crate::items::Item>) {
-        Server::notices_put_away(self, source, items)
-    }
-    fn tab_in_front(&self, tab: crate::mux::TabId) -> bool {
-        Server::tab_in_front(self, tab)
+    forward! { &self:
+        fn beside(tab_id: TabId) -> Option<crate::diff::in_place::Beside>;
+        fn send_later(after: Duration, event: Event);
+        fn pane_own_dir(id: PaneId) -> Option<PathBuf>;
+        fn session(name: &str) -> Option<&Session>;
+        fn tab_number(tab: TabId) -> usize;
+        fn tab_label_without_pr_title(tab: TabId) -> String;
+        fn prompt_shown(pane: PaneId) -> bool;
+        fn agent_json(pane: PaneId) -> serde_json::Value;
+        fn sidebar_focused(session: &str) -> bool;
+        fn sidebar_all_tabs() -> Vec<crate::sidebar::TabModel>;
+        fn latest_client() -> Option<ClientId>;
+        fn pane_dir(pane: PaneId) -> Option<PathBuf>;
+        fn tab_claude_pane(tab: TabId) -> Option<PaneId>;
+        fn tab_path(tab: TabId) -> Option<&std::path::Path>;
+        fn tab_current_pr(tab: TabId) -> Option<crate::tabs::prs::TabPr>;
+        fn tab_current_pr_elsewhere(tab: TabId) -> Option<crate::tabs::prs::TabPr>;
+        fn tab_pr_facts(pr: &crate::tabs::prs::TabPr) -> Option<&crate::facts::PrFacts>;
+        fn pr_body_held(url: &str) -> Option<String>;
+        fn ticket_held(id: &str) -> Option<&serde_json::Value>;
+        fn away() -> bool;
+        fn pane_dir_as_said(pane: PaneId) -> Option<PathBuf>;
+        fn pane_own_dir_as_said(pane: PaneId) -> Option<PathBuf>;
+        fn tab_panes(tab: TabId) -> Vec<PaneId>;
+        fn current_pane(id: ClientId) -> Option<PaneId>;
+        fn runs_claude(pane: PaneId) -> bool;
+        fn tab_own_name(tab: TabId) -> Option<&str>;
+        fn pane_colors() -> crate::mux::terminal::Colors;
+        fn picture_cell() -> (u16, u16);
+        fn is_notices_tab(tab: TabId) -> bool;
+        fn panes_with_parked(tab: TabId) -> Vec<PaneId>;
+        fn tab_agent(tab: TabId) -> Option<State>;
+        fn tab_label(tab: TabId) -> String;
+        fn in_front_of(parked: PaneId) -> Option<PaneId>;
+        fn message_shown(client: ClientId) -> Option<String>;
+        fn parked(pane: PaneId) -> bool;
+        fn parked_of(tool: PaneId) -> Option<PaneId>;
+        fn tab_numbered(n: usize) -> Option<TabId>;
+        fn tab_prs(tab: TabId) -> Vec<TabPr>;
+        fn tool_for(pane: PaneId) -> Option<PaneId>;
+        fn searchable_panes() -> Vec<(PaneId, &PaneSlot)>;
+        fn dir_of(pane: PaneId) -> Option<std::path::PathBuf>;
+        fn pane_count(tab: TabId) -> usize;
+        fn pane_marked(pane: PaneId, name: &str) -> bool;
+        fn pane_tab(pane: PaneId) -> Option<TabId>;
+        fn tab_opt(tab: TabId, name: &str) -> Option<String>;
+        fn checkout_of_pr(pr: &crate::tabs::prs::TabPr) -> Result<std::path::PathBuf, String>;
+        fn tab_picked_pr_elsewhere(tab: TabId) -> Option<crate::tabs::prs::TabPr>;
+        fn own_width(tab: TabId) -> Option<Option<u16>>;
+        fn prompt_of(tab: TabId) -> Option<crate::agent::screen::Prompt>;
+        fn tab_pr(tab: TabId) -> Option<u64>;
+        fn tab_pr_repo(tab: TabId) -> Option<crate::integrations::github::Repo>;
+        fn session_of_tab(tab: TabId) -> Option<&Session>;
+        fn away_now() -> bool;
+        fn tab_in_front(tab: TabId) -> bool;
+        fn mission_open(client: ClientId) -> bool;
     }
 
-    fn landing_view(&mut self, keep: bool) -> Option<crate::items::ViewData> {
-        Server::landing_view(self, keep)
-    }
-
-    fn command(
-        &mut self,
-        args: &[String],
-        cwd: &std::path::Path,
-        pane: Option<&str>,
-        stdin: Option<&[u8]>,
-        by_hand: bool,
-    ) -> crate::mux::server::Reply {
-        Server::command(self, args, cwd, pane, stdin, by_hand)
-    }
-    fn in_place_of_last(&mut self, client: crate::mux::server::ClientId) {
-        Server::in_place_of_last(self, client)
-    }
-    fn mission_close(&mut self, client: crate::mux::server::ClientId) {
-        Server::mission_close(self, client)
-    }
-    fn mission_open(&self, client: crate::mux::server::ClientId) -> bool {
-        Server::mission_open(self, client)
-    }
-    fn reopens_with(&mut self, client: crate::mux::server::ClientId, reopen: crate::ui::Reopen) {
-        Server::reopens_with(self, client, reopen)
-    }
-
-    fn open_palette(&mut self, client: crate::mux::server::ClientId) {
-        Server::open_palette(self, client)
+    forward! { &mut self:
+        fn notice_history_read(read: BTreeMap<String, Vec<crate::sidebar::history::Entry>>);
+        fn redraw_everywhere();
+        fn settings_reloaded(first: bool, land_changed: bool);
+        fn tab_lookup(answer: crate::tabs::names::Answer);
+        fn sources_tick();
+        fn source_answer(answer: crate::sources::serve::Answer);
+        fn sidebar_tick();
+        fn sidebar_event(event: crate::sidebar::SidebarEvent);
+        fn restore_layout_read(read: crate::mux::persist::LayoutRead);
+        fn mission_tick();
+        fn mission_event(event: crate::mission::MissionEvent);
+        fn statusline_tick();
+        fn unprompted_tick();
+        fn agent_seen(tab: TabId);
+        fn ui_event(event: crate::ui::UiEvent);
+        fn upgrade_event(event: crate::mux::upgrade::UpgradeEvent);
+        fn spawn_pane(
+            tab: TabId,
+            cwd: Option<PathBuf>,
+            command: Option<Vec<String>>,
+            cols: u16,
+            rows: u16,
+        ) -> anyhow::Result<PaneId>;
+        fn say(client: Option<ClientId>, text: &str);
+        fn type_into_claude(pane: PaneId, presses: Vec<crate::agent::screen::Press>);
+        fn sidebar_leave(session: &str);
+        fn about_next(client: ClientId, tab: TabId);
+        fn replace_program(pane: PaneId, command: Option<Vec<String>>) -> anyhow::Result<()>;
+        #[cfg(feature = "phone")]
+        fn phone_views_now() -> Option<serde_json::Value>;
+        #[cfg(feature = "phone")]
+        fn phone_finished(done: crate::phone::mission::Finished);
+        fn tip(name: &str, client: Option<ClientId>) -> bool;
+        fn mission_changed();
+        fn close_overlays(client: ClientId, kind: &str);
+        fn unpark_beside(parked: PaneId) -> bool;
+        fn focus_pane(pane: PaneId);
+        fn leave_copy(pane: PaneId);
+        fn mission_go(client: ClientId, tab: TabId);
+        fn new_tab(
+            session: &str,
+            cwd: Option<PathBuf>,
+            command: Option<Vec<String>>,
+            name: Option<String>,
+            opened: Opened,
+        ) -> anyhow::Result<(TabId, PaneId)>;
+        fn mission_note(client: ClientId, note: String);
+        fn set_notices(source: &str, items: Vec<crate::items::Item>);
+        fn set_tab_opt(tab: TabId, name: &str, value: Option<&str>);
+        fn pass_graphics(tab: TabId, commands: Vec<Vec<u8>>);
+        fn dirty_tab(tab: TabId);
+        fn name_tab(tab_id: TabId);
+        fn split(
+            target: PaneId,
+            side: Direction,
+            cwd: Option<PathBuf>,
+            command: Option<Vec<String>>,
+            percent: Option<u16>,
+            background: bool,
+        ) -> anyhow::Result<PaneId>;
+        fn notice_history_mark(
+            source: &str,
+            id: &str,
+            how: crate::sidebar::history::Sidebar,
+            late: bool,
+        );
+        fn notices_dismissed(source: &str, id: Option<&str>);
+        fn clear_beside(tab_id: TabId) -> Option<(PaneId, u16)>;
+        fn close_only_pane(pane: PaneId, keep_tab: bool);
+        fn go_to_tab(client: ClientId, tab: TabId);
+        fn kill_pane(pane: PaneId);
+        fn open_in_place(
+            pane: PaneId,
+            tool: &str,
+            command: Vec<String>,
+            client: Option<ClientId>,
+        ) -> anyhow::Result<PaneId>;
+        fn open_in_place_keeping(
+            pane: PaneId,
+            tool: &str,
+            command: Vec<String>,
+            client: Option<ClientId>,
+            keep: Option<u16>,
+        ) -> anyhow::Result<PaneId>;
+        fn say_for(client: Option<ClientId>, text: &str, seconds: u64);
+        fn to_clipboard(client: Option<ClientId>, text: &str);
+        fn unsay(client: ClientId);
+        fn views_follow(answered: Option<&str>);
+        fn mission_go_to_match(client: ClientId, tab: TabId, pane: PaneId, text: &str);
+        fn beside_check(tab: TabId);
+        fn open_palette_with(
+            client: ClientId,
+            front: Option<(crate::notes::socket::InFront, std::path::PathBuf)>,
+        );
+        fn beside_done(tab: TabId);
+        fn break_pane_to(pane: PaneId, select: bool) -> anyhow::Result<TabId>;
+        fn dirty_everywhere(tab: TabId);
+        fn go_to_pane(client: ClientId, pane: PaneId);
+        fn relayout(tab_id: TabId);
+        fn set_pane_opt(pane: PaneId, name: &str, value: Option<&str>);
+        fn take_out(pane: PaneId) -> Option<TabId>;
+        fn tool_beside(client: ClientId, beside: bool);
+        fn act(id: ClientId, action: crate::mux::keys::Action);
+        fn mission_redraw();
+        fn open_mission(client: ClientId, how: crate::mission::serve::Opening);
+        fn press(pane: PaneId, presses: Vec<crate::agent::screen::Press>);
+        fn rename_tab(client: ClientId, tab: TabId);
+        fn select_tab(session: &str, tab: TabId);
+        fn set_own_width(tab: TabId, cap: Option<Option<u16>>);
+        fn sidebar_pick_repo(client: ClientId);
+        fn sidebar_select_start(client: ClientId);
+        fn sidebar_set_repo(session: &str, repo: Option<std::path::PathBuf>);
+        fn sidebar_set_width(session: &str, width: Option<i32>) -> bool;
+        fn sidebar_to_notices(client: ClientId);
+        fn sidebar_trail_menu(client: ClientId, session: &str);
+        fn sidebar_views_menu(client: ClientId);
+        fn switch_client(id: ClientId, session: &str);
+        fn tip_was_seen(name: &str) -> bool;
+        fn kill_tab(tab: TabId);
+        fn set_pin(tab: TabId, pin: bool);
+        fn write_reminder(tab: TabId, reminder: Option<(i64, &str)>);
+        fn name_all_tabs();
+        fn drop_finished_tab_prs(done: &dyn Fn(&crate::tabs::prs::TabPr) -> bool);
+        fn dirty_session(name: &str);
+        fn notices_last(session: &str);
+        fn session_mut(name: &str) -> Option<&mut Session>;
+        fn land_as_set(tab: TabId);
+        fn led_to(source: &str, id: &str, occurrence: Option<i64>, words: &str);
+        fn mission_ran(client: ClientId, label: &str, ran: crate::mission::serve::Ran);
+        fn notices_put_away(source: &str, items: Vec<crate::items::Item>);
+        fn landing_view(keep: bool) -> Option<crate::items::ViewData>;
+        fn command(
+            args: &[String],
+            cwd: &std::path::Path,
+            pane: Option<&str>,
+            stdin: Option<&[u8]>,
+            by_hand: bool,
+        ) -> crate::mux::server::Reply;
+        fn in_place_of_last(client: ClientId);
+        fn mission_close(client: ClientId);
+        fn reopens_with(client: ClientId, reopen: crate::ui::Reopen);
+        fn open_palette(client: ClientId);
     }
 }

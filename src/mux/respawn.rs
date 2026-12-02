@@ -29,6 +29,7 @@ use anyhow::{Result, anyhow, bail};
 
 use super::PaneId;
 use super::server::Server;
+use crate::sidebar::Sidebar;
 
 /// Pane options that say what the program in it is or may do, set by that
 /// program or by whoever started it: the notes app (`@notes_pane`), the pane
@@ -172,8 +173,8 @@ impl Server {
             self.land_as_set(tab);
         }
         self.agents.restarted(pane);
-        self.sidebar.panes.remove(&pane);
-        self.sidebar.stale = true;
+        self.part_mut::<Sidebar>().panes.remove(&pane);
+        self.part_mut::<Sidebar>().stale = true;
         self.name_tab(tab);
         self.dirty_tab(tab);
         Ok(())

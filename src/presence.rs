@@ -103,6 +103,62 @@ impl Desktop {
     }
 }
 
+/// What the desktop says of whether you're at the computer, for the
+/// server: read again at most every `WATCH_EVERY`, off its task, with when
+/// a key was last pressed in a client.
+pub struct Watch {
+    pub desktop: Desktop,
+    asked: Option<Instant>,
+    /// When a key was last pressed in any client, for telling whether you're
+    /// here when the desktop can't see it: where it can't say, or the client
+    /// is on another computer. The server's start until one is pressed.
+    pub last_input: Instant,
+    /// Whether a key has been pressed in a client since the server started:
+    /// until one has, `last_input` is no key, and counts only where the
+    /// desktop can't say how long you've been idle.
+    pub typed: bool,
+}
+
+impl Default for Watch {
+    fn default() -> Watch {
+        Watch {
+            desktop: Desktop::default(),
+            asked: None,
+            last_input: Instant::now(),
+            typed: false,
+        }
+    }
+}
+
+/// How often the server reads the desktop's presence, as the sidebar daemon
+/// checked once a minute.
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+impl crate::mux::part::Part for Watch {
+    fn name(&self) -> &'static str {
+        "presence"
+    }
+
+    fn on_tick(&mut self, ctx: &mut dyn crate::mux::part::Ctx) {
+        if self.asked.is_some_and(|at| at.elapsed() < WATCH_EVERY) {
+            return;
+        }
+        self.asked = Some(Instant::now());
+        let to = ctx.to::<Self>();
+        tokio::spawn(async move { to.send(read_presence_async().await) });
+    }
+
+    fn on_event(
+        &mut self,
+        _ctx: &mut dyn crate::mux::part::Ctx,
+        event: Box<dyn std::any::Any + Send>,
+    ) {
+        if let Ok(reading) = event.downcast::<Presence>() {
+            self.desktop.take(*reading);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

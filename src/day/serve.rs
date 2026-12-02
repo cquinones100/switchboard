@@ -39,6 +39,7 @@ use crate::connector::Connection;
 use crate::items::{Item, ViewData};
 use crate::mux::part::{Ctx, Part};
 use crate::mux::server::{ClientId, Event};
+use crate::sidebar::serve::Notices;
 use crate::{connector, settings, util};
 
 /// What the background tasks answer with.
@@ -624,7 +625,8 @@ impl Day {
     pub fn calendar_looked_at(&mut self, ctx: &mut dyn Ctx) {
         // Read there, every change the day had.
         let shown: Vec<String> = ctx
-            .notices()
+            .part::<Notices>()
+            .list
             .get("calendar")
             .map(|items| items.iter().map(|i| i.id.clone()).collect())
             .unwrap_or_default();
@@ -773,7 +775,8 @@ impl Day {
         }
         // Read there, as the history says before their list lets them go.
         let shown: Vec<String> = ctx
-            .notices()
+            .part::<Notices>()
+            .list
             .get("slack")
             .map(|items| items.iter().map(|i| i.id.clone()).collect())
             .unwrap_or_default();

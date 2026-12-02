@@ -24,6 +24,7 @@ use crate::items::Item;
 use crate::mux::input::{Key, KeyCode, Mods, Mouse, MouseButton, MouseKind};
 use crate::mux::server::{ClientId, Server};
 use crate::mux::{PaneId, TabId};
+use crate::sidebar::Sidebar;
 use crate::ui::kit::nav::Move;
 use crate::ui::menu::wrap_step;
 use crate::{paths, settings};
@@ -129,7 +130,7 @@ impl Server {
 
     /// The chosen notification's place in a session's window.
     pub(crate) fn notice_cursor(&self, session: &str, entries: &[(Owner, Item)]) -> usize {
-        self.sidebar
+        self.part::<Sidebar>()
             .windows
             .at
             .get(session)
@@ -194,12 +195,15 @@ impl Server {
         let Some(here) = self.session(session).map(|s| s.current) else {
             return false;
         };
-        let w = &mut self.sidebar.windows;
+        let w = &mut self.part_mut::<Sidebar>().windows;
         w.at.insert(session.to_string(), owner.clone());
         w.back.remove(session);
         w.menu.remove(session);
         if !self.is_notices_tab(here) {
-            self.sidebar.windows.from.insert(session.to_string(), here);
+            self.part_mut::<Sidebar>()
+                .windows
+                .from
+                .insert(session.to_string(), here);
         }
         let Some(tab) = self.notices_window(session) else {
             return false;
@@ -238,13 +242,13 @@ impl Server {
         let first = self
             .session(session)
             .and_then(|s| s.tabs.iter().copied().find(|t| !self.is_notices_tab(*t)));
-        let from = self.sidebar.windows.from.remove(session);
+        let from = self.part_mut::<Sidebar>().windows.from.remove(session);
         let Some(to) = from.filter(|t| self.tabs.contains_key(t)).or(first) else {
             return;
         };
-        self.sidebar.windows.back.remove(session);
-        self.sidebar.windows.menu.remove(session);
-        if let Some(side) = self.sidebar.sides.get_mut(session)
+        self.part_mut::<Sidebar>().windows.back.remove(session);
+        self.part_mut::<Sidebar>().windows.menu.remove(session);
+        if let Some(side) = self.part_mut::<Sidebar>().sides.get_mut(session)
             && side.focused
         {
             side.cursor = Some(Owner::Tab(to));
@@ -260,13 +264,13 @@ impl Server {
         }
         let to = to.clamp(0, entries.len() as isize - 1) as usize;
         let owner = entries[to].0.clone();
-        self.sidebar
+        self.part_mut::<Sidebar>()
             .windows
             .at
             .insert(session.to_string(), owner.clone());
-        self.sidebar.windows.back.remove(session);
-        self.sidebar.windows.menu.remove(session);
-        self.sidebar.side(session).cursor = Some(owner);
+        self.part_mut::<Sidebar>().windows.back.remove(session);
+        self.part_mut::<Sidebar>().windows.menu.remove(session);
+        self.side(session).cursor = Some(owner);
         self.dirty_session(session);
     }
 
@@ -275,8 +279,8 @@ impl Server {
     fn notices_open(&mut self, client: ClientId, entries: &[(Owner, Item)], at: usize) {
         // Opening one takes Tab's focus off "‹ tabs" and the footer.
         if let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) {
-            self.sidebar.windows.back.remove(&session);
-            self.sidebar.windows.menu.remove(&session);
+            self.part_mut::<Sidebar>().windows.back.remove(&session);
+            self.part_mut::<Sidebar>().windows.menu.remove(&session);
         }
         let Some((Owner::Notice { source, .. }, item)) = entries.get(at) else {
             return;
@@ -320,13 +324,19 @@ impl Server {
             return true;
         };
         // Any key puts out what the mouse lit.
-        if self.sidebar.windows.hover.remove(&client).is_some() {
+        if self
+            .part_mut::<Sidebar>()
+            .windows
+            .hover
+            .remove(&client)
+            .is_some()
+        {
             self.dirty_session(&session);
         }
         let entries = self.notice_entries();
         let at = self.notice_cursor(&session, &entries) as isize;
-        let back = self.sidebar.windows.back.contains(&session);
-        let on_menu = self.sidebar.windows.menu.contains(&session);
+        let back = self.part::<Sidebar>().windows.back.contains(&session);
+        let on_menu = self.part::<Sidebar>().windows.menu.contains(&session);
         // The context-menu key (S-F10), which reaches the window as a
         // pane's key: the chosen notification's menu, as a right click on
         // it opens, else the window's own, as m does.
@@ -372,7 +382,7 @@ impl Server {
                 } else {
                     now - 1
                 };
-                let w = &mut self.sidebar.windows;
+                let w = &mut self.part_mut::<Sidebar>().windows;
                 w.back.remove(&session);
                 w.menu.remove(&session);
                 if to < 0 {
@@ -415,7 +425,7 @@ impl Server {
         };
         let entries = self.notice_entries();
         let at = self.notice_cursor(&session, &entries);
-        let w = &self.sidebar.windows;
+        let w = &self.part::<Sidebar>().windows;
         if w.back.contains(&session) || w.menu.contains(&session) || entries.is_empty() {
             self.notices_view_menu(client);
         } else {
@@ -446,7 +456,7 @@ impl Server {
         row: u16,
     ) -> Option<Spot> {
         let size = self.panes.get(&pane).map(|s| s.pane.size());
-        let drawn = self.sidebar.windows.drawn.borrow();
+        let drawn = self.part::<Sidebar>().windows.drawn.borrow();
         match drawn.get(session) {
             Some((at, spots)) if Some(*at) == size => {
                 let (from, to) = notices::view_actions_at();
@@ -508,11 +518,11 @@ impl Server {
         match (m.kind, m.button) {
             (MouseKind::Move, _) => {
                 let lit = spot.filter(|_| settings::is_on(settings::Key::HOVER_HIGHLIGHT));
-                let had = self.sidebar.windows.hover.get(&client).copied();
+                let had = self.part::<Sidebar>().windows.hover.get(&client).copied();
                 if had != lit {
                     match lit {
-                        Some(s) => self.sidebar.windows.hover.insert(client, s),
-                        None => self.sidebar.windows.hover.remove(&client),
+                        Some(s) => self.part_mut::<Sidebar>().windows.hover.insert(client, s),
+                        None => self.part_mut::<Sidebar>().windows.hover.remove(&client),
                     };
                     self.dirty_session(&session);
                 }
@@ -567,9 +577,9 @@ impl Server {
         let entries = self.notice_entries();
         let look = Look {
             cursor: self.notice_cursor(session, &entries),
-            back: self.sidebar.windows.back.contains(session),
-            menu: self.sidebar.windows.menu.contains(session),
-            hover: self.sidebar.windows.hover.get(&client).copied(),
+            back: self.part::<Sidebar>().windows.back.contains(session),
+            menu: self.part::<Sidebar>().windows.menu.contains(session),
+            hover: self.part::<Sidebar>().windows.hover.get(&client).copied(),
             theme: &super::theme(),
             now: &crate::util::local_now(),
             bars: crate::ui::kit::scroll_bars(),
@@ -578,7 +588,7 @@ impl Server {
         let (lines, spots) =
             notices::list_lines(&items, &look, area.width as usize, area.height as usize);
         super::super::render::draw(buf, area, &lines);
-        self.sidebar
+        self.part::<Sidebar>()
             .windows
             .drawn
             .borrow_mut()

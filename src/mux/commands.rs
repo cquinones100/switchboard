@@ -110,6 +110,8 @@ use serde_json::{Value, json};
 use super::input::Key;
 use super::server::{Opened, Reply, Server};
 use super::{Direction, PaneId, TabId};
+use crate::sidebar::Sidebar;
+use crate::tabs::TabNames;
 
 /// The commands the server runs, for the command table: `switchboard
 /// <name>` sends them here.
@@ -493,7 +495,7 @@ impl Server {
             "hook" => {
                 // What the sidebar read of Claude's files is read again
                 // before the next draw (src/sidebar).
-                self.sidebar.stale = true;
+                self.part_mut::<Sidebar>().stale = true;
                 Ok(self.agent_hook(rest, caller, stdin))
             }
             "context" => Ok(self.agent_context(rest, caller)),
@@ -901,11 +903,11 @@ impl Server {
                                     // Whether it runs Claude, its session
                                     // file written yet or not, as the
                                     // sidebar last read it.
-                                    "runs_claude": self.sidebar.panes.get(&p).is_some_and(|r| r.claude),
+                                    "runs_claude": self.part::<Sidebar>().panes.get(&p).is_some_and(|r| r.claude),
                                     // The Claude session in front on it, as
                                     // the sidebar last read it (the relay's),
                                     // and what another session reaches it by.
-                                    "claude": self.sidebar.panes.get(&p).and_then(|r| {
+                                    "claude": self.part::<Sidebar>().panes.get(&p).and_then(|r| {
                                         let s = r.session.as_ref()?;
                                         Some(json!({
                                             "session": s.session_id,
@@ -939,7 +941,7 @@ impl Server {
                                 .iter()
                                 .map(crate::tabs::prs::TabPr::key)
                                 .collect::<Vec<_>>(),
-                            "facts": self.facts.get(id),
+                            "facts": self.part::<crate::sources::Sources>().facts.get(id),
                             "current": *id == s.current,
                             "zoomed": tab.zoomed,
                             "options": tab.opts,
@@ -955,16 +957,16 @@ impl Server {
                     "rows": s.rows,
                     "sidebar": {
                         "columns": s.sidebar,
-                        "focused": self.sidebar.focused(&s.name),
+                        "focused": self.sidebar_focused(&s.name),
                         // The repository it is filtered to, and Other repos unfolded.
                         "repo": self.sidebar_repo(&s.name),
-                        "repo_open": self.sidebar.sides.get(&s.name).is_some_and(|x| x.repo_open),
+                        "repo_open": self.part::<Sidebar>().sides.get(&s.name).is_some_and(|x| x.repo_open),
                         // The repositories it was filtered to, the latest first.
-                        "repo_recent": self.sidebar.sides.get(&s.name).map(|x| x.repo_recent.clone()).unwrap_or_default(),
+                        "repo_recent": self.part::<Sidebar>().sides.get(&s.name).map(|x| x.repo_recent.clone()).unwrap_or_default(),
                         // The groups folded, by their stages' keys, and the
                         // notifications.
-                        "folded": self.sidebar.sides.get(&s.name).map(|x| x.folded.iter().map(|g| g.key()).collect::<Vec<_>>()).unwrap_or_default(),
-                        "notices_folded": self.sidebar.sides.get(&s.name).is_some_and(|x| x.notices_folded),
+                        "folded": self.part::<Sidebar>().sides.get(&s.name).map(|x| x.folded.iter().map(|g| g.key()).collect::<Vec<_>>()).unwrap_or_default(),
+                        "notices_folded": self.part::<Sidebar>().sides.get(&s.name).is_some_and(|x| x.notices_folded),
                     },
                     "tabs": tabs,
                 })
@@ -979,12 +981,13 @@ impl Server {
         // relay folds into the desktop's reading as the server's own `away`
         // does (src/presence.rs); since the server started, and `typed`
         // false, until one has been.
-        let idle_ms = u64::try_from(self.last_input.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let w = self.part::<crate::presence::Watch>();
+        let idle_ms = u64::try_from(w.last_input.elapsed().as_millis()).unwrap_or(u64::MAX);
         json!({
             "sessions": sessions,
             "clients": clients,
             "idle_ms": idle_ms,
-            "typed": self.typed,
+            "typed": w.typed,
             // Whether the computer is held awake, and what holds it (src/awake).
             "awake": self.part::<crate::awake::Awake>().json(),
             // The coordinator's pane, which no tab holds (src/coordinator).
@@ -1447,7 +1450,7 @@ impl Server {
             Target::Tab(t) if name == "@tab_tint" => self
                 .tabs
                 .get(&t)
-                .filter(|_| self.tab_names.names.last_switches().colors.apart)
+                .filter(|_| self.part::<TabNames>().names.last_switches().colors.apart)
                 .and_then(|tab| crate::tabs::color::Tint::of_opts(&tab.opts))
                 .map(|tint| format!("{} {}", tint.hue, tint.step.name())),
             Target::Tab(t) if name == "@tab_path" => {

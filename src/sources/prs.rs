@@ -2,7 +2,7 @@
 //! open, closed or merged, its place in its merge queue, its checks counted
 //! by outcome, its review and its size, as lib/sidebar/prs.js asked them.
 //! The sidebar places a tab by these (Build failing, In merge queue, Merged)
-//! and its cards show them, from `Server.facts`, which the server fills from
+//! and its cards show them, from `Sources::facts`, which the server fills from
 //! the last answer, so a draw never waits on the network.
 //!
 //! Owners, names, numbers and branches go into the query's text, so only
