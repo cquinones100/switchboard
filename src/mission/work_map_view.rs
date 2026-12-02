@@ -69,7 +69,7 @@ impl MissionView for WorkMapView {
     /// Listed only in M-j's picker.
     fn data(&self, s: &mut Server, asking: &Asking<'_>) -> Option<ViewData> {
         asking.picker.then(|| ViewData {
-            items: s.work_map_rows(),
+            items: asking.work_map.get_or_init(|| s.work_map_rows()).clone(),
             empty: Some(views::work_map_empty()),
             at: Some(1),
             ..ViewData::default()

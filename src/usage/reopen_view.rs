@@ -85,7 +85,9 @@ impl MissionView for ReopenView {
             return None;
         }
         let mut d = s.part::<Usage>().view(ViewKind::Reopen);
-        d.items.extend(reopen::worktrees(&s.work_map_rows()));
+        d.items.extend(reopen::worktrees(
+            asking.work_map.get_or_init(|| s.work_map_rows()),
+        ));
         // The worktrees a tab has open, with its PR's address.
         let tabbed: Vec<(PathBuf, Option<String>)> = s
             .sidebar_all_tabs()

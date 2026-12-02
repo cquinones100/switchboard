@@ -1121,6 +1121,7 @@ impl Server {
             kept,
             look,
             landing: Default::default(),
+            work_map: Default::default(),
         };
         for own in mission_view::all() {
             if let Some(data) = own.data(self, &asking) {

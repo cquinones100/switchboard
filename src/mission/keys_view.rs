@@ -119,37 +119,6 @@ impl MissionView for KeysView {
         }
     }
 
-    /// Its keys line up as the key, what it does, then its tags, the key
-    /// column as wide as the widest key, so none is cut.
-    fn list_rows(&self, shown: &[&Item], _cols: usize) -> Option<super::mission_view::ListRows> {
-        let key_width = shown
-            .iter()
-            .filter_map(|i| keymap::key_of(i))
-            .map(width)
-            .max()
-            .unwrap_or(0);
-        Some(Box::new(move |item, look| {
-            let key = keymap::key_of(item)?;
-            let theme = look.theme;
-            let mut row = super::render::Row::default();
-            row.put("   ", Style::new())
-                .put(
-                    crate::sidebar::text::pad(key, key_width),
-                    super::render::bold(theme.bright),
-                )
-                .put("  ", Style::new())
-                .put(item.title.clone(), look.name)
-                .put("  ", Style::new());
-            // A key keys.json bound is yours.
-            if keymap::yours_of(item) {
-                row.spans
-                    .extend(kit::chip("yours", Tone::Needs, look.caps, theme));
-            }
-            row.put(item.detail.clone(), super::render::fg(theme.faint));
-            Some(row)
-        }))
-    }
-
     /// How often each key was pressed this week.
     fn while_shown(&self, s: &mut Server) {
         s.with(|p: &mut crate::usage::Usage, ctx| p.want_key_counts(ctx));

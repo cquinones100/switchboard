@@ -84,6 +84,8 @@ pub struct Asking<'a> {
     pub look: &'a super::notifications_view::NoticeLook,
     /// The Landing view's data, worked out once for it and Autopilot's.
     pub landing: std::cell::OnceCell<Option<ViewData>>,
+    /// The Work map's rows, worked out once for it and Reopen's.
+    pub work_map: std::cell::OnceCell<Vec<Item>>,
 }
 
 impl Asking<'_> {
@@ -402,7 +404,7 @@ pub trait MissionView: Sync {
         None
     }
     /// How it draws the rows of the plain list it lays out its own way
-    /// (Notifications' headings, the Keys view's keys, Settings' values),
+    /// (Notifications' source headings),
     /// worked out once over the rows `shown` in `cols`; a row it gives no
     /// `Row` for is drawn as the list draws one.
     fn list_rows(&self, _shown: &[&Item], _cols: usize) -> Option<ListRows> {

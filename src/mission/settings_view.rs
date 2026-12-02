@@ -122,67 +122,6 @@ impl MissionView for SettingsView {
         board_shown(m)
     }
 
-    /// A row with a value beside its label (a setting, a file of yours):
-    /// the labels as wide as the widest, whole up to 40 and never past half
-    /// the row, and the values too (up to 40), never under 13 so the
-    /// settings' stay where they were.
-    fn list_rows(&self, shown: &[&Item], cols: usize) -> Option<super::mission_view::ListRows> {
-        fn valued(i: &Item) -> Option<&str> {
-            i.data.get("value").and_then(Value::as_str)
-        }
-        let label_width = shown
-            .iter()
-            .filter(|i| {
-                i.data.get("setting").is_some()
-                    || i.data.get("own").is_some()
-                    || valued(i).is_some()
-            })
-            .map(|i| width(&i.title))
-            .max()
-            .unwrap_or(0)
-            .min(40)
-            .min(cols / 2);
-        let value_width = shown
-            .iter()
-            .filter_map(|i| valued(i))
-            .map(width)
-            .max()
-            .unwrap_or(0)
-            .clamp(13, 40);
-        Some(Box::new(move |item, look| {
-            let value = valued(item)?;
-            let theme = look.theme;
-            let fg = super::render::fg;
-            let value_style = if item.state == crate::items::State::Active {
-                fg(theme.bright)
-            } else {
-                fg(theme.dim)
-            };
-            let mut row = super::render::Row::default();
-            row.put(" ", Style::new());
-            row.spans.push(super::render::item_mark(item, theme));
-            row.put(" ", Style::new())
-                .put(
-                    crate::sidebar::text::pad(&item.title, label_width),
-                    look.name,
-                )
-                .put("  ", Style::new())
-                .put(crate::sidebar::text::pad(value, value_width), value_style)
-                .put(" ", Style::new());
-            if item.data["computer"] == true {
-                row.spans
-                    .extend(kit::chip(COMPUTER_CHIP, Tone::Dim, look.caps, theme));
-                row.put(" ", Style::new());
-            }
-            if item.data["changed"] == true {
-                row.spans
-                    .extend(kit::chip("changed", Tone::Needs, look.caps, theme));
-            }
-            row.put(item.detail.clone(), fg(theme.dim));
-            Some(row)
-        }))
-    }
-
     fn panel_step(&self, v: &View, cursor: isize, by: isize) -> isize {
         side_step(&v.data.items, cursor, by)
     }

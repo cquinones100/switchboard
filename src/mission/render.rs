@@ -790,6 +790,40 @@ pub(crate) fn list(
         .map(|(_, w)| w + 2)
         .sum();
     widths[1] = 10.max(widths[1].min(cols.saturating_sub(12 + others)));
+    // A row with a value beside its label, a shape any view's rows take by
+    // their data (a setting, a file of yours, a plugin feed's row with a
+    // `value`): the labels as wide as the widest, and the values too (up to
+    // 40), never under 13 so Settings' stay where they were.
+    fn valued(i: &Item) -> Option<&str> {
+        i.data.get("value").and_then(serde_json::Value::as_str)
+    }
+    let label_width = shown
+        .iter()
+        .filter(|(_, i)| {
+            i.data.get("setting").is_some() || i.data.get("own").is_some() || valued(i).is_some()
+        })
+        .map(|(_, i)| width(&i.title))
+        .max()
+        .unwrap_or(0)
+        // Whole up to 40, never past half the row.
+        .min(40)
+        .min(cols / 2);
+    let value_width = shown
+        .iter()
+        .filter_map(|(_, i)| valued(i))
+        .map(width)
+        .max()
+        .unwrap_or(0)
+        .clamp(13, 40);
+    // A row naming a key (the Keys view's, or a feed's with a `key`) lines
+    // up as the key, what it does, then its tags, the key column as wide as
+    // the widest key, so none is cut.
+    let key_width = shown
+        .iter()
+        .filter_map(|(_, i)| super::keymap::key_of(i))
+        .map(width)
+        .max()
+        .unwrap_or(0);
     // The Notifications view says when each came, its column as wide as
     // the longest it shows; every other view, how long ago, in five.
     let now = jiff::Timestamp::from_second(snap.now_secs)
@@ -855,9 +889,52 @@ pub(crate) fn list(
             lines.push(row.line(cols, fill));
             continue;
         }
+        if let Some(key) = super::keymap::key_of(item) {
+            row.put("   ", Style::new())
+                .put(text::pad(key, key_width), bold(theme.bright))
+                .put("  ", Style::new())
+                .put(item.title.clone(), name)
+                .put("  ", Style::new());
+            // A key keys.json bound is yours.
+            if super::keymap::yours_of(item) {
+                for s in kit::chip("yours", Tone::Needs, m.snap.caps, theme) {
+                    row.put(s.content.into_owned(), s.style);
+                }
+            }
+            row.put(item.detail.clone(), fg(theme.faint));
+            lines.push(row.line(cols, fill));
+            continue;
+        }
         row.put(" ", Style::new());
         row.spans.push(item_mark(item, theme));
         row.put(" ", Style::new());
+        if let Some(value) = item.data.get("value").and_then(serde_json::Value::as_str) {
+            let value_style = if item.state == State::Active {
+                fg(theme.bright)
+            } else {
+                fg(theme.dim)
+            };
+            row.put(text::pad(&item.title, label_width), name)
+                .put("  ", Style::new())
+                .put(text::pad(value, value_width), value_style)
+                .put(" ", Style::new());
+            if item.data["computer"] == true {
+                row.spans.extend(kit::chip(
+                    super::settings_view::COMPUTER_CHIP,
+                    Tone::Dim,
+                    snap.caps,
+                    theme,
+                ));
+                row.put(" ", Style::new());
+            }
+            if item.data["changed"] == true {
+                row.spans
+                    .extend(kit::chip("changed", Tone::Needs, snap.caps, theme));
+            }
+            row.put(item.detail.clone(), fg(theme.dim));
+            lines.push(row.line(cols, fill));
+            continue;
+        }
         if table {
             row.spans.extend(table_row(&item.cells, &|c| {
                 if c == 0 { name } else { fg(theme.text) }
