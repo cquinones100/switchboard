@@ -222,6 +222,12 @@ pub fn page_bytes(shot: &Shot, cols: u16, id: u32, ids: [u32; 2]) -> String {
     out
 }
 
+/// How the footer starts saying a read failed, which a drawing leaves.
+const READ_FAILED: &str = "Couldn't read it again";
+
+/// What the footer says of pages drawn without Mermaid.
+const NO_CDN: &str = "drawn without Mermaid and marked: the CDN couldn't be reached";
+
 /// What the work off the view's own thread hands back.
 enum Msg {
     /// A read, and whether it was asked for (r, a click, `reread`), which
@@ -352,11 +358,12 @@ impl App {
                 self.shots = drawing.shots;
                 self.complete = drawing.complete;
                 self.renderer.forget_others(n);
-                self.said = if drawing.loaded {
-                    String::new()
-                } else {
-                    "drawn without Mermaid and marked: the CDN couldn't be reached".into()
-                };
+                // A read's failure stays said; the drawing's own words go.
+                if !drawing.loaded {
+                    self.said = NO_CDN.into();
+                } else if !self.said.starts_with(READ_FAILED) {
+                    self.said.clear();
+                }
             }
             Err(e) if self.shots.is_empty() => return self.fail(&e),
             Err(e) => {
@@ -422,7 +429,7 @@ impl App {
             Err(e) if asked => {
                 // The service's words, without what the terminal would act on.
                 let e: String = e.chars().filter(|c| !c.is_control()).collect();
-                self.said = format!("Couldn't read it again: {e}");
+                self.said = format!("{READ_FAILED}: {e}");
                 self.draw();
             }
             Err(_) => {}
@@ -446,7 +453,7 @@ impl App {
                 self.unread = false;
                 self.fail(&format!("Couldn't read it again: {why}."));
             } else if asked {
-                self.said = format!("Couldn't read it again: {why}");
+                self.said = format!("{READ_FAILED}: {why}");
                 self.draw();
             }
             return;
@@ -532,8 +539,9 @@ impl App {
         if matches!(code, KeyCode::Char('q') | KeyCode::Esc) || ctrl_c {
             return false;
         }
-        // r while the pages are drawn too: the reader takes it after.
-        if code == KeyCode::Char('r') && !self.shots.is_empty() {
+        // r while the pages are drawn too, the first among them: the reader
+        // takes it after.
+        if code == KeyCode::Char('r') {
             self.read_again(true);
             return true;
         }
