@@ -658,11 +658,11 @@
       "page": "design"
     },
     "TalkStep.dc.html": {
-      "title": "161. Zoomed in to Steps, step 2's slide: its claim, event 42 going in and coming out, where it sits in the flow, and its hunk with a note in the margin on the line that turns 10003's 3 into Other; the notes folded under it",
+      "title": "161. Zoomed in to Steps, step 2's slide, its column 135 wide: its claim, event 42 going in and coming out, where it sits in the flow, and its hunk side by side, a new file's old side a sunken gap, each margin note a row of its own under its line (◀, past the line numbers, across both sides); the notes folded under it. Under 121 columns the hunk is one column, notes beside where they fit",
       "page": "design"
     },
     "TalkCode.dc.html": {
-      "title": "162. Zoomed in to Code on step 2: its notes open (decided, instead of what, what to watch), every hunk of the step with its margin notes, and the test the example comes from, its case lit",
+      "title": "162. Zoomed in to Code on step 2: its notes open (decided, instead of what, what to watch), every hunk of the step side by side with its margin notes on rows of their own, and the test the example comes from, edited: its case lit on both sides, the old line beside each lit new one and the deleted statement inside the case lit too, the cases outside it dim; an added test lights only its new side",
       "page": "design"
     },
     "TalkNoExample.dc.html": {

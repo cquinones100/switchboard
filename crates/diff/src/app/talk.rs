@@ -40,7 +40,7 @@ use ratatui::text::{Line as Spans, Span};
 
 use super::reading::{self, Does, HunkLine, Mode, PROSE, counted};
 use super::select::Pane;
-use super::{Act, App, Focus, Hit, Move};
+use super::{Act, App, Focus, Hit, Move, hunk_sides};
 use crate::story::{self, Kind, Story};
 use switchboard_ui::Theme;
 use switchboard_ui::draw::{cut, put_line, width, wrap};
@@ -1717,7 +1717,8 @@ impl App {
     /// A hunk's rows: its lines numbered and marked on their surface, a
     /// line's margin note right of it (`◀` and the note) where the pane
     /// holds both, else on a row of its own under the line; the lines
-    /// `lit` on the chosen surface.
+    /// `lit` on the chosen surface. Side by side where diff_side_by_side is
+    /// on and the pane has room, each note under its line (`talk_rows`).
     #[allow(clippy::too_many_arguments)]
     fn hunk_rows(
         &self,
@@ -1736,6 +1737,13 @@ impl App {
             .get(&reading::hunk_key(path, lines))
             .and_then(Option::as_ref);
         const LEAD: usize = 7;
+        if self.opts.side_by_side && cols >= reading::SIDE_BY_SIDE {
+            let colors = colors.map(Vec::as_slice);
+            let palette = self.palette();
+            let laid =
+                hunk_sides::talk_rows(lines, colors, notes, lit, window, cols, palette, theme);
+            return laid.into_iter().map(TRow::of).collect();
+        }
         let longest = lines
             .iter()
             .map(|(_, t, ..)| width(&t.replace('\t', "    ")))
@@ -1808,15 +1816,7 @@ impl App {
                 ));
                 from += piece.len();
                 let used = kit::spans_width(&spans);
-                let surface_to = if note.is_some_and(beside) {
-                    block
-                } else {
-                    cols
-                };
-                spans.push(Span::styled(
-                    " ".repeat(surface_to.saturating_sub(used)),
-                    fill,
-                ));
+                spans.push(Span::styled(" ".repeat(room.saturating_sub(used)), fill));
                 if k == last
                     && let Some(note) = note.filter(|n| beside(n))
                 {
@@ -1829,16 +1829,11 @@ impl App {
                 rows.push(TRow::of(spans));
             }
             if let Some(note) = note.filter(|n| !beside(n)) {
-                for (j, line) in wrap(note, cols.saturating_sub(LEAD + 2).max(10))
-                    .into_iter()
-                    .enumerate()
-                {
-                    rows.push(TRow::of(vec![
-                        Span::raw(" ".repeat(LEAD)),
-                        Span::styled(if j == 0 { "◀ " } else { "  " }, Tone::Accent.bold(theme)),
-                        Span::styled(line, Tone::Dim.style(theme)),
-                    ]));
-                }
+                rows.extend(
+                    hunk_sides::note_rows(note, cols, theme)
+                        .into_iter()
+                        .map(TRow::of),
+                );
             }
         }
         rows
@@ -2223,5 +2218,100 @@ impl App {
                 ("↵", "the whole file"),
             ],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::opts;
+
+    /// The text of each row, and whether its old side and its new are on
+    /// the chosen surface (at the first cell past each side's number).
+    fn drawn(
+        app: &App,
+        lines: &[HunkLine],
+        lit: (usize, usize),
+        window: (usize, usize),
+    ) -> Vec<(String, bool, bool)> {
+        let theme = app.theme();
+        let chosen = Surface::Chosen.color(&theme);
+        let notes = vec![(lit.0, "the case, in and out".to_string())];
+        app.hunk_rows(
+            "src/a.test.rs",
+            lines,
+            &notes,
+            Some(lit),
+            window,
+            170,
+            &theme,
+        )
+        .into_iter()
+        .map(|row| {
+            let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+            let divide = row.spans.iter().position(|s| s.content == "│");
+            let on = |s: Option<&Span>| s.is_some_and(|s| s.style.bg == Some(chosen));
+            let (old, new) = divide.map_or((false, false), |d| {
+                (on(row.spans.first()), on(row.spans.get(d + 1)))
+            });
+            (text, old, new)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn an_edited_test_s_case_is_lit_on_both_sides_and_its_window_keeps_partners() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let app = App::new(opts(), 170, 40, tx);
+        // An edited test: its declaration renamed, a statement under it
+        // taken out, one kept, then its close.
+        let lines: Vec<HunkLine> = vec![
+            (' ', "use super::*;".into(), Some(1), Some(1)),
+            ('-', "fn old_case() {".into(), Some(2), None),
+            ('-', "    gone();".into(), Some(3), None),
+            ('+', "fn counts() {".into(), None, Some(2)),
+            (' ', "    kept();".into(), Some(4), Some(3)),
+            (' ', "}".into(), Some(5), Some(4)),
+            (' ', "fn other() {}".into(), Some(6), Some(5)),
+        ];
+        let rows = drawn(&app, &lines, (3, 5), (0, lines.len()));
+        let row = |text: &str| rows.iter().position(|(t, ..)| t.contains(text)).unwrap();
+        // The old declaration beside the new, both lit; the statement
+        // taken out lit on its old side, facing a gap; the rest of the
+        // case lit; what is outside it not.
+        let declaration = row("fn counts() {");
+        assert!(rows[declaration].0.contains("fn old_case() {"));
+        assert_eq!((rows[declaration].1, rows[declaration].2), (true, true));
+        assert!(
+            rows[declaration + 1]
+                .0
+                .trim_start()
+                .starts_with("◀ the case")
+        );
+        let gone = row("gone();");
+        assert_eq!((rows[gone].1, rows[gone].2), (true, false));
+        assert_eq!(
+            (rows[row("kept();")].1, rows[row("kept();")].2),
+            (true, true)
+        );
+        assert_eq!((rows[row("}")].1, rows[row("}")].2), (true, true));
+        assert_eq!(
+            (rows[row("fn other")].1, rows[row("fn other")].2),
+            (false, false)
+        );
+        assert_eq!(
+            (rows[row("use super")].1, rows[row("use super")].2),
+            (false, false)
+        );
+        // A window from the new declaration keeps its old partner beside
+        // it, and the old-only row under it.
+        let rows = drawn(&app, &lines, (3, 5), (3, 6));
+        assert!(rows[0].0.contains("fn old_case() {") && rows[0].0.contains("fn counts() {"));
+        assert!(rows.iter().any(|(t, ..)| t.contains("gone();")));
+        assert!(
+            !rows
+                .iter()
+                .any(|(t, ..)| t.contains("use super") || t.contains("fn other"))
+        );
     }
 }

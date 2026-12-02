@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Zoomed in to Steps</title>
+<title>A step slide with its hunk side by side</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -209,12 +209,21 @@ T(X + 1, 13, ['           out ', 'f', '', '2'], ['10001: 12 · 10002: 8 · ', 't
 // THE HUNK, with a NOTE IN THE MARGIN beside the line that matters: a ◀ in the accent, its words dim, one line.
 T(X, 16, ['src/server/fold-small-zips.ts', 't', 'b'], ['   +24 new file', 'd']);
 const code = [[1, 'export function foldSmallZips(counts: ZipCount[], min: number): ZipCount[] {'], [2, '  const kept: ZipCount[] = [];'], [3, '  let other = 0;'], [4, '  for (const c of counts) {'], [5, '    if (c.count < min) other += c.count;'], [6, '    else kept.push(c);'], [7, '  }'], [8, '  return other ? [...kept, { zip: \'Other\', count: other }] : kept;'], [9, '}']];
-code.forEach(([n, t], i) => { const y = 17 + i; fill(X, y, 92, 1, 'G'); R(X + 3, y, String(n), 'f', '', 'G'); put(X + 6, y, t, 't', '', 'G'); });
-put(X + 94, 21, '◀ ', 'a', 'b'); put(X + 96, 21, '10003 has 3, under five: it joins Other', 'd');
-put(X + 94, 24, '◀ ', 'a', 'b'); put(X + 96, 24, 'Other last, after the ZIPs kept', 'd');
-// THE SPEAKER NOTES, folded: what was decided, instead of what, and what to watch; + or Enter opens them.
-T(X, 28, ['▸ Notes', 'a', 'b'], ['   Decided · Instead · Watch', 'd']);
-T(X, 30, ['Its test: ', 'd'], ['tests/signups-by-zip.spec.ts', 'a'], [' · 3 cases, the example\'s among them   ▸', 'd']);
+// SIDE BY SIDE, wherever the column is at least 121 wide: old lines at the left, new beside them, a │ between;
+// a line one side lacks faces a sunken gap. A margin note is a row of its own under its line, across both sides, ◀ then
+// the note, indented past the line numbers. lit false: outside the test's case, dim with no tint; same: on both sides.
+const sbs = (x, y, w, rows) => { const hw = Math.floor((w - 1) / 2); let yy = y;
+  const side = (sx, ln, bg, dim) => { if (!ln) { fill(sx, yy, hw, 1, '1'); return; } fill(sx, yy, hw, 1, bg); R(sx + 3, yy, String(ln[0]), 'f', '', bg); put(sx + 6, yy, clip(ln[1], hw - 7), dim ? 'd' : 't', '', bg); };
+  for (const r of rows) {
+    if (r.note) { put(x + 6, yy, '◀ ', 'a', 'b'); put(x + 8, yy, r.note, 'd'); yy++; continue; }
+    const dim = r.lit === false, ctx = r.same || dim;
+    side(x, r.o, dim ? '0' : ctx ? (r.lit ? '2' : '0') : 'R', dim); put(x + hw, yy, '│', 'L'); side(x + hw + 1, r.n, dim ? '0' : ctx ? (r.lit ? '2' : '0') : 'G', dim); yy++; }
+  return yy; };
+
+{ const n = (k, t) => ({ n: [k, t] });
+  sbs(X, 17, W - X - 2, [n(1, 'export function foldSmallZips(counts: ZipCount[], min: number): ZipCount[] {'), n(2, '  const kept: ZipCount[] = [];'), n(3, '  let other = 0;'), n(4, '  for (const c of counts) {'), n(5, '    if (c.count < min) other += c.count;'), { note: '10003 has 3, under five: it joins Other' }, n(6, '    else kept.push(c);'), n(7, '  }'), n(8, "  return other ? [...kept, { zip: 'Other', count: other }] : kept;"), { note: 'Other last, after the ZIPs kept' }, n(9, '}')]); }
+T(X, 30, ['▸ Notes', 'a', 'b'], ['   Decided · Instead · Watch', 'd']);
+T(X, 32, ['Its test: ', 'd'], ['tests/signups-by-zip.spec.ts', 'a'], [' · 3 cases, the example\'s among them   ▸', 'd']);
 slides(2, 6, 73);
 keys(36, 44, [['← →', 'slides'], ['− +', 'zoom'], ['n', 'notes'], ['Enter', 'the file']]);
 // ─────────────────────────────────────────────────────────────────────────────

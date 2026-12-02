@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Zoomed in to Code on step 2</title>
+<title>The Code zoom with its hunks side by side</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -198,15 +198,37 @@ fill(X, 9, W - X - 2, 3, '2');
 T(X + 1, 9, ['Decided  ', 'g', 'b', '2'], ['Fold on the server, one Other row, after the ZIPs kept.', 't', '', '2']);
 T(X + 1, 10, ['Instead  ', 'd', 'b', '2'], ['of folding in the browser: every row would still reach it.', 'd', '', '2']);
 T(X + 1, 11, ['Watch    ', 'y', 'b', '2'], ['a ZIP of exactly five must show; one of four must not.', 'd', '', '2']);
-const hunk = (y, file, sub, lines, notes, bg) => { T(X, y, [file, 't', 'b'], ['   ' + sub, 'd']);
-  lines.forEach(([n, t], i) => { const yy = y + 1 + i; fill(X, yy, 92, 1, bg); R(X + 3, yy, String(n), 'f', '', bg); put(X + 6, yy, t, 't', '', bg); });
-  for (const [i, words] of notes) { put(X + 94, y + 1 + i, '◀ ', 'a', 'b'); put(X + 96, y + 1 + i, words, 'd'); } };
-hunk(13, 'src/server/fold-small-zips.ts', '+24 new file', [[4, '  for (const c of counts) {'], [5, '    if (c.count < min) other += c.count;'], [6, '    else kept.push(c);'], [7, '  }'], [8, '  return other ? [...kept, { zip: \'Other\', count: other }] : kept;']], [[1, '10003 has 3, under five: it joins Other'], [4, 'Other last, after the ZIPs kept']], 'G');
-hunk(20, 'src/server/signups-by-zip.ts', '+88 −0', [[6, '  return foldSmallZips(countByZip(rows), 5);']], [[0, 'the one caller; five is the threshold']], 'G');
-// THE TEST THE EXAMPLE COMES FROM, its case lit.
-T(X, 23, ['tests/signups-by-zip.spec.ts', 't', 'b'], ['   +64 −0', 'd'], ['   the example\'s test', 'a']);
-[[12, 'it(\'folds a ZIP under five into Other\', () => {', true], [13, '  expect(foldSmallZips([z(\'10001\', 12), z(\'10002\', 8), z(\'10003\', 3)], 5))', true], [14, '    .toEqual([z(\'10001\', 12), z(\'10002\', 8), z(\'Other\', 3)]);', true], [15, '});', true], [17, 'it(\'keeps a ZIP of exactly five\', () => { … });'], [21, 'it(\'returns no Other row when none is under five\', () => { … });']].forEach(([n, t, lit], i) => { const y = 24 + i; const bg = lit ? 'G' : '0'; if (lit) fill(X, y, 92, 1, bg); R(X + 3, y, String(n), 'f', '', bg); put(X + 6, y, t, lit ? 't' : 'd', '', bg); });
-put(X + 94, 25, '◀ ', 'a', 'b'); put(X + 96, 25, 'event 42\'s counts, in and out', 'd');
+// SIDE BY SIDE, wherever the column is at least 121 wide: old lines at the left, new beside them, a │ between;
+// a line one side lacks faces a sunken gap. A margin note is a row of its own under its line, across both sides, ◀ then
+// the note, indented past the line numbers. lit false: outside the test's case, dim with no tint; lit: in its case, on the
+// chosen surface on each side it has; same: on both sides.
+const sbs = (x, y, w, rows) => { const hw = Math.floor((w - 1) / 2); let yy = y;
+  const side = (sx, ln, bg, dim) => { if (!ln) { fill(sx, yy, hw, 1, '1'); return; } fill(sx, yy, hw, 1, bg); R(sx + 3, yy, String(ln[0]), 'f', '', bg); put(sx + 6, yy, clip(ln[1], hw - 7), dim ? 'd' : 't', '', bg); };
+  for (const r of rows) {
+    if (r.note) { put(x + 6, yy, '◀ ', 'a', 'b'); put(x + 8, yy, r.note, 'd'); yy++; continue; }
+    const dim = r.lit === false, ctx = r.same || dim;
+    const bg = (d) => dim ? '0' : r.lit ? '4' : ctx ? '0' : d;
+    side(x, r.o, bg('R'), dim); put(x + hw, yy, '│', 'L'); side(x + hw + 1, r.n, bg('G'), dim); yy++; }
+  return yy; };
+
+const W2 = W - X - 2;
+const n = (k, t) => ({ n: [k, t] });
+T(X, 13, ['src/server/fold-small-zips.ts', 't', 'b'], ['   +24 new file', 'd']);
+let y = sbs(X, 14, W2, [n(4, '  for (const c of counts) {'), n(5, '    if (c.count < min) other += c.count;'), { note: '10003 has 3, under five: it joins Other' }, n(6, '    else kept.push(c);'), n(7, '  }'), n(8, "  return other ? [...kept, { zip: 'Other', count: other }] : kept;"), { note: 'Other last, after the ZIPs kept' }]) + 1;
+T(X, y, ['src/server/signups-by-zip.ts', 't', 'b'], ['   +88 −0', 'd']);
+y = sbs(X, y + 1, W2, [n(6, '  return foldSmallZips(countByZip(rows), 5);'), { note: 'the one caller; five is the threshold' }]) + 1;
+// THE TEST THE EXAMPLE COMES FROM, edited by the change, its case lit: a lit new line lights the old one beside it, and a
+// row only the old side has inside the case is lit too. An added test lights only its new side, the old side a gap.
+T(X, y, ['tests/signups-by-zip.spec.ts', 't', 'b'], ['   +3 −4', 'd'], ['   the example\'s test', 'a']);
+sbs(X, y + 1, W2, [
+  { o: [12, "it('lists every ZIP with its count', () => {"], n: [12, "it('folds a ZIP under five into Other', () => {"], lit: true },
+  { note: "event 42's counts, in and out" },
+  { o: [13, '  expect(countByZip(event42))'], n: [13, '  expect(signupsByZip(event42, 5))'], lit: true },
+  { o: [14, "    .toEqual([z('10001', 12), z('10002', 8), z('10003', 3)]);"], n: [14, "    .toEqual([z('10001', 12), z('10002', 8), z('Other', 3)]);"], lit: true },
+  { o: [15, '  expect(event42.rows).toHaveLength(23);'], lit: true },
+  { o: [16, '});'], n: [15, '});'], same: true, lit: true },
+  { o: [18, "it('keeps a ZIP of exactly five', () => { … });"], n: [17, "it('keeps a ZIP of exactly five', () => { … });"], lit: false },
+  { o: [22, "it('returns no Other row when none is under five', () => { … });"], n: [21, "it('returns no Other row when none is under five', () => { … });"], lit: false }]);
 slides(2, 6);
 keys(36, 44, [['j/k', 'scroll'], ['− +', 'zoom'], ['← →', 'slides'], ['Enter', 'the whole file']]);
 // ─────────────────────────────────────────────────────────────────────────────
