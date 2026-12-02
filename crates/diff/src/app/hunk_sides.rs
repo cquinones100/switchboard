@@ -35,14 +35,14 @@ pub(super) fn note_rows(note: &str, cols: usize, theme: &Theme) -> Vec<Vec<Span<
         .collect()
 }
 
-/// A talk's hunk side by side: each row and the notes under it, the lines
-/// `lit` (by index in the hunk) lit with what is aligned among them, and
-/// only the rows holding the `window`'s lines.
+/// A talk's hunk side by side: each row, then the rows of the notes under
+/// it, the lines `lit` (by index in the hunk) lit with what is aligned
+/// among them, and only the rows holding the `window`'s lines.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn talk_rows<'a>(
+pub(super) fn talk_rows(
     lines: &[HunkLine],
     colors: Option<&[Colors]>,
-    notes: &'a [(usize, String)],
+    notes: &[(usize, String)],
     lit: Option<(usize, usize)>,
     window: (usize, usize),
     cols: usize,
@@ -53,7 +53,7 @@ pub(super) fn talk_rows<'a>(
         ratatui::style::Color,
     ),
     theme: &Theme,
-) -> Vec<(Vec<Span<'static>>, Vec<&'a str>)> {
+) -> Vec<Vec<Span<'static>>> {
     // A line's place on its sides: the old's number for a line
     // removed, the new's for one added, both for one kept.
     let at = |i: usize| {
@@ -132,7 +132,10 @@ pub(super) fn talk_rows<'a>(
     sides
         .into_iter()
         .zip(under)
-        .map(|((spans, ..), notes)| (spans, notes))
+        .flat_map(|((spans, ..), notes)| {
+            let notes = notes.into_iter().flat_map(|n| note_rows(n, cols, theme));
+            std::iter::once(spans).chain(notes)
+        })
         .collect()
 }
 

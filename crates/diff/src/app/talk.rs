@@ -38,10 +38,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line as Spans, Span};
 
-use super::hunk_sides;
 use super::reading::{self, Does, HunkLine, Mode, PROSE, counted};
 use super::select::Pane;
-use super::{Act, App, Focus, Hit, Move};
+use super::{Act, App, Focus, Hit, Move, hunk_sides};
 use crate::story::{self, Kind, Story};
 use switchboard_ui::Theme;
 use switchboard_ui::draw::{cut, put_line, width, wrap};
@@ -1718,9 +1717,8 @@ impl App {
     /// A hunk's rows: its lines numbered and marked on their surface, a
     /// line's margin note right of it (`◀` and the note) where the pane
     /// holds both, else on a row of its own under the line; the lines
-    /// `lit` on the chosen surface. Side by side, as the reading column
-    /// shows a change, where diff_side_by_side is on and the pane has room,
-    /// each note on a row of its own under its line's, across both sides.
+    /// `lit` on the chosen surface. Side by side where diff_side_by_side is
+    /// on and the pane has room, each note under its line (`talk_rows`).
     #[allow(clippy::too_many_arguments)]
     fn hunk_rows(
         &self,
@@ -1739,23 +1737,12 @@ impl App {
             .get(&reading::hunk_key(path, lines))
             .and_then(Option::as_ref);
         const LEAD: usize = 7;
-        let note_rows = |note: &str| {
-            hunk_sides::note_rows(note, cols, theme)
-                .into_iter()
-                .map(TRow::of)
-                .collect::<Vec<_>>()
-        };
         if self.opts.side_by_side && cols >= reading::SIDE_BY_SIDE {
             let colors = colors.map(Vec::as_slice);
             let palette = self.palette();
-            let mut rows = Vec::new();
             let laid =
                 hunk_sides::talk_rows(lines, colors, notes, lit, window, cols, palette, theme);
-            for (spans, notes) in laid {
-                rows.push(TRow::of(spans));
-                rows.extend(notes.into_iter().flat_map(note_rows));
-            }
-            return rows;
+            return laid.into_iter().map(TRow::of).collect();
         }
         let longest = lines
             .iter()
@@ -1829,15 +1816,7 @@ impl App {
                 ));
                 from += piece.len();
                 let used = kit::spans_width(&spans);
-                let surface_to = if note.is_some_and(beside) {
-                    block
-                } else {
-                    cols
-                };
-                spans.push(Span::styled(
-                    " ".repeat(surface_to.saturating_sub(used)),
-                    fill,
-                ));
+                spans.push(Span::styled(" ".repeat(room.saturating_sub(used)), fill));
                 if k == last
                     && let Some(note) = note.filter(|n| beside(n))
                 {
@@ -1850,7 +1829,11 @@ impl App {
                 rows.push(TRow::of(spans));
             }
             if let Some(note) = note.filter(|n| !beside(n)) {
-                rows.extend(note_rows(note));
+                rows.extend(
+                    hunk_sides::note_rows(note, cols, theme)
+                        .into_iter()
+                        .map(TRow::of),
+                );
             }
         }
         rows
