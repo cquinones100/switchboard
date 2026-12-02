@@ -365,7 +365,7 @@ fn margin_line(lines: &[HunkLine], code: &str) -> Option<usize> {
 
 /// Where a test's case is in a hunk: the line naming it, through the line
 /// that closes it (no deeper than it, starting with a closing bracket),
-/// twelve of its new side's lines at most, the deletions among them free.
+/// twelve lines at most.
 fn case_lines(lines: &[HunkLine], test: &str) -> Option<(usize, usize)> {
     let name = test
         .trim()
@@ -379,8 +379,10 @@ fn case_lines(lines: &[HunkLine], test: &str) -> Option<(usize, usize)> {
     let depth = |t: &str| t.len() - t.trim_start().len();
     let first = depth(&lines[start].1);
     let mut end = start;
-    let kept = lines.iter().enumerate().skip(start + 1);
-    for (i, (_, text, ..)) in kept.filter(|(_, l)| matches!(l.0, '+' | ' ')).take(11) {
+    for (i, (mark, text, ..)) in lines.iter().enumerate().skip(start + 1).take(11) {
+        if *mark == '-' {
+            continue;
+        }
         end = i;
         let t = text.trim_start();
         if depth(text) <= first && (t.starts_with('}') || t.starts_with(')') || t == "end") {
