@@ -207,7 +207,7 @@ const sbs = (x, y, w, rows) => { const hw = Math.floor((w - 1) / 2); let yy = y;
   for (const r of rows) {
     if (r.note) { put(x + 6, yy, '◀ ', 'a', 'b'); put(x + 8, yy, r.note, 'd'); yy++; continue; }
     const dim = r.lit === false, ctx = r.same || dim;
-    const bg = (d) => dim ? '0' : r.lit ? '2' : ctx ? '0' : d;
+    const bg = (d) => dim ? '0' : r.lit ? '4' : ctx ? '0' : d;
     side(x, r.o, bg('R'), dim); put(x + hw, yy, '│', 'L'); side(x + hw + 1, r.n, bg('G'), dim); yy++; }
   return yy; };
 
@@ -222,9 +222,9 @@ y = sbs(X, y + 1, W2, [n(6, '  return foldSmallZips(countByZip(rows), 5);'), { n
 T(X, y, ['tests/signups-by-zip.spec.ts', 't', 'b'], ['   +3 −4', 'd'], ['   the example\'s test', 'a']);
 sbs(X, y + 1, W2, [
   { o: [12, "it('lists every ZIP with its count', () => {"], n: [12, "it('folds a ZIP under five into Other', () => {"], lit: true },
+  { note: "event 42's counts, in and out" },
   { o: [13, '  expect(countByZip(event42))'], n: [13, '  expect(signupsByZip(event42, 5))'], lit: true },
   { o: [14, "    .toEqual([z('10001', 12), z('10002', 8), z('10003', 3)]);"], n: [14, "    .toEqual([z('10001', 12), z('10002', 8), z('Other', 3)]);"], lit: true },
-  { note: "event 42's counts, in and out" },
   { o: [15, '  expect(event42.rows).toHaveLength(23);'], lit: true },
   { o: [16, '});'], n: [15, '});'], same: true, lit: true },
   { o: [18, "it('keeps a ZIP of exactly five', () => { … });"], n: [17, "it('keeps a ZIP of exactly five', () => { … });"], lit: false },
