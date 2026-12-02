@@ -38,6 +38,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line as Spans, Span};
 
+use super::hunk_sides;
 use super::reading::{self, Does, HunkLine, Mode, PROSE, counted};
 use super::select::Pane;
 use super::{Act, App, Focus, Hit, Move};
@@ -1739,114 +1740,20 @@ impl App {
             .and_then(Option::as_ref);
         const LEAD: usize = 7;
         let note_rows = |note: &str| {
-            wrap(note, cols.saturating_sub(LEAD + 2).max(10))
+            hunk_sides::note_rows(note, cols, theme)
                 .into_iter()
-                .enumerate()
-                .map(|(j, line)| {
-                    TRow::of(vec![
-                        Span::raw(" ".repeat(LEAD)),
-                        Span::styled(if j == 0 { "◀ " } else { "  " }, Tone::Accent.bold(theme)),
-                        Span::styled(line, Tone::Dim.style(theme)),
-                    ])
-                })
+                .map(TRow::of)
                 .collect::<Vec<_>>()
         };
         if self.opts.side_by_side && cols >= reading::SIDE_BY_SIDE {
-            // A line's place on its sides: the old's number for a line
-            // removed, the new's for one added, both for one kept.
-            let at = |i: usize| {
-                let (mark, _, old, new) = &lines[i];
-                let old = old.filter(|_| *mark != '+').map(|o| (false, o));
-                let new = new.filter(|_| *mark != '-').map(|n| (true, n));
-                old.into_iter().chain(new)
-            };
-            type Aligned = (Vec<Span<'static>>, Option<usize>, Option<usize>);
-            let holds = |row: &Aligned, place: (bool, usize)| match place {
-                (true, n) => row.1 == Some(n),
-                (false, o) => row.2 == Some(o),
-            };
-            // The rows holding any of the lines `from..=to`, a changed
-            // line's partner on the other side with it.
-            let span_of = |sides: &[Aligned], from: usize, to: usize| {
-                let places: Vec<(bool, usize)> = (from..=to).flat_map(at).collect();
-                let first = sides
-                    .iter()
-                    .position(|row| places.iter().any(|&p| holds(row, p)))?;
-                let last = sides
-                    .iter()
-                    .rposition(|row| places.iter().any(|&p| holds(row, p)))?;
-                Some((first, last))
-            };
-            let end = lines.len().saturating_sub(1);
-            let aligned = reading::side_by_side(
-                lines,
-                colors.map(Vec::as_slice),
-                &[],
-                cols,
-                self.palette(),
-                theme,
-            );
-            // The lit lines taken over the aligned rows, so the old line
-            // beside a lit new one, or an old-only row among them, is lit.
-            let lit: Vec<(bool, usize)> = lit
-                .and_then(|(a, b)| span_of(&aligned, a.min(end), b.min(end)))
-                .map(|(first, last)| {
-                    aligned[first..=last]
-                        .iter()
-                        .flat_map(|row| {
-                            row.2
-                                .map(|o| (false, o))
-                                .into_iter()
-                                .chain(row.1.map(|n| (true, n)))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let sides = if lit.is_empty() {
-                aligned
-            } else {
-                reading::side_by_side(
-                    lines,
-                    colors.map(Vec::as_slice),
-                    &lit,
-                    cols,
-                    self.palette(),
-                    theme,
-                )
-            };
-            // The window applied after aligning the whole hunk, keeping
-            // each of its lines beside its partner.
-            let (from, to) = (window.0.min(lines.len()), window.1.min(lines.len()));
-            let whole = from == 0 && to == lines.len();
-            let (first, last) = if whole || to == from {
-                (0, sides.len().saturating_sub(1))
-            } else {
-                span_of(&sides, from, to - 1).unwrap_or((0, sides.len().saturating_sub(1)))
-            };
-            let sides: Vec<Aligned> = sides
-                .into_iter()
-                .enumerate()
-                .filter(|(k, _)| whole || (first..=last).contains(k))
-                .map(|(_, row)| row)
-                .collect();
-            // Each note under the last row holding its line.
-            let mut under: Vec<Vec<&str>> = vec![Vec::new(); sides.len()];
-            for (i, note) in notes {
-                if !(from..to).contains(i) {
-                    continue;
-                }
-                if let Some(place) = at(*i).next()
-                    && let Some(last) = sides.iter().rposition(|row| holds(row, place))
-                {
-                    under[last].push(note);
-                }
-            }
+            let colors = colors.map(Vec::as_slice);
+            let palette = self.palette();
             let mut rows = Vec::new();
-            for ((spans, ..), notes) in sides.into_iter().zip(under) {
+            let laid =
+                hunk_sides::talk_rows(lines, colors, notes, lit, window, cols, palette, theme);
+            for (spans, notes) in laid {
                 rows.push(TRow::of(spans));
-                for note in notes {
-                    rows.extend(note_rows(note));
-                }
+                rows.extend(notes.into_iter().flat_map(note_rows));
             }
             return rows;
         }

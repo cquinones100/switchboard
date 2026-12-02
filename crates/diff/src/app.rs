@@ -109,6 +109,7 @@ use crate::{settings, util};
 
 mod draw;
 mod goto;
+mod hunk_sides;
 mod map;
 mod own;
 mod page;
