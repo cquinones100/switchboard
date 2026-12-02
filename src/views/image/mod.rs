@@ -518,6 +518,8 @@ impl App {
             let from = crate::ui::draw::width(&text[..at]) as u16 + 1;
             (from, from + AGAIN.len() as u16)
         });
+        // Not chosen while it isn't drawn.
+        self.chosen &= self.again_at.is_some();
         // Lit under the mouse, or while Tab has chosen it.
         if self.hover || self.chosen {
             text = text.replace(AGAIN, &format!("\x1b[7m{AGAIN}\x1b[27m"));
@@ -560,7 +562,7 @@ impl App {
             KeyCode::Tab | KeyCode::BackTab if self.again_at.is_some() => {
                 self.chosen = !self.chosen
             }
-            KeyCode::Enter if self.chosen => {
+            KeyCode::Enter if self.chosen && self.again_at.is_some() => {
                 self.read_again(true);
                 return true;
             }
