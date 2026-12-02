@@ -758,7 +758,7 @@ async fn failing_text(repo: &github::Repo, of: &str, contexts: &Value, complete:
                 }
                 // Said, so a read again that lost the log doesn't hide it.
                 Err(e) => out.push_str(&format!("_Couldn't read its log: {e}_\n\n")),
-                Ok(_) => {}
+                Ok(_) => out.push_str("_GitHub sent no log for it._\n\n"),
             }
         }
     }

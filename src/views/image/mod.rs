@@ -490,27 +490,27 @@ impl App {
         let id = self.ids[(self.drawings % 2) as usize];
         self.drawings += 1;
         self.write(&page_bytes(shot, self.view.cols, id, self.ids));
-        let mut text = format!(
-            "page {}/{}   j k space b: page   {AGAIN}   q: close",
-            self.at + 1,
-            self.shots.len()
-        );
+        let page = format!("page {}/{}", self.at + 1, self.shots.len());
+        // Cut to the row, past the column it starts in and the last one, as
+        // a footer that wrapped would scroll the page; what was said comes
+        // before the keys, which r and the rest still take.
+        let room = (self.view.cols as usize).saturating_sub(2);
+        let mut text = if self.said.is_empty() {
+            let keys = format!("{page}   j k space b: page   {AGAIN}   q: close");
+            crate::ui::draw::cut(&keys, room)
+        } else {
+            let said = room.saturating_sub(crate::ui::draw::width(&page) + 3);
+            let said = crate::ui::draw::cut(&self.said, said);
+            format!("{page}   \x1b[31m{said}")
+        };
         // The footer starts a column in.
         self.again_at = text.find(AGAIN).map(|at| {
             let from = crate::ui::draw::width(&text[..at]) as u16 + 1;
             (from, from + AGAIN.len() as u16)
         });
-        let plain = text.clone();
         // Lit under the mouse, or while Tab has chosen it.
         if self.hover || self.chosen {
             text = text.replace(AGAIN, &format!("\x1b[7m{AGAIN}\x1b[27m"));
-        }
-        if !self.said.is_empty() {
-            // Cut to the row, as a footer that wrapped would scroll the page.
-            let used = crate::ui::draw::width(&plain) + 4;
-            let room = (self.view.cols as usize).saturating_sub(used);
-            let said = crate::ui::draw::cut(&self.said, room);
-            text.push_str(&format!("   \x1b[31m{said}"));
         }
         self.footer(&text);
     }

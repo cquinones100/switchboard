@@ -1372,7 +1372,8 @@ fn restore_tab(
                 })
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect();
-            if view_again || pr_again {
+            let view = ["@pr_view", "@checks_view", "@ticket_view"];
+            if (view_again || pr_again) && view.iter().any(|m| slot.opts.contains_key(*m)) {
                 slot.opts
                     .insert(crate::views::VIEW_FOLLOWS.into(), "1".into());
             }
