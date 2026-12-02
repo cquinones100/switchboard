@@ -716,7 +716,9 @@ impl Pager {
                     lines.push(said(&line, style));
                 }
                 lines.push(vec![]);
-                let keys = if self.url.is_some() {
+                let keys = if self.url.is_some() && self.follows {
+                    "r reads it again · o opens it in the browser · any other key closes"
+                } else if self.url.is_some() {
                     "o opens it in the browser · any other key closes"
                 } else if self.follows {
                     "r reads it again · any other key closes"

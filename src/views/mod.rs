@@ -324,7 +324,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
             REFRESH_VIEW,
             "Read this view again: the PR, ticket, link, checks, CI log or image view in front or beside",
             "Acts on the focused pane when it is one of these views, else on the one in its tab, the focus staying where it is; it is listed only when there is one, and while its service (GitHub or Linear) is on. The view reads again as r makes it, the copy shown, and where you were in it, staying until the new one is read, and says why when it can't be read.",
-            &["views", "github", "linear"],
+            &["views"],
             None,
         )
         .palette(

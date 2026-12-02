@@ -85,11 +85,6 @@ impl Views {
     fn again_view(ctx: &dyn Ctx, client: ClientId) -> Option<(PaneId, Option<Key>)> {
         let here = ctx.current_pane(client)?;
         let slot = ctx.pane(here)?;
-        // A view beside whose service is off isn't one to act on, nor
-        // counts against another.
-        let counts = |opts: &std::collections::BTreeMap<String, String>| {
-            follows(opts) && service(opts).is_none_or(settings::is_on)
-        };
         let view = if follows(&slot.opts) {
             here
         } else {
@@ -100,15 +95,10 @@ impl Views {
                 .into_iter()
                 .filter(|p| ctx.pane(*p).is_some_and(|s| follows(&s.opts)))
                 .collect();
-            let on: Vec<PaneId> = views
-                .iter()
-                .copied()
-                .filter(|p| ctx.pane(*p).is_some_and(|s| counts(&s.opts)))
-                .collect();
-            // The one whose service is on, else the lone one whose
-            // service is off, which a key pressed then says.
-            match (on.as_slice(), views.as_slice()) {
-                ([one], _) | ([], [one]) => *one,
+            // Two or more, whatever their services, are none: a key
+            // pressed says a lone one's service is off.
+            match views.as_slice() {
+                [one] => *one,
                 _ => return None,
             }
         };

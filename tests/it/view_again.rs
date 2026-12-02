@@ -229,4 +229,7 @@ fn the_palette_lists_it_only_with_one_view_whose_service_is_on() {
     while listed(&server, &mut client) {
         assert!(Instant::now() < deadline, "listed with GitHub off");
     }
+    // Two views stay none with one's service off: never the web page.
+    server.ok(&["select-pane", "-t", &first]);
+    assert!(!listed(&server, &mut client), "two views, GitHub off");
 }

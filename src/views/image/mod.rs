@@ -492,16 +492,16 @@ impl App {
         self.write(&page_bytes(shot, self.view.cols, id, self.ids));
         let page = format!("page {}/{}", self.at + 1, self.shots.len());
         // Cut to the row, past the column it starts in and the last one, as
-        // a footer that wrapped would scroll the page; what was said comes
-        // before the keys, which r and the rest still take.
+        // a footer that wrapped would scroll the page; what was said takes
+        // the paging keys' place, which still work.
         let room = (self.view.cols as usize).saturating_sub(2);
         let mut text = if self.said.is_empty() {
             let keys = format!("{page}   j k space b: page   {AGAIN}   q: close");
             crate::ui::draw::cut(&keys, room)
         } else {
-            let said = room.saturating_sub(crate::ui::draw::width(&page) + 3);
-            let said = crate::ui::draw::cut(&self.said, said);
-            format!("{page}   \x1b[31m{said}")
+            let keys = crate::ui::draw::cut(&format!("{page}   {AGAIN}   "), room);
+            let said = room.saturating_sub(crate::ui::draw::width(&keys));
+            format!("{keys}\x1b[31m{}", crate::ui::draw::cut(&self.said, said))
         };
         // The footer starts a column in.
         self.again_at = text.find(AGAIN).map(|at| {
