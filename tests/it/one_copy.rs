@@ -327,24 +327,23 @@ fn part_actions(files: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// The statements of `Event::Tick`'s arm in the server but one
-/// `parts_tick`, comments (nested ones too) aside: a block ends at its brace, one expression at its first
-/// comma outside brackets (or the match's own brace).
+/// The statements of `Event::Tick`'s arm in the server but one `parts_tick`,
+/// comments (nested too) aside: a block ends at its brace, one expression at
+/// its first comma outside brackets (or the match's own brace).
 fn tick_calls(files: &[(String, String)]) -> Vec<String> {
     let Some((_, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
         return Vec::new();
     };
-    let (mut code, mut nested, mut chars) = (String::new(), 0, text.chars().peekable());
+    let (mut text, mut nested, mut chars) = (String::new(), 0, text.chars().peekable());
     while let Some(c) = chars.next() {
         match (c, chars.peek()) {
             ('/', Some('*')) => nested += usize::from(chars.next().is_some()),
             ('*', Some('/')) if nested > 0 => nested -= usize::from(chars.next().is_some()),
             ('/', Some('/')) if nested == 0 => while chars.next_if(|&c| c != '\n').is_some() {},
-            _ if nested == 0 => code.push(c),
+            _ if nested == 0 => text.push(c),
             _ => {}
         }
     }
-    let text = code;
     let Some(start) = Regex::new(r"Event::Tick\s*=>").unwrap().find(&text) else {
         return vec!["no Event::Tick arm found".to_string()];
     };
@@ -359,10 +358,9 @@ fn tick_calls(files: &[(String, String)]) -> Vec<String> {
         depth < 0 || depth == 0 && (c == ',' || c == '}')
     });
     let arm = &arm[..end.map_or(arm.len(), |(i, _)| i)];
-    let space = Regex::new(r"\s+").unwrap();
     let statements = arm.trim_start_matches('{').split(';');
     let mut calls: Vec<String> = statements
-        .map(|s| space.replace_all(s.trim(), " ").into_owned())
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty())
         .collect();
     let ticks = calls.iter().filter(|s| *s == "self.parts_tick()").count();
