@@ -154,13 +154,8 @@ pub fn github_limit(limit: Option<github::Limit>, now: &jiff::Zoned) -> Option<P
     let limit = limit?;
     let left = limit.left();
     let at = when::clock(limit.reset.saturating_mul(1000), now);
-    let look = if left < schedule::SCARCE {
-        format!(
-            "Its lookups wait until the limit resets at {at}; CI, Landing and the Inbox still ask as you go to them"
-        )
-    } else {
-        format!("Its lookups slow down until the limit resets at {at}")
-    };
+    let look =
+        format!("Until the limit resets at {at}, what shows GitHub's data updates less often");
     (left < schedule::LOW).then(|| {
         Problem::new(
             "GitHub",
@@ -384,6 +379,6 @@ mod tests {
         let p = github_limit(Some(limit(600)), &now).unwrap();
         assert_eq!(p.what, "GitHub: 12% of the hour left");
         let at = when::clock(limit(600).reset * 1000, &now);
-        assert!(p.look.ends_with(&format!("resets at {at}")), "{}", p.look);
+        assert!(p.look.contains(&format!("resets at {at},")), "{}", p.look);
     }
 }

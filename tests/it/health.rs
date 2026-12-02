@@ -123,13 +123,18 @@ fn a_connector_down_is_named_on_the_sidebar_and_its_box_opens_by_click_palette_a
         !s.join("\n").contains("run /mcp and sign in")
     });
 
-    // M-p's action.
-    server.ok(&["press", "health"]);
-    client.wait_text("● Fathom not connected");
+    // M-p's action, found in M-p.
+    client.type_text("\x1bp");
+    client.wait_text("› ");
+    client.type_text("What stopped");
+    client.wait_text("What stopped: the health light");
+    client.type_text("\r");
+    client.wait_text("run /mcp and sign in");
+    // Esc goes back to M-p, and again closes it.
     client.send(b"\x1b");
-    client.wait_for("the box closed", |s| {
-        !s.join("\n").contains("run /mcp and sign in")
-    });
+    client.wait_text("─ Actions ");
+    client.send(b"\x1b");
+    client.wait_for("M-p closed", |s| !s.join("\n").contains("─ Actions "));
 
     // Its Tab stop, the sidebar's first, before the group's heading and
     // the tab: M-s, Shift-Tab twice, Enter.
