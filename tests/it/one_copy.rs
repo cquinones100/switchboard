@@ -327,16 +327,24 @@ fn part_actions(files: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// The statements of `Event::Tick`'s arm in the server but `parts_tick`,
-/// comments aside: a block ends at its brace, one expression at its first
+/// The statements of `Event::Tick`'s arm in the server but one
+/// `parts_tick`, comments (nested ones too) aside: a block ends at its brace, one expression at its first
 /// comma outside brackets (or the match's own brace).
 fn tick_calls(files: &[(String, String)]) -> Vec<String> {
     let Some((_, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
         return Vec::new();
     };
-    let text = Regex::new(r"(?s)//[^\n]*|/\*.*?\*/")
-        .unwrap()
-        .replace_all(text, "");
+    let (mut code, mut nested, mut chars) = (String::new(), 0, text.chars().peekable());
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('/', Some('*')) => nested += usize::from(chars.next().is_some()),
+            ('*', Some('/')) if nested > 0 => nested -= usize::from(chars.next().is_some()),
+            ('/', Some('/')) if nested == 0 => while chars.next_if(|&c| c != '\n').is_some() {},
+            _ if nested == 0 => code.push(c),
+            _ => {}
+        }
+    }
+    let text = code;
     let Some(start) = Regex::new(r"Event::Tick\s*=>").unwrap().find(&text) else {
         return vec!["no Event::Tick arm found".to_string()];
     };
@@ -352,11 +360,17 @@ fn tick_calls(files: &[(String, String)]) -> Vec<String> {
     });
     let arm = &arm[..end.map_or(arm.len(), |(i, _)| i)];
     let space = Regex::new(r"\s+").unwrap();
-    arm.trim_start_matches('{')
-        .split(';')
+    let statements = arm.trim_start_matches('{').split(';');
+    let mut calls: Vec<String> = statements
         .map(|s| space.replace_all(s.trim(), " ").into_owned())
-        .filter(|s| !s.is_empty() && s != "self.parts_tick()")
-        .collect()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let ticks = calls.iter().filter(|s| *s == "self.parts_tick()").count();
+    calls.retain(|s| s != "self.parts_tick()");
+    if ticks != 1 {
+        calls.push(format!("self.parts_tick() {ticks} times"));
+    }
+    calls
 }
 
 /// Whether a string literal is a `strftime` format for people to read: a
@@ -582,15 +596,16 @@ fn a_new_copy_fails() {
     );
     let arm = |arm: &str| {
         let server = format!(
-            "// Event::Tick => self.parts_tick(),\nEvent::Tick /* each */ => {arm}\nQuit => x,"
+            "/* /**/ Event::Tick => self.parts_tick(), */\nEvent::Tick /* each */ => {arm}\nQuit => x,"
         );
         tick_calls(&[("src/mux/server.rs".to_string(), server)])
     };
     assert!(arm("self.parts_tick() /* the parts */, // the parts").is_empty());
     assert_eq!(
         arm("self.thing_tick(), // the thing"),
-        ["self.thing_tick()"]
+        ["self.thing_tick()", "self.parts_tick() 0 times"]
     );
+    assert_eq!(arm("{}"), ["self.parts_tick() 0 times"]);
     assert_eq!(
         time_formatters(&files),
         [
