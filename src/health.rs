@@ -207,8 +207,18 @@ impl Part for Health {
         if problems == self.problems {
             return;
         }
-        let sources = |list: &[Problem]| list.iter().map(|p| p.source.clone()).collect::<Vec<_>>();
-        let changed = sources(&problems) != sources(&self.problems);
+        // What the box lists, but for how many minutes old saving is.
+        let listed = |list: &[Problem]| {
+            list.iter()
+                .map(|p| {
+                    (
+                        p.source.clone(),
+                        (p.source != "saves").then(|| p.what.clone()),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let changed = listed(&problems) != listed(&self.problems);
         self.problems = problems;
         ctx.redraw_everywhere();
         if !changed {

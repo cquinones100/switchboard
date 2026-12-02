@@ -845,9 +845,10 @@ impl Persist {
         // The first write since the server started counts how old saving
         // is from the file an earlier server left, should it fail.
         if !self.saver.has_landed() {
-            let age = std::fs::metadata(dir.join(FILE))
-                .and_then(|m| m.modified())
-                .ok()
+            let age = [FILE.to_string(), format!("{FILE}.1")]
+                .iter()
+                .find_map(|name| std::fs::metadata(dir.join(name)).ok())
+                .and_then(|m| m.modified().ok())
                 .and_then(|at| at.elapsed().ok());
             if let Some(age) = age {
                 self.saver.landed_before(age, now);

@@ -542,8 +542,11 @@ pub fn sidebar_lines(
             pill_row.put(said.clone(), fg(theme.dim));
         }
         let mut used: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
-        if view.awake {
-            let cup = kit::mark(Mark::Awake, 0, theme);
+        let cup = kit::mark(Mark::Awake, 0, theme);
+        // The ☕ gives way to the mark where a narrow sidebar has room for
+        // only one of them.
+        let mark_w = mark.as_deref().map_or(0, |m| 2 + width(m));
+        if view.awake && (mark.is_none() || used + 2 + width(&cup.content) + mark_w <= cols) {
             used += 2 + width(&cup.content);
             pill_row.put("  ", Style::new());
             pill_row.spans.push(cup);
