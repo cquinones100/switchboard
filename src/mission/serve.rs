@@ -326,6 +326,8 @@ impl Server {
         }
         .filter(|at| m.grid_shown().iter().any(|(_, shown)| shown == at));
         if let Some(at) = shown_by_name {
+            // Opened by name, the view is fresh even where it already shows.
+            m.fresh = m.snap.views.get(at.wrapping_sub(1)).map(|v| v.id);
             show_view(&mut m, at);
             take_keys(&mut m);
             self.put_mission(client, m);

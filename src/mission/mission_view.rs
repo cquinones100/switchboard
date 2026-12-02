@@ -470,6 +470,8 @@ pub trait MissionView: Sync {
     }
     /// What the phone does with an option of an item's menu of its own
     /// (`Do::View`, `phone::views::kind_of`); `None` leaves it out there.
+    /// The phone does such an option itself (`Go`, `Open`, `Copy`), never
+    /// runs it on the computer, since `act` runs with a client's mission.
     #[cfg(feature = "phone")]
     fn phone_kind(&self, _act: &str) -> Option<crate::phone::views::Kind> {
         None
