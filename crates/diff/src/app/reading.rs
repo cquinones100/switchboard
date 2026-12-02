@@ -2312,7 +2312,7 @@ impl App {
                         new,
                         old,
                     };
-                    for (spans, new, old) in side_by_side(
+                    for (spans, new, old, _) in side_by_side(
                         &lines,
                         colors.map(Vec::as_slice),
                         &[],

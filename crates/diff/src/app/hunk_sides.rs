@@ -17,6 +17,16 @@ use switchboard_ui::kit::{Surface, Tone};
 
 type Colors = (Option<Vec<Hl>>, Option<Vec<Hl>>);
 
+/// A row side by side: its spans, the new and the old line it is at, and
+/// whether the old side and the new hold their line's text there rather
+/// than padding past its end.
+pub(super) type SideRow = (
+    Vec<Span<'static>>,
+    Option<usize>,
+    Option<usize>,
+    (bool, bool),
+);
+
 /// How far a margin note under a line is indented, past its number.
 const LEAD: usize = 7;
 
@@ -62,15 +72,14 @@ pub(super) fn talk_rows(
         let new = new.filter(|_| *mark != '-').map(|n| (true, n));
         old.into_iter().chain(new)
     };
-    type Aligned = (Vec<Span<'static>>, Option<usize>, Option<usize>);
+    type Aligned = SideRow;
     let holds = |row: &Aligned, place: (bool, usize)| match place {
         (true, n) => row.1 == Some(n),
         (false, o) => row.2 == Some(o),
     };
     // The rows holding any of the lines `from..=to`, a changed
     // line's partner on the other side with it.
-    let span_of = |sides: &[Aligned], from: usize, to: usize| {
-        let places: Vec<(bool, usize)> = (from..=to).flat_map(at).collect();
+    let span_at = |sides: &[Aligned], places: &[(bool, usize)]| {
         let first = sides
             .iter()
             .position(|row| places.iter().any(|&p| holds(row, p)))?;
@@ -78,6 +87,10 @@ pub(super) fn talk_rows(
             .iter()
             .rposition(|row| places.iter().any(|&p| holds(row, p)))?;
         Some((first, last))
+    };
+    let span_of = |sides: &[Aligned], from: usize, to: usize| {
+        let places: Vec<(bool, usize)> = (from..=to).flat_map(at).collect();
+        span_at(sides, &places)
     };
     let end = lines.len().saturating_sub(1);
     let aligned = side_by_side(lines, colors, &[], cols, palette, theme);
@@ -103,13 +116,22 @@ pub(super) fn talk_rows(
         side_by_side(lines, colors, &lit, cols, palette, theme)
     };
     // The window applied after aligning the whole hunk, keeping
-    // each of its lines beside its partner.
+    // each of its lines beside its partner. Its new side decides
+    // its rows, so a deletion that falls in it in the patch's order
+    // but is aligned far below doesn't stretch it.
     let (from, to) = (window.0.min(lines.len()), window.1.min(lines.len()));
     let whole = from == 0 && to == lines.len();
+    let all = (0, sides.len().saturating_sub(1));
     let (first, last) = if whole || to == from {
-        (0, sides.len().saturating_sub(1))
+        all
     } else {
-        span_of(&sides, from, to - 1).unwrap_or((0, sides.len().saturating_sub(1)))
+        let new: Vec<(bool, usize)> = (from..to).flat_map(at).filter(|p| p.0).collect();
+        let found = if new.is_empty() {
+            span_of(&sides, from, to - 1)
+        } else {
+            span_at(&sides, &new)
+        };
+        found.unwrap_or(all)
     };
     let sides: Vec<Aligned> = sides
         .into_iter()
@@ -117,14 +139,17 @@ pub(super) fn talk_rows(
         .filter(|(k, _)| whole || (first..=last).contains(k))
         .map(|(_, row)| row)
         .collect();
-    // Each note under the last row holding its line.
+    // Each note under the last row holding its line's text on its side.
     let mut under: Vec<Vec<&str>> = vec![Vec::new(); sides.len()];
     for (i, note) in notes {
         if !(from..to).contains(i) {
             continue;
         }
+        let real = |row: &Aligned, (new, _): (bool, usize)| if new { row.3.1 } else { row.3.0 };
         if let Some(place) = at(*i).next()
-            && let Some(last) = sides.iter().rposition(|row| holds(row, place))
+            && let Some(last) = sides
+                .iter()
+                .rposition(|row| holds(row, place) && real(row, place))
         {
             under[last].push(note);
         }
@@ -160,25 +185,34 @@ pub(super) fn side_by_side(
         ratatui::style::Color,
     ),
     theme: &Theme,
-) -> Vec<(Vec<Span<'static>>, Option<usize>, Option<usize>)> {
+) -> Vec<SideRow> {
     use crate::sides::{Kind, align};
     type Colors = Vec<Option<ratatui::style::Color>>;
     let mut old: Vec<(usize, String, Colors)> = Vec::new();
     let mut new: Vec<(usize, String, Colors)> = Vec::new();
-    let mut no_newline = false;
+    // Each side's lines as the patch has them, tabs unexpanded, so a
+    // tab turned to spaces still reads as a change.
+    let (mut old_raw, mut new_raw): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    // Which sides end without a newline, from the line before each marker.
+    let mut no_newline = (false, false);
+    let mut before = ' ';
     for (i, (mark, text, o, n)) in lines.iter().enumerate() {
         let runs = colors.and_then(|c| c.get(i));
         let (old_text, old_colors) = with_colors(text, runs.and_then(|r| r.0.as_ref()));
         let (new_text, new_colors) = with_colors(text, runs.and_then(|r| r.1.as_ref()));
-        match mark {
-            '-' => old.push((o.unwrap_or(0), old_text, old_colors)),
-            '+' => new.push((n.unwrap_or(0), new_text, new_colors)),
-            ' ' => {
-                old.push((o.unwrap_or(0), old_text, old_colors));
-                new.push((n.unwrap_or(0), new_text, new_colors));
-            }
-            _ => no_newline = true,
+        if matches!(mark, '-' | ' ') {
+            old.push((o.unwrap_or(0), old_text, old_colors));
+            old_raw.push(text);
         }
+        if matches!(mark, '+' | ' ') {
+            new.push((n.unwrap_or(0), new_text, new_colors));
+            new_raw.push(text);
+        }
+        if *mark == '\\' {
+            no_newline.0 |= before != '+';
+            no_newline.1 |= before != '-';
+        }
+        before = *mark;
     }
     let texts = |side: &[(usize, String, Colors)]| {
         side.iter().map(|(_, t, _)| t.clone()).collect::<Vec<_>>()
@@ -247,7 +281,15 @@ pub(super) fn side_by_side(
     };
     let mut rows = Vec::new();
     for row in align(&texts(&old), &texts(&new)) {
-        let (left_bg, right_bg) = match row.kind {
+        let alike = match (row.old, row.new) {
+            (Some(o), Some(n)) => old_raw[o] == new_raw[n],
+            _ => false,
+        };
+        let kind = match row.kind {
+            Kind::Same if !alike => Kind::Changed,
+            kind => kind,
+        };
+        let (left_bg, right_bg) = match kind {
             Kind::Same => (sunken, sunken),
             Kind::Changed => (old_bg, new_bg),
             Kind::Removed => (old_bg, sunken),
@@ -282,15 +324,22 @@ pub(super) fn side_by_side(
             let mut spans = left.get(k).cloned().unwrap_or_else(|| blank(left_bg));
             spans.push(Span::styled("│", faint));
             spans.extend(right.get(k).cloned().unwrap_or_else(|| blank(right_bg)));
-            rows.push((spans, row.new.map(|i| new[i].0), row.old.map(|i| old[i].0)));
+            let real = (
+                row.old.is_some() && k < left.len(),
+                row.new.is_some() && k < right.len(),
+            );
+            let at = (row.new.map(|i| new[i].0), row.old.map(|i| old[i].0));
+            rows.push((spans, at.0, at.1, real));
         }
     }
-    if no_newline {
-        rows.push((
-            vec![Span::styled("      ⏎ no newline at end of file", faint)],
-            None,
-            None,
-        ));
+    let side = match no_newline {
+        (true, false) => "the old side: ",
+        (false, true) => "the new side: ",
+        _ => "",
+    };
+    if no_newline != (false, false) {
+        let text = format!("      ⏎ {side}no newline at end of file");
+        rows.push((vec![Span::styled(text, faint)], None, None, (false, false)));
     }
     rows
 }
@@ -313,7 +362,7 @@ mod tests {
         let rows = side_by_side(&lines, None, &[(false, 4), (true, 4)], 130, palette, &theme);
         // The changed line on one row: the old at the left, the new at the
         // right, both on the chosen surface; the kept line under it isn't.
-        let (spans, new, old) = &rows[0];
+        let (spans, new, old, _) = &rows[0];
         assert_eq!((*new, *old), (Some(4), Some(4)));
         let divide = spans.iter().position(|s| s.content == "│").unwrap();
         // Each side's number, and the words that didn't change, on it.
@@ -322,5 +371,21 @@ mod tests {
         assert_eq!(spans[1].content, "let a = ");
         assert_eq!(spans[1].style.bg, Some(chosen));
         assert!(rows[1].0.iter().all(|s| s.style.bg != Some(chosen)));
+    }
+
+    #[test]
+    fn a_tab_turned_to_spaces_reads_as_changed_and_a_missing_newline_names_its_side() {
+        let theme = switchboard_ui::Theme::DARK;
+        let lines: Vec<HunkLine> = vec![
+            ('-', "\tbuild".into(), Some(1), None),
+            ('\\', "no newline at end of file".into(), None, None),
+            ('+', "    build".into(), None, Some(1)),
+        ];
+        use ratatui::style::Color;
+        let palette = (Color::Red, Color::Red, Color::Green, Color::Green);
+        let rows = side_by_side(&lines, None, &[], 130, palette, &theme);
+        assert_eq!(rows[0].0[0].style.bg, Some(Color::Red));
+        let notice: String = rows[1].0.iter().map(|s| s.content.as_ref()).collect();
+        assert!(notice.contains("the old side: no newline"), "{notice}");
     }
 }
