@@ -359,10 +359,8 @@ impl App {
                 self.complete = drawing.complete;
                 self.renderer.forget_others(n);
                 // A read's failure stays said; the drawing's own words go.
-                if !drawing.loaded {
-                    self.said = NO_CDN.into();
-                } else if !self.said.starts_with(READ_FAILED) {
-                    self.said.clear();
+                if !self.said.starts_with(READ_FAILED) {
+                    self.said = if drawing.loaded { "" } else { NO_CDN }.into();
                 }
             }
             Err(e) if self.shots.is_empty() => return self.fail(&e),
@@ -780,16 +778,18 @@ pub fn main(args: Vec<String>) -> ExitCode {
                     }
                 }
                 Ok(Event::Resize(c, r)) => app.resized = Some((Instant::now(), c, r)),
-                // The wheel pages, as it did while the view took no mouse.
+                // The wheel pages three a step, as the workspace's three keys
+                // a step did while the view took no mouse.
                 Ok(Event::Mouse(m)) => match m.kind {
                     event::MouseEventKind::Down(event::MouseButton::Left) => {
                         app.click(m.column, m.row)
                     }
-                    event::MouseEventKind::ScrollDown => {
-                        app.key(KeyCode::Char('j'), KeyModifiers::NONE);
-                    }
-                    event::MouseEventKind::ScrollUp => {
-                        app.key(KeyCode::Char('k'), KeyModifiers::NONE);
+                    event::MouseEventKind::ScrollDown | event::MouseEventKind::ScrollUp => {
+                        let down = m.kind == event::MouseEventKind::ScrollDown;
+                        let key = KeyCode::Char(if down { 'j' } else { 'k' });
+                        for _ in 0..3 {
+                            app.key(key, KeyModifiers::NONE);
+                        }
                     }
                     event::MouseEventKind::Moved => app.moved(m.column, m.row),
                     _ => {}
