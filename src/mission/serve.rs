@@ -39,7 +39,7 @@ use super::busy::Busy;
 use super::choices::{self, Choice, Ctx, Do};
 
 use super::mission_view;
-use super::notifications_view::{self, NoticeLook};
+use super::notifications_view::NoticeLook;
 use super::remind;
 use super::views::{self, Scope, View, ViewId};
 use super::{After, Focus, Jump, Mission, MissionEvent, Pane, Snapshot, Spot};
@@ -1663,8 +1663,10 @@ impl Server {
                 show_view(m, v);
                 return;
             }
-            Some(Focus::Kind(key)) if press && notifications_view::kinds_shown(m) => {
-                notifications_view::choose_kind(m, key);
+            Some(Focus::Kind(key)) if press && key <= own_keycaps(m) => {
+                if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                    own.press_keycap(m, key);
+                }
                 return;
             }
             Some(Focus::Filter) if press => k = Key::new(KeyCode::Char('/'), Mods::NONE),
@@ -4720,7 +4722,9 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     }
                 }
                 Spot::Kind(key) => {
-                    notifications_view::choose_kind(m, key);
+                    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                        own.press_keycap(m, key);
+                    }
                     Then::Prepare
                 }
                 Spot::Category(i) => {
@@ -5384,6 +5388,13 @@ fn nav_key_in(m: &mut Mission, k: Key) -> bool {
     true
 }
 
+/// How many keycaps of its own the view in front shows (`keycaps`).
+fn own_keycaps(m: &Mission) -> usize {
+    m.current()
+        .and_then(|v| mission_view::of(v.id))
+        .map_or(0, |own| own.keycaps(m))
+}
+
 /// Whether moving the list of views' cursor brings each view to the front
 /// (Settings' `mission_nav_follow`), the list one Tab stop: not while
 /// several views show at once, where a view is a cell to focus.
@@ -5477,9 +5488,7 @@ fn move_focus(m: &mut Mission, by: isize) {
     } else {
         order.into_iter().map(Stop::View).collect()
     };
-    if notifications_view::kinds_shown(m) {
-        stops.extend((1..=7).map(Stop::Kind));
-    }
+    stops.extend((1..=own_keycaps(m)).map(Stop::Kind));
     if !board {
         stops.push(Stop::Filter);
     }

@@ -13,8 +13,9 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::choices::{Choice, Ctx, Do, choice, text};
-use super::mission_view::{Asking, Canvas, MissionView};
+use super::mission_view::{Asking, Canvas, Hints, MissionView};
 use super::render::{ACCENT, Row, bold, fg};
+use super::view_acts::{Facts, Whole};
 use super::views::{self, Group, View, ViewId};
 use super::{HitBox, Mission, Spot};
 use crate::items::{Item, ViewData};
@@ -31,6 +32,30 @@ pub const ID: ViewId = ViewId::new("landing");
 pub struct LandingView;
 
 impl MissionView for LandingView {
+    /// Each repository's merge queue on GitHub.
+    fn whole_acts(&self, items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
+        if !f.github {
+            return Vec::new();
+        }
+        let mut queues: Vec<&str> = items
+            .iter()
+            .filter_map(|i| i.data.pointer("/queue/queueUrl")?.as_str())
+            .filter(|u| !u.is_empty())
+            .collect();
+        queues.sort_unstable();
+        queues.dedup();
+        queues
+            .iter()
+            .map(|url| {
+                let label = match (queues.len(), repo_of_github(url)) {
+                    (1, _) | (_, None) => "Open the merge queue on GitHub".to_string(),
+                    (_, Some(repo)) => format!("Open {repo}'s merge queue on GitHub"),
+                };
+                (label, Whole::Do(Do::Open(url.to_string())))
+            })
+            .collect()
+    }
+
     fn id(&self) -> ViewId {
         ID
     }
@@ -70,6 +95,14 @@ impl MissionView for LandingView {
     /// you once the last landing ends.
     fn stays_while_shown(&self) -> bool {
         true
+    }
+
+    /// Its footer names no filter.
+    fn hints(&self, _v: &View, _m: &Mission) -> Hints {
+        Hints {
+            rest: &[],
+            ..Hints::default()
+        }
     }
 
     fn grouped(&self) -> bool {
@@ -851,6 +884,14 @@ fn stage_rows(
             fill,
         });
     }
+}
+
+/// `owner/name` of a github.com address.
+fn repo_of_github(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let mut parts = rest.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    (!owner.is_empty() && !name.is_empty()).then(|| format!("{owner}/{name}"))
 }
 
 #[cfg(test)]

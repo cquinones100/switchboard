@@ -10,6 +10,7 @@ use crate::items::{Item, Target, ViewData};
 use crate::mission::choices::{Choice, Ctx, Do, add_hand_offs, choice, handoff, text, whole};
 use crate::mission::mission_view::{Asking, Canvas, Hints, Kept, MissionView};
 use crate::mission::slack_board;
+use crate::mission::view_acts::{Facts, Whole};
 use crate::mission::views::{Group, View, ViewId};
 use crate::mission::{After, Focus, Mission, MissionEvent, Pane, Spot};
 use crate::mux::input::{Key, KeyCode};
@@ -25,6 +26,37 @@ pub const ID: ViewId = ViewId::new("slack");
 pub struct SlackView;
 
 impl MissionView for SlackView {
+    /// Every message shown dismissed or marked read, and Slack looked at
+    /// again.
+    fn whole_acts(&self, _items: &[Item], shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
+        let mut out = Vec::new();
+        let messages: Vec<Item> = shown
+            .iter()
+            .filter(|i| i.data.get("message").is_some())
+            .flat_map(slack_board::members)
+            .collect();
+        if !messages.is_empty() {
+            out.push((
+                "Dismiss every message shown".to_string(),
+                Whole::Do(Do::SlackDismiss(messages.clone())),
+            ));
+            let newest = newest_by_channel(&messages);
+            if f.slack_mark_read && !newest.is_empty() {
+                out.push((
+                    "Mark every message shown read in Slack".to_string(),
+                    Whole::SlackMarkRead(newest),
+                ));
+            }
+        }
+        if f.slack_background {
+            out.push((
+                "Check Slack again".to_string(),
+                Whole::CheckSlack { down: f.slack_down },
+            ));
+        }
+        out
+    }
+
     fn id(&self) -> ViewId {
         ID
     }
@@ -897,4 +929,34 @@ impl Server {
             }
         });
     }
+}
+
+/// Each channel's newest message among `messages`, in the order the
+/// channels first appear.
+fn newest_by_channel(messages: &[Item]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for item in messages {
+        let Some(m) = item.data.get("message") else {
+            continue;
+        };
+        let get = |k: &str| {
+            m.get(k)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let (channel, ts) = (get("channel"), get("ts"));
+        if channel.is_empty() || ts.parse::<f64>().is_err() {
+            continue;
+        }
+        match out.iter_mut().find(|(c, _)| *c == channel) {
+            Some((_, kept)) => {
+                if ts.parse::<f64>().unwrap_or(0.0) > kept.parse::<f64>().unwrap_or(0.0) {
+                    *kept = ts;
+                }
+            }
+            None => out.push((channel, ts)),
+        }
+    }
+    out
 }

@@ -50,8 +50,8 @@ pub(crate) fn bold(c: Color) -> Style {
 
 /// Spans being put together into a line.
 #[derive(Default)]
-pub(crate) struct Row {
-    spans: Vec<Span<'static>>,
+pub struct Row {
+    pub(crate) spans: Vec<Span<'static>>,
 }
 
 impl Row {
@@ -82,7 +82,7 @@ impl Row {
 }
 
 /// An item's mark: needing you yellow, under way blue, the rest faint.
-fn item_mark(item: &Item, theme: &Theme) -> Span<'static> {
+pub(crate) fn item_mark(item: &Item, theme: &Theme) -> Span<'static> {
     match item.state {
         State::Attention => Span::styled("●", bold(YELLOW)),
         State::Active => Span::styled("●", bold(Color::Indexed(67))),
@@ -790,43 +790,14 @@ pub(crate) fn list(
         .map(|(_, w)| w + 2)
         .sum();
     widths[1] = 10.max(widths[1].min(cols.saturating_sub(12 + others)));
-    // A row with a value beside its label (a setting, a file of yours): the labels as wide as the widest, and the
-    // values too (up to 40), never under 13 so Settings' stay where they were.
-    fn valued(i: &Item) -> Option<&str> {
-        i.data.get("value").and_then(serde_json::Value::as_str)
-    }
-    let label_width = shown
-        .iter()
-        .filter(|(_, i)| {
-            i.data.get("setting").is_some() || i.data.get("own").is_some() || valued(i).is_some()
-        })
-        .map(|(_, i)| width(&i.title))
-        .max()
-        .unwrap_or(0)
-        // Whole up to 40, never past half the row.
-        .min(40)
-        .min(cols / 2);
-    let value_width = shown
-        .iter()
-        .filter_map(|(_, i)| valued(i))
-        .map(width)
-        .max()
-        .unwrap_or(0)
-        .clamp(13, 40);
-    // Keys (the Keys view) line up as the key, what it does, then its tags,
-    // the key column as wide as the widest key, so none is cut.
-    let key_width = shown
-        .iter()
-        .filter_map(|(_, i)| super::keymap::key_of(i))
-        .map(width)
-        .max()
-        .unwrap_or(0);
     // The Notifications view says when each came, its column as wide as
     // the longest it shows; every other view, how long ago, in five.
     let now = jiff::Timestamp::from_second(snap.now_secs)
         .unwrap_or_default()
         .to_zoned(snap.tz.clone());
     let own = super::mission_view::of(view.id);
+    let items: Vec<&Item> = shown.iter().map(|(_, i)| *i).collect();
+    let own_rows = own.and_then(|own| own.list_rows(&items, cols));
     let row_when = |item: &Item| own.and_then(|own| own.row_when(item, &now, cols));
     let when_w = shown
         .iter()
@@ -863,32 +834,16 @@ pub(crate) fn list(
             x1: cols.saturating_sub(1) as u16,
             spot: Spot::Index(index as isize),
         });
-        let mut row = Row::default();
-        // A source's heading in the Notifications view, open or folded,
-        // and a sub-heading under one.
-        if super::history::group_heading(item).is_some() || super::history::is_part(item) {
-            let count = item
-                .data
-                .get("count")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
-            if super::history::is_part(item) {
-                row.put(format!("   {}", item.title), fg(theme.dim));
-            } else {
-                let folded = super::history::folded(item);
-                row.put(if folded { " ▸ " } else { " ▾ " }, fg(theme.dim))
-                    .put(item.title.to_uppercase(), bold(theme.dim));
-            }
-            // Under a filter its rows are the matches, not its count.
-            if !super::history::under_filter(item) {
-                row.put(format!(" {count}"), fg(theme.faint));
-            }
-            if super::history::folded(item) {
-                row.put("   folded", fg(theme.faint));
-            }
+        let look = super::mission_view::RowLook {
+            name,
+            theme,
+            caps: snap.caps,
+        };
+        if let Some(row) = own_rows.as_ref().and_then(|draw| draw(item, &look)) {
             lines.push(row.line(cols, fill));
             continue;
         }
+        let mut row = Row::default();
         if views::is_header(item) {
             let count = item
                 .data
@@ -900,52 +855,9 @@ pub(crate) fn list(
             lines.push(row.line(cols, fill));
             continue;
         }
-        if let Some(key) = super::keymap::key_of(item) {
-            row.put("   ", Style::new())
-                .put(text::pad(key, key_width), bold(theme.bright))
-                .put("  ", Style::new())
-                .put(item.title.clone(), name)
-                .put("  ", Style::new());
-            // A key keys.json bound is yours.
-            if super::keymap::yours_of(item) {
-                for s in kit::chip("yours", Tone::Needs, m.snap.caps, theme) {
-                    row.put(s.content.into_owned(), s.style);
-                }
-            }
-            row.put(item.detail.clone(), fg(theme.faint));
-            lines.push(row.line(cols, fill));
-            continue;
-        }
         row.put(" ", Style::new());
         row.spans.push(item_mark(item, theme));
         row.put(" ", Style::new());
-        if let Some(value) = item.data.get("value").and_then(serde_json::Value::as_str) {
-            let value_style = if item.state == State::Active {
-                fg(theme.bright)
-            } else {
-                fg(theme.dim)
-            };
-            row.put(text::pad(&item.title, label_width), name)
-                .put("  ", Style::new())
-                .put(text::pad(value, value_width), value_style)
-                .put(" ", Style::new());
-            if item.data["computer"] == true {
-                row.spans.extend(kit::chip(
-                    super::settings_view::COMPUTER_CHIP,
-                    Tone::Dim,
-                    snap.caps,
-                    theme,
-                ));
-                row.put(" ", Style::new());
-            }
-            if item.data["changed"] == true {
-                row.spans
-                    .extend(kit::chip("changed", Tone::Needs, snap.caps, theme));
-            }
-            row.put(item.detail.clone(), fg(theme.dim));
-            lines.push(row.line(cols, fill));
-            continue;
-        }
         if table {
             row.spans.extend(table_row(&item.cells, &|c| {
                 if c == 0 { name } else { fg(theme.text) }
@@ -991,16 +903,9 @@ pub(crate) fn list(
             }
             continue;
         }
-        // A kept notification says what it led to and whether the sidebar
-        // still shows it in its detail's place.
-        let detail = match super::history::notice_of(item) {
-            Some((sidebar, led_to)) => [led_to, sidebar]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · "),
-            None => item.detail.clone(),
-        };
+        let detail = own
+            .and_then(|own| own.row_detail(item))
+            .unwrap_or_else(|| item.detail.clone());
         row.put(item.title.clone(), name)
             .put("  ", Style::new())
             .put(detail, fg(theme.dim));

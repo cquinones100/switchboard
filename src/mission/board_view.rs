@@ -16,6 +16,7 @@ use super::render::{
     ACCENT, About, BOARD_MIN, Picture, RED, Row, SIDE_AT, SIDE_W, board_hits, bold, fg, more_lit,
     pane_beside, pane_under, ready_diagrams, side_width, with_description,
 };
+use super::view_acts::{Facts, Whole};
 use super::views::{Group, View, ViewId};
 use super::{HitBox, Mission, Spot};
 use crate::items::{Item, Target, ViewData};
@@ -24,6 +25,7 @@ use crate::repos::Way;
 use crate::sidebar::model::{self, TabModel};
 use crate::sidebar::render::Line;
 use crate::sidebar::text;
+use crate::tickets::Kept;
 use crate::ui::Theme;
 use crate::ui::kit::{self, Mark, Tone};
 use crate::ui::when::{self, Said};
@@ -38,6 +40,23 @@ pub struct PrsView;
 pub struct TicketsView;
 
 impl MissionView for PrsView {
+    /// Every PR read again, and those waiting on your review.
+    fn whole_acts(&self, _items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
+        if !f.github {
+            return Vec::new();
+        }
+        vec![
+            (
+                "Read every PR again now".to_string(),
+                Whole::Refresh(crate::sources::PRS),
+            ),
+            (
+                "Open the PRs waiting on your review on GitHub".to_string(),
+                Whole::Do(Do::Open("https://github.com/pulls/review-requested".into())),
+            ),
+        ]
+    }
+
     fn id(&self) -> ViewId {
         PRS
     }
@@ -113,6 +132,37 @@ impl MissionView for PrsView {
 }
 
 impl MissionView for TicketsView {
+    /// Every ticket read again, a ticket shaped in the front pane's
+    /// repository, and where its source lists them.
+    fn whole_acts(&self, items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
+        let mut out = Vec::new();
+        if f.linear {
+            out.push((
+                "Read tickets again now".to_string(),
+                Whole::Refresh(crate::sources::TICKETS),
+            ));
+        }
+        let source = f.tickets.and_then(Kept::source);
+        let service_on = source.is_none_or(|s| f.on(s));
+        if let Some(dir) = f.dir.as_ref().filter(|_| service_on) {
+            out.push((
+                Kept::shape_label(f.tickets).to_string(),
+                Whole::Shape {
+                    dir: dir.clone(),
+                    source: f.tickets.map(|k| k.key().to_string()),
+                },
+            ));
+        }
+        // Where the source lists its tickets, while it is on.
+        if let Some((label, url)) = source
+            .filter(|s| f.on(*s))
+            .and_then(|s| s.tickets_link(items, f.repo.as_deref()))
+        {
+            out.push((label, Whole::Do(Do::Open(url))));
+        }
+        out
+    }
+
     fn id(&self) -> ViewId {
         TICKETS
     }

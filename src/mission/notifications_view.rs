@@ -150,6 +150,54 @@ impl MissionView for NotificationsView {
         Some(notice_when(item, now, cols >= DATED_FROM))
     }
 
+    /// Its kinds' keycaps, over the history by day.
+    fn keycaps(&self, m: &Mission) -> usize {
+        if kinds_shown(m) { 7 } else { 0 }
+    }
+
+    fn press_keycap(&self, m: &mut Mission, key: usize) {
+        choose_kind(m, key);
+    }
+
+    /// A source's heading, open or folded, and a sub-heading under one.
+    fn list_rows(&self, _shown: &[&Item], _cols: usize) -> Option<super::mission_view::ListRows> {
+        Some(Box::new(|item, look| {
+            let part = history::is_part(item);
+            if history::group_heading(item).is_none() && !part {
+                return None;
+            }
+            let theme = look.theme;
+            let mut row = Row::default();
+            if part {
+                row.put(format!("   {}", item.title), fg(theme.dim));
+            } else {
+                let folded = history::folded(item);
+                row.put(if folded { " ▸ " } else { " ▾ " }, fg(theme.dim))
+                    .put(item.title.to_uppercase(), super::render::bold(theme.dim));
+            }
+            // Under a filter its rows are the matches, not its count.
+            if !history::under_filter(item) {
+                let count = item.data.get("count").and_then(serde_json::Value::as_u64);
+                row.put(format!(" {}", count.unwrap_or(0)), fg(theme.faint));
+            }
+            if history::folded(item) {
+                row.put("   folded", fg(theme.faint));
+            }
+            Some(row)
+        }))
+    }
+
+    /// What a kept notification led to and whether the sidebar still shows
+    /// it.
+    fn row_detail(&self, item: &Item) -> Option<String> {
+        let (sidebar, led_to) = history::notice_of(item)?;
+        let said: Vec<_> = [led_to, sidebar]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
+        Some(said.join(" · "))
+    }
+
     /// The rows in place of the list's even with none.
     fn rows_when_empty(&self) -> bool {
         true

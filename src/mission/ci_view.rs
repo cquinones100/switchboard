@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::choices::{Choice, Ctx, Do, Work, choice, pr_places, text};
 use super::mission_view::{Asking, Canvas, MissionView};
 use super::render::{About, RED, Row, SIDE_AT, bold, fg, lit, pane_bar, side_hits};
+use super::view_acts::{Facts, Whole};
 use super::views::{self, Group, View, ViewId};
 use super::{Focus, HitBox, Mission, Spot};
 use crate::items::{Item, ViewData};
@@ -30,6 +31,16 @@ pub const ID: ViewId = ViewId::new("ci");
 pub struct CiView;
 
 impl MissionView for CiView {
+    fn whole_acts(&self, _items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
+        if !f.github {
+            return Vec::new();
+        }
+        vec![(
+            "Read CI again now".to_string(),
+            Whole::Refresh(crate::sources::CI),
+        )]
+    }
+
     fn id(&self) -> ViewId {
         ID
     }

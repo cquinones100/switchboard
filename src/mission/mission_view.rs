@@ -63,6 +63,17 @@ impl Default for Hints {
     }
 }
 
+/// How a row of the plain list a view draws itself looks: its name's
+/// style (bright while chosen), the theme and whether chips draw caps.
+pub struct RowLook<'a> {
+    pub name: ratatui::style::Style,
+    pub theme: &'a crate::ui::Theme,
+    pub caps: bool,
+}
+
+/// A view's own rows of the plain list (`MissionView::list_rows`).
+pub type ListRows = Box<dyn Fn(&Item, &RowLook<'_>) -> Option<super::render::Row>>;
+
 /// What mission control gathers its views for: a picker's (M-j's, M-o's),
 /// the views a client keeps while it shows them, and the Notifications
 /// view's look.
@@ -390,6 +401,26 @@ pub trait MissionView: Sync {
     fn row_when(&self, _item: &Item, _now: &jiff::Zoned, _cols: usize) -> Option<String> {
         None
     }
+    /// How it draws the rows of the plain list it lays out its own way
+    /// (Notifications' headings, the Keys view's keys, Settings' values),
+    /// worked out once over the rows `shown` in `cols`; a row it gives no
+    /// `Row` for is drawn as the list draws one.
+    fn list_rows(&self, _shown: &[&Item], _cols: usize) -> Option<ListRows> {
+        None
+    }
+    /// What a row of its plain list says after its title, where not its
+    /// detail.
+    fn row_detail(&self, _item: &Item) -> Option<String> {
+        None
+    }
+    /// How many keycaps of its own it shows over its rows (the
+    /// Notifications view's kinds), keyed from 1, each a Tab stop and a
+    /// click (`Spot::Kind`).
+    fn keycaps(&self, _m: &Mission) -> usize {
+        0
+    }
+    /// What pressing its keycap `key` does.
+    fn press_keycap(&self, _m: &mut Mission, _key: usize) {}
     /// Whether `rows_in_list` draws its rows even with none.
     fn rows_when_empty(&self) -> bool {
         false
@@ -449,6 +480,18 @@ pub trait MissionView: Sync {
     /// What an option of an item's menu does (`Do::View`), with what to
     /// say after.
     fn act(&self, s: &mut Server, client: ClientId, item: &str, act: &str) -> Option<String>;
+    /// What its `m` menu does over all it shows (`items` all it holds,
+    /// `shown` what it shows now), first in the menu, each of the actions
+    /// every view shares (`view_acts::Whole`), with what the server knows
+    /// beyond the view.
+    fn whole_acts(
+        &self,
+        _items: &[Item],
+        _shown: &[Item],
+        _f: &super::view_acts::Facts,
+    ) -> Vec<(String, super::view_acts::Whole)> {
+        Vec::new()
+    }
     /// Its own options in its `m` menu: each label and what it does.
     fn view_acts(&self, _s: &Server, _m: &Mission) -> Vec<(String, &'static str)> {
         Vec::new()

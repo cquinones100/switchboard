@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::choices::{Choice, Ctx, Do, choice, target_choices};
 use super::mission_view::{Asking, Canvas, MissionView};
+use super::view_acts::{Facts, Whole};
 use super::views::{self, Folds, Group, Scope, View, ViewId};
 use super::{Mission, MissionEvent};
 use crate::items::{Item, Target, ViewData};
@@ -31,6 +32,11 @@ pub const ID: ViewId = ViewId::new("work-map");
 pub struct WorkMapView;
 
 impl MissionView for WorkMapView {
+    /// The Tabs view's.
+    fn whole_acts(&self, _items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
+        super::tabs_view::whole_acts(f)
+    }
+
     fn id(&self) -> ViewId {
         ID
     }

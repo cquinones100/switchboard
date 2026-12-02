@@ -12,6 +12,7 @@ use ratatui::text::Span;
 
 use super::render::*;
 use super::tab_card::*;
+use super::view_acts::{Facts, Whole};
 use super::{HitBox, Mission, Spot};
 use crate::sidebar::model::{self, Rules, TabModel};
 use crate::sidebar::render::Line;
@@ -791,6 +792,25 @@ pub(crate) fn repos_label_chosen(m: &Mission) -> bool {
                     == crate::sidebar::model::Stage::OtherRepos
         })
     })
+}
+
+/// What the Tabs view's `m` menu does over every tab: the merged ones
+/// closed, and the next that needs you.
+pub(crate) fn whole_acts(f: &Facts) -> Vec<(String, Whole)> {
+    let mut out = Vec::new();
+    if !f.merged.is_empty() {
+        out.push((
+            "Close every merged tab…".to_string(),
+            Whole::Do(super::choices::Do::CloseMerged(f.merged.clone())),
+        ));
+    }
+    out.push((
+        "Go to the next tab that needs you".to_string(),
+        Whole::Do(super::choices::Do::Press(
+            crate::mux::keys::Action::NextNeedsYou,
+        )),
+    ));
+    out
 }
 
 #[cfg(test)]
