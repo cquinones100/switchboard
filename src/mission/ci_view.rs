@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 use serde_json::Value;
 
-use super::choices::{Choice, Ctx, Do, Work, add_hand_offs, choice, handoff, pr_places, text};
+use super::choices::{Choice, Ctx, Do, Work, choice, pr_places, text};
 use super::mission_view::{Asking, Canvas, MissionView};
 use super::render::{About, RED, Row, SIDE_AT, bold, fg, lit, pane_bar, side_hits};
 use super::views::{self, Group, View, ViewId};
@@ -227,7 +227,6 @@ impl MissionView for CiView {
             ));
             out.push(choice('y', "Copy its link", Do::Copy(url)));
         }
-        add_hand_offs(&mut out, handoff("ci", item, ctx), ctx);
         out
     }
 

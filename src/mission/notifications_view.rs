@@ -819,7 +819,7 @@ impl Server {
         }
         let (source, _) = choices::notice_of(item);
         let service = match source.as_str() {
-            "prs" | "ci" => Some(settings::Key::GITHUB),
+            "prs" => Some(settings::Key::GITHUB),
             "inbox" => Some(settings::Key::LINEAR),
             _ => None,
         };
@@ -939,12 +939,12 @@ impl Server {
     }
 
     /// Whether a kept notification's service is turned off (`github` for
-    /// a PR's news and a failing default branch, `linear` for the Inbox),
+    /// a PR's news, `linear` for the Inbox),
     /// saying so: its choices would reach it.
     fn notice_service_off(&mut self, client: ClientId, item: &Item) -> bool {
         let (source, _) = choices::notice_of(item);
         let (key, name) = match source.as_str() {
-            "prs" | "ci" => (settings::Key::GITHUB, "GitHub"),
+            "prs" => (settings::Key::GITHUB, "GitHub"),
             "inbox" => (settings::Key::LINEAR, "Linear"),
             _ => return false,
         };

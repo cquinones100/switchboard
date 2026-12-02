@@ -291,7 +291,7 @@ fn slack_who(item: &Item) -> String {
 /// you (its name and path alone, since a note's words stay on the
 /// computer), and anything else by its title, words and link. A suggestion
 /// has none, and neither has a PR's CI, which has its CI loop.
-pub(crate) fn handoff(source: &str, item: &Item, ctx: &Ctx<'_>) -> Option<Handoff> {
+pub(crate) fn handoff(source: &str, item: &Item) -> Option<Handoff> {
     let link = match &item.target {
         Target::Url(u) => u.clone(),
         _ => String::new(),
@@ -1159,11 +1159,6 @@ mod tests {
                 "{view:?}"
             );
         }
-        let main = main_failing();
-        assert_eq!(
-            handed(&item_choices(&crate::mission::ci_view::ID, &main, &[], &c)).len(),
-            3
-        );
         // With `send_to_tab_submits` off, "Send it to a tab" pastes alone.
         c.to_tab_submits = false;
         for (view, item) in shown {
@@ -1193,7 +1188,6 @@ mod tests {
                 assert!(left.is_empty(), "{view:?}");
             }
         }
-        assert!(handed(&item_choices(&crate::mission::ci_view::ID, &main, &[], &c)).is_empty());
         let note = Item::new("new-notes\tnote:/n/A.md", "A").data(json!({ "path": "/n/A.md" }));
         assert!(handed(&notice_choices(&note, &[], &c)).is_empty());
     }

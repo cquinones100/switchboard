@@ -282,8 +282,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(&of(Some(&crate::mission::ci_view::ID), &ci, &ci, &f)),
-            ["Read CI again now", "Re-run main's failed jobs…"]
+            labels(&of(Some(&crate::mission::ci_view::ID), &[], &[], &f)),
+            ["Read CI again now"]
         );
         let landing = [Item::new("q", "q")
             .data(json!({ "queue": { "queueUrl": "https://github.com/acme/app/queue/main" } }))];
@@ -326,7 +326,7 @@ mod tests {
             crate::mission::landing_view::ID,
             crate::mission::board_view::TICKETS,
         ] {
-            let items = [main_ci("acme/app", "77"), ticket()];
+            let items = [ticket()];
             assert!(
                 of(Some(&id), &items, &items, &f).is_empty(),
                 "{id:?}: {:?}",
@@ -380,34 +380,6 @@ mod tests {
         let list = of(Some(&crate::day::slack_view::ID), &[], &[], &f);
         assert_eq!(labels(&list), ["Check Slack again"]);
         assert_eq!(list[0].1, Whole::CheckSlack { down: true });
-    }
-
-    #[test]
-    fn re_running_main_names_each_failing_run_once() {
-        let items = [
-            main_ci("acme/app", "77"),
-            main_ci("acme/app", "77"),
-            main_ci("acme/lib", "9"),
-            Item::new("pr", "a PR").data(json!({ "ci": { "checks": [{ "run": "5" }] } })),
-        ];
-        let list = of(Some(&crate::mission::ci_view::ID), &items, &items, &on());
-        assert_eq!(
-            list[1].1,
-            Whole::RerunMain(vec![
-                ("acme/app".into(), "77".into()),
-                ("acme/lib".into(), "9".into())
-            ])
-        );
-        // Nothing of main's failing: nothing to run again.
-        assert_eq!(
-            labels(&of(
-                Some(&crate::mission::ci_view::ID),
-                &items[3..],
-                &[],
-                &on()
-            )),
-            ["Read CI again now"]
-        );
     }
 
     #[test]

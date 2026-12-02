@@ -232,7 +232,7 @@ impl MissionView for CalendarView {
                 ));
             }
         }
-        add_hand_offs(&mut out, handoff("meeting", item, ctx), ctx);
+        add_hand_offs(&mut out, handoff("meeting", item), ctx);
         out
     }
 

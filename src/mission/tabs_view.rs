@@ -900,7 +900,6 @@ mod tests {
         landing.landing = Some(crate::facts::Landing {
             holding: false,
             line: 2,
-            method: crate::facts::Method::Direct,
         });
         let mut m = mission(vec![asks, working, other, idle, landing], Vec::new());
         m.snap.screens.insert(
@@ -1069,7 +1068,7 @@ mod tests {
         assert!(landing > foot);
         assert!(text[landing + 1].contains("landing one"));
         assert!(
-            text[landing + 1].contains("2nd in line to land"),
+            text[landing + 1].contains("2nd in line to merge"),
             "{text:#?}"
         );
         let idle = row("IDLE");
@@ -1503,7 +1502,6 @@ mod tests {
                 t.landing = Some(crate::facts::Landing {
                     holding: n == 1,
                     line: n,
-                    method: crate::facts::Method::Pr,
                 });
                 t.way = Some(crate::repos::Way::SwitchboardQueue);
                 t

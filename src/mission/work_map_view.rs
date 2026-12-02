@@ -273,15 +273,8 @@ impl Server {
             let mut landings = std::collections::HashMap::new();
             for main in heads {
                 // How it lands, as repos.json sets it.
-                let lands = crate::repos::lands_known(&main).map(|way| match way {
-                    crate::repos::Way::Direct => {
-                        let default = crate::tabs::git::locate(&main)
-                            .and_then(|p| crate::tabs::git::default_branch(&p.common_dir))
-                            .unwrap_or_else(|| "main".into());
-                        format!("lands straight on {default}")
-                    }
-                    way => format!("lands through a PR, by {}", way.label()),
-                });
+                let lands = crate::repos::lands_known(&main)
+                    .map(|way| format!("lands through a PR, by {}", way.label()));
                 if let Some(lands) = lands {
                     landings.insert(main, lands);
                 }

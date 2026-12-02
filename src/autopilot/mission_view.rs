@@ -167,7 +167,7 @@ impl MissionView for AutopilotView {
 
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
         let mut out = pilot_choices(item, ctx);
-        add_hand_offs(&mut out, handoff("autopilot", item, ctx), ctx);
+        add_hand_offs(&mut out, handoff("autopilot", item), ctx);
         out
     }
 

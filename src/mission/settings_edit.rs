@@ -88,7 +88,7 @@ impl Server {
         } else if item.data.get("own").is_some() {
             self.change_own(client, m, item);
         } else if item.data.get("repo_setting").is_some() {
-            self.change_repo(client, m, item);
+            self.change_repo(client, item);
         }
     }
 
@@ -372,10 +372,10 @@ impl Server {
 
     /// Enter on a repository's row in Settings' Repositories: the way its
     /// work lands from the menu of ways (`choose_way`), where its work is
-    /// kept, its review and where its tests run from a menu each, squash on or off, and a command typed in, written to
+    /// kept from a menu, and a label or check typed in, written to
     /// ~/.config/switchboard/repos.json (`repos::set_repo`), as the daemon's
     /// `changeRepo` did.
-    fn change_repo(&mut self, client: ClientId, m: &mut Mission, item: &Item) {
+    fn change_repo(&mut self, client: ClientId, item: &Item) {
         let r = &item.data["repo_setting"];
         let repo = r["repo"].as_str().unwrap_or("").to_string();
         let field = r["field"].as_str().unwrap_or("").to_string();
@@ -423,32 +423,19 @@ impl Server {
                 name,
                 now.as_str().and_then(crate::repos::Way::parse),
             ),
-            field @ ("tickets" | "review" | "testIn") => {
-                let options: Vec<(&str, &str)> = match field {
-                    "tickets" => std::iter::once((
-                        "unset",
-                        "Not set: /shape, wt <number>, M-i and autopilot refuse",
-                    ))
-                    .chain(crate::tickets::Kept::all().map(|k| (k.key(), k.label())))
-                    .collect(),
-                    "testIn" => vec![
-                        ("here", "Here, in the worktree"),
-                        ("ci", "In CI, on a ci/ branch of the landing's own"),
-                    ],
-                    _ => crate::repos::REVIEWS.iter().map(|r| (*r, *r)).collect(),
-                };
+            "tickets" => {
+                let options: Vec<(&str, &str)> = std::iter::once((
+                    "unset",
+                    "Not set: /shape, wt <number>, M-i and autopilot refuse",
+                ))
+                .chain(crate::tickets::Kept::all().map(|k| (k.key(), k.label())))
+                .collect();
                 let at = options
                     .iter()
                     .position(|(v, _)| now.as_str() == Some(v))
                     .unwrap_or(0);
                 let values: Vec<String> = options.iter().map(|(v, _)| v.to_string()).collect();
-                let title = if field == "tickets" {
-                    format!("{name}: where its work is kept")
-                } else if field == "testIn" {
-                    format!("{name}: where the tests run")
-                } else {
-                    format!("{name}: the review before the push")
-                };
+                let title = format!("{name}: where its work is kept");
                 let menu = Menu::new(
                     title,
                     options.iter().map(|(_, l)| MenuOption::new(*l)).collect(),
@@ -460,18 +447,6 @@ impl Server {
                     }
                 });
             }
-            "squash" => {
-                let on = now.as_bool().unwrap_or(true);
-                let said = match crate::repos::set_repo(&name, "squash", Value::Bool(!on)) {
-                    Ok(()) => format!(
-                        "Saved {name}'s squash in {}",
-                        crate::files::shown("repos.json")
-                    ),
-                    Err(e) => format!("Not saved: {e}"),
-                };
-                self.mission.own = None;
-                m.note = Some(said);
-            }
             field => {
                 let title = match field {
                     "issueLabel" => format!("{name}: the label autopilot takes issues by"),
@@ -479,10 +454,7 @@ impl Server {
                     "serviceComment" => {
                         format!("{name}: the comment that hands a PR to the service")
                     }
-                    "serviceCheck" => format!("{name}: the check the service reports"),
-                    "test" => format!("{name}: the tests"),
-                    "afterRebase" => format!("{name}: the check after a clean rebase"),
-                    _ => format!("{name}: the command before the push"),
+                    _ => format!("{name}: the check the service reports"),
                 };
                 let about = if field == "issueLabel" {
                     "One GitHub label, with no quotes; empty for none, so autopilot takes no issues."
@@ -490,10 +462,8 @@ impl Server {
                     "The one GitHub label the service merges a PR by; empty for none."
                 } else if field == "serviceComment" {
                     "One comment, such as a bot's /merge, posted on a PR to hand it to the service; empty for none."
-                } else if field == "serviceCheck" {
-                    "The name of the check the service reports on a PR; empty for none."
                 } else {
-                    "A shell command run in the worktree; empty for none."
+                    "The name of the check the service reports on a PR; empty for none."
                 };
                 let ask = Ask::new(title, about)
                     .text(now.as_str().unwrap_or("").to_string())
@@ -560,7 +530,7 @@ impl Server {
                     .as_deref()
                     .is_some_and(|n| n.eq_ignore_ascii_case(&repo))
             })
-            .map(|r| usize::from(r.holder.is_some()) + r.waiting.len() + r.prs.prs.len())
+            .map(|r| r.prs.prs.len())
             .sum::<usize>();
         let foot = match (set, landing_now) {
             (Some(way), n) if n > 0 => format!(
