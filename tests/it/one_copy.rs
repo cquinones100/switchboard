@@ -328,15 +328,19 @@ fn part_actions(files: &[(String, String)]) -> Vec<String> {
 }
 
 /// The server's file when its one `Event::Tick` arm (any `Event::Tick` but
-/// one sent) does more than call `parts_tick`, comments (nested too) and
-/// whitespace aside.
+/// one sent) does more than call `parts_tick`, comments (nested too, and
+/// none inside a string) and whitespace aside.
 fn tick_calls(files: &[(String, String)]) -> Vec<String> {
     let Some((name, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
         return Vec::new();
     };
     let (mut text, mut nested, mut chars) = (String::new(), 0, text.chars().peekable());
+    let mut quoted = false;
     while let Some(c) = chars.next() {
         match (c, chars.peek()) {
+            ('"', _) if nested == 0 => (quoted, _) = (!quoted, text.push(c)),
+            ('\\', Some(_)) if quoted => text.extend([c, chars.next().unwrap()]),
+            _ if quoted => text.push(c),
             ('/', Some('*')) => nested += usize::from(chars.next().is_some()),
             ('*', Some('/')) if nested > 0 => nested -= usize::from(chars.next().is_some()),
             ('/', Some('/')) if nested == 0 => while chars.next_if(|&c| c != '\n').is_some() {},
@@ -581,7 +585,7 @@ fn a_new_copy_fails() {
     assert_eq!(tick_calls(&files), ["src/mux/server.rs"]);
     let arm = |arm: &str| {
         let server = format!(
-            "/* /**/ Event::Tick => self.parts_tick(), */\nEvent::Tick /* each */ => {arm}\nQuit => x,"
+            "/* /**/ Event::Tick => self.parts_tick(), */ \"a/* \\\" b\"\nEvent::Tick /* each */ => {arm}\nQuit => x,"
         );
         tick_calls(&[("src/mux/server.rs".to_string(), server)])
     };
