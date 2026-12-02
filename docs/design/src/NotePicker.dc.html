@@ -146,9 +146,9 @@ T(36, 7, '⏺ About five commits are still unported. GitHub counts our main as 2
 T(36, 8, '  fork rebuilt most of them its own way.');
 T(36, 10, '  1. Land without asking, with bin/leak-check');
 T(36, 11, '  2. Uncommitted changes in M-d');
-T(36, 11, '  3. Sealed review of community PRs');
-T(36, 12, '  4. Stable note IDs');
-T(36, 13, '  5. The plan-item project skill');
+T(36, 12, '  3. Sealed review of community PRs');
+T(36, 13, '  4. Stable note IDs');
+T(36, 14, '  5. The plan-item project skill');
 fill(36, 16, 58, 1, '4'); put(36, 16, '> monitor the fork and let me know when it reaches parity', 't', '', '4');
 T(36, 18, ['⏺', 'g'], ' ', ['Monitor', 't', 'b'], '(Rust port fork reaching feature parity)');
 T(36, 19, ['  ⎿  Monitor started (task bwil573qd, expires in 30m)', 'd']);
@@ -168,8 +168,8 @@ tint(35, 159, 1, 'D1');
 {
 // M-e IN A TAB WITH NO NOTE: "Which note is this tab's?" Every note, the most recently changed first, each with how long
 // ago it changed at the right. Above them, under SUGGESTED, at most three the tab is likely about (the note last shown
-// beside it, then notes naming its ticket or PR, sharing words with its name, or naming its repository), so Enter takes
-// the first; each is in its place below too. Keep whatever is open is last. The labels are never stopped on.
+// beside it, then notes naming its ticket or PR, sharing words with its name, or naming its repository), reached
+// with Down past the labels; each is in its place below too. Keep whatever is open is last. The labels are never stopped on.
 // First of all, under NEW NOTE and chosen as the list opens, a row naming a note for the tab (its name as the title shows
 // it, the PR number, a leading # and what a file name can't hold left out): Enter on it writes that note in the notes
 // directory's top folder, its first line # and the name, links it to the tab and brings Notes beside the tab on it. When
@@ -221,7 +221,7 @@ const hit = (x, y, from, n, bg) => { for (let i = 0; i < n; i++) { const c = g[y
 noteRow(X, W, 11, 'Standup notes from the spring', '12m'); hit(X + 4, 11, 0, 7, 'E');
 noteRow(X, W, 12, 'Standup', '3mo'); hit(X + 4, 12, 0, 7, 'E');
 noteRow(X, W, 13, 'Sprint tasks and dev updates', '1h');
-for (const i of [0, 5, 8, 13, 15, 21, 22]) hit(X + 4, 13, i, 1, 'E');
+for (const i of [0, 5, 8, 14, 15, 21, 22]) hit(X + 4, 13, i, 1, 'E');
 T(X + 2, 24, ['Typed: no suggestions. Newest first among the names', 'd', '', 'E']);
 T(X + 2, 25, ['holding standup as written; a name matched only by', 'd', '', 'E']);
 T(X + 2, 26, ['scattered letters comes after them, however new.', 'd', '', 'E']);
