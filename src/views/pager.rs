@@ -1202,6 +1202,15 @@ impl Pager {
             let back = key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT);
             return self.next_box(!back);
         }
+        // A follower with no boxes: Tab opens its menu of reading it again.
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            && self.boxes.is_empty()
+            && vim_idle
+            && !matches!(self.content, Content::Board(_))
+            && self.follower_hint().is_some()
+        {
+            return self.open_menu(None);
+        }
         if key.code == KeyCode::Enter
             && !self.has_cursor()
             && let Some(at) = self.enter_box()

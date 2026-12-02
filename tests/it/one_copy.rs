@@ -152,7 +152,7 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("src/sidebar/serve.rs", 3604),
     ("src/ui/images.rs", 1640),
     ("src/ui/serve.rs", 2195),
-    ("src/views/pager.rs", 2412),
+    ("src/views/pager.rs", 2421),
     ("src/views/serve.rs", 2300),
     ("src/work/serve.rs", 2109),
 ];

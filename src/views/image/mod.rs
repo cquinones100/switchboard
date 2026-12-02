@@ -363,7 +363,11 @@ impl App {
                     self.said = if drawing.loaded { "" } else { NO_CDN }.into();
                 }
             }
-            Err(e) if self.shots.is_empty() => return self.fail(&e),
+            // Nothing drawn: r and a reread read and draw it again.
+            Err(e) if self.shots.is_empty() => {
+                (self.unread, self.complete) = (true, false);
+                return self.fail(&e);
+            }
             Err(e) => {
                 // The pages shown are an older text's: the next read draws
                 // them again, even when its text is the same.
