@@ -370,7 +370,10 @@ impl App {
                 if std::mem::take(&mut self.again) {
                     return self.lay_out();
                 }
-                return self.fail(&e);
+                // A read's failure said meanwhile, under no page, is said too.
+                let read = std::mem::take(&mut self.said);
+                let read = read.starts_with(READ_FAILED).then(|| format!("{read}. "));
+                return self.fail(&format!("{}{e}", read.unwrap_or_default()));
             }
             Err(e) => {
                 // The pages shown are an older text's: the next read draws
@@ -555,11 +558,24 @@ impl App {
         if matches!(code, KeyCode::Char('q') | KeyCode::Esc) || ctrl_c {
             return false;
         }
-        // r while the pages are drawn too, the first among them: the reader
-        // takes it after.
-        if code == KeyCode::Char('r') {
-            self.read_again(true);
-            return true;
+        // r, and the footer's read again by Tab and Enter, while the pages
+        // are drawn too, the first among them: the reader takes it after.
+        let control = self.again_at.is_some();
+        match code {
+            KeyCode::Char('r') => {
+                self.read_again(true);
+                return true;
+            }
+            KeyCode::Enter if self.chosen && control => {
+                self.read_again(true);
+                return true;
+            }
+            KeyCode::Tab | KeyCode::BackTab if control => {
+                self.chosen = !self.chosen;
+                self.draw();
+                return true;
+            }
+            _ => {}
         }
         if self.busy || self.shots.is_empty() {
             return true;
@@ -572,14 +588,6 @@ impl App {
             _ if let Some(by) = moved => self.at = self.at.saturating_add_signed(by).min(last),
             KeyCode::Char(' ') | KeyCode::PageDown => self.at = (self.at + 1).min(last),
             KeyCode::Char('b') | KeyCode::PageUp => self.at = self.at.saturating_sub(1),
-            // Tab chooses the footer's "r: read again", Enter presses it.
-            KeyCode::Tab | KeyCode::BackTab if self.again_at.is_some() => {
-                self.chosen = !self.chosen
-            }
-            KeyCode::Enter if self.chosen && self.again_at.is_some() => {
-                self.read_again(true);
-                return true;
-            }
             _ => return true,
         }
         self.draw();

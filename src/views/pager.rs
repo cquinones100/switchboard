@@ -348,10 +348,14 @@ impl Pager {
             Update::Show(content) => {
                 if !matches!(content, Content::Failed(_)) {
                     self.read_at = Some(now);
+                    self.clear_failed_read();
                 }
                 self.set_content(content);
             }
-            Update::Same => self.read_at = Some(now),
+            Update::Same => {
+                self.read_at = Some(now);
+                self.clear_failed_read();
+            }
             Update::Kept(why) if self.asked => {
                 self.note = Some(format!("Couldn't read it again: {why}"));
             }
@@ -364,6 +368,17 @@ impl Pager {
             }
         }
         self.asked = false;
+    }
+
+    /// A read's failure said goes once a later read succeeds.
+    fn clear_failed_read(&mut self) {
+        if self
+            .note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Couldn't read it again"))
+        {
+            self.note = None;
+        }
     }
 
     /// The columns the prompt line's keys have: the pane's, less how old
