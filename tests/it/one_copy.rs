@@ -336,9 +336,23 @@ fn tick_calls(files: &[(String, String)]) -> Vec<String> {
         return Vec::new();
     };
     let arm = text[start + "Event::Tick =>".len()..].trim_start();
-    // An arm of one expression ends at its comma, a block at its brace.
+    // An arm of one expression ends at its first comma outside brackets,
+    // comments aside, a block at its brace.
     let Some(body) = arm.strip_prefix('{') else {
-        return calls_but_parts_tick(&arm[..arm.find(",\n").unwrap_or(arm.len())]);
+        let arm = Regex::new(r"//[^\n]*").unwrap().replace_all(arm, "");
+        let mut depth = 0;
+        let end = arm
+            .char_indices()
+            .find(|&(_, c)| {
+                depth += match c {
+                    '(' | '[' | '{' => 1,
+                    ')' | ']' | '}' => -1,
+                    _ => 0,
+                };
+                c == ',' && depth == 0
+            })
+            .map_or(arm.len(), |(i, _)| i);
+        return calls_but_parts_tick(&arm[..end]);
     };
     let mut depth = 1;
     let end = body
@@ -587,6 +601,17 @@ fn a_new_copy_fails() {
     assert_eq!(
         tick_calls(&files),
         ["self.thing_tick()", "other::tick(self)"]
+    );
+    let one_expression = |arm: &str| {
+        let server = format!(
+            "match event {{\n    Event::Tick => {arm}\n    Event::Quit => self.quit(),\n}}"
+        );
+        tick_calls(&[("src/mux/server.rs".to_string(), server)])
+    };
+    assert!(one_expression("self.parts_tick(), // the parts").is_empty());
+    assert_eq!(
+        one_expression("self.thing_tick(), // the thing"),
+        ["self.thing_tick()"]
     );
     assert_eq!(
         time_formatters(&files),
