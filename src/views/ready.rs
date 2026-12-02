@@ -747,13 +747,18 @@ async fn failing_text(repo: &github::Repo, of: &str, contexts: &Value, complete:
                 "M-v failing log",
             )
             .await;
-            if let Ok(Value::String(log)) = log {
-                let lines: Vec<&str> = log.lines().collect();
-                let tail: Vec<String> = lines[lines.len().saturating_sub(25)..]
-                    .iter()
-                    .map(|l| STAMP.replace(l, "").into_owned())
-                    .collect();
-                out.push_str(&format!("```\n{}\n```\n\n", tail.join("\n")));
+            match log {
+                Ok(Value::String(log)) => {
+                    let lines: Vec<&str> = log.lines().collect();
+                    let tail: Vec<String> = lines[lines.len().saturating_sub(25)..]
+                        .iter()
+                        .map(|l| STAMP.replace(l, "").into_owned())
+                        .collect();
+                    out.push_str(&format!("```\n{}\n```\n\n", tail.join("\n")));
+                }
+                // Said, so a read again that lost the log doesn't hide it.
+                Err(e) => out.push_str(&format!("_Couldn't read its log: {e}_\n\n")),
+                Ok(_) => {}
             }
         }
     }

@@ -39,7 +39,8 @@ use super::server::Server;
 /// kitty's graphics commands to the terminal (`@allow_passthrough`), and the
 /// mouse pointer's shape an app names over its pane (`@pointer`,
 /// crates/ui/src/pointer.rs), and a ticket view's mark and the ticket it
-/// reads (`@ticket_view`, `@ticket_view_id`, which M-l opens), and a link
+/// reads (`@ticket_view`, `@ticket_view_id`, which M-l opens), the PR
+/// view's (`@pr_view`), and a link
 /// view's mark and link (`@link_view`, `@link_url`), and a view's following
 /// (`@view_follows`, src/views/again.rs). They go
 /// when the program does: at a respawn, and when a restart brings the pane
@@ -54,6 +55,7 @@ pub const PROGRAM_MARKS: &[&str] = &[
     "@resize_keys",
     crate::views::TICKET_ID,
     crate::views::TICKET_VIEW,
+    crate::views::PR_VIEW,
     crate::views::LINK_VIEW,
     crate::views::LINK_URL,
     crate::views::VIEW_FOLLOWS,

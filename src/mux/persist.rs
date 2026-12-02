@@ -1358,6 +1358,7 @@ fn restore_tab(
             let program = pane.command.as_ref().and_then(|a| a.get(1));
             let relaunched = command_line(pane).is_some() && pane.claude.is_none();
             let view_again = relaunched && program.is_some_and(|c| c == "ticket-view");
+            let pr_again = relaunched && program.is_some_and(|c| c == "pr-view");
             let follows_again =
                 relaunched && program.is_some_and(|c| c == "ticket-view" || c == "pr-view");
             slot.opts = pane
@@ -1367,7 +1368,8 @@ fn restore_tab(
                     let kept = (view_again
                         && [crate::views::TICKET_VIEW, crate::views::TICKET_ID]
                             .contains(&name.as_str()))
-                        || (follows_again && name.as_str() == crate::views::VIEW_FOLLOWS);
+                        || (follows_again && name.as_str() == crate::views::VIEW_FOLLOWS)
+                        || (pr_again && name.as_str() == crate::views::PR_VIEW);
                     kept || (!super::respawn::PROGRAM_MARKS.contains(&name.as_str())
                         && !TOOL_MARKS.contains(&name.as_str()))
                 })

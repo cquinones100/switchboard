@@ -136,22 +136,27 @@ fn cache_file(asked: &Asked) -> Option<PathBuf> {
 }
 
 /// The PR or ticket read anew, or why it can't be, in words for the person,
-/// with what to read the next time: a branch's PR by the number found.
-async fn fetch(asked: &Asked) -> Result<(Parts, Asked), String> {
+/// with what to read the next time: a branch's PR by the number found, kept
+/// even when its description then can't be read.
+async fn fetch(asked: &Asked) -> (Result<Parts, String>, Asked) {
+    let Asked::Pr(dir) = asked else {
+        return (read(asked).await, asked.clone());
+    };
+    let found = match github::branch_pr(dir, SOURCE).await {
+        Ok(Some((repo, pr))) => Asked::Numbered {
+            repo,
+            number: pr.number,
+        },
+        Ok(None) => return (Err("No PR for this branch.".into()), asked.clone()),
+        Err(e) => return (Err(e.to_string()), asked.clone()),
+    };
+    (read(&found).await, found)
+}
+
+/// The PR by its number or the ticket read anew, or why it can't be.
+async fn read(asked: &Asked) -> Result<Parts, String> {
     match asked {
-        Asked::Pr(dir) => {
-            let found = github::branch_pr(dir, SOURCE)
-                .await
-                .map_err(|e| e.to_string())?;
-            let Some((repo, pr)) = found else {
-                return Err("No PR for this branch.".into());
-            };
-            let numbered = Asked::Numbered {
-                repo,
-                number: pr.number,
-            };
-            Box::pin(fetch(&numbered)).await
-        }
+        Asked::Pr(_) => Err("No PR for this branch.".into()),
         Asked::Numbered { repo, number } => {
             let full = github::rest_rendered(
                 &format!("repos/{}/{}/pulls/{number}", repo.owner, repo.name),
@@ -159,7 +164,7 @@ async fn fetch(asked: &Asked) -> Result<(Parts, Asked), String> {
             )
             .await
             .map_err(|e| format!("Couldn't read the description as GitHub renders it: {e}"))?;
-            Ok((page::pr_parts(&full), asked.clone()))
+            Ok(page::pr_parts(&full))
         }
         Asked::Ticket(id) => {
             let data = linear::graphql(page::TICKET_QUERY, json!({ "id": id }), SOURCE)
@@ -167,7 +172,7 @@ async fn fetch(asked: &Asked) -> Result<(Parts, Asked), String> {
                 .map_err(|e| format!("Couldn't read {id} from Linear: {e}"))?;
             data.get("issue")
                 .filter(|i| i.is_object())
-                .map(|issue| (page::ticket_parts(issue), asked.clone()))
+                .map(page::ticket_parts)
                 .ok_or_else(|| format!("Linear has no ticket {id}."))
         }
     }
@@ -221,7 +226,7 @@ pub fn page_bytes(shot: &Shot, cols: u16, id: u32, ids: [u32; 2]) -> String {
 enum Msg {
     /// A read, and whether it was asked for (r, a click, `reread`), which
     /// says why when it fails.
-    Fresh(Result<(Parts, Asked), String>, bool),
+    Fresh((Result<Parts, String>, Asked), bool),
     Laid(u64, Result<Drawing, String>),
 }
 
@@ -368,13 +373,14 @@ impl App {
     /// The PR or ticket read anew: kept even when it shows the same, for
     /// its pictures' fresh signatures, and drawn again when it changed, or
     /// when something the pages shown loaded had failed.
-    fn fresh(&mut self, result: Result<(Parts, Asked), String>, asked: bool) {
+    fn fresh(&mut self, (result, next): (Result<Parts, String>, Asked), asked: bool) {
         if asked {
             self.said.clear();
         }
+        // The PR found stays what is read, however its description read.
+        self.asked = next;
         match result {
-            Ok((parts, next)) => {
-                self.asked = next;
+            Ok(parts) => {
                 // A read that failed with nothing shown gives way to this.
                 if std::mem::take(&mut self.unread) {
                     self.failed = None;
@@ -407,6 +413,8 @@ impl App {
                 self.fail(&e)
             }
             Err(e) if asked => {
+                // The service's words, without what the terminal would act on.
+                let e: String = e.chars().filter(|c| !c.is_control()).collect();
                 self.said = format!("Couldn't read it again: {e}");
                 self.draw();
             }
@@ -458,9 +466,10 @@ impl App {
             .is_some_and(|(from, to)| row == self.view.rows && (from..to).contains(&col))
     }
 
-    /// The mouse moved: the footer's "r: read again" lit under it.
+    /// The mouse moved: the footer's "r: read again" lit under it, while
+    /// Settings' hover_highlight is on.
     fn moved(&mut self, col: u16, row: u16) {
-        let hover = self.on_again(col, row);
+        let hover = self.on_again(col, row) && settings::is_on(Key::HOVER_HIGHLIGHT);
         if hover != self.hover {
             self.hover = hover;
             self.draw();
@@ -790,8 +799,8 @@ fn dump(
     }
     let parts = match cached {
         Some(p) => p,
-        None => match util::block_on(fetch(asked)) {
-            Ok((p, _)) => p,
+        None => match util::block_on(fetch(asked)).0 {
+            Ok(p) => p,
             Err(e) => {
                 eprintln!("{e}");
                 return ExitCode::FAILURE;
