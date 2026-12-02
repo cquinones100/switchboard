@@ -327,11 +327,11 @@ fn part_actions(files: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// The statements of `Event::Tick`'s arm in the server but one `parts_tick`,
-/// comments (nested too) aside: a block ends at its brace, one expression at
-/// its first comma outside brackets (or the match's own brace).
+/// The server's file when its one `Event::Tick` arm (any `Event::Tick` but
+/// one sent) does more than call `parts_tick`, comments (nested too) and
+/// whitespace aside.
 fn tick_calls(files: &[(String, String)]) -> Vec<String> {
-    let Some((_, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
+    let Some((name, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
         return Vec::new();
     };
     let (mut text, mut nested, mut chars) = (String::new(), 0, text.chars().peekable());
@@ -340,35 +340,25 @@ fn tick_calls(files: &[(String, String)]) -> Vec<String> {
             ('/', Some('*')) => nested += usize::from(chars.next().is_some()),
             ('*', Some('/')) if nested > 0 => nested -= usize::from(chars.next().is_some()),
             ('/', Some('/')) if nested == 0 => while chars.next_if(|&c| c != '\n').is_some() {},
-            _ if nested == 0 => text.push(c),
+            _ if nested == 0 && !c.is_whitespace() => text.push(c),
             _ => {}
         }
     }
-    let Some(start) = Regex::new(r"Event::Tick\s*=>").unwrap().find(&text) else {
-        return vec!["no Event::Tick arm found".to_string()];
-    };
-    let arm = text[start.end()..].trim_start();
-    let mut depth = 0;
-    let end = arm.char_indices().find(|&(_, c)| {
-        depth += match c {
-            '(' | '[' | '{' => 1,
-            ')' | ']' | '}' => -1,
-            _ => 0,
-        };
-        depth < 0 || depth == 0 && (c == ',' || c == '}')
-    });
-    let arm = &arm[..end.map_or(arm.len(), |(i, _)| i)];
-    let statements = arm.trim_start_matches('{').split(';');
-    let mut calls: Vec<String> = statements
-        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|s| !s.is_empty())
-        .collect();
-    let ticks = calls.iter().filter(|s| *s == "self.parts_tick()").count();
-    calls.retain(|s| s != "self.parts_tick()");
-    if ticks != 1 {
-        calls.push(format!("self.parts_tick() {ticks} times"));
+    let arms = text.matches("Event::Tick").count() - text.matches("Event::Tick)").count();
+    let alone = [
+        "self.parts_tick(),",
+        "self.parts_tick()}",
+        "{self.parts_tick()}",
+        "{self.parts_tick();}",
+    ];
+    let alone = alone
+        .iter()
+        .any(|arm| text.contains(&format!("Event::Tick=>{arm}")));
+    if arms == 1 && alone {
+        Vec::new()
+    } else {
+        vec![name.clone()]
     }
-    calls
 }
 
 /// Whether a string literal is a `strftime` format for people to read: a
@@ -588,22 +578,22 @@ fn a_new_copy_fails() {
     assert_eq!(transcript_copies(&files), ["src/agent/new.rs"]);
     assert_eq!(mission_item_keys(&files), ["src/mission/new.rs new_key"]);
     assert_eq!(part_actions(&files), ["Action::Thing", "Action::Other"]);
-    assert_eq!(
-        tick_calls(&files),
-        ["self.thing_tick()", "other::tick(self)"]
-    );
+    assert_eq!(tick_calls(&files), ["src/mux/server.rs"]);
     let arm = |arm: &str| {
         let server = format!(
             "/* /**/ Event::Tick => self.parts_tick(), */\nEvent::Tick /* each */ => {arm}\nQuit => x,"
         );
         tick_calls(&[("src/mux/server.rs".to_string(), server)])
     };
-    assert!(arm("self.parts_tick() /* the parts */, // the parts").is_empty());
-    assert_eq!(
-        arm("self.thing_tick(), // the thing"),
-        ["self.thing_tick()", "self.parts_tick() 0 times"]
-    );
-    assert_eq!(arm("{}"), ["self.parts_tick() 0 times"]);
+    assert!(arm("self.parts_tick( /* the parts */ ), // the parts").is_empty());
+    assert!(arm("{ self.parts_tick(); }").is_empty());
+    for wrong in [
+        "self.thing_tick(), // the thing",
+        "{}",
+        "self.parts_tick(),\nEvent::Tick if x => y(),",
+    ] {
+        assert_eq!(arm(wrong), ["src/mux/server.rs"]);
+    }
     assert_eq!(
         time_formatters(&files),
         [
