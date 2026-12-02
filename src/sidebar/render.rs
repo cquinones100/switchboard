@@ -525,8 +525,21 @@ pub fn sidebar_lines(
         _ => false,
     };
     if !named {
-        // The ⏰ chip first, so a long repository chip never pushes it off.
-        if view.reminders > 0 {
+        // The ⏰ chip first, so a long repository chip never pushes it off;
+        // it gives way to the health light's mark where a narrow sidebar has
+        // room for only one of them, as the count and the ☕ do.
+        let chip_w: usize = kit::chip(
+            &format!("⏰ {}", view.reminders),
+            Tone::Dim,
+            view.caps,
+            theme,
+        )
+        .iter()
+        .map(|s| width(&s.content))
+        .sum();
+        let mark_w = view.health.map_or(0, |(_, n)| 2 + width(&format!("● {n}")));
+        let at: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
+        if view.reminders > 0 && (mark_w == 0 || at + chip_w + 1 + mark_w <= cols) {
             reminders_at = reminders_chip(&mut pill_row);
             pill_row.put(" ", Style::new());
         }

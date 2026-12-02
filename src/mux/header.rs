@@ -376,15 +376,17 @@ pub fn draw(
     let name_room = |right: u16| left_of(right).saturating_sub(3 + joined(&must));
     let least_facts = joined(&must) - text::width(&h.path) + text::width(&h.path).min(PATH_MIN);
     // The health light at the right end, in place of where M-a goes next,
-    // given up to two fifths of the row (board 202), and never the name's
-    // least; before the moment a tab's history shows, while it shows one.
+    // given up to two fifths of the row (board 202), and never the room
+    // the name and facts keep at their least; before the moment a tab's history shows, while it shows one.
     let health_end = viewing_at.map_or(area.right(), |at| at.saturating_sub(1));
     let health = h
         .nav
         .as_ref()
         .and_then(|n| n.health.as_ref())
         .and_then(|words| {
-            let name_least = name_x as usize + NAME_MIN.min(text::width(&h.name)) + 1;
+            // The name, the path and the state at their least keep their room.
+            let name_least =
+                name_x as usize + NAME_MIN.min(text::width(&h.name)) + 3 + least_facts + 1;
             let room = (area.width as usize * 2 / 5)
                 .max(12)
                 .min((health_end as usize).saturating_sub(name_least));

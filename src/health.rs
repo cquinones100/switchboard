@@ -271,18 +271,13 @@ impl Server {
     }
 
     /// Whether the health light's mark is a Tab stop in a session's
-    /// sidebar: while it shows on the top line (drawn there for one of the
-    /// session's clients, which a narrow sidebar's chips may leave no room
-    /// for, and select mode's chip takes), and not while a / search is typed, whose Tab steps through its
-    /// matches. It is no row of the list, so only Tab from the last stop and
+    /// sidebar: while it shows on the top line (the chips before it giving
+    /// way to it on a narrow sidebar), which select mode's chip takes, and
+    /// not while a / search is typed, whose Tab steps through its matches. It is no row of the list, so only Tab from the last stop and
     /// Shift-Tab from the first reach it; the list's own moves never do.
     pub(crate) fn sidebar_health_stop(&self, session: &str) -> bool {
         let side = self.sidebar.sides.get(session);
-        let drawn = self.sidebar.drawn.iter().any(|(id, d)| {
-            d.health_at.is_some() && self.clients.get(id).is_some_and(|c| c.session == session)
-        });
         !self.part::<Health>().problems.is_empty()
-            && drawn
             && side.is_none_or(|s| {
                 s.select.is_none() && s.filter.as_ref().is_none_or(|f| !f.is_open())
             })
