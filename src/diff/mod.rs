@@ -52,7 +52,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             DIFF,
             "Open the branch's diff against its PR's base in place of this pane, or close it",
-            "The base is the PR's base branch, else origin's default, fetched first. With Settings' \"Uncommitted changes in M-d\" on, it runs to the working tree. With nothing to show, a box says so and the pane stays.",
+            "The base is the PR's base branch, else origin's default, fetched first. It runs to the working tree. With nothing to show, a box says so and the pane stays.",
             &["git", "diff", "review"],
             Some("M-d"),
         )

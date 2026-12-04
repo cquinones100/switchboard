@@ -740,7 +740,6 @@ mod tests {
         };
         assert!(place("Reply from the Slack view") > place("Slack threads and pictures"));
         assert!(place("Slack threads and pictures") > place("Slack without a tab"));
-        assert!(!shown.contains("Highlight on hover"), "{shown}");
 
         // h and l step through the group's categories as through the rest.
         let before = side_step(&items, reply as isize, -1) as usize;

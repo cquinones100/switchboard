@@ -184,7 +184,7 @@ impl Overlay for Confirm {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let Some(drawn) = &self.drawn else {
             return Step::Same;
         };
@@ -200,7 +200,7 @@ impl Overlay for Confirm {
                 }
             }
             Hit::Outside => {
-                if draw::gesture(&mouse) == Gesture::Click && look.mouse {
+                if draw::gesture(&mouse) == Gesture::Click {
                     return Step::Close(Outcome::No);
                 }
                 None
@@ -208,11 +208,11 @@ impl Overlay for Confirm {
             _ => None,
         };
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse => match under {
+            Gesture::Click => match under {
                 Some(b) => Confirm::answer(b),
                 None => Step::Same,
             },
-            Gesture::Move if look.hover => {
+            Gesture::Move => {
                 if under == self.lit {
                     Step::Same
                 } else {

@@ -28,7 +28,7 @@ impl Part for HeaderClock {
 
     fn on_tick(&mut self, ctx: &mut dyn Ctx) {
         let minute = util::now_secs() / 60;
-        if settings::is_on(Key::TAB_AGE) && std::mem::replace(&mut self.minute, minute) != minute {
+        if std::mem::replace(&mut self.minute, minute) != minute {
             ctx.redraw_everywhere();
         }
     }

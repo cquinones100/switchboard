@@ -92,7 +92,7 @@ impl Part for Extras {
 
 impl Extras {
     /// A key before the bindings: `C-w`'s next key, Alt-arrows with
-    /// pane_arrows off, and the characters Option types where it isn't
+    /// the diff or Notes in front, and the characters Option types where it isn't
     /// Alt, which bring their tip once and go on to the pane.
     pub fn key(&mut self, ctx: &mut dyn Ctx, client: ClientId, key: Key) -> KeyFate {
         if self.nav.remove(&client) {
@@ -123,8 +123,7 @@ impl Extras {
         if arrow
             && key.mods == Mods::ALT
             && matches!(ctx.bindings().root.get(&key), Some(Action::SelectPane(_)))
-            && (is_off(settings::Key::PANE_ARROWS)
-                || Self::pane_takes_keys(ctx, client, ctx.current_pane(client), false))
+            && Self::pane_takes_keys(ctx, client, ctx.current_pane(client), false)
         {
             return KeyFate::ToPane;
         }
@@ -153,14 +152,6 @@ impl Extras {
             // Counted as the bound key it is, as the bindings count one.
             ctx.part_mut::<crate::usage::Usage>()
                 .count_key(&key.notation());
-            return KeyFate::ToPane;
-        }
-        // M-T showing the title (reopen_tab_key off) with the tab_title
-        // setting off too reaches the pane as it is.
-        let shows_title = ctx.bindings().root.get(&key).is_some_and(|a| {
-            a.clone().pressed(!is_off(settings::Key::REOPEN_TAB_KEY)) == Action::TabTitle
-        });
-        if shows_title && is_off(settings::Key::TAB_TITLE) {
             return KeyFate::ToPane;
         }
         if let KeyCode::Char(c) = key.code
@@ -290,23 +281,7 @@ impl Extras {
                 self.key_back_to_pane(ctx, client, &Action::part(name));
             }
             KEYS => ctx.open_mission(client, Opening::View("keys".into())),
-            // With the filter off, M-R is the pane's.
-            SIDEBAR_REPO if is_off(settings::Key::SIDEBAR_REPO_FILTER) => {
-                self.key_back_to_pane(ctx, client, &Action::part(name));
-            }
-            SIDEBAR_ALL if is_off(settings::Key::SIDEBAR_REPO_FILTER) => {
-                ctx.say(
-                    Some(client),
-                    "The sidebar repository filter is off in Settings (sidebar_repo_filter).",
-                );
-            }
             SIDEBAR_REPO => ctx.sidebar_pick_repo(client),
-            SIDEBAR_SELECT if is_off(settings::Key::SIDEBAR_SELECT) => {
-                ctx.say(
-                    Some(client),
-                    "Selecting several tabs is off in Settings (sidebar_select).",
-                );
-            }
             SIDEBAR_SELECT => ctx.sidebar_select_start(client),
             TAB_TRAIL => {
                 if let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) {
@@ -327,12 +302,8 @@ impl Extras {
                 ctx.say(Some(client), words);
             }
             SIDEBAR_DEFAULT_WIDTH => {
-                // A width kept with sidebar_resize off stays for when it is
-                // on again.
                 let session = ctx.clients().get(&client).map(|c| c.session.clone());
-                let words = if !settings::is_on(settings::Key::SIDEBAR_RESIZE) {
-                    "Resizing the sidebars is off in Settings (sidebar_resize)."
-                } else if session.is_some_and(|name| ctx.sidebar_set_width(&name, None)) {
+                let words = if session.is_some_and(|name| ctx.sidebar_set_width(&name, None)) {
                     "The sidebar takes the default width again."
                 } else {
                     "The sidebar already takes the default width."
@@ -502,28 +473,26 @@ impl Extras {
                 name.starts_with("switchboard")
                     || crate::util::exe().is_ok_and(|exe| exe.as_os_str() == program.as_str())
             });
-            // The diff, or Notes while Settings' notes_resize is on, with
-            // which off Notes takes the keys as no resize of its own.
+            // The diff, or Notes.
             // Notes started by its link (`notes`, src/main.rs) counts too.
             let app = args.get(1).map(String::as_str);
             let notes_link = args
                 .first()
                 .is_some_and(|p| p.rsplit('/').next() == Some("notes"));
             let notes = (ours && app == Some("notes")) || notes_link;
-            (ours && app == Some("diff")) || (notes && !is_off(settings::Key::NOTES_RESIZE))
+            (ours && app == Some("diff")) || notes
         })
     }
 
     /// C-w: the next key moves between panes, unless Vim, the diff or Notes
-    /// is in front, which takes C-w for its own windows, or the
-    /// ctrl_w_panes setting is off.
+    /// is in front, which takes C-w for its own windows.
     fn pane_nav(&mut self, ctx: &mut dyn Ctx, client: ClientId, pane: Option<PaneId>) {
         let sidebar = ctx
             .clients()
             .get(&client)
             .is_some_and(|c| ctx.sidebar_focused(&c.session));
         let takes = Self::pane_takes_keys(ctx, client, pane, true);
-        if !sidebar && (takes || is_off(settings::Key::CTRL_W_PANES)) {
+        if !sidebar && takes {
             if let Some(pane) = pane {
                 self.key_to_pane(ctx, pane, ctrl_w());
             }
@@ -569,7 +538,7 @@ impl Extras {
 
     /// "Go to the notifications", as `sidebar.sh notices` did: the
     /// sidebar's cursor onto the first of them, which brings the
-    /// Notifications window to the front with notice_list on.
+    /// Notifications window to the front.
     pub(crate) fn go_to_notifications(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         ctx.sidebar_to_notices(client);
     }

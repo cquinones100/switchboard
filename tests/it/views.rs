@@ -20,11 +20,6 @@ use serde_json::json;
 // `net` feature.
 use {common::TestServer, serde_json::Value, std::path::Path};
 
-/// Settings for the tests: no desktop notifications or tips, and these.
-fn settings(server: &TestServer, extra: Value) {
-    common::write_settings(&server.home, all_settings(extra));
-}
-
 /// The settings `settings` writes, `extra` over them.
 fn all_settings(extra: Value) -> Value {
     let mut all = json!({"notifications": false, "tips": false});
@@ -1280,38 +1275,6 @@ fn the_link_and_tab_commands_read_the_note_open_in_the_tab_too() {
     server.ok(&["set", "-u", "-t", &elsewhere, "@notes_pane"]);
     server.ok(&["set", "-t", &notes_pane, "@notes_pane", "1"]);
     server.ok(&["select-pane", "-t", &notes_pane]);
-    settings(
-        &server,
-        json!({"sidebar": false, "pane_commands_read_note": false}),
-    );
-    let deadline = common::deadline(Duration::from_secs(10));
-    loop {
-        server.ok(&["press", "copy-link"]);
-        let screen = client.wait_for("the list", |s| {
-            s.iter()
-                .any(|l| l.contains("   1/1 ") || l.contains("   2/2 "))
-        });
-        if screen.iter().any(|l| l.contains("   1/1 ")) {
-            assert!(
-                screen
-                    .iter()
-                    .any(|l| l.contains("› the RFC  http://127.0.0.1:9/rfc")),
-                "the note's link alone:\n{}",
-                screen.join("\n")
-            );
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "still the other pane's:\n{}",
-            screen.join("\n")
-        );
-        client.type_text("\x1b");
-        client.wait_for("the list closed", |s| {
-            !s.iter().any(|l| l.contains("Copy a link"))
-        });
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 /// Runs `switchboard hook <event>` in `pane` of the test's server with
@@ -1443,41 +1406,6 @@ fn the_link_commands_list_the_newest_link_first_across_the_pane_and_prompts() {
     );
     server.ok(&["press", "copy-link"]);
     first(&mut client, "http://127.0.0.1:9/screen");
-}
-
-#[test]
-fn with_prompt_links_off_the_link_commands_list_only_what_the_pane_shows() {
-    let server = start(json!({"sidebar": false, "prompt_links": false}));
-    let mut client = server.attach(120, 30);
-    client.wait_text("$");
-    let pane = panes(&server)[0]["id"].as_str().unwrap().to_string();
-    // The server reads the settings again a moment after they change, so
-    // a list that still shows the link is closed and asked for again.
-    let deadline = common::deadline(std::time::Duration::from_secs(10));
-    loop {
-        hook(
-            &server,
-            &pane,
-            "UserPromptSubmit",
-            json!({"prompt": "see http://127.0.0.1:9/pasted"}),
-        );
-        server.ok(&["press", "copy-link"]);
-        let screen = client.wait_for("an answer", |s| {
-            s.iter()
-                .any(|l| l.contains("No links in this pane") || l.contains("you gave it"))
-        });
-        if screen.iter().any(|l| l.contains("No links in this pane")) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "still listed:\n{}",
-            screen.join("\n")
-        );
-        client.type_text("\x1b");
-        hook(&server, &pane, "SessionStart", json!({"source": "clear"}));
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 /// What the image views keep, under a test's home.
@@ -1679,35 +1607,6 @@ fn opening_a_link_says_where_it_is_going_until_the_browser_shows_it() {
     client.wait_text("Opening github.com in Chrome · Work…");
     wait_opens(1);
     close_message(&mut client, "Opening github.com");
-
-    // Off, it opens with nothing said. The sidebar going too shows the
-    // settings were read again.
-    settings(
-        &server,
-        json!({"sidebar": false, "link_opening_message": false}),
-    );
-    let deadline = common::deadline(Duration::from_secs(10));
-    while server.list()["sessions"][0]["sidebar"]["columns"] != 0 {
-        assert!(Instant::now() < deadline, "the settings weren't read");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    server.ok(&["press", "open-link"]);
-    client.wait_text("ctrl-o read it beside");
-    client.type_text("\r");
-    wait_opens(2);
-    client.wait_for("the picker closed", |s| {
-        !s.iter().any(|l| l.contains("ctrl-o read it beside"))
-    });
-    std::thread::sleep(Duration::from_millis(300) * common::patience());
-    assert!(
-        !client
-            .screen()
-            .iter()
-            .any(|l| l.contains("Opening github.com")),
-        "nothing said with the setting off:\n{}",
-        client.screen().join("\n")
-    );
-    stand_in::assert_none_refused(&server.home.join("bin"));
 }
 
 /// The current tab's number in the first session.

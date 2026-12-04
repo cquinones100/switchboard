@@ -3,10 +3,10 @@
 //! notifications), as bin/notes had Neovim listen on one and
 //! tmux/notes-open.sh reached it with `nvim --server`.
 //!
-//! The socket is `$NOTES_SOCKET`, else `notes.sock` in Switchboard's state
-//! directory. A socket left by an app that has gone is removed and taken
-//! over; one still answering belongs to the app already running, which a
-//! second gives way to (it holds the notes' lock too).
+//! An app in a pane listens on its pane's socket (`path_for_pane`); one
+//! run outside a pane on `$NOTES_SOCKET`, else `notes.sock` in
+//! Switchboard's state directory. A socket left by an app that has gone is
+//! removed and taken over.
 //!
 //! The protocol is a line a connection: one request, one reply.
 //!
@@ -53,7 +53,7 @@ pub fn path() -> PathBuf {
 }
 
 /// The socket of the app in a pane, with an app in each tab
-/// (notes_per_tab): `$NOTES_SOCKET` with the pane's number after it,
+///: `$NOTES_SOCKET` with the pane's number after it,
 /// else `notes-<pane>.sock` in the state directory.
 pub fn path_for_pane(pane: &str) -> PathBuf {
     let n: String = pane.chars().filter(char::is_ascii_digit).collect();
@@ -67,13 +67,12 @@ pub fn path_for_pane(pane: &str) -> PathBuf {
     }
 }
 
-/// The socket this app listens on: its pane's, with an app in each tab
-/// and a pane the workspace runs it in, else the one `path` gives, where
-/// its own commands ask.
-pub fn own_path(per_note: bool) -> PathBuf {
+/// The socket this app listens on: its pane's, in a pane the workspace
+/// runs it in, else the one `path` gives, where its own commands ask.
+pub fn own_path() -> PathBuf {
     match crate::host::pane() {
-        Some(pane) if per_note => path_for_pane(&pane),
-        _ => path(),
+        Some(pane) => path_for_pane(&pane),
+        None => path(),
     }
 }
 

@@ -50,7 +50,6 @@
 //! unless `--trusted` says it is yours to open
 //! (`work::tab::check_branch`).
 
-use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
@@ -724,14 +723,10 @@ fn pick_item(root: &Path, note_name: &str) -> Result<Option<usize>, String> {
             "every unticked item of {title} has a worktree already"
         ));
     }
-    let previews = if crate::settings::is_on(Key::WT_ITEM_PREVIEW) {
-        items
-            .iter()
-            .map(|i| note::item_text(&text, i.line))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let previews = items
+        .iter()
+        .map(|i| note::item_text(&text, i.line))
+        .collect();
     let short = Path::new(&title)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

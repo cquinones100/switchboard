@@ -1343,8 +1343,7 @@ pub const BOARD_COLUMN_MIN: usize = 16;
 /// when `lit` says so (under the mouse or Tab's focus); a marker whose
 /// hidden columns hold no card, or any marker while none of the board's
 /// cards is chosen, is only a count, since `h` and `l` pass over empty
-/// columns and move from a chosen card. With `bars` (Settings'
-/// `scroll_bars`), a column whose cards run past its rows has a scroll bar
+/// columns and move from a chosen card. With `bars`, a column whose cards run past its rows has a scroll bar
 /// in its last column, its cards a column narrower.
 pub fn board(
     columns: &[BoardColumn],
@@ -1921,11 +1920,6 @@ pub fn initial(name: &str, color: Color) -> Vec<Span<'static>> {
     ]
 }
 
-/// Whether the scroll bars are drawn (Settings' `scroll_bars`).
-pub fn scroll_bars() -> bool {
-    crate::settings::is_on("scroll_bars")
-}
-
 /// Where a scroll bar's thumb sits in a column `height` rows tall, for
 /// `total` rows of which `visible` show from `top`: its first row and how
 /// many it takes, at least one; `None` when everything fits. Its length is
@@ -1956,8 +1950,7 @@ pub fn thumb(total: usize, top: usize, visible: usize, height: usize) -> Option<
 
 /// A scroll bar, one span a row for a column `height` tall: a faint track
 /// of `│` and the thumb of `┃` in the text's tone; empty when everything
-/// fits (`thumb`). The caller asks `scroll_bars` (or its own reading of
-/// the setting) first.
+/// fits (`thumb`).
 pub fn scrollbar(
     total: usize,
     top: usize,
@@ -1982,12 +1975,11 @@ pub fn scrollbar(
 /// Whether a surface showing `visible` of `total` rows draws a bar, so it
 /// lays its content out a column narrower.
 pub fn has_scrollbar(total: usize, visible: usize) -> bool {
-    total > visible && scroll_bars()
+    total > visible
 }
 
 /// Writes a scroll bar (`scrollbar`) down column `x` from row `y`,
-/// `height` rows; gives whether it drew one. The caller asks
-/// `scroll_bars` first.
+/// `height` rows; gives whether it drew one.
 pub fn draw_scrollbar(
     buf: &mut ratatui::buffer::Buffer,
     (x, y, height): (u16, u16, u16),

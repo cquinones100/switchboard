@@ -1,8 +1,8 @@
 //! M-a's walk through what needs you, in the sidebar's order: the tabs under
 //! Needs you (reminders come due first, then waiting, then done), then
-//! those under Flagged, then those under Build failing (`walk_build_failing` setting), then
+//! those under Flagged, then those under Build failing, then
 //! those under Reminders elsewhere (a filtered sidebar's), then the
-//! notifications while there are any (`needs_notices` setting);
+//! notifications while there are any;
 //! and M-A's through the tabs under Idle (`next_idle`).
 //! What tmux/agent-state.sh's `next` did with the list the sidebar daemon
 //! wrote (`writeNeeds`), kept in `@agent_walk_window`, `@agent_walk_rest`,

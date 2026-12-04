@@ -31,8 +31,7 @@ use super::PaneId;
 use super::server::Server;
 
 /// Pane options that say what the program in it is or may do, set by that
-/// program or by whoever started it: the notes app (`@notes_pane`), the pane
-/// standing in for it in its tab (`@notes_placeholder`), Notes in easy mode
+/// program or by whoever started it: the notes app (`@notes_pane`), Notes in easy mode
 /// taking the Cmd keys (`@notes_cmd_keys`), the note Notes shows
 /// (`@notes_open`), the diff or Notes handing the pane resize keys back
 /// (`@resize_keys`, src/extras), a program allowed to pass
@@ -47,7 +46,6 @@ use super::server::Server;
 /// back as a shell.
 pub const PROGRAM_MARKS: &[&str] = &[
     "@notes_pane",
-    "@notes_placeholder",
     "@notes_cmd_keys",
     "@notes_open",
     "@allow_passthrough",

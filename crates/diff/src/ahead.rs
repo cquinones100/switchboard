@@ -43,13 +43,18 @@ impl Drop for Lock {
 /// tab's plan note `plan` ("" for none) as its context: any warning it was
 /// told with, or why it couldn't be told.
 pub fn commit(dir: &Path, plan: &str) -> Result<Option<String>, String> {
+    // Asked by `switchboard diff --ahead` itself, or by a server that
+    // checked an older schema, the story off still sends nothing.
+    if !crate::host::settings::is_on("diff_story") {
+        return Ok(None);
+    }
     let Ok(facts) = git::facts(dir) else {
         return Ok(None);
     };
     let state = state_file(&facts.git_dir);
     // The commit told and the prompt's version it was told with, so a new
     // prompt tells it again.
-    let marker = format!("{} v{}", facts.head, story::version());
+    let marker = format!("{} v{}", facts.head, story::MAP_VERSION);
     if util::read_text(&state).is_some_and(|t| t.trim() == marker) {
         return Ok(None);
     }
@@ -78,9 +83,12 @@ pub fn commit(dir: &Path, plan: &str) -> Result<Option<String>, String> {
 /// plan note `plan` ("" for none) its context; gives any warning it was
 /// told with, or why it couldn't be told.
 pub fn tell_ahead(top: &Path, base: &str, plan: &str) -> Result<Option<String>, String> {
+    // A merge left unresolved sends nothing: tried again later.
+    if git::unmerged(top) {
+        return Err(super::tell::CONFLICT.into());
+    }
     let change = git::read_change(top, base).map_err(|e| e.to_string())?;
-    let map = story::mapped();
-    let (key, paths) = story::key_of_shaped(&change, map);
+    let (key, paths) = story::key_of(&change);
     // Nothing to tell: told, as far as the next commit is concerned.
     if paths.len() < 2 || paths.iter().all(|p| order::generated(p)) {
         return Ok(None);
@@ -100,6 +108,7 @@ pub fn tell_ahead(top: &Path, base: &str, plan: &str) -> Result<Option<String>, 
     let context = story::plan_context(Some(plan));
     let model = story::model(entries.len(), lines, !context.is_empty()).to_string();
     let asked = Asked {
+        top: top.to_path_buf(),
         key,
         input: story::input(&entries, &diffs, &hunks, &commits, &context),
         paths,
@@ -107,7 +116,6 @@ pub fn tell_ahead(top: &Path, base: &str, plan: &str) -> Result<Option<String>, 
         model,
         plan: !context.is_empty(),
         fresh: false,
-        map,
     };
     let teller = Teller::default();
     let (tx, rx) = std::sync::mpsc::channel::<Heard>();

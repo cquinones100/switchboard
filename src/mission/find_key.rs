@@ -509,7 +509,7 @@ impl Overlay for FindKey {
         self.form.drawn = Some(draw::draw_box(buf, &spec, look));
     }
 
-    fn key(&mut self, key: Key, look: &Look) -> Step {
+    fn key(&mut self, key: Key, _look: &Look) -> Step {
         // Enter and Esc alone work the box; M-Enter and the like are looked up.
         let alone = key.mods == Mods::NONE && !self.after_prefix;
         match key.code {
@@ -521,9 +521,7 @@ impl Overlay for FindKey {
             // Tab and Shift-Tab alone are looked up and move the focus
             // through the keycaps too; M-Tab is only looked up.
             KeyCode::Tab | KeyCode::BackTab
-                if look.tab_focus
-                    && !self.after_prefix
-                    && (key.mods == Mods::NONE || key.mods == Mods::SHIFT) =>
+                if !self.after_prefix && (key.mods == Mods::NONE || key.mods == Mods::SHIFT) =>
             {
                 self.look_up(key);
                 let by = form::tab_by(&key).unwrap_or(1);
@@ -539,18 +537,17 @@ impl Overlay for FindKey {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let (hit, cap) = self.form.hit(mouse.col, mouse.row);
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse => match (hit, cap) {
+            Gesture::Click => match (hit, cap) {
                 (Hit::Outside | Hit::Close, _) => Step::Close(Outcome::Dismissed),
                 (_, Some(Cap::Show)) => self.show(),
                 (_, Some(Cap::Close)) => Step::Close(Outcome::Dismissed),
                 _ => Step::Same,
             },
             // The keycaps light under the mouse, not the ×.
-            _ if look.hover => self.form.hover_on(cap.filter(|_| hit != Hit::Close)),
-            _ => Step::Same,
+            _ => self.form.hover_on(cap.filter(|_| hit != Hit::Close)),
         }
     }
 }

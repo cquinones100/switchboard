@@ -1252,24 +1252,6 @@ fn the_statusline_shows_the_context_in_the_workspace_unless_its_setting_is_off()
         line.ends_with("Context: \x1b[97m12.5% used\x1b[0m"),
         "on by default, beside the Usage view's Sessions: {line:?}"
     );
-
-    h.settings(json!({ "usage": true, "statusline_context": false }));
-    let line = statusline(&h, &payload, true);
-    assert!(line.contains("Opus"), "{line:?}");
-    assert!(
-        !line.contains("Context:"),
-        "off, the Usage view's Sessions show it: {line:?}"
-    );
-    assert!(
-        statusline(&h, &payload, false).contains("Context:"),
-        "a plain terminal has no Usage view"
-    );
-
-    h.settings(json!({ "usage": false, "statusline_context": false }));
-    assert!(
-        statusline(&h, &payload, true).contains("Context:"),
-        "off with no Usage view, nothing else shows it"
-    );
 }
 
 // ── What the skills ask of the server ───────────────────────────────────────
@@ -1373,22 +1355,4 @@ fn a_build_reads_the_skills_and_instructions_of_the_clone_it_came_from_unless_tu
     fs::write(clone.join("assets/skills/x/SKILL.md"), "x, edited\n").unwrap();
     ok(&from_clone(&["setup", "plugin"], None));
     assert_eq!(read(&plugin.join("skills/x/SKILL.md")), "x, edited\n");
-
-    // Off, the build uses what it carries.
-    h.settings(json!({ "assets_from_checkout": false }));
-    let back = ok(&from_clone(&["setup", "plugin"], None));
-    assert!(back.contains("as the binary carries them"), "{back}");
-    assert!(!plugin.join("skills/x").exists());
-    assert!(plugin.join("skills/wt/SKILL.md").is_file());
-    assert!(
-        !from_clone(&["skill-path", "--own", "x"], None)
-            .status
-            .success()
-    );
-    let answer: Value =
-        serde_json::from_slice(&from_clone(&["claude-context"], Some(start)).stdout).unwrap();
-    assert_ne!(
-        answer["hookSpecificOutput"]["additionalContext"],
-        "the clone's part\n"
-    );
 }

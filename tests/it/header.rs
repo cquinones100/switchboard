@@ -673,11 +673,6 @@ fn the_header_says_how_long_the_tab_has_been_open() {
     ]);
     client.wait_for("its age in the header", |s| s[0].contains("opened 1h12m"));
     assert_eq!(server.ok(&["show", "-t", &tab, "@tab_age"]).trim(), "1h12m");
-    // Off, the header says nothing of it.
-    settings(&server, json!({"tab_age": false}));
-    client.wait_for("its age gone", |s| {
-        s[2].contains("M-c Claude") && !s[0].contains("opened")
-    });
 }
 
 #[test]
@@ -697,10 +692,6 @@ fn the_headers_commands_button_opens_the_palette_and_closes_it() {
     click(&mut client, column(&line, "Commands"), 2);
     client.wait_for("the palette closed", |s| {
         !s.iter().any(|l| l.contains("Actions"))
-    });
-    settings(&server, json!({"palette_button": false}));
-    client.wait_for("no button", |s| {
-        s[2].contains("M-e") && !s[2].contains("Commands")
     });
 }
 

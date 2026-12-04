@@ -3,7 +3,7 @@
 //! lit under the mouse) and the pane resize keys while the list has the
 //! keys set it, and the diff's menu (`m`, a right click) has "Use the file
 //! list's default width", which goes back to `LIST_WIDTH`. New with the
-//! diff_list_resize setting; nothing in the tmux version did this. A first
+//! file list's resizing; nothing in the tmux version did this. A first
 //! version was built beside the sidebar's resizing and taken out before it
 //! landed (the branch `keep/resize-notes-and-diff`); this is its diff part,
 //! with the cursor kept on what it is on through every width change.
@@ -11,10 +11,9 @@
 //! The width is kept in the diff's state folder (`diff-list-width`, the
 //! columns as text), one for every diff, written when a drag is let go and
 //! after a key, never as the mouse moves, and read as the diff opens; no
-//! file is the default. A list given a width opens at it whatever
-//! diff_list_wide says, and `E` goes between it and the longest path.
-//! With diff_list_resize off the list is as it was: `LIST_WIDTH`, its edge
-//! and the keys doing nothing, the width kept left in its file.
+//! file is the default, the list opening wide enough for its longest
+//! path. A list given a width opens at it, and `E` goes between it and
+//! the longest path.
 //!
 //! The keys are the ones bound to moving a pane's divider left or right,
 //! which the workspace names as it starts the diff (`--resize-key`), since
@@ -450,9 +449,9 @@ impl App {
         }
     }
 
-    /// The width you gave the list, while diff_list_resize is on.
+    /// The width you gave the list.
     pub(super) fn kept_width(&self) -> Option<u16> {
-        self.set_width.filter(|_| self.opts.resize)
+        self.set_width
     }
 
     /// The list's width before `E` widens it: yours, on this screen, else
@@ -485,9 +484,9 @@ impl App {
         self.cols = cols;
         // The edge moves with the screen: lit again by the next move.
         self.edge_hover = false;
-        if self.opts.resize && !self.list_widened {
+        if !self.list_widened {
             self.list_width = self.narrow_width();
-        } else if self.opts.resize {
+        } else {
             // One E widened fits its longest path on this screen, within
             // half of it, so the next key moves it by its own columns.
             self.list_width = self.fit_width();
@@ -552,14 +551,9 @@ impl App {
     pub(super) fn default_width_here(&mut self) {
         self.set_width = None;
         self.width_touched = true;
-        // The width a diff opens at with none kept: its longest path's
-        // with diff_list_wide on.
-        let to = if self.opts.list_wide {
-            self.fit_width()
-        } else {
-            LIST_WIDTH
-        };
-        self.list_widened = self.opts.list_wide;
+        // The width a diff opens at with none kept: its longest path's.
+        self.list_widened = true;
+        let to = self.fit_width();
         self.relay_out(to);
     }
 
@@ -567,8 +561,7 @@ impl App {
     /// width of its own, or the file holds one another diff kept since this
     /// one opened.
     pub(super) fn offers_default_width(&self) -> bool {
-        self.opts.resize
-            && (self.set_width.is_some() || self.width_file.as_ref().is_some_and(|f| f.exists()))
+        self.set_width.is_some() || self.width_file.as_ref().is_some_and(|f| f.exists())
     }
 
     /// Whether the list (or the Story view's outline, in its place) and
@@ -588,8 +581,7 @@ impl App {
     /// Whether a cell is on the list's edge, which a drag moves.
     pub(super) fn on_edge(&self, x: u16, y: u16) -> bool {
         // The talk and the map take the whole width: no list, no edge.
-        self.opts.resize
-            && self.plain()
+        self.plain()
             && !self.on_talk()
             && !self.on_map()
             && x == self.edge()
@@ -636,7 +628,7 @@ impl App {
             self.save_width();
         }
         // Lit while the mouse is let go over it, else by the next move.
-        self.edge_hover = self.opts.hover && at.is_some_and(|(x, y)| self.on_edge(x, y));
+        self.edge_hover = at.is_some_and(|(x, y)| self.on_edge(x, y));
         Act::Redraw
     }
 
@@ -644,11 +636,6 @@ impl App {
     /// The key as bound, Shift and all: a Ctrl chord a terminal sent
     /// without its Shift is no resize, here as in the workspace.
     pub(super) fn resize_step(&self, key: &KeyEvent) -> Option<i32> {
-        // With diff_list_resize off the pane isn't marked, so any key that
-        // reaches the diff is its own.
-        if !self.opts.resize {
-            return None;
-        }
         let pressed = Key::of_crossterm(key)?.normalized();
         self.resize_keys
             .iter()
@@ -666,7 +653,7 @@ impl App {
             && !self.filtering
             && !self.on_talk()
             && !self.on_map();
-        if !(self.opts.resize && lists) {
+        if !lists {
             self.hand_back(by);
             return Act::Same;
         }
@@ -702,7 +689,7 @@ impl App {
     /// The list's edge in the accent while the mouse is over it or drags
     /// it, as every edge that drags lights.
     pub(super) fn draw_edge(&self, buf: &mut Buffer) {
-        let lit = self.opts.resize && (self.edge_drag.is_some() || self.edge_hover);
+        let lit = self.edge_drag.is_some() || self.edge_hover;
         let x = self.edge();
         if !lit || x >= buf.area.width {
             return;

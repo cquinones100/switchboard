@@ -20,7 +20,7 @@
 //! protocol" on sixel, one that draws sixel (Windows Terminal), for which
 //! the server draws the picture where its placeholders are
 //! (src/mux/sixel), as src/mux/graphics.rs decides (`apps_draw`), which
-//! also writes the commands; elsewhere, or with the notes_images setting
+//! also writes the commands; elsewhere, or with `opts.images`
 //! off, an image is its name alone. A picture other than a PNG is made one
 //! first, once for each version of the file, in the cache, as macOS's sips
 //! did.
@@ -260,7 +260,7 @@ type Png = (PathBuf, u32, u32);
 /// at most 320 MB of them).
 #[derive(Default)]
 pub struct Images {
-    /// Drawing them at all: the terminal can, and notes_images is on.
+    /// Drawing them at all: the terminal can, and `opts.images` is on.
     pub on: bool,
     pub cell: (u32, u32),
     /// Each picture sent, by id, with the size it was sent at.
@@ -387,8 +387,8 @@ impl Images {
 
 /// An image a note names, shown full size over the notes pane by the
 /// workspace's server (`switchboard picture`, src/ui/picture.rs) when the
-/// app runs in its pane, the terminal draws the server's images and
-/// Settings' `picture_full_size` is on; otherwise, or when the server
+/// app runs in its pane and the terminal draws the server's images;
+/// otherwise, or when the server
 /// can't, opened in Quick Look (or the desktop's viewer). Only from inside
 /// the notes.
 pub fn open(store: &Store, note: &Path, path: &str, server: bool) -> bool {
@@ -396,7 +396,6 @@ pub fn open(store: &Store, note: &Path, path: &str, server: bool) -> bool {
         return false;
     };
     let shown_in_place = server
-        && crate::host::settings::is_on("picture_full_size")
         && file
             .to_str()
             .is_some_and(|f| crate::host::socket::ask_ok(&["picture", f]).is_ok());
@@ -537,7 +536,7 @@ mod tests {
         assert!(
             off.pictures(s.root(), &note, line, kind, 100, 40)
                 .is_empty(),
-            "with the setting off, an image is its name"
+            "with images off, an image is its name"
         );
     }
 }

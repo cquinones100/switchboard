@@ -245,22 +245,18 @@ impl Overlay for Peek {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         match draw::gesture(&mouse) {
             Gesture::WheelDown => self.scroll_to(self.at() + 1),
             Gesture::WheelUp => self.scroll_to(self.at().saturating_sub(1)),
-            Gesture::Click if look.mouse => {
-                match self.drawn.as_ref().map(|d| d.hit(mouse.col, mouse.row)) {
-                    Some(Hit::Outside | Hit::Close) => Step::Close(Outcome::Dismissed),
-                    _ => Step::Same,
-                }
-            }
+            Gesture::Click => match self.drawn.as_ref().map(|d| d.hit(mouse.col, mouse.row)) {
+                Some(Hit::Outside | Hit::Close) => Step::Close(Outcome::Dismissed),
+                _ => Step::Same,
+            },
             // A right press outside closes it as a left one does; it stands
             // out of no box (`stands_out`), so the stack doesn't hand it on.
             Gesture::Other
-                if look.mouse
-                    && mouse.kind == MouseKind::Press
-                    && mouse.button == MouseButton::Right =>
+                if mouse.kind == MouseKind::Press && mouse.button == MouseButton::Right =>
             {
                 match self.drawn.as_ref().map(|d| d.hit(mouse.col, mouse.row)) {
                     Some(Hit::Outside) => Step::Close(Outcome::Dismissed),

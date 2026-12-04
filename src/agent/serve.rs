@@ -26,8 +26,6 @@ use crate::{settings, util};
 pub const TAB_READY: &str = "@tab_ready";
 /// The notifications of those tabs, by their source.
 pub const READY_SOURCE: &str = "ready";
-/// The setting that turns it off.
-pub const READY_SETTING: crate::settings::Key = crate::settings::Key::DIFF_READY_NEEDS_YOU;
 
 /// How long a place must stay in front to count as visited: for a tab's
 /// finished mark to count as seen (agent-state.sh's `AGENT_SEEN_DELAY`), and
@@ -273,9 +271,7 @@ impl Server {
                     self.tip("worktree", None);
                 }
             }
-            if setting_on(Key::ONE_CLAUDE_PER_TAB) {
-                self.one_claude(pane);
-            }
+            self.one_claude(pane);
         }
         Reply::ok(answer.unwrap_or_default())
     }
@@ -626,12 +622,11 @@ impl Server {
 
     /// What a tab's pane was loading is ready (`switchboard ready`, which
     /// the diff asks once its story is told or has failed under its
-    /// cover): with Settings' `diff_ready_needs_you` on and the tab in
-    /// front nowhere, the tab is under Needs you, saying "<what> ready",
+    /// cover): with the tab in front nowhere, the tab is under Needs you, saying "<what> ready",
     /// with a notification, until you go to it (`mark_seen`). A tab in
     /// front is left alone, since you are looking at it.
     pub fn tab_ready(&mut self, tab: TabId, what: &str) {
-        if !setting_on(READY_SETTING) || self.tab_in_front(tab) {
+        if self.tab_in_front(tab) {
             return;
         }
         let Some(t) = self.tabs.get_mut(&tab) else {
@@ -792,7 +787,7 @@ impl Server {
                 if let Some(client) = session.and_then(|s| self.latest_client_of(&s)) {
                     self.say(
                         Some(client),
-                        "That tab already had a Claude, so this session has a tab of its own. (Settings: One Claude to a tab)",
+                        "That tab already had a Claude, so this session has a tab of its own.",
                     );
                 }
             }
@@ -810,14 +805,8 @@ impl Server {
     }
 
     /// M-A: the next idle tab, in the sidebar's Idle order (src/sidebar has
-    /// the walk); with the idle_walk setting off, the key reaches the pane.
+    /// the walk).
     pub fn next_idle(&mut self, client: ClientId) {
-        if !settings::is_on(Key::IDLE_WALK) {
-            self.with(|p: &mut crate::extras::Extras, ctx| {
-                p.key_back_to_pane(ctx, client, &crate::mux::keys::Action::NextIdle)
-            });
-            return;
-        }
         self.sidebar_next_idle(client);
     }
 
@@ -857,15 +846,8 @@ impl Server {
     /// sidebar last found it, read from its end off the server's task
     /// (`sidebar::claude::last_reply`). A box says how many lines were
     /// copied, and that Claude is still working when it is, or that the tab
-    /// has no Claude or no reply yet. With the copy_reply setting off, the
-    /// key reaches the pane.
+    /// has no Claude or no reply yet.
     pub fn copy_reply(&mut self, client: ClientId, tab: TabId) {
-        if !settings::is_on(Key::COPY_REPLY) {
-            self.with(|p: &mut crate::extras::Extras, ctx| {
-                p.key_back_to_pane(ctx, client, &crate::mux::keys::Action::CopyReply)
-            });
-            return;
-        }
         let Some(pane) = self
             .panes_with_parked(tab)
             .into_iter()

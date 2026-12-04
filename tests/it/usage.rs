@@ -47,6 +47,27 @@ fn a_setting_is_changed_from_the_command_line() {
     // What isn't a value is refused, and the file left as it was.
     assert_eq!(run(&["review_security", "maybe"]).0, 2);
     assert_eq!(run(&["no_such_setting", "on"]).0, 2);
+    // A removed setting says so, and what the workspace does now.
+    let removed = std::process::Command::new(common::BIN)
+        .args(["setting", "menu_mouse"])
+        .env("HOME", dir.path())
+        .env("SWITCHBOARD_SETTINGS", &file)
+        .output()
+        .unwrap();
+    assert_eq!(removed.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&removed.stderr);
+    assert!(
+        said.contains("menu_mouse was removed; now a click"),
+        "{said}"
+    );
+    // diff_order off read as diff_story off, until the story is turned on.
+    std::fs::write(&file, "{\"diff_order\": false}\n").unwrap();
+    assert_eq!(run(&["diff_story"]), (0, "off".into()));
+    assert_eq!(run(&["diff_story", "on"]), (0, "on".into()));
+    assert_eq!(run(&["diff_story"]), (0, "on".into()));
+    let mine: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(mine.get("diff_order").is_none(), "{mine}");
     assert_eq!(run(&["review_security", "--reset"]), (0, "on".into()));
     let mine: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();

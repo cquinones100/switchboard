@@ -37,5 +37,5 @@ pub mod sessions;
 mod state;
 pub mod transcript;
 
-pub use serve::{READY_SETTING, READY_SOURCE, SEEN_DELAY, TAB_READY};
+pub use serve::{READY_SOURCE, SEEN_DELAY, TAB_READY};
 pub use state::{Agents, Context, Doing, Hook, PaneAgent, QUESTION_KINDS, State, Wait, WaitKind};

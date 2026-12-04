@@ -17,7 +17,7 @@
 //! Markdown. Without a story, the files keep the kinds' order and Haiku's
 //! order of the code by its paths (order.rs).
 //!
-//! A story told in chapters (the diff_story_map setting) opens on what
+//! A story told in chapters opens on what
 //! changes, read down one column beside an outline of its pages, a view
 //! beside the file view (app/reading.rs): `g m` and `g f` switch between
 //! the two, and `m` asks which.
@@ -34,7 +34,7 @@
 //! moving to the next commit and the one before, and `c`, `q` or `Esc`
 //! back to the whole branch.
 //!
-//! With the diff_uncommitted setting on, M-d's change runs from the merge
+//! M-d's change runs from the merge
 //! base to the working tree (git.rs's `read_to_work_tree`, diffview.lua's
 //! `uncommitted_mode` as upstream's 7b85aa7 added it): each file with
 //! changes not yet committed is marked ● in the list and "uncommitted" in
@@ -157,32 +157,15 @@ enum BarDrag {
 /// The settings the diff follows, read as it opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
-    /// Files in reading order (diff_order); off, A to Z.
-    pub order: bool,
-    /// The diff told as a story (diff_story, with diff_order).
+    /// The diff told as a story in chapters (diff_story), with a Story view
+    /// beside the files, ]p and [p opening its pages a page at a time.
     pub story: bool,
-    /// ]p and [p open pages a page at a time (diff_story_pages).
-    pub pages_alone: bool,
-    /// The cover shows what is read and each page (diff_story_progress).
-    pub progress: bool,
-    /// Haiku's notes over hunks (diff_story_notes).
-    pub notes: bool,
-    /// The list opens wide enough for its longest path (diff_list_wide).
-    pub list_wide: bool,
-    /// M-d's change runs to the working tree, what isn't committed yet
-    /// marked apart (diff_uncommitted); off, the commits alone.
-    pub uncommitted: bool,
     /// A row of buttons for the list's keys (easy_keys), with the keys
     /// named after them (key_help_line).
     pub easy: bool,
     pub key_help: bool,
-    /// The button under the mouse lit (hover_highlight).
-    pub hover: bool,
     /// The light theme's colours (theme).
     pub light: bool,
-    /// The M-arrows move between the list, the sides and the panes beside
-    /// (pane_arrows).
-    pub pane_arrows: bool,
     /// Whether Haiku may be asked at all; off in the tests.
     pub haiku: bool,
     /// The workspace's server is asked for the pane beside at the diff's
@@ -191,32 +174,19 @@ pub struct Options {
     /// Outside the workspace, through the desktop's clipboard too; off in
     /// the tests.
     pub clipboard: bool,
-    /// A scroll bar at the list's right edge and the diff's while they run
-    /// past the screen (scroll_bars), the diff's column kept for it.
-    pub scroll_bars: bool,
     /// The diff runs alone, as `switchboard-diff`: its own header, its
     /// Settings button and its settings view on M-m.
     pub alone: bool,
-    /// The story told in chapters, with a Story view beside the files
-    /// (diff_story_map, with diff_story).
-    pub map: bool,
-    /// The story told in chapters opens as a talk, the Talk view first in
-    /// the switch (diff_story_talk, with diff_story_map).
+    /// The story opens as a talk, the Talk view first in the switch
+    /// (diff_story_talk, with `opts.story`).
     pub talk: bool,
     /// The mode used last and the pages read are kept between runs;
     /// off in the tests.
     pub keep: bool,
-    /// A click takes an option of a menu, and a right click opens one
-    /// (menu_mouse).
-    pub menu_mouse: bool,
     /// Alone in a terminal that takes the mouse pointer's shapes (Ghostty,
-    /// kitty), the diff sets the pointer itself (with hover_highlight); in
+    /// kitty), the diff sets the pointer itself; in
     /// a pane the workspace does, told the shape; off in the tests.
     pub pointer: bool,
-    /// The list's width is yours: a drag of its edge and the pane resize
-    /// keys set it, and the width kept is the one it opens at
-    /// (diff_list_resize); off, it is `LIST_WIDTH`.
-    pub resize: bool,
     /// The reading column and the talk's Steps and Code draw a change
     /// side by side where they are `SIDE_BY_SIDE` wide (diff_side_by_side);
     /// off, removed over added however wide.
@@ -226,29 +196,16 @@ pub struct Options {
 impl Options {
     pub fn read() -> Options {
         let on = settings::is_on;
-        let order = on("diff_order");
-        let story = order && on("diff_story");
+        let story = on("diff_story");
         Options {
-            order,
             story,
-            pages_alone: story && on("diff_story_pages"),
-            progress: story && on("diff_story_progress"),
-            notes: story && on("diff_story_notes"),
-            list_wide: on("diff_list_wide"),
-            uncommitted: on("diff_uncommitted"),
             easy: on("easy_keys"),
             key_help: on("key_help_line"),
-            hover: on("hover_highlight"),
             light: settings::value("theme")
                 .is_some_and(|theme| switchboard_ui::theme::light_for(&theme)),
-            pane_arrows: on("pane_arrows"),
-            scroll_bars: on("scroll_bars"),
             alone: crate::host::is_alone(),
-            map: story && on("diff_story_map"),
-            talk: story && on("diff_story_map") && on("diff_story_talk"),
+            talk: story && on("diff_story_talk"),
             keep: true,
-            menu_mouse: on("menu_mouse"),
-            resize: on("diff_list_resize"),
             side_by_side: on("diff_side_by_side"),
             haiku: true,
             server: host().in_pane(),
@@ -294,9 +251,6 @@ pub enum Msg {
     Sources(u64, Vec<goto::Source>),
     /// What a commit's diff of the history was told, by its number.
     History(u64, Box<Msg>),
-    /// What a reading of the change asked for by a setting said, by its
-    /// number, so one a later change of the setting outran is dropped.
-    Reloaded(u64, Box<Msg>),
     /// What the look for a newer release found, alone.
     Newer(Option<crate::update::Newer>),
     /// What an update asked for from the settings view came to.
@@ -691,8 +645,9 @@ pub struct App {
     list_top: usize,
     list_width: u16,
     /// The width you gave the list (width.rs), which it opens at and `E`
-    /// narrows it to; none for `LIST_WIDTH`. Whether `E` (or
-    /// diff_list_wide) has the list as wide as its longest path, which it
+    /// narrows it to; none for `LIST_WIDTH`. Whether the list is as wide
+    /// as its longest path (as it opens with no width given, or after
+    /// `E`), which it
     /// stays as the screen changes size; whether a drag, a key or the
     /// menu has set the width here, which a commit's diff gives back to
     /// the branch's; the file it is kept in; the column a press on the
@@ -738,7 +693,8 @@ pub struct App {
     col: usize,
     top: usize,
     view: usize,
-    /// Haiku's order of the code by its paths, when no story is told.
+    /// Haiku's order of the code by its paths, when no story is told while
+    /// the story may be (it failed, or the change has none to tell).
     smart: HashMap<String, usize>,
     /// The story shown, and the one told of the change (of its commits
     /// alone, in a change running to the working tree, whose files not
@@ -892,10 +848,6 @@ pub struct App {
     updating: bool,
     /// An update was installed in this run, which offers no other.
     installed: bool,
-    /// What the diff was opened on (the directory, the base named, whether
-    /// the working tree's changes), to read it anew when a setting changes
-    /// what is read.
-    opened: Option<(PathBuf, Option<String>, bool)>,
     /// Whether the terminal draws a button's rounded ends.
     round: bool,
     /// The workspace's tab follows several PRs (`--several`), which puts
@@ -906,9 +858,6 @@ pub struct App {
     top_shown: String,
     settings_shown: String,
     settings_path: PathBuf,
-    /// How many times a setting has had the change read anew, for the
-    /// number of the latest.
-    reloads: u64,
 }
 
 /// Whether `path` is left by the path filter `filter`: every word in it,
@@ -1049,13 +998,11 @@ impl App {
             newer: None,
             updating: false,
             installed: false,
-            opened: None,
             round: false,
             several: false,
             top_shown: String::new(),
             settings_shown: String::new(),
             settings_path: PathBuf::new(),
-            reloads: 0,
         }
     }
 
@@ -1151,23 +1098,8 @@ impl App {
     // ── The change ──────────────────────────────────────────────────────────
 
     pub fn event(&mut self, msg: Msg) {
-        self.event_now(msg);
+        self.event_apply(msg);
         self.read_view();
-    }
-
-    fn event_now(&mut self, msg: Msg) {
-        match msg {
-            // The latest reading a setting asked for, and no other.
-            Msg::Reloaded(id, msg) => {
-                if id == self.reloads {
-                    self.event_apply(*msg);
-                }
-            }
-            // The reading the diff opened with, once a setting has asked
-            // for another, is of the setting before: dropped.
-            Msg::Loading(_) | Msg::Loaded(_) | Msg::Nothing(_) if self.reloads > 0 => {}
-            msg => self.event_apply(msg),
-        }
     }
 
     fn event_apply(&mut self, msg: Msg) {
@@ -1256,7 +1188,6 @@ impl App {
             }
             Msg::HunksColored(colored) => self.hunks_colored(colored),
             Msg::Sources(reading, sources) => self.take_sources(reading, sources),
-            Msg::Reloaded(..) => {}
             // One found before the look was turned off is not said.
             Msg::Newer(newer) => {
                 self.newer = newer.filter(|_| !self.installed && crate::update::turned_on());
@@ -1287,13 +1218,10 @@ impl App {
         self.order = (0..self.entries().len()).collect();
         self.show_story(None);
         self.sort();
-        // A width of your own is the one it opens at, whatever
-        // diff_list_wide says; E still widens it.
-        // A commit's diff the branch's widened list opened is fitted to
-        // its own paths too.
-        if (self.opts.list_wide && self.kept_width().is_none())
-            || (self.opts.resize && self.in_history && self.list_widened)
-        {
+        // A width of your own is the one it opens at, else its longest
+        // path's; E still widens it. A commit's diff the branch's widened
+        // list opened is fitted to its own paths too.
+        if self.kept_width().is_none() || (self.in_history && self.list_widened) {
             self.list_width = self.fit_width();
             // Wide whatever the screen leaves it now, so a wider screen
             // fits it to its longest path.
@@ -1440,16 +1368,18 @@ impl App {
             .retain(|(commit, _), _| commit != git::INDEX && commit != git::WORK_TREE);
         self.lines.clear();
         self.visual = None;
-        // In the shape the open story was asked in, so a setting changed
-        // since reads no unchanged story as another.
-        let (key, _) = story::key_of_shaped(change.told_part(), self.opts.map);
+        let (key, _) = story::key_of(change.told_part());
         self.totals = Totals::of(&change.entries);
         // The header's words for the repository, worked out here rather
         // than as it draws.
         self.top_shown = util::tilde(&change.top);
         self.change = Some(change);
         self.order = (0..self.entries().len()).collect();
-        if self.story_key.as_deref() == Some(key.as_str()) {
+        // A story held back by a merge left unresolved is asked again once
+        // the merge is done or given up, its key the same.
+        let held_by_merge = self.told.is_none()
+            && matches!(&self.telling, Telling::Untold(why) if why == tell::CONFLICT);
+        if self.story_key.as_deref() == Some(key.as_str()) && !held_by_merge {
             let told = self.told.clone();
             self.show_story(told);
             // Haiku's order of the files listed now, when it was asked for
@@ -1593,27 +1523,20 @@ impl App {
         let entries = self.entries().to_vec();
         let story = self.story.as_ref();
         let smart = &self.smart;
-        let by_order = self.opts.order;
         let apart = self.not_committed_apart();
         order.sort_by(|&a, &b| {
             let (pa, pb) = (&entries[a].path, &entries[b].path);
             // Generated files stay the order's last, after what isn't
             // committed yet, so they keep one GENERATED, LAST label; with
             // a story, nothing is apart and its pages place them.
-            let generated = |p: &String| !apart.is_empty() && by_order && order::generated(p);
+            let generated = |p: &String| !apart.is_empty() && order::generated(p);
             let last = |p: &String| apart.contains(p.as_str());
             entries[a]
                 .section
                 .cmp(&entries[b].section)
                 .then_with(|| generated(pa).cmp(&generated(pb)))
                 .then_with(|| last(pa).cmp(&last(pb)))
-                .then_with(|| {
-                    if by_order {
-                        order::reading_order(pa, pb, story, smart)
-                    } else {
-                        order::alphabetical(pa, pb)
-                    }
-                })
+                .then_with(|| order::reading_order(pa, pb, story, smart))
         });
         self.left = Totals::of(order.iter().map(|&i| &entries[i]));
         self.order = order;
@@ -1664,11 +1587,7 @@ impl App {
             return;
         };
         let told = change.told_part();
-        // One shape for the key, the prompt, the parse and the view that
-        // shows what comes: the diff's own, as it opened or as Tell it
-        // again last read it.
-        let map = self.opts.map;
-        let (key, paths) = story::key_of_shaped(told, map);
+        let (key, paths) = story::key_of(told);
         let entries = story_entries(told);
         let (diffs, hunks) = story::split(&told.runs());
         // Made from the told part each time, so a retell's plan read anew
@@ -1695,8 +1614,15 @@ impl App {
         // A new number, so an answer to a story asked before goes unheard.
         self.tells += 1;
         let id = self.tells;
+        // Read fresh, so a story turned off since the diff opened sends
+        // nothing on a refresh either.
+        crate::host::reread_settings();
         if !self.opts.story {
-            self.ask_order();
+            return;
+        }
+        if !settings::is_on("diff_story") {
+            // An answer still awaited from before goes unheard: nothing waits.
+            self.telling = Telling::Untold("it is off in Settings".into());
             return;
         }
         if nothing_committed {
@@ -1715,7 +1641,7 @@ impl App {
         // A file still in conflict has no story, its markers no change of
         // anyone's to tell (diffview.lua's guard).
         if conflict {
-            self.telling = Telling::Untold("a merge conflict is unresolved".into());
+            self.telling = Telling::Untold(tell::CONFLICT.into());
             return;
         }
         if !self.opts.haiku {
@@ -1734,6 +1660,7 @@ impl App {
         }
         self.covered = cover;
         let asked = Asked {
+            top: change.top.clone(),
             key,
             input,
             paths,
@@ -1741,11 +1668,15 @@ impl App {
             model: model.into(),
             plan: !context.is_empty(),
             fresh: std::mem::take(&mut self.retelling),
-            map,
         };
         let teller = self.teller.clone();
         let tx = self.tx.clone();
+        let top = change.top.clone();
         std::thread::spawn(move || {
+            if git::unmerged(&top) {
+                let _ = tx.send(Msg::Heard(id, Heard::Untold(tell::CONFLICT.into())));
+                return;
+            }
             teller.tell(&asked, &|heard| {
                 let _ = tx.send(Msg::Heard(id, heard));
             });
@@ -1766,17 +1697,15 @@ impl App {
         }
         // Read fresh: a story turned off since the diff opened sends nothing.
         crate::host::reread_settings();
-        if !(settings::is_on("diff_order") && settings::is_on("diff_story")) {
+        if !settings::is_on("diff_story") {
             return self.say(
-                "No story is told: Settings' \"Diff told as a story\" (diff_story) or \"Files in reading order\" (diff_order) is off now.",
+                "No story is told: Settings' \"Diff told as a story\" (diff_story) is off now.",
             );
         }
-        // The shape it is told in, from the settings read fresh above, so
-        // the view showing it agrees with what is asked.
-        self.opts.map = self.opts.story && settings::is_on("diff_story_map");
-        self.opts.talk = self.opts.map && settings::is_on("diff_story_talk");
-        // Both ways it may be told, so a setting changed since the story
-        // was told finds no other kept in its place.
+        // From the settings read fresh above, so the view showing it agrees
+        // with what is asked.
+        self.opts.talk = self.opts.story && settings::is_on("diff_story_talk");
+        // Under every key it may be kept, so none is found in its place.
         tell::forget(&key);
         if let Some(change) = &self.change {
             for kept in story::keys_of(change.told_part()) {
@@ -1808,21 +1737,39 @@ impl App {
 
     /// Haiku's order of the code by its paths, when no story is told.
     fn ask_order(&mut self) {
-        if !self.opts.order || !self.opts.haiku {
+        // The paths go to Claude only while Settings' diff_story lets the
+        // diff send it what changed.
+        // Read fresh, the diff alone's file too, so a story turned off since
+        // the diff opened sends nothing.
+        crate::host::reread_settings();
+        if !self.opts.haiku || !self.opts.story || !settings::is_on("diff_story") {
             return;
         }
         let Some(change) = &self.change else {
             return;
         };
-        let files = order::ordered(change);
+        // A file still in conflict asks nothing, as its story doesn't.
+        if change.entries.iter().any(|e| e.status == 'U') {
+            return;
+        }
+        // The committed part alone, as the story reads: what isn't
+        // committed yet is never sent.
+        // Keyed by the same part, so clearing the cache finds it.
+        let part = change.told_part();
+        let files = order::ordered(part);
         if files.is_empty() {
             return;
         }
         self.asked_order = true;
-        let (left, right) = change.order_sides();
+        let (left, right) = part.order_sides();
         let (top, left, right) = (change.top.clone(), left.to_string(), right.to_string());
         let tx = self.tx.clone();
         std::thread::spawn(move || {
+            // A merge left unresolved, which the change's statuses may not
+            // show, asks nothing.
+            if git::unmerged(&top) {
+                return;
+            }
             if let Some(order) = order::ask_order(&top, &left, &right, &files) {
                 let _ = tx.send(Msg::Order(order));
             }
@@ -2049,8 +1996,8 @@ impl App {
     }
 
     fn widths_of_alone(&self, alone: Option<bool>) -> (u16, u16) {
-        let w =
-            self.diff_area().width - u16::from(self.opts.scroll_bars).min(self.diff_area().width);
+        // A column kept for the scroll bar.
+        let w = self.diff_area().width.saturating_sub(1);
         match alone {
             Some(true) => (0, w),
             Some(false) => (w, 0),
@@ -2190,8 +2137,7 @@ impl App {
         // working tree may have moved: one it shows from another page
         // is said at the file's head, where it can still be gone to.
         let mut head: Vec<Line> = Vec::new();
-        if self.opts.notes
-            && self.changed_since(entry)
+        if self.changed_since(entry)
             && let Some(story) = &self.story
         {
             for home in self.also_any(&entry.path, self.run_of(entry)) {
@@ -2224,8 +2170,7 @@ impl App {
         // Each card with the last line of each side its hunk has, both
         // to be passed before the card goes in.
         let mut cards: Vec<WaitingCard> = Vec::new();
-        if self.opts.notes
-            && !self.changed_since(entry)
+        if !self.changed_since(entry)
             && let Some(story) = &self.story
             && let Some(home) = self.home(&entry.path)
         {
@@ -2681,17 +2626,13 @@ impl App {
         if let Some(dir) = alt_arrow(&key) {
             // Moving between windows ends typing the path filter, kept.
             self.filtering = false;
-            // With pane_arrows off the workspace passes them on unasked, and
-            // they do nothing here, as nvim/diff.lua fed them back.
-            if self.opts.pane_arrows {
-                let windows = self.loading.is_none()
-                    && self.failed.is_none()
-                    && !(self.cover.is_some() && self.telling == Telling::Waiting);
-                if windows {
-                    self.window_move(dir);
-                } else {
-                    self.beside(dir);
-                }
+            let windows = self.loading.is_none()
+                && self.failed.is_none()
+                && !(self.cover.is_some() && self.telling == Telling::Waiting);
+            if windows {
+                self.window_move(dir);
+            } else {
+                self.beside(dir);
             }
             return Act::Redraw;
         }
@@ -3204,9 +3145,6 @@ impl App {
     /// Where a press on a scroll bar lands, the list's or the diff's, and
     /// the row in the bar.
     fn on_scroll_bar(&mut self, x: u16, y: u16) -> Option<(BarDrag, usize)> {
-        if !self.opts.scroll_bars {
-            return None;
-        }
         // The Story view's column, at its right edge while it runs past.
         if self.on_story() {
             let rect = self.column_rect();
@@ -3246,9 +3184,6 @@ impl App {
         let at = |bar: Option<(u16, u16, usize)>| {
             bar.is_some_and(|(bx, by, h)| x == bx && y >= by && usize::from(y - by) < h)
         };
-        if !self.opts.scroll_bars {
-            return false;
-        }
         let pinned = u16::from(!self.path_filter.is_empty());
         let h = usize::from(self.diff_area().height.saturating_sub(pinned));
         let w = self.list_width.min(self.cols.saturating_sub(10));
@@ -3476,19 +3411,13 @@ impl App {
         // A wide list whose paths changed since (R listing a longer one)
         // fits them first.
         let refit = self.fit_width();
-        if self.opts.resize && self.list_widened && self.list_width != refit {
+        if self.list_widened && self.list_width != refit {
             self.relay_out(refit);
             return;
         }
         // By the mode rather than the width shown, which the screen's
-        // half may cap at the narrow width too; with diff_list_resize off,
-        // whose list keeps its width as the screen changes, by the width
-        // shown, as before.
-        self.list_widened = if self.opts.resize {
-            !self.list_widened
-        } else {
-            self.list_width == LIST_WIDTH
-        };
+        // half may cap at the narrow width too.
+        self.list_widened = !self.list_widened;
         let to = if self.list_widened {
             self.fit_width()
         } else {
@@ -3849,7 +3778,7 @@ impl App {
             self.wants = Some(Wants::Step(step));
             return;
         }
-        if !self.opts.pages_alone {
+        if !self.opts.story {
             return;
         }
         let Some(story) = &self.story else {
@@ -3955,11 +3884,7 @@ impl App {
         });
         let opts = Options {
             story: false,
-            map: false,
             talk: false,
-            pages_alone: false,
-            progress: false,
-            notes: false,
             haiku: false,
             ..self.opts
         };
@@ -4228,7 +4153,7 @@ impl App {
             .map(|(b, _)| *b);
         match m.kind {
             MouseEventKind::Moved => {
-                if !self.opts.hover || hit == self.hover {
+                if hit == self.hover {
                     return Act::Same;
                 }
                 self.hover = hit;
@@ -4266,19 +4191,11 @@ impl App {
     /// pane to the workspace, which shows it over the pane, and alone as
     /// what to write to a terminal that takes it. Called once the screen
     /// is drawn and after the mouse, so the shape follows what is under
-    /// the mouse now; nothing with hover_highlight off.
+    /// the mouse now.
     pub fn point(&mut self) -> Vec<u8> {
         // Nobody to show it: nothing is looked up.
         if !self.opts.server && !self.opts.pointer {
             return Vec::new();
-        }
-        // hover_highlight turned off while it runs: the beam once.
-        if !self.opts.hover && self.pointer.take().is_some() {
-            if self.opts.server {
-                self.tell(Pointer::Text.name());
-                return Vec::new();
-            }
-            return Pointer::Text.osc();
         }
         let Some(shape) = self.point_now() else {
             return Vec::new();
@@ -4314,9 +4231,6 @@ impl App {
     /// The shape to say now: the one under the mouse, when it differs from
     /// the one last said.
     fn point_now(&mut self) -> Option<Pointer> {
-        if !self.opts.hover {
-            return None;
-        }
         let (x, y) = self.mouse_at?;
         let shape = self.shape_at(x, y);
         (self.pointer != Some(shape)).then(|| {
@@ -4469,7 +4383,7 @@ impl App {
         if self.settings.is_some() {
             let hit = self.hit(m.column, m.row);
             if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_)) {
-                if !self.opts.hover || hit == self.hover {
+                if hit == self.hover {
                     return Act::Same;
                 }
                 self.hover = hit;
@@ -4531,9 +4445,7 @@ impl App {
             MouseEventKind::Moved | MouseEventKind::Drag(_) => {
                 let lit = self.hit_at(x, y);
                 let edge = hit.is_none() && self.on_edge(x, y);
-                if !self.opts.hover
-                    || (hit == self.hover && lit == self.lit && edge == self.edge_hover)
-                {
+                if hit == self.hover && lit == self.lit && edge == self.edge_hover {
                     return Act::Same;
                 }
                 self.hover = hit;
@@ -4603,9 +4515,7 @@ impl App {
                     && self.nothing.is_none()
                     && self.loading.is_none()
                     && !(self.cover.is_some() && self.telling == Telling::Waiting);
-                // Only where a click takes a menu's option (menu_mouse), so
-                // none opens that the mouse couldn't close.
-                if !shown || !switchboard_ui::settings::is_on("menu_mouse") {
+                if !shown {
                     return Act::Same;
                 }
                 self.message = None;
@@ -4837,8 +4747,8 @@ impl App {
                     match keys {
                         "]c" => self.chapter_step(1),
                         "[c" => self.chapter_step(-1),
-                        "]p" if self.opts.pages_alone => self.page_step(1),
-                        "[p" if self.opts.pages_alone => self.page_step(-1),
+                        "]p" if self.opts.story => self.page_step(1),
+                        "[p" if self.opts.story => self.page_step(-1),
                         _ => {}
                     }
                     self.read_if_reading();
@@ -4950,10 +4860,10 @@ fn span(first: usize, last: usize, mark: &str) -> String {
 
 /// Reads the change in `dir` off the screen's thread: the base kept for
 /// the branch's commit, else asked for and fetched (said on the screen
-/// meanwhile), then the change against it, to the working tree with
-/// `uncommitted` (the diff_uncommitted setting); with nothing to show, says
+/// meanwhile), then the change against it, to the working tree; with
+/// nothing to show, says
 /// so (`Change::nothing_to_show`) rather than give an empty diff.
-fn load(dir: PathBuf, base: Option<String>, working: bool, uncommitted: bool, tx: Sender<Msg>) {
+fn load(dir: PathBuf, base: Option<String>, working: bool, tx: Sender<Msg>) {
     let result = (|| -> Result<(Box<Change>, Option<String>), String> {
         let facts = git::facts(&dir).map_err(|e| e.to_string())?;
         if working {
@@ -4980,12 +4890,7 @@ fn load(dir: PathBuf, base: Option<String>, working: bool, uncommitted: bool, tx
                 }
             },
         };
-        let mut change = if uncommitted {
-            git::read_to_work_tree(&facts.top, &base)
-        } else {
-            git::read_change(&facts.top, &base)
-        }
-        .map_err(|e| e.to_string())?;
+        let mut change = git::read_to_work_tree(&facts.top, &base).map_err(|e| e.to_string())?;
         change.why = why;
         Ok((Box::new(change), said))
     })();
@@ -5015,13 +4920,12 @@ struct Term {
 }
 
 impl Term {
-    fn enter(motion: bool, pointer: bool) -> io::Result<Term> {
+    fn enter(pointer: bool) -> io::Result<Term> {
         terminal::enable_raw_mode()?;
         let mut out = io::stdout();
-        out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[>1u")?;
-        if motion {
-            out.write_all(b"\x1b[?1003h")?;
-        }
+        out.write_all(
+            b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[>1u\x1b[?1003h",
+        )?;
         out.flush()?;
         Ok(Term { pointer })
     }
@@ -5062,7 +4966,6 @@ pub fn run(
     let (tx, rx): (Sender<Msg>, Receiver<Msg>) = channel();
     let opts = Options::read();
     let mut app = App::new(opts, cols, rows, tx.clone());
-    app.opened = Some((dir.clone(), base.clone(), working));
     app.round = host().draws("round");
     app.several = several && opts.server;
     app.keep_width_in(width::kept_file());
@@ -5074,8 +4977,7 @@ pub fn run(
     }
     {
         let tx = tx.clone();
-        let uncommitted = opts.uncommitted;
-        std::thread::spawn(move || load(dir, base, working, uncommitted, tx));
+        std::thread::spawn(move || load(dir, base, working, tx));
     }
     // The pane closed under it (M-w), or the server ending: the loop ends
     // as it does on q, so the ask under way and its partial file go too.
@@ -5088,7 +4990,7 @@ pub fn run(
     // Every movement with the hover on: the menu (m, a right click) lights
     // its option under the mouse, whatever else is on, and the pointer's
     // shape follows what is under it.
-    let mut term = match Term::enter(opts.hover, opts.hover && opts.pointer) {
+    let mut term = match Term::enter(opts.pointer) {
         Ok(t) => t,
         Err(e) => {
             eprintln!("switchboard diff: can't take the terminal: {e}");
@@ -5097,15 +4999,10 @@ pub fn run(
     };
     // The workspace passes the pane resize keys on only to a pane marked
     // with the keys it takes (width.rs), which a diff from an older build
-    // never is, nor one with diff_list_resize off, whose keys stay the
-    // workspace's.
-    // A mark an earlier program left on the pane (one restored with the
-    // layout) is taken away when this one takes none.
-    if opts.server && opts.resize {
+    // never is.
+    if opts.server {
         let keys = format!("keys:{}", width::notations(&app.resize_keys));
         let _ = host().command(&["set", "@resize_keys", &keys]);
-    } else if opts.server {
-        let _ = host().command(&["set", "-u", "@resize_keys"]);
     }
     // The terminal's colours: its background for the tints and for the
     // `system` theme, which Neovim followed through Ghostty's, its text's
@@ -5270,29 +5167,17 @@ mod tests {
 
     pub(super) fn opts() -> Options {
         Options {
-            order: true,
             story: true,
-            pages_alone: true,
-            progress: true,
-            notes: true,
-            list_wide: false,
-            uncommitted: true,
             easy: false,
             key_help: true,
-            hover: true,
             light: false,
-            pane_arrows: true,
             haiku: false,
             server: false,
             clipboard: false,
-            scroll_bars: false,
             alone: false,
-            map: true,
             talk: false,
             keep: false,
-            menu_mouse: true,
             pointer: false,
-            resize: true,
             side_by_side: true,
         }
     }
@@ -5590,7 +5475,7 @@ mod tests {
     }
 
     #[test]
-    fn alone_the_shape_is_written_to_a_terminal_that_takes_it_and_never_with_hover_off() {
+    fn alone_the_shape_is_written_to_a_terminal_that_takes_it() {
         let moved = |app: &mut App, x: u16, y: u16| {
             app.mouse(MouseEvent {
                 kind: MouseEventKind::Moved,
@@ -5612,11 +5497,6 @@ mod tests {
         assert_eq!(moved(&mut app, area.x + 8, body), Pointer::Text.osc());
         assert_eq!(moved(&mut app, area.x + 9, body), b"", "once per change");
         assert_eq!(moved(&mut app, area.x + 8, area.y), Pointer::Arrow.osc());
-        // With hover_highlight turned off the beam is given back once, and
-        // then nothing follows the mouse.
-        app.opts.hover = false;
-        assert_eq!(moved(&mut app, area.x + 8, body), Pointer::Text.osc());
-        assert_eq!(moved(&mut app, area.x + 8, area.y), b"");
     }
 
     #[test]
@@ -5776,7 +5656,6 @@ mod tests {
         assert!(text.contains("  Settings"), "{text}");
         assert!(text.contains("settings.json · none changed"), "{text}");
         for (label, key) in [
-            ("Files in reading order", "diff_order"),
             ("Diff told as a story", "diff_story"),
             ("Check for a newer switchboard-diff", "diff_update_check"),
         ] {
@@ -5936,31 +5815,20 @@ mod tests {
         app.show_story(Some(commits_story()));
         app.telling = Telling::Waiting;
         app.cover = Some(Instant::now());
+        // A page open as a page of its own.
+        app.alone = Some(1);
         assert!(app.story.is_some());
         let before = app.opts;
         app.opts.story = false;
         app.settings_changed(before);
         assert!(app.story.is_none() && app.told.is_none());
+        // The page gives way to the whole diff.
+        assert_eq!(app.alone, None);
         assert_ne!(app.telling, Telling::Waiting);
         assert!(app.cover.is_none());
         // The list is the files alone again.
         let listed = screen(&mut app).join("\n");
         assert!(listed.contains("README.md"), "{listed}");
-
-        // A page open as a page, with pages turned off, goes back to the
-        // whole diff.
-        app.alone = Some(1);
-        let before = app.opts;
-        app.opts.pages_alone = false;
-        app.settings_changed(before);
-        assert_eq!(app.alone, None);
-
-        // The file list follows its width's setting at once.
-        let before = app.opts;
-        app.opts.list_wide = !before.list_wide;
-        app.list_width = 0;
-        app.settings_changed(before);
-        assert_eq!(app.list_width, app.fit_width());
     }
 
     /// A change running to the working tree, its commits' part changing
@@ -6931,10 +6799,6 @@ mod tests {
         // server), and the focus stays.
         app.key(alt(KeyCode::Left));
         assert_eq!(app.focus, Focus::List);
-        // With pane_arrows off they do nothing, not even move as an arrow.
-        app.opts.pane_arrows = false;
-        app.key(alt(KeyCode::Right));
-        assert_eq!(app.focus, Focus::List);
     }
 
     #[test]
@@ -7053,15 +6917,7 @@ mod tests {
     #[test]
     fn the_list_past_the_screen_has_a_scroll_bar_that_pages_and_drags() {
         let (tx, _rx) = channel();
-        let mut app = App::new(
-            Options {
-                scroll_bars: true,
-                ..opts()
-            },
-            100,
-            16,
-            tx,
-        );
+        let mut app = App::new(opts(), 100, 16, tx);
         let paths: Vec<String> = (0..40).map(|i| format!("f{i:02}.txt")).collect();
         let mut diff = String::new();
         for p in &paths {
@@ -7107,8 +6963,6 @@ mod tests {
         assert_eq!(app.list_top, 0, "dragged back to the top");
         click(&mut app, MouseEventKind::Up(MouseButton::Left), 0);
         assert!(app.bar_drag.is_none());
-        app.opts.scroll_bars = false;
-        assert!(!bar_col(&screen(&mut app)).contains(&'┃'));
     }
 
     #[test]
@@ -7148,10 +7002,7 @@ mod tests {
             entries: vec![entry("src/a.js", 'U', 1, 1), entry("src/b.js", 'M', 1, 0)],
             ..Change::default()
         });
-        assert_eq!(
-            app.telling,
-            Telling::Untold("a merge conflict is unresolved".into())
-        );
+        assert_eq!(app.telling, Telling::Untold(tell::CONFLICT.into()));
     }
 
     #[test]
@@ -7745,7 +7596,6 @@ mod tests {
         assert_eq!(clipboard(&mut app), format!("{}\n{path}", lines.join("\n")));
         assert_eq!(app.message.as_ref().unwrap().0, "Copied 14 lines");
         // A press on the scroll bar scrolls under the selection, kept.
-        app.opts.scroll_bars = true;
         app.message = None;
         draw(&mut app);
         let bar = app.diff_area().right() - 1;
@@ -8561,16 +8411,6 @@ mod tests {
     }
 
     #[test]
-    fn with_pages_a_time_off_the_page_keys_do_nothing_here_too() {
-        let mut app = map_app_with(Options {
-            pages_alone: false,
-            ..opts()
-        });
-        press(&mut app, "]");
-        assert_eq!(app.section(), 0);
-    }
-
-    #[test]
     fn a_long_outline_scrolls_to_its_chosen_page_the_meter_kept_at_its_foot() {
         let mut app = map_app();
         app.rows = 12;
@@ -9062,7 +8902,11 @@ mod tests {
         press(&mut app, "gf");
         app.open_alone(3);
         let shown = screen(&mut app);
-        assert!(shown.iter().any(|l| l.contains("src/count.rs  also 2")));
+        assert!(
+            shown
+                .iter()
+                .any(|l| l.contains("src/count.rs") && l.contains("also 2"))
+        );
         let at = app
             .order
             .iter()
@@ -9175,7 +9019,7 @@ mod tests {
     #[test]
     fn with_the_setting_off_there_is_no_story_view() {
         let mut app = map_app_with(Options {
-            map: false,
+            story: false,
             ..opts()
         });
         assert_eq!(app.mode, Mode::Files);
@@ -9185,9 +9029,9 @@ mod tests {
         assert!(
             app.message
                 .as_ref()
-                .is_some_and(|(text, _)| text.contains("diff_story_map"))
+                .is_some_and(|(text, _)| text.contains("(diff_story)"))
         );
-        // A story told as a list has none either, whatever the setting.
+        // A story told as a list has none either.
         let mut list = five();
         list.told(Story {
             pages: vec![story::Page {
@@ -9323,14 +9167,10 @@ mod tests {
         mouse(&mut app, UP, 42, 5);
         assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "42");
         assert!(app.selection.is_none(), "the drag selected nothing");
-        // The next diff opens at it, diff_list_wide or not.
+        // The next diff opens at it, not at its longest path's.
         assert_eq!(app_keeping(&file).list_width, 42);
         let (tx, _rx) = channel();
-        let wide = Options {
-            list_wide: true,
-            ..opts()
-        };
-        let mut next = App::new(wide, 100, 16, tx);
+        let mut next = App::new(opts(), 100, 16, tx);
         next.keep_width_in(file.clone());
         next.loaded(Change {
             top: PathBuf::from("/repo"),
@@ -9387,7 +9227,6 @@ mod tests {
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         // The keys the workspace names are the ones taken.
         app.resize_keys = vec![ResizeKey::parse("M-Right", "3").unwrap()];
-        app.opts.pane_arrows = false;
         app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT));
         assert_eq!(app.list_width, 27);
         app.key(KeyEvent::new(KeyCode::Char('l'), RESIZE));
@@ -9455,38 +9294,6 @@ mod tests {
         assert_eq!(app.set_width, None);
         assert!(!file.exists(), "no file is the default");
         assert_eq!(app_keeping(&file).list_width, LIST_WIDTH);
-        remove_width_file(&file);
-    }
-
-    #[test]
-    fn with_diff_list_resize_off_the_list_keeps_its_fixed_width() {
-        let file = width_file("off");
-        std::fs::write(&file, "42\n").unwrap();
-        let mut app = app();
-        app.opts.resize = false;
-        app.keep_width_in(file.clone());
-        assert_eq!(app.list_width, LIST_WIDTH, "the width kept is passed over");
-        // Its edge takes no drag and doesn't light.
-        mouse(&mut app, MouseEventKind::Moved, 30, 3);
-        assert_ne!(draw(&mut app)[(30, 3)].fg, Tone::Accent.fg(&app.theme()));
-        mouse(&mut app, DOWN, 30, 3);
-        mouse(&mut app, DRAG, 42, 3);
-        mouse(&mut app, UP, 42, 3);
-        assert_eq!(app.list_width, LIST_WIDTH);
-        // The resize keys aren't the list's there.
-        app.key(KeyEvent::new(KeyCode::Char('l'), RESIZE));
-        assert_eq!(app.list_width, LIST_WIDTH);
-        press(&mut app, "m");
-        assert!(
-            !screen(&mut app)
-                .iter()
-                .any(|l| l.contains("Use the file list's default width"))
-        );
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap().trim(),
-            "42",
-            "kept for when the setting is on again"
-        );
         remove_width_file(&file);
     }
 

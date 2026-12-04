@@ -376,7 +376,7 @@ impl Overlay for AnswerBox {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let Some(drawn) = &self.drawn else {
             return Step::Same;
         };
@@ -390,7 +390,7 @@ impl Overlay for AnswerBox {
             _ => None,
         };
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse => match (hit, option) {
+            Gesture::Click => match (hit, option) {
                 (_, Some(n)) => AnswerBox::give(n.to_string()),
                 (Hit::Line(i, col), _) if Some(i) == self.search_line => {
                     self.filter.click(col as usize);
@@ -405,7 +405,7 @@ impl Overlay for AnswerBox {
                 (Hit::Close | Hit::Outside, _) => Step::Close(Outcome::Dismissed),
                 _ => Step::Same,
             },
-            Gesture::Move if look.hover => {
+            Gesture::Move => {
                 let close = hit == Hit::Close;
                 if option == self.lit && close == self.close_focus {
                     Step::Same

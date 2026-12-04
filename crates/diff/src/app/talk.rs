@@ -995,7 +995,7 @@ impl App {
                 buf.set_style(line, Style::new().bg(Surface::Raised.color(&theme)));
             }
             if row.bar {
-                if kit::scroll_bars() && laid.flow_width > ccols {
+                if laid.flow_width > ccols {
                     let bar = sideways_bar(laid.flow_width, left, ccols, &theme);
                     put_line(buf, cx, y, ccols as u16, &Spans::from(bar));
                 }

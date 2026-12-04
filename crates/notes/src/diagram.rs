@@ -6,8 +6,7 @@
 //! note is cut at its edge with a `›` on each row cut and a line saying
 //! where all of it shows; a kind mermaid.rs can't draw keeps its code, with
 //! a line saying so. The Format menu's "Show diagram code" shows a note's
-//! blocks as code until "Show diagrams", and the notes_mermaid setting off
-//! shows every block as code.
+//! blocks as code until "Show diagrams".
 //!
 //! Nothing here waits: a block's drawing is worked out once for its text
 //! and the note's width and kept (`Diagrams`), so a frame only looks it up.

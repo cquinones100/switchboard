@@ -1,7 +1,7 @@
 //! The server's side of the overlays: opening one on a client, handing it
 //! the client's input, telling its opener how it ended, closing the ones
 //! whose time is up, and asking the client's terminal for every mouse
-//! movement while one is up and hover_highlight is on (the server's own
+//! movement while one is up (the server's own
 //! 1003, which the client turns off again as it leaves). On top of that,
 //! what Switchboard's scripts did with popups: `say` (say.sh), `tip`
 //! (tip.sh), asking before M-w closes a busy pane (confirm.sh), M-p's
@@ -10,7 +10,6 @@
 
 use crate::mux::part::Ctx as _;
 use crate::mux::part::CtxExt;
-use crate::settings::Key;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -174,15 +173,12 @@ impl Server {
 
     /// Puts an overlay over a client's screen, above any already up; `then`
     /// is told how it ends.
-    /// One a click opens (a menu, a question) opens beside the click, with
-    /// Settings' `boxes_near_click` on.
+    /// One a click opens (a menu, a question) opens beside the click.
     pub fn open(&mut self, client: ClientId, mut overlay: Box<dyn Overlay>, then: Option<Then>) {
         let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
-        if let Some(at) = c.pressed_at
-            && setting_on(settings::Key::BOXES_NEAR_CLICK)
-        {
+        if let Some(at) = c.pressed_at {
             overlay.open_near(at);
         }
         c.overlays.look = Look::read_for(c.truecolor());
@@ -378,8 +374,7 @@ impl Server {
                 Input::Key(k) => top.overlay.key(*k, &look),
                 // A right press on a box does nothing inside it and outside
                 // what a left press there does (closing it), so it never
-                // picks an option nor reaches what is under the box; with
-                // Settings' "Click in menus" off, nothing anywhere.
+                // picks an option nor reaches what is under the box.
                 Input::Mouse(m)
                     if m.kind == MouseKind::Press
                         && m.button == MouseButton::Right
@@ -389,7 +384,7 @@ impl Server {
                         && m.col < area.right()
                         && m.row >= area.y
                         && m.row < area.bottom();
-                    if inside || !look.mouse {
+                    if inside {
                         Step::Same
                     } else {
                         let left = Mouse {
@@ -595,8 +590,7 @@ impl Server {
     }
 
     /// Asks a client's terminal for every mouse movement while something
-    /// lights what is under the mouse (an overlay with hover_highlight, or
-    /// the sidebar's rows) or the pointer follows it (`Client::takes_pointer`),
+    /// lights what is under the mouse (an overlay, or the sidebar's rows) or the pointer follows it (`Client::takes_pointer`),
     /// and stops asking when nothing does. Turning
     /// 1003 off leaves a terminal reporting no mouse at all, so the presses
     /// and drags the client asked for (1002) are asked for again with it.
@@ -605,13 +599,10 @@ impl Server {
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
-        let header = !c.header_keys.is_empty() && crate::settings::is_on(Key::HOVER_HIGHLIGHT);
-        let motion = (!c.overlays.layers.is_empty() && c.overlays.look.hover)
-            || sidebar
-            || header
-            || c.takes_pointer();
-        // A pointer that stops following the mouse (hover_highlight turned
-        // off) is put back to the beam now, as no movement may come again.
+        let header = !c.header_keys.is_empty();
+        let motion = !c.overlays.layers.is_empty() || sidebar || header || c.takes_pointer();
+        // A pointer that stops following the mouse (its terminal no longer
+        // takes the shapes) is put back to the beam now.
         if !c.takes_pointer() && c.pointer.take().is_some() {
             let _ =
                 c.tx.send(ServerMsg::Output(super::pointer::Pointer::Text.osc()));
@@ -682,13 +673,7 @@ impl Server {
                 // never take those beside the tab in front.
                 self.close_pictures(client, |p| p.tab == tab);
                 let about = format!("tab {} · {}", self.tab_number(tab), self.tab_label(tab));
-                let pictures = Pictures::new(
-                    tab,
-                    &about,
-                    shown,
-                    before_after,
-                    settings::is_on(Key::PICTURES_MENU),
-                );
+                let pictures = Pictures::new(tab, &about, shown, before_after);
                 // Under every box already up: they pass keys on to the tab,
                 // which would take them from a menu or a question open
                 // when Claude shows them, were they on top of it.
@@ -712,10 +697,9 @@ impl Server {
     /// `look [-t pane] [--before-after] <file>...`: pictures shown to you
     /// beside the pane's tab (the two `--before-after` takes, and only two,
     /// headed "Before and after" in that order), in the empty columns at the right of its narrow lone pane, read
-    /// off the server's task (Settings' `images_beside_pane`). Where there
+    /// off the server's task. Where there
     /// are no such columns on a terminal that draws the server's images (a
-    /// split, a wide pane), with more than `pictures::MOST` of them, or with the setting
-    /// off, each opens with what the desktop opens it with, printing why,
+    /// split, a wide pane), or with more than `pictures::MOST` of them, each opens with what the desktop opens it with, printing why,
     /// as a video or a PDF always does, and a picture this can't decode. Anything else is
     /// refused, by the ending of the file a name leads to with links
     /// followed, and so is a file in a PR's untrusted worktree, since Claude
@@ -810,9 +794,6 @@ impl Server {
             _ if pictures > pictures::MOST => {
                 Err(Some(format!("more than {} pictures", pictures::MOST)))
             }
-            _ if !settings::is_on(Key::IMAGES_BESIDE_PANE) => Err(Some(
-                "Settings' \"Show images in the side panel\" is off".to_string(),
-            )),
             (Some(client), Some(tab)) => match self.look_spare(client, tab) {
                 Spare::Gone(why) => Err(Some(why.to_string())),
                 _ => Ok((client, tab)),
@@ -1033,7 +1014,7 @@ impl Server {
 
     /// The palette's "Choose a picture shown beside the pane": the first
     /// picture shown is chosen and the pictures take the keys, as a click on
-    /// one does; said when none are shown or `pictures_menu` is off.
+    /// one does; said when none are shown.
     pub fn choose_picture(&mut self, client: ClientId) {
         let chosen = self.clients.get_mut(&client).is_some_and(|c| {
             c.overlays
@@ -1046,12 +1027,10 @@ impl Server {
         if chosen {
             self.pictures_took_keys(client);
         } else {
-            let why = if settings::is_on(Key::PICTURES_MENU) {
-                "No pictures are shown beside the pane to choose"
-            } else {
-                "Choosing a picture beside a pane is off in Settings (pictures_menu)"
-            };
-            return self.say(Some(client), why);
+            return self.say(
+                Some(client),
+                "No pictures are shown beside the pane to choose",
+            );
         }
         self.overlays_changed(client);
     }
@@ -1416,7 +1395,6 @@ impl Server {
                 .find(|s| s.key == key.as_str())
                 .is_none_or(|s| s.value != serde_json::Value::Bool(false))
         };
-        let learn = on(settings::Key::PALETTE_LEARN);
         // The diff's commands only where they can act (src/diff).
         let mut entries = palette::entries(
             &self.bindings,
@@ -1439,27 +1417,15 @@ impl Server {
         let again = crate::mux::keys::Action::part(crate::views::commands::REFRESH_VIEW);
         let one_view = crate::views::Views::again_listed(self, client);
         entries.retain(|e| one_view || e.action != again);
-        // Opening a code file only while Settings' code_view is on.
-        let code = crate::mux::keys::Action::part(crate::views::commands::OPEN_CODE);
-        let code_view = on(settings::Key::CODE_VIEW);
-        entries.retain(|e| code_view || e.action != code);
         let mode = self.autopilot_mode();
         if mode.on {
             palette::autopilot_on(&mut entries, &mode.note);
         }
         let recent = palette::read_recent();
         let entries = palette::recent_first(entries, &recent);
-        let picks = if learn {
-            palette::read_queries()
-        } else {
-            Vec::new()
-        };
+        let picks = palette::read_queries();
         let notes = front.map_or_else(Vec::new, |front| {
-            palette::notes_entries(
-                &front,
-                on(settings::Key::AUTOPILOT),
-                on(settings::Key::NOTES_PALETTE),
-            )
+            palette::notes_entries(&front, on(settings::Key::AUTOPILOT))
         });
         let firsts = notes.len();
         let items: Vec<PickItem> = notes
@@ -1502,7 +1468,7 @@ impl Server {
                 return;
             };
             if let Some(n) = notes.get(picked.index) {
-                palette::remember(&picked.value, &picked.query, learn);
+                palette::remember(&picked.value, &picked.query);
                 match &n.pick {
                     palette::NotesPick::WorkNote(note) => {
                         server.with(|this: &mut crate::work::serve::StartWork, ctx| {
@@ -1520,7 +1486,7 @@ impl Server {
             let Some(entry) = entries.get(picked.index - firsts) else {
                 return;
             };
-            palette::remember(&picked.value, &picked.query, learn);
+            palette::remember(&picked.value, &picked.query);
             server.part_mut::<crate::usage::Usage>().count_pick(entry);
             // Over mission control, a pick that isn't one of its views runs
             // in the pane it was opened over, once it has closed; one that
@@ -1697,17 +1663,16 @@ impl Server {
         let Some(tab) = self.panes.get(&pane).map(|s| s.tab) else {
             return;
         };
-        let from_claude = setting_on(settings::Key::CLOSE_TAB_FROM_CLAUDE);
         let is_tabs_one_pane = self
             .tabs
             .get(&tab)
             .is_some_and(|t| t.layout.panes() == [pane])
             && !self.closes_as_before(pane);
-        if from_claude && (self.tab_claude_pane(tab) == Some(pane) || is_tabs_one_pane) {
+        if self.tab_claude_pane(tab) == Some(pane) || is_tabs_one_pane {
             self.close_tab_from_key(client, tab);
             return;
         }
-        self.close_pane_keeping(client, pane, from_claude);
+        self.close_pane_keeping(client, pane, true);
     }
 
     /// The prefix's `x` and the palette's "Close the pane": the pane alone,
@@ -1744,8 +1709,8 @@ impl Server {
     /// gets a shell in its place rather than closing the tab, which M-w
     /// closes from its Claude pane, its one pane or its sidebar row. A tool
     /// in a pane's place gives the place back, and Notes' own tab closes
-    /// with its last pane, as before. With `keep_tab` off (Settings'
-    /// close_tab_from_claude), the last pane closes its tab.
+    /// with its last pane, as before. With `keep_tab` off, the last pane closes its
+    /// tab.
     pub(crate) fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool) {
         let Some(slot) = self.panes.get(&pane) else {
             return;
@@ -1791,9 +1756,8 @@ impl Server {
         self.kill_pane(pane);
     }
 
-    /// A tool in a pane's place, Notes, or anything in Notes' own tab (its
-    /// placeholder while Notes is beside another tab): M-w closes it as the
-    /// prefix's `x` does, never its tab.
+    /// A tool in a pane's place, Notes, or anything in Notes' own tab: M-w
+    /// closes it as the prefix's `x` does, never its tab.
     fn closes_as_before(&self, pane: PaneId) -> bool {
         self.panes.get(&pane).is_some_and(|slot| {
             slot.opts.contains_key(crate::diff::in_place::IN_PLACE)
@@ -1837,13 +1801,12 @@ impl Server {
     fn own_exe(&self, pane: PaneId, args: &[String]) -> String {
         // src/views/serve.rs's marks, the notes pane's and a tool in a
         // pane's place.
-        const MARKS: [&str; 8] = [
+        const MARKS: [&str; 7] = [
             "@pr_view",
             "@ticket_view",
             "@link_view",
             "@checks_view",
             "@notes_pane",
-            "@notes_placeholder",
             "@aws_login",
             crate::diff::in_place::IN_PLACE,
         ];
@@ -2113,7 +2076,6 @@ fn app_of(args: &[String], own_exe: &str, short: bool) -> Option<String> {
     };
     words.extend(rest.iter().map(String::as_str));
     let (long, brief) = match words.as_slice() {
-        ["notes", "away", ..] => ("the place Notes left in its tab", "Notes' place"),
         // The app itself, which takes no words; `open`, `shown` and the
         // rest only ask it something.
         ["notes"] => ("Notes", "Notes"),
@@ -2382,10 +2344,6 @@ mod tests {
         let bin = "/usr/local/bin/switchboard".to_string();
         assert_eq!(line(&[&bin, "notes"]), "Notes");
         assert_eq!(line(&[&bin, "notes", "shown"]), "switchboard notes shown");
-        assert_eq!(
-            line(&[&bin, "notes", "away"]),
-            "the place Notes left in its tab"
-        );
         assert_eq!(line(&[&bin, "diff"]), "the diff");
         assert_eq!(
             line(&[&bin, "diff", "--working"]),

@@ -4,8 +4,7 @@
 //! view (by its name, with the tab it sat over). Every move to another
 //! place puts the one left on `back` and clears `forward`, however it came,
 //! unless it was in front under `agent::SEEN_DELAY` (passed through, as
-//! stepping through the tabs does), with Settings' `history_skips_passing`
-//! on; a step back or forward moves the current place to the other side
+//! stepping through the tabs does); a step back or forward moves the current place to the other side
 //! instead. A tab that closes is taken out of both, a view whose setting is
 //! off is passed over, and each keeps at most `CAP`.
 
@@ -15,10 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use super::TabId;
 use crate::agent::SEEN_DELAY;
-use crate::settings;
-
-/// The setting that leaves a place passed through out of the trail.
-pub const SKIPS_PASSING: crate::settings::Key = crate::settings::Key::HISTORY_SKIPS_PASSING;
 
 /// A place to go back or forward to. Untagged, so a tab is its number as
 /// it was when the trail held only tabs.
@@ -186,19 +181,18 @@ impl Trail {
         self.last = Some(left);
     }
 
-    /// `visited` as the server moves, now, by Settings' `history_skips_passing`.
+    /// `visited` as the server moves, now.
     pub fn visited_now(&mut self, left: Place) {
-        self.visited_at(left, Instant::now(), settings::is_on(SKIPS_PASSING));
+        self.visited_at(left, Instant::now());
     }
 
-    /// A move away from `left` at `now`: with `skips_passing`, a place in
-    /// front under `SEEN_DELAY` was passed through, so it is no step and
-    /// `last` keeps the place before it; `forward` is cleared either way.
-    pub fn visited_at(&mut self, left: Place, now: Instant, skips_passing: bool) {
-        let passed_through = skips_passing
-            && self
-                .since
-                .is_some_and(|s| now.duration_since(s) < SEEN_DELAY);
+    /// A move away from `left` at `now`: a place in front under
+    /// `SEEN_DELAY` was passed through, so it is no step and `last` keeps
+    /// the place before it; `forward` is cleared either way.
+    pub fn visited_at(&mut self, left: Place, now: Instant) {
+        let passed_through = self
+            .since
+            .is_some_and(|s| now.duration_since(s) < SEEN_DELAY);
         if passed_through {
             self.leave(&left);
             self.forward.clear();
@@ -480,9 +474,9 @@ mod tests {
         let quick = Duration::from_millis(100);
         // A kept, B and C passed through, then D.
         let mut t = Trail::default();
-        t.visited_at(A, start, true);
-        t.visited_at(B, start + quick, true);
-        t.visited_at(C, start + quick * 2, true);
+        t.visited_at(A, start);
+        t.visited_at(B, start + quick);
+        t.visited_at(C, start + quick * 2);
         assert_eq!(t.back, vec![A]);
         assert_eq!(t.last, Some(A), "M-Tab goes to the place before the pass");
         assert_eq!(
@@ -493,22 +487,16 @@ mod tests {
         // Each kept past the delay is a step.
         let mut t = Trail::default();
         for (n, p) in [A, B, C].into_iter().enumerate() {
-            t.visited_at(p, start + (SEEN_DELAY + quick) * n as u32, true);
-        }
-        assert_eq!(t.back, vec![A, B, C]);
-        // With the setting off, every place left is.
-        let mut t = Trail::default();
-        for (n, p) in [A, B, C].into_iter().enumerate() {
-            t.visited_at(p, start + quick * n as u32, false);
+            t.visited_at(p, start + (SEEN_DELAY + quick) * n as u32);
         }
         assert_eq!(t.back, vec![A, B, C]);
         // A place reached by a step and left at once is still a step, and
         // forward is cleared as for any visit.
         let mut t = Trail::default();
-        t.visited_at(A, start, true);
-        t.visited_at(B, start + SEEN_DELAY, true);
+        t.visited_at(A, start);
+        t.visited_at(B, start + SEEN_DELAY);
         assert_eq!(t.back(C, any), Some(B));
-        t.visited_at(B, Instant::now(), true);
+        t.visited_at(B, Instant::now());
         assert_eq!(t.back, vec![A, B]);
         assert_eq!(t.forward, vec![]);
     }

@@ -196,11 +196,17 @@ pub enum Heard {
     Untold(String),
 }
 
+/// Why a story isn't told while a merge is left unresolved.
+pub const CONFLICT: &str = "a merge conflict is unresolved";
+
 /// A story to tell: its key, what the model reads, what its answer is read
 /// against (the diff's paths and hunks), and the model asked, by its
 /// alias (story.rs's `model`).
 #[derive(Clone, Debug)]
 pub struct Asked {
+    /// The checkout the diff is of, looked at for a merge left unresolved
+    /// before anything is sent.
+    pub top: PathBuf,
     pub key: String,
     pub input: String,
     pub paths: Vec<String>,
@@ -211,21 +217,12 @@ pub struct Asked {
     /// Asked anew (Tell it again): never taken from another program's
     /// telling under way, which was asked with the settings before.
     pub fresh: bool,
-    /// Told in chapters, else as a list: one shape for its key, prompt
-    /// and parse, read once as it is asked.
-    pub map: bool,
 }
 
 impl Asked {
     /// An answer read as this diff's story.
     pub fn parse(&self, text: &str) -> Result<Story, Option<String>> {
-        story::parse_as(
-            text,
-            &self.paths,
-            super::order::generated,
-            &self.hunks,
-            self.map,
-        )
+        story::parse(text, &self.paths, super::order::generated, &self.hunks)
     }
 }
 
@@ -345,6 +342,17 @@ impl Teller {
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
+            // The one it followed stopped with no story: asked here only
+            // while the story is still on, read afresh.
+            crate::host::reread_settings();
+            if !crate::host::settings::is_on("diff_story") {
+                return heard(Heard::Untold("it is off in Settings".into()));
+            }
+        }
+        // A merge left unresolved sends nothing, however the story came to
+        // be asked here (a follower whose teller stopped among them).
+        if super::git::unmerged(&asked.top) {
+            return heard(Heard::Untold(CONFLICT.into()));
         }
         self.ask(asked, &file, &partial, heard);
     }
@@ -367,7 +375,7 @@ impl Teller {
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--system-prompt",
-            story::prompt_for(asked.map),
+            story::MAP_PROMPT,
             "--output-format",
             "stream-json",
             "--include-partial-messages",
@@ -596,6 +604,7 @@ mod tests {
         assert_eq!(model_file(&file), story_dir().join(format!("{key}.model")));
         assert_eq!(kept_with(&file), ("sonnet".into(), None));
         let asked = Asked {
+            top: PathBuf::new(),
             key: key.clone(),
             input: String::new(),
             paths: Vec::new(),
@@ -603,7 +612,6 @@ mod tests {
             model: "haiku".into(),
             plan: true,
             fresh: false,
-            map: true,
         };
         util::write_atomic(model_file(&file), kept_text(&asked)).unwrap();
         assert_eq!(kept_with(&file), ("haiku".into(), Some(true)));

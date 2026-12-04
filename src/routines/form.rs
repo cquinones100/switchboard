@@ -883,18 +883,18 @@ impl Overlay for RoutineForm {
         Step::Redraw
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         if self.form.drawn.is_none() {
             return Step::Same;
         }
         let (hit, part) = self.form.hit(mouse.col, mouse.row);
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse => match part {
+            Gesture::Click => match part {
                 Some(p) => self.press(p),
                 None if hit == Hit::Outside => self.cancel(),
                 None => Step::Same,
             },
-            Gesture::Move if look.hover => self.form.hover_on(part),
+            Gesture::Move => self.form.hover_on(part),
             _ => Step::Same,
         }
     }
