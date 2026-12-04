@@ -36,7 +36,7 @@
 //! else is beside the pane already (the ticket, the note, a link read, the
 //! diff, lazygit, another view): `clear_beside` closes that, and the view
 //! takes its columns, the pane keeping the width it had, or its cap when
-//! the diff or lazygit had narrowed it (UX 2.0 boards 155 and 156). lazygit does the same when exactly one view is there with
+//! the diff or lazygit had narrowed it. lazygit does the same when exactly one view is there with
 //! nothing parked behind it, asking `beside` first, which changes nothing,
 //! so a refusal closes nothing.
 

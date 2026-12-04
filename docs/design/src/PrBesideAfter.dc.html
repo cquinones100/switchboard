@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>M-v then</title>
+<title>M-d then</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -167,49 +167,69 @@ const mcBar = (group, current, right) => {
 
 // ─── THE BOARD ───────────────────────────────────────────────────────────────
 sidebar(1);
-// TAB 1 IN A LONE PANE, capped at 165 columns on this 365-column screen.
-const X0 = 35, PW = 165;
+// M-d PRESSED IN CLAUDE'S PANE: the PR closes and the diff takes the side panel at Diff's share (75% of the 330
+// columns beside the sidebar), Claude's pane keeping its place, narrowed to the rest while the diff is open.
+// The diff reads Claude's pane's branch, whichever pane had the focus, and takes the keys, opening on Diff, the mode last used. M-d again closes it, the pane getting its
+// 165 columns back and the columns left empty, never bringing the PR back. M-i, M-e, M-u, lazygit, the failing
+// checks and a CI log take the side panel the same way, at the pane's own width (lazygit at Diff's share).
+const X0 = 35, PW = 82;
+// TAB 1 IN A LONE PANE at the left of the spare columns.
 fill(X0, 0, PW, 1, 'D1');
-T(X0 + 1, 0, ['⠹', 'b', '', 'D1'], [' 1 planning', 't', 'b', 'D1'], ['   ~/switchboard · main · working 2m', 't', '', 'D1']);
-views(X0 + 1, 2, 'Claude');
+T(X0 + 1, 0, ['⠹', 'b', '', 'D1'], [' 1 planning', 't', 'b', 'D1'], ['   ~/switchboard · fork-parity · working 2m', 't', '', 'D1']);
+{ let x = X0 + 1; for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['M-i', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History'], ['M-\\', 'Beside']]) { const n = (k ? k.length + 2 : 0) + l.length + 3; if (x + n > X0 + PW) break; x += view(x, 2, k, l, l === 'Diff'); } }
 hl(X0, 3, PW);
 const say = (y, s, fg) => put(X0 + 1, y, s, fg || 't');
 say(5, '> how many commits are left for the fork to port?');
-say(7, '⏺ About five commits are still unported. GitHub counts our main as 27 commits ahead, but the');
-say(8, '  fork rebuilt most of them its own way: https://github.com/acme/switchboard/compare/main...port');
+say(7, '⏺ About five commits are still unported. GitHub counts our main as 27 commits');
+say(8, '  ahead, but the fork rebuilt most of them its own way.');
 say(10, '  1. Land without asking, with bin/leak-check');
 say(11, '  2. Uncommitted changes in M-d');
 say(12, '  3. Sealed review of community PRs');
 say(13, '  4. Stable note IDs');
-say(14, '  5. The plan-item project skill (tab 5 benchmark harness and tab 7 Rust port notes touch src/mux/upgrade.rs)');
+say(14, '  5. The plan-item project skill');
 say(16, '> monitor the fork and let me know when it reaches parity');
 say(18, '⏺ Monitor(Rust port fork reaching feature parity)');
 say(19, '  ⎿  Monitor started (task bwil573qd, expires in 30m)', 'd');
-say(21, '⏺ Saved the comparison as fork-parity.png; the open issues are at https://github.com/acme/switchboard/issues,');
-say(22, '  and Ana\'s PR at https://github.com/acme/web-app/pull/2040');
 hl(X0, H - 4, PW); say(H - 3, '> ', 'd'); hl(X0, H - 2, PW);
 say(H - 1, '  ⏵⏵ auto mode on', 'd');
-
-// THE PR (M-v) IN THE SAME COLUMNS: it closed the ticket and took its columns; Claude's pane kept its place and width.
-// M-v again closes it, leaving the columns empty rather than bringing the ticket back.
 const SX = X0 + PW + 1, SW = W - SX;
 fill(SX, 0, SW, H, '0');
 fill(SX, 0, SW, 1, '3');
-T(SX + 1, 0, ['⇡ ', 'a', 'b', '3'], ['PR #41  Benchmark fixtures for Notes\' redraw', 't', 'b', '3'], ['   tab 1 · planning', 'd', '', '3']);
+T(SX + 1, 0, ['± ', 'a', 'b', '3'], ['Diff  main…fork-parity', 't', 'b', '3'], ['   tab 1 · planning', 'd', '', '3']);
 put(SX + SW - 4, 0, ' × ', 'd', '', '3');
+{ let x = SX + 2; x += put(x, 1, '←', 'f', 'b') + 1; x += put(x, 1, '→', 'f', 'b') + 2;
+  const sw = (x, parts, on) => { put(x, 1, '', '5'); let n = 1; for (const p of parts) { const lit = p === on; n += put(x + n, 1, ' ' + p + ' ', lit ? 'k' : 'd', lit ? 'b' : '', lit ? 'A' : '5'); } put(x + n, 1, '', '5'); return n + 2; };
+  x += sw(x, ['Story', 'Diff'], 'Diff') + 2;
+  T(x, 1, ['4 files', 't', 'b'], ['  ', 'd'], ['+96', 'g'], [' ', 'd'], ['−31', 'r']); }
+rule(SX, 2, SW);
+// THE FILE LIST at the left, the chosen file's two sides beside it: before at the left, after at the right.
+const FW = 34;
+fill(SX, 3, FW, H - 4, '2'); vl(SX + FW, 3, H - 4);
+label(SX + 2, 4, 'Files', 'd'); R(SX + FW - 2, 4, '4', 'd');
+[['src/diff/in_place.rs', '+41 −12', true], ['src/diff/serve.rs', '+22 −9'], ['src/views/serve.rs', '+18 −7'], ['tests/it/beside.rs', '+15 −3']].forEach(([f, n, on], i) => { const y = 6 + i; const bg = on ? row(SX, y, FW, 1, true) : '2'; put(SX + 2, y, f, on ? 't' : 'd', on ? 'b' : '', bg); R(SX + FW - 2, y, n, on ? 'a' : 'f', '', bg); });
+const DX = SX + FW + 1, DW = W - DX, half = Math.floor((DW - 1) / 2), LX = DX, RX = DX + half + 1;
+T(DX + 2, 3, ['src/diff/in_place.rs', 't', 'b'], ['  +41 −12', 'd']);
+headRule(DX, 4, DW);
+let ln = 88, rn = 88;
+const pair = (y, l, r, kind) => {
+  const lb = kind === '-' || kind === '~' ? 'R' : '0', rb = kind === '+' || kind === '~' ? 'G' : '0';
+  fill(LX, y, half, 1, lb); fill(RX, y, half, 1, rb);
+  if (l !== null) { put(LX + 1, y, String(ln++).padStart(4), 'f', '', lb); put(LX + 7, y, l, 't', '', lb); }
+  if (r !== null) { put(RX + 1, y, String(rn++).padStart(4), 'f', '', rb); put(RX + 7, y, r, 't', '', rb); }
+};
+pair(5, 'pub fn spare_beside(tab: &Tab) -> Option<Room> {', 'pub fn spare_beside(tab: &Tab) -> Option<Room> {', ' ');
+pair(6, '    if tab.panes.len() != 1 || tab.zoomed {', '    if tab.zoomed {', '~');
+pair(7, '        return None;', '        return None;', ' ');
+pair(8, '    }', '    }', ' ');
+pair(9, null, '    let work = work_pane(tab)?;', '+');
+pair(10, null, '    clear_beside(tab, work);', '+');
+pair(11, '    room_right_of(tab.panes[0])', '    room_right_of(work)', '~');
+pair(12, '}', '}', ' ');
+vl(DX + half, 5, 8, 'L');
+keys(SX + 2, H - 1, [['j/k', 'files'], ['J/K', 'scroll'], ['g s', 'Story'], ['M-d', 'close']]);
+// The diff took the keys as it opened: Claude's pane greyed, as any pane without them.
+for (let y = 0; y < H; y++) for (let x = X0; x < X0 + PW; x++) { const c = g[y][x]; if (y === 2 && (c.bg === 'A' || c.bg === '4')) continue; c.fg = 'f'; if (c.bg === 'D1') c.bg = '2'; }
 
-{ let x = SX + 2 + chip(SX + 2, 1, 'Open', 'g'); x += chip(x, 1, '✕ Conflicts with main', 'r'); T(x, 1, ['Priya wants to merge 4 commits into ', 'd'], ['main', 'b'], [' from ', 'd'], ['notes-bench', 'b'], [' · ', 'd'], ['+812', 'g'], [' −14', 'r']); }
-T(SX + 2, 2, ['Not ready: it has merge conflicts.', 'r', 'b'], ['  required 2 of 3 passed · changes requested', 'd']);
-rule(SX, 3, SW);
-label(SX + 2, 5, 'Checks', 'd'); R(SX + SW - 3, 5, '3 of 5', 'd');
-T(SX + 2, 6, ['Required ', 'f']); [['passed', 'fmt'], ['passed', 'clippy'], ['failed', 'test (macos)']].reduce((x, [st, n]) => { mark(x, 6, st); return x + put(x + 2, 6, n) + 4; }, SX + 12);
-T(SX + 2, 7, ['Optional ', 'f']); [['passed', 'test (linux)'], ['pending', 'build (intel)']].reduce((x, [st, n]) => { mark(x, 7, st); return x + put(x + 2, 7, n) + 4; }, SX + 12);
-rule(SX, 9, SW);
-avatar(SX + 2, 11, 'Priya', true); T(SX + 7, 11, ['Priya', 't', 'b'], ['  opened this 2 days ago', 'd']);
-label(SX + 2, 13, 'Summary');
-T(SX + 2, 14, 'Adds two fixture sets for the notes app and a test that times a full redraw,');
-T(SX + 2, 15, 'so a change to drawing can be checked against a note of 400 items.');
-keys(SX + 2, H - 1, [['j/k', 'scroll'], ['m', 'view actions'], ['M-v', 'close']]);
 // The rule at the pane's edge, the pane's only border, drawn last so nothing breaks it.
 vl(X0 + PW, 0, H);
 // ─────────────────────────────────────────────────────────────────────────────
