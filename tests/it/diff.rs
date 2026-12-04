@@ -2,8 +2,8 @@
 //! of a throwaway repository (its origin a bare one beside it, so the base
 //! is fetched without the network), M-d puts `switchboard diff` in the
 //! pane's place, its story told by a stand-in claude that streams a canned
-//! answer (test/diff-story.test.js's stand-in), the list headed by its
-//! pages; q ends the diff and the pane is back, its shell as it was.
+//! answer (test/diff-story.test.js's stand-in), opening on its Story view,
+//! the outline listing its chapters; q ends the diff and the pane is back, its shell as it was.
 //! And `switchboard diff --ahead` tells the same story with nothing drawn,
 //! keeping it where M-d finds it, once per commit. lazygit (a stand-in)
 //! takes a pane's place the same way, from M-p's command and from mission
@@ -14,8 +14,8 @@
 //! "Clear this tab's diff cache" removes the story, order and PR base kept
 //! for the tab's branch after a yes, keeping a story being told. With the
 //! diff_uncommitted setting on, M-d runs to the working tree: what isn't
-//! committed is marked ● and listed in a last page after the commits'
-//! story, edits made while the diff is open come in on R, and a branch with
+//! committed is marked ● and listed last in the Diff view, placed in the
+//! story's chapters (Also changed where none explains it), edits made while the diff is open come in on R, and a branch with
 //! nothing to show gets a box saying so in place of the diff. On the default
 //! branch M-d shows its commits not yet pushed, and its heading names the
 //! base and what it is to the branch.
@@ -98,7 +98,7 @@ fn repository(root: &Path) -> std::path::PathBuf {
 
 /// A stand-in claude, as strict as Claude Code about how it is called:
 /// reads what it is given, notes that it was asked, and streams an answer
-/// a page at a time, then the whole of it, after the line naming its
+/// a chapter at a time, then the whole of it, after the line naming its
 /// session.
 fn stand_in_claude(home: &Path) {
     stand_in_claude_after(home, "");
@@ -117,8 +117,8 @@ fn held_claude(home: &Path, release: &Path) {
 /// The stand-in, running `wait` (shell) after it notes the ask.
 fn stand_in_claude_after(home: &Path, wait: &str) {
     let pieces = [
-        r#"{"pages": [{"title": "Change the core", "why": "a changes.", "watch": "Old callers of a.", "hunks": [{"id": "src/a.js#1", "note": "Check a."}]}"#,
-        r#", {"title": "Follow it", "why": "b follows.", "hunks": ["src/b.js#1"]}]}"#,
+        r#"{"title": "Change both", "chapters": [{"id": "c1", "title": "Change the core", "claim": "a changes.", "watch": "Old callers of a.", "hunks": [{"id": "src/a.js#1", "note": "Check a."}]}"#,
+        r#", {"id": "c2", "title": "Follow it", "claim": "b follows.", "hunks": ["src/b.js#1"]}]}"#,
     ];
     // A session's first line names it and its model, as Claude Code's
     // stream does.
@@ -152,7 +152,7 @@ fn stories_asked(home: &Path) -> usize {
     std::fs::read_to_string(home.join("claude-asked"))
         .unwrap_or_default()
         .lines()
-        .filter(|l| l.contains("You present a code change to the colleagues reviewing it"))
+        .filter(|l| l.contains("You make the case for a code change to the team"))
         .count()
 }
 
@@ -198,17 +198,19 @@ fn m_d_puts_the_diff_in_the_panes_place_and_q_puts_the_pane_back() {
         .iter()
         .position(|l| l.contains(" 2 Follow it"))
         .unwrap();
-    assert!(row < later, "the pages in order: {screen:?}");
+    assert!(row < later, "the chapters in order: {screen:?}");
     client.wait_text("Check a.");
-    client.wait_text("⚠ Old callers of a.");
-    let seen = client.wait_text("export const a = 2;");
-    let row = seen
+    client.wait_text("Old callers of a.");
+    // Too narrow for its changes side by side, the column draws the old
+    // line over the new.
+    let seen = client.wait_text("+ export const a = 2;");
+    let new = seen
         .iter()
-        .find(|l| l.contains("export const a = 2;"))
+        .position(|l| l.contains("+ export const a = 2;"))
         .unwrap();
     assert!(
-        row.contains("export const a = 1;"),
-        "the old line beside the new: {row:?}"
+        seen[new - 1].contains("- export const a = 1;"),
+        "the old line over the new: {seen:?}"
     );
     let shown = panes(&server);
     assert_eq!(
@@ -293,22 +295,25 @@ fn the_pointer_over_the_diff_s_pane_is_the_shape_the_diff_names() {
 
     client.send(b"\x1bd");
     client.wait_text(" 1 Change the core");
+    client.type_text("m/diff\r");
+    client.wait_text("CHANGES");
     let screen = client.wait_text("export const a = 2;");
     // Where `text` is on the screen, as a mouse report names a cell in it.
     // The list's chosen row, under its accent bar, for a file's name.
     let place = |text: &str| {
         let row = screen
             .iter()
-            .position(|l| l.contains(text) && (!text.ends_with(".js") || l.contains("▌")))
+            .position(|l| l.contains(text) && (!text.ends_with(".js") || l.contains("│▌")))
             .unwrap();
         let col = screen[row].find(text).unwrap();
         (screen[row][..col].chars().count() + 2, row + 1)
     };
     // A file's row in the diff's list is pressed by a click: a hand.
+    let hands = count(&mut client, "pointer");
     let (col, row) = place("a.js");
     client.send(format!("\x1b[<35;{col};{row}M").as_bytes());
     wait_until("a hand over the file's row", || {
-        count(&mut client, "pointer") == 1
+        count(&mut client, "pointer") == hands + 1
     });
     assert_eq!(panes(&server)[0]["options"]["@pointer"], "pointer");
     // The diff's text takes the beam again, said by the diff.
@@ -319,12 +324,14 @@ fn the_pointer_over_the_diff_s_pane_is_the_shape_the_diff_names() {
         count(&mut client, "text") == beams + 1
     });
     assert_eq!(panes(&server)[0]["options"]["@pointer"], "text");
-    assert_eq!(count(&mut client, "pointer"), 1);
+    assert_eq!(count(&mut client, "pointer"), hands + 1);
     // M-d closes the diff under a mouse that stays where it is: the shell
     // back in its place has the beam at once, whatever the diff last said.
     let (col, row) = place("a.js");
     client.send(format!("\x1b[<35;{col};{row}M").as_bytes());
-    wait_until("the hand again", || count(&mut client, "pointer") == 2);
+    wait_until("the hand again", || {
+        count(&mut client, "pointer") == hands + 2
+    });
     // Copy mode entered by its keys takes the clicks, so the beam is back
     // under the same mouse, and the hand once copy mode is left.
     let beams = count(&mut client, "text");
@@ -334,7 +341,7 @@ fn the_pointer_over_the_diff_s_pane_is_the_shape_the_diff_names() {
     });
     client.send(b"q");
     wait_until("the hand after copy mode", || {
-        count(&mut client, "pointer") == 3
+        count(&mut client, "pointer") == hands + 3
     });
     let beams = count(&mut client, "text");
     client.send(b"\x1bd");
@@ -355,7 +362,7 @@ fn marked(screen: &[String], name: &str) -> bool {
 }
 
 #[test]
-fn m_d_lists_whats_not_committed_marked_in_a_last_page_and_r_reads_it_again() {
+fn m_d_lists_whats_not_committed_marked_last_and_r_reads_it_again() {
     let server = TestServer::start();
     settings(&server);
     stand_in_claude(&server.home);
@@ -369,28 +376,27 @@ fn m_d_lists_whats_not_committed_marked_in_a_last_page_and_r_reads_it_again() {
             .is_some_and(|d| d.ends_with("work"))
     });
 
-    // A clean branch: its commits' story, nothing marked.
+    // A clean branch: its commits' story, nothing marked in the Diff.
     client.send(b"\x1bd");
-    let screen = client.wait_text(" 2 Follow it");
+    client.wait_text(" 2 Follow it");
+    client.type_text("m/diff\r");
+    let screen = client.wait_text("src/b.js");
     assert!(
         !marked(&screen, "a.js") && !marked(&screen, "b.js"),
         "{screen:?}"
     );
     // Edits made while the diff is open come in on R: b.js changed again
-    // and a file git doesn't know yet, in a last page, each marked.
+    // and a file git doesn't know yet, listed last, each marked, and in
+    // the story the new file under Also changed.
     std::fs::write(work.join("src/b.js"), "export const b = 3;\n").unwrap();
     std::fs::write(work.join("src/c.js"), "export const c = 1;\n").unwrap();
     client.type_text("R");
     let screen = client.wait_text("NOT COMMITTED YET");
     let at = |text: &str| screen.iter().position(|l| l.contains(text)).unwrap();
+    assert!(at("  src/a.js") < at("NOT COMMITTED YET"), "{screen:?}");
+    assert!(at("NOT COMMITTED YET") < at("● src/c.js"), "{screen:?}");
     assert!(
-        at(" 1 Change the core") < at(" 2 Follow it")
-            && at(" 2 Follow it") < at("NOT COMMITTED YET"),
-        "the commits' pages, then the last: {screen:?}"
-    );
-    assert!(at("NOT COMMITTED YET") < at("c.js"), "{screen:?}");
-    assert!(
-        at("b.js") < at("NOT COMMITTED YET"),
+        at("● src/b.js") < at("NOT COMMITTED YET"),
         "a file in both keeps its committed page: {screen:?}"
     );
     assert!(
@@ -409,6 +415,8 @@ fn m_d_lists_whats_not_committed_marked_in_a_last_page_and_r_reads_it_again() {
             .any(|l| l.contains("c.js") && l.contains("working tree")),
         "{screen:?}"
     );
+    client.type_text("m/story\r");
+    client.wait_text(" 3 Also changed");
     client.type_text("q");
     wait_until("the pane back", || {
         panes(&server)[0]["options"].get("@in_place").is_none()
@@ -540,7 +548,9 @@ fn m_d_shows_the_default_branchs_unpushed_commits_and_names_the_base_with_no_pr(
     std::fs::write(work.join("src/b.js"), "export const b = 4;\n").unwrap();
     git(&work, &["commit", "-q", "-am", "Change both over under"]);
     client.send(b"\x1bd");
-    let screen = client.wait_text("against origin/under (no PR)");
+    client.wait_text("against origin/under (no PR)");
+    client.type_text("m/diff\r");
+    let screen = client.wait_text("CHANGES");
     assert!(!screen.iter().any(|l| l.contains("under.js")), "{screen:?}");
     client.type_text("q");
     back(&server);
@@ -548,10 +558,13 @@ fn m_d_shows_the_default_branchs_unpushed_commits_and_names_the_base_with_no_pr(
     // Another branch checked out at the same commit asks for its base
     // again rather than take the one kept for the branch before it: with
     // no upstream, the default branch, so under's commit is its own too.
+    // The Diff view, used last, first; the Story view names the base.
     git(&work, &["checkout", "-q", "-b", "same", "--no-track"]);
     client.send(b"\x1bd");
-    let screen = client.wait_text("against origin/main (no PR)");
-    assert!(screen.iter().any(|l| l.contains("under.js")), "{screen:?}");
+    client.wait_text("CHANGES");
+    client.wait_text("under.js");
+    client.type_text("m/story\r");
+    client.wait_text("against origin/main (no PR)");
     client.type_text("q");
     back(&server);
 
@@ -673,19 +686,21 @@ fn diff_story_prints_the_story_kept_for_the_branch_and_says_when_there_is_none()
     let story = run(&["diff-story"]);
     assert!(story.status.success(), "{story:?}");
     let story = text(&story);
-    assert!(story.contains("### 1. Change the core"), "{story}");
+    assert!(story.starts_with("# Change both\n"), "{story}");
+    assert!(story.contains("## 1. Change the core"), "{story}");
     assert!(story.contains("`src/a.js:1` Check a."), "{story}");
     assert!(
-        story.contains("a changes.\n\n> ⚠ Watch: Old callers of a."),
+        story.contains("**a changes.**\n\n> ⚠ Watch: Old callers of a."),
         "{story}"
     );
-    assert!(story.contains("### 2. Follow it"), "{story}");
+    assert!(story.contains("## 2. Follow it"), "{story}");
 
-    // A file changed since the last commit: in a last page, as M-d shows it.
+    // A file changed since the last commit: under Also changed, as M-d
+    // places it.
     std::fs::write(work.join("src/c.js"), "export const c = 1;\n").unwrap();
     let with_new = text(&run(&["diff-story"]));
     assert!(
-        with_new.contains("### 3. Not committed yet") && with_new.contains("`src/c.js`"),
+        with_new.contains("## 3. Also changed") && with_new.contains("`src/c.js:1`"),
         "{with_new}"
     );
 
@@ -1225,7 +1240,7 @@ fn the_workspaces_keys_reach_it_while_the_diffs_story_cover_is_up_and_esc_and_t_
     // The cover's own keys still reach it: t shows the answer so far, and
     // Esc the diff.
     client.type_text("t");
-    client.wait_text("t shows the pages");
+    client.wait_text("t shows the chapters");
     client.type_text("\x1b");
     client.wait_text("export const a = 2;");
 }

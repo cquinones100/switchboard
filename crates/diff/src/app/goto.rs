@@ -401,7 +401,7 @@ impl App {
         if self.on_story() && self.story_line_to(spot) {
             return;
         }
-        if self.mode != super::Mode::Files {
+        if self.mode != super::Mode::Diff {
             self.files_place = Some(self.place());
         }
         let shown = |app: &App| {
@@ -410,7 +410,7 @@ impl App {
                 .position(|&i| app.entries().get(i).is_some_and(|e| e.key() == spot.key))
         };
         let at = match shown(self) {
-            Some(at) if self.mode == super::Mode::Files => Some(at),
+            Some(at) if self.mode == super::Mode::Diff => Some(at),
             _ => {
                 self.whole_files();
                 shown(self)

@@ -29,7 +29,7 @@ pub mod host;
 pub mod in_place;
 pub mod serve;
 
-pub use switchboard_diff::{app, clear, git, highlight, order, sides, story, tell};
+pub use switchboard_diff::{app, clear, git, highlight, order, place, sides, story, tell};
 use switchboard_plugin_api::Plugin;
 
 /// The names of the diff's commands, and lazygit's and a tool's in a

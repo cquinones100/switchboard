@@ -1,29 +1,25 @@
 //! Drawing the diff's screen, split from app.rs for its length: the list
-//! with its pages' headings, the two sides with their bars and notes,
+//! with its headings, the two sides with their bars and notes,
 //! the cover while the story is told and the row of buttons, into a cell
 //! buffer, as nvim/lua/plugins/diffview.lua's highlights and winbars drew
 //! them.
-
-use std::collections::HashSet;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line as Spans, Span};
 
+use super::StoryLook;
 use super::select::{Pane, Spot};
 use super::{
     ADDED, App, Button, COVER_BLANK, Cell, Focus, Line, ListRow, REMOVED, Telling, blend, own,
 };
 use crate::git::{self, Entry, Section};
 use crate::sides::{self, Kind};
-use crate::story::{self, Look as StoryLook};
+use crate::story;
 use crate::util;
 use switchboard_ui::draw::{BoxLine, BoxSpec, Place, cut, draw_box, put_line, width, wrap};
 use switchboard_ui::kit::{self, Surface, Tone};
-
-/// The most lines of a page's why UX 2.0 puts over the diff.
-const WHY_LINES: usize = 3;
 
 impl App {
     /// Draws the whole screen into `buf`; gives where the cursor goes.
@@ -159,16 +155,10 @@ impl App {
             return None;
         }
         let mut cursor = None;
-        if self.on_talk() {
-            // The story told as a talk, one pane with the keys.
-            self.draw_talk(buf);
-        } else if self.on_map() {
-            // The story's map, one pane with the keys.
-            self.draw_map(buf);
-        } else if self.on_story() {
+        if self.on_story() {
             // The outline and the column, one of them with the keys.
             self.draw_story(buf);
-        } else if self.mode != super::Mode::Files && self.telling == Telling::Waiting {
+        } else if self.mode != super::Mode::Diff && self.telling == Telling::Waiting {
             // The story of the change read again, still being told.
             let line = format!("{} {}", self.spinner(), story::telling(Some(&self.reading)));
             self.centred(buf, &[(line, Style::new().add_modifier(Modifier::BOLD))]);
@@ -218,30 +208,19 @@ impl App {
     pub(super) fn footer_keys(&self) -> Vec<(&'static str, &'static str)> {
         let mut keys = if self.filtering {
             vec![("↑↓", "move"), ("↵", "keep"), ("esc", "clear")]
-        } else if self.on_talk() {
-            self.talk_keys()
-        } else if self.on_map() && self.mapper.strip.is_some() {
-            vec![("←→", "chapter"), ("↵", "open"), ("esc", "the map")]
-        } else if self.on_map() {
-            let mut keys = vec![("↑↓←→", "move"), ("↵", "read")];
-            if self.story.as_ref().is_some_and(|s| s.chapters.len() > 1) {
-                keys.push(("] [", "chapter"));
-            }
-            keys.push(("esc", "close"));
-            keys
         } else if self.on_story() && self.focus == Focus::List {
             vec![
                 ("↑↓", "outline"),
                 ("↵", "read from here"),
-                ("] [", "page"),
+                ("] [", "chapter"),
                 ("m", "view actions"),
             ]
         } else if self.on_story() {
-            let mut keys = vec![("↑↓", "scroll"), ("] [", "page")];
-            if self.runs_shown() {
-                keys.push(("←→", "what runs"));
-            }
-            keys.push(("↵", "a change's menu"));
+            let mut keys = vec![
+                ("↑↓", "read"),
+                ("] [", "chapter"),
+                ("↵", "menu: Go to its test, Diff"),
+            ];
             // In the column m sets Vim's mark; the outline's opens the menu.
             if self.focus == Focus::List {
                 keys.push(("m", "view actions"));
@@ -349,7 +328,7 @@ impl App {
             let keep = (area.height as usize).saturating_sub(6).max(1);
             let from = wrapped.len().saturating_sub(keep);
             block.extend(wrapped[from..].iter().cloned());
-            (block, "Esc shows the diff now · t shows the pages")
+            (block, "Esc shows the diff now · t shows the chapters")
         } else {
             (
                 story::progress(
@@ -431,12 +410,7 @@ impl App {
             while first > 0
                 && matches!(
                     rows[first - 1],
-                    ListRow::Heading(..)
-                        | ListRow::Page(_)
-                        | ListRow::Chapter(_)
-                        | ListRow::Label(..)
-                        | ListRow::Blank
-                        | ListRow::Totals
+                    ListRow::Heading(..) | ListRow::Label(..) | ListRow::Blank | ListRow::Totals
                 )
             {
                 first -= 1;
@@ -504,115 +478,15 @@ impl App {
                             })
                         })
                         .count();
-                    let spans = match (&self.title, self.alone, &self.story) {
-                        (Some((title, _)), _, _) => vec![
+                    let spans = match &self.title {
+                        Some((title, _)) => vec![
                             Span::raw(" "),
                             Span::styled(title.clone(), Tone::Text.bold(&theme)),
                         ],
-                        // The page of what isn't committed yet is named, the
-                        // others counted among the pages told.
-                        (None, Some(p), Some(_)) if self.uncommitted_page() == Some(p) => {
-                            kit::label(
-                                story::NOT_COMMITTED,
-                                Tone::Needs,
-                                Some(n),
-                                w as usize,
-                                &theme,
-                            )
+                        None => {
+                            kit::label(section.heading(), Tone::Dim, Some(n), w as usize, &theme)
                         }
-                        (None, Some(p), Some(_)) if self.generated_page() == Some(p) => kit::label(
-                            super::GENERATED_LAST,
-                            Tone::Dim,
-                            Some(n),
-                            w as usize,
-                            &theme,
-                        ),
-                        (None, Some(p), Some(_)) => kit::label(
-                            &self.page_heading(p),
-                            Tone::Dim,
-                            Some(n),
-                            w as usize,
-                            &theme,
-                        ),
-                        (None, None, Some(_)) if *section == Section::Committed => kit::label(
-                            "Story",
-                            Tone::Dim,
-                            Some(self.told_pages()),
-                            w as usize,
-                            &theme,
-                        ),
-                        _ => kit::label(section.heading(), Tone::Dim, Some(n), w as usize, &theme),
                     };
-                    put_line(buf, 0, y, w, &Spans::from(spans));
-                }
-                ListRow::Page(n) => {
-                    let Some(page) = self.story.as_ref().and_then(|s| s.pages.get(n - 1)) else {
-                        continue;
-                    };
-                    let here = self
-                        .current()
-                        .and_then(|e| self.home(&e.path))
-                        .is_some_and(|h| h == *n);
-                    let spans = vec![
-                        Span::raw(" "),
-                        Span::styled(self.page_shown(*n).to_string(), Tone::Accent.bold(&theme)),
-                        Span::styled(
-                            format!(" {}", page.title),
-                            if here {
-                                Tone::Text.bold(&theme)
-                            } else {
-                                Tone::Dim.style(&theme)
-                            },
-                        ),
-                    ];
-                    put_line(
-                        buf,
-                        0,
-                        y,
-                        w,
-                        &Spans::from(kit::fit(spans, w as usize, Style::new())),
-                    );
-                }
-                ListRow::Chapter(c) => {
-                    let Some(told) = self.story.as_ref().and_then(|s| s.chapters.get(*c)) else {
-                        continue;
-                    };
-                    let here = self
-                        .current()
-                        .and_then(|e| self.home(&e.path))
-                        .is_some_and(|h| {
-                            self.story
-                                .as_ref()
-                                .is_some_and(|s| story::chapter_of(s, h) == Some(*c))
-                        });
-                    let (read, of) = self.read_of(*c);
-                    let tally = format!("{read} of {of} ");
-                    let room = (w as usize).saturating_sub(width(&tally) + 1);
-                    let mut spans = kit::fit(
-                        vec![
-                            Span::raw(" "),
-                            Span::styled((c + 1).to_string(), Tone::Accent.bold(&theme)),
-                            Span::styled(
-                                format!(" {}", told.title),
-                                if here {
-                                    Tone::Text.bold(&theme)
-                                } else {
-                                    Tone::Dim.style(&theme)
-                                },
-                            ),
-                        ],
-                        room,
-                        Style::new(),
-                    );
-                    spans.push(Span::raw(" "));
-                    spans.push(Span::styled(
-                        tally,
-                        if here && read > 0 {
-                            Tone::Done.style(&theme)
-                        } else {
-                            Tone::Faint.style(&theme)
-                        },
-                    ));
                     put_line(buf, 0, y, w, &Spans::from(spans));
                 }
                 ListRow::Label(text, tone, count) => {
@@ -757,15 +631,6 @@ impl App {
             format!("+{} −{}", e.additions, e.deletions)
         };
         let mark = if self.changed_since(e) { "●" } else { " " };
-        // In an open page, a file shown from another one says which.
-        let also = self
-            .also_of(&e.path, self.run_of(e))
-            .map(|n| format!("also {} ", self.page_named(n, &e.path)));
-        // Left out where it would leave the name no room.
-        let counts = match also {
-            Some(also) if width(&also) + width(&counts) + 13 <= cols => format!("{also}{counts}"),
-            _ => counts,
-        };
         let (dir, name) = match e.path.rsplit_once('/') {
             Some((d, n)) => (format!("{d}/"), n.to_string()),
             None => (String::new(), e.path.clone()),
@@ -803,81 +668,6 @@ impl App {
         }
         out.push(Span::raw(" ".repeat(room.saturating_sub(used) + 1)));
         out.push(Span::styled(counts, Tone::Dim.style(&theme)));
-        out
-    }
-
-    /// UX 2.0's heading over the diff: the shown file's page, its
-    /// number and title (or "Not committed yet" in the needs tone) with
-    /// what the diff compares with at the right, its why under them in at
-    /// most `WHY_LINES` lines, its watch line (what a reviewer should check)
-    /// on one, and a rule; nothing without a story or UX
-    /// 2.0.
-    pub(super) fn page_head(&self, cols: usize) -> Vec<Vec<Span<'static>>> {
-        self.page_title(cols)
-    }
-
-    /// The page's lines over the diff: its number and title
-    /// with what the change is compared with at the right (in a page
-    /// opened from the map, how much of its chapter is read and the way
-    /// back), its why, its watch line, and a rule.
-    pub(super) fn page_title(&self, cols: usize) -> Vec<Vec<Span<'static>>> {
-        let (Some(story), Some(n)) = (&self.story, self.current().and_then(|e| self.home(&e.path)))
-        else {
-            return Vec::new();
-        };
-        let Some(page) = story.pages.get(n - 1) else {
-            return Vec::new();
-        };
-        let theme = self.theme();
-        let mut title = vec![Span::raw(" ")];
-        if self.uncommitted_page() == Some(n) {
-            title.push(Span::styled(page.title.clone(), Tone::Needs.bold(&theme)));
-        } else if self.generated_page() == Some(n) {
-            title.push(Span::styled(super::GENERATED_LAST, Tone::Dim.bold(&theme)));
-        } else {
-            title.push(Span::styled(
-                self.page_heading(n),
-                Tone::Accent.bold(&theme),
-            ));
-            title.push(Span::styled(
-                format!("  {}", page.title),
-                Tone::Text.bold(&theme),
-            ));
-        }
-        let right = self
-            .change
-            .as_ref()
-            .map(|c| format!("{} ", c.against()))
-            .unwrap_or_default();
-        let room = cols.saturating_sub(width(&right) + 1);
-        let mut first = kit::fit(title, room, Style::new());
-        first.push(Span::raw(" "));
-        first.push(Span::styled(right, Tone::Dim.style(&theme)));
-        let mut out = vec![first];
-        let mut why = wrap(&page.why, cols.saturating_sub(2).max(10));
-        why.retain(|l| !l.is_empty());
-        if why.len() > WHY_LINES {
-            let rest = why[WHY_LINES - 1..].join(" ");
-            why.truncate(WHY_LINES - 1);
-            why.push(cut(&rest, cols.saturating_sub(2)));
-        }
-        for line in why {
-            out.push(vec![
-                Span::raw(" "),
-                Span::styled(line, Tone::Dim.style(&theme)),
-            ]);
-        }
-        if !page.watch.is_empty() {
-            let mark = kit::mark(kit::Mark::Watch, 0, &theme);
-            let room = cols.saturating_sub(width(&mark.content) + 2);
-            out.push(vec![
-                Span::raw(" "),
-                mark,
-                Span::raw(" "),
-                Span::styled(cut(&page.watch, room), Tone::Dim.style(&theme)),
-            ]);
-        }
-        out.push(vec![kit::rule(cols, &theme)]);
         out
     }
 
@@ -982,12 +772,7 @@ impl App {
         let area = self.diff_area();
         if self.current().is_none() {
             if let Some(change) = &self.change {
-                let text = if self.alone.is_some()
-                    && self.order.is_empty()
-                    && self.path_filter.trim().is_empty()
-                {
-                    "This page's files aren't in the diff as it is now: they changed back since its commits.".to_string()
-                } else if !self.path_filter.trim().is_empty() {
+                let text = if !self.path_filter.trim().is_empty() {
                     format!(
                         "No file's path matches “{}”. Backspace or esc widens it.",
                         self.path_filter.trim()
@@ -1005,17 +790,7 @@ impl App {
             }
             return None;
         }
-        let head = self.page_head(area.width as usize);
-        for (i, spans) in head.iter().enumerate() {
-            put_line(
-                buf,
-                area.x,
-                area.y + i as u16,
-                area.width,
-                &Spans::from(spans.clone()),
-            );
-        }
-        let bar_y = area.y + head.len() as u16;
+        let bar_y = area.y;
         let body_y = bar_y + 1;
         // The heading and the bar, which stay as the diff scrolls.
         for y in area.y..body_y {
@@ -1126,7 +901,6 @@ impl App {
         let old_x = area.x;
         let new_x = if ow > 0 { area.x + ow + 1 } else { area.x };
         let palette = self.palette();
-        let dimmed = self.dimmed(&entry);
         let across = Rect::new(area.x, 0, self.body_width(), 1);
         let base = self.diff_base;
         let mut spots: Vec<Spot> = Vec::new();
@@ -1136,7 +910,7 @@ impl App {
             let y = y0 + k as u16;
             let place = base + i64::from(y);
             match line {
-                Line::Fold { .. } | Line::Card(_) | Line::Also(..) => {
+                Line::Fold { .. } | Line::Card(_) => {
                     let whole = Rect { y, ..across };
                     spots.push(Spot::new(Pane::Wide, whole, area.x, place, false));
                 }
@@ -1158,7 +932,7 @@ impl App {
                             .bg(Color::Indexed(if self.opts.light { 254 } else { 235 })),
                     );
                 }
-                Line::Card(spans) | Line::Also(_, _, spans) => {
+                Line::Card(spans) => {
                     put_line(buf, area.x, y, area.width, &Spans::from(spans.clone()));
                 }
                 Line::Pair { row, old, new } => {
@@ -1189,7 +963,6 @@ impl App {
                             (true, Kind::Changed | Kind::Added) => Some((palette.2, palette.3)),
                             _ => None,
                         };
-                        let dim = dimmed.contains(&(new_side, *line));
                         if let Some((line_bg, _)) = tinted {
                             for cx in x..x + w {
                                 buf[(cx, y)].set_bg(line_bg);
@@ -1241,9 +1014,6 @@ impl App {
                                 let in_word = words.iter().any(|w| w.contains(&at));
                                 style = style.bg(if in_word { word_bg } else { line_bg });
                             }
-                            if dim {
-                                style = style.fg(Color::Indexed(240));
-                            }
                             buf[(cx, y)].set_char(c).set_style(style);
                             cx += cw;
                         }
@@ -1286,48 +1056,6 @@ impl App {
     fn body_width(&self) -> u16 {
         let (ow, nw) = self.widths_of_alone(None);
         ow + 1 + nw
-    }
-
-    /// The lines of the hunks of another page than the page's, which a
-    /// page dims, since it can't leave part of a file out; none in a file
-    /// changed since its commits, whose story's hunks are at the committed
-    /// lines.
-    fn dimmed(&self, entry: &Entry) -> HashSet<(bool, usize)> {
-        let mut out = HashSet::new();
-        let (Some(page), Some(story)) = (self.alone, &self.story) else {
-            return out;
-        };
-        if self.changed_since(entry) {
-            return out;
-        }
-        let run = self.run_of(entry);
-        for hunk in story
-            .hunks
-            .get(&entry.path)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-            .iter()
-            .filter(|h| run.is_none_or(|r| h.run == r))
-        {
-            // The page's own hunks, and those it shows again from another
-            // page, at full strength.
-            let again = story
-                .repeats
-                .get(&hunk.id)
-                .is_some_and(|shown| shown.contains(&page));
-            if hunk.page == page || again {
-                continue;
-            }
-            for (new_side, first, span) in [
-                (false, hunk.old_start, hunk.old_count),
-                (true, hunk.new_start, hunk.new_count),
-            ] {
-                for line in first.max(1)..first.max(1) + span {
-                    out.insert((new_side, line - 1));
-                }
-            }
-        }
-        out
     }
 
     /// The old side's line and word shades, then the new side's, mixed over
@@ -1410,12 +1138,9 @@ impl App {
         let help = if self.settings.is_some() {
             "Esc back to the diff".to_string()
         } else if self.opts.easy && self.opts.key_help {
-            let mut help = "↑↓ choose a file · Enter open it · ]c [c chapters · ]p [p pages · E widen · yl copy a link · R refresh".to_string();
+            let mut help = "↑↓ choose a file · Enter open it · ]c [c changes · ]p [p commits · E widen · yl copy a link · R refresh".to_string();
             if self.opts.alone {
                 help.push_str(" · M-m settings");
-            }
-            if self.mapped() {
-                help.insert_str(0, "g m map · g f files · ");
             }
             help.push_str(" · q close");
             help

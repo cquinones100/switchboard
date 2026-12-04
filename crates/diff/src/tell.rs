@@ -28,7 +28,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 
-use super::story::{self, Hunks, Progress, Story};
+use super::story::{self, Files, Hunks, Progress, Story};
 use crate::{paths, requests, util};
 
 /// How long Haiku has to tell a story.
@@ -197,13 +197,14 @@ pub enum Heard {
 }
 
 /// A story to tell: its key, what the model reads, what its answer is read
-/// against (the diff's paths and hunks), and the model asked, by its
+/// against (the diff's paths, its files' lines and hunks, its generated files left out), and the model asked, by its
 /// alias (story.rs's `model`).
 #[derive(Clone, Debug)]
 pub struct Asked {
     pub key: String,
     pub input: String,
     pub paths: Vec<String>,
+    pub files: Files,
     pub hunks: Hunks,
     pub model: String,
     /// Whether what the model reads holds the tab's plan note.
@@ -211,21 +212,15 @@ pub struct Asked {
     /// Asked anew (Tell it again): never taken from another program's
     /// telling under way, which was asked with the settings before.
     pub fresh: bool,
-    /// Told in chapters, else as a list: one shape for its key, prompt
-    /// and parse, read once as it is asked.
-    pub map: bool,
 }
 
 impl Asked {
-    /// An answer read as this diff's story.
+    /// An answer read as this diff's story, its example kept only where
+    /// its test is one the diff changes.
     pub fn parse(&self, text: &str) -> Result<Story, Option<String>> {
-        story::parse_as(
-            text,
-            &self.paths,
-            super::order::generated,
-            &self.hunks,
-            self.map,
-        )
+        let mut story = story::parse(text, &self.paths, &self.files, &self.hunks)?;
+        story::check_example(&mut story, &self.files, &self.hunks);
+        Ok(story)
     }
 }
 
@@ -367,7 +362,7 @@ impl Teller {
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--system-prompt",
-            story::prompt_for(asked.map),
+            story::PROMPT,
             "--output-format",
             "stream-json",
             "--include-partial-messages",
@@ -599,11 +594,11 @@ mod tests {
             key: key.clone(),
             input: String::new(),
             paths: Vec::new(),
+            files: Files::new(),
             hunks: Hunks::new(),
             model: "haiku".into(),
             plan: true,
             fresh: false,
-            map: true,
         };
         util::write_atomic(model_file(&file), kept_text(&asked)).unwrap();
         assert_eq!(kept_with(&file), ("haiku".into(), Some(true)));

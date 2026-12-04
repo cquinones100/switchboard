@@ -458,6 +458,9 @@ pub struct Change {
     pub staged: Option<String>,
     pub raw_commits: String,
     pub uncommitted: Option<Uncommitted>,
+    /// The files the checkout's `.gitattributes` marks
+    /// `linguist-generated` (`marked_generated`), read with the change.
+    pub marked: BTreeSet<String>,
 }
 
 /// What a change running to the working tree knows of what isn't committed
@@ -481,6 +484,17 @@ impl Change {
     /// the diff_uncommitted setting on).
     pub fn to_work_tree(&self) -> bool {
         self.uncommitted.is_some()
+    }
+
+    /// Why a tool wrote `path`, by its name or the checkout's mark
+    /// (`order::made`); `None` for someone's.
+    pub fn made(&self, path: &str) -> Option<crate::order::Made> {
+        crate::order::made(path, &self.marked)
+    }
+
+    /// Whether a tool wrote `path`: what leaves it out of the story.
+    pub fn generated(&self, path: &str) -> bool {
+        self.made(path).is_some()
     }
 
     /// Whether `path` has changes not yet committed, in a change running to
@@ -597,6 +611,59 @@ impl Change {
             side
         }
     }
+}
+
+impl Change {
+    /// The change with its files the checkout at `top` marks
+    /// `linguist-generated` read, once, as it is read.
+    fn marked_in(mut self, top: &Path) -> Change {
+        // Someone else's PR (src/trust.rs) marks nothing: its author would
+        // choose what the story leaves out, as `plain` keeps its
+        // attributes from hiding lines.
+        if crate::host::host().untrusted(top) {
+            return self;
+        }
+        let paths: Vec<&str> = self.entries.iter().map(|e| e.path.as_str()).collect();
+        self.marked = marked_generated(top, &paths);
+        self
+    }
+}
+
+/// Which of `paths` the `.gitattributes` of the checkout at `top` marks
+/// `linguist-generated`, as GitHub reads the mark: set or true. Read with
+/// `git check-attr`, which runs nothing of the repository's, from the
+/// repository's own `.gitattributes` alone: not the person's own
+/// (`core.attributesFile`), which GitHub doesn't read either.
+pub fn marked_generated(top: &Path, paths: &[&str]) -> BTreeSet<String> {
+    // A few hundred paths at a time, so a change of thousands of files
+    // stays under the system's limit on a command's arguments.
+    let mut marked = BTreeSet::new();
+    for some in paths.chunks(500) {
+        let mut args = vec![
+            "-c",
+            "core.attributesFile=/dev/null",
+            "check-attr",
+            "-z",
+            "linguist-generated",
+            "--",
+        ];
+        args.extend_from_slice(some);
+        if let Ok(out) = git_as_is(top, &args) {
+            marked.extend(read_marks(&out));
+        }
+    }
+    marked
+}
+
+/// `git check-attr -z` read: "path\0attribute\0value\0" for each path,
+/// the paths whose value is set or true.
+fn read_marks(out: &str) -> BTreeSet<String> {
+    let fields: Vec<&str> = out.split('\0').collect();
+    fields
+        .chunks(3)
+        .filter(|f| f.len() == 3 && matches!(f[2], "set" | "true"))
+        .map(|f| f[0].to_string())
+        .collect()
 }
 
 /// git's own a/ and b/ whatever the config says, which `story::split`
@@ -765,12 +832,10 @@ fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Cha
         staged: None,
         raw_commits,
         uncommitted: None,
-    })
+        marked: BTreeSet::new(),
+    }
+    .marked_in(top))
 }
-
-/// The lines of a file git doesn't know yet that the story reads, as an
-/// addition of its first lines, as many as diffstory.lua's `LINES_PER_FILE`.
-const NEW_FILE_LINES: usize = 400;
 
 /// The working tree's changes in the repository at `top`: those staged and
 /// those not, files git doesn't know yet among the second as added, which
@@ -815,12 +880,15 @@ pub fn read_working(top: &Path) -> Result<Change> {
         staged: texts.pop(),
         raw_commits: String::new(),
         uncommitted: None,
-    })
+        marked: BTreeSet::new(),
+    }
+    .marked_in(top))
 }
 
 /// Files git doesn't know yet, which its diff leaves out: each listed in
-/// `section` as added, its first lines added to `diff` as an addition; one
-/// the list has already is left as it is.
+/// `section` as added, its every line added to `diff` as an addition (the
+/// story sends the model what `story::TOTAL_CHARS` allows of it); one the
+/// list has already is left as it is.
 fn add_untracked(
     top: &Path,
     entries: &mut Vec<Entry>,
@@ -848,12 +916,12 @@ fn add_untracked(
             continue;
         };
         let lines: Vec<&str> = text.lines().collect();
-        let shown = &lines[..lines.len().min(NEW_FILE_LINES)];
-        diff.push_str(&format!(
-            "diff --git a/{path} b/{path}\nnew file\n@@ -0,0 +1,{} @@\n",
-            shown.len()
-        ));
-        for line in shown {
+        // An empty file has no hunk, as git's own diff of one has none.
+        diff.push_str(&format!("diff --git a/{path} b/{path}\nnew file\n"));
+        if !lines.is_empty() {
+            diff.push_str(&format!("@@ -0,0 +1,{} @@\n", lines.len()));
+        }
+        for line in &lines {
             diff.push('+');
             diff.push_str(line);
             diff.push('\n');
@@ -919,7 +987,9 @@ pub fn read_to_work_tree(top: &Path, base: &str) -> Result<Change> {
             dirty: parse_status(&status),
             committed: Box::new(committed),
         }),
-    })
+        marked: BTreeSet::new(),
+    }
+    .marked_in(top))
 }
 
 /// The files `git status --porcelain=v1 -z` names: each whose index or
@@ -1136,6 +1206,53 @@ mod tests {
             (change.left.clone(), WORK_TREE.to_string())
         );
         assert_eq!(change.order_sides(), (change.left.as_str(), ""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_gitattributes_marks_linguist_generated_is_generated() {
+        let dir = std::env::temp_dir().join(format!("sb-diff-marked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let run = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        run(&["init", "-q"]);
+        run(&["checkout", "-q", "-b", "main"]);
+        std::fs::write(
+            dir.join(".gitattributes"),
+            "src/api.ts linguist-generated\nsrc/kept.ts linguist-generated=false\n",
+        )
+        .unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "first"]);
+        run(&["checkout", "-q", "-b", "feature"]);
+        for name in ["api.ts", "kept.ts", "app.ts"] {
+            std::fs::write(dir.join("src").join(name), "x\n").unwrap();
+        }
+        std::fs::write(dir.join("yarn.lock"), "x\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "second"]);
+        let change = read_change(&dir, "main").unwrap();
+        assert_eq!(
+            change.marked.iter().collect::<Vec<_>>(),
+            ["src/api.ts"],
+            "marked, and not one marked false"
+        );
+        assert_eq!(change.made("src/api.ts"), Some(crate::order::Made::Marked));
+        assert_eq!(change.made("yarn.lock"), Some(crate::order::Made::Lockfile));
+        assert!(!change.generated("src/app.ts") && !change.generated("src/kept.ts"));
+        assert!(read_marks("a\0linguist-generated\0unspecified\0").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -7,7 +7,8 @@
 //!
 //! When a tab's branch has a commit whose story isn't told yet, the server
 //! runs `switchboard diff --ahead <dir>` in the background, one branch at a
-//! time, each commit once, a failed one tried again after half an hour. The
+//! time, each commit once (and again after an edit of `.gitattributes`), a
+//! failed one tried again after half an hour. The
 //! branch's commit is read from git's files, not by starting git, since the
 //! server looks every minute. The default branch counts too, since commits
 //! not pushed yet are its diff; one with none is told in a moment, its diff
@@ -99,6 +100,16 @@ pub fn head_of(dir: &Path) -> Option<Head> {
     Some(Head { top, branch, sha })
 }
 
+/// When the checkout's top `.gitattributes` last changed, from its file's
+/// time, not by starting git; "" where it has none.
+fn attributes_stamp(top: &Path) -> String {
+    std::fs::metadata(top.join(".gitattributes"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(String::new(), |d| d.as_nanos().to_string())
+}
+
 #[derive(Default)]
 struct Ahead {
     told: HashMap<PathBuf, String>,
@@ -166,18 +177,14 @@ pub fn story_ahead(dirs: &[(PathBuf, String)], exe: &str) {
         return;
     }
     state.looked = Some(Instant::now());
-    // Each commit told once in each shape: a map and a list are kept under
-    // keys of their own, so turning diff_story_map tells it again.
-    let shape = if settings::is_on(Key::DIFF_STORY_MAP) {
-        "map"
-    } else {
-        "list"
-    };
+    // Each commit told once for each .gitattributes: the story leaves out
+    // the files it marks generated, so an edit to it, committed or not,
+    // tells the story again (the program skips one whose key it has told).
     let heads: Vec<Head> = dirs
         .iter()
         .filter_map(|(d, _)| head_of(d))
         .map(|h| Head {
-            sha: format!("{} {shape}", h.sha),
+            sha: format!("{} {}", h.sha, attributes_stamp(&h.top)),
             ..h
         })
         .collect();

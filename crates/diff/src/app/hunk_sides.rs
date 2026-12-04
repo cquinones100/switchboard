@@ -1,10 +1,7 @@
-//! A change's lines side by side, split from reading.rs and talk.rs: the
-//! old side at the left and the new beside it, as the reading column draws
-//! a change where it is `SIDE_BY_SIDE` wide and diff_side_by_side is on,
-//! and the talk's Steps and Code hunks laid on those rows, with the lines
-//! the example's case covers lit and each margin note under its line.
-//! The lit lines and a long test's window are taken over the whole hunk's
-//! aligned rows, so a changed line keeps its partner beside it.
+//! A change's lines side by side, split from reading.rs: the old side at
+//! the left and the new beside it, as the reading column draws a change
+//! where it is `SIDE_BY_SIDE` wide and diff_side_by_side is on, with the
+//! lines chosen lit.
 
 use ratatui::style::Style;
 use ratatui::text::Span;
@@ -12,10 +9,7 @@ use ratatui::text::Span;
 use super::reading::{HunkLine, with_colors};
 use crate::highlight::Hl;
 use switchboard_ui::Theme;
-use switchboard_ui::draw::wrap;
 use switchboard_ui::kit::{Surface, Tone};
-
-type Colors = (Option<Vec<Hl>>, Option<Vec<Hl>>);
 
 /// A row side by side: its spans, the new and the old line it is at, and
 /// whether the old side and the new hold their line's text there rather
@@ -27,140 +21,7 @@ pub(super) type SideRow = (
     (bool, bool),
 );
 
-/// How far a margin note under a line is indented, past its number.
-const LEAD: usize = 7;
-
-/// A margin note's rows under its line: `◀` and the note, wrapped.
-pub(super) fn note_rows(note: &str, cols: usize, theme: &Theme) -> Vec<Vec<Span<'static>>> {
-    wrap(note, cols.saturating_sub(LEAD + 2).max(10))
-        .into_iter()
-        .enumerate()
-        .map(|(j, line)| {
-            vec![
-                Span::raw(" ".repeat(LEAD)),
-                Span::styled(if j == 0 { "◀ " } else { "  " }, Tone::Accent.bold(theme)),
-                Span::styled(line, Tone::Dim.style(theme)),
-            ]
-        })
-        .collect()
-}
-
-/// A talk's hunk side by side: each row, then the rows of the notes under
-/// it, the lines `lit` (by index in the hunk) lit with what is aligned
-/// among them, and only the rows holding the `window`'s lines.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn talk_rows(
-    lines: &[HunkLine],
-    colors: Option<&[Colors]>,
-    notes: &[(usize, String)],
-    lit: Option<(usize, usize)>,
-    window: (usize, usize),
-    cols: usize,
-    palette: (
-        ratatui::style::Color,
-        ratatui::style::Color,
-        ratatui::style::Color,
-        ratatui::style::Color,
-    ),
-    theme: &Theme,
-) -> Vec<Vec<Span<'static>>> {
-    // A line's place on its sides: the old's number for a line
-    // removed, the new's for one added, both for one kept.
-    let at = |i: usize| {
-        let (mark, _, old, new) = &lines[i];
-        let old = old.filter(|_| *mark != '+').map(|o| (false, o));
-        let new = new.filter(|_| *mark != '-').map(|n| (true, n));
-        old.into_iter().chain(new)
-    };
-    type Aligned = SideRow;
-    let holds = |row: &Aligned, place: (bool, usize)| match place {
-        (true, n) => row.1 == Some(n),
-        (false, o) => row.2 == Some(o),
-    };
-    // The rows holding any of the lines `from..=to`, a changed
-    // line's partner on the other side with it.
-    let span_at = |sides: &[Aligned], places: &[(bool, usize)]| {
-        let first = sides
-            .iter()
-            .position(|row| places.iter().any(|&p| holds(row, p)))?;
-        let last = sides
-            .iter()
-            .rposition(|row| places.iter().any(|&p| holds(row, p)))?;
-        Some((first, last))
-    };
-    // Taken by the new side's lines among them where there are any, so a
-    // deletion that falls among them in the patch's order but is aligned
-    // past them doesn't stretch the span.
-    let span_of = |sides: &[Aligned], from: usize, to: usize| {
-        let places: Vec<(bool, usize)> = (from..=to).flat_map(at).collect();
-        let new: Vec<(bool, usize)> = places.iter().copied().filter(|p| p.0).collect();
-        span_at(sides, if new.is_empty() { &places } else { &new })
-    };
-    let end = lines.len().saturating_sub(1);
-    let aligned = side_by_side(lines, colors, &[], cols, palette, theme);
-    // The lit lines taken over the aligned rows, so the old line
-    // beside a lit new one, or an old-only row among them, is lit.
-    let lit: Vec<(bool, usize)> = lit
-        .and_then(|(a, b)| span_of(&aligned, a.min(end), b.min(end)))
-        .map(|(first, last)| {
-            aligned[first..=last]
-                .iter()
-                .flat_map(|row| {
-                    row.2
-                        .map(|o| (false, o))
-                        .into_iter()
-                        .chain(row.1.map(|n| (true, n)))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let sides = if lit.is_empty() {
-        aligned
-    } else {
-        side_by_side(lines, colors, &lit, cols, palette, theme)
-    };
-    // The window applied after aligning the whole hunk, keeping
-    // each of its lines beside its partner.
-    let (from, to) = (window.0.min(lines.len()), window.1.min(lines.len()));
-    let whole = from == 0 && to == lines.len();
-    let all = (0, sides.len().saturating_sub(1));
-    let (first, last) = if whole || to == from {
-        all
-    } else {
-        span_of(&sides, from, to - 1).unwrap_or(all)
-    };
-    let sides: Vec<Aligned> = sides
-        .into_iter()
-        .enumerate()
-        .filter(|(k, _)| whole || (first..=last).contains(k))
-        .map(|(_, row)| row)
-        .collect();
-    // Each note under the last row holding its line's text on its side.
-    let mut under: Vec<Vec<&str>> = vec![Vec::new(); sides.len()];
-    for (i, note) in notes {
-        if !(from..to).contains(i) {
-            continue;
-        }
-        let real = |row: &Aligned, (new, _): (bool, usize)| if new { row.3.1 } else { row.3.0 };
-        if let Some(place) = at(*i).next()
-            && let Some(last) = sides
-                .iter()
-                .rposition(|row| holds(row, place) && real(row, place))
-        {
-            under[last].push(note);
-        }
-    }
-    sides
-        .into_iter()
-        .zip(under)
-        .flat_map(|((spans, ..), notes)| {
-            let notes = notes.into_iter().flat_map(|n| note_rows(n, cols, theme));
-            std::iter::once(spans).chain(notes)
-        })
-        .collect()
-}
-
-/// A hunk's lines side by side, as Files mode shows a change: the old
+/// A hunk's lines side by side, as the Diff view shows a change: the old
 /// side at the left and the new at the right, each line beside the one it
 /// became (`sides::align`), the words that changed in the stronger shade,
 /// a line only one side has facing a gap, a long line going on in rows
