@@ -5,8 +5,7 @@
 //! peeked before it opened a menu; on a notification, its own menu, as the
 //! Notifications window opens it; anywhere else, the sidebar's own menu:
 //! a new tab, the repository filter, the notifications, with folding or
-//! unfolding first on a group's heading or the notifications'. It follows Settings' "Click in menus", off
-//! leaving a right click on a tab the peek it was. `m` in the sidebar and
+//! unfolding first on a group's heading or the notifications'. `m` in the sidebar and
 //! the context-menu key (S-F10) open the same menu for the cursor's row,
 //! beside it, whatever that setting says, since a key is no click. On ←
 //! or →, the whole trail of tabs visited (board 58), any step one choice
@@ -21,8 +20,6 @@ use crate::mission::TabMenuFrom;
 use crate::mux::TabId;
 use crate::mux::keys::Action;
 use crate::mux::server::{ClientId, Server};
-use crate::settings;
-use crate::settings::Key;
 use crate::sidebar::text::{self, width};
 
 use crate::ui::kit::Mark;
@@ -46,12 +43,6 @@ impl Server {
         session: &str,
         owner: Option<Owner>,
     ) {
-        if !settings::is_on(Key::MENU_MOUSE) {
-            if let Some(Owner::Tab(t)) = owner {
-                self.sidebar_peek(client, t);
-            }
-            return;
-        }
         self.sidebar_menu(client, session, owner, TabMenuFrom::SidebarPeek, false);
     }
 
@@ -65,12 +56,11 @@ impl Server {
             return;
         };
         // In select mode, the selection's menu, as m opens there.
-        let selecting = settings::is_on(Key::SIDEBAR_SELECT)
-            && self
-                .sidebar
-                .sides
-                .get(session)
-                .is_some_and(|s| s.select.is_some());
+        let selecting = self
+            .sidebar
+            .sides
+            .get(session)
+            .is_some_and(|s| s.select.is_some());
         if selecting {
             self.sidebar_select_menu(client, session);
             return;
@@ -138,14 +128,7 @@ impl Server {
     /// (the landings) opens the newest's, which its line shows
     /// (`notices::summary`), as `sidebar_open_notice` leads to it.
     fn sidebar_notice_menu(&mut self, client: ClientId, owner: &Owner, by_key: bool) {
-        // By source with the Notifications window off, a line's menu is
-        // what Enter on it opens: its source's heading's, or its only
-        // notification's.
-        if settings::is_on(Key::NOTICES_GROUPED) && !settings::is_on(Key::NOTICE_LIST) {
-            self.sidebar_open_notice_as(client, owner, true);
-            return;
-        }
-        // By source, a key's menu, and a click's on the cursor's own line
+        // A key's menu, and a click's on the cursor's own line
         // while the sidebar has the focus and so shows it chosen,
         // is for the notification chosen in the window, as Enter opens it;
         // a click's on another line for the notification that line shows.
@@ -153,12 +136,12 @@ impl Server {
             .clients
             .get(&client)
             .and_then(|c| self.sidebar.sides.get(&c.session))
-            .filter(|s| s.focused && settings::is_on(Key::NOTICES_GROUPED))
+            .filter(|s| s.focused)
             .and_then(|s| s.cursor.clone())
             .filter(|c| c.same_row(owner));
         let on_the_cursor = cursor.is_some();
         let owner = &self.notice_line_now(cursor.as_ref().unwrap_or(owner));
-        let owner = &if settings::is_on(Key::NOTICES_GROUPED) && !by_key && !on_the_cursor {
+        let owner = &if !by_key && !on_the_cursor {
             self.sidebar_notices()
                 .into_iter()
                 .find(|n| n.owner.same_row(owner))
@@ -166,17 +149,8 @@ impl Server {
         } else {
             owner.clone()
         };
-        let Owner::Notice { source, .. } = owner else {
-            return;
-        };
-        // A source's line names its newest itself.
-        let shows_the_newest = source == "landed" && !settings::is_on(Key::NOTICES_GROUPED);
         let entries = self.notice_entries();
-        let found = if shows_the_newest {
-            entries.iter().rfind(|(o, _)| o.same_row(owner))
-        } else {
-            entries.iter().find(|(o, _)| o == owner)
-        };
+        let found = entries.iter().find(|(o, _)| o == owner);
         let Some((Owner::Notice { source, .. }, item)) = found else {
             return;
         };
@@ -345,17 +319,15 @@ impl Server {
             _ => {}
         }
         list.push(("New tab".into(), Act::Run(Action::NewTab)));
-        if settings::is_on(Key::SIDEBAR_REPO_FILTER) {
+        list.push((
+            "Filter the sidebar to a repository…".into(),
+            Act::Run(Action::part(SIDEBAR_REPO)),
+        ));
+        if self.sidebar_repo(session).is_some() {
             list.push((
-                "Filter the sidebar to a repository…".into(),
-                Act::Run(Action::part(SIDEBAR_REPO)),
+                "Show every repository".into(),
+                Act::Run(Action::part(SIDEBAR_ALL)),
             ));
-            if self.sidebar_repo(session).is_some() {
-                list.push((
-                    "Show every repository".into(),
-                    Act::Run(Action::part(SIDEBAR_ALL)),
-                ));
-            }
         }
         if !self.sidebar_notices().is_empty() {
             list.push((
@@ -369,7 +341,7 @@ impl Server {
         let has_own_width = self
             .session(session)
             .is_some_and(|s| s.sidebar_width.is_some());
-        if has_own_width && settings::is_on(Key::SIDEBAR_RESIZE) {
+        if has_own_width {
             list.push(("Use the default width".into(), Act::DefaultWidth));
         }
         let labels: Vec<&str> = list.iter().map(|(l, _)| l.as_str()).collect();
@@ -388,12 +360,6 @@ impl Server {
                 }
                 Act::FoldNotices(fold) => server.sidebar_fold_notices(&session, fold),
                 Act::Run(action) => server.act(client, action),
-                // A width kept with sidebar_resize turned off since the menu
-                // opened stays for when it is on again.
-                Act::DefaultWidth if !settings::is_on(Key::SIDEBAR_RESIZE) => server.say(
-                    Some(client),
-                    "Resizing the sidebars is off in Settings (sidebar_resize).",
-                ),
                 Act::DefaultWidth => {
                     server.sidebar_set_width(&session, None);
                     server.say(Some(client), "The sidebar takes the default width again.");

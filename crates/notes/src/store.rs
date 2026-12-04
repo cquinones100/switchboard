@@ -32,9 +32,7 @@ use crate::util;
 
 pub const TRASH: &str = ".trash";
 pub const META: &str = ".notes.json";
-pub const LOCK: &str = ".notes.lock";
-/// The locks on the notes open in a Notes app, one a note
-/// (`lock_note`), while Settings' notes_per_tab lets an app run in each tab.
+/// The locks on the notes open in a Notes app, one a note (`lock_note`).
 pub const LOCKS: &str = ".locks";
 /// Held for a moment while `.notes.json` is read and written again
 /// (`update_meta`), so no app's write drops another's.
@@ -403,42 +401,6 @@ impl Store {
         path.is_file().then_some(path)
     }
 
-    // ── One app at a time ─────────────────────────────────────────────────
-
-    /// Takes `.notes.lock`, or gives the process ID holding it. Notes save
-    /// themselves as you type, so two apps open on the same notes would
-    /// write over each other: the one running holds the lock, with its
-    /// process ID, and another finding it held by a live process doesn't
-    /// start. A lock left by a process that has gone is taken over.
-    pub fn lock(&mut self) -> Result<(), i64> {
-        self.ensure();
-        let path = self.absolute(LOCK);
-        let me = std::process::id() as i64;
-        // An app in each tab (notes_per_tab), still running with a note
-        // open, holds that note: this one would write over it.
-        if let Some(holder) = self.note_holders().find(|h| h.pid != me) {
-            return Err(holder.pid);
-        }
-        let holder = util::read_text(&path).and_then(|t| t.trim().parse::<i64>().ok());
-        if let Some(holder) = holder
-            && holder != me
-            && util::is_alive(holder)
-        {
-            return Err(holder);
-        }
-        let _ = fs::write(&path, me.to_string());
-        Ok(())
-    }
-
-    /// Lets go of the lock, if this process holds it.
-    pub fn unlock(&self) {
-        let path = self.absolute(LOCK);
-        let me = std::process::id() as i64;
-        if util::read_text(&path).and_then(|t| t.trim().parse::<i64>().ok()) == Some(me) {
-            let _ = fs::remove_file(path);
-        }
-    }
-
     // ── One app a note ────────────────────────────────────────────────────
 
     /// The lock file of a note open in an app, by its key (its ID, else its
@@ -447,22 +409,18 @@ impl Store {
         self.root.join(LOCKS).join(key.replace('/', "%2F"))
     }
 
-    /// Takes a note's lock (`.locks/<key>`), or gives who holds it: with
-    /// Settings' notes_per_tab, an app runs in each tab, and the one that
-    /// has a note open holds its lock, with its process ID and its pane
+    /// Takes a note's lock (`.locks/<key>`), or gives who holds it: an app
+    /// runs in each tab, and the one that has a note open holds its lock, with its process ID and its pane
     /// (`SWITCHBOARD_PANE`), so another app showing the note shows it
     /// read-only, naming the tab that has it. A lock left by a process
     /// that has gone is taken over.
     pub fn lock_note(&self, key: &str) -> Result<(), Holder> {
+        if let Some(holder) = self.shared_holder() {
+            return Err(holder);
+        }
         let path = self.note_lock(key);
         let _ = fs::create_dir_all(self.root.join(LOCKS));
         let me = std::process::id() as i64;
-        // The one Notes, started with the setting off, holds every note.
-        if let Some(holder) =
-            Holder::read(&self.absolute(LOCK)).filter(|h| h.pid != me && util::is_alive(h.pid))
-        {
-            return Err(holder);
-        }
         let mine = match crate::host::pane() {
             Some(pane) => format!("{me} {pane}"),
             _ => me.to_string(),
@@ -492,24 +450,24 @@ impl Store {
         Err(Holder::read(&path).unwrap_or(Holder { pid: 0, pane: None }))
     }
 
-    /// The apps still running that hold a note's lock.
-    fn note_holders(&self) -> impl Iterator<Item = Holder> {
-        fs::read_dir(self.root.join(LOCKS))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| Holder::read(&entry.path()))
-            .filter(|h| util::is_alive(h.pid))
-    }
-
     /// Who holds a note's lock, when it is another process still running:
-    /// the app with the note open, or the one Notes, which holds them all.
+    /// the app with the note open.
     pub fn held_by_other(&self, key: &str) -> Option<Holder> {
         let me = std::process::id() as i64;
-        [self.absolute(LOCK), self.note_lock(key)]
-            .iter()
-            .filter_map(|path| Holder::read(path))
-            .find(|h| h.pid != me && util::is_alive(h.pid))
+        Holder::read(&self.note_lock(key))
+            .filter(|h| h.pid != me && util::is_alive(h.pid))
+            .or_else(|| self.shared_holder())
+    }
+
+    /// A Notes app from an older build, kept running by a live upgrade,
+    /// that took the whole directory's `.notes.lock` and no note's own:
+    /// it holds every note until it ends.
+    pub fn shared_holder(&self) -> Option<Holder> {
+        let me = std::process::id() as i64;
+        util::read_text(self.absolute(".notes.lock"))
+            .and_then(|t| t.trim().parse::<i64>().ok())
+            .filter(|pid| *pid != me && util::is_alive(*pid))
+            .map(|pid| Holder { pid, pane: None })
     }
 
     /// Lets go of a note's lock, if this process holds it.
@@ -1438,21 +1396,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_one_app_holds_the_lock_and_one_left_by_a_process_gone_is_taken_over() {
-        let (_dir, mut s) = temp("lock");
-        // Held by a live process: this test's parent, which is alive.
-        let parent = unsafe { libc::getppid() } as i64;
-        fs::write(s.absolute(LOCK), parent.to_string()).unwrap();
-        assert_eq!(s.lock(), Err(parent));
-        assert_eq!(
-            fs::read_to_string(s.absolute(LOCK)).unwrap(),
-            parent.to_string(),
-            "the lock is left to its holder"
-        );
-        fs::write(s.absolute(LOCK), "999999999").unwrap();
-        assert_eq!(s.lock(), Ok(()));
-        s.unlock();
-        assert!(!s.absolute(LOCK).exists(), "gone once it lets go");
+    fn the_pins_are_written_whole() {
+        let (_dir, s) = temp("pins");
         s.set_pinned("x.md", true);
         assert!(
             !fs::read_dir(s.root())
@@ -1486,22 +1431,10 @@ pub(crate) mod tests {
         s.unlock_note("abc");
         assert!(!file.exists(), "gone once it lets go");
         assert_eq!(s.lock_note("Work/Plan.md"), Ok(()), "a path for a key");
-        // The one Notes and an app in each tab keep out of each other's way.
         fs::write(&file, format!("{parent} %7")).unwrap();
-        let mut one = s.clone();
-        assert_eq!(one.lock(), Err(parent), "a note held by a running app");
+        assert_eq!(s.held_by_other("abc").map(|h| h.pid), Some(parent));
+        assert_eq!(s.held_by_other("anything"), None);
         fs::remove_file(&file).unwrap();
-        fs::write(s.absolute(LOCK), parent.to_string()).unwrap();
-        assert_eq!(
-            s.lock_note("abc"),
-            Err(Holder {
-                pid: parent,
-                pane: None
-            }),
-            "every note held by the one Notes"
-        );
-        assert_eq!(s.held_by_other("anything").map(|h| h.pid), Some(parent));
-        fs::remove_file(s.absolute(LOCK)).unwrap();
         assert!(
             s.notes(None).iter().all(|n| !n.rel.starts_with('.')),
             "the locks aren't notes"

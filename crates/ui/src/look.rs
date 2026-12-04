@@ -11,40 +11,24 @@ use crate::theme::{self, Theme};
 /// The settings the boxes follow, read as an overlay opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
-    /// A click takes an option, Yes or No, and closes a box from outside it
-    /// (menu_mouse).
-    pub mouse: bool,
-    /// What a click would press lights under the mouse (hover_highlight,
-    /// with menu_mouse).
-    pub hover: bool,
-    /// Easy mode's × in a box's top edge (easy_keys with menu_mouse), as
-    /// render.js's `closable`.
+    /// Easy mode's × in a box's top edge (easy_keys), as render.js's
+    /// `closable`.
     pub close: bool,
-    /// Tab and Shift-Tab move focus as on a webpage (tab_focus). A box's
-    /// own options take Tab whatever it says.
-    pub tab_focus: bool,
     pub theme: Theme,
-    /// A box whose list runs past it has a scroll bar on its right edge
-    /// (scroll_bars).
-    pub scroll_bars: bool,
     /// The empty columns beside a tab's narrow lone pane, where a box about
     /// the tab that goes in the middle is drawn as a pane instead when it
-    /// fits there (boxes_beside_narrow_pane); set as the overlays are drawn
+    /// fits there; set as the overlays are drawn
     /// for such a box alone (`Layer::about`), never under a view that
     /// covers the screen.
     pub middle: Option<Rect>,
 }
 
 impl Default for Look {
-    /// The settings' defaults: clicks and hover on, easy mode off, dark.
+    /// The settings' defaults: easy mode off, dark.
     fn default() -> Look {
         Look {
-            mouse: true,
-            hover: true,
             close: false,
-            tab_focus: true,
             theme: Theme::DARK,
-            scroll_bars: true,
             middle: None,
         }
     }
@@ -65,29 +49,11 @@ impl Look {
     }
 
     pub fn read() -> Look {
-        const KEYS: [&str; 6] = [
-            "menu_mouse",
-            "hover_highlight",
-            "easy_keys",
-            "tab_focus",
-            "scroll_bars",
-            "theme",
-        ];
-        let all = settings::fresh(&KEYS);
-        let on = |key: &str| {
-            KEYS.iter()
-                .position(|k| *k == key)
-                .is_none_or(|at| all[at] != Some(serde_json::Value::Bool(false)))
-        };
-        let light = all[5].as_ref().is_some_and(theme::light_for);
-        let mouse = on("menu_mouse");
+        let all = settings::fresh(&["easy_keys", "theme"]);
+        let light = all[1].as_ref().is_some_and(theme::light_for);
         Look {
-            mouse,
-            hover: mouse && on("hover_highlight"),
-            close: mouse && on("easy_keys"),
-            tab_focus: on("tab_focus"),
+            close: all[0] != Some(serde_json::Value::Bool(false)),
             theme: if light { Theme::LIGHT } else { Theme::DARK },
-            scroll_bars: on("scroll_bars"),
             middle: None,
         }
     }

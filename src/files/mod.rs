@@ -358,10 +358,101 @@ fn fetch(clone: &Path, helper: Option<&str>) -> Result<(), String> {
 }
 
 /// What was fetched taken fast-forward only; fine too with no branch on the
-/// remote to take.
+/// remote to take. Commits here whose every file the remote's tip has
+/// exactly as here (the same rewrite made on two computers, as a settings
+/// migration is) are no divergence: the remote's are taken in their place.
 fn fast_forward(clone: &Path) -> bool {
     run(unasked(clone, None).args(["rev-parse", "--verify", "--quiet", "@{u}"])).is_err()
         || run(unasked(clone, None).args(["merge", "--quiet", "--ff-only", "@{u}"])).is_ok()
+        || (only_what_remote_has(clone)
+            && run(unasked(clone, None).args(["reset", "--quiet", "--keep", "@{u}"])).is_ok())
+}
+
+/// Every file the commits here that the remote lacks changed is, on the
+/// remote's tip, exactly as it is here, so taking the remote's in their
+/// place loses nothing of this computer's.
+fn only_what_remote_has(clone: &Path) -> bool {
+    let git = |args: &[&str]| run(unasked(clone, None).args(args));
+    let Ok(base) = git(&["merge-base", "HEAD", "@{u}"]) else {
+        return false;
+    };
+    // Nothing staged that a reset would lose, and every path a rename
+    // touches listed, its source as well as its destination.
+    if git(&[
+        "diff-index",
+        "--cached",
+        "--quiet",
+        "--ignore-submodules=none",
+        "HEAD",
+    ])
+    .is_err()
+    {
+        return false;
+    }
+    // Every path a commit here touched, a change undone since included,
+    // as git wrote it, commit by commit: nothing trimmed, and each
+    // compared literally, a submodule's commit included.
+    let range = format!("{base}..HEAD");
+    // A merge here can change files no commit of its own lists: never
+    // taken over.
+    if git(&["rev-list", "--merges", "--count", &range]).as_deref() != Ok("0") {
+        return false;
+    }
+    let Ok(commits) = git(&["rev-list", &range]) else {
+        return false;
+    };
+    let mut files: Vec<String> = Vec::new();
+    for commit in commits.lines() {
+        let Ok(out) = unasked(clone, None)
+            .args([
+                "diff-tree",
+                "--no-commit-id",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "-r",
+                "-z",
+                "--name-only",
+                commit,
+            ])
+            .output()
+        else {
+            return false;
+        };
+        // A name that isn't UTF-8 can't be named back to git exactly.
+        let Ok(names) = String::from_utf8(out.stdout) else {
+            return false;
+        };
+        if !out.status.success() {
+            return false;
+        }
+        files.extend(
+            names
+                .split('\0')
+                .filter(|f| !f.is_empty())
+                .map(str::to_string),
+        );
+    }
+    files.sort();
+    files.dedup();
+    if files.is_empty() {
+        return false;
+    }
+    // Each by its tree entry (mode, object, path), so no diff driver,
+    // external diff or setting can call two different files the same,
+    // and each path taken literally, never as pathspec magic.
+    let entries = |tip: &str| {
+        let mut args = vec!["ls-tree", "-r", "-z", tip, "--"];
+        args.extend(files.iter().map(String::as_str));
+        unasked(clone, None)
+            .args(&args)
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| out.stdout)
+    };
+    let here = entries("HEAD");
+    here.is_some() && here == entries("@{u}")
 }
 
 fn push(clone: &Path, helper: Option<&str>) -> Result<(), String> {
@@ -599,6 +690,8 @@ pub struct Synced {
     pub fetch_error: Option<String>,
     /// The remote and the clone both have commits the other lacks.
     pub diverged: bool,
+    /// The remote was fetched and taken: the clone is up to date with it.
+    pub pulled: bool,
     pub pushed: bool,
     pub push_error: Option<String>,
     /// leak-check's finds in what waits to be pushed, and its tip.
@@ -636,7 +729,7 @@ pub fn sync(
             synced.diverged = true;
             return synced;
         }
-        Ok(()) => {}
+        Ok(()) => synced.pulled = true,
         Err(why) => synced.fetch_error = Some(why),
     }
     // A fast-forward may have brought what was waiting.
@@ -761,6 +854,13 @@ fn look(state: &mut Following) -> Vec<FilesEvent> {
         return events;
     }
     state.diverged = false;
+    // Up to date with the remote: the removed settings taken out of the
+    // synced file now, the rewrite committed and pushed by the next look.
+    // Not while a push waits on your answer or was held, which a new
+    // commit would ask about again.
+    if synced.pulled && !synced.held && synced.found.is_none() {
+        let _ = crate::settings::migrate_synced();
+    }
     if let Some((tip, hits)) = synced.found {
         if state.asked.as_ref() != Some(&tip) || by_hand {
             state.asked = Some(tip.clone());
@@ -1053,8 +1153,10 @@ mod tests {
                 other.to_str().unwrap(),
             ],
         );
+        // Another name than this computer's, so the same change made on both
+        // in one second isn't one commit.
         for (key, value) in [
-            ("user.name", "Someone"),
+            ("user.name", "Someone else"),
             ("user.email", "someone@example.com"),
         ] {
             git_in(&other, &["config", key, value]);
@@ -1086,6 +1188,29 @@ mod tests {
         assert_eq!(
             git_in(&remote, &["rev-parse", "main"]),
             git_in(&other, &["rev-parse", "HEAD"])
+        );
+        // The same change made on both, as a migration is: the remote's taken.
+        git_in(&clone, &["reset", "--quiet", "--hard", "@{u}"]);
+        fs::write(other.join("switchboard/settings.json"), "{\"a\": 4}\n").unwrap();
+        assert!(sync(&other, Path::new("switchboard"), || None, false, |_| None).pushed);
+        fs::write(dir.join("settings.json"), "{\"a\": 4}\n").unwrap();
+        let synced = sync(&clone, Path::new("switchboard"), || None, false, |_| None);
+        assert!(!synced.diverged && !synced.pushed, "{synced:?}");
+        assert_eq!(
+            git_in(&clone, &["rev-parse", "HEAD"]),
+            git_in(&remote, &["rev-parse", "main"])
+        );
+        // The same change made there and then undone: this computer's kept.
+        fs::write(other.join("switchboard/settings.json"), "{\"a\": 55}\n").unwrap();
+        assert!(sync(&other, Path::new("switchboard"), || None, false, |_| None).pushed);
+        fs::write(other.join("switchboard/settings.json"), "{\"a\": 4}\n").unwrap();
+        assert!(sync(&other, Path::new("switchboard"), || None, false, |_| None).pushed);
+        fs::write(dir.join("settings.json"), "{\"a\": 55}\n").unwrap();
+        let synced = sync(&clone, Path::new("switchboard"), || None, false, |_| None);
+        assert!(synced.diverged, "{synced:?}");
+        assert_eq!(
+            fs::read_to_string(dir.join("settings.json")).unwrap(),
+            "{\"a\": 55}\n"
         );
     }
 

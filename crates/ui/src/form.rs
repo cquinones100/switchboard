@@ -205,25 +205,17 @@ impl<P: Copy + PartialEq> Form<P> {
         }
     }
 
-    /// The mouse moved to a cell, as `hover_on` the part there, while the
-    /// look lights what is under it.
-    pub fn hover(&mut self, mouse: &Mouse, look: &Look) -> Step {
-        if !look.hover {
-            return Step::Same;
-        }
+    /// The mouse moved to a cell, as `hover_on` the part there.
+    pub fn hover(&mut self, mouse: &Mouse, _look: &Look) -> Step {
         let part = self.hit(mouse.col, mouse.row).1;
         self.hover_on(part)
     }
 
     /// The pointer over a cell: the hand over a part a click takes, else
     /// the arrow.
-    pub fn pointer(&self, col: u16, row: u16, look: &Look) -> Option<Pointer> {
+    pub fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<Pointer> {
         let over = self.hit(col, row).1.is_some();
-        Some(if over && look.mouse {
-            Pointer::Hand
-        } else {
-            Pointer::Arrow
-        })
+        Some(if over { Pointer::Hand } else { Pointer::Arrow })
     }
 
     /// Where the box stands out.

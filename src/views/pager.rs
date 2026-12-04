@@ -40,8 +40,7 @@
 //! minutes or more without it, and says at the prompt line's right end how
 //! old its copy is once that is five minutes ("read 12m ago").
 //!
-//! Markdown and a board's column have a cursor, with Settings' "A cursor in the views"
-//! (`view_cursor`) on: the terminal's cursor on a character, and a yellow
+//! Markdown and a board's column have a cursor: the terminal's cursor on a character, and a yellow
 //! `›` in the margin of its line, its `›` on every row of a picture or
 //! diagram, the screen scrolling only to keep it in sight. Its keys are the
 //! shared Vim's (crates/vim), read-only, as the code viewer's are, over the
@@ -75,7 +74,6 @@ use super::board::{self, Board};
 use super::follow::{self, Follow, Update};
 use super::markdown::{Doc, Markdown, Span, Style, expand_tabs};
 use super::pictures::{Got, Pictures};
-use crate::settings;
 use crate::ui::draw::wrap;
 use switchboard_ui::input::Key;
 use switchboard_vim::{Effect, Folding, Mode, Note, Text};
@@ -220,12 +218,10 @@ pub struct Pager {
     /// column's width then.
     panel: Option<(Doc, usize)>,
     look: board::Look,
-    /// Whether Markdown and a board's column have a cursor (`view_cursor`),
-    /// and the line it is on.
-    cursor_on: bool,
+    /// The line Markdown's and a board's column's cursor is on.
     cursor: usize,
     /// Whether the text is laid out a column narrower for a scroll bar at
-    /// the pane's right edge (Settings' `scroll_bars`); a board's panel
+    /// the pane's right edge; a board's panel
     /// beside the column draws the bar in its rule instead.
     bar: bool,
     /// The scroll bar's thumb being dragged, from where (`kit::scroll_grab`).
@@ -254,9 +250,6 @@ pub struct Pager {
     chosen_box: Option<String>,
     /// The long comments shown whole rather than folded, by their keys.
     whole: std::collections::HashSet<String>,
-    /// Whether Tab, Enter and clicks act on the comments' boxes, and long
-    /// ones fold (Settings' `view_box_keys`).
-    box_keys: bool,
 }
 
 /// The prompt line's words for the menu, which a click opens.
@@ -297,7 +290,6 @@ impl Pager {
             pictures: None,
             panel: None,
             look: board::Look::default(),
-            cursor_on: false,
             cursor: 0,
             bar: false,
             dragging: None,
@@ -311,9 +303,13 @@ impl Pager {
             boxes: Vec::new(),
             chosen_box: None,
             whole: std::collections::HashSet::new(),
-            box_keys: true,
         };
         pager.set_content(content);
+        // Vim opens on the first line with something on it, past its margin.
+        pager.cursor = pager.snap(pager.top);
+        pager.vim = Editor::reader(Text::default());
+        pager.vim.clipboard = true;
+        pager.vim_follow_layout();
         pager
     }
 
@@ -444,22 +440,6 @@ impl Pager {
     /// How old the copy shown is, once that is worth saying.
     pub fn age(&self, now: SystemTime) -> Option<String> {
         follow::age(self.read_at.filter(|_| self.follows)?, now)
-    }
-
-    /// Tab, Enter and clicks acting on the comments' boxes, and long
-    /// comments folded, or neither (`view_box_keys`).
-    pub fn with_box_keys(mut self, on: bool) -> Pager {
-        self.box_keys = on;
-        self.lay_out();
-        self
-    }
-
-    /// Gives Markdown a cursor, on the first line with something on it.
-    pub fn with_cursor(mut self, on: bool) -> Pager {
-        self.cursor_on = on;
-        self.cursor = self.snap(self.top);
-        self.vim_follow_layout();
-        self
     }
 
     /// The text Vim reads made the lines as laid out now, its cursor on the
@@ -684,7 +664,6 @@ impl Pager {
             for part in &mut parts {
                 if let board::Part::Comment(c) = part {
                     c.whole = self.whole.contains(&c.key);
-                    c.folds &= self.box_keys;
                     c.chosen = self.chosen_box.as_ref() == Some(&c.key);
                 }
             }
@@ -818,7 +797,7 @@ impl Pager {
     }
 
     fn has_cursor(&self) -> bool {
-        self.cursor_on && self.laid_out()
+        self.laid_out()
     }
 
     /// Where the cursor is in the text, to find it again in a new layout.
@@ -1209,10 +1188,7 @@ impl Pager {
         let page = self.body() as isize;
         let half = (page / 2).max(1);
         let vim_idle = !self.has_cursor() || (self.vim.mode == Mode::Normal && self.vim.no_keys());
-        if self.box_keys
-            && matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
-            && !self.boxes.is_empty()
-            && vim_idle
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) && !self.boxes.is_empty() && vim_idle
         {
             let back = key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT);
             return self.next_box(!back);
@@ -1369,9 +1345,6 @@ impl Pager {
     /// The box Enter opens the menu of: the one the cursor is in, else the
     /// one Tab chose while any of it is on the screen.
     fn enter_box(&self) -> Option<usize> {
-        if !self.box_keys {
-            return None;
-        }
         if self.has_cursor()
             && let Some(at) = self.box_at(self.cursor)
         {
@@ -1392,13 +1365,9 @@ impl Pager {
         })
     }
 
-    /// A board's footer keys, leaving out the boxes' Tab and Enter while
-    /// `view_box_keys` is off.
+    /// A board's footer keys.
     fn footer_keys(&self, keys: &[(String, String)]) -> Vec<(String, String)> {
-        keys.iter()
-            .filter(|(k, _)| self.box_keys || !matches!(k.as_str(), "Tab" | "Enter"))
-            .cloned()
-            .collect()
+        keys.to_vec()
     }
 
     /// The box line `line` is in.
@@ -1546,7 +1515,7 @@ impl Pager {
         let vim_key = Key::of_crossterm(&key)?;
         // Vim's * and # search for the word under the cursor: what a fold
         // hides of it is shown first, as for a typed search.
-        if self.box_keys && idle && !ctrl && matches!(key.code, KeyCode::Char('*' | '#')) {
+        if idle && !ctrl && matches!(key.code, KeyCode::Char('*' | '#')) {
             let line = self.doc.lines.get(self.cursor).map(|l| l.plain());
             if let Some(word) = line.and_then(|l| word_at(&l, self.vim.col())) {
                 self.query = Some(word);
@@ -1739,8 +1708,7 @@ impl Pager {
             .is_none_or(|(_, at)| (mouse.column as usize) <= *at);
         let on_scroll_bar =
             matches!(self.scroll_bar(), (Some(_), Some(x)) if x == mouse.column as usize);
-        let on_box =
-            self.box_keys && (mouse.row as usize) < self.body() && in_column && !on_scroll_bar;
+        let on_box = (mouse.row as usize) < self.body() && in_column && !on_scroll_bar;
         if on_box && let Some(at) = self.box_at(line) {
             let b = &self.boxes[at];
             let on_bar = line <= b.from + 2 || self.doc.lines.get(line).is_some_and(board::is_fold);
@@ -2252,10 +2220,7 @@ fn run_with(
     follow: Option<Follow>,
 ) -> ExitCode {
     let (cols, rows) = terminal::size().unwrap_or((80, 24));
-    let mut pager = Pager::new(content, cols as usize, rows as usize)
-        .with_url(url)
-        .with_cursor(crate::settings::is_on(settings::Key::VIEW_CURSOR))
-        .with_box_keys(crate::settings::is_on(settings::Key::VIEW_BOX_KEYS));
+    let mut pager = Pager::new(content, cols as usize, rows as usize).with_url(url);
     if let Some(follow) = &follow {
         pager = pager.following(follow.read_at);
         pager.on_focus = follow.on_focus;
@@ -2360,7 +2325,7 @@ fn run_with(
             // The pager is gone as the link opens, so the server says where
             // it is going, when there is one.
             Act::OpenAndQuit(url) => {
-                if crate::links::says_it() && crate::mux::socket::in_pane() {
+                if crate::mux::socket::in_pane() {
                     let words = crate::links::opening_words(&url);
                     let _ = crate::mux::socket::ask(&["say", "--", &words]);
                 }
@@ -2369,27 +2334,23 @@ fn run_with(
             }
             // Drawn again too, since the click that asked moved the cursor.
             Act::Open(url) => {
-                if crate::links::says_it() {
-                    let words = crate::links::opening_words(&url);
-                    pager.note = Some(words.clone());
-                    draw(&mut pager);
-                    // Handed over before the next key, so quitting at once
-                    // still opens it; only the watch runs on.
-                    let before = crate::platform::front_app();
-                    match crate::links::open_url(&url) {
-                        Ok(()) => {
-                            let tx = opened_tx.clone();
-                            std::thread::spawn(move || {
-                                let shown = crate::links::front_changed(before);
-                                let _ = tx.send((words, Ok(shown)));
-                            });
-                        }
-                        Err(e) => {
-                            let _ = opened_tx.send((words, Err(e.to_string())));
-                        }
+                let words = crate::links::opening_words(&url);
+                pager.note = Some(words.clone());
+                draw(&mut pager);
+                // Handed over before the next key, so quitting at once
+                // still opens it; only the watch runs on.
+                let before = crate::platform::front_app();
+                match crate::links::open_url(&url) {
+                    Ok(()) => {
+                        let tx = opened_tx.clone();
+                        std::thread::spawn(move || {
+                            let shown = crate::links::front_changed(before);
+                            let _ = tx.send((words, Ok(shown)));
+                        });
                     }
-                } else {
-                    let _ = crate::links::open_url(&url);
+                    Err(e) => {
+                        let _ = opened_tx.send((words, Err(e.to_string())));
+                    }
                 }
                 redraw = true;
             }
@@ -2512,20 +2473,6 @@ mod tests {
     }
 
     #[test]
-    fn a_resize_keeps_the_top_line_in_place() {
-        let mut pager = Pager::new(markdown(&long_text()), 100, 20);
-        for _ in 0..17 {
-            pager.key(key(KeyCode::Char('j')));
-        }
-        let top = pager.screen()[0].clone();
-        let first = top.split_whitespace().next().unwrap().to_string();
-        assert!(first.starts_with('p'), "in a paragraph: {top:?}");
-        pager.resize(50, 20);
-        let after = pager.screen()[0].clone();
-        assert!(after.contains(&first), "{after:?} still shows {first}");
-    }
-
-    #[test]
     fn a_log_opens_at_its_end_a_line_each() {
         let log: String = (1..=50).map(|n| format!("line {n}\n")).collect();
         let mut pager = Pager::new(Content::Log(log), 40, 10);
@@ -2580,38 +2527,6 @@ mod tests {
             pager.screen()[0].split_whitespace().last(),
             top.split_whitespace().last()
         );
-    }
-
-    #[test]
-    fn less_s_keys_move_it_and_search_finds() {
-        let mut pager = Pager::new(markdown(&long_text()), 100, 20);
-        assert_eq!(pager.top(), 0);
-        pager.key(key(KeyCode::Char('G')));
-        assert!(pager.top() > 0);
-        assert!(pager.frame().contains("(END)"));
-        pager.key(key(KeyCode::Char('g')));
-        assert_eq!(pager.top(), 0);
-        pager.key(key(KeyCode::Char('/')));
-        for c in "p4w0".chars() {
-            pager.key(key(KeyCode::Char(c)));
-        }
-        pager.key(key(KeyCode::Enter));
-        assert!(
-            pager.screen()[0].contains("p4w0"),
-            "{:?}",
-            pager.screen()[0]
-        );
-        assert!(
-            pager.frame().contains("\x1b[0;7;38;5;252mp4w0"),
-            "the match lit"
-        );
-        pager.key(key(KeyCode::Char('/')));
-        for c in "nowhere".chars() {
-            pager.key(key(KeyCode::Char(c)));
-        }
-        pager.key(key(KeyCode::Enter));
-        assert!(pager.frame().contains("Pattern not found"));
-        assert_eq!(pager.key(key(KeyCode::Char('q'))), Act::Quit);
     }
 
     #[test]
@@ -2688,7 +2603,7 @@ mod tests {
 
     fn with_pictures_of(text: &str, cols: usize, rows: usize, px: (u32, u32)) -> Pager {
         use super::super::markdown::Images;
-        let mut pager = Pager::new(markdown(text), cols, rows).with_cursor(true);
+        let mut pager = Pager::new(markdown(text), cols, rows);
         let md = pager.markdown.clone().unwrap();
         let ready = md
             .wanted()
@@ -2718,7 +2633,7 @@ mod tests {
 
     #[test]
     fn the_cursor_moves_as_vim_s_and_scrolls_only_at_the_edge() {
-        let mut pager = Pager::new(markdown(&long_text()), 100, 20).with_cursor(true);
+        let mut pager = Pager::new(markdown(&long_text()), 100, 20);
         assert!(cursor_line(&pager).contains("A long description"));
         assert!(pager.frame().contains("›"), "the cursor drawn");
         let first = pager.cursor;
@@ -2763,7 +2678,7 @@ mod tests {
 
     #[test]
     fn g_and_gg_go_to_the_ends_and_a_key_that_changes_the_text_says_e21() {
-        let mut pager = Pager::new(markdown("Above\n\n---\n\nBelow"), 40, 10).with_cursor(true);
+        let mut pager = Pager::new(markdown("Above\n\n---\n\nBelow"), 40, 10);
         assert_eq!(cursor_line(&pager).trim(), "Above");
         press(&mut pager, "Gk");
         assert_eq!(cursor_line(&pager).trim(), "Below", "G to the last line");
@@ -2782,7 +2697,7 @@ mod tests {
 
     #[test]
     fn a_mark_outlives_a_new_layout_and_a_selection_ends_with_it() {
-        let mut pager = Pager::new(markdown(&long_text()), 100, 20).with_cursor(true);
+        let mut pager = Pager::new(markdown(&long_text()), 100, 20);
         press(&mut pager, "}jma");
         let marked = cursor_line(&pager);
         press(&mut pager, "Gv");
@@ -2795,7 +2710,7 @@ mod tests {
     #[test]
     fn a_new_layout_keeps_the_cursor_s_column_on_its_line() {
         let text = format!("{}\n\n```\nfoo bar baz\n```", "word ".repeat(30));
-        let mut pager = Pager::new(markdown(&text), 100, 20).with_cursor(true);
+        let mut pager = Pager::new(markdown(&text), 100, 20);
         press(&mut pager, "/baz");
         pager.key(key(KeyCode::Enter));
         let line = cursor_line(&pager);
@@ -2809,7 +2724,7 @@ mod tests {
     #[test]
     fn a_new_layout_leaves_a_cursor_at_its_line_s_start_there() {
         let text = format!("{}\n\n```\n    indented\n```", "word ".repeat(30));
-        let mut pager = Pager::new(markdown(&text), 100, 20).with_cursor(true);
+        let mut pager = Pager::new(markdown(&text), 100, 20);
         press(&mut pager, "/indented");
         pager.key(key(KeyCode::Enter));
         press(&mut pager, "0");
@@ -2819,7 +2734,7 @@ mod tests {
 
     #[test]
     fn a_new_layout_leaves_the_cursor_on_a_blank_line_it_was_on() {
-        let mut pager = Pager::new(markdown(&long_text()), 100, 20).with_cursor(true);
+        let mut pager = Pager::new(markdown(&long_text()), 100, 20);
         press(&mut pager, "}");
         assert!(cursor_line(&pager).trim().is_empty());
         pager.resize(100, 18);
@@ -2837,7 +2752,7 @@ mod tests {
 
     #[test]
     fn a_search_that_finds_nothing_leaves_the_cursor_where_it_was() {
-        let mut pager = Pager::new(markdown("Some words here"), 40, 10).with_cursor(true);
+        let mut pager = Pager::new(markdown("Some words here"), 40, 10);
         press(&mut pager, "w");
         let at = (pager.cursor, pager.vim.col());
         press(&mut pager, "/zzz");
@@ -2865,8 +2780,7 @@ mod tests {
             markdown("Some **bold** words\n\nAnd a [link](https://x.example) too"),
             40,
             10,
-        )
-        .with_cursor(true);
+        );
         pager.copy = |t| {
             COPIED.lock().unwrap().push(t.to_string());
             Ok(())
@@ -2994,7 +2908,7 @@ mod tests {
     #[test]
     fn scrolled_across_the_cursor_has_a_column_of_its_own() {
         let wide = format!("```\n{}\n```", "abcdefghij".repeat(20));
-        let mut pager = Pager::new(markdown(&wide), 40, 10).with_cursor(true);
+        let mut pager = Pager::new(markdown(&wide), 40, 10);
         pager.key(key(KeyCode::Right));
         assert!(pager.left > 0);
         let frame = pager.frame();
@@ -3010,14 +2924,6 @@ mod tests {
             "its last column in reach"
         );
         assert!(frame.contains("›"));
-    }
-
-    #[test]
-    fn without_the_cursor_enter_scrolls_as_less_does() {
-        let mut pager = Pager::new(markdown(&long_text()), 100, 20);
-        pager.key(key(KeyCode::Enter));
-        assert_eq!(pager.top(), 1);
-        assert!(!pager.frame().contains("›"));
     }
 
     #[test]
@@ -3103,14 +3009,16 @@ mod tests {
         let following = Pager::new(markdown("# A page"), 80, 10).following(None);
         let (title, actions) = following.menu_of().expect("a menu");
         assert_eq!((title, actions.len()), (FOLLOWER_MENU, 0));
-        assert!(following.prompt(80).contains(VIEW_ACTIONS));
+        // A pager has a cursor, so m is Vim's mark: the menu is the click.
+        let shown = &VIEW_ACTIONS[2..];
+        assert!(following.prompt(80).contains(shown));
         assert!(following.on_view_actions(0));
         assert!(
-            !following.prompt(20).contains(VIEW_ACTIONS),
+            !following.prompt(20).contains(shown),
             "cut where it doesn't fit"
         );
         let plain = Pager::new(markdown("# A file"), 80, 10);
-        assert!(plain.menu_of().is_none() && !plain.prompt(80).contains(VIEW_ACTIONS));
+        assert!(plain.menu_of().is_none() && !plain.prompt(80).contains(shown));
     }
 
     #[test]

@@ -89,17 +89,11 @@ pub(super) struct Open {
 }
 
 /// The option an option builds on, by its name, while that one is off:
-/// the story needs the files in reading order, and the story's pages,
-/// progress and notes need the story (`Options::read`).
+/// the story's talk needs the story (`Options::read`).
 fn needs_off(key: &str) -> Option<&'static str> {
     let off = |k: &str| !settings::is_on(k);
     match key {
-        "diff_story" if off("diff_order") => Some("Files in reading order"),
-        "diff_story_pages" | "diff_story_progress" | "diff_story_notes"
-            if off("diff_order") || off("diff_story") =>
-        {
-            Some("Diff told as a story")
-        }
+        "diff_story_talk" if off("diff_story") => Some("Diff told as a story"),
         _ => None,
     }
 }
@@ -446,9 +440,8 @@ impl App {
     }
 
     /// The options changed, from `before`: the diff follows them at once.
-    /// A change to what is read (diff_uncommitted) reads the change anew;
-    /// one to the order or the story drops the story told and one being
-    /// told, and asks again for what is now on; the rest only draw anew.
+    /// A change to the story drops the story told and one being told, and
+    /// asks again for what is now on; the rest only draw anew.
     pub(super) fn settings_changed(&mut self, before: Options) {
         let now = self.opts;
         if now == before {
@@ -460,45 +453,6 @@ impl App {
         self.lines.clear();
         // The Story view's column too, which draws the notes.
         self.relay();
-        if now.list_wide != before.list_wide || now.resize != before.resize {
-            let to = if now.list_wide && self.kept_width().is_none() {
-                self.fit_width()
-            } else {
-                self.narrow_width()
-            };
-            self.list_widened = now.list_wide && self.kept_width().is_none();
-            self.relay_out(to);
-        }
-        if now.uncommitted != before.uncommitted && !self.in_history {
-            // The working tree's changes (--working) are read the same
-            // whatever the setting says: nothing to read anew.
-            if let Some((dir, base, working)) = self.opened.clone().filter(|o| !o.2) {
-                self.stop_story();
-                // The change on the screen is of the setting before: it
-                // gives way to the reading at once, so nothing is asked of
-                // it, or about it, meanwhile.
-                self.loading = Some("Reading the change…".into());
-                // What the reading before said (nothing to show, or why it
-                // failed) gives way to this one until it answers.
-                self.nothing = None;
-                self.failed = None;
-                // Under its number, so a reading a later change of the
-                // setting outran is dropped when it comes.
-                self.reloads += 1;
-                let id = self.reloads;
-                // An R still reading the change as it was is dropped too.
-                self.refreshes += 1;
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let (read, said) = std::sync::mpsc::channel();
-                    super::load(dir, base, working, now.uncommitted, read);
-                    for msg in said {
-                        let _ = tx.send(Msg::Reloaded(id, Box::new(msg)));
-                    }
-                });
-                return;
-            }
-        }
         // With no change on the screen (nothing to show, or one that
         // couldn't be read), nothing is asked of the one read before.
         // Nor while the change is read anew, which asks for its own story
@@ -506,14 +460,14 @@ impl App {
         if self.nothing.is_some() || self.failed.is_some() || self.loading.is_some() {
             return;
         }
-        // A page open as a page of its own, with pages turned off, would
+        // A page open as a page of its own, with the story turned off, would
         // have no key to leave it: back to the whole diff.
-        if !now.pages_alone && self.alone.take().is_some() {
+        if !now.story && self.alone.take().is_some() {
             self.whole_at = None;
             self.sort();
             self.pick_first();
         }
-        if now.story != before.story || now.order != before.order {
+        if now.story != before.story {
             self.stop_story();
             self.show_story(None);
             self.ask_story(false);
@@ -799,8 +753,8 @@ impl App {
             .position(|c| *c == Choice::Mode(self.mode))
             .unwrap_or(0);
         let mut menu = Menu::new("Diff", options).at(shown);
-        // Beside the click, unless boxes go in the middle (boxes_near_click).
-        if let Some(at) = near.filter(|_| switchboard_ui::settings::is_on("boxes_near_click")) {
+        // Beside the click.
+        if let Some(at) = near {
             menu.open_near(at);
         }
         let mut look = switchboard_ui::Look::read();
@@ -829,7 +783,7 @@ impl App {
             MenuOption::new("Copy its place (path:line)"),
         ];
         let mut menu = Menu::new(&title, options);
-        if let Some(at) = near.filter(|_| switchboard_ui::settings::is_on("boxes_near_click")) {
+        if let Some(at) = near {
             menu.open_near(at);
         }
         let mut look = switchboard_ui::Look::read();

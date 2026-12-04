@@ -2,8 +2,7 @@
 //! for a new release, hourly and as a terminal attaches, offering it in a
 //! box. The workspace's server goes on with the build it started with, so a
 //! running one is then offered a restart on the new one in place, keeping
-//! every pane (`switchboard upgrade`, src/mux/upgrade.rs), while Settings'
-//! "Offer to restart after an update" (`upgrade_after_update`) is on.
+//! every pane (`switchboard upgrade`, src/mux/upgrade.rs), unless it is a demo.
 //!
 //! As before, the look runs in the background and never on a key press; it
 //! records when it last looked (`update-checked`) and which release you
@@ -311,14 +310,10 @@ fn update(check: bool, force: bool, tag: Option<&str>) -> Result<ExitCode> {
     Ok(code)
 }
 
-/// The setting that has `switchboard update` offer the running workspace a
-/// restart on the release it put in place.
-pub const OFFER_UPGRADE: crate::settings::Key = crate::settings::Key::UPGRADE_AFTER_UPDATE;
-
 /// After a release is put in place: a workspace running asks whether to
 /// restart its server on it now, keeping every tab and what runs in it
-/// (`switchboard upgrade`), while `OFFER_UPGRADE` is on and there is a
-/// terminal to answer; Enter is yes, a closed input no. Otherwise it says
+/// (`switchboard upgrade`), while there is a terminal to answer and it
+/// isn't a demo (`demo::running`); Enter is yes, a closed input no. Otherwise it says
 /// how to.
 fn offer_upgrade(version: &Version) {
     if std::os::unix::net::UnixStream::connect(crate::mux::socket::socket_path()).is_err() {
@@ -328,7 +323,7 @@ fn offer_upgrade(version: &Version) {
         "The workspace runs {version} once its server restarts on it: `switchboard upgrade` \
          does that, keeping every tab and what runs in it."
     );
-    if !crate::settings::is_on(OFFER_UPGRADE) || !std::io::stdin().is_terminal() {
+    if crate::demo::running() || !std::io::stdin().is_terminal() {
         println!("\n{how}");
         return;
     }

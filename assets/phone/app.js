@@ -37,16 +37,12 @@ const state = {
   explained: "", // promptKey's id and the option's number whose explainer shows, kept across redraws
   turnKeys: [], // the keys of the open tab's turns last drawn, oldest first (`turns`)
   unfolded: new Set(), // the open tab's messages opened with Show all (`messageKey`), and turns' steps opened (`turns`), kept across redraws
-  close: true, // whether Close tab is offered (Settings' phone_close_tabs), from the stream
-  newTab: true, // whether New tab is offered (Settings' phone_new_tab), from the stream
   tabsOpened: 0, // how many times a tab's channel was opened, so Start's answer knows whether you went elsewhere meanwhile
   opening: null, // { pane, until }: a tab opened from the phone, its channel opened once the stream lists it, given up at `until`
   menu: null, // { pane, asking, sheet, remind }: the tab whose menu or sheet shows, whether Close tab's question or the reminder's sheet does, and the sheet's { messages } (null until read)
   reminders: true, // whether Remind me is offered (Settings' reminders), from the stream
   remindTimes: [], // { label, clock }: the reminder box's times, with the clock time each means now, from the stream
-  haptics: true, // whether the app buzzes (Settings' phone_haptics), from the stream
-  mermaid: true, // whether a `mermaid` block is drawn as a diagram (Settings' phone_mermaid), from the stream
-  views: null, // mission control's views for the panel, from the stream; null while Settings' phone_views is off
+  views: null, // mission control's views for the panel, from the stream; null until it first answers
   panel: null, // { view, shown }: the panel showing, on a view's items (its key, `tab:<kind>` for the tab's own) or the list (null), and the tab's view shown last
   tabView: null, // { key, data, error }: the tab's view read for the panel, its key the pane's number and its kind
   refreshed: {}, // when PRs and CI were last asked again from the panel, by view
@@ -67,13 +63,12 @@ function el(tag, attrs, ...kids) {
   return node;
 }
 
-// A short tap of feedback (Settings' phone_haptics): `navigator.vibrate`
+// A short tap of feedback: `navigator.vibrate`
 // where the browser has it, as Android's does; else a click on the label of a
 // switch made for it and removed at once, which iOS 18 and later answer with a
 // haptic tick, as the ios-haptics library does. Safari exposes no `switch`
 // property to test for, and the click is harmless where nothing answers it.
 function buzz() {
-  if (!state.haptics) return;
   if (typeof navigator.vibrate === "function") {
     navigator.vibrate(10);
     return;
@@ -1008,8 +1003,8 @@ function menuChoices(tab) {
   choices.push([tab.pinned ? "Unpin it" : "Pin it", "", () => pin(n, !tab.pinned)]);
   if (state.reminders && tab.remind) choices.push(["Clear the reminder", "", () => clearReminder(n)]);
   if (state.reminders) choices.push(["Remind me", "", () => remindSheet(n)]);
-  if (state.newTab && state.open) choices.push(["New tab", "", () => newTabSheet(tab.repo || null)]);
-  if (state.close) choices.push(["Close tab", " r", () => ask(n)]);
+  if (state.open) choices.push(["New tab", "", () => newTabSheet(tab.repo || null)]);
+  choices.push(["Close tab", " r", () => ask(n)]);
   return choices;
 }
 
@@ -1631,7 +1626,7 @@ function drawerParts() {
   const head = header(
     el("span", { class: "title" }, "Switchboard ", computerName()),
     el("button", { class: "repo-chip", "aria-haspopup": "dialog", "aria-label": "Filter by repository", onclick: () => repoSheet() }, el("span", { class: "chip" + (repoFilter ? " b" : "") }, repoFilter || "All repos")),
-    state.newTab ? el("button", { class: "icon new-tab", "aria-label": "New tab", onclick: () => newTabSheet(null) }, "+") : null,
+    el("button", { class: "icon new-tab", "aria-label": "New tab", onclick: () => newTabSheet(null) }, "+"),
     el("button", { class: "icon phone-menu", "aria-label": "This phone's menu", "aria-haspopup": "menu", onclick: () => phoneMenu() }, "⋯"),
   );
   const offline = el("div", { class: "offline-slot" }, state.live ? null : el("div", { class: "offline-line" }, reconnecting() ? "Reconnecting…" : "Last heard " + ago(state.lastHeard) + " · trying again"));
@@ -1789,7 +1784,7 @@ if (md) md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
 // browser and shown by its text; any other link is its text alone. Its
 // `lines` are the lines it shows (a paragraph, a heading, a list item, a
 // table row, a line of code), for the fold. A `mermaid` block is drawn as
-// a diagram (`diagram`) while Settings' phone_mermaid is on.
+// a diagram (`diagram`).
 function markdown(text) {
   const root = el("div", { class: "body md" });
   root.lines = 0;
@@ -1815,7 +1810,7 @@ function markdown(text) {
   };
   const leaf = (t) => {
     if (t.type === "code_inline") return el("code", {}, t.content);
-    if (t.type === "fence" && state.mermaid && /^mermaid$/i.test((t.info || "").trim().split(/\s+/)[0])) return diagram(t.content.replace(/\n$/, ""));
+    if (t.type === "fence" && /^mermaid$/i.test((t.info || "").trim().split(/\s+/)[0])) return diagram(t.content.replace(/\n$/, ""));
     if (t.type === "fence" || t.type === "code_block") return el("pre", {}, el("code", {}, t.content.replace(/\n$/, "")));
     if (t.type === "softbreak") return "\n";
     if (t.type === "hardbreak") return el("br");
@@ -1876,7 +1871,7 @@ function drawInto(box, source) {
   if (!pending.has(source)) pending.set(source, drawMermaid(source).finally(() => pending.delete(source)));
   pending.get(source).then((d) => {
     if (!d.unloaded) return showDiagram(box, d);
-    if (mermaidMissed.count < MERMAID_TRIES) setTimeout(() => { if (box.isConnected && state.mermaid) drawInto(box, source); }, MERMAID_RETRY_MS);
+    if (mermaidMissed.count < MERMAID_TRIES) setTimeout(() => { if (box.isConnected) drawInto(box, source); }, MERMAID_RETRY_MS);
   });
 }
 
@@ -1885,8 +1880,6 @@ function drawInto(box, source) {
 // One above what is being read grows without moving it, as turns loaded
 // above don't.
 function showDiagram(box, d) {
-  // Turned off while it was drawing: it stays code.
-  if (!state.mermaid) return;
   const list = box.closest ? box.closest(".channel, .turn, .panel-list") : null;
   // The channel and the sheet keep to their newest message; a tab's view is read from its top.
   const followsEnd = list && !list.classList.contains("panel-list");
@@ -3034,11 +3027,10 @@ function render(stick) {
 // the options the phone can do: going to a tab opens its channel, opening
 // or copying a link happens here, and the rest runs on the computer, asked
 // first where the option says so. A swipe right, or a tap on the dimmed
-// strip at its left, puts it away. Off with Settings' phone_views, the
-// stream carries no views and none of it shows.
+// strip at its left, puts it away.
 //
 // A tab's own views (boards 189 and 190): on a channel whose tab the stream
-// gives `tab_views` (Settings' phone_tab_views, null while it is off), the
+// gives `tab_views`, the
 // panel is full screen, with no strip, and the swipe opens it on its list,
 // the tab's section (its PR, its ticket and its note, only those it has)
 // above mission control's views, a tab with none saying so. A tap on a row
@@ -3843,13 +3835,6 @@ function listen() {
     const said = (t) => JSON.stringify([t.turn, t.looks || []]);
     const turned = before && after && said(before) !== said(after);
     if (after && after.prompt) state.answered = null;
-    state.close = data.close !== false;
-    state.newTab = data.new_tab !== false;
-    state.haptics = data.haptics !== false;
-    const mermaidWas = state.mermaid;
-    state.mermaid = data.mermaid !== false;
-    // The channel's messages built again, their blocks drawn or code as it now says.
-    if (state.mermaid !== mermaidWas && shown) shown.drawn = null;
     state.reminders = data.reminders !== false;
     state.remindTimes = data.remind_times || state.remindTimes;
     state.views = data.views || null;
@@ -4170,10 +4155,6 @@ async function start() {
   const hasTabs = r !== null;
   state.tabs = (r && r.tabs) || [];
   state.live = !!(r && r.live);
-  state.close = !r || r.close !== false;
-  state.newTab = !r || r.new_tab !== false;
-  state.haptics = !r || r.haptics !== false;
-  state.mermaid = !r || r.mermaid !== false;
   state.views = (r && r.views) || null;
   state.lastHeard = Date.now();
   const carried = takeCarriedTap();

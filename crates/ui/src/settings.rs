@@ -47,13 +47,9 @@ impl Default {
 
 /// Every setting this crate reads, with its default.
 pub const DEFAULTS: &[(&str, Default)] = &[
-    ("scroll_bars", Default::On),
     ("theme", Default::Choice("dark")),
     ("terminal_colors", Default::Off),
-    ("menu_mouse", Default::On),
-    ("hover_highlight", Default::On),
     ("easy_keys", Default::Off),
-    ("tab_focus", Default::On),
 ];
 
 /// What an option is while nobody has said otherwise.

@@ -308,9 +308,6 @@ impl Remote {
         pane: PaneId,
         from: &str,
     ) -> Result<Reply, String> {
-        if !crate::settings::is_on(settings::Key::PHONE_CLOSE_TABS) {
-            return Err("closing tabs from the phone is off in Settings".into());
-        }
         self.claude_pane(ctx, pane)?;
         let tab = ctx.panes()[&pane].tab;
         let n = ctx.tab_number(tab);
@@ -485,8 +482,7 @@ impl Remote {
     /// Where is found off this task, since it runs git: one the list of
     /// places offers (`places::listed`), or with `-a` a name or any
     /// directory, as the relay takes it (`places::resolve_place`); a
-    /// worktree checked out untrusted is refused either way, and anything
-    /// from the phone while Settings' `phone_new_tab` is off.
+    /// worktree checked out untrusted is refused either way.
     pub(crate) fn claude_tab_asked(
         &mut self,
         ctx: &mut dyn Ctx,
@@ -500,12 +496,6 @@ impl Remote {
                 return;
             }
         };
-        if asked.from == "phone" && !settings::is_on(settings::Key::PHONE_NEW_TAB) {
-            let _ = reply.send(Answer::Reply(Reply::fail(
-                "opening tabs from the phone is off in Settings",
-            )));
-            return;
-        }
         let known = Known {
             home: crate::paths::home(),
             pane_dirs: ctx

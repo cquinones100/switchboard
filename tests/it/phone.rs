@@ -776,8 +776,7 @@ const out = [];
 /// over a page of its own: the drawer's + opens it on the places the
 /// computer lists, by repository; from a channel's ⋯ its tab's repository
 /// leads; Start asks first, only its Start opens the tab, and the app lands
-/// in its channel once the stream lists it; with `new_tab` off neither the
-/// + nor the menu's New tab shows; skipped without Node.
+/// in its channel once the stream lists it; skipped without Node.
 #[test]
 fn the_new_tab_sheet_lists_the_places_asks_and_lands_in_the_new_channel() {
     let script = [CHANNEL_PAGE, r##"
@@ -829,9 +828,6 @@ const out = [];
   out.push("before listed=" + vm.runInContext("state.open", ctx));
   update([tab("5", "web"), tab("9", "web")]);
   out.push("landed=" + vm.runInContext("state.open", ctx));
-  update([tab("5", "web")], { new_tab: false });
-  vm.runInContext('state.open = null; render();', ctx);
-  out.push("off=" + !!app.querySelector(".head button.new-tab"));
   console.log(out.join("\n"));
 })();
 "##]
@@ -851,7 +847,6 @@ const out = [];
             r#"posted=/api/places {"place":"~/code/web","prompt":"fix it"}"#,
             "before listed=5",
             "landed=9",
-            "off=false",
         ],
         "{stdout}"
     );
@@ -1822,8 +1817,8 @@ console.log("long code folded=" + body("claude", "```\n" + "x\n".repeat(12) + "`
 }
 
 /// A `mermaid` block in Markdown (assets/phone/app.js's `diagram`), in Node
-/// with a stand-in for Mermaid: no script loaded for a page without one or
-/// with Settings' `phone_mermaid` off, where it stays code; on, Mermaid
+/// with a stand-in for Mermaid: no script loaded for a page without one;
+/// Mermaid
 /// loaded once, set to its strict security level with no HTML labels, the
 /// diagram an image from a `blob:` address sized by its viewBox, drawn once
 /// for every redraw after, and one it can't read left as code with a line
@@ -1892,9 +1887,6 @@ const settle = () => new Promise((r) => setTimeout(r, 10));
 const good = "```mermaid\nflowchart LR\n  A --> B\n```";
 (async () => {
   console.log("plain " + html(md("```rust\nfn main() {}\n```")) + " loaded=" + loaded.length);
-  vm.runInContext("state.mermaid = false", ctx);
-  console.log("off " + html(md(good)) + " loaded=" + loaded.length);
-  vm.runInContext("state.mermaid = true", ctx);
   unreachable = true;
   const unloaded = md(good);
   await settle();
@@ -1925,8 +1917,6 @@ const good = "```mermaid\nflowchart LR\n  A --> B\n```";
         lines,
         [
             r#"plain <div class="body md"><pre><code>fn main() {}</code></pre></div> loaded=0"#.to_string(),
-            r#"off <div class="body md"><pre><code>flowchart LR"#.to_string(),
-            r#"  A --&gt; B</code></pre></div> loaded=0"#.to_string(),
             r#"unloaded <div class="body md"><div class="diagram"><pre><code>flowchart LR"#.to_string(),
             r#"  A --&gt; B</code></pre></div></div> loaded=1"#.to_string(),
             r#"drawing <div class="body md"><div class="diagram"><pre><code>flowchart LR"#.to_string(),
@@ -2295,18 +2285,6 @@ fn the_phone_closes_a_claude_tab_and_refuses_any_other() {
         2
     );
 
-    // Settings' "Close tabs from the phone" off refuses every close.
-    common::write_settings(&server.home, json!({ "phone_close_tabs": false }));
-    wait_until(&server, "the close refused while off", || {
-        let (_, _, err) = server.run(&["kill-tab", "-t", &plain, "-s", "phone"]);
-        err.contains("off in Settings")
-    });
-    common::write_settings(&server.home, json!({}));
-    wait_until(&server, "the setting on again", || {
-        let (_, _, err) = server.run(&["kill-tab", "-t", &plain, "-s", "phone"]);
-        err.contains("isn't running Claude")
-    });
-
     let pane = claude_pane(&server);
     let said = server.ok(&["kill-tab", "-t", &pane, "-s", "phone"]);
     assert!(said.starts_with("Closed tab 1 "), "{said}");
@@ -2322,9 +2300,8 @@ fn the_phone_closes_a_claude_tab_and_refuses_any_other() {
 
 /// `claude-tab`, which the phone's New tab sheet asks: a tab opened in
 /// the background in a place the list offers, running Claude with the
-/// prompt and its pane marked as the tab's Claude; a place not listed, a
-/// worktree of someone else's PR checked out untrusted, and anything while
-/// Settings' "Open tabs from the phone" is off refused.
+/// prompt and its pane marked as the tab's Claude; a place not listed and a
+/// worktree of someone else's PR checked out untrusted refused.
 #[test]
 fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
     let server = TestServer::start();
@@ -2392,13 +2369,6 @@ fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
         "logged: {}",
         server.log()
     );
-
-    common::write_settings(&server.home, json!({ "phone_new_tab": false }));
-    // Asked of a place not listed, so nothing opens while the setting is
-    // read again.
-    wait_until(&server, "the open refused while off", || {
-        refused("~/elsewhere").contains("off in Settings")
-    });
 }
 
 /// `remind`, which the phone's route asks: a typed or offered time sets
@@ -2766,8 +2736,8 @@ const out = [];
   row("5").fire("pointerup");
   row("5").fire("click");
   out.push("lit row=" + vm.runInContext("state.menu", ctx) + " open=" + vm.runInContext("state.open", ctx));
-  // Close tabs from the phone and Reminders off: a tab still working offers Pin it alone.
-  vm.runInContext("state.close = false; state.reminders = false", ctx);
+  // Reminders off: a tab still working offers Pin it and Close tab.
+  vm.runInContext("state.reminders = false", ctx);
   row("3").fire("contextmenu");
   out.push("off=" + options().join(","));
   console.log(out.join("\n"));
@@ -2805,7 +2775,7 @@ const out = [];
             "redrawn=null",
             "android=5 buzzes=2",
             "lit row=null open=null",
-            "off=Pin it",
+            "off=Pin it,Close tab",
         ],
         "{stdout}"
     );
@@ -4159,34 +4129,12 @@ console.log("whole=" + vm.runInContext("state.full", ctx));
     );
 }
 
-/// Settings' "Buzz the phone" (`phone_haptics`) and "Draw Mermaid diagrams on
-/// the phone" (`phone_mermaid`) reach the phone with the drawer's snapshot,
-/// as `haptics` and `mermaid`, on by default and false once turned off.
-#[test]
-fn the_phone_reads_whether_to_buzz_and_draw_diagrams_with_the_tabs() {
-    let server = TestServer::start();
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
-    claude_pane(&server);
-    let mut stream = watch(&server);
-    let first = next_line(&mut stream, |v| v["tabs"].as_array().is_some());
-    assert_eq!(first["haptics"], true, "{first}");
-    assert_eq!(first["mermaid"], true, "{first}");
-    common::write_settings(
-        &server.home,
-        json!({ "phone_haptics": false, "phone_mermaid": false }),
-    );
-    next_line(&mut stream, |v| {
-        v["haptics"] == false && v["mermaid"] == false
-    });
-}
-
 /// assets/phone/app.js's `buzz`, in Node over a stand-in for the page:
 /// `navigator.vibrate` where the browser has it, else a click on a hidden
-/// switch's label made for each buzz and removed after it, and neither with
-/// Settings' `phone_haptics` off. Skipped without Node.
+/// switch's label made for each buzz and removed after it. Skipped without
+/// Node.
 #[test]
-fn buzz_vibrates_or_clicks_the_hidden_switch_unless_turned_off() {
+fn buzz_vibrates_or_clicks_the_hidden_switch() {
     let script = r#"
 const vm = require("vm");
 const fs = require("fs");
@@ -4231,17 +4179,12 @@ const seen = () => console.log(vibrated.join(",") + " " + body.kids.length + " "
 navigator.vibrate = (ms) => vibrated.push(ms);
 run("buzz()");
 seen();
-run("state.haptics = false; buzz()");
-seen();
 delete navigator.vibrate;
-run("state.haptics = true; buzz(); buzz()");
-seen();
-run("state.haptics = false; buzz()");
+run("buzz(); buzz()");
 seen();
 // Answering: a tick of a question that takes several answers buzzes nothing, its Submit does.
 navigator.vibrate = (ms) => vibrated.push(ms);
-run(`state.haptics = true;
-  state.open = "4";
+run(`state.open = "4";
   state.tabs = [{ index: 4, pane: "%4", name: "t", state: "waiting", prompt: { id: "q", multi: true, options: [{ n: 1 }, { n: 2 }] } }];`);
 vibrated.length = 0;
 run(`answer("1"); state.sent = null; answer("submit")`);
@@ -4255,8 +4198,6 @@ console.log("answered=" + vibrated.length);
         lines,
         [
             "10 0 -",
-            "10 0 -",
-            "10 0 label:1:true:none:false:true:checkbox:true:-1 label:1:true:none:false:true:checkbox:true:-1",
             "10 0 label:1:true:none:false:true:checkbox:true:-1 label:1:true:none:false:true:checkbox:true:-1",
             "answered=1",
         ],
@@ -4456,8 +4397,7 @@ fn ready_notice(server: &TestServer) -> (UnixStream, Value) {
 
 /// Mission control's views in the phone's stream (src/phone/mission.rs):
 /// the Notifications view's items, each with the options of its mission
-/// control menu the phone keeps, while Settings' `phone_views` is on, and
-/// no views with it off; and the commands a tap sends, which run a kept
+/// control menu the phone keeps; and the commands a tap sends, which run a kept
 /// option and refuse one the phone leaves out or never offered.
 #[test]
 fn the_stream_carries_mission_controls_views_and_their_options_run() {
@@ -4496,14 +4436,6 @@ fn the_stream_carries_mission_controls_views_and_their_options_run() {
     next_line(&mut stream, |v| {
         v["views"].as_array().is_some() && !v.to_string().contains(&id)
     });
-
-    // Off, no views, and a tap is refused.
-    common::write_settings(&server.home, json!({ "phone": true, "phone_views": false }));
-    let off = next_line(&mut stream, |v| v["views"].is_null());
-    assert!(off["tabs"].is_array());
-    let (code, _, err) = server.run(&["phone-view", "ci", "Read CI again now"]);
-    assert_ne!(code, 0);
-    assert!(err.contains("off"), "{err}");
 }
 
 /// The Usage view in the phone's panel (src/phone/mission.rs): listed
@@ -4657,8 +4589,7 @@ fn tab_views_of(stream: &mut UnixStream, pane: &str, want: Value) {
 /// ask (boards 189 and 190): from what the workspace holds and the copy
 /// each view last read, never a lookup; the note without its ID, refused
 /// while `phone_tab_note` is off (and left out of the tab's rows); every
-/// view refused for a pane not running Claude and while `phone_tab_views`
-/// is off, when the stream lists none.
+/// view refused for a pane not running Claude.
 #[test]
 fn the_phone_reads_a_tabs_pr_ticket_and_note() {
     let server = TestServer::start();
@@ -4739,16 +4670,6 @@ fn the_phone_reads_a_tabs_pr_ticket_and_note() {
     let (code, _, err) = server.run(&["phone-tab", "-t", &pane, "note"]);
     assert_eq!(code, 1);
     assert!(err.contains("note on the phone is off"), "{err}");
-
-    // With phone_tab_views off the stream lists none and nothing is read.
-    common::write_settings(
-        &server.home,
-        json!({ "phone": true, "phone_tab_views": false }),
-    );
-    tab_views_of(&mut stream, &pane, Value::Null);
-    let (code, _, err) = server.run(&["phone-tab", "-t", &pane, "pr"]);
-    assert_eq!(code, 1);
-    assert!(err.contains("views on the phone are off"), "{err}");
 }
 
 /// A tab's own views in the panel (assets/phone/app.js, boards 189 and

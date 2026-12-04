@@ -86,15 +86,9 @@ impl Host for Core {
                 Ok(()) => Answer::Done,
                 Err(_) => Answer::None,
             },
-            Action::Desktop(ask::Desktop::LinkWords { url }) => {
-                if links::says_it() {
-                    Answer::Text {
-                        text: links::opening_words(&url),
-                    }
-                } else {
-                    Answer::None
-                }
-            }
+            Action::Desktop(ask::Desktop::LinkWords { url }) => Answer::Text {
+                text: links::opening_words(&url),
+            },
             Action::Desktop(ask::Desktop::OpenLink { url, watched }) => {
                 let opened = if watched {
                     links::open_url_watched(&url)
@@ -165,12 +159,10 @@ mod tests {
                 declared.key
             );
         }
-        // And every setting of the app's own (`notes_…`, but the one the
-        // server reads to hide its list beside a pane) is one it says.
+        // And every setting of the app's own (`notes_…`) is one it says.
         for option in schema
             .iter()
             .filter(|o| o.key.starts_with("notes_") && o.category == "Notes")
-            .filter(|o| o.key != "notes_hide_sidebar")
         {
             assert!(
                 manifest.default_of(&option.key).is_some(),
@@ -184,7 +176,7 @@ mod tests {
     fn the_workspace_answers_what_notes_asks() {
         let host = Core;
         assert_eq!(
-            host.settings(&["notes_images", "notes_relative_numbers", "no such setting"]),
+            host.settings(&["key_help_line", "notes_relative_numbers", "no such setting"]),
             vec![
                 Some(serde_json::Value::Bool(true)),
                 Some(serde_json::Value::Bool(false)),

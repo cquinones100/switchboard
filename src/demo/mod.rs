@@ -82,7 +82,6 @@ pub const SETTINGS: &[(crate::settings::Key, &str)] = &[
     (crate::settings::Key::MEETING_NOTES, "true"),
     (crate::settings::Key::AUTOPILOT, "true"),
     (crate::settings::Key::UPDATE_CHECK, "\"off\""),
-    (crate::settings::Key::UPGRADE_AFTER_UPDATE, "false"),
     (crate::settings::Key::AUTO_RESTORE, "false"),
     (crate::settings::Key::KEEP_AWAKE, "false"),
     (crate::settings::Key::SLACK_BACKGROUND, "false"),
@@ -95,7 +94,6 @@ pub const SETTINGS: &[(crate::settings::Key, &str)] = &[
     (crate::settings::Key::DIFF_STORY, "false"),
     (crate::settings::Key::PHOTOS, "false"),
     (crate::settings::Key::IMAGE_CACHE, "false"),
-    (crate::settings::Key::BUILD_BEFORE_RESTART, "false"),
     // Its count fetches the clone the binary was built from from GitHub.
     (crate::settings::Key::BUILD_BEHIND_NOTICE, "false"),
     (crate::settings::Key::CHROME_PROFILES, "false"),
@@ -138,6 +136,13 @@ pub const STAND_INS: &[&str] = &[
     "security",
     "qlmanage",
 ];
+
+/// Whether this process runs in a demo (`SWITCHBOARD_DEMO`, which the demo's
+/// server and its panes carry): a demo offers no restart after an update
+/// and builds nothing before one.
+pub fn running() -> bool {
+    std::env::var_os("SWITCHBOARD_DEMO").is_some_and(|d| !d.is_empty())
+}
 
 /// Where the demos' homes are made: `/tmp`, or `SWITCHBOARD_DEMO_ROOT`
 /// (the tests' own folder), by its real path (macOS's `/tmp` is

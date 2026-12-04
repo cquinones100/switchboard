@@ -650,7 +650,7 @@ impl Pictures {
     /// pane by the workspace (`switchboard picture`, src/ui/picture.rs),
     /// written as a PNG named `title` into the view's own folder for it,
     /// off the view's thread; where the workspace can't show it (no
-    /// Switchboard, Settings' `server_images` or `picture_full_size`
+    /// Switchboard, Settings' `server_images`
     /// off), opened in Quick Look or the desktop's viewer, as a note's
     /// picture is. Only a picture the view draws can be chosen, so a
     /// terminal that draws none never gets here.
@@ -667,7 +667,6 @@ impl Pictures {
                 return;
             }
             let shown_in_place = crate::mux::socket::in_pane()
-                && settings::is_on(Key::PICTURE_FULL_SIZE)
                 && file
                     .to_str()
                     .is_some_and(|f| crate::mux::socket::ask_ok(&["picture", f]).is_ok());

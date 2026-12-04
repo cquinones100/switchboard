@@ -220,33 +220,31 @@ impl Overlay for HistoryView {
     /// A hand over easy mode's × and the timeline a click moves to, the
     /// arrow everywhere else, since a click there only closes it or does
     /// nothing.
-    fn pointer(&self, col: u16, row: u16, look: &Look) -> Option<Pointer> {
+    fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<Pointer> {
         let within = |r: Rect| col >= r.x && col < r.right() && row >= r.y && row < r.bottom();
         let pressed = self.close.is_some_and(within) || (self.plot.width > 0 && within(self.plot));
-        Some(if pressed && look.mouse {
+        Some(if pressed {
             Pointer::Hand
         } else {
             Pointer::Arrow
         })
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         match draw::gesture(&mouse) {
             Gesture::WheelUp => self.go(Move::Back),
             Gesture::WheelDown => self.go(Move::On),
             // Easy mode's ×, or the header over it (its History key among
             // what is there), closes it.
             Gesture::Click
-                if look.mouse
-                    && (self.close.is_some_and(|c| {
-                        mouse.col >= c.x && mouse.col < c.right() && mouse.row == c.y
-                    }) || self.area.is_some_and(|a| mouse.row < a.y)) =>
+                if (self.close.is_some_and(|c| {
+                    mouse.col >= c.x && mouse.col < c.right() && mouse.row == c.y
+                }) || self.area.is_some_and(|a| mouse.row < a.y)) =>
             {
                 Step::Close(Outcome::Dismissed)
             }
             Gesture::Click
-                if look.mouse
-                    && self.plot.width > 0
+                if self.plot.width > 0
                     && mouse.col >= self.plot.x
                     && mouse.col < self.plot.right()
                     && mouse.row >= self.plot.y
@@ -412,7 +410,6 @@ mod easy_tests {
         };
         v.area = Some(Rect::new(0, 4, 112, 30));
         let look = Look {
-            mouse: true,
             close: true,
             ..Look::default()
         };
@@ -421,11 +418,6 @@ mod easy_tests {
         let cross = v.close.expect("drawn with easy_keys");
         assert_eq!(frame.buf[(cross.x + 1, cross.y)].symbol(), "×");
         let lanes_row = 34 - ROWS + 3;
-        let off = Look {
-            mouse: false,
-            ..look
-        };
-        assert_eq!(v.mouse(click(60, lanes_row), &off), Step::Same);
         assert_eq!(v.mouse(click(60, lanes_row), &look), Step::Redraw);
         assert_eq!(
             v.mouse(click(30, 2), &look),

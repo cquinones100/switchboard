@@ -398,7 +398,7 @@ pub trait Ctx {
 
     /// Mission control's views as the phone shows them (src/phone/mission.rs).
     #[cfg(feature = "phone")]
-    fn phone_views_now(&mut self) -> Option<serde_json::Value>;
+    fn phone_views_now(&mut self) -> serde_json::Value;
     /// An option the phone ran, finished on the server and answered.
     #[cfg(feature = "phone")]
     fn phone_finished(&mut self, done: crate::phone::mission::Finished);
@@ -577,7 +577,7 @@ pub trait Ctx {
     /// The open tab numbered `n`, in any session.
     fn tab_numbered(&self, n: usize) -> Option<TabId>;
     /// Every PR the tab follows, in the order opened (`tabs::prs::joined`):
-    /// its branch's alone with Settings' `tab_prs` or `github` off.
+    /// its branch's alone with Settings' `github` off.
     fn tab_prs(&self, tab: TabId) -> Vec<TabPr>;
     /// Puts text on the clipboard: through the clients' terminals (OSC 52),
     /// which reaches the computer you're at even over SSH, and the desktop's

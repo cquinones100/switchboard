@@ -1,6 +1,6 @@
 //! Notes for people who don't know Vim's keys, ported from
 //! notes/lua/notes/easy.lua: the toolbar over a note (a button for each of
-//! the Format menu's styles, the notes_toolbar setting, on by default), and
+//! the Format menu's styles), and
 //! easy mode (the easy_keys setting, off by default): Shift-arrows and the
 //! mouse select, typing replaces a selection, Cmd-S saves, Cmd-Z undoes,
 //! Cmd-Shift-Z redoes and Cmd-X cuts, with a line naming the keys at the

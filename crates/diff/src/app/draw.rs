@@ -322,12 +322,7 @@ impl App {
         }
         let area = buf.area;
         let spin = self.spinner();
-        let (block, keys): (Vec<String>, &str) = if !self.opts.progress {
-            (
-                vec![format!("{spin} {}", story::telling(Some(&self.reading)))],
-                "Esc shows the diff now",
-            )
-        } else if self.raw {
+        let (block, keys): (Vec<String>, &str) = if self.raw {
             let model = story::model_name(self.reading.model);
             let mut block = vec![format!("{spin} {model}'s answer so far")];
             let room = area.width.saturating_sub(8).max(20) as usize;
@@ -460,7 +455,7 @@ impl App {
             put_line(buf, w, y, 1, &Spans::from(kit::rule_v(&theme)));
         }
         // The rows a column narrower while the scroll bar is beside them.
-        let bar = self.opts.scroll_bars && w > 1 && rows.len() > h;
+        let bar = w > 1 && rows.len() > h;
         let full = w;
         let w = w - u16::from(bar);
         if bar {
@@ -965,7 +960,7 @@ impl App {
     fn draw_diff(&mut self, buf: &mut Buffer) -> Option<(u16, u16)> {
         let cursor = self.draw_diff_body(buf);
         self.body_top = Some(self.diff_area().y + self.head_height() as u16);
-        if self.opts.scroll_bars && self.current().is_some() {
+        if self.current().is_some() {
             let area = self.diff_area();
             let h = self.body_height();
             let (total, top) = self.diff_extent();

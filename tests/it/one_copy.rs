@@ -96,7 +96,6 @@ const TIME_FORMATTERS: &[(&str, u32)] = &[
     ("src/mission/calendar.rs next_day_lines", 491),
     ("src/mission/grid.rs clock", 491),
     ("src/mission/grid.rs label", 491),
-    ("src/mission/history.rs day_name", 491),
     ("src/mission/inbox_board.rs day_label", 491),
     ("src/mission/remind.rs twelve", 491),
     ("src/mission/reminders.rs list_row", 491),

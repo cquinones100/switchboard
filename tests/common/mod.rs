@@ -55,6 +55,16 @@ pub fn deadline(base: Duration) -> Instant {
     Instant::now() + base * patience()
 }
 
+/// Waits out the second a tab or view must stay in front to count as
+/// visited (`agent::SEEN_DELAY`), so the place joins M-{ and M-}'s history
+/// rather than being passed through.
+pub fn stay() {
+    let until = deadline(Duration::from_millis(1200));
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The settings every test server starts with, under any a test gives: the
 /// day's notes and the Slack lookups off, since a server making the day's
 /// standup note on a Monday shows its "New note" in the sidebar, which a
@@ -70,12 +80,6 @@ pub const QUIET: &[(&str, bool)] = &[
     ("slack_reminders", false),
     ("keep_awake", false),
     ("turn_summaries", false),
-    // A new tab opening its PR, ticket or note beside it, where a test
-    // counts the panes a capped tab has.
-    ("tab_opens_beside", false),
-    // A tab in front under a second left out of M-{ and M-}'s history,
-    // where a test moves through tabs faster than that.
-    ("history_skips_passing", false),
 ];
 
 /// The settings of this computer's own that start off on a new computer

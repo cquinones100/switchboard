@@ -13,13 +13,12 @@
 //! They go under any box already up, so a menu or a question keeps its
 //! input. The pane keeps its keys and its mouse: this takes only M-Esc, which
 //! closes it, the paging keys while there is more, and the mouse over its
-//! own columns. With Settings' `pictures_menu` on (UX 2.0 boards 170 and
-//! 171), each picture is in the kit's card, the one under the mouse lit,
+//! own columns. As UX 2.0 boards 170 and 171 draw them, each picture is in the kit's card, the one under the mouse lit,
 //! and a click on one chooses it and gives the pictures the keys, the
 //! tab's pane greyed as any pane without them: `j`/`k`, the arrows and
 //! Tab move the choice, paging to keep it in view, Enter, Space or a right
 //! click ask the server for its menu (`take_asked`), and Esc gives the
-//! keys back with the pictures still up; off, a click closes them. The
+//! keys back with the pictures still up. The
 //! server keeps `area` on the
 //! spare columns before each draw (`Server::looks_before_draw`): hidden
 //! while another tab or mission control is in front, closed once the
@@ -92,9 +91,6 @@ pub struct Pictures {
     fit: usize,
     drawn: Option<Drawn>,
     close_lit: bool,
-    /// Settings' `pictures_menu` as they opened: a click chooses a picture
-    /// rather than closing them.
-    menu: bool,
     /// The chosen picture, while the pictures have the keys.
     chosen: Option<usize>,
     /// The picture under the mouse.
@@ -109,13 +105,7 @@ pub struct Pictures {
 }
 
 impl Pictures {
-    pub fn new(
-        tab: TabId,
-        about: &str,
-        shown: Vec<Shown>,
-        before_after: bool,
-        menu: bool,
-    ) -> Pictures {
+    pub fn new(tab: TabId, about: &str, shown: Vec<Shown>, before_after: bool) -> Pictures {
         let items: Vec<Item> = shown
             .into_iter()
             .map(|s| Item {
@@ -135,7 +125,6 @@ impl Pictures {
             first: 0,
             drawn: None,
             close_lit: false,
-            menu,
             chosen: None,
             lit: None,
             asked: false,
@@ -161,9 +150,9 @@ impl Pictures {
 
     /// Chooses the first picture shown, giving the pictures the keys, as a
     /// click on it does (the palette's "Choose a picture shown beside the
-    /// pane"); false while they are hidden or the menu is off.
+    /// pane"); false while they are hidden.
     pub fn choose_first(&mut self) -> bool {
-        if !self.menu || self.area.is_none() {
+        if self.area.is_none() {
             return false;
         }
         self.choose(self.first);
@@ -288,63 +277,49 @@ impl Pictures {
     }
 }
 
-/// The rows each picture takes besides its own: a name's row over each of
-/// several, or a card's top and bottom edges around every one.
-fn framing(count: usize, carded: bool) -> u16 {
-    if carded { 2 } else { u16::from(count > 1) }
-}
+/// The rows each picture takes besides its own: its card's top and bottom
+/// edges.
+const FRAMING: u16 = 2;
 
 /// How many of `count` pictures fit in `rows` rows at `LEAST_ROWS` each,
-/// framed (`framing`) and a row clear between them; one at least.
-fn fits(rows: u16, count: usize, carded: bool) -> usize {
-    let framed = framing(count, carded) as usize;
+/// in their cards (`FRAMING`) and a row clear between them; one at least.
+fn fits(rows: u16, count: usize) -> usize {
+    let framed = FRAMING as usize;
     (1..=count)
         .rev()
         .find(|n| n * (framed + LEAST_ROWS as usize) + (n - 1) <= rows as usize)
         .unwrap_or(1)
 }
 
-/// Where a picture goes in `body`: its place among them all, the row of
-/// its name (none for a picture alone or in a card), its card (with the
-/// column of the chosen one's bar left of it) and its own rows.
+/// Where a picture goes in `body`: its place among them all, its card
+/// (with the column of the chosen one's bar left of it) and its own rows.
 #[derive(Debug, PartialEq)]
 struct Slot {
     index: usize,
-    name: Option<u16>,
-    card: Option<Rect>,
+    card: Rect,
     picture: Rect,
 }
 
 /// Where the pictures from `first` go in `body`, top to bottom, sharing
-/// its height, each in a card when `carded`.
-fn places(body: Rect, count: usize, first: usize, carded: bool) -> Vec<Slot> {
+/// its height, each in a card.
+fn places(body: Rect, count: usize, first: usize) -> Vec<Slot> {
     if count == 0 || body.width < 8 {
         return Vec::new();
     }
-    let n = fits(body.height, count, carded);
+    let n = fits(body.height, count);
     let first = first.min(count - n);
-    let framed = framing(count, carded);
-    let each = (body.height.saturating_sub(n as u16 - 1) / n as u16).saturating_sub(framed);
+    let each = (body.height.saturating_sub(n as u16 - 1) / n as u16).saturating_sub(FRAMING);
     if each == 0 {
         return Vec::new();
     }
     (0..n)
         .map(|i| {
-            let top = body.y + i as u16 * (framed + each + 1);
-            if carded {
-                let card = Rect::new(body.x + 2, top, body.width - 2, each + 2);
-                return Slot {
-                    index: first + i,
-                    name: None,
-                    card: Some(card),
-                    picture: Rect::new(card.x + 2, top + 1, card.width - 4, each),
-                };
-            }
+            let top = body.y + i as u16 * (FRAMING + each + 1);
+            let card = Rect::new(body.x + 2, top, body.width - 2, each + 2);
             Slot {
                 index: first + i,
-                name: (framed == 1).then_some(top),
-                card: None,
-                picture: Rect::new(body.x, top + framed, body.width, each),
+                card,
+                picture: Rect::new(card.x + 2, top + 1, card.width - 4, each),
             }
         })
         .collect()
@@ -377,7 +352,7 @@ impl Overlay for Pictures {
         }
         // The header and the keys take a row each, with a row clear under
         // the one and over the other.
-        self.fit = fits(area.height - 4, self.items.len(), self.menu);
+        self.fit = fits(area.height - 4, self.items.len());
         self.first = self.first.min(self.items.len() - self.fit);
         let page = format!(
             "{}–{}/{}",
@@ -454,30 +429,21 @@ impl Overlay for Pictures {
         }
         self.cards.clear();
         let count = self.items.len();
-        for slot in places(body, count, self.first, self.menu) {
+        for slot in places(body, count, self.first) {
             let i = slot.index;
             let item = &self.items[i];
-            if let Some(y) = slot.name {
-                let line = Line::from(Span::styled(
-                    draw::cut(&item.title, body.width as usize),
-                    look.dim(),
-                ));
-                draw::put_line(&mut frame.buf, body.x, y, body.width, &line);
-            }
-            if let Some(card) = slot.card {
-                let chosen = self.chosen == Some(i);
-                let lit = !chosen && look.hover && self.lit == Some(i);
-                draw_card(
-                    &mut frame.buf,
-                    card,
-                    &item.title,
-                    &format!("{} of {count}", i + 1),
-                    chosen,
-                    lit,
-                    look,
-                );
-                self.cards.push((i, card));
-            }
+            let chosen = self.chosen == Some(i);
+            let lit = !chosen && self.lit == Some(i);
+            draw_card(
+                &mut frame.buf,
+                slot.card,
+                &item.title,
+                &format!("{} of {count}", i + 1),
+                chosen,
+                lit,
+                look,
+            );
+            self.cards.push((i, slot.card));
             images::picture_shared(
                 frame,
                 &format!("look:{}:{i}", self.tab),
@@ -530,13 +496,12 @@ impl Overlay for Pictures {
         Step::Through
     }
 
-    /// Over its own columns the wheel pages and a click closes it, or,
-    /// with `pictures_menu` on, chooses the picture under it (its × still
-    /// closing it), a right click opening that one's menu too; the mouse
+    /// Over its own columns the wheel pages and a click chooses the picture
+    /// under it (its × closing them), a right click opening that one's menu too; the mouse
     /// anywhere else is the tab's, a click there giving the tab its keys
     /// back.
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
-        if !look.mouse || !self.inside(mouse.col, mouse.row) {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
+        if !self.inside(mouse.col, mouse.row) {
             self.close_lit = false;
             let pressed = mouse.kind == MouseKind::Press
                 && matches!(mouse.button, MouseButton::Left | MouseButton::Right);
@@ -553,7 +518,7 @@ impl Overlay for Pictures {
             .as_ref()
             .is_some_and(|d| d.hit(mouse.col, mouse.row) == Hit::Close);
         let under = self.card_at(mouse.col, mouse.row);
-        if self.menu && mouse.kind == MouseKind::Press && mouse.button == MouseButton::Right {
+        if mouse.kind == MouseKind::Press && mouse.button == MouseButton::Right {
             let Some(i) = under else {
                 return Step::Same;
             };
@@ -562,7 +527,7 @@ impl Overlay for Pictures {
             return Step::Redraw;
         }
         match draw::gesture(&mouse) {
-            Gesture::Click if !self.menu || on_close => Step::Close(Outcome::Dismissed),
+            Gesture::Click if on_close => Step::Close(Outcome::Dismissed),
             Gesture::Click => match under {
                 Some(i) => {
                     self.choose(i);
@@ -573,7 +538,7 @@ impl Overlay for Pictures {
             Gesture::WheelDown => self.page(true),
             Gesture::WheelUp => self.page(false),
             Gesture::Move => {
-                let lit = if self.menu { under } else { None };
+                let lit = under;
                 if on_close == self.close_lit && lit == self.lit {
                     return Step::Same;
                 }
@@ -587,14 +552,11 @@ impl Overlay for Pictures {
 
     /// The hand over its close button, the arrow over the rest of it, and
     /// whatever is under the mouse anywhere else.
-    fn pointer(&self, col: u16, row: u16, look: &Look) -> Option<Pointer> {
+    fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<Pointer> {
         if !self.inside(col, row) {
             return None;
         }
-        let shape = self
-            .drawn
-            .as_ref()
-            .and_then(|d| d.pointer(col, row, look.mouse));
+        let shape = self.drawn.as_ref().and_then(|d| d.pointer(col, row, true));
         Some(shape.unwrap_or(Pointer::Arrow))
     }
 }
@@ -683,13 +645,7 @@ mod tests {
 
     #[test]
     fn one_picture_fills_the_columns_under_a_header_naming_it_and_the_tab() {
-        let mut p = Pictures::new(
-            TabId(1),
-            "tab 1 · planning",
-            shown(&["shot.png"]),
-            false,
-            false,
-        );
+        let mut p = Pictures::new(TabId(1), "tab 1 · planning", shown(&["shot.png"]), false);
         let frame = drawn(&mut p, Rect::new(100, 0, 60, 30));
         let header = row(&frame, 0);
         assert!(header.contains("shot.png   tab 1 · planning"), "{header}");
@@ -697,7 +653,7 @@ mod tests {
         let placed = &frame.images[0];
         assert_eq!(
             (placed.cols, placed.rows),
-            (58, 26),
+            (52, 24),
             "a column clear each side, the header, the keys and a row clear by each"
         );
         assert!(
@@ -710,13 +666,7 @@ mod tests {
 
     #[test]
     fn two_are_stacked_with_their_names_sharing_the_height() {
-        let mut p = Pictures::new(
-            TabId(1),
-            "tab 1",
-            shown(&["one.png", "two.png"]),
-            false,
-            false,
-        );
+        let mut p = Pictures::new(TabId(1), "tab 1", shown(&["one.png", "two.png"]), false);
         let frame = drawn(&mut p, Rect::new(100, 0, 60, 30));
         assert!(
             row(&frame, 0).contains("2 pictures   tab 1"),
@@ -726,18 +676,12 @@ mod tests {
         assert!(row(&frame, 2).contains("one.png"), "{}", row(&frame, 2));
         assert!(row(&frame, 15).contains("two.png"), "{}", row(&frame, 15));
         let sizes: Vec<(u16, u16)> = frame.images.iter().map(|i| (i.cols, i.rows)).collect();
-        assert_eq!(sizes, [(58, 11), (58, 11)]);
+        assert_eq!(sizes, [(52, 10), (52, 10)]);
     }
 
     #[test]
     fn two_named_a_before_and_after_are_headed_so() {
-        let mut p = Pictures::new(
-            TabId(1),
-            "tab 1",
-            shown(&["old.png", "new.png"]),
-            true,
-            false,
-        );
+        let mut p = Pictures::new(TabId(1), "tab 1", shown(&["old.png", "new.png"]), true);
         let frame = drawn(&mut p, Rect::new(100, 0, 60, 30));
         assert!(
             row(&frame, 0).contains("Before and after   tab 1"),
@@ -749,11 +693,11 @@ mod tests {
     #[test]
     fn more_than_fit_are_paged_by_the_wheel_and_the_paging_keys() {
         let names = ["a.png", "b.png", "c.png", "d.png"];
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&names), false, false);
-        let area = Rect::new(100, 0, 60, 24);
+        let mut p = Pictures::new(TabId(1), "tab 1", shown(&names), false);
+        let area = Rect::new(100, 0, 60, 30);
         let frame = drawn(&mut p, area);
         assert_eq!(frame.images.len(), 2, "two fit at their least");
-        assert!(row(&frame, 23).contains("1–2/4"), "{}", row(&frame, 23));
+        assert!(row(&frame, 29).contains("1–2/4"), "{}", row(&frame, 29));
         let look = Look::default();
         let wheel = |down: bool| Mouse {
             kind: crate::mux::input::MouseKind::Press,
@@ -780,12 +724,12 @@ mod tests {
         );
         assert_eq!(p.mouse(wheel(false), &look), Step::Redraw);
         let frame = drawn(&mut p, area);
-        assert!(row(&frame, 23).contains("2–3/4"), "{}", row(&frame, 23));
+        assert!(row(&frame, 29).contains("2–3/4"), "{}", row(&frame, 29));
     }
 
     #[test]
     fn keys_reach_the_tab_but_m_esc_and_the_mouse_elsewhere_does_too() {
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&["shot.png"]), false, false);
+        let mut p = Pictures::new(TabId(1), "tab 1", shown(&["shot.png"]), false);
         drawn(&mut p, Rect::new(100, 0, 60, 30));
         let look = Look::default();
         assert_eq!(
@@ -809,7 +753,11 @@ mod tests {
             mods: Mods::NONE,
         };
         assert_eq!(p.mouse(click(20), &look), Step::Through);
-        assert_eq!(p.mouse(click(120), &look), Step::Close(Outcome::Dismissed));
+        assert_eq!(
+            p.mouse(click(120), &look),
+            Step::Redraw,
+            "a click chooses it"
+        );
         assert_eq!(p.pointer(20, 10, &look), None);
         assert_eq!(p.pointer(120, 10, &look), Some(Pointer::Arrow));
         // Hidden behind another tab, every key is the tab's.
@@ -823,7 +771,7 @@ mod tests {
     #[test]
     fn a_long_name_is_cut_so_it_stays_a_pane() {
         let long = "a-very-long-name-for-a-screenshot-of-the-settings-page-at-its-widest.png";
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&[long]), false, false);
+        let mut p = Pictures::new(TabId(1), "tab 1", shown(&[long]), false);
         let frame = drawn(&mut p, Rect::new(100, 0, 40, 20));
         assert!(row(&frame, 0)[100..].contains('…'), "{}", row(&frame, 0));
         assert_eq!(frame.images.len(), 1);
@@ -843,7 +791,7 @@ mod tests {
     /// Three pictures with the menu on, two fitting, drawn beside a pane.
     fn chooseable() -> (Pictures, Rect) {
         let names = ["a.png", "b.png", "c.png"];
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&names), false, true);
+        let mut p = Pictures::new(TabId(1), "tab 1", shown(&names), false);
         let area = Rect::new(100, 0, 110, 30);
         p.pane = Some(Rect::new(0, 0, 99, 30));
         drawn(&mut p, area);
@@ -989,8 +937,5 @@ mod tests {
         assert!(p.choose_first());
         assert_eq!(p.chosen_file(), Some(Path::new("/tmp/a.png")));
         assert!(!p.lets_through());
-        let mut off = Pictures::new(TabId(1), "tab 1", shown(&["a.png"]), false, false);
-        drawn(&mut off, Rect::new(100, 0, 60, 30));
-        assert!(!off.choose_first(), "not with the menu off");
     }
 }

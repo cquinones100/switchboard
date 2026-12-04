@@ -219,7 +219,7 @@ pub struct TabModel {
     /// Marked to land without asking (`@land`).
     pub land: bool,
     /// When it opened, in seconds (`@tab_opened`); none for a tab from a
-    /// build before it was kept, or with the tab_age setting off.
+    /// build before it was kept.
     pub opened: Option<i64>,
     /// A reminder set on it (`@remind_at`, seconds, and `@remind_note`).
     pub remind_at: Option<i64>,
@@ -236,17 +236,12 @@ pub struct TabModel {
     pub autopilot_landed: bool,
     /// Landed without asking (`@autopilot_autoland`, the commit pushed).
     pub autopilot_autoland: bool,
-    /// The one Notes, brought beside this tab's pane with M-e rather than
-    /// in a tab of its own (src/notes/serve.rs).
+    /// The tab's Notes, opened beside its pane with M-e
+    /// (src/notes/serve.rs).
     pub notes_here: bool,
-    /// The Notes tab while Notes is beside another tab's pane: the pane
-    /// standing in for it there (`switchboard notes away`).
-    pub notes_away: bool,
-    /// Which tab has Notes then, its number and name, for that tab's line.
-    pub notes_owner: Option<(usize, String)>,
     /// The title of the note Notes shows, for the Notes tab's own line
     /// (`@notes_open`, which the app sets on its pane); `None` in every
-    /// other tab and while Notes is beside another.
+    /// other tab.
     pub notes_open: Option<String>,
     /// Background tasks running.
     pub background: usize,
@@ -353,8 +348,6 @@ impl TabModel {
             autopilot_landed: false,
             autopilot_autoland: false,
             notes_here: false,
-            notes_away: false,
-            notes_owner: None,
             notes_open: None,
             background: 0,
             monitors: Vec::new(),
@@ -400,11 +393,6 @@ pub struct Rules {
     pub now_ms: i64,
     pub reminders: bool,
     pub build_failing: bool,
-    /// The sidebar drawn on a shade of its own, the canvas's sunken
-    /// surface, a step off the panes (sidebar_panel).
-    pub panel: bool,
-    /// Scroll bars beside what runs past its room (scroll_bars).
-    pub scroll_bars: bool,
 }
 
 impl Rules {
@@ -414,8 +402,6 @@ impl Rules {
             now_ms: crate::util::now_ms(),
             reminders: crate::settings::is_on(Key::REMINDERS),
             build_failing: crate::settings::is_on(Key::BUILD_FAILING),
-            panel: crate::settings::is_on(Key::SIDEBAR_PANEL),
-            scroll_bars: crate::settings::is_on(Key::SCROLL_BARS),
         }
     }
 
@@ -905,7 +891,7 @@ pub fn idle_tabs<'a>(tabs: &'a [TabModel], r: &Rules) -> Vec<&'a TabModel> {
 }
 
 /// The tabs under Build failing, in the order the sidebar lists them: what
-/// M-a walks after Needs you (`walk_build_failing` setting).
+/// M-a walks after Needs you.
 pub fn failing_tabs<'a>(tabs: &'a [TabModel], r: &Rules) -> Vec<&'a TabModel> {
     let mut failing: Vec<&TabModel> = tabs
         .iter()
@@ -1112,13 +1098,6 @@ pub fn doing_words(tab: &TabModel, r: &Rules) -> String {
 }
 
 pub fn state_only(tab: &TabModel, r: &Rules) -> String {
-    // The Notes tab while Notes is beside another: where it went.
-    if tab.notes_away {
-        return match &tab.notes_owner {
-            Some((index, name)) => format!("Notes is beside tab {index} · {name}"),
-            None => "Notes isn't open".into(),
-        };
-    }
     // The Notes tab: the note it shows.
     if let Some(title) = &tab.notes_open {
         return format!("✎ {title}");
@@ -1308,8 +1287,6 @@ pub(crate) mod tests {
             now_ms: NOW_MS,
             reminders: true,
             build_failing: true,
-            panel: false,
-            scroll_bars: false,
         }
     }
 
@@ -1405,17 +1382,6 @@ pub(crate) mod tests {
 
     fn v(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn the_notes_tab_says_where_notes_went() {
-        let r = rules();
-        let mut notes = tab(1, "Notes", TabState::Idle);
-        notes.notes_away = true;
-        notes.notes_owner = Some((3, "api".into()));
-        assert_eq!(state_words(&notes, &r), "Notes is beside tab 3 · api");
-        notes.notes_owner = None;
-        assert_eq!(state_words(&notes, &r), "Notes isn't open");
     }
 
     #[test]

@@ -679,7 +679,7 @@ impl App {
         }
         let mut y = top + 1 + laid.height(room) as u16 + 1;
         // Wider than the pane: a scroll bar under it shows where.
-        if kit::scroll_bars() && laid.width > pane {
+        if laid.width > pane {
             let bar = super::talk::sideways_bar(laid.width, left, pane, &theme);
             put_line(buf, x0, y - 1, pane as u16, &Spans::from(bar));
         }

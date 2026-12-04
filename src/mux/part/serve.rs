@@ -437,7 +437,7 @@ impl Ctx for Server {
     }
 
     #[cfg(feature = "phone")]
-    fn phone_views_now(&mut self) -> Option<serde_json::Value> {
+    fn phone_views_now(&mut self) -> serde_json::Value {
         Server::phone_views_now(self)
     }
 

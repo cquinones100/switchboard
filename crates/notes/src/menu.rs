@@ -296,16 +296,16 @@ impl Overlay for Ask {
         Step::Redraw
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let Some(drawn) = &self.drawn else {
             return Step::Same;
         };
         let hit = drawn.hit(mouse.col, mouse.row);
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse && matches!(hit, Hit::Outside | Hit::Close) => {
+            Gesture::Click if matches!(hit, Hit::Outside | Hit::Close) => {
                 Step::Close(Outcome::Dismissed)
             }
-            Gesture::Move if look.hover => {
+            Gesture::Move => {
                 let lit = hit == Hit::Close;
                 if lit == self.close_lit {
                     Step::Same
@@ -399,12 +399,12 @@ impl Overlay for Progress {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let close = self
             .drawn
             .as_ref()
             .is_some_and(|d| d.hit(mouse.col, mouse.row) == Hit::Close);
-        if close && draw::gesture(&mouse) == Gesture::Click && look.mouse {
+        if close && draw::gesture(&mouse) == Gesture::Click {
             return Step::Close(Outcome::Dismissed);
         }
         Step::Same

@@ -871,8 +871,7 @@ mod tests {
     fn the_boards_column_has_the_cursor_and_the_panel_keeps_still() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let now = "2026-11-08T12:00:00Z".parse().unwrap();
-        let mut pager =
-            pager::Pager::new(Content::Board(board(&rich(), now)), 130, 40).with_cursor(true);
+        let mut pager = pager::Pager::new(Content::Board(board(&rich(), now)), 130, 40);
         let first = pager.frame();
         assert!(first.contains("›"), "the cursor drawn on the board");
         pager.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
@@ -1117,8 +1116,7 @@ mod tests {
         // fold opens before Vim looks, so `n` reaches what it hid.
         let mut both = pr.clone();
         both["body"] = json!("Line 19. is mentioned here too.");
-        let mut pager =
-            pager::Pager::new(Content::Board(board(&both, now)), 130, 80).with_cursor(true);
+        let mut pager = pager::Pager::new(Content::Board(board(&both, now)), 130, 80);
         pager.key(key(KeyCode::Char('/')));
         for c in "Line 19.".chars() {
             pager.key(key(KeyCode::Char(c)));
@@ -1152,8 +1150,7 @@ mod tests {
         );
         // Shown whole with the cursor on its header, the box stays where it
         // was, the cursor on its header still.
-        let mut pager =
-            pager::Pager::new(Content::Board(board(&pr, now)), 130, 20).with_cursor(true);
+        let mut pager = pager::Pager::new(Content::Board(board(&pr, now)), 130, 20);
         pager.key(key(KeyCode::Tab));
         pager.key(key(KeyCode::Tab));
         let top = pager.screen()[0].clone();
@@ -1171,8 +1168,7 @@ mod tests {
         // Vim's * shows what a fold hides of the word under the cursor.
         let mut star = pr.clone();
         star["body"] = json!("Line");
-        let mut pager =
-            pager::Pager::new(Content::Board(board(&star, now)), 130, 80).with_cursor(true);
+        let mut pager = pager::Pager::new(Content::Board(board(&star, now)), 130, 80);
         pager.key(key(KeyCode::Tab));
         pager.key(key(KeyCode::Char('j')));
         pager.key(key(KeyCode::Char('j')));
@@ -1185,22 +1181,9 @@ mod tests {
                 .iter()
                 .any(|l| l.plain().contains("Line 20."))
         );
-        // With `view_box_keys` off, nothing folds and Tab and Enter leave
-        // the boxes alone.
-        let mut pager =
-            pager::Pager::new(Content::Board(board(&pr, now)), 130, 80).with_box_keys(false);
-        assert!(!pager.screen().join("\n").contains("more lines"));
-        pager.key(key(KeyCode::Tab));
-        pager.key(key(KeyCode::Enter));
-        assert!(!pager.menu_open());
-        assert!(
-            !pager.frame().contains("next box"),
-            "its footer leaves Tab out"
-        );
         // With the cursor outside every box, Enter opens the menu of the
         // folded box on the screen, as its fold row says.
-        let mut pager =
-            pager::Pager::new(Content::Board(board(&pr, now)), 130, 80).with_cursor(true);
+        let mut pager = pager::Pager::new(Content::Board(board(&pr, now)), 130, 80);
         pager.key(key(KeyCode::Enter));
         assert!(pager.frame_with_menu().contains("Show all of it"));
     }

@@ -30,7 +30,7 @@
 //!   pictures read through that token.
 //! - `standup`: the note written for you. Today's todo note and the
 //!   meeting notes are starter routines now (src/routines/starters.rs).
-//! - `new_notes`: the notifications for them until you read them.
+//! - the notifications for them until you read them.
 //! - `serve`: the server's side: the tick, the events, what mission control
 //!   calls.
 

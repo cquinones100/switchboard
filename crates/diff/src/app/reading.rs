@@ -1,4 +1,4 @@
-//! The story read down one column (the diff_story_map setting), as boards
+//! The story read down one column, as boards
 //! 140 to 142 draw it, in place of the map of boards 121 to 125: the
 //! diff's Story view, beside the file view it had (Files mode).
 //!
@@ -491,9 +491,9 @@ impl App {
     // ── What is shown ───────────────────────────────────────────────────────
 
     /// Whether the story shown is told in chapters, with the
-    /// diff_story_map setting on, in the branch's own diff.
+    /// `opts.story` on, in the branch's own diff.
     pub(super) fn mapped(&self) -> bool {
-        self.opts.map
+        self.opts.story
             && !self.in_history
             && self.story.as_ref().is_some_and(|s| !s.chapters.is_empty())
     }
@@ -678,8 +678,8 @@ impl App {
     pub(super) fn no_map(&mut self) {
         let text = if self.in_history {
             "A commit of the history has no story view.\nc goes back to the whole branch's."
-        } else if !self.opts.map {
-            "No story view for this diff: Settings' \"Open the diff on what changes\" (diff_story_map) is off."
+        } else if !self.opts.story {
+            "No story view for this diff: Settings' \"Diff told as a story\" (diff_story) is off."
         } else if self.story.is_none() {
             return self.no_story();
         } else {
@@ -1019,49 +1019,14 @@ impl App {
         self.sort();
     }
 
-    /// The page a hunk is also in, gone to: its page in Map mode and
-    /// where ]p turns pages, else its first file in the list.
+    /// The page a hunk is also in, gone to: its page in Map mode, else
+    /// the page alone.
     pub(super) fn go_to_page(&mut self, n: usize) {
         if self.on_story() {
             return self.go_to_section(n);
         }
         // Its page, where its hunks are its own and carry their notes.
-        if self.opts.pages_alone {
-            return self.open_alone(n);
-        }
-        let first = self.order.iter().position(|&i| {
-            self.story
-                .as_ref()
-                .and_then(|s| s.page.get(&self.entries()[i].path))
-                == Some(&n)
-        });
-        // A filter that hides the page's files gives way, as a page's
-        // opening does.
-        let first = first.or_else(|| {
-            if self.path_filter.trim().is_empty() {
-                return None;
-            }
-            self.filtering = false;
-            self.path_filter.clear();
-            self.sort();
-            self.order.iter().position(|&i| {
-                self.story
-                    .as_ref()
-                    .and_then(|s| s.page.get(&self.entries()[i].path))
-                    == Some(&n)
-            })
-        });
-        match first {
-            Some(first) => {
-                self.moved = true;
-                self.show_at(first);
-            }
-            // A page that heads no file of the list has only its page.
-            None => self.say(format!(
-                "{} heads no file in the list: its page shows it, with Settings' \"Diff story a page at a time\" (diff_story_pages) on.",
-                self.page_heading(n)
-            )),
-        }
+        self.open_alone(n);
     }
 
     /// Enter or a click on a hunk's "also in page" line: its home
@@ -2286,7 +2251,7 @@ impl App {
                         cols,
                         Style::new(),
                     )));
-                } else if self.opts.notes && !note.note.is_empty() {
+                } else if !note.note.is_empty() {
                     rows.push(plain(kit::fit(
                         vec![Span::styled(
                             format!(" ‣ {}", note.note),
@@ -2607,13 +2572,13 @@ impl App {
         match key.code {
             KeyCode::Char(']') if !ctrl => {
                 self.reader.after_bracket = true;
-                if self.opts.pages_alone {
+                if self.opts.story {
                     self.page_step(1);
                 }
             }
             KeyCode::Char('[') if !ctrl => {
                 self.reader.after_bracket = true;
-                if self.opts.pages_alone {
+                if self.opts.story {
                     self.page_step(-1);
                 }
             }
@@ -3063,7 +3028,7 @@ impl App {
             }
             self.spot(Pane::Wide, line, x0, i as i64, false);
         }
-        if kit::scroll_bars() && kit::has_scrollbar(total, h) {
+        if kit::has_scrollbar(total, h) {
             kit::draw_scrollbar(
                 buf,
                 (rect.right().saturating_sub(1), rect.y, rect.height),
@@ -3230,7 +3195,7 @@ impl App {
         } else {
             span_of(0, first - 1) + ARROW
         };
-        let foot = if kit::scroll_bars() && total > room {
+        let foot = if total > room {
             let mut bar = vec![Span::raw("  ")];
             bar.extend(super::talk::sideways_bar(
                 total,

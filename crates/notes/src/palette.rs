@@ -3,8 +3,7 @@
 //! the list's (on the note open, from a note), the Format menu's (from a
 //! note), folding, the app's, and Switchboard's commands for Notes, which
 //! the workspace runs as their keys would. The ones picked last come first,
-//! kept in Switchboard's state directory. The notes_palette setting turns
-//! it off.
+//! kept in Switchboard's state directory.
 
 use std::path::Path;
 

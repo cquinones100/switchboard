@@ -1,6 +1,5 @@
 //! The server's side of the code viewer: M-p's "Open a file from this pane
-//! in the side panel" (`views::commands::OPEN_CODE`, behind Settings'
-//! `code_view`). The paths are read from what the server already holds of
+//! in the side panel" (`views::commands::OPEN_CODE`). The paths are read from what the server already holds of
 //! the pane's screen (`find::paths_in`), with nothing started or waited on
 //! on its task; which of them are files, and the repository's files that
 //! typing searches, are asked off it. The file picked opens in
@@ -10,15 +9,14 @@
 //! first. A file in an untrusted worktree opens too: reading and coloring
 //! it runs nothing of it.
 
-use crate::settings::Key;
 use std::path::PathBuf;
 
 use super::find::{self, Found};
 use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::ClientId;
 use crate::mux::{PaneId, TabId};
+use crate::paths;
 use crate::ui::{PickItem, Picker};
-use crate::{paths, settings};
 
 /// The most of the repository's files typing searches: the picker filters
 /// them on the server's task at each key, so a list beyond this would slow
@@ -61,12 +59,6 @@ impl Code {
     /// M-p's "Open a file from this pane in the side panel": the files the
     /// pane names, newest first, then the repository's, found by typing.
     pub(crate) fn open_code(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        if !settings::is_on(Key::CODE_VIEW) {
-            return ctx.say(
-                Some(client),
-                "Opening code files from a pane is off in Settings (code_view)",
-            );
-        }
         let Some((pane, tab, dir)) = crate::views::Views::here(ctx, client) else {
             return;
         };

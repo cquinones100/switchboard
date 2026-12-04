@@ -1,6 +1,5 @@
 //! The list on the left, as in Notes, ported from
-//! notes/lua/notes/sidebar.lua: the notes opened lately (Recent, while
-//! Settings' `notes_recent` is on), the folders, then the notes in what is
+//! notes/lua/notes/sidebar.lua: the notes opened lately (Recent), the folders, then the notes in what is
 //! chosen, pinned ones first, then newest first, each as its title and a
 //! line of when it changed and how it starts. A click or Enter on a folder
 //! shows its notes; on a note, opens it. There is no All Notes and no list
@@ -98,14 +97,13 @@ pub const RECENT_ROWS: usize = 8;
 /// What is shown: a folder ("" the top one, which the list opens on), or
 /// the notes with a tag, or those matching a search, which keep the folder
 /// to come back to; the notes marked with s for squashing, in the order
-/// marked; and whether Recent is listed (`notes_recent`).
+/// marked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
     pub folder: String,
     pub tag: Option<String>,
     pub query: Option<String>,
     pub marked: Vec<PathBuf>,
-    pub recent: bool,
 }
 
 /// `text` on one line, cut to `cols` columns.
@@ -194,11 +192,7 @@ impl State {
                 .collect()
         };
         Read {
-            recent: rows_only(if self.recent {
-                store.recent()
-            } else {
-                Vec::new()
-            }),
+            recent: rows_only(store.recent()),
             top: store
                 .notes(None)
                 .iter()
@@ -518,10 +512,7 @@ mod tests {
         for path in [&a, &b, &c, &a] {
             s.opened(&s.relative(path));
         }
-        let mut state = State {
-            recent: true,
-            ..State::default()
-        };
+        let mut state = State::default();
         let recent = |state: &State, s: &Store| -> Vec<Row> {
             let rows = state.build(s, None, WIDTH);
             let Some(at) = rows
@@ -581,8 +572,6 @@ mod tests {
             !stored.contains(".trash"),
             "nothing in Recently Deleted kept in the history: {stored}"
         );
-        state.recent = false;
-        assert!(recent(&state, &s).is_empty(), "notes_recent off: no Recent");
     }
 
     #[test]

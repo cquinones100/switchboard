@@ -42,7 +42,10 @@ pub fn main(args: Vec<String>) -> ExitCode {
             .find(|o| o.key == key.as_str())?;
         Some((key, option))
     }) else {
-        eprintln!("switchboard setting: no setting named {key}");
+        match switchboard_plugin_api::removed::removed(key) {
+            Some(now) => eprintln!("switchboard setting: {key} was removed; now {now}"),
+            None => eprintln!("switchboard setting: no setting named {key}"),
+        }
         return ExitCode::from(2);
     };
     let new = match (value, reset) {

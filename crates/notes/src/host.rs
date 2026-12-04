@@ -298,7 +298,7 @@ pub mod platform {
 /// Links, which the workspace opens in the browser it gives each site.
 pub mod links {
     /// The words that say where a link is going, `None` while that isn't
-    /// said (the link_opening_message setting off, or nothing to say it).
+    /// said (nothing to say it).
     pub fn opening_words(url: &str) -> Option<String> {
         super::host().link_words(url)
     }
@@ -403,14 +403,14 @@ pub(crate) mod tests {
     #[test]
     fn alone_notes_answers_with_its_defaults_and_asks_nothing_of_a_workspace() {
         let alone = Alone { yours: false };
-        assert_eq!(alone.setting("notes_images"), Some(Value::Bool(true)));
+        assert_eq!(alone.setting("key_help_line"), Some(Value::Bool(true)));
         assert_eq!(
             alone.setting("notes_relative_numbers"),
             Some(Value::Bool(false))
         );
         assert_eq!(alone.setting("theme"), Some(Value::String("dark".into())));
         assert_eq!(
-            alone.settings(&["notes_toolbar", "no such setting"]),
+            alone.settings(&["key_help_line", "no such setting"]),
             vec![Some(Value::Bool(true)), None]
         );
         assert!(alone.is_on("not listed"));
