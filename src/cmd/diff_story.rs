@@ -163,8 +163,7 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
         Some(story::with_uncommitted(told.as_ref(), &dirty, &committed))
     };
     let text = match html {
-        // The Story view as a page, drawn by the diff's own code; a story
-        // told as a list has none.
+        // The Story view as a page, drawn by the diff's own code.
         Some(cols) => match shown {
             Some(told) if !told.chapters.is_empty() => {
                 let title = told.chapters[0].title.clone();

@@ -120,7 +120,7 @@ pub fn manifest() -> Manifest {
         .in_mission(When::Always)
         .palette(
             NOTIFICATIONS,
-            "Go to the notifications, in the sidebar or the Notifications view",
+            "Go to the notifications, in the Notifications window",
             "The Notifications window, each one whole, Enter opening its actions.",
             &["sidebar", "notifications"],
             Some("M-O"),
