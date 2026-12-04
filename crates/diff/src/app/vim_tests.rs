@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::tests::{enter, entry, map_app, opts, press};
+use super::tests::{enter, entry, opts, press, story_app};
 use super::{App, Focus, Msg};
 use crate::git::{self, Change};
 
@@ -47,6 +47,7 @@ fn rust_app() -> (App, Receiver<Msg>) {
         staged: None,
         raw_commits: String::new(),
         uncommitted: None,
+        marked: Default::default(),
     });
     (app, rx)
 }
@@ -211,7 +212,7 @@ fn gr_lists_every_whole_word_use_across_the_files_and_says_when_there_are_none()
 
 #[test]
 fn the_story_column_moves_by_vim_with_a_cursor_that_has_a_column() {
-    let mut app = map_app();
+    let mut app = story_app();
     assert!(app.on_story());
     super::tests::screen(&mut app);
     ctrl(&mut app, 'w');
@@ -221,7 +222,7 @@ fn the_story_column_moves_by_vim_with_a_cursor_that_has_a_column() {
     let row = lines
         .iter()
         .position(|l| l.contains("The event page lists signups"))
-        .expect("the overview's Before");
+        .expect("the case's Before");
     // To the row, then w and $ along it.
     app.reader.cur = row;
     app.reader.col = 0;
@@ -234,9 +235,9 @@ fn the_story_column_moves_by_vim_with_a_cursor_that_has_a_column() {
     // / finds a word further down the column.
     let want = lines
         .iter()
-        .position(|l| l.contains("WHAT CHANGES"))
-        .expect("What changes");
-    press(&mut app, "gg/WHAT CHANGES");
+        .position(|l| l.contains("THE PLAN"))
+        .expect("the plan");
+    press(&mut app, "gg/THE PLAN");
     enter(&mut app);
     assert_eq!(app.reader.cur, want);
     assert!(super::tests::screen(&mut app).len() > 1);

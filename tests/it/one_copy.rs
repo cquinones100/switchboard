@@ -124,7 +124,6 @@ const LONG_FILE_LINES: usize = 1500;
 /// code before its tests may have.
 const LONG_FILES: &[(&str, usize)] = &[
     ("crates/diff/src/app/reading.rs", 3459),
-    ("crates/diff/src/app/talk.rs", 2227),
     ("crates/diff/src/story.rs", 2289),
     ("crates/notes/src/app.rs", 5782),
     ("crates/ui/src/input.rs", 1505),

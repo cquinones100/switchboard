@@ -8,14 +8,14 @@
 //! as the diff would (tell.rs), keeping it in the cache by the diff's own
 //! text, and is done once it is told. A story told with a warning (its
 //! answer mostly named hunks the diff doesn't have) is told, the warning
-//! given back. The commit told is kept per worktree, and a second run on
-//! the same one, or while one runs, does nothing.
+//! given back. The story's key told is kept per worktree, and a second run
+//! with the same key, or while one runs, does nothing.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::tell::{Asked, Heard, Teller};
-use super::{git, order, story};
+use super::{git, story};
 use crate::{paths, util};
 
 /// How long the story is given, its own wait and a bit.
@@ -47,12 +47,6 @@ pub fn commit(dir: &Path, plan: &str) -> Result<Option<String>, String> {
         return Ok(None);
     };
     let state = state_file(&facts.git_dir);
-    // The commit told and the prompt's version it was told with, so a new
-    // prompt tells it again.
-    let marker = format!("{} v{}", facts.head, story::version());
-    if util::read_text(&state).is_some_and(|t| t.trim() == marker) {
-        return Ok(None);
-    }
     let lock = PathBuf::from(format!("{}.lock", state.display()));
     let _ = std::fs::create_dir_all(state.parent().unwrap_or(Path::new("/")));
     if std::fs::create_dir(&lock).is_err() {
@@ -69,32 +63,31 @@ pub fn commit(dir: &Path, plan: &str) -> Result<Option<String>, String> {
             None => return Err("Couldn't work out the PR's base branch".into()),
         },
     };
-    let warning = tell_ahead(&facts.top, &base, plan)?;
-    let _ = util::write_atomic(&state, format!("{marker}\n"));
+    let change = git::read_change(&facts.top, &base).map_err(|e| e.to_string())?;
+    // The story told and the prompt's version it was told with, by the
+    // story's own key, which holds the generated files: a new prompt, a
+    // new commit or a change to which files are generated (an uncommitted
+    // .gitattributes) tells it again.
+    let key = format!("{} v{}", story::key_of(&change).0, story::version());
+    if util::read_text(&state).is_some_and(|t| t.trim() == key) {
+        return Ok(None);
+    }
+    let warning = tell_ahead(&change, plan)?;
+    let _ = util::write_atomic(&state, format!("{key}\n"));
     Ok(warning)
 }
 
 /// Tells the story of the change against `base`, as M-d would, the tab's
 /// plan note `plan` ("" for none) its context; gives any warning it was
 /// told with, or why it couldn't be told.
-pub fn tell_ahead(top: &Path, base: &str, plan: &str) -> Result<Option<String>, String> {
-    let change = git::read_change(top, base).map_err(|e| e.to_string())?;
-    let map = story::mapped();
-    let (key, paths) = story::key_of_shaped(&change, map);
+pub fn tell_ahead(change: &git::Change, plan: &str) -> Result<Option<String>, String> {
     // Nothing to tell: told, as far as the next commit is concerned.
-    if paths.len() < 2 || paths.iter().all(|p| order::generated(p)) {
+    if story::worth_telling(change).is_err() {
         return Ok(None);
     }
-    let (diffs, hunks) = story::split(&[change.diff.as_str()]);
-    let entries: Vec<story::Entry> = change
-        .entries
-        .iter()
-        .map(|e| story::Entry {
-            path: e.path.clone(),
-            additions: e.additions,
-            deletions: e.deletions,
-        })
-        .collect();
+    // Its generated files left out, decided once, as M-d decides it.
+    let (key, paths) = story::key_of(change);
+    let (entries, diffs, hunks) = story::told_of(change);
     let commits = story::commits(&change.raw_commits);
     let lines = entries.iter().map(|e| e.additions + e.deletions).sum();
     let context = story::plan_context(Some(plan));
@@ -103,11 +96,11 @@ pub fn tell_ahead(top: &Path, base: &str, plan: &str) -> Result<Option<String>, 
         key,
         input: story::input(&entries, &diffs, &hunks, &commits, &context),
         paths,
+        files: diffs,
         hunks,
         model,
         plan: !context.is_empty(),
         fresh: false,
-        map,
     };
     let teller = Teller::default();
     let (tx, rx) = std::sync::mpsc::channel::<Heard>();

@@ -25,6 +25,9 @@
 //! - `sides`: one file's two sides lined up, its changed words, its folds.
 //! - `highlight`: syntax colours.
 //! - `story`: the diff told as a story: what Haiku reads, its answer read.
+//! - `place`: the story told placed against the diff shown, every hunk
+//!   in one chapter and the counts adding up.
+//! - `plan`: the story's plan as one figure, and each chapter's strip.
 //! - `tell`: telling it, cached, and followed while another program tells it.
 //! - `app`: the program on the screen.
 //! - `ahead`: a commit's story told ahead of time, the event the workspace
@@ -48,6 +51,8 @@ pub mod git;
 pub use switchboard_highlight as highlight;
 pub mod host;
 pub mod order;
+pub mod place;
+pub mod plan;
 pub mod sides;
 pub mod story;
 pub mod tell;
@@ -89,37 +94,22 @@ pub fn manifest() -> Manifest {
             Setting::new("diff_order", true)
                 .said(
                     "Files in reading order",
-                    "M-d lists the changed files flat, documentation first and tests last, with Haiku ordering the code from most abstract to most concrete; off, flat, A to Z",
+                    "M-d lists the changed files flat, documentation first and tests last, with Haiku ordering the code from most abstract to most concrete while no story is told; off, flat, A to Z",
                 ),
             Setting::new("diff_story", true)
                 .said(
                     "Diff told as a story",
-                    "M-d's file list grouped into a few pages Claude names from the whole diff (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and the commits' messages, each with a heading, two or three sentences that make the case for it to the colleagues reviewing it, and a line of what to watch for, read from the change's core to its edges, and told in chapters (]c and [c move between them, yS copies the story as Markdown); off, the files keep the reading order by kind. Sends the diff's text and the commit messages, not only the paths, to Claude",
+                    "M-d tells the diff as a story Claude writes from the whole diff and the commits' messages (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and shows it in the Story view, the view M-d opens in unless Diff was the one used last: the case (the problem, Before and After, the plan as one figure, why, what instead and what to watch) beside an outline of its chapters, then each chapter down one column with its claim and its changes. Every change is in one chapter, those no chapter explains under Also changed and the tests under Tests, generated files left out; the plain Diff is a view of its own (m), and yS copies the story as Markdown. Off, M-d shows the Diff alone. Sends the diff's text and the commit messages, not only the paths, to Claude",
                 ),
             Setting::new("diff_story_progress", true)
                 .said(
                     "Diff story progress",
-                    "While M-d's story is told, its cover shows which model is telling it and what it is reading, each page as it names it and the time taken, t showing its answer itself as it comes; off, a spinner alone",
-                ),
-            Setting::new("diff_story_pages", true)
-                .said(
-                    "Diff story a page at a time",
-                    "]p and [p in M-d's diff open the story's pages one at a time, each a diff of its own as if it were a commit, [p from the first going back to the whole diff; off, they do nothing",
+                    "While M-d's story is told, its cover shows which model is telling it and what it is reading, each chapter as it names it and the time taken, t showing its answer itself as it comes; off, a spinner alone",
                 ),
             Setting::new("diff_story_notes", true)
                 .said(
                     "Diff story notes on changes",
-                    "M-d's diff shows the story's note over each change worth one, why it is needed, and names the page of a change that belongs to another one than its file; off, only the list's pages",
-                ),
-            Setting::new("diff_story_map", true)
-                .said(
-                    "Open the diff on what changes",
-                    "M-d tells the diff's story in chapters of pages (the goal's chapter, one for each part it can be read without, and the side work) and opens on what changes: before and after in plain words and how and why for each page, an outline of the chapters and pages beside it. Enter reads down one column, each page's claim, what it decided and instead of what, and its changes, tests folded last; What runs shows the steps in the order they happen. The story's map, a box a page and an arrow to what each builds on, is a third view, and the files stay a view of their own (g s, g m and g f, or m), opening in the view used last, or on the talk while diff_story_talk is on; off, the story is one list of pages over the files. A story already told is told again the first time either way",
-                ),
-            Setting::new("diff_story_talk", true)
-                .said(
-                    "Open the diff as a talk",
-                    "With the story in chapters (diff_story_map), M-d opens on the Talk view, first in the views' switch: the change in one sentence and one worked example taken from its own tests, then the flow that example takes, each step, and the code, a zoom at a time (Gist, Flow, Steps, Code; - and + zoom out and in, the left and right arrows go between slides), the example's value shown at every step. With no test giving one, it says so rather than make one up; off, the Talk view is gone and M-d opens as it did",
+                    "M-d's Story view shows the story's note over each change worth one, why it is needed; off, the changes alone",
                 ),
             // A choice of three, which the diff's own settings view, of
             // on/off rows, can't take: set in the workspace's Settings,
@@ -139,13 +129,13 @@ pub fn manifest() -> Manifest {
             Setting::new("diff_story_plan", false)
                 .said(
                     "Diff story reads the tab's plan",
-                    "M-d's story, told ahead or on opening, is given the tab's plan note (an autopilot item's plan) as well as the commits, so its pages can say what problem each solves and what was passed over; off, it reads the commits and the diff alone. Sends the plan note's words to Claude (Haiku, which tells every story that reads the plan)",
+                    "M-d's story, told ahead or on opening, is given the tab's plan note (an autopilot item's plan) as well as the commits, so its case and chapters can say what problem each solves and what was passed over; off, it reads the commits and the diff alone. Sends the plan note's words to Claude (Haiku, which tells every story that reads the plan)",
                 )
                 .only(Scope::Workspace),
             Setting::new("diff_uncommitted", true)
                 .said(
                     "Uncommitted changes in M-d",
-                    "M-d's diff runs from the PR's base to the working tree, marking files with changes not yet committed and listing them in a last page; off, it shows the branch's commits only",
+                    "M-d's diff runs from the PR's base to the working tree, marking files with changes not yet committed, the Diff view listing those only the working tree changes last under Not committed yet (one the commits change too stays among theirs) and the Story view places in its chapters; off, it shows the branch's commits only",
                 ),
             Setting::new("diff_list_wide", true)
                 .said(
@@ -160,7 +150,7 @@ pub fn manifest() -> Manifest {
             Setting::new("diff_side_by_side", true)
                 .said(
                     "Diff side by side",
-                    "M-d draws a change side by side, the old lines at the left and the new beside them, wherever its column is at least 121 columns wide: in the story read down one column and in the talk's Steps and Code zooms, each margin note on a row under its line and the example's test case at Code lit on both sides; off, they draw every change removed over added. Narrower, a change is always removed over added; the files view shows the old side and the new either way",
+                    "M-d's Story view draws a change side by side, the old lines at the left and the new beside them, wherever its column is at least 121 columns wide; off, removed over added. Narrower, a change is always removed over added; the Diff view shows the old side and the new either way",
                 ),
             Setting::new("diff_beside_share", json!("75"))
                 .said(

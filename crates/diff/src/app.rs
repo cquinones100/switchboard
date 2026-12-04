@@ -6,45 +6,33 @@
 //! words that changed in a stronger shade, syntax colours, and the file
 //! opened on its first changed word.
 //!
-//! With the diff_story setting on, the list is told as a story (story.rs,
+//! With the diff_story setting on, the change is told as a story (story.rs,
 //! tell.rs): the diff waits under a cover while Haiku reads it, blank for
 //! its first 300ms so a story known by then shows no words flashing away,
-//! then saying what is read and each page as Haiku names it (`t` shows
-//! the answer itself); Esc shows the diff now. Each page heads its first
-//! file in the list with its number, title and why, each hunk worth it
-//! carries a note over it in the diff, ]c and [c move between the pages,
-//! ]p and [p open them a page at a time, and yS copies the story as
-//! Markdown. Without a story, the files keep the kinds' order and Haiku's
-//! order of the code by its paths (order.rs).
-//!
-//! A story told in chapters (the diff_story_map setting) opens on what
-//! changes, read down one column beside an outline of its pages, a view
-//! beside the file view (app/reading.rs): `g m` and `g f` switch between
-//! the two, and `m` asks which.
-//!
-//! With diff_story_talk on as well, it opens on the story told as a talk,
-//! read outside in (app/talk.rs): the gist and one example from the
-//! change's tests, the flow it takes, each step on a slide, then the
-//! code, `−` and `+` zooming, `←` and `→` between the slides; `g t` shows
-//! it from the other views.
+//! then saying what is read and each chapter as Haiku names it (`t` shows
+//! the answer itself); Esc shows the diff now. The story opens in the
+//! Story view (app/reading.rs, board 204): the case beside an outline of
+//! its chapters, then each chapter down one column, every hunk of the
+//! diff placed in one of them (place.rs). The plain Diff is the other view,
+//! the files in the kinds' order and Haiku's order of the code by its
+//! paths (order.rs), and `m` asks which; yS copies the story as Markdown.
 //!
 //! `c` goes through the branch's commits one at a time, oldest first, as
 //! diffview's `:DiffviewFileHistory --reverse` did: each commit's own diff,
 //! a diff of its own (`History`) drawn in this one's place, `]p` and `[p`
-//! moving to the next commit and the one before, and `c`, `q` or `Esc`
-//! back to the whole branch.
+//! moving to the next commit and the one before (from the whole branch,
+//! opening its first or last), and `c`, `q` or `Esc` back to the whole
+//! branch.
 //!
 //! With the diff_uncommitted setting on, M-d's change runs from the merge
 //! base to the working tree (git.rs's `read_to_work_tree`, diffview.lua's
 //! `uncommitted_mode` as upstream's 7b85aa7 added it): each file with
 //! changes not yet committed is marked ● in the list and "uncommitted" in
-//! its bar, and `yl` gives no link from its working-tree side. The story
-//! stays the commits' own, the one told ahead, with the files only
-//! uncommitted in a last "Not committed yet" page drawn without asking
-//! Haiku (story.rs's `with_uncommitted`), the commits in a "Committed"
-//! page before it when they have no story, and with nothing committed
-//! that page alone, under no cover; a file changed since its commits
-//! has no notes, its story's hunks being at the committed lines. With
+//! its bar, and `yl` gives no link from its working-tree side; the files
+//! only uncommitted are listed last under "Not committed yet". The story
+//! stays the commits' own, the one told ahead, placed against the whole
+//! diff without asking Haiku again: a hunk is matched to the one told by
+//! its changed lines, and one no chapter explains goes in Also changed. With
 //! nothing to show at all, the workspace says so in its box and the diff
 //! closes. `R` reads the change again, as diffview's refresh did, so edits
 //! made while it is open come in, the story kept while its key is the same.
@@ -94,8 +82,9 @@ use ratatui::text::Span;
 use super::git::{self, Change, Entry, Section};
 use super::highlight::{self, Hl};
 use super::order;
+use super::place;
 use super::sides::{self, Item};
-use super::story::{self, Look as StoryLook, Progress, Reading, Story};
+use super::story::{self, Progress, Reading, Story};
 use super::tell::{self, Asked, Heard, Teller};
 use switchboard_ui::draw::width;
 use switchboard_ui::input::Key;
@@ -110,12 +99,10 @@ use crate::{settings, util};
 mod draw;
 mod goto;
 mod hunk_sides;
-mod map;
 mod own;
 mod page;
 mod reading;
 mod select;
-mod talk;
 mod trail;
 mod vim;
 #[cfg(test)]
@@ -161,11 +148,9 @@ pub struct Options {
     pub order: bool,
     /// The diff told as a story (diff_story, with diff_order).
     pub story: bool,
-    /// ]p and [p open pages a page at a time (diff_story_pages).
-    pub pages_alone: bool,
-    /// The cover shows what is read and each page (diff_story_progress).
+    /// The cover shows what is read and each chapter (diff_story_progress).
     pub progress: bool,
-    /// Haiku's notes over hunks (diff_story_notes).
+    /// The model's note over each hunk in the Story view (diff_story_notes).
     pub notes: bool,
     /// The list opens wide enough for its longest path (diff_list_wide).
     pub list_wide: bool,
@@ -197,13 +182,7 @@ pub struct Options {
     /// The diff runs alone, as `switchboard-diff`: its own header, its
     /// Settings button and its settings view on M-m.
     pub alone: bool,
-    /// The story told in chapters, with a Story view beside the files
-    /// (diff_story_map, with diff_story).
-    pub map: bool,
-    /// The story told in chapters opens as a talk, the Talk view first in
-    /// the switch (diff_story_talk, with diff_story_map).
-    pub talk: bool,
-    /// The mode used last and the pages read are kept between runs;
+    /// The view used last is kept between runs;
     /// off in the tests.
     pub keep: bool,
     /// A click takes an option of a menu, and a right click opens one
@@ -217,8 +196,7 @@ pub struct Options {
     /// keys set it, and the width kept is the one it opens at
     /// (diff_list_resize); off, it is `LIST_WIDTH`.
     pub resize: bool,
-    /// The reading column and the talk's Steps and Code draw a change
-    /// side by side where they are `SIDE_BY_SIDE` wide (diff_side_by_side);
+    /// The Story view's column draws a change side by side where they are `SIDE_BY_SIDE` wide (diff_side_by_side);
     /// off, removed over added however wide.
     pub side_by_side: bool,
 }
@@ -231,7 +209,6 @@ impl Options {
         Options {
             order,
             story,
-            pages_alone: story && on("diff_story_pages"),
             progress: story && on("diff_story_progress"),
             notes: story && on("diff_story_notes"),
             list_wide: on("diff_list_wide"),
@@ -244,8 +221,6 @@ impl Options {
             pane_arrows: on("pane_arrows"),
             scroll_bars: on("scroll_bars"),
             alone: crate::host::is_alone(),
-            map: story && on("diff_story_map"),
-            talk: story && on("diff_story_map") && on("diff_story_talk"),
             keep: true,
             menu_mouse: on("menu_mouse"),
             resize: on("diff_list_resize"),
@@ -373,21 +348,24 @@ enum Line {
         first: usize,
         count: usize,
     },
-    /// A row of the card a hunk's note is drawn in under the
-    /// hunk, across both sides.
+    /// A line across both sides saying what a file is in its place (a
+    /// binary file, an empty one).
     Card(Vec<Span<'static>>),
-    /// The line over a hunk a page shows from another, across both
-    /// sides: that page's number and the hunk's id (none for the line at
-    /// a file's head), which Enter and a click go to.
-    Also(usize, Option<String>, Vec<Span<'static>>),
 }
 
-/// A hunk's note card with the last lines of its hunk, a side and a
-/// line each, still to be passed before it goes in.
-type WaitingCard = (Vec<(bool, usize)>, Vec<Line>);
+/// What a line over the list's files is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StoryLook {
+    /// A commit's subject.
+    Title,
+    /// The keys under it.
+    Comment,
+}
 
 /// The label over generated files in UX 2.0's list, last.
 const GENERATED_LAST: &str = "Generated, last";
+/// The label over the files only the working tree changes, last.
+pub(super) const NOT_COMMITTED: &str = "Not committed yet";
 
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -396,12 +374,8 @@ enum ListRow {
     Loading,
     Heading(String, StoryLook),
     File(usize),
-    /// A page's number and title, a section's label in its
-    /// tone with its count, and the blank row between pages.
-    Page(usize),
-    /// In a story told in chapters: a chapter's number and name
-    /// over its pages, as board 136 lists them.
-    Chapter(usize),
+    /// A section's label in its tone with its count, and the blank row
+    /// before it.
     Label(String, Tone, Option<usize>),
     Blank,
     /// The whole change's files and lines added and deleted, with their
@@ -464,20 +438,14 @@ enum Button {
 
 /// The row's buttons (easy mode's, and the diff alone's): each presses its
 /// keys in the list.
-const BUTTONS: [(&str, &str); 8] = [
-    ("◀ Chapter", "[c"),
-    ("Chapter ▶", "]c"),
-    ("◀ Page", "[p"),
-    ("Page ▶", "]p"),
+const BUTTONS: [(&str, &str); 6] = [
+    ("◀ Change", "[c"),
+    ("Change ▶", "]c"),
     ("Widen", "E"),
     ("Copy link", "yl"),
     ("Refresh", "R"),
     ("Close", "q"),
 ];
-
-/// The label over the pages no chapter holds, in the strip's chip and
-/// Files mode's list.
-const FILES_ONLY: &str = "In the files only";
 
 /// One of the diff's keys for mission control's Keys view: the keys that do
 /// it, apart by spaces and written as the views write keys (`esc`, `↵`,
@@ -500,12 +468,12 @@ pub const KEYS: &[(&str, &[KeyRow])] = &[
         "M-d's diff",
         &[
             key_row(
-                "]c [c",
-                "next, last chapter of the story in the file list (a story told as a list: its next, last page)",
+                "]p [p",
+                "the branch's next commit, the one before (from the whole diff, its first or last)",
             ),
             key_row(
-                "]p [p",
-                "next page as a page of its own, the one before (from the first, the whole diff)",
+                "t",
+                "in the file list, the test covering the chosen file (Go to its test in its menu too)",
             ),
             key_row("]f [f", "next, last file, opened at its first change"),
             key_row("J K", "scroll the chosen file down, up from the file list"),
@@ -544,14 +512,8 @@ pub const KEYS: &[(&str, &[KeyRow])] = &[
                 "copy a link to the line on GitHub (the lines selected)",
             ),
             key_row("yS", "copy the story as Markdown"),
-            key_row(
-                "gt gs gm gf",
-                "the talk, the story view, the story's map, and the page being read in the file view",
-            ),
-            key_row(
-                "m",
-                "the view's menu: the talk, the story, the map or the files, Tell it again",
-            ),
+            key_row("m", "the view's menu: Story or Diff, Tell it again"),
+            key_row("gs gf", "the Story view, the Diff view"),
             key_row(
                 "m",
                 "the diff's menu, in the file list: its settings, and what its buttons do",
@@ -575,16 +537,18 @@ pub const KEYS: &[(&str, &[KeyRow])] = &[
             ),
             key_row(
                 "↵",
-                "in the outline, read from there (In the files only: their files); in the column, a change's menu, or a file of tests unfolded",
+                "in the outline, read from there (a file left out: shown in Diff); in the column, a change's menu",
             ),
-            key_row("] [", "the next page's section, the one before"),
+            key_row("] [", "the next chapter, the one before"),
+            key_row(
+                "t",
+                "in the outline, the test covering the chosen chapter (Go to its test in its menu too)",
+            ),
             key_row("tab", "between the outline and the column"),
-            key_row("h l", "along What runs, from the column"),
             key_row(
                 "v V",
                 "select lines of the column: y then copies their text",
             ),
-            key_row("gf", "the page being read in the file view"),
             key_row(
                 "/ ? n N w $",
                 "in the column, Vim's search and motions, with a cursor that has a column",
@@ -596,44 +560,10 @@ pub const KEYS: &[(&str, &[KeyRow])] = &[
         ],
     ),
     (
-        "M-d: the talk",
-        &[
-            key_row("- +", "zoom out and in: Gist, Flow, Steps, Code"),
-            key_row(
-                "← → [ ]",
-                "the slide before, the one after (from the gist, the first step)",
-            ),
-            key_row(
-                "h l",
-                "along the flow at Gist and Flow, a slide at a time at Steps and Code",
-            ),
-            key_row("j k", "a step down Flow's list, or scroll"),
-            key_row("↵", "a step's slide, or its change in the files"),
-            key_row("n", "a slide's notes: Decided, Instead and Watch"),
-            key_row("t", "the example's test, in the files"),
-            key_row("tab", "the zoom's switch, then the slides' dots"),
-        ],
-    ),
-    (
-        "M-d: the story's map",
-        &[
-            key_row(
-                "j k h l",
-                "down a level to what the page builds on, up to what needs it, across a level",
-            ),
-            key_row("↵", "read the chosen page in the story view"),
-            key_row("] [", "the next chapter's map, the one before"),
-            key_row(
-                "tab",
-                "the chapters' strip: h l between the chapters, ↵ on In the files only opens their files",
-            ),
-        ],
-    ),
-    (
         "M-d: the cover while the story is told",
         &[
             key_row("esc q", "show the diff now, without waiting for the story"),
-            key_row("t", "show Haiku's answer so far, or the pages again"),
+            key_row("t", "show Haiku's answer so far, or the chapters again"),
         ],
     ),
 ];
@@ -679,7 +609,7 @@ pub struct App {
     left: Totals,
     listed_files: usize,
     reading: Reading,
-    /// Indexes into the change's files, in the order shown (a page's alone).
+    /// Indexes into the change's files, in the order shown.
     order: Vec<usize>,
     /// The list's cursor (an index into `order`), the file it shows.
     at: usize,
@@ -740,9 +670,9 @@ pub struct App {
     view: usize,
     /// Haiku's order of the code by its paths, when no story is told.
     smart: HashMap<String, usize>,
-    /// The story shown, and the one told of the change (of its commits
-    /// alone, in a change running to the working tree, whose files not
-    /// committed yet the story shown adds in a last page).
+    /// The story shown, placed against the diff (place.rs), and the one
+    /// told of the change (of its commits alone, in a change running to
+    /// the working tree, its generated files left out).
     story: Option<Story>,
     told: Option<Story>,
     /// The key of the story asked for, and its number, so an answer to one
@@ -764,34 +694,24 @@ pub struct App {
     covered: bool,
     readied: usize,
     raw: bool,
-    /// The page shown as a page, and the file the whole diff showed.
-    alone: Option<usize>,
-    whole_at: Option<String>,
-    /// With a story told in chapters (reading.rs): which of the two
-    /// views is shown, the Story view's own state, and the sections read
-    /// (0 what changes, else a page).
+    /// With a story told (reading.rs): which of the two views is shown,
+    /// and the Story view's own state.
     mode: Mode,
     reader: Reader,
-    /// The map's own state (map.rs).
-    mapper: map::Mapper,
-    read: HashSet<usize>,
     /// The story asked next is Tell it again's, asked anew.
     retelling: bool,
     /// Where each thing of the Story view a click lands on was last
     /// drawn, and the one under the mouse.
     hits: Vec<(Hit, Rect)>,
-    /// The Talk view's own state (talk.rs).
-    talker: talk::Talker,
     lit: Option<Hit>,
     /// What of the Story view a press landed on that was already chosen,
     /// done once the mouse is let go with nothing dragged over, and
     /// where.
     open_on_up: Option<Hit>,
     up_at: (u16, u16),
-    /// The "also in page" line a press landed on, gone to once the
-    /// mouse is let go with nothing dragged over.
-    also_on_up: Option<(usize, Option<String>)>,
-    /// Where Files mode was left, for the way back from the Story view.
+    /// The test "Go to its test" in the menu goes to: its path and id.
+    test_to: Option<(String, String)>,
+    /// Where the Diff view was left, for the way back from the Story view.
     files_place: Option<Place_>,
     /// A message in a box over the screen, and when it was said.
     message: Option<(String, Instant)>,
@@ -988,19 +908,14 @@ impl App {
             covered: false,
             readied: 0,
             raw: false,
-            alone: None,
-            whole_at: None,
-            mode: Mode::Files,
+            mode: Mode::Diff,
             reader: Reader::default(),
-            mapper: map::Mapper::default(),
-            read: HashSet::new(),
             retelling: false,
             hits: Vec::new(),
-            talker: talk::Talker::default(),
             lit: None,
             open_on_up: None,
             up_at: (0, 0),
-            also_on_up: None,
+            test_to: None,
             files_place: None,
             message: None,
             pending: None,
@@ -1338,44 +1253,25 @@ impl App {
         self.closed
     }
 
-    /// The story the list shows: the one told (`told`), and, in a change
-    /// running to the working tree with files not committed yet, those
-    /// files in a last page of their own (`story::with_uncommitted`),
-    /// the commits in a "Committed" page before it when they have no
-    /// story, as diffview.lua's `show_story` showed them. A page the story
-    /// no longer has goes back to the whole diff.
+    /// The story shown: the one told (`told`, of the committed part, its
+    /// generated files left out) placed against the diff M-d shows, what
+    /// isn't committed yet included (place.rs).
     fn show_story(&mut self, told: Option<Story>) {
-        self.story = match &self.change {
-            Some(change) if self.opts.story => {
-                let (dirty, committed) = uncommitted_orders(change);
-                if dirty.is_empty() {
-                    told.clone()
-                } else {
-                    Some(story::with_uncommitted(told.as_ref(), &dirty, &committed))
-                }
-            }
-            _ => told.clone(),
+        self.story = match (&self.change, &told) {
+            (Some(change), Some(told)) if self.opts.story => Some(place::place(told, change)),
+            _ => None,
         };
         self.told = told;
         // The column is laid out from the story: again for this one.
         self.reader.target = None;
         self.relay();
-        if self
-            .alone
-            .is_some_and(|p| self.story.as_ref().is_none_or(|s| p > s.pages.len()))
-        {
-            self.alone = None;
-            self.whole_at = None;
-            self.lines.clear();
-        }
     }
 
-    /// No story in chapters, and none coming (the change read again has no
-    /// story, or one that is told as a list): the files as they were left
-    /// before the Story view took their place. One still being told keeps
-    /// the view.
+    /// No story, and none coming: the Diff view as it was left before the
+    /// Story view took its place. One still being told keeps the view.
     fn settle_mode(&mut self) -> bool {
-        let falls = !self.mapped() && self.mode != Mode::Files && self.telling != Telling::Waiting;
+        let falls =
+            !self.has_story_view() && self.mode != Mode::Diff && self.telling != Telling::Waiting;
         if falls {
             self.files_again();
         }
@@ -1440,9 +1336,7 @@ impl App {
             .retain(|(commit, _), _| commit != git::INDEX && commit != git::WORK_TREE);
         self.lines.clear();
         self.visual = None;
-        // In the shape the open story was asked in, so a setting changed
-        // since reads no unchanged story as another.
-        let (key, _) = story::key_of_shaped(change.told_part(), self.opts.map);
+        let (key, _) = story::key_of(change.told_part());
         self.totals = Totals::of(&change.entries);
         // The header's words for the repository, worked out here rather
         // than as it draws.
@@ -1465,14 +1359,11 @@ impl App {
                 self.teller.stop();
                 self.teller = Teller::default();
             }
-            // The story to come is another one, whose pages aren't
-            // this one's by number: the Story view starts again on it.
-            if self.mode != Mode::Files {
-                self.alone = None;
-                self.whole_at = None;
+            // The story to come is another one: the Story view starts
+            // again on it.
+            if self.mode != Mode::Diff {
                 self.reader = Reader::default();
             }
-            self.forget_alone();
             self.show_story(None);
             self.ask_story(false);
             // The files where they were left: nothing of the page's
@@ -1524,53 +1415,9 @@ impl App {
         self.order.get(self.at).and_then(|&i| self.entry(i))
     }
 
-    /// The files the list may show: the page's, else all of them.
+    /// The files the list may show: all of them.
     fn listable(&self) -> Vec<usize> {
-        let entries = self.entries();
-        let page: Option<HashSet<&str>> = self.alone.and_then(|p| {
-            self.story
-                .as_ref()
-                .and_then(|s| s.pages.get(p - 1))
-                .map(|c| c.touches.iter().map(String::as_str).collect())
-        });
-        // A file listed twice (staged, and changed since) is on the page
-        // by the diff its hunks there are from; one with no hunk of the
-        // story's (binary, renamed) by its path alone.
-        let of_alone = |entry: &Entry| -> bool {
-            // A story told as a list lists a page's files by their path,
-            // as it did.
-            if !self.mapped() {
-                return true;
-            }
-            let (Some(page), Some(story), Some(run)) =
-                (self.alone, &self.story, self.run_of(entry))
-            else {
-                return true;
-            };
-            let hunks: Vec<&story::HunkNote> = story
-                .hunks
-                .get(&entry.path)
-                .map(Vec::as_slice)
-                .unwrap_or(&[])
-                .iter()
-                .filter(|h| {
-                    h.page == page || story.repeats.get(&h.id).is_some_and(|c| c.contains(&page))
-                })
-                .collect();
-            // An entry whose diff has no hunk of the file's at all (a
-            // staged rename beside an unstaged edit) by its path.
-            let own_run = story
-                .hunks
-                .get(&entry.path)
-                .is_some_and(|all| all.iter().any(|h| h.run == run));
-            hunks.is_empty() || !own_run || hunks.iter().any(|h| h.run == run)
-        };
-        (0..entries.len())
-            .filter(|&i| {
-                page.as_ref()
-                    .is_none_or(|p| p.contains(entries[i].path.as_str()) && of_alone(&entries[i]))
-            })
-            .collect()
+        (0..self.entries().len()).collect()
     }
 
     /// The files in the order known now, those the path filter leaves,
@@ -1591,16 +1438,15 @@ impl App {
             .filter(|&i| path_matches(&self.path_filter, &self.entries()[i].path))
             .collect();
         let entries = self.entries().to_vec();
-        let story = self.story.as_ref();
         let smart = &self.smart;
         let by_order = self.opts.order;
         let apart = self.not_committed_apart();
+        let made = |p: &str| self.is_generated(p);
         order.sort_by(|&a, &b| {
             let (pa, pb) = (&entries[a].path, &entries[b].path);
             // Generated files stay the order's last, after what isn't
-            // committed yet, so they keep one GENERATED, LAST label; with
-            // a story, nothing is apart and its pages place them.
-            let generated = |p: &String| !apart.is_empty() && by_order && order::generated(p);
+            // committed yet, so they keep one GENERATED, LAST label.
+            let generated = |p: &String| by_order && made(p);
             let last = |p: &String| apart.contains(p.as_str());
             entries[a]
                 .section
@@ -1609,7 +1455,7 @@ impl App {
                 .then_with(|| last(pa).cmp(&last(pb)))
                 .then_with(|| {
                     if by_order {
-                        order::reading_order(pa, pb, story, smart)
+                        order::reading_order(pa, pb, smart, &made)
                     } else {
                         order::alphabetical(pa, pb)
                     }
@@ -1632,11 +1478,7 @@ impl App {
 
     /// The first file someone wrote, else the first.
     fn pick_first(&mut self) {
-        let first = self
-            .order
-            .iter()
-            .position(|&i| !order::generated(&self.entries()[i].path))
-            .unwrap_or(0);
+        let first = self.first_written();
         self.show_at(first);
     }
 
@@ -1653,8 +1495,8 @@ impl App {
     }
 
     /// The story asked for, under the cover (with `cover`), unless there is
-    /// none to tell: two files of someone's at least, since generated files
-    /// go last whatever is said. In a change running to the working tree it
+    /// none to tell (`story::worth_telling`): its generated files left out,
+    /// decided once here, so their hunks never reach the model. In a change running to the working tree it
     /// is its commits' story, the one told ahead, found under the same key;
     /// with nothing committed there is none to wait for, only the files not
     /// committed yet in their page.
@@ -1664,13 +1506,9 @@ impl App {
             return;
         };
         let told = change.told_part();
-        // One shape for the key, the prompt, the parse and the view that
-        // shows what comes: the diff's own, as it opened or as Tell it
-        // again last read it.
-        let map = self.opts.map;
-        let (key, paths) = story::key_of_shaped(told, map);
-        let entries = story_entries(told);
-        let (diffs, hunks) = story::split(&told.runs());
+        let (key, paths) = story::key_of(told);
+        let (entries, diffs, hunks) = story::told_of(told);
+        let worth = story::worth_telling(told);
         // Made from the told part each time, so a retell's plan read anew
         // goes into it.
         let commits = story::commits(&told.raw_commits);
@@ -1701,15 +1539,11 @@ impl App {
         }
         if nothing_committed {
             self.telling = Telling::Untold("nothing is committed yet".into());
+            self.ask_order();
             return;
         }
-        let written = paths.iter().filter(|p| !order::generated(p)).count();
-        if paths.len() < 2 || written == 0 {
-            self.telling = Telling::Untold(if paths.len() < 2 {
-                "it changes only one file".into()
-            } else {
-                "it changes only generated files".into()
-            });
+        if let Err(why) = worth {
+            self.telling = Telling::Untold(why.into());
             return;
         }
         // A file still in conflict has no story, its markers no change of
@@ -1737,11 +1571,11 @@ impl App {
             key,
             input,
             paths,
+            files: diffs,
             hunks,
             model: model.into(),
             plan: !context.is_empty(),
             fresh: std::mem::take(&mut self.retelling),
-            map,
         };
         let teller = self.teller.clone();
         let tx = self.tx.clone();
@@ -1754,7 +1588,7 @@ impl App {
 
     /// The menu's Tell it again: the story kept forgotten and told anew
     /// under the cover, by the model the diff_story_model setting names
-    /// now, the pages read before forgotten with it. The settings and the
+    /// now. The settings and the
     /// tab's plan are read again, and what is sent made anew from them, so
     /// a model or a plan turned off since the diff opened counts.
     pub(super) fn tell_again(&mut self) {
@@ -1771,24 +1605,10 @@ impl App {
                 "No story is told: Settings' \"Diff told as a story\" (diff_story) or \"Files in reading order\" (diff_order) is off now.",
             );
         }
-        // The shape it is told in, from the settings read fresh above, so
-        // the view showing it agrees with what is asked.
-        self.opts.map = self.opts.story && settings::is_on("diff_story_map");
-        self.opts.talk = self.opts.map && settings::is_on("diff_story_talk");
-        // Both ways it may be told, so a setting changed since the story
-        // was told finds no other kept in its place.
         tell::forget(&key);
-        if let Some(change) = &self.change {
-            for kept in story::keys_of(change.told_part()) {
-                tell::forget(&kept);
-            }
-        }
         self.retelling = true;
-        self.read.clear();
         self.reader = Reader::default();
-        self.forget_alone();
         self.show_story(None);
-        // A page shown alone is let go: the whole list again meanwhile.
         self.lines.clear();
         self.sort();
         let at = self.at.min(self.order.len().saturating_sub(1));
@@ -1829,14 +1649,13 @@ impl App {
         });
     }
 
-    /// The story is told: the list in its order, headed by its pages.
+    /// The story is told: placed against the diff, the Story view beside.
     pub fn told(&mut self, story: Story) {
         self.told_now(story);
         self.read_view();
     }
 
-    fn told_now(&mut self, mut story: Story) {
-        self.check_example(&mut story);
+    fn told_now(&mut self, story: Story) {
         if let Some(missed) = story::missed_text(&story) {
             self.say(format!("{missed}."));
         }
@@ -1845,6 +1664,8 @@ impl App {
         self.cover = None;
         self.ready();
         self.enter_story();
+        // Haiku's order is for a diff with no story told.
+        self.smart = Default::default();
         self.sort();
         if !self.moved {
             self.pick_first();
@@ -2010,13 +1831,8 @@ impl App {
 
     /// The diff area's columns, and each side's.
     fn diff_area(&self) -> Rect {
-        // The Story view's outline is where the list is; the map takes
-        // the whole width.
-        let x = if self.on_map() || self.on_talk() {
-            0
-        } else {
-            self.list_cols() + 1
-        };
+        // The Story view's outline is where the list is.
+        let x = self.list_cols() + 1;
         let bottom = u16::from(self.has_footer());
         Rect::new(
             x,
@@ -2061,10 +1877,9 @@ impl App {
         }
     }
 
-    /// The rows over the diff's text: the page's heading,
-    /// then the bar.
+    /// The rows over the diff's text: the bar.
     fn head_height(&self) -> usize {
-        self.page_head(self.diff_area().width as usize).len() + 1
+        1
     }
 
     /// The rows the diff's text takes, below the page's heading and the
@@ -2147,12 +1962,6 @@ impl App {
         self.change.as_ref().is_some_and(|c| c.dirty(&entry.path))
     }
 
-    /// The page a file is shown under: the page's, else its own.
-    fn home(&self, path: &str) -> Option<usize> {
-        self.alone
-            .or_else(|| self.story.as_ref().and_then(|s| s.page.get(path).copied()))
-    }
-
     /// The shown file's screen lines, laid out for the sides' widths.
     fn screen_lines(&mut self) -> &[Line] {
         self.lines_of(self.at)
@@ -2186,18 +1995,7 @@ impl App {
         let Some(s) = self.files.get(&entry.key()) else {
             return Vec::new();
         };
-        // A file changed since its commits has its hunks at lines the
-        // working tree may have moved: one it shows from another page
-        // is said at the file's head, where it can still be gone to.
         let mut head: Vec<Line> = Vec::new();
-        if self.opts.notes
-            && self.changed_since(entry)
-            && let Some(story) = &self.story
-        {
-            for home in self.also_any(&entry.path, self.run_of(entry)) {
-                head.push(self.also_line(story, &entry.path, home, None));
-            }
-        }
         // In the one scroll a binary file says so in its place.
         if s.binary {
             let faint = Tone::Faint.style(&self.theme());
@@ -2214,144 +2012,13 @@ impl App {
             head.push(Line::Card(vec![Span::styled(" An empty file.", faint)]));
             return head;
         }
-        // Each note is a card under the hunk's last line. A file changed
-        // since its commits has none: its story's hunks are at the
-        // committed lines, which the working tree may have moved. A hunk
-        // shown from another page gets a line over its first row instead,
-        // on the side it changes: the new, or the old for lines only taken
-        // out.
-        let mut notes: HashMap<(bool, usize), Vec<Line>> = HashMap::new();
-        // Each card with the last line of each side its hunk has, both
-        // to be passed before the card goes in.
-        let mut cards: Vec<WaitingCard> = Vec::new();
-        if self.opts.notes
-            && !self.changed_since(entry)
-            && let Some(story) = &self.story
-            && let Some(home) = self.home(&entry.path)
-        {
-            let run = self.run_of(entry);
-            for hunk in story
-                .hunks
-                .get(&entry.path)
-                .map(Vec::as_slice)
-                .unwrap_or(&[])
-                .iter()
-                .filter(|h| run.is_none_or(|r| h.run == r))
-            {
-                let new_side = match s.alone {
-                    Some(side) => side,
-                    None => hunk.new_count != 0,
-                };
-                let (first, count) = if new_side {
-                    (hunk.new_start, hunk.new_count)
-                } else {
-                    (hunk.old_start, hunk.old_count)
-                };
-                // A hunk shown here from another page, which this one
-                // can't be read without: a line over it saying where its
-                // home is, its note left there.
-                if hunk.page != home
-                    && story
-                        .repeats
-                        .get(&hunk.id)
-                        .is_some_and(|shown| shown.contains(&home))
-                {
-                    // Over the hunk's earliest row as drawn, on either side.
-                    let within = |line: Option<usize>, start: usize, span: usize| {
-                        line.is_some_and(|l| l + 1 >= start && l + 1 < start + span.max(1))
-                    };
-                    let row = s.rows.iter().find(|r| {
-                        within(r.old, hunk.old_start, hunk.old_count)
-                            || within(r.new, hunk.new_start, hunk.new_count)
-                    });
-                    let key = match row {
-                        Some(r) => match (r.old, r.new) {
-                            (Some(o), _) => (false, o),
-                            (None, Some(n)) => (true, n),
-                            (None, None) => (new_side, first.max(1) - 1),
-                        },
-                        None => {
-                            let line = (if count == 0 { first + 1 } else { first }).max(1);
-                            (new_side, line - 1)
-                        }
-                    };
-                    notes.entry(key).or_default().push(self.also_line(
-                        story,
-                        &entry.path,
-                        hunk.page,
-                        Some(hunk.id.clone()),
-                    ));
-                    continue;
-                }
-                // A card under the hunk, after the last line of each side
-                // it has, which a replacement can leave on different rows.
-                let mut ends = Vec::new();
-                for (side, start, span) in [
-                    (false, hunk.old_start, hunk.old_count),
-                    (true, hunk.new_start, hunk.new_count),
-                ] {
-                    let shown = match s.alone {
-                        Some(alone) => alone == side,
-                        None => true,
-                    };
-                    if shown && span > 0 {
-                        ends.push((side, (start + span - 1).max(1) - 1));
-                    }
-                }
-                if ends.is_empty() {
-                    ends.push((new_side, (first.max(1)) - 1));
-                }
-                if let Some(card) = self.note_card(story, hunk, home, ow, nw) {
-                    cards.push((ends, card));
-                }
-            }
-        }
         let mut out = Vec::new();
         out.append(&mut head);
-        let put_notes = |out: &mut Vec<Line>,
-                         key: (bool, usize),
-                         notes: &mut HashMap<(bool, usize), Vec<Line>>| {
-            if let Some(lines) = notes.remove(&key) {
-                out.extend(lines);
-            }
-        };
-        let put_cards = |out: &mut Vec<Line>, row: &sides::Row, cards: &mut Vec<WaitingCard>| {
-            let passed = [row.old.map(|o| (false, o)), row.new.map(|n| (true, n))];
-            for (ends, _) in cards.iter_mut() {
-                ends.retain(|e| !passed.contains(&Some(*e)));
-            }
-            let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(cards)
-                .into_iter()
-                .partition(|(ends, _)| ends.is_empty());
-            *cards = waiting;
-            for (_, lines) in done {
-                out.extend(lines);
-            }
-        };
         for item in sides::items(&s.rows, &s.opened, s.all_open || s.alone.is_some()) {
             match item {
-                Item::Fold { first, count } => {
-                    for row in &s.rows[first..first + count] {
-                        if let Some(o) = row.old {
-                            put_notes(&mut out, (false, o), &mut notes);
-                        }
-                        if let Some(n) = row.new {
-                            put_notes(&mut out, (true, n), &mut notes);
-                        }
-                    }
-                    out.push(Line::Fold { first, count });
-                    for row in &s.rows[first..first + count] {
-                        put_cards(&mut out, row, &mut cards);
-                    }
-                }
+                Item::Fold { first, count } => out.push(Line::Fold { first, count }),
                 Item::Row(r) => {
                     let row = &s.rows[r];
-                    if let Some(o) = row.old {
-                        put_notes(&mut out, (false, o), &mut notes);
-                    }
-                    if let Some(n) = row.new {
-                        put_notes(&mut out, (true, n), &mut notes);
-                    }
                     let old_pieces = row
                         .old
                         .map(|o| sides::wrap(&s.old[o], (ow - s.gutter(ow)).max(1)))
@@ -2383,13 +2050,8 @@ impl App {
                             new: cell(row.new, &new_pieces),
                         });
                     }
-                    put_cards(&mut out, row, &mut cards);
                 }
             }
-        }
-        // A card whose line the file doesn't reach goes at its end.
-        for (_, lines) in cards {
-            out.extend(lines);
         }
         out
     }
@@ -2401,61 +2063,6 @@ impl App {
         } else {
             switchboard_ui::Theme::DARK
         }
-    }
-
-    /// A hunk's note as UX 2.0 draws it: a card across both sides, titled
-    /// "✎ Note", or with the page's number and title for a hunk of
-    /// another page than `home`; `None` for a hunk of its home page
-    /// with no note.
-    fn note_card(
-        &self,
-        story: &Story,
-        hunk: &story::HunkNote,
-        home: usize,
-        ow: usize,
-        nw: usize,
-    ) -> Option<Vec<Line>> {
-        let other = (hunk.page != home)
-            .then(|| story.pages.get(hunk.page.wrapping_sub(1)))
-            .flatten();
-        if hunk.note.is_empty() && other.is_none() {
-            return None;
-        }
-        let theme = self.theme();
-        let title = match other {
-            // Numbered among the pages told, as the headings count them;
-            // the generated files' and what isn't committed by name alone.
-            Some(page) if hunk.page <= self.told_pages() => vec![
-                Span::styled(
-                    if story.chapters.is_empty() {
-                        format!("{}/{}", hunk.page, self.told_pages())
-                    } else {
-                        story::page_of(story, hunk.page, story::chapter_of(story, home))
-                    },
-                    Tone::Accent.bold(&theme),
-                ),
-                Span::styled(format!(" {}", page.title), Tone::Text.bold(&theme)),
-            ],
-            Some(page) => vec![Span::styled(page.title.clone(), Tone::Text.bold(&theme))],
-            None => vec![
-                kit::mark(kit::Mark::Note, 0, &theme),
-                Span::styled(" Note", Tone::Text.bold(&theme)),
-            ],
-        };
-        let cols = if ow > 0 && nw > 0 {
-            ow + nw + 1
-        } else {
-            ow + nw
-        };
-        let inside: Vec<Vec<Span<'static>>> =
-            switchboard_ui::draw::wrap(&hunk.note, cols.saturating_sub(4).max(10))
-                .into_iter()
-                .filter(|l| !l.is_empty())
-                .map(|l| vec![Span::styled(l, Tone::Text.style(&theme))])
-                .collect();
-        let edge = kit::card_edge(false, None, &theme);
-        let rows = kit::card(cols, inside.len() + 2, title, Vec::new(), &inside, edge);
-        Some(rows.into_iter().map(Line::Card).collect())
     }
 
     /// Opens the shown file at its first change, the cursor on the first
@@ -2672,8 +2279,8 @@ impl App {
         // A refreshed story still being told moves no focus among files out
         // of sight.
         if alt_arrow(&key).is_some()
-            && self.mode != Mode::Files
-            && !self.mapped()
+            && self.mode != Mode::Diff
+            && !self.has_story_view()
             && self.telling == Telling::Waiting
         {
             return Act::Same;
@@ -2720,7 +2327,7 @@ impl App {
                     self.cover = None;
                     // Told again from the Story view: the files now, as the
                     // cover says, while the story is told.
-                    if self.mode != Mode::Files && !self.mapped() {
+                    if self.mode != Mode::Diff && !self.has_story_view() {
                         self.files_again();
                     }
                     Act::Redraw
@@ -2754,10 +2361,10 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // While a refreshed story is told, its place takes only closing and
         // g f, back to the files: nothing acts on files out of sight.
-        if self.mode != Mode::Files && !self.mapped() && self.telling == Telling::Waiting {
+        if self.mode != Mode::Diff && !self.has_story_view() && self.telling == Telling::Waiting {
             return match (self.pending.take(), key.code) {
                 (Some('g'), KeyCode::Char('f')) => {
-                    self.show_files(false);
+                    self.show_files();
                     Act::Redraw
                 }
                 (None, KeyCode::Char('g')) => {
@@ -2790,18 +2397,6 @@ impl App {
         }
         let counted = self.count.is_some();
         let count = self.count.take().unwrap_or(1).max(1);
-        // The talk has the keys while it is on the screen.
-        if self.on_talk()
-            && let Some(act) = self.talk_key(key)
-        {
-            return act;
-        }
-        // The map has the keys while it is on the screen.
-        if self.on_map()
-            && let Some(act) = self.map_key(key)
-        {
-            return act;
-        }
         // The Story view has the keys while it is on the screen.
         if self.on_story()
             && let Some(act) = self.story_key(key, count, counted)
@@ -2868,15 +2463,13 @@ impl App {
             }
             KeyCode::Char('d') if ctrl && list => self.move_list((page / 2) as isize),
             KeyCode::Char('u') if ctrl && list => self.move_list(-((page / 2) as isize)),
+            KeyCode::Char('t') if list && key.modifiers.is_empty() => self.test_key(),
             KeyCode::Enter | KeyCode::Char('l' | 'o') | KeyCode::Right if list => {
                 self.focus = self.main_side();
             }
             KeyCode::Char('e') if ctrl => self.scroll_diff(count, true),
             KeyCode::Char('y') if ctrl => self.scroll_diff(count, false),
-            KeyCode::Enter => match self.also_under() {
-                Some((page, hunk)) => self.go_to_also(page, hunk),
-                None => self.open_fold(),
-            },
+            KeyCode::Enter => self.open_fold(),
             KeyCode::Left => {
                 self.focus = match self.focus {
                     Focus::New if self.side_widths().0 > 0 => Focus::Old,
@@ -2929,21 +2522,6 @@ impl App {
         };
         let counted = self.count.is_some();
         let count = self.count.take().unwrap_or(1);
-        // The map has no file or line under a cursor: its pairs are the
-        // views' and the story's copy.
-        if self.on_map() || self.on_talk() {
-            match (first, c) {
-                ('g', 't') => self.open_talk_view(),
-                ('g', 'm') if self.on_talk() => self.open_map_view(),
-                ('g', 'g') if self.on_talk() => self.talker.top = 0,
-                ('g', 'f') => self.show_files(false),
-                ('g', 's') => self.open_story_view(),
-                ('y', 'S') => self.copy_story(),
-                ('w', dir @ ('h' | 'j' | 'k' | 'l')) => self.beside(dir),
-                _ => {}
-            }
-            return Act::Redraw;
-        }
         // The Story view has pairs of its own, and no file under a cursor.
         if self.on_story() {
             // The count typed before the pair, for gg in the column.
@@ -2954,10 +2532,6 @@ impl App {
             return Act::Redraw;
         }
         match (first, c) {
-            ('g', 't') => self.open_talk_view(),
-            ('g', 'm') => self.open_map_view(),
-            ('g', 's') => self.open_story_view(),
-            ('g', 'f') => self.show_files(false),
             ('y', 'p') => self.copy_path(),
             ('y', 'l') => self.copy_link(),
             ('y', 'S') => self.copy_story(),
@@ -2967,16 +2541,13 @@ impl App {
             }
             ('g', 'd') if self.focus != Focus::List => self.go_to_name(true),
             ('g', 'r') if self.focus != Focus::List => self.go_to_name(false),
-            (']', 'c') if self.focus == Focus::List && self.mapped() => self.chapter_jump(1),
-            ('[', 'c') if self.focus == Focus::List && self.mapped() => self.chapter_jump(-1),
-            (']', 'c') if self.focus == Focus::List => self.page_jump(1),
-            ('[', 'c') if self.focus == Focus::List => self.page_jump(-1),
+            ('g', 's') => self.open_story_view(),
             (']', 'c') => self.change_jump(count, true),
             ('[', 'c') => self.change_jump(count, false),
             (']', 'f') => self.file_jump(count as isize),
             ('[', 'f') => self.file_jump(-(count as isize)),
-            (']', 'p') => self.turn_alone(1),
-            ('[', 'p') => self.turn_alone(-1),
+            (']', 'p') => self.step_commits(1),
+            ('[', 'p') => self.step_commits(-1),
             ('z', 'o' | 'a' | 'v') => self.open_fold(),
             ('z', 'R') => self.all_folds(true),
             ('z', 'M') => self.all_folds(false),
@@ -3562,7 +3133,7 @@ impl App {
         (self.diff_area().height - self.list_pinned().min(self.diff_area().height)) as usize
     }
 
-    // ── The story's pages ──────────────────────────────────────────────
+    // ── The story ───────────────────────────────────────────────────────
 
     /// Why there is no story to move through, said.
     fn no_story(&mut self) {
@@ -3572,8 +3143,7 @@ impl App {
         } else if !self.opts.story {
             "No story for this diff: diff stories are off in Settings (diff_story).".to_string()
         } else if self.telling == Telling::Waiting {
-            "The story is still being told.\n]p and ]c move through its pages once it is."
-                .to_string()
+            "The story is still being told.\nThe Story view shows it once it is.".to_string()
         } else {
             let why = match &self.telling {
                 Telling::Untold(why) => why.clone(),
@@ -3585,7 +3155,8 @@ impl App {
     }
 
     /// The list's rows: its heading, the spinner while the story is told,
-    /// each page's heading over its first file, and the files.
+    /// and the files in reading order, what isn't committed yet and the
+    /// generated files each under a label of their own.
     fn list_rows(&self) -> Vec<ListRow> {
         let first = self
             .order
@@ -3609,84 +3180,29 @@ impl App {
                 StoryLook::Comment,
             ));
         }
-        let starts = self.starts();
         let apart = self.not_committed_apart();
-        // The chapter whose pages are listed last, in a story told in chapters.
-        // A chapter's staged copy is a group of its own, as ]c walks them.
-        let mut listed_chapter: Option<(Section, Option<usize>)> = None;
+        let generated = |k: usize| {
+            self.order
+                .get(k)
+                .and_then(|&j| self.entry(j))
+                .is_some_and(|e| self.opts.order && self.is_generated(&e.path))
+        };
         for (k, &i) in self.order.iter().enumerate() {
+            let Some(e) = self.entry(i) else {
+                continue;
+            };
+            let before = k
+                .checked_sub(1)
+                .and_then(|j| self.order.get(j))
+                .and_then(|&j| self.entry(j));
             // A working tree's staged changes under a heading of their own.
-            if let Some(e) = self.entry(i)
-                && e.section != first
-                && k > 0
-                && self
-                    .order
-                    .get(k - 1)
-                    .and_then(|&j| self.entry(j))
-                    .map(|p| p.section)
-                    != Some(e.section)
-            {
+            if e.section != first && k > 0 && before.map(|p| p.section) != Some(e.section) {
                 rows.push(ListRow::Header(e.section));
             }
-            if let (Some(story), Some(path)) = (&self.story, self.entry(i).map(|e| &e.path))
-                && starts[k]
-                && let Some(&n) = story.page.get(path)
-            {
-                // Each chapter's pages under the chapter, and the pages no
-                // chapter holds under In the files only, in either layout.
-                let chapter_row = self.told_map().and_then(|map| {
-                    let chapter = story::chapter_of(map, n);
-                    let section = self.entry(i).map(|e| e.section);
-                    let group = section.map(|s| (s, chapter));
-                    (listed_chapter != group).then_some((map, chapter, group))
-                });
-                // A page's number and title, the why going over the diff;
-                // what isn't committed yet under a label of its own in the
-                // needs tone.
-                if k > 0 {
-                    rows.push(ListRow::Blank);
-                }
-                if let Some((map, chapter, group)) = chapter_row {
-                    listed_chapter = group;
-                    rows.push(match chapter {
-                        Some(c) => ListRow::Chapter(c),
-                        None => ListRow::Label(
-                            FILES_ONLY.into(),
-                            Tone::Dim,
-                            Some(self.files_only(map).1),
-                        ),
-                    });
-                }
-                if self.uncommitted_page() == Some(n) {
-                    let files = self
-                        .order
-                        .iter()
-                        .filter(|&&j| {
-                            self.entry(j)
-                                .is_some_and(|e| story.page.get(&e.path) == Some(&n))
-                        })
-                        .count();
-                    rows.push(ListRow::Label(
-                        story::NOT_COMMITTED.into(),
-                        Tone::Needs,
-                        Some(files),
-                    ));
-                } else if self.generated_page() == Some(n) {
-                    rows.push(ListRow::Label(GENERATED_LAST.into(), Tone::Dim, None));
-                } else {
-                    rows.push(ListRow::Page(n));
-                }
-            }
-            // Without a story, what only the working tree changes under a
-            // label of its own in the needs tone, after the commits' files.
-            if let Some(e) = self.entry(i)
-                && apart.contains(e.path.as_str())
-                && !(k > 0
-                    && self
-                        .order
-                        .get(k - 1)
-                        .and_then(|&j| self.entry(j))
-                        .is_some_and(|p| apart.contains(p.path.as_str())))
+            // What only the working tree changes under a label of its own
+            // in the needs tone, after the commits' files.
+            if apart.contains(e.path.as_str())
+                && !before.is_some_and(|p| apart.contains(p.path.as_str()))
             {
                 if k > 0 {
                     rows.push(ListRow::Blank);
@@ -3700,26 +3216,14 @@ impl App {
                     })
                     .count();
                 rows.push(ListRow::Label(
-                    story::NOT_COMMITTED.into(),
+                    NOT_COMMITTED.into(),
                     Tone::Needs,
                     Some(files),
                 ));
             }
             // The generated files the order puts last under a label saying
             // so.
-            if let Some(e) = self.entry(i)
-                && order::generated(&e.path)
-                && self
-                    .story
-                    .as_ref()
-                    .is_none_or(|s| !s.page.contains_key(&e.path))
-                && !(k > 0
-                    && self
-                        .order
-                        .get(k - 1)
-                        .and_then(|&j| self.entry(j))
-                        .is_some_and(|p| order::generated(&p.path)))
-            {
+            if generated(k) && !(k > 0 && generated(k - 1)) {
                 if k > 0 {
                     rows.push(ListRow::Blank);
                 }
@@ -3748,15 +3252,14 @@ impl App {
     }
 
     /// The files only the working tree changes, which the list puts last
-    /// under "Not committed yet" while no story is told (a story puts them
-    /// in a last page of that name); a file the commits change too
-    /// stays among theirs, marked ●, and so does a generated file among
-    /// the generated ones, last.
+    /// under "Not committed yet"; a file the commits change too stays
+    /// among theirs, marked ●, and so does a generated file among the
+    /// generated ones, last.
     pub(super) fn not_committed_apart(&self) -> HashSet<&str> {
         let Some(u) = self.change.as_ref().and_then(|c| c.uncommitted.as_ref()) else {
             return HashSet::new();
         };
-        if self.story.is_some() || self.title.is_some() {
+        if self.title.is_some() {
             return HashSet::new();
         }
         let committed: HashSet<&str> = u
@@ -3768,144 +3271,30 @@ impl App {
         u.dirty
             .iter()
             .map(String::as_str)
-            .filter(|p| !committed.contains(p) && !order::generated(p))
+            .filter(|p| !committed.contains(p) && !self.is_generated(p))
             .collect()
     }
 
-    /// The story's last page when it holds what isn't committed yet,
-    /// which UX 2.0 sets apart from the pages Haiku told.
-    fn uncommitted_page(&self) -> Option<usize> {
-        let story = self.story.as_ref()?;
-        let last = story.pages.last()?;
-        (self.change.as_ref().is_some_and(Change::to_work_tree)
-            && last.title == story::NOT_COMMITTED
-            && last.why.is_empty())
-        .then_some(story.pages.len())
-    }
-
-    /// The page the story made of generated files, which UX 2.0 draws
-    /// as their label rather than as a page told.
-    fn generated_page(&self) -> Option<usize> {
-        let story = self.story.as_ref()?;
-        story
-            .pages
-            .iter()
-            .position(|c| c.title == story::GENERATED && c.why == story::GENERATED_WHY)
-            .map(|i| i + 1)
-    }
-
-    /// The story's pages but the ones of what isn't committed yet and of
-    /// generated files.
-    fn told_pages(&self) -> usize {
-        let all = self.story.as_ref().map_or(0, |s| s.pages.len());
-        all - usize::from(self.uncommitted_page().is_some())
-            - usize::from(self.generated_page().is_some())
-    }
-
-    /// Which of the list's files start a page.
-    fn starts(&self) -> Vec<bool> {
-        let rows: Vec<story::Row> = self
-            .order
-            .iter()
-            .map(|&i| story::Row {
-                page: self
-                    .story
-                    .as_ref()
-                    .and_then(|s| s.page.get(&self.entries()[i].path).copied()),
-                section: format!("{:?}", self.entries()[i].section),
-            })
-            .collect();
-        story::starts(&rows)
-    }
-
-    /// ]c and [c in the list: the next or the previous heading's file.
-    fn page_jump(&mut self, step: i32) {
-        if self.story.is_none() {
-            return self.no_story();
-        }
-        if self.order.is_empty() {
-            return self.say("The filter leaves no files.\n/ then esc clears it.");
-        }
-        let starts = self.starts();
-        match story::jump(&starts, self.at + 1, step) {
-            Some(to) => {
-                self.moved = true;
-                self.show_at(to - 1);
-            }
-            None if !self.path_filter.trim().is_empty() => {
-                let way = if step > 0 { "after" } else { "before" };
-                self.say(format!(
-                    "No page {way} this one has a file the filter leaves.\n/ then esc clears it."
-                ));
-            }
-            None => {}
-        }
-    }
-
-    /// ]p and [p: the story a page at a time, as if each were a commit
-    /// of its own, [p from the first going back to the whole diff.
-    fn turn_alone(&mut self, step: i32) {
+    /// ]p and [p: in a commit of the history, the next commit or the one
+    /// before; on the branch, its commits from the first, or from the last.
+    fn step_commits(&mut self, step: i32) {
         if self.in_history {
             self.wants = Some(Wants::Step(step));
             return;
         }
-        if !self.opts.pages_alone {
+        let Some(change) = &self.change else {
             return;
-        }
-        let Some(story) = &self.story else {
-            return self.no_story();
         };
-        let index = self.alone.unwrap_or(0) as i32 + step;
-        if index > story.pages.len() as i32 {
-            return;
+        if change.working() {
+            return self
+                .say("These are the working tree's changes: there are no commits to go through.");
         }
-        if index < 1 {
-            if self.alone.take().is_some() {
-                // Laid out for the page alone: again for the whole.
-                self.lines.clear();
-                self.sort();
-                let back = self.whole_at.take();
-                let at = back
-                    .and_then(|p| {
-                        self.order
-                            .iter()
-                            .position(|&i| self.entries()[i].key() == p)
-                    })
-                    .unwrap_or(0);
-                self.show_at(at);
-            }
-            return;
+        let commits = git::commits_between(&change.top, &change.left, &change.right);
+        if commits.is_empty() {
+            return self.say("No commits on this branch since its base.");
         }
-        self.open_alone(index as usize);
-    }
-
-    /// A page shown as a page of its own, on the first of its files
-    /// someone wrote.
-    fn open_alone(&mut self, index: usize) {
-        if self.alone.is_none() {
-            self.whole_at = self.current().map(Entry::key);
-        }
-        self.alone = Some(index);
-        // The list from its top, as a page of its own.
-        self.list_top = 0;
-        self.list_followed = None;
-        // Each file's notes name pages by the page's: laid out again.
-        self.lines.clear();
-        self.at = 0;
-        self.sort();
-        self.at = 0;
-        let first = self.first_written();
-        self.show_at(first);
-    }
-
-    /// The page the line under the diff's cursor says its hunk is also
-    /// in, when it is such a line.
-    fn also_under(&mut self) -> Option<(usize, Option<String>)> {
-        let cur = self.cur;
-        match self.screen_lines().get(cur) {
-            Some(Line::Also(page, hunk, _)) => Some((*page, hunk.clone())),
-            _ => None,
-        }
+        let at = if step > 0 { 0 } else { commits.len() - 1 };
+        self.show_commit(commits, at);
     }
 
     // ── The branch's commits one at a time ─────────────────────────────────
@@ -3934,7 +3323,7 @@ impl App {
 
     /// A commit of the history shown: a diff of its own, which reads the
     /// commit's change off the screen's thread and tells no story (a
-    /// commit is the branch's story a page at a time already).
+    /// commit is the branch's story a step at a time already).
     fn show_commit(&mut self, commits: Vec<(String, String)>, at: usize) {
         let Some(top) = self.change.as_ref().map(|c| c.top.clone()) else {
             return;
@@ -3955,9 +3344,6 @@ impl App {
         });
         let opts = Options {
             story: false,
-            map: false,
-            talk: false,
-            pages_alone: false,
             progress: false,
             notes: false,
             haiku: false,
@@ -4146,9 +3532,9 @@ impl App {
             return self.say("No story told for this diff yet");
         };
         let text = story::markdown(story);
-        let n = story.pages.len();
+        let n = story.told();
         self.clip(&text);
-        self.say(format!("Copied the story as Markdown, {n} pages"));
+        self.say(format!("Copied the story as Markdown, {n} chapters"));
     }
 
     /// Text pasted: into the path filter being typed, and nowhere else.
@@ -4383,7 +3769,7 @@ impl App {
         // read and under the story's cover too; while a refreshed story is
         // told, whose place takes only closing, Close alone of its keys.
         let map_told =
-            self.mode != Mode::Files && !self.mapped() && self.telling == Telling::Waiting;
+            self.mode != Mode::Diff && !self.has_story_view() && self.telling == Telling::Waiting;
         if let Some(button) = self.hit(x, y) {
             let inert = map_told && matches!(button, Button::Bar(i) if self.bar_keys(i) != "q");
             return if inert { Pointer::Arrow } else { Pointer::Hand };
@@ -4399,9 +3785,8 @@ impl App {
         if self.bar_drag.is_some() || self.loading.is_some() || waiting || map_told {
             return Pointer::Arrow;
         }
-        // The Story view: a hand over an entry of the outline, a line of
-        // the column that does something and a step of What runs, which a
-        // click takes; the text's shape over the rest of the column.
+        // The Story view: a hand over an entry of the outline, and a line of
+        // the column that does something, which a click takes; the text's shape over the rest of the column.
         if self.hit_at(x, y).is_some() {
             return Pointer::Hand;
         }
@@ -4455,8 +3840,8 @@ impl App {
         let on_a_line = self.view == view && self.rows_from_view(k, t) == Some(row);
         let line = self.lines_of(k).get(t).filter(|_| on_a_line).cloned();
         match line {
-            // A fold opens, and an "also in chapter" line goes there.
-            Some(Line::Fold { .. } | Line::Also(..)) => Pointer::Hand,
+            // A fold opens.
+            Some(Line::Fold { .. }) => Pointer::Hand,
             Some(_) => Pointer::Text,
             None => Pointer::Arrow,
         }
@@ -4514,12 +3899,7 @@ impl App {
             }
             MouseEventKind::Up(MouseButton::Left) => {
                 let open = self.open_on_up.take().filter(|_| self.selection.is_none());
-                let also = self.also_on_up.take().filter(|_| self.selection.is_none());
                 let act = self.release_select();
-                if let Some((page, hunk)) = also {
-                    self.go_to_also(page, hunk);
-                    return Act::Redraw;
-                }
                 return match open {
                     Some(hit) => {
                         self.story_release(hit, self.up_at);
@@ -4544,40 +3924,14 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {}
             // The place of a refreshed story still being told takes no wheel.
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
-                if self.mode != Mode::Files
-                    && !self.mapped()
+                if self.mode != Mode::Diff
+                    && !self.has_story_view()
                     && self.telling == Telling::Waiting =>
             {
                 return Act::Same;
             }
-            // Sideways, Shift with the wheel or a trackpad's own: the
-            // talk's flow, the map and What runs where they are wider
-            // than their pane.
-            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => {
-                let right = m.kind == MouseEventKind::ScrollRight;
-                return if self.scroll_sideways(right, (x, y)) {
-                    Act::Redraw
-                } else {
-                    Act::Same
-                };
-            }
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
-                if m.modifiers.contains(KeyModifiers::SHIFT)
-                    && self.scroll_sideways(m.kind == MouseEventKind::ScrollDown, (x, y)) =>
-            {
-                return Act::Redraw;
-            }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
                 let down = m.kind == MouseEventKind::ScrollDown;
-                if self.on_talk() {
-                    self.talk_wheel(down);
-                    return Act::Redraw;
-                }
-                // Over the map, the wheel reads on from the goal down.
-                if self.on_map() {
-                    self.map_step(if down { 1 } else { -1 });
-                    return Act::Redraw;
-                }
                 // Over the Story view, the outline moves and the column scrolls.
                 if self.on_story() {
                     self.story_wheel(x, down);
@@ -4636,7 +3990,7 @@ impl App {
         // The cover, and the place of a refreshed story still being told,
         // take no click but the row's buttons: nothing out of sight is chosen.
         let map_told =
-            self.mode != Mode::Files && !self.mapped() && self.telling == Telling::Waiting;
+            self.mode != Mode::Diff && !self.has_story_view() && self.telling == Telling::Waiting;
         if self.loading.is_some()
             || (self.cover.is_some() && self.telling == Telling::Waiting)
             || map_told
@@ -4786,10 +4140,6 @@ impl App {
             if matches!(self.screen_lines().get(cur), Some(Line::Fold { .. })) {
                 self.open_fold();
             }
-            // Gone to as the mouse is let go, so a drag from it selects.
-            if let Some(also) = self.also_under() {
-                self.also_on_up = Some(also);
-            }
         }
         Act::Redraw
     }
@@ -4831,22 +4181,10 @@ impl App {
                     h.app.filtering = false;
                 }
                 self.focus = Focus::List;
-                // In the Story view ] and [ alone turn the pages: the page
-                // and chapter buttons do what their keys mean there.
-                if self.on_story() && matches!(keys, "]c" | "[c" | "]p" | "[p") {
-                    match keys {
-                        "]c" => self.chapter_step(1),
-                        "[c" => self.chapter_step(-1),
-                        "]p" if self.opts.pages_alone => self.page_step(1),
-                        "[p" if self.opts.pages_alone => self.page_step(-1),
-                        _ => {}
-                    }
+                // In the Story view the change buttons step the chapters.
+                if self.on_story() && matches!(keys, "]c" | "[c") {
+                    self.chapter_step(if keys == "]c" { 1 } else { -1 });
                     self.read_if_reading();
-                    return Act::Redraw;
-                }
-                // In the talk the page and chapter buttons turn the slides.
-                if self.on_talk() && matches!(keys, "]c" | "[c" | "]p" | "[p") {
-                    self.slide_step(if keys.starts_with(']') { 1 } else { -1 });
                     return Act::Redraw;
                 }
                 let mut act = Act::Same;
@@ -4890,26 +4228,6 @@ fn alt_arrow(key: &KeyEvent) -> Option<char> {
     }
 }
 
-/// A change's files as Haiku reads them: a working tree's file both staged
-/// and changed since is one file, as it was in diffview's story.
-fn story_entries(change: &Change) -> Vec<story::Entry> {
-    let mut entries: Vec<story::Entry> = Vec::new();
-    for e in &change.entries {
-        match entries.iter_mut().find(|s| s.path == e.path) {
-            Some(seen) => {
-                seen.additions += e.additions;
-                seen.deletions += e.deletions;
-            }
-            None => entries.push(story::Entry {
-                path: e.path.clone(),
-                additions: e.additions,
-                deletions: e.deletions,
-            }),
-        }
-    }
-    entries
-}
-
 /// In a change running to the working tree, the files it lists with
 /// changes not yet committed, and those its commits change, each in the
 /// kinds' order, then A to Z (diffview.lua's `look_uncommitted`); none in
@@ -4919,6 +4237,7 @@ pub fn uncommitted_orders(change: &Change) -> (Vec<String>, Vec<String>) {
         return (Vec::new(), Vec::new());
     };
     let none = HashMap::new();
+    let made = |p: &str| change.generated(p);
     let listed: HashSet<&str> = change.entries.iter().map(|e| e.path.as_str()).collect();
     let in_order = |paths: Vec<&String>| -> Vec<String> {
         let mut kept: Vec<String> = paths
@@ -4926,7 +4245,7 @@ pub fn uncommitted_orders(change: &Change) -> (Vec<String>, Vec<String>) {
             .filter(|p| listed.contains(p.as_str()))
             .cloned()
             .collect();
-        kept.sort_by(|a, b| order::reading_order(a, b, None, &none));
+        kept.sort_by(|a, b| order::reading_order(a, b, &none, &made));
         kept.dedup();
         kept
     };
@@ -5272,7 +4591,6 @@ mod tests {
         Options {
             order: true,
             story: true,
-            pages_alone: true,
             progress: true,
             notes: true,
             list_wide: false,
@@ -5287,8 +4605,6 @@ mod tests {
             clipboard: false,
             scroll_bars: false,
             alone: false,
-            map: true,
-            talk: false,
             keep: false,
             menu_mouse: true,
             pointer: false,
@@ -5349,6 +4665,7 @@ mod tests {
             staged: None,
             raw_commits: String::new(),
             uncommitted: None,
+            marked: Default::default(),
         });
         app
     }
@@ -5408,6 +4725,7 @@ mod tests {
             staged: None,
             raw_commits: String::new(),
             uncommitted: None,
+            marked: Default::default(),
         });
         app
     }
@@ -5629,10 +4947,8 @@ mod tests {
         // Over the diff.
         let bar = &shown[0];
         for label in [
-            "◀ Page",
-            "Page ▶",
-            "◀ Page",
-            "Page ▶",
+            "◀ Change",
+            "Change ▶",
             "Widen",
             "Copy link",
             "Refresh",
@@ -5648,7 +4964,7 @@ mod tests {
         );
         app.opts.key_help = false;
         assert!(!screen(&mut app)[0].contains("choose a file"));
-        // A click on Page ▶ presses ]c, which says why there is no story.
+        // A click on Change ▶ presses ]c, the next change.
         let (_, at) = *app.bar.iter().find(|(b, _)| *b == Button::Bar(1)).unwrap();
         let click = MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -5656,13 +4972,9 @@ mod tests {
             row: at.y,
             modifiers: KeyModifiers::NONE,
         };
-        app.mouse(click);
-        let said = app.message.take().map(|(t, _)| t).unwrap_or_default();
-        assert!(
-            said.starts_with("No story for this diff: Haiku isn't asked here."),
-            "{said:?}"
-        );
-        let (_, close) = *app.bar.iter().find(|(b, _)| *b == Button::Bar(7)).unwrap();
+        assert_eq!(app.mouse(click), Act::Redraw);
+        let last = Button::Bar(BUTTONS.len() - 1);
+        let (_, close) = *app.bar.iter().find(|(b, _)| *b == last).unwrap();
         let click = MouseEvent {
             column: close.x + 1,
             row: close.y,
@@ -5814,7 +5126,7 @@ mod tests {
         // j and k move through the rows; Esc goes back to the diff.
         press(&mut app, "j");
         let shown = screen(&mut app).join("\n");
-        assert!(shown.contains("pages Claude names"), "{shown}");
+        assert!(shown.contains("story Claude writes"), "{shown}");
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(!app.in_settings());
         assert!(screen(&mut app).join("\n").contains("README.md"));
@@ -5849,7 +5161,7 @@ mod tests {
         assert!(!app.in_settings());
 
         // On a screen too narrow for the row, Settings and Close stay.
-        app.resize(80, 30);
+        app.resize(60, 30);
         let bar = screen(&mut app).remove(1);
         assert!(bar.contains("Settings") && bar.contains("Close"), "{bar:?}");
         assert!(!bar.contains("Refresh") && !bar.contains("Ask"), "{bar:?}");
@@ -5947,14 +5259,6 @@ mod tests {
         let listed = screen(&mut app).join("\n");
         assert!(listed.contains("README.md"), "{listed}");
 
-        // A page open as a page, with pages turned off, goes back to the
-        // whole diff.
-        app.alone = Some(1);
-        let before = app.opts;
-        app.opts.pages_alone = false;
-        app.settings_changed(before);
-        assert_eq!(app.alone, None);
-
         // The file list follows its width's setting at once.
         let before = app.opts;
         app.opts.list_wide = !before.list_wide;
@@ -6032,14 +5336,13 @@ mod tests {
     /// The story of the commits' part alone, as Haiku tells it.
     fn commits_story() -> Story {
         let change = to_work_tree("b = 3", &[], &[]);
-        let committed = change.told_part();
-        let (_, hunks) = story::split(&committed.runs());
-        let answer = r#"{"pages": [
-            {"title": "Bump a", "why": "a moves.", "hunks": [{"id": "src/a.js#1", "note": "Check a."}]},
-            {"title": "Bump b", "why": "b follows.", "hunks": [{"id": "src/b.js#1", "note": "Check b."}]}
+        let answer = r#"{"chapters": [
+            {"id": "c1", "title": "Bump a", "claim": "a moves.", "hunks": [{"id": "src/a.js#1", "note": "Check a."}]},
+            {"id": "c2", "title": "Bump b", "claim": "b follows.", "hunks": [{"id": "src/b.js#1", "note": "Check b."}]}
         ]}"#;
-        let (_, paths) = story::key_of(committed);
-        story::parse(answer, &paths, order::generated, &hunks).unwrap()
+        let (told, files, hunks) = story::told_of(change.told_part());
+        let paths: Vec<String> = told.iter().map(|e| e.path.clone()).collect();
+        story::parse(answer, &paths, &files, &hunks).unwrap()
     }
 
     /// A change adding a file of `lines` lines at each of
@@ -6071,6 +5374,7 @@ mod tests {
             staged: None,
             raw_commits: String::new(),
             uncommitted: None,
+            marked: Default::default(),
         });
         app.show_at(1);
         app
@@ -6218,21 +5522,6 @@ mod tests {
     }
 
     #[test]
-    fn told_as_a_story_the_pages_place_generated_files_each_heading_once() {
-        let mut app = generated_and_apart(true);
-        let names = list(&screen(&mut app));
-        for heading in ["Committed", "NOT COMMITTED YET"] {
-            assert_eq!(
-                names.iter().filter(|l| l.contains(heading)).count(),
-                1,
-                "{heading}: {names:?}"
-            );
-        }
-        assert!(line_with(&names, "Cargo.lock") < line_with(&names, "NOT COMMITTED YET"));
-        assert!(line_with(&names, "NOT COMMITTED YET") < line_with(&names, "package-lock"));
-    }
-
-    #[test]
     fn the_lists_shift_j_and_k_scroll_the_chosen_file_and_stop_at_its_ends() {
         let mut app = added_files(&["a.js", "b.js", "c.js"], 40);
         let h = app.body_height();
@@ -6349,6 +5638,7 @@ mod tests {
             &["Cargo.lock"],
         ));
         app.told(commits_story());
+        app.show_files();
         let shown = screen(&mut app);
         let names = list(&shown);
         let at = |names: &[String], text: &str| {
@@ -6357,12 +5647,11 @@ mod tests {
                 .position(|l| l.contains(text))
                 .unwrap_or_else(|| panic!("{text} in {names:?}"))
         };
-        // The list: the story's two pages counted, what isn't committed
-        // under a label of its own, the generated file last under its own.
-        assert!(names[0].contains("STORY") && names[0].trim_end().ends_with('2'));
+        // The list, plain beside a story: what isn't committed under a
+        // label of its own, the generated file last under its own.
+        assert!(!names.iter().any(|l| l.contains("Bump a")), "{names:?}");
         assert!(
-            at(&names, "1 Bump a") < at(&names, "a.js")
-                && at(&names, "2 Bump b") < at(&names, "b.js")
+            at(&names, "a.js") < at(&names, "b.js")
                 && at(&names, "b.js") < at(&names, "NOT COMMITTED YET")
                 && at(&names, "NOT COMMITTED YET") < at(&names, "new.js")
                 && at(&names, "new.js") < at(&names, "GENERATED, LAST")
@@ -6378,21 +5667,16 @@ mod tests {
         assert!(names[at(&names, "new.js")].contains('●'));
         assert!(!names[at(&names, "a.js")].contains('●'));
         assert!(!shown.iter().any(|l| l.contains("1/2")), "{shown:?}");
-        // Over the diff, the page, its why and a rule; one bar.
-        assert!(shown[0].contains("Page 1 of 2  Bump a"), "{:?}", shown[0]);
-        assert!(shown[0].contains("against origin/main"), "{:?}", shown[0]);
-        assert!(shown[1].contains("a moves."), "{:?}", shown[1]);
-        assert!(shown[2].contains("────"), "{:?}", shown[2]);
-        assert!(shown[3].contains("src/a.js   +1 −1"), "{:?}", shown[3]);
-        assert!(shown[3].contains("origin/main  ⟷  HEAD"), "{:?}", shown[3]);
-        // The hunk's note a card under it.
-        let changed = at(&shown, "a = 2");
-        let card = at(&shown, "╭ ✎ Note");
-        assert!(changed < card, "{shown:?}");
-        assert!(shown[card + 1].contains("│ Check a."), "{shown:?}");
+        // Over the diff, the file's bar alone: no chapter, no note.
+        assert!(shown[0].contains("src/a.js   +1 −1"), "{:?}", shown[0]);
+        assert!(shown[0].contains("origin/main  ⟷  HEAD"), "{:?}", shown[0]);
+        assert!(!shown.iter().any(|l| l.contains("Check a.")), "{shown:?}");
         // The next file follows, its bar under a rule.
         let next = at(&shown, "src/b.js   +1 −1");
-        assert!(card < next && shown[next - 1].contains("────"), "{shown:?}");
+        assert!(
+            at(&shown, "a = 2") < next && shown[next - 1].contains("────"),
+            "{shown:?}"
+        );
         assert!(shown[next].contains("origin/main  ⟷  working tree"));
         // A bar too narrow for a long path cuts the path, never its counts
         // or what happened to the file.
@@ -6411,7 +5695,7 @@ mod tests {
             "{shown:?}"
         );
         // Moving on past a.js's last line stays in a.js; ]f goes into
-        // b.js, its page now over the diff.
+        // b.js.
         press(&mut app, "l");
         for _ in 0..8 {
             press(&mut app, "j");
@@ -6419,8 +5703,6 @@ mod tests {
         assert_eq!(app.current().unwrap().path, "src/a.js");
         press(&mut app, "]f");
         assert_eq!(app.current().unwrap().path, "src/b.js");
-        let shown = screen(&mut app);
-        assert!(shown[0].contains("Page 2 of 2  Bump b"), "{:?}", shown[0]);
         // And back into a.js.
         press(&mut app, "[f");
         assert_eq!(app.current().unwrap().path, "src/a.js");
@@ -6438,7 +5720,7 @@ mod tests {
             shown[11].contains("↑↓ move"),
             "the footer under it: {shown:?}"
         );
-        // The uncommitted page over its file, in the needs tone's words.
+        // Not committed yet on its file's bar.
         let fresh = app
             .order
             .iter()
@@ -6446,11 +5728,7 @@ mod tests {
             .unwrap();
         app.show_at(fresh);
         let shown = screen(&mut app);
-        assert!(
-            shown[0].contains("Not committed yet") && !shown[0].contains("Page"),
-            "{:?}",
-            shown[0]
-        );
+        assert!(shown[0].contains("src/new.js"), "{:?}", shown[0]);
         // Read again with a file more, the view past the end of what its
         // file now holds: kept within it, the shown file still shown.
         app.view = 0;
@@ -6464,116 +5742,13 @@ mod tests {
         assert_eq!(app.current().unwrap().path, "src/new.js");
         let _ = screen(&mut app);
         press(&mut app, "j");
-        // A story that places a generated file makes a page of it, which
-        // is drawn as the generated files' label and not counted as told.
-        let change = to_work_tree("b = 3", &[], &[]);
-        let committed = change.told_part();
-        let (_, hunks) = story::split(&committed.runs());
-        let (_, mut paths) = story::key_of(committed);
-        paths.push("Cargo.lock".into());
-        let answer = r#"{"pages": [
-            {"title": "Bump a", "why": "a moves.", "hunks": [{"id": "src/a.js#1", "note": "Check a."}]},
-            {"title": "Bump b", "why": "b follows.", "hunks": [{"id": "src/b.js#1", "note": "Check b."}]}
-        ]}"#;
-        app.told(story::parse(answer, &paths, order::generated, &hunks).unwrap());
-        app.resize(160, 30);
-        let names = list(&screen(&mut app));
-        assert!(names[0].contains("STORY") && names[0].trim_end().ends_with('2'));
-        assert!(
-            at(&names, "GENERATED, LAST") < at(&names, "Cargo.lock"),
-            "{names:?}"
-        );
-        assert!(
-            !names.iter().any(|l| l.contains("Generated files")),
-            "{names:?}"
-        );
-        let lock = app
-            .order
-            .iter()
-            .position(|&i| app.entries()[i].path == "Cargo.lock")
-            .unwrap();
-        app.show_at(lock);
-        let shown = screen(&mut app);
-        assert!(
-            shown[0].contains("Generated, last") && !shown[0].contains("Page"),
-            "{:?}",
-            shown[0]
-        );
-    }
-
-    #[test]
-    fn whats_not_committed_is_marked_and_listed_in_a_last_page_after_the_commits_story() {
-        let mut app = working_app();
-        // Wide enough for a side's bar to say it whole.
-        app.resize(160, 16);
-        // No story of the commits (Haiku isn't asked here): they go first,
-        // in a page of their own.
-        let names = list(&screen(&mut app));
-        let at = |names: &[String], text: &str| {
-            names
-                .iter()
-                .position(|l| l.contains(text))
-                .unwrap_or_else(|| panic!("{text} in {names:?}"))
-        };
-        assert!(
-            at(&names, "1 Committed") < at(&names, "a.js")
-                && at(&names, "b.js") < at(&names, "NOT COMMITTED YET")
-                && at(&names, "NOT COMMITTED YET") < at(&names, "new.js"),
-            "{names:?}"
-        );
-        // The story told of the commits: its pages, then the files only
-        // uncommitted, one in both kept in its committed page.
-        app.told(commits_story());
-        let shown = screen(&mut app);
-        let names = list(&shown);
-        assert!(
-            at(&names, "1 Bump a") < at(&names, "a.js")
-                && at(&names, "2 Bump b") < at(&names, "b.js")
-                && at(&names, "b.js") < at(&names, "NOT COMMITTED YET")
-                && at(&names, "NOT COMMITTED YET") < at(&names, "new.js"),
-            "{names:?}"
-        );
-        let marked: Vec<&String> = names.iter().filter(|l| l.contains('●')).collect();
-        assert_eq!(marked.len(), 2, "b.js and new.js marked: {names:?}");
-        assert!(!names[at(&names, "a.js")].contains('●'));
-        assert_eq!(app.current().unwrap().path, "src/a.js");
-        assert!(
-            shown.iter().any(|l| l.contains("│ Check a.")),
-            "a file changed only in its commits keeps its notes"
-        );
-        press(&mut app, "j");
-        let shown = screen(&mut app);
-        assert_eq!(app.current().unwrap().path, "src/b.js");
-        assert!(
-            shown
-                .iter()
-                .any(|l| l.contains("src/b.js") && l.contains("working tree")),
-            "its bar compares it with the working tree: {shown:?}"
-        );
-        assert!(
-            !shown.iter().any(|l| l.contains("Check b.")),
-            "no note at the committed lines of a file changed since: {shown:?}"
-        );
-        assert!(
-            shown.iter().any(|l| l.contains("b = 3")),
-            "its new side the file on disk"
-        );
-        // yl gives no link to a line not committed.
-        press(&mut app, "jyl");
-        assert_eq!(
-            app.message.take().unwrap().0,
-            "src/new.js has uncommitted changes, so this side has no GitHub link yet"
-        );
-        press(&mut app, "ggyl");
-        assert_eq!(app.message.take().unwrap().0, "origin isn't on GitHub");
-        press(&mut app, "yS");
-        assert!(app.message.take().unwrap().0.contains("3 pages"));
     }
 
     #[test]
     fn read_again_the_commits_story_is_kept_and_whats_not_committed_comes_in() {
         let mut app = working_app();
         app.told(commits_story());
+        app.show_files();
         press(&mut app, "jj");
         assert_eq!(app.current().unwrap().path, "src/new.js");
         // A file written since, while the commits stay as they were.
@@ -6583,27 +5758,21 @@ mod tests {
             &["src/c.js"],
         ));
         assert_eq!(app.telling, Telling::Told, "the story kept");
-        let titles: Vec<String> = app
-            .story
-            .as_ref()
-            .unwrap()
-            .pages
-            .iter()
-            .map(|c| c.title.clone())
-            .collect();
-        assert_eq!(titles, ["Bump a", "Bump b", "Not committed yet"]);
+        let story = app.story.as_ref().unwrap();
+        let titles: Vec<&str> = story.chapters.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Bump a", "Bump b", story::ALSO]);
         assert_eq!(
-            app.story.as_ref().unwrap().pages[2].files,
-            ["src/c.js", "src/new.js"]
+            story.hunks["src/new.js"][0].chapter, 3,
+            "explained by no chapter"
         );
+        assert_eq!(story.home["src/c.js"], 3);
         assert_eq!(
             app.current().unwrap().path,
             "src/new.js",
             "the cursor kept on its file"
         );
         // A new commit: the story told is of commits no longer the
-        // branch's, so it goes, the commits in a page of their own until
-        // theirs is told.
+        // branch's, so it goes until theirs is told.
         let mut moved = to_work_tree("b = 3", &["src/new.js"], &[]);
         if let Some(u) = &mut moved.uncommitted {
             u.committed.diff = u.committed.diff.replace("+b = 2", "+b = 3");
@@ -6621,15 +5790,7 @@ mod tests {
             app.telling,
             Telling::Untold("Haiku isn't asked here".into())
         );
-        let titles: Vec<String> = app
-            .story
-            .as_ref()
-            .unwrap()
-            .pages
-            .iter()
-            .map(|c| c.title.clone())
-            .collect();
-        assert_eq!(titles, ["Committed", "Not committed yet"]);
+        assert!(app.story.is_none());
         // An answer to the story asked before is dropped.
         let before = app.tells;
         app.event(Msg::Heard(
@@ -6639,48 +5800,6 @@ mod tests {
         assert_eq!(
             app.telling,
             Telling::Untold("Haiku isn't asked here".into())
-        );
-    }
-
-    #[test]
-    fn with_nothing_committed_the_uncommitted_page_stands_alone_and_nothing_at_all_is_said() {
-        let (tx, _rx) = channel();
-        let mut app = App::new(opts(), 100, 16, tx);
-        let mut change = to_work_tree("b = 3", &["src/new.js"], &[]);
-        change.entries.retain(|e| e.path == "src/new.js");
-        if let Some(u) = &mut change.uncommitted {
-            u.committed.entries.clear();
-            u.committed.diff.clear();
-        }
-        app.loaded(change);
-        assert_eq!(
-            app.telling,
-            Telling::Untold("nothing is committed yet".into())
-        );
-        assert_eq!(app.cover, None, "no story to wait for under a cover");
-        let names = list(&screen(&mut app));
-        assert!(
-            names.iter().any(|l| l.contains("NOT COMMITTED YET")),
-            "{names:?}"
-        );
-        // Nothing to show: outside the workspace, the diff's own screen
-        // says so, and any key closes it.
-        let (tx, _rx) = channel();
-        let mut app = App::new(opts(), 100, 16, tx);
-        app.event(Msg::Nothing(
-            "Nothing to show: no commits past origin/main and no uncommitted changes".into(),
-        ));
-        assert!(!app.closed());
-        let shown = screen(&mut app);
-        assert!(
-            shown
-                .iter()
-                .any(|l| l.contains("no commits past origin/main and no uncommitted changes")),
-            "{shown:?}"
-        );
-        assert_eq!(
-            app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
-            Act::Quit
         );
     }
 
@@ -6938,61 +6057,6 @@ mod tests {
     }
 
     #[test]
-    fn a_story_heads_its_pages_in_the_list_and_c_moves_between_them() {
-        let mut app = app();
-        let answer = r#"{"pages": [
-            {"title": "Return two", "why": "The function returns 2 now.", "hunks": [{"id": "src/a.js#1", "note": "Check the callers."}]},
-            {"title": "Say so", "why": "The README says it.", "hunks": ["README.md#1", "src/new.js#1"]}
-        ]}"#;
-        let paths: Vec<String> = vec!["README.md".into(), "src/a.js".into(), "src/new.js".into()];
-        let (_, hunks) = story::split(&app.change.as_ref().unwrap().runs());
-        let told = story::parse(answer, &paths, order::generated, &hunks).unwrap();
-        app.told(told);
-        let shown = screen(&mut app);
-        let names = list(&shown);
-        let at = |name: &str| names.iter().position(|l| l.contains(name)).unwrap();
-        assert!(at("1 Return two") < at("a.js"), "{names:?}");
-        assert!(
-            at("a.js") < at("2 Say so") && at("2 Say so") < at("README.md"),
-            "{names:?}"
-        );
-        assert_eq!(
-            app.current().unwrap().path,
-            "src/a.js",
-            "the story's first file shown"
-        );
-        assert!(
-            shown.iter().any(|l| l.contains("│ Check the callers.")),
-            "the hunk's note in a card under it: {shown:?}"
-        );
-        assert!(
-            shown[0].contains("Page 1 of 2  Return two"),
-            "the page over the diff: {:?}",
-            shown[0]
-        );
-        press(&mut app, "]c");
-        assert_eq!(app.current().unwrap().path, "README.md");
-        press(&mut app, "[c");
-        assert_eq!(app.current().unwrap().path, "src/a.js");
-        // A page of the second page shows its files alone.
-        press(&mut app, "]p]p");
-        assert_eq!(app.alone, Some(2));
-        let page: Vec<&str> = app
-            .order
-            .iter()
-            .map(|&i| app.entries()[i].path.as_str())
-            .collect();
-        assert_eq!(page, ["README.md", "src/new.js"]);
-        press(&mut app, "[p[p");
-        assert_eq!(app.alone, None, "back to the whole diff");
-        assert_eq!(app.order.len(), 3);
-        press(&mut app, "yS");
-        let out = String::from_utf8_lossy(&app.out).into_owned();
-        assert!(out.starts_with("\x1b]52;c;"), "copied through the terminal");
-        assert!(app.message.as_ref().unwrap().0.contains("2 pages"));
-    }
-
-    #[test]
     fn the_workspace_is_told_the_diff_is_ready_once_when_its_covered_story_is_told_or_fails() {
         let mut app = app();
         // Told under the cover: once.
@@ -7027,7 +6091,7 @@ mod tests {
         app.cover = Some(Instant::now() - Duration::from_secs(1));
         app.progress = Some(Progress {
             model: String::new(),
-            text: r#"{"pages": [{"title": "Return two", "why": "x", "hunks": []}, {"title": "Sa"#
+            text: r#"{"title": "Two", "chapters": [{"id": "c1", "title": "Return two", "hunks": []}, {"id": "c2", "title": "Sa"#
                 .into(),
             started: util::now_secs(),
         });
@@ -7082,6 +6146,7 @@ mod tests {
             staged: None,
             raw_commits: String::new(),
             uncommitted: None,
+            marked: Default::default(),
         });
         let shown = screen(&mut app);
         let bar_col = |shown: &[String]| -> Vec<char> {
@@ -7263,6 +6328,7 @@ mod tests {
             staged: None,
             raw_commits: String::new(),
             uncommitted: None,
+            marked: Default::default(),
         });
         app
     }
@@ -7384,30 +6450,18 @@ mod tests {
                         "docs/guide.md",
                     ];
                     app.told(story::Story {
-                        pages: (0..2)
-                            .map(|n| story::Page {
+                        chapters: (0..2)
+                            .map(|n| story::Chapter {
                                 title: format!("Part {n}"),
-                                why: "Why.".into(),
-                                watch: String::new(),
-                                files: paths[n * 2..n * 2 + 2]
-                                    .iter()
-                                    .map(|p| p.to_string())
-                                    .collect(),
-                                touches: paths[n * 2..n * 2 + 2]
-                                    .iter()
-                                    .map(|p| p.to_string())
-                                    .collect(),
+                                claim: "Why.".into(),
                                 ..Default::default()
                             })
                             .collect(),
-                        place: HashMap::new(),
-                        page: paths
+                        named: paths
                             .iter()
                             .enumerate()
                             .map(|(i, p)| (p.to_string(), (i / 2).min(1) + 1))
                             .collect(),
-                        hunks: HashMap::new(),
-                        missed: None,
                         ..Default::default()
                     });
                     press(&mut app, "/nothing");
@@ -7473,15 +6527,7 @@ mod tests {
             let mut app = app();
             match title {
                 "M-d's diff" => {}
-                "M-d: the story's map" => {
-                    app = map_app();
-                    press(&mut app, "gm");
-                }
-                "M-d: the story view" => app = map_app(),
-                "M-d: the talk" => {
-                    app = talk_app();
-                    press(&mut app, "++");
-                }
+                "M-d: the story view" => app = story_app(),
                 "M-d: the cover while the story is told" => {
                     app.telling = Telling::Waiting;
                     app.cover = Some(Instant::now());
@@ -7494,10 +6540,10 @@ mod tests {
             for row in *rows {
                 for token in row.keys.split(' ') {
                     let mut app = place(title);
-                    // Selecting is in a side of the diff, and h goes along
-                    // What runs from the Story view's column.
+                    // Selecting is in a side of the diff, and Vim.s keys in
+                    // the Story view's column.
                     let in_column = *title == "M-d: the story view"
-                        && ["h", "/", "?", "n", "N", "w", "$", "gd", "gr"].contains(&token);
+                        && ["/", "?", "n", "N", "w", "$", "gd", "gr"].contains(&token);
                     if token == "v" || token == "V" || in_column {
                         app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
                     }
@@ -7518,7 +6564,7 @@ mod tests {
             !keys.iter().any(|k| k.split(' ').any(|t| t == "ga")),
             "{keys:?}"
         );
-        assert_eq!(key_groups().len(), 5);
+        assert_eq!(key_groups().len(), 3);
     }
 
     fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) -> Act {
@@ -7794,6 +6840,7 @@ mod tests {
             staged: None,
             raw_commits: String::new(),
             uncommitted: None,
+            marked: Default::default(),
         });
         let shown = screen(&mut app);
         let (x, y) = place_of(&shown, "let answer");
@@ -7816,39 +6863,28 @@ mod tests {
         assert_eq!(clipboard(&mut app), long);
     }
 
-    /// The answer `map_app` is told: what changes, a first chapter of four
-    /// pages and the side work, and what runs. Wiring the page (the goal)
-    /// builds on counting and on the topics; the topics build on the store
-    /// and show the count's hunk again; counting builds on the store and
-    /// has the count's tests.
-    const MAP_ANSWER: &str = r#"{"before": "The event page lists signups as a table.", "after": "A map shows signups by ZIP code.",
+    /// The answer `story_app` is told: the case, four chapters whose plan
+    /// is one figure (counting and the topics feed the page, the store
+    /// feeds counting), and the test of counting. The formatting of
+    /// src/fmt.rs is in no chapter, and Cargo.lock is generated.
+    const STORY_ANSWER: &str = r#"{"title": "Signups map", "problem": "Today, the event page lists signups as a table.",
+      "before": "The event page lists signups as a table.", "after": "A map shows signups by ZIP code.",
+      "why": "Organizers asked where people come from.", "instead": "of a chart, since ZIPs are places.", "watch": "ZIPs with few signups.",
+      "example": {"file": "src/count.test.rs", "test": "counts", "name": "no signups", "input": "None.", "output": "0."},
       "chapters": [
-        {"chapter": "Signups map", "kind": "main", "pages": [
-            {"id": "c1", "title": "Store each outline", "claim": "Outlines are stored once, not fetched on each view.",
-             "how": "store_outline keeps each ZIP's outline; the page reads it back.", "why": "The map needs outlines kept. Each is simplified.", "decided": "Store each outline once.",
-             "instead": "of fetching it on each view: too slow.", "watch": "An outline of no points.", "goal": false, "needs": [],
-             "hunks": [{"id": "src/store.rs#1", "note": "The store."}], "files": []},
-            {"id": "c2", "title": "Count the signups", "why": "The map shows counts. They are folded.", "watch": "", "goal": false, "needs": ["c1"],
-             "hunks": [{"id": "src/count.rs#1", "note": "The count."}, {"id": "src/count.test.rs#1", "note": ""}], "files": []},
-            {"id": "c3", "title": "Draw the topics", "why": "Topics get a callout.", "watch": "", "goal": false, "needs": ["c1"],
-             "hunks": [{"id": "src/topics.rs#1", "note": ""}, {"id": "src/count.rs#1", "note": "", "repeat": true}], "files": []},
-            {"id": "c4", "title": "Wire the page", "why": "The page shows both.", "watch": "", "goal": true, "needs": ["c2", "c3"],
-             "hunks": [{"id": "src/page.rs#1", "note": ""}], "files": []}
-        ]},
-        {"chapter": "Side work", "kind": "side", "pages": [
-            {"id": "c5", "title": "Format the helpers", "why": "Spacing only.", "watch": "", "goal": true, "needs": [],
-             "hunks": [{"id": "src/fmt.rs#1", "note": ""}], "files": []}
-        ]}
+        {"id": "c1", "title": "Wire the page", "claim": "The page shows the map.", "how": "page() calls both.", "why": "", "decided": "Topics under the map.", "instead": "of beside it", "watch": "",
+         "hunks": ["src/page.rs#1"], "files": []},
+        {"id": "c2", "title": "Count the signups", "claim": "Signups are counted by ZIP.", "hunks": [{"id": "src/count.rs#1", "note": "The count."}]},
+        {"id": "c3", "title": "Draw the topics", "claim": "Topics get a callout.", "hunks": ["src/topics.rs#1"]},
+        {"id": "c4", "title": "Store each outline", "claim": "Each ZIP's outline is kept.", "hunks": ["src/store.rs#1"]}
       ],
-      "runs": [{"step": "page()", "page": "c4"}, {"step": "count_signups", "page": "c2"}, {"step": "store_outline", "page": "c1"}]}"#;
+      "flow": true, "edges": [{"from": "c1", "to": "you", "says": "the map"}, {"from": "c2", "to": "c1", "says": "3"},
+        {"from": "c4", "to": "c2", "says": "zip"}, {"from": "c3", "to": "c1", "says": "topics"}],
+      "tests": [{"id": "src/count.test.rs#1", "covers": ["src/count.rs#1"]}]}"#;
 
-    /// A change of six files told in chapters (`MAP_ANSWER`), on a screen
-    /// large enough for the Story view.
-    fn map_app_with(opts: Options) -> App {
-        map_app_told(opts, MAP_ANSWER)
-    }
-
-    fn map_app_told(opts: Options, answer: &str) -> App {
+    /// A change of seven files told as `answer`, on a screen large enough
+    /// for the Story view.
+    fn story_app_told(opts: Options, answer: &str) -> App {
         let (tx, _rx) = channel();
         let mut app = App::new(opts, 120, 40, tx);
         let added = [
@@ -7858,7 +6894,7 @@ mod tests {
             ),
             (
                 "src/count.rs",
-                "pub fn count_signups() -> usize {\n    store_outline(\"x\");\n    fold_small(0)\n}\nfn fold_small(n: usize) -> usize {\n    n\n}\n",
+                "pub fn count_signups() -> usize {\n    store_outline(\"x\");\n    0\n}\n",
             ),
             (
                 "src/count.test.rs",
@@ -7889,1380 +6925,220 @@ mod tests {
         app.give_text("L", "src/fmt.rs", Some("fn  spaced() {}\n".into()));
         app.give_text("R", "src/fmt.rs", Some("fn spaced() {}\n".into()));
         entries.push(entry("src/fmt.rs", 'M', 1, 1));
+        diff.push_str(
+            "diff --git a/Cargo.lock b/Cargo.lock\n--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1 @@\n-v1\n+v2\n",
+        );
+        app.give_text("L", "Cargo.lock", Some("v1\n".into()));
+        app.give_text("R", "Cargo.lock", Some("v2\n".into()));
+        entries.push(entry("Cargo.lock", 'M', 1, 1));
         let change = Change {
             top: PathBuf::from("/repo"),
             base: "origin/main".into(),
-            why: git::Why::default(),
             left: "L".into(),
             right: "R".into(),
             entries,
             diff,
-            staged: None,
-            raw_commits: String::new(),
-            uncommitted: None,
+            ..Default::default()
         };
-        let (_, hunks) = story::split(&change.runs());
-        let (_, paths) = story::key_of(&change);
-        let mut told = story::parse(answer, &paths, order::generated, &hunks).unwrap();
-        told.model = "sonnet".into();
+        let (told, files, hunks) = story::told_of(&change);
+        let paths: Vec<String> = told.iter().map(|e| e.path.clone()).collect();
+        let mut story = story::parse(answer, &paths, &files, &hunks).unwrap();
+        story::check_example(&mut story, &files, &hunks);
+        story.model = "sonnet".into();
         app.loaded(change);
-        app.told(told);
+        app.told(story);
         app
     }
 
-    pub(super) fn map_app() -> App {
-        map_app_with(Options { ..opts() })
+    pub(super) fn story_app() -> App {
+        story_app_told(opts(), STORY_ANSWER)
     }
 
     pub(super) fn enter(app: &mut App) {
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     }
 
-    /// `MAP_ANSWER` told as a talk: its example from the change's test of
-    /// the count, which passes through the page, the count and the store
-    /// and not the topics, a margin note on the count's first line.
-    const TALK_ANSWER: &str = r#"{"before": "The event page lists signups as a table.", "after": "A map shows signups by ZIP code.",
-      "gist": "Show signups on the event page as a map, counted on the server.",
-      "example": {"file": "src/count.test.rs", "test": "counts", "name": "event 42",
-                  "input": "Event 42 has 23 signups in three ZIP codes, listed as a table.", "output": "The page shows a map of three counts."},
-      "chapters": [
-        {"chapter": "Signups map", "kind": "main", "pages": [
-            {"id": "c1", "title": "Store each outline", "claim": "Outlines are stored once.", "how": "store_outline keeps each ZIP's outline.",
-             "why": "The map needs outlines kept.", "decided": "Store each outline once.", "instead": "of fetching it on each view.", "watch": "An outline of no points.",
-             "passes": true, "value": "outline kept", "goal": false, "needs": [], "hunks": [{"id": "src/store.rs#1", "note": ""}], "files": []},
-            {"id": "c2", "title": "Count the signups", "how": "count_signups counts each ZIP's signups.", "why": "The map shows counts.",
-             "passes": true, "value": "23 rows → 3 counts", "closely": "the fold at zero", "goal": false, "needs": ["c1"],
-             "hunks": [{"id": "src/count.rs#1", "note": ""}, {"id": "src/count.test.rs#1", "note": ""}], "files": []},
-            {"id": "c3", "title": "Draw the topics", "why": "Topics get a callout.", "passes": false, "value": "", "goal": false, "needs": ["c1"],
-             "hunks": [{"id": "src/topics.rs#1", "note": ""}], "files": []},
-            {"id": "c4", "title": "Wire the page", "why": "The page shows both.", "passes": true, "value": "the map shows", "goal": true, "needs": ["c2", "c3"],
-             "hunks": [{"id": "src/page.rs#1", "note": ""}], "files": []}
-        ]},
-        {"chapter": "Side work", "kind": "side", "pages": [
-            {"id": "c5", "title": "Format the helpers", "why": "Spacing only.", "goal": true, "needs": [], "hunks": [{"id": "src/fmt.rs#1", "note": ""}], "files": []}
-        ]}
-      ],
-      "runs": [{"step": "page()", "page": "c4"}, {"step": "count_signups", "page": "c2"}, {"step": "store_outline", "page": "c1"}, {"step": "topics", "page": "c3"}],
-      "margins": [{"hunk": "src/count.rs#1", "line": "pub fn count_signups() -> usize {", "note": "the count every step after this one reads, one row per ZIP code"}],
-      "skip": ["formatting in 1 file"]}"#;
-
-    fn talk_app_told(answer: &str) -> App {
-        map_app_told(
-            Options {
-                talk: true,
-                ..opts()
-            },
-            answer,
-        )
-    }
-
-    fn talk_app() -> App {
-        talk_app_told(TALK_ANSWER)
-    }
-
     fn key(app: &mut App, code: KeyCode) {
         app.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
-    /// The foreground of the cell `dx` columns from where `text` starts
-    /// on row `dy` from its own.
-    fn fg_near(app: &mut App, text: &str, dx: isize, dy: isize) -> Option<Color> {
-        let shown = screen(app);
-        let y = line_with(&shown, text);
-        let x = shown[y]
-            .chars()
-            .collect::<Vec<char>>()
-            .windows(text.chars().count())
-            .position(|w| w.iter().collect::<String>() == text)?;
-        let buf = draw(app);
-        let (x, y) = ((x as isize + dx) as u16, (y as isize + dy) as u16);
-        buf[(x, y)].style().fg
-    }
-
     #[test]
-    fn with_the_talk_on_m_d_opens_on_its_gist_the_example_s_cards_and_its_path_lit() {
-        let mut app = talk_app();
-        assert!(app.on_talk());
-        assert_eq!(app.talker.zoom, talk::Zoom::Gist);
-        let shown = screen(&mut app);
-        let row = |text: &str| line_with(&shown, text);
-        assert!(shown[0].contains("Zoom − ") && shown[0].contains("Gist"));
-        assert!(
-            shown[0].trim_end().ends_with("slide 1 of 5"),
-            "{:?}",
-            shown[0]
-        );
-        assert!(row("THE GIST") < row("Show signups on the event page as a map"));
-        assert!(shown[row("ONE EXAMPLE")].contains("from src/count.test.rs · \"counts\""));
-        // The example's cards side by side, Before its input, After what
-        // the test expects.
-        assert!(shown[row("╭─ Before")].contains("╭─ After"));
-        assert!(shown[row("Event 42 has 23 signups")].contains("The page shows a map"));
-        assert!(shown[row("HOW IT GETS THERE")].contains("following event 42"));
-        // The path the example takes, left to right, each value over the
-        // arrow after its step; the step off it named apart.
-        let flow = row("page()");
-        assert!(shown[flow].find("page()") < shown[flow].find("count_signups"));
-        assert!(shown[flow].find("count_signups") < shown[flow].find("store_outline"));
-        assert!(shown[flow - 1].contains("23 rows → 3 counts"));
-        assert!(shown[flow + 1].contains("step 2") && shown[flow + 1].contains("new"));
-        assert!(!shown[flow].contains("topics"));
-        assert!(shown[row("Off this example's path")].contains("topics (step 3, Draw the topics)"));
-        assert!(shown[row("Folded, needing no reading")].contains("formatting in 1 file"));
-        assert!(shown[row("starts the talk at step 4")].contains("zooms in to the flow"));
-        assert!(shown[row("Slides ")].contains("Slides ● ○ ○ ○ ○"));
-        // The steps it passes lit in the accent.
-        let accent = Tone::Accent.style(&app.theme()).fg;
-        assert_eq!(fg_near(&mut app, "count_signups", 0, -1), accent);
-        assert_eq!(app.views()[0], ("Talk", Mode::Talk));
-    }
-
-    #[test]
-    fn a_talk_with_no_example_says_so_and_lights_no_step() {
-        let answer = TALK_ANSWER.replacen(
-            r#""example": {"file": "src/count.test.rs""#,
-            r#""example": null, "was": {"file": "src/count.test.rs""#,
-            1,
-        );
-        let mut app = talk_app_told(&answer);
-        assert_eq!(app.story.as_ref().unwrap().example, None);
-        let shown = screen(&mut app);
-        assert!(shown.iter().any(|l| l.contains("NO EXAMPLE")));
-        assert!(shown.iter().any(|l| l.contains("rather than make one up")));
-        assert!(!shown.iter().any(|l| l.contains("ONE EXAMPLE")));
-        assert!(!shown.iter().any(|l| l.contains("23 rows")), "no values");
-        // Every step drawn, none lit, nothing named off a path.
-        let flow = line_with(&shown, "page()");
-        assert!(shown[flow].contains("topics"));
-        assert!(!shown.iter().any(|l| l.contains("Off this example's path")));
-        let border = Some(kit::border(&app.theme()));
-        assert_eq!(fg_near(&mut app, "count_signups", 0, -1), border);
-    }
-
-    #[test]
-    fn an_example_whose_test_the_change_doesn_t_show_is_none() {
-        // A changed file that holds no such test: made up, so left out.
-        let answer = TALK_ANSWER.replacen(
-            r#""file": "src/count.test.rs", "test": "counts""#,
-            r#""file": "src/page.rs", "test": "renders the map""#,
-            1,
-        );
-        let mut app = talk_app_told(&answer);
-        assert_eq!(app.story.as_ref().unwrap().example, None);
-        assert!(screen(&mut app).iter().any(|l| l.contains("NO EXAMPLE")));
-        // A file of tests whose test's name the hunks don't show (an
-        // edited test, its name past the context): kept.
-        let edited =
-            TALK_ANSWER.replacen(r#""test": "counts""#, r#""test": "counts far above""#, 1);
-        assert!(
-            talk_app_told(&edited)
-                .story
-                .as_ref()
-                .unwrap()
-                .example
-                .is_some()
-        );
-        // Its own test, named on a line the change adds: kept.
-        assert!(talk_app().story.as_ref().unwrap().example.is_some());
-    }
-
-    #[test]
-    fn a_step_clicked_in_a_slide_s_flow_opens_its_slide() {
-        let mut app = talk_app();
-        app.resize(140, 40);
-        key(&mut app, KeyCode::Right);
-        assert_eq!(app.talk_page(), 4);
-        screen(&mut app);
-        let r = app
-            .hits
-            .iter()
-            .find(|(h, _)| *h == Hit::Talk(talk::TalkHit::Step(2)))
-            .map(|(_, r)| *r)
-            .unwrap();
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), r.x, r.y);
-        assert_eq!((app.talker.zoom, app.talk_page()), (talk::Zoom::Steps, 2));
-    }
-
-    #[test]
-    fn the_talk_s_brackets_buttons_t_and_back_stay_in_the_talk() {
-        let mut app = talk_app();
-        // ]c from habit turns a slide and opens no commits.
-        press(&mut app, "]c");
-        assert!(app.on_talk() && app.history.is_none());
-        assert_eq!(app.talker.slide, 1);
-        // An arrow turning a slide is a jump H goes back through.
-        key(&mut app, KeyCode::Right);
-        assert_eq!(app.talker.slide, 2);
-        press(&mut app, "H");
-        assert_eq!(app.talker.slide, 1);
-        // No list edge to drag under the talk.
-        screen(&mut app);
-        assert!((0..app.cols).all(|x| !app.on_edge(x, 10)));
-        // t shows the example's test in the files.
-        press(&mut app, "t");
-        assert_eq!(app.mode, Mode::Files);
-        assert_eq!(
-            app.current().map(|e| e.path.as_str()),
-            Some("src/count.test.rs")
-        );
-    }
-
-    #[test]
-    fn what_runs_moves_sideways_only_over_itself_and_while_wider_than_its_pane() {
-        let mut app = map_app();
-        app.go_to_section(1);
-        screen(&mut app);
-        let swipe = |app: &mut App, row: u16| {
-            app.mouse(MouseEvent {
-                kind: MouseEventKind::ScrollRight,
-                column: 60,
-                row,
-                modifiers: KeyModifiers::NONE,
-            })
-        };
-        // Its three steps fit: a swipe over it moves nothing.
-        assert_eq!(swipe(&mut app, 2), Act::Same);
-        assert_eq!(app.reader.runs_first, None);
-        // Narrow, they don't: over it they move, over the column or the
-        // outline not.
-        app.resize(70, 40);
-        screen(&mut app);
-        assert_eq!(swipe(&mut app, 20), Act::Same);
-        assert_eq!(
-            app.mouse(MouseEvent {
-                kind: MouseEventKind::ScrollRight,
-                column: 2,
-                row: 2,
-                modifiers: KeyModifiers::NONE,
-            }),
-            Act::Same
-        );
-        assert_eq!(swipe(&mut app, 2), Act::Redraw);
-        assert!(app.reader.runs_first.is_some());
-        screen(&mut app);
-        // Reading another page lets go of the move.
-        press(&mut app, "]");
-        screen(&mut app);
-        assert_eq!(app.reader.runs_first, None);
-    }
-
-    #[test]
-    fn plus_and_minus_zoom_through_the_talk_and_the_arrows_go_between_slides() {
-        let mut app = talk_app();
-        press(&mut app, "+");
-        assert_eq!(app.talker.zoom, talk::Zoom::Flow);
-        let shown = screen(&mut app);
-        assert!(shown[0].trim_end().ends_with("4 steps"));
-        let row = |text: &str| line_with(&shown, text);
-        assert!(row("1  Store each outline") < row("2  Count the signups"));
-        assert!(shown[row("2  Count the signups")].contains("⚑ read closely: the fold at zero"));
-        // The example's value there, beside How where the pane holds both.
-        assert!(shown[row("How  store_outline keeps")].contains("event 42  outline kept"));
-        assert!(row("Ex   event 42  23 rows → 3 counts") > row("How  count_signups counts"));
-        // The pages that only test aren't steps of their own: none here.
-        assert!(row("4  Wire the page") > row("3  Draw the topics"));
-        // In to the first slide along the example's path: the page.
-        press(&mut app, "+");
-        assert_eq!((app.talker.zoom, app.talker.slide), (talk::Zoom::Steps, 1));
-        let shown = screen(&mut app);
-        assert!(shown.iter().any(|l| l.contains("Step 4 of 4")));
-        assert!(shown.iter().any(|l| l.contains("THE FLOW")));
-        press(&mut app, "+");
-        assert_eq!(app.talker.zoom, talk::Zoom::Code);
-        press(&mut app, "+");
-        assert_eq!(app.talker.zoom, talk::Zoom::Code, "Code is the closest");
-        // → and ← between the slides, at the zoom read.
-        key(&mut app, KeyCode::Right);
-        assert_eq!((app.talker.slide, app.talk_page()), (2, 2));
-        assert_eq!(app.talker.zoom, talk::Zoom::Code);
-        let shown = screen(&mut app);
-        assert!(
-            shown
-                .iter()
-                .any(|l| l.contains("Step 2 of 4   Count the signups"))
-        );
-        // Code shows the test the example comes from, its case lit.
-        let test = line_with(&shown, "the example's test");
-        let case = test + 1 + line_with(&shown[test + 1..], "fn counts() {");
-        assert!(shown[case].contains("◀ event 42, in and out"));
-        assert!(shown[test].starts_with(" src/count.test.rs"));
-        press(&mut app, "-");
-        assert_eq!((app.talker.zoom, app.talker.slide), (talk::Zoom::Steps, 2));
-        press(&mut app, "-");
-        assert_eq!((app.talker.zoom, app.talker.slide), (talk::Zoom::Flow, 0));
-        assert_eq!(app.talker.at, 2, "the step left chosen on the flow");
-        press(&mut app, "-");
-        assert_eq!(app.talker.zoom, talk::Zoom::Gist);
-        // From the gist → starts the talk, and ← from its first slide
-        // comes back.
-        key(&mut app, KeyCode::Right);
-        assert_eq!((app.talker.zoom, app.talker.slide), (talk::Zoom::Steps, 1));
-        key(&mut app, KeyCode::Left);
-        assert_eq!((app.talker.zoom, app.talker.slide), (talk::Zoom::Gist, 0));
-        // The slides go along the example's path, then the step off it.
-        let story = app.story.clone().unwrap();
-        assert_eq!(talk::slides(&story), [4, 2, 1, 3]);
-        // A click on a dot, and on a zoom of the switch.
-        app.lit = None;
-        screen(&mut app);
-        let dot = app
-            .hits
-            .iter()
-            .find(|(h, _)| *h == Hit::Talk(talk::TalkHit::Dot(3)))
-            .map(|(_, r)| *r)
-            .unwrap();
-        mouse(
-            &mut app,
-            MouseEventKind::Down(MouseButton::Left),
-            dot.x,
-            dot.y,
-        );
-        assert_eq!((app.talker.slide, app.talk_page()), (3, 1));
-        let flow = app
-            .hits
-            .iter()
-            .find(|(h, _)| *h == Hit::Talk(talk::TalkHit::Zoom(talk::Zoom::Flow)))
-            .map(|(_, r)| *r)
-            .unwrap();
-        mouse(
-            &mut app,
-            MouseEventKind::Down(MouseButton::Left),
-            flow.x,
-            flow.y,
-        );
-        assert_eq!((app.talker.zoom, app.talker.slide), (talk::Zoom::Flow, 0));
-        // The switch clicked has Tab's focus; Tab goes on to the dots and
-        // back to what is read.
-        assert_eq!(app.talker.part, talk::Part::Zoom);
-        key(&mut app, KeyCode::Tab);
-        assert_eq!(app.talker.part, talk::Part::Slides);
-        key(&mut app, KeyCode::Tab);
-        assert_eq!(app.talker.part, talk::Part::Content);
-    }
-
-    #[test]
-    fn a_narrow_talk_stacks_the_cards_puts_a_margin_note_under_its_line_and_scrolls_its_flow() {
-        let mut app = talk_app();
-        app.resize(80, 40);
-        let shown = screen(&mut app);
-        assert!(!shown[line_with(&shown, "╭─ Before")].contains("After"));
-        assert!(line_with(&shown, "╭─ After") > line_with(&shown, "╭─ Before"));
-        // The step with the note, at 100 columns: under its line, ◀ first.
-        app.resize(100, 40);
-        app.talk_page();
-        key(&mut app, KeyCode::Right);
-        key(&mut app, KeyCode::Right);
-        assert_eq!(app.talk_page(), 2);
-        let shown = screen(&mut app);
-        let line = line_with(&shown, "pub fn count_signups() -> usize {");
-        assert!(!shown[line].contains("◀"));
-        assert!(
-            shown[line + 1]
-                .trim_start()
-                .starts_with("◀ the count every step")
-        );
-        // Wide enough, beside it, with the hunk removed over added.
-        app.opts.side_by_side = false;
-        app.resize(200, 40);
-        let shown = screen(&mut app);
-        let line = line_with(&shown, "pub fn count_signups() -> usize {");
-        assert!(shown[line].contains("◀ the count every step after this one reads"));
-        // The flow wider than a narrow pane: a scroll bar under it, and l
-        // onto a step out of sight brings it in.
-        app.resize(50, 40);
-        key(&mut app, KeyCode::Left);
-        key(&mut app, KeyCode::Left);
-        assert_eq!(app.talker.zoom, talk::Zoom::Gist);
-        let shown = screen(&mut app);
-        let bar = line_with(&shown, "━");
-        assert!(bar > line_with(&shown, "page()"));
-        let in_sight = |app: &mut App, n: usize| {
-            screen(app);
-            app.hits
-                .iter()
-                .any(|(h, r)| *h == Hit::Talk(talk::TalkHit::Step(n)) && r.right() <= 50)
-        };
-        assert!(!in_sight(&mut app, 1), "store_outline is out of sight");
-        press(&mut app, "lll");
-        assert_eq!(app.talker.at, 1);
-        assert!(in_sight(&mut app, 1));
-        // Shift with the wheel moves it back.
-        app.mouse(MouseEvent {
-            kind: MouseEventKind::ScrollUp,
-            column: 10,
-            row: 20,
-            modifiers: KeyModifiers::SHIFT,
-        });
-        assert!(app.talker.left > 0 && app.talker.left < 45);
-    }
-
-    #[test]
-    fn with_the_talk_off_m_d_opens_as_before_and_has_no_talk() {
-        let mut app = map_app();
-        assert!(app.on_story() && !app.on_talk());
-        assert!(!app.views().iter().any(|(_, m)| *m == Mode::Talk));
-        press(&mut app, "gt");
-        assert!(app.on_story());
-        assert!(
-            app.message
-                .as_ref()
-                .is_some_and(|(text, _)| text.contains("diff_story_talk"))
-        );
-    }
-
-    #[test]
-    fn the_overview_keeps_its_prose_to_88_columns_and_a_narrow_column_to_its_width() {
-        let long = "The event page lists every signup as a table, one row for each person, so the browser gets each name and address while the organizers only ever wanted to know where people come from and how many came from each place.";
-        let answer = MAP_ANSWER
-            .replacen("The event page lists signups as a table.", long, 1)
-            .replacen(
-                "store_outline keeps each ZIP's outline; the page reads it back.",
-                "store_outline keeps each ZIP's outline in the store once, keyed by the ZIP, and the page reads it back from there for every map it draws, never fetching it again.",
-                1,
-            );
-        let mut app = map_app_told(Options { ..opts() }, &answer);
-        for cols in [250, 110] {
-            app.resize(cols, 60);
-            let shown = screen(&mut app);
-            let x0 = app.list_cols() as usize + 2;
-            let column = app.column_cols();
-            let room = column.min(88);
-            let from = line_with(&shown, "WHAT CHANGES");
-            let to = line_with(&shown, "Also in this change");
-            for line in &shown[from..to] {
-                let text: String = line.chars().skip(x0).take(column).collect();
-                assert!(
-                    width(text.trim_end()) <= room,
-                    "{cols}: {text:?} is wider than {room}"
-                );
-            }
-            // Wrapped, not cut: the last words are there.
-            let all = shown[from..to].join(" ");
-            assert!(all.contains("place."), "{cols}");
-            assert!(all.contains("again."), "{cols}");
-            if cols == 110 {
-                assert!(column < 88);
-            }
-        }
-    }
-
-    #[test]
-    fn a_map_wider_than_its_pane_scrolls_sideways_with_a_bar_and_follows_the_page_chosen() {
-        let title = |t: &str| format!("{t} across every page of the signups map");
-        let page = |id: &str, t: &str, hunk: &str, goal: bool, needs: &str| {
-            format!(
-                r#"{{"id": "{id}", "title": "{}", "why": "W.", "goal": {goal}, "needs": [{needs}], "hunks": [{{"id": "{hunk}", "note": ""}}], "files": []}}"#,
-                title(t)
-            )
-        };
-        let answer = format!(
-            r#"{{"before": "B.", "after": "A.", "chapters": [{{"chapter": "Wide", "kind": "main", "pages": [{}, {}, {}, {}, {}, {}]}}], "runs": []}}"#,
-            page(
-                "c1",
-                "Wire",
-                "src/page.rs#1",
-                true,
-                r#""c2", "c3", "c4", "c5", "c6""#
-            ),
-            page("c2", "Store", "src/store.rs#1", false, ""),
-            page("c3", "Count", "src/count.rs#1", false, ""),
-            page("c4", "Test", "src/count.test.rs#1", false, ""),
-            page("c5", "Topics", "src/topics.rs#1", false, ""),
-            page("c6", "Format", "src/fmt.rs#1", false, ""),
-        );
-        let mut app = map_app_told(Options { ..opts() }, &answer);
-        press(&mut app, "gm");
-        assert!(app.on_map());
-        let shown = screen(&mut app);
-        assert!(app.mapper.shown.0 > 200, "{:?}", app.mapper.shown);
-        assert!(shown.iter().skip(2).any(|l| l.contains('━')), "{shown:?}");
-        // Down to what the goal builds on, then l along it to the last:
-        // each brought into sight.
-        press(&mut app, "j");
-        for _ in 0..5 {
-            press(&mut app, "l");
-            screen(&mut app);
-            let at = app.mapper.at;
-            assert!(
-                app.hits
-                    .iter()
-                    .any(|(h, r)| *h == Hit::Page(at) && r.right() <= 120),
-                "page {at} out of sight"
-            );
-        }
-        // Shift with the wheel moves it back the other way.
-        let left = app.mapper.shown.2;
-        app.mouse(MouseEvent {
-            kind: MouseEventKind::ScrollUp,
-            column: 50,
-            row: 10,
-            modifiers: KeyModifiers::SHIFT,
-        });
-        screen(&mut app);
-        assert!(app.mapper.shown.2 < left);
-    }
-
-    #[test]
-    fn a_story_in_chapters_opens_on_what_changes_with_the_outline_beside_it() {
-        let mut app = map_app();
+    fn the_story_opens_on_the_case_with_its_plan_as_one_figure_and_the_outline_beside_it() {
+        let mut app = story_app();
         assert!(app.on_story(), "the Story view the first time");
-        // Told from the plan, as kept with the story.
         app.story.as_mut().unwrap().from_plan = Some(true);
-        app.relay();
+        // At 120 columns the plan is too wide for one row: numbered.
+        let shown = screen(&mut app);
+        let plan = line_with(&shown, "THE PLAN");
+        assert!(shown[plan + 1].contains("1  Wire the page"), "{shown:#?}");
+        app.resize(160, 48);
         let shown = screen(&mut app);
         let row = |text: &str| line_with(&shown, text);
-        // What runs over it all, the column under it.
-        assert!(shown[0].contains("WHAT RUNS"));
-        // Over the column, the story's name and size and what it compares with.
-        assert!(shown[6].contains("Signups map  a story in 2 chapters, 5 pages · +"));
-        assert!(shown[6].contains("against origin/main"), "{:?}", shown[6]);
-        // Before and After side by side, After's arrow between them.
-        let sides = row("╭─ Before");
-        assert!(shown[sides].contains("╭─ After"));
-        assert!(shown[row("The event page lists signups")].contains("──▶"));
-        assert!(shown[row("The event page lists signups")].contains("A map shows signups"));
-        // How it gets there: the first chapter's pages in reading order,
-        // each with a How row and a Why row of its why's first sentence.
-        assert!(row("WHAT CHANGES") < row("HOW IT GETS THERE"));
-        assert!(row("1  Store each outline") < row("2  Count the signups"));
-        assert!(row("3  Draw the topics") < row("4  Wire the page"));
-        assert_eq!(
-            row("   How  store_outline keeps each ZIP's outline"),
-            row("1  Store each outline") + 1
-        );
-        assert_eq!(
-            row("   Why  The map needs outlines kept."),
-            row("1  Store each outline") + 2
-        );
+        assert!(shown[row("Signups map")].contains("Signups map"));
         assert!(
-            !shown.iter().any(|l| l.contains("Tested")),
-            "no page only tests"
-        );
-        assert!(!shown.iter().any(|l| l.contains("Each is simplified")));
-        assert!(shown[row("Also in this change: Side work")].contains("format the helpers"));
-        assert!(
-            row("From the plan note and the commits. Told by Sonnet.") < row("Enter reads from 1.")
-        );
-        // The outline where the file list is: the chapters, What changes
-        // and the pages under them, then the Read meter.
-        let outline = list(&shown);
-        let at = |text: &str| line_with(&outline, text);
-        assert!(at("SIGNUPS MAP") < at("1 Signups map"));
-        assert!(at("1 Signups map") < at("What changes"));
-        assert!(at("What changes") < at("1 Store each outline"));
-        assert!(at("4 Wire the page") < at("2 Side work"));
-        assert!(at("2 Side work") < at("1 Format the helpers"));
-        assert!(
-            outline[at("READ")].trim_end().ends_with("0 of 5"),
-            "{:?}",
-            outline[at("READ")]
-        );
-        assert!(
-            outline[at("What changes")].contains("✓"),
-            "what changes is read"
-        );
-        assert_eq!(
-            app.footer_keys()[..2],
-            [("↑↓", "outline"), ("↵", "read from here")]
-        );
-    }
-
-    #[test]
-    fn the_column_reads_page_by_page_and_the_outline_follows_it() {
-        let mut app = map_app();
-        // Enter on What changes reads from page 1: the column has the keys.
-        enter(&mut app);
-        assert_eq!(app.focus, Focus::New);
-        assert_eq!(app.section(), 1);
-        let shown = screen(&mut app);
-        // The page's heading at the top of the column, where it is at the right.
-        assert!(shown[6].contains("1  Store each outline"));
-        assert!(
-            shown[6].contains("page 1 of 4 · chapter 1"),
-            "{:?}",
-            shown[6]
-        );
-        assert!(shown[7].contains("Outlines are stored once, not fetched on each view."));
-        assert!(
-            shown[8]
-                .contains("How  store_outline keeps each ZIP's outline; the page reads it back.")
-        );
-        let row = |text: &str| line_with(&shown, text);
-        assert!(row("Decided  Store each outline once.") < row("Instead  of fetching it"));
-        assert!(row("Instead  of fetching it") < row("Watch    An outline of no points."));
-        // Then its file, its changes inline with their numbers.
-        assert!(shown[row("src/store.rs   +3 -0")].contains("new"));
-        assert!(shown[row("The store.")].contains("‣"));
-        line_with(&shown, "1 + pub fn store_outline(zip: &str) {");
-        // The outline follows: the page chosen and read, the meter counting it.
-        let outline = list(&shown);
-        assert!(outline[line_with(&outline, "1 Store each outline")].contains("✓"));
-        assert!(
-            outline[line_with(&outline, "READ")]
-                .trim_end()
-                .ends_with("1 of 5")
-        );
-        assert_eq!(app.reader.item, 1);
-        // ]p on to the next page and [p back; from the first, what changes.
-        press(&mut app, "]");
-        assert_eq!(app.section(), 2);
-        // [p from below a page's heading goes to the page before, not its own.
-        press(&mut app, "jjj");
-        assert_eq!(app.section(), 2);
-        press(&mut app, "[");
-        assert_eq!(app.section(), 1);
-        press(&mut app, "[");
-        assert_eq!(app.section(), 0);
-        // A wider outline lays the column out again on the same page.
-        press(&mut app, "jjj");
-        let before = app.section();
-        app.list_width += 20;
-        screen(&mut app);
-        assert_eq!(app.section(), before);
-        press(&mut app, "[");
-        // v selects lines of the column, y copies their text.
-        press(&mut app, "vjy");
-        assert!(
-            app.message
-                .as_ref()
-                .is_some_and(|(t, _)| t.contains("Copied 2 lines"))
-        );
-        // The Chapter ▶ button reaches the next chapter's first page; a c
-        // typed after ] from the habit of ]c adds nothing.
-        app.chapter_step(1);
-        assert_eq!(app.section(), 5);
-        press(&mut app, "[c");
-        assert_eq!(app.section(), 4);
-        assert!(app.history.is_none());
-        // yl copies no path for a link: the files have the link.
-        press(&mut app, "yl");
-        assert!(
-            app.message
-                .as_ref()
-                .is_some_and(|(t, _)| t.contains("Show it in the files"))
-        );
-        // j and k move the outline while it has the keys, the column with it.
-        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        assert_eq!(app.focus, Focus::List);
-        press(&mut app, "k");
-        assert_eq!(app.section(), 3);
-        // J and K from the outline scroll the column, the outline keeping
-        // the keys.
-        let top = app.reader.top;
-        press(&mut app, "J");
-        assert!(app.reader.top > top);
-        assert_eq!(app.focus, Focus::List);
-        press(&mut app, "K");
-        assert_eq!(app.reader.top, top);
-        assert_eq!(
-            app.footer_keys()[..2],
-            [("↑↓", "outline"), ("↵", "read from here")]
-        );
-    }
-
-    #[test]
-    fn with_pages_a_time_off_the_page_keys_do_nothing_here_too() {
-        let mut app = map_app_with(Options {
-            pages_alone: false,
-            ..opts()
-        });
-        press(&mut app, "]");
-        assert_eq!(app.section(), 0);
-    }
-
-    #[test]
-    fn a_long_outline_scrolls_to_its_chosen_page_the_meter_kept_at_its_foot() {
-        let mut app = map_app();
-        app.rows = 12;
-        app.relay();
-        // The side work's page, past what twelve rows show.
-        let last = app.items().len() - 1;
-        press(&mut app, &"j".repeat(last));
-        let shown = list(&screen(&mut app));
-        assert!(
-            shown.iter().any(|l| l.contains("1 Format the helpers")),
+            shown[row("6 files +")].contains("1 generated file left out"),
             "{shown:#?}"
         );
-        assert!(shown.iter().any(|l| l.contains("READ")));
-        assert_eq!(
-            app.read_count().0,
-            0,
-            "moving through the outline reads nothing"
-        );
-        enter(&mut app);
-        assert_eq!(app.read_count().0, 1, "Enter reads it");
-        assert!(
-            !shown.iter().any(|l| l.contains("SIGNUPS MAP")),
-            "scrolled past the top"
-        );
-    }
-
-    #[test]
-    fn the_map_shows_what_builds_on_what_and_enter_reads_a_page() {
-        let mut app = map_app();
-        press(&mut app, "gm");
-        assert!(app.on_map());
-        let shown = screen(&mut app);
-        let row = |text: &str| line_with(&shown, text);
-        // The goal first, each page under what builds on it.
-        assert!(row("THE GOAL") < row("4 Wire the page"));
-        assert!(row("4 Wire the page") < row("2 Count the signups"));
-        assert!(row("2 Count the signups") < row("1 Store each outline"));
-        assert!(shown[0].contains("1 Signups map"));
-        // j down to what the goal builds on, Enter reads it in the column.
-        assert_eq!(app.mapper.at, 4);
-        press(&mut app, "j");
-        assert_eq!(app.mapper.at, 2);
-        enter(&mut app);
-        assert!(app.on_story());
-        assert_eq!((app.section(), app.focus), (2, Focus::New));
-        // Back on the map, on the page being read; ] shows the next chapter.
-        press(&mut app, "gm");
-        assert_eq!(app.mapper.at, 2);
-        press(&mut app, "]c");
-        assert_eq!(app.mapper.chapter, 1);
-        assert!(app.history.is_none(), "the c after ] adds nothing");
-    }
-
-    #[test]
-    fn a_change_is_side_by_side_where_the_column_has_room() {
-        let mut app = map_app();
-        app.cols = 170;
-        app.relay();
-        app.go_to_section(5);
-        let shown = screen(&mut app);
-        // The old line at the left, the new beside it, each side 60
-        // columns or more.
-        let row = line_with(&shown, "fn  spaced() {}");
-        assert!(shown[row].contains("│") && shown[row].contains("fn spaced() {}"));
-        // A narrow column shows it removed over added.
-        app.cols = 120;
-        app.relay();
-        let shown = screen(&mut app);
-        let row = line_with(&shown, "fn  spaced() {}");
-        assert!(!shown[row].contains("fn spaced() {}"));
-        assert!(shown[row].contains("1 - fn  spaced"), "{}", shown[row]);
-        assert!(shown[row + 1].contains("1 + fn spaced"));
-        assert!(shown[row + 1].contains("fn spaced() {}"));
-    }
-
-    #[test]
-    fn a_talk_s_hunks_are_side_by_side_their_lit_lines_lit_and_each_note_under_its_line() {
-        let mut app = talk_app();
-        app.resize(170, 40);
-        key(&mut app, KeyCode::Right);
-        key(&mut app, KeyCode::Right);
-        assert_eq!((app.talker.zoom, app.talk_page()), (talk::Zoom::Steps, 2));
-        let chosen = Surface::Chosen.color(&app.theme());
-        for zoom in [talk::Zoom::Steps, talk::Zoom::Code] {
-            assert_eq!(app.talker.zoom, zoom);
-            let shown = screen(&mut app);
-            // The new file at the right of the divide, its note on a row
-            // of its own under it.
-            let line = line_with(&shown, "pub fn count_signups() -> usize {");
-            // The hunk's divide, after the flow's edge at Steps.
-            let flow = usize::from(zoom == talk::Zoom::Steps);
-            let divide = shown[line].rfind('│').unwrap();
-            assert_eq!(shown[line].matches('│').count(), flow + 1, "{zoom:?}");
-            assert!(shown[line].find("pub fn count_signups").unwrap() > divide);
-            assert!(!shown[line].contains("◀"));
-            assert!(
-                shown[line + 1].contains("       ◀ the count every step"),
-                "{zoom:?}: {}",
-                shown[line + 1]
-            );
-            press(&mut app, "+");
-        }
-        // Code's test, its case lit and its note under it.
-        let shown = screen(&mut app);
-        let test = line_with(&shown, "the example's test");
-        let case = test + 1 + line_with(&shown[test + 1..], "fn counts() {");
-        assert_eq!(shown[case].matches('│').count(), 1);
-        assert!(shown[case + 1].contains("◀ event 42, in and out"));
-        assert!(!shown[case].contains("◀"));
-        let x = shown[case].find("fn counts").unwrap();
-        let x = shown[case][..x].chars().count() as u16;
-        assert_eq!(draw(&mut app)[(x, case as u16)].bg, chosen);
-    }
-
-    #[test]
-    fn with_diff_side_by_side_off_every_mode_draws_removed_over_added() {
-        let mut app = talk_app();
-        app.opts.side_by_side = false;
-        app.resize(170, 40);
-        key(&mut app, KeyCode::Right);
-        key(&mut app, KeyCode::Right);
-        for zoom in [talk::Zoom::Steps, talk::Zoom::Code] {
-            assert_eq!(app.talker.zoom, zoom);
-            let shown = screen(&mut app);
-            let line = line_with(&shown, "pub fn count_signups() -> usize {");
-            assert!(
-                shown[line].contains("1 + pub fn count_signups"),
-                "{}",
-                shown[line]
-            );
-            let flow = usize::from(zoom == talk::Zoom::Steps);
-            assert_eq!(
-                shown[line].matches('│').count(),
-                flow,
-                "the flow's edge alone"
-            );
-            press(&mut app, "+");
-        }
-        // The column reading the story too.
-        let mut app = map_app_with(Options {
-            side_by_side: false,
-            ..opts()
-        });
-        app.cols = 170;
-        app.relay();
-        app.go_to_section(5);
-        let shown = screen(&mut app);
-        let row = line_with(&shown, "fn  spaced() {}");
-        assert!(shown[row].contains("1 - fn  spaced"), "{}", shown[row]);
-        assert!(shown[row + 1].contains("1 + fn spaced"));
-    }
-
-    #[test]
-    fn the_story_column_s_changes_are_in_their_syntax_s_colors() {
-        let (tx, rx) = channel();
-        let mut app = map_app();
-        app.tx = tx;
-        app.relay();
-        app.go_to_section(5);
-        // The color of the first cell of `text` on the row holding `row`.
-        let color_at = |app: &mut App, row: &str, text: &str| {
-            let shown = screen(app);
-            let y = line_with(&shown, row);
-            let x = shown[y].find(text).unwrap();
-            let x = shown[y][..x].chars().count() as u16;
-            draw(app)[(x, y as u16)].fg
-        };
-        for cols in [170, 120] {
-            app.cols = cols;
-            app.relay();
-            // Uncolored until the colors come, off the screen's thread,
-            // and kept for the next width.
-            if cols == 170 {
-                let before = color_at(&mut app, "fn  spaced", "fn  spaced");
-                assert_ne!(before, Color::Indexed(5));
-                let msg = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-                assert!(matches!(msg, Msg::HunksColored(_)));
-                app.event(msg);
-            }
-            // The keyword in the keywords' color, the name in the functions',
-            // on each side.
-            assert_eq!(
-                color_at(&mut app, "fn  spaced", "fn  spaced"),
-                Color::Indexed(5),
-                "{cols}"
-            );
-            assert_eq!(
-                color_at(&mut app, "fn  spaced", "spaced"),
-                Color::Indexed(4),
-                "{cols}"
-            );
-            assert_eq!(
-                color_at(&mut app, "fn spaced()", "fn spaced()"),
-                Color::Indexed(5),
-                "{cols}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_file_of_tests_is_folded_last_and_enter_unfolds_it() {
-        let mut app = map_app();
-        app.go_to_section(2);
-        app.focus = Focus::New;
-        let shown = screen(&mut app);
-        let row = |text: &str| line_with(&shown, text);
-        assert!(row("src/count.rs") < row("src/count.test.rs"));
-        assert!(shown[row("src/count.test.rs")].contains("▸ folded: tests last"));
-        assert!(
-            !shown
+        assert!(row("PROBLEM") < row("FOR YOU"));
+        assert!(shown[row("╭─ Before")].contains("╭─ After"));
+        assert!(shown[row("Example  no signups")].contains("src/count.test.rs › counts"));
+        // The plan: you, then the page, counting and the store in a row,
+        // the topics under the page's next column.
+        let plan = row("THE PLAN");
+        let top = plan
+            + 1
+            + shown[plan + 1..]
                 .iter()
-                .any(|l| l.contains("assert_eq!(count_signups()"))
-        );
-        // The cursor down to the folded file, Enter unfolds it.
-        while !app
-            .row_at_cur()
-            .is_some_and(|r| matches!(r.does, reading::Does::Folded { .. }))
-        {
-            press(&mut app, "j");
-        }
-        enter(&mut app);
-        let shown = screen(&mut app);
+                .position(|l| l.contains("│ You │"))
+                .unwrap();
+        let boxes = &shown[top];
+        let at = |name: &str| boxes.find(name);
+        assert!(at("You") < at("Wire the page"), "{shown:#?}");
+        assert!(at("Wire the page") < at("Count the signups"));
+        assert!(at("Count the signups") < at("Store each outline"));
         assert!(
-            shown
+            shown[top + 1..top + 8]
                 .iter()
-                .any(|l| l.contains("assert_eq!(count_signups(), 0);"))
+                .any(|l| l.contains("Draw the topics")),
+            "the topics under the top row: {shown:#?}"
         );
+        assert!(row("Why") > plan);
+        assert!(shown[row("Instead  of a chart")].contains("since ZIPs are places"));
+        assert!(row("From the plan note and the commits. Told by Sonnet.") > row("Watch"));
+        // The outline: the case, the chapters told outside in, then the
+        // rest, and what was left out.
+        let outline = list(&shown);
+        let at = |text: &str| line_with(&outline, text);
+        assert!(at("The case") < at("OUTSIDE IN"));
+        assert!(at("1 Wire the page") < at("4 Store each outline"));
+        assert!(at("4 Store each outline") < at("THE REST"));
+        assert!(at("THE REST") < at("5 Also changed"));
+        assert!(at("5 Also changed") < at("6 Tests"));
+        assert!(at("6 Tests") < at("LEFT OUT"));
+        assert!(outline[at("Cargo.lock")].contains("lockfile"));
+        assert!(at("Enter shows them in Diff") > at("Cargo.lock"));
     }
 
     #[test]
-    fn enter_on_a_change_opens_its_menu_which_shows_it_in_the_files() {
-        let mut app = map_app();
-        app.go_to_section(1);
-        app.focus = Focus::New;
-        while !app
-            .row_at_cur()
-            .is_some_and(|r| matches!(r.does, reading::Does::Change { .. }))
-        {
-            press(&mut app, "j");
+    fn every_hunk_is_in_one_chapter_and_the_counts_add_up_to_the_header() {
+        let app = story_app();
+        let story = app.story.as_ref().unwrap();
+        assert_eq!(story.hunks["src/fmt.rs"][0].chapter, 5, "Also changed");
+        assert_eq!(story.hunks["src/count.test.rs"][0].chapter, 6, "Tests");
+        assert!(!story.hunks.contains_key("Cargo.lock"));
+        let mut sum = story::Count::default();
+        for c in &story.counts {
+            sum.add(*c);
         }
+        assert_eq!(sum, story.total);
+        assert_eq!(story.total.files, 6);
+        assert_eq!(story.left.files, 1);
+    }
+
+    #[test]
+    fn a_chapter_reads_under_its_strip_and_the_brackets_step_the_chapters() {
+        let mut app = story_app();
+        // Enter on the case reads from it; ] goes to chapter 1.
         enter(&mut app);
-        let shown = screen(&mut app);
-        assert!(shown.iter().any(|l| l.contains("Show it in the files")));
-        enter(&mut app);
-        assert_eq!(app.mode, Mode::Files);
-        assert_eq!(app.current().map(|e| e.path.as_str()), Some("src/store.rs"));
         assert_eq!(app.focus, Focus::New);
-        // g s comes back to the Story view where it was left.
-        press(&mut app, "gs");
-        assert!(app.on_story());
+        press(&mut app, "]");
         assert_eq!(app.section(), 1);
-    }
-
-    #[test]
-    fn the_story_view_as_a_page_holds_the_whole_column_in_both_themes() {
-        let app = map_app();
-        let (change, told) = (app.change.clone().unwrap(), app.story.clone().unwrap());
-        let page = story_page(opts(), 170, change, told, "Signups <map>").unwrap();
-        assert!(page.contains("<title>Signups &lt;map&gt;</title>"));
-        // Drawn dark and light, each shown as the browser asks.
-        assert_eq!(page.matches("<pre class=").count(), 2);
-        assert!(page.contains("prefers-color-scheme: dark"));
-        // What runs, the overview and every page's hunks, the file of
-        // tests unfolded.
-        assert!(page.contains("WHAT RUNS"));
-        assert!(page.contains("Format the helpers"));
-        assert!(page.contains("assert_eq!(count_signups(), 0);"));
-        assert!(page.contains("fold_small"));
-        // Code is escaped, and the row of buttons left out.
-        assert!(!page.contains("<str"));
-        assert!(!page.contains("Settings ["));
-    }
-
-    #[test]
-    fn switching_views_keeps_the_chapter_and_back_finds_each_view_as_it_was() {
-        let mut app = map_app();
-        let chapter = |app: &mut App| app.chapter_now().map(|(c, _)| c);
-        // A view chosen in the menu or the switch, as Enter there does.
-        let switch = |app: &mut App, mode: Mode| {
-            let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-            let before = app.before_key(&enter);
-            app.choose_mode(mode);
-            app.after(before);
-        };
-        // Story on chapter 1, the files left on it.
-        app.go_to_section(1);
-        press(&mut app, "gf");
-        assert_eq!(chapter(&mut app), Some(0));
-        // The map moved on to chapter 2: the Story view and the files
-        // follow it there, rather than staying where they were left.
-        press(&mut app, "gm]");
-        assert_eq!(chapter(&mut app), Some(1));
-        switch(&mut app, Mode::Story);
-        assert_eq!((app.mode, chapter(&mut app)), (Mode::Story, Some(1)));
-        switch(&mut app, Mode::Files);
-        assert_eq!((app.mode, chapter(&mut app)), (Mode::Files, Some(1)));
-        // And back goes through each view on the chapter it was on.
-        press(&mut app, "H");
-        assert_eq!((app.mode, chapter(&mut app)), (Mode::Story, Some(1)));
-        press(&mut app, "H");
-        assert_eq!((app.mode, chapter(&mut app)), (Mode::Map, Some(1)));
-        press(&mut app, "H");
-        assert_eq!((app.mode, chapter(&mut app)), (Mode::Map, Some(0)));
-    }
-
-    #[test]
-    fn h_and_l_go_back_and_forward_through_the_jumps_not_the_steps() {
-        let mut app = map_app();
-        assert_eq!(app.section(), 0);
-        // Stepping down the outline is no jump; Enter reading from page 1 is.
-        press(&mut app, "j");
-        enter(&mut app);
-        assert_eq!((app.section(), app.focus), (1, Focus::New));
         press(&mut app, "]");
         assert_eq!(app.section(), 2);
-        // A view switched is a jump too.
-        press(&mut app, "gf");
-        assert_eq!(app.mode, Mode::Files);
-        press(&mut app, "H");
-        assert_eq!((app.mode, app.section()), (Mode::Story, 2));
-        press(&mut app, "H");
-        assert_eq!(app.section(), 1);
-        press(&mut app, "H");
-        assert_eq!((app.section(), app.focus), (1, Focus::List));
-        // Forward again, to the files.
-        press(&mut app, "LLL");
-        assert_eq!(app.mode, Mode::Files);
-        press(&mut app, "L");
-        assert!(
-            app.message
-                .take()
-                .is_some_and(|(t, _)| t.contains("Nothing to go forward"))
-        );
-        // The row of buttons leads with back and forward, which a click
-        // presses.
-        app.opts.easy = true;
         let shown = screen(&mut app);
-        assert!(shown[0].starts_with("  ←   →"), "{:?}", shown[0]);
-        let (_, back) = *app.bar.iter().find(|(b, _)| *b == Button::Back).unwrap();
-        app.mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: back.x + 1,
-            row: back.y,
-            modifiers: KeyModifiers::NONE,
-        });
-        assert_eq!((app.mode, app.section()), (Mode::Story, 2));
-        // A jump after going back leaves nothing forward.
+        let row = |text: &str| line_with(&shown, text);
+        let head = row("2  Count the signups");
+        // The strip under its title: the four chapters, the second lit.
+        let strip = &shown[head + 1];
+        assert!(
+            strip.contains("Wire the page") || strip.contains("1"),
+            "{strip}"
+        );
+        assert!(row("Signups are counted by ZIP.") > head);
+        assert!(shown[row("src/count.rs")].contains("+4"));
+        assert!(shown.iter().any(|l| l.contains("The count.")), "its note");
+        // [ goes back.
         press(&mut app, "[");
-        press(&mut app, "L");
-        assert!(app.message.take().is_some());
+        assert_eq!(app.section(), 1);
     }
 
     #[test]
-    fn what_runs_lists_its_steps_in_order_with_the_page_being_read_lit() {
-        let mut app = map_app();
-        app.go_to_section(2);
-        // What runs is always over the column.
-        let shown = screen(&mut app);
-        let row = |text: &str| line_with(&shown, text);
-        assert!(shown[0].contains("WHAT RUNS"));
-        let boxes = row("page()");
-        assert!(shown[boxes].find("page()") < shown[boxes].find("count_signups"));
-        assert!(shown[boxes].find("count_signups") < shown[boxes].find("store_outline"));
-        assert!(shown[boxes + 1].contains("page 4"));
-        // The step of the page being read is the one lit.
-        assert_eq!(app.reader.run, Some(1));
-        // l goes along the steps, each showing its page.
-        app.focus = Focus::New;
-        press(&mut app, "l");
-        assert_eq!((app.reader.run, app.section()), (Some(2), 1));
-        press(&mut app, "hh");
-        assert_eq!((app.reader.run, app.section()), (Some(0), 4));
-        // A page with no step lights none, and its boxes name a later
-        // chapter's page with its chapter.
-        app.go_to_section(3);
-        assert_eq!(app.reader.run, None);
-        // A click on a step goes to its page.
-        let (_, at) = app
-            .hits
-            .iter()
-            .find(|(hit, _)| *hit == Hit::Run(1))
-            .copied()
-            .unwrap();
-        app.mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: at.x + 1,
-            row: at.y + 1,
-            modifiers: KeyModifiers::NONE,
-        });
-        assert_eq!(app.section(), 2);
-        // In a narrow column the steps out of sight are a click away.
-        app.cols = 64;
-        app.relay();
-        app.go_to_run(0);
-        screen(&mut app);
-        let (_, more) = app
-            .hits
-            .iter()
-            .find(|(hit, r)| matches!(hit, Hit::Run(_)) && r.width == 1)
-            .copied()
-            .unwrap();
-        app.mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: more.x,
-            row: more.y + 1,
-            modifiers: KeyModifiers::NONE,
-        });
-        assert!(app.reader.run.is_some_and(|r| r > 0));
-        // J and K scroll the column with What runs shown, from the column.
-        app.focus = Focus::New;
-        let top = app.reader.top;
-        press(&mut app, "J");
-        assert!(app.reader.top > top);
-        press(&mut app, "K");
-        assert_eq!(app.reader.top, top);
-        // From the outline, l gives the column the keys.
-        app.focus = Focus::List;
-        press(&mut app, "l");
+    fn go_to_its_test_from_the_outline_the_hunks_menu_and_the_diff_list() {
+        let mut app = story_app();
+        // t on chapter 2 in the outline goes to its test, in Tests.
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.items()[app.reader.item],
+            super::reading::Item::Chapter(2)
+        );
+        press(&mut app, "t");
         assert_eq!(app.focus, Focus::New);
-    }
-
-    #[test]
-    fn a_story_told_before_what_changes_was_asked_for_still_opens() {
-        let old = MAP_ANSWER
-            .replace(r#""before": "The event page lists signups as a table.", "after": "A map shows signups by ZIP code.","#, "")
-            .replace(r#""how": "store_outline keeps each ZIP's outline; the page reads it back.", "#, "");
-        let old = &old[..old
-            .find(
-                r#",
-      "runs""#,
-            )
-            .unwrap()];
-        let old = format!("{old}}}");
-        let mut app = map_app_told(Options { ..opts() }, &old);
-        assert!(app.on_story());
+        assert_eq!(app.section(), 6);
+        assert!(app.column_lines()[app.reader.cur].contains("fn counts()"));
+        // In the Diff list, t on a file with no test says so.
+        app.show_files();
+        assert_eq!(app.mode, Mode::Diff);
+        app.focus = Focus::List;
+        let at = |app: &App, path: &str| {
+            app.order
+                .iter()
+                .position(|&i| app.entries()[i].path == path)
+                .unwrap()
+        };
+        app.show_at(at(&app, "src/topics.rs"));
+        press(&mut app, "t");
+        assert_eq!(
+            app.message.as_ref().map(|m| m.0.as_str()),
+            Some(super::reading::NO_TEST)
+        );
+        // And on counting, its test.
+        app.message = None;
+        app.show_at(at(&app, "src/count.rs"));
+        press(&mut app, "m");
         let shown = screen(&mut app);
         assert!(
-            shown
-                .iter()
-                .any(|l| l.contains("told before the diff said what changes"))
+            shown.iter().any(|l| l.contains("Go to its test")),
+            "{shown:#?}"
         );
-        assert!(!shown.iter().any(|l| l.contains("WHAT RUNS")));
-        // A page told without a how shows its claim as its How.
-        let how = line_with(&shown, "   How  Outlines are stored once");
-        assert_eq!(how, line_with(&shown, "1  Store each outline") + 1);
-        assert!(!shown.iter().any(|l| l.contains("store_outline keeps")));
-        // A page with no claim reads its why in its place.
-        app.go_to_section(2);
-        let shown = screen(&mut app);
-        assert!(shown[1].contains("The map shows counts."), "{shown:#?}");
     }
 
     #[test]
-    fn the_pages_that_only_test_fold_into_one_tested_row() {
-        let answer = MAP_ANSWER
-            .replace(
-                r#"{"id": "src/count.rs#1", "note": "The count."}, {"id": "src/count.test.rs#1", "note": ""}"#,
-                r#"{"id": "src/count.rs#1", "note": "The count."}"#,
-            )
-            .replace(
-                r#"{"id": "c3", "title": "Draw the topics""#,
-                r#"{"id": "c6", "title": "Test the count", "how": "counts() asserts it.", "why": "Tests check it.", "watch": "", "goal": false, "needs": ["c2"],
-             "hunks": [{"id": "src/count.test.rs#1", "note": ""}], "files": []},
-            {"id": "c3", "title": "Draw the topics""#,
-            );
-        let mut app = map_app_told(Options { ..opts() }, &answer);
+    fn enter_on_a_generated_file_left_out_shows_it_in_diff() {
+        let mut app = story_app();
+        let i = app
+            .items()
+            .iter()
+            .position(|item| matches!(item, super::reading::Item::LeftOut(_)))
+            .unwrap();
+        app.reader.item = i;
+        enter(&mut app);
+        assert_eq!(app.mode, Mode::Diff);
+        assert_eq!(app.current().unwrap().path, "Cargo.lock");
+    }
+
+    #[test]
+    fn the_views_are_story_and_diff_and_none_but_diff_with_the_setting_off() {
+        let mut app = story_app();
+        press(&mut app, "m");
         let shown = screen(&mut app);
-        let row = |text: &str| line_with(&shown, text);
-        // No step of its own, the outline still listing it.
+        assert!(shown.iter().any(|l| l.contains("Story")));
+        assert!(shown.iter().any(|l| l.contains("Diff")));
         assert!(
             !shown
                 .iter()
-                .any(|l| l.contains("3  Test the count") || l.contains("counts() asserts"))
+                .any(|l| l.contains("Talk") || l.contains("Map "))
         );
-        assert!(row("5  Wire the page") < row("Tested  the count (3)"));
-        assert!(row("Tested  the count (3)") < row("Also in this change: Side work"));
-    }
-
-    #[test]
-    fn a_hunk_in_two_pages_is_in_both_the_column_and_a_page_of_the_files() {
-        let mut app = map_app();
-        // In the column, under its also line in the page that shows it again.
-        app.go_to_section(3);
-        let shown = screen(&mut app);
-        let also = line_with(&shown, "also in page 2: Count the signups");
-        assert!(shown[also + 1].contains("pub fn count_signups"));
-        // A page of the files at a time shows it too, Enter on its line
-        // going to its home.
-        press(&mut app, "gf");
-        app.open_alone(3);
-        let shown = screen(&mut app);
-        assert!(shown.iter().any(|l| l.contains("src/count.rs  also 2")));
-        let at = app
-            .order
-            .iter()
-            .position(|&i| app.entries()[i].path == "src/count.rs")
-            .unwrap();
-        app.show_at(at);
-        app.focus = Focus::New;
-        app.cur = 0;
-        assert_eq!(app.also_under().map(|(n, _)| n), Some(2));
-        enter(&mut app);
-        assert_eq!(app.alone, Some(2));
-    }
-
-    #[test]
-    fn each_view_keeps_its_place_and_files_mode_draws_as_it_did() {
-        let mut app = map_app();
-        // g f: the page being read, in Files mode.
-        app.go_to_section(2);
-        press(&mut app, "gf");
-        assert_eq!(app.mode, Mode::Files);
-        assert_eq!(app.current().map(|e| e.path.as_str()), Some("src/count.rs"));
-        // Files mode lists the pages under their chapters, each counted in
-        // its chapter, and heads the diff by both.
-        let shown = screen(&mut app);
-        let row = |text: &str| line_with(&shown, text);
-        assert!(row(" 1 Signups map") < row(" 1 Store each outline"));
-        assert!(row(" 4 Wire the page") < row(" 2 Side work"));
-        assert!(row(" 2 Side work") < row(" 1 Format the helpers"));
-        assert!(shown[0].contains("Chapter 1 · page 2 of 4  Count the signups"));
-        // The menu switches, each view back where it was left.
-        press(&mut app, "j");
-        let left = app.current().map(|e| e.path.clone());
-        press(&mut app, "m");
-        assert!(screen(&mut app).iter().any(|l| l.contains("› Files")));
-        press(&mut app, "kk");
-        enter(&mut app);
-        assert!(app.on_story());
-        assert_eq!(app.section(), 2, "the column where it was left");
-        press(&mut app, "mjj");
-        enter(&mut app);
-        assert_eq!(app.mode, Mode::Files);
-        assert_eq!(app.current().map(|e| e.path.clone()), left);
-        // g s comes back from anywhere, the diff's side included, and g m
-        // shows the map.
-        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        press(&mut app, "gs");
-        assert!(app.on_story());
-        press(&mut app, "gm");
-        assert!(app.on_map());
-    }
-
-    #[test]
-    fn easy_mode_leads_its_buttons_with_the_story_and_files_switch() {
-        let mut app = map_app_with(Options {
-            easy: true,
-            ..opts()
-        });
-        let shown = screen(&mut app);
-        let last = &shown[0];
-        assert!(last.find("Story").unwrap() < last.find("Files").unwrap());
-        assert!(last.find("Files").unwrap() < last.find("◀ Page").unwrap());
-        let (_, files) = app
-            .bar
-            .iter()
-            .find(|(b, _)| *b == Button::Mode(Mode::Files))
-            .copied()
-            .unwrap();
-        app.mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: files.x,
-            row: files.y,
-            modifiers: KeyModifiers::NONE,
-        });
-        assert_eq!(app.mode, Mode::Files);
-        // A click on an entry of the outline chooses it, and a second
-        // reads from it as the mouse is let go.
-        press(&mut app, "gs");
-        screen(&mut app);
-        let (_, at) = app
-            .hits
-            .iter()
-            .find(|(hit, _)| *hit == Hit::Item(2))
-            .copied()
-            .unwrap();
-        // On the screen, under the row of buttons.
-        let y = at.y + app.lead();
-        assert_eq!(app.shape_at(at.x + 1, y), Pointer::Hand);
-        let click = MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: at.x + 1,
-            row: y,
-            modifiers: KeyModifiers::NONE,
-        };
-        let up = MouseEvent {
-            kind: MouseEventKind::Up(MouseButton::Left),
-            ..click
-        };
-        app.mouse(click);
-        app.mouse(up);
-        assert_eq!(
-            (app.reader.item, app.section(), app.focus),
-            (2, 2, Focus::List)
+        let mut off = story_app_told(
+            Options {
+                story: false,
+                ..opts()
+            },
+            STORY_ANSWER,
         );
-        app.mouse(click);
-        assert_eq!(app.focus, Focus::List, "it reads as the mouse is let go");
-        app.mouse(up);
-        assert_eq!(app.focus, Focus::New);
-    }
-
-    #[test]
-    fn with_the_setting_off_there_is_no_story_view() {
-        let mut app = map_app_with(Options {
-            map: false,
-            ..opts()
-        });
-        assert_eq!(app.mode, Mode::Files);
-        assert!(!app.on_story());
-        press(&mut app, "gm");
-        assert!(!app.on_story());
-        assert!(
-            app.message
-                .as_ref()
-                .is_some_and(|(text, _)| text.contains("diff_story_map"))
-        );
-        // A story told as a list has none either, whatever the setting.
-        let mut list = five();
-        list.told(Story {
-            pages: vec![story::Page {
-                title: "All of it".into(),
-                files: vec!["src/a.rs".into()],
-                touches: vec!["src/a.rs".into()],
-                ..Default::default()
-            }],
-            place: HashMap::from([("src/a.rs".to_string(), 1)]),
-            page: HashMap::from([("src/a.rs".to_string(), 1)]),
-            ..Default::default()
-        });
-        assert!(!list.mapped());
-        // The menu has no Story or Files with no chapters.
-        press(&mut list, "m");
-        assert!(list.menu.is_some());
-        assert!(!screen(&mut list).iter().any(|l| l.contains("Files")));
-    }
-
-    #[test]
-    fn the_diff_opens_in_the_view_used_last() {
-        let kept = Options {
-            keep: true,
-            ..opts()
-        };
-        let _ = std::fs::remove_file(crate::paths::state_dir().join("diff-mode"));
-        let mut app = map_app_with(kept);
-        assert_eq!(app.mode, Mode::Story, "the Story view the first time");
-        press(&mut app, "gf");
-        assert_eq!(map_app_with(kept).mode, Mode::Files);
-        press(&mut app, "gm");
-        assert_eq!(map_app_with(kept).mode, Mode::Map);
-        press(&mut app, "gs");
-        assert_eq!(map_app_with(kept).mode, Mode::Story);
-        let _ = std::fs::remove_file(crate::paths::state_dir().join("diff-mode"));
-    }
-
-    #[test]
-    fn the_story_views_menu_and_pairs_and_the_palettes_reset() {
-        let mut app = map_app();
-        // The palette's commands press C-\ C-n first, then their keys.
-        press(&mut app, "m");
-        assert!(app.menu.is_some());
-        assert!(screen(&mut app).iter().any(|l| l.contains("Tell it again")));
-        app.key(KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL));
-        assert!(app.menu.is_none());
-        press(&mut app, "yS");
-        assert!(
-            app.message
-                .as_ref()
-                .is_some_and(|(text, _)| text.contains("Copied the story"))
-        );
-        // A right click opens the menu too, and the view keeps the keys.
-        app.mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Right),
-            column: 60,
-            row: 20,
-            modifiers: KeyModifiers::NONE,
-        });
-        assert!(app.menu.is_some());
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        // C-w w moves between the outline and the column.
-        app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
-        press(&mut app, "w");
-        assert_eq!(app.focus, Focus::New);
-        app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
-        press(&mut app, "h");
-        assert_eq!(app.focus, Focus::List);
-        // / searches the menu, as it searches every menu.
-        press(&mut app, "m/fil");
-        let shown = screen(&mut app);
-        assert!(shown.iter().any(|l| l.contains("› Files")));
-        assert!(!shown.iter().any(|l| l.contains("   Story ")), "{shown:#?}");
-        enter(&mut app);
-        assert_eq!(app.mode, Mode::Files);
+        assert_eq!(off.mode, Mode::Diff);
+        assert!(!off.has_story_view());
+        let _ = screen(&mut off);
     }
 
     /// A file of a test's own for the list's width, in a folder made new
@@ -9343,6 +7219,7 @@ mod tests {
             staged: None,
             raw_commits: String::new(),
             uncommitted: None,
+            marked: Default::default(),
         });
         assert_eq!(next.list_width, 42);
         remove_width_file(&file);
@@ -9526,6 +7403,7 @@ mod tests {
             staged: None,
             raw_commits: String::new(),
             uncommitted: None,
+            marked: Default::default(),
         });
         app
     }

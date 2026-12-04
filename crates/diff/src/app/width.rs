@@ -130,17 +130,16 @@ fn clamped(width: i32, cols: u16) -> u16 {
 }
 
 /// What a screen line of the diff is part of, the same for each of its
-/// wrapped lines: a row of the diff, a fold, or a note's card or an
-/// "also in" line after the row or fold before it.
+/// wrapped lines: a row of the diff, a fold, or a card after the row or
+/// fold before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Spot {
     Row(usize),
     Fold(usize),
     Card(Option<After>),
-    Also(Option<After>),
 }
 
-/// The row or the fold a card or an "also in" line comes after, so
+/// The row or the fold a card comes after, so
 /// a card after a fold isn't taken for one after the row before the fold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum After {
@@ -163,7 +162,6 @@ fn spots_of(lines: &[Line]) -> Vec<Spot> {
                 Spot::Fold(*first)
             }
             Line::Card(_) => Spot::Card(last),
-            Line::Also(..) => Spot::Also(last),
         })
         .collect()
 }
@@ -175,21 +173,18 @@ fn blank_on(line: &Line, new_side: bool) -> bool {
         if matches!(if new_side { new } else { old }, Cell::Gap))
 }
 
-/// A card or "also in" line whose row or fold has opened or closed
+/// A card whose row or fold has opened or closed
 /// since: the same kind of line after the first row past an opened fold's
 /// start, or after the fold now closed over its row.
 fn after_moved(spot: Spot, spots: &[Spot], lines: &[Line]) -> Spot {
     let (kind, after): (fn(Option<After>) -> Spot, After) = match spot {
         Spot::Card(Some(a)) => (Spot::Card, a),
-        Spot::Also(Some(a)) => (Spot::Also, a),
         _ => return spot,
     };
     let moved = match after {
         After::Fold(start) => spots.iter().find_map(|s| {
             let candidate = match *s {
-                Spot::Card(Some(After::Row(r))) | Spot::Also(Some(After::Row(r))) if r >= start => {
-                    kind(Some(After::Row(r)))
-                }
+                Spot::Card(Some(After::Row(r))) if r >= start => kind(Some(After::Row(r))),
                 _ => return None,
             };
             (candidate == *s).then_some(candidate)
@@ -331,10 +326,9 @@ impl App {
         // the new width has moved.
         self.selection = None;
         self.pressed = None;
-        // Nor a click held on a chapter or an "also in" line, which its
+        // Nor a click held on something of the Story view, which its
         // release would otherwise follow.
         self.open_on_up = None;
-        self.also_on_up = None;
         // Every file laid out again at the new widths when it is next read,
         // the scroll bar's counts among them.
         self.lines.clear();
@@ -576,7 +570,7 @@ impl App {
     /// story of a change read again still being told, as the screen is
     /// drawn.
     fn plain(&self) -> bool {
-        !(self.mode != Mode::Files && !self.mapped() && self.telling == Telling::Waiting)
+        !(self.mode != Mode::Diff && !self.has_story_view() && self.telling == Telling::Waiting)
             && self.loading.is_none()
             && self.failed.is_none()
             && self.nothing.is_none()
@@ -587,13 +581,7 @@ impl App {
 
     /// Whether a cell is on the list's edge, which a drag moves.
     pub(super) fn on_edge(&self, x: u16, y: u16) -> bool {
-        // The talk and the map take the whole width: no list, no edge.
-        self.opts.resize
-            && self.plain()
-            && !self.on_talk()
-            && !self.on_map()
-            && x == self.edge()
-            && y < self.diff_area().bottom()
+        self.opts.resize && self.plain() && x == self.edge() && y < self.diff_area().bottom()
     }
 
     /// A left press on the list's edge: the drag after it sets the width.
@@ -660,12 +648,7 @@ impl App {
     /// kept at once; else the workspace's own, handed back to it.
     pub(super) fn resize_key(&mut self, by: i32) -> Act {
         // Not while the path filter is typed.
-        // The talk and the map show no list: the key is the workspace's.
-        let lists = self.focus == Focus::List
-            && self.plain()
-            && !self.filtering
-            && !self.on_talk()
-            && !self.on_map();
+        let lists = self.focus == Focus::List && self.plain() && !self.filtering;
         if !(self.opts.resize && lists) {
             self.hand_back(by);
             return Act::Same;

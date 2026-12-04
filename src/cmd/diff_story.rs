@@ -7,9 +7,9 @@
 //! against its PR's base, `git::read_change`), takes its key as M-d and the
 //! story told ahead do (`story::key_of`) and prints the story kept under it
 //! in the cache's `diff-story/`, as `yS` in the diff copies it
-//! (`story::markdown`), with the files changed only since the last commit
-//! in a last "Not committed yet" page, as M-d shows them while the
-//! diff_uncommitted setting is on (`story::with_uncommitted`). It only reads: the base is the one M-d kept for the
+//! (`story::markdown`), placed against the diff M-d shows, the changes not
+//! yet committed included while the diff_uncommitted setting is on, as M-d
+//! places it (`place::place`), so it tells the same story. It only reads: the base is the one M-d kept for the
 //! branch's commit (`git::cached_base`), never fetched or asked of GitHub,
 //! and no story is ever asked of Claude, so with no base kept or no story
 //! told it says so and exits 0. `--path` prints the story's file instead,
@@ -22,7 +22,7 @@ use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::diff::{app, git, order, story, tell};
+use crate::diff::{app, git, place, story, tell};
 use crate::mux::socket;
 use crate::{settings, util};
 
@@ -36,7 +36,6 @@ fn page_options() -> app::Options {
     app::Options {
         order: true,
         story: true,
-        pages_alone: on(settings::Key::DIFF_STORY_PAGES),
         progress: false,
         notes: on(settings::Key::DIFF_STORY_NOTES),
         list_wide: on(settings::Key::DIFF_LIST_WIDE),
@@ -51,8 +50,6 @@ fn page_options() -> app::Options {
         clipboard: false,
         scroll_bars: false,
         alone: true,
-        map: true,
-        talk: false,
         keep: false,
         menu_mouse: false,
         pointer: false,
@@ -168,29 +165,20 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
     let change = whole.told_part();
     let (key, paths) = story::key_of(change);
     let file = tell::story_dir().join(format!("{key}.txt"));
-    let (_, hunks) = story::split(&[change.diff.as_str()]);
-    let told = util::read_text(&file)
-        .and_then(|text| story::parse(&text, &paths, order::generated, &hunks).ok());
-    // The files changed only since the last commit in a last page, as
-    // M-d shows them (`app::show_story`): after the story told, else after
-    // the commits' files in a "Committed" page.
-    let (dirty, committed) = app::uncommitted_orders(&whole);
-    let shown = if dirty.is_empty() {
-        told
-    } else {
-        Some(story::with_uncommitted(told.as_ref(), &dirty, &committed))
-    };
+    let (_, files, hunks) = story::told_of(change);
+    let told = util::read_text(&file).and_then(|text| {
+        let mut told = story::parse(&text, &paths, &files, &hunks).ok()?;
+        story::check_example(&mut told, &files, &hunks);
+        Some(told)
+    });
     let text = match html {
         // The Story view as a page, drawn by the diff's own code; a story
         // told as a list has none.
-        Some(cols) => match shown {
-            Some(told) if !told.chapters.is_empty() => {
-                let title = told.chapters[0].title.clone();
-                app::story_page(page_options(), cols, whole, told, &title)
-            }
-            _ => None,
-        },
-        None => shown.map(|s| story::markdown(&s)),
+        Some(cols) => told.and_then(|told| {
+            let title = told.case.title.clone();
+            app::story_page(page_options(), cols, whole, told, &title)
+        }),
+        None => told.map(|told| story::markdown(&place::place(&told, &whole))),
     };
     Ok(Found::Change { file, story: text })
 }

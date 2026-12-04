@@ -91,7 +91,7 @@ fn draw(
 ) -> Option<String> {
     let opts = Options {
         light,
-        map: true,
+        story: true,
         alone: true,
         keep: false,
         haiku: false,
@@ -110,7 +110,9 @@ fn draw(
     if !app.on_story() {
         return None;
     }
-    let outline = app.items().len() + 4;
+    // The outline's rows: its entries and, at most, its three labels with
+    // the blank line over each, the one under the case and the hint.
+    let outline = app.items().len() + 8;
     let rows = app.column_whole().max(outline) as u16;
     let bottom = u16::from(app.has_footer());
     app.rows = rows + bottom;

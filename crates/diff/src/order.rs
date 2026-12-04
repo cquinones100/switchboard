@@ -14,16 +14,21 @@
 //! (`ask_order`), when no story is told; until it answers, and if it can't,
 //! they stay A to Z. Its answer is kept per repository, commits and paths in
 //! the cache (`diff-order/`), so the same diff opens in its order at once.
-//! With a story told, its pages replace the kinds, generated files last.
+//!
+//! A file is generated (`made`) when a tool wrote it: a lockfile, a path
+//! `GENERATED` knows, or one the repository's `.gitattributes` marks
+//! `linguist-generated` (git.rs's `marked_generated`, read once with the
+//! change). That one decision leaves a file out of the story (story.rs),
+//! puts it last in the Diff view's list, and names it under Left out.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::story::{Story, hex};
+use super::story::hex;
 use crate::{paths, requests, util};
 
 /// Lockfiles, by their name.
@@ -32,6 +37,7 @@ const LOCKFILES: &[&str] = &[
     "package-lock.json",
     "yarn.lock",
     "bun.lockb",
+    "bun.lock",
     "Cargo.lock",
     "Gemfile.lock",
     "poetry.lock",
@@ -128,11 +134,46 @@ fn matches(path: &str, list: &[Regex]) -> bool {
     list.iter().any(|p| p.is_match(&rooted))
 }
 
-/// Whether a tool wrote this file: a lockfile, a migration snapshot, a
-/// minified or built file.
+/// Whether a tool wrote this file by its name and place alone: a
+/// lockfile, a migration snapshot, a minified or built file.
 pub fn generated(path: &str) -> bool {
+    made_by_name(path).is_some()
+}
+
+/// Why a file counts as generated, which Left out names it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Made {
+    Lockfile,
+    Named,
+    Marked,
+}
+
+impl Made {
+    /// What Left out says of it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Made::Lockfile => "lockfile",
+            Made::Named => "generated",
+            Made::Marked => "marked generated",
+        }
+    }
+}
+
+fn made_by_name(path: &str) -> Option<Made> {
     let name = path.rsplit('/').next().unwrap_or(path);
-    LOCKFILES.contains(&name) || matches(path, &GENERATED)
+    if LOCKFILES.contains(&name) {
+        Some(Made::Lockfile)
+    } else if matches(path, &GENERATED) {
+        Some(Made::Named)
+    } else {
+        None
+    }
+}
+
+/// Whether a tool wrote this file, and why it says so: by its name and
+/// place, else by the `linguist-generated` mark `marked` holds it in.
+pub fn made(path: &str, marked: &BTreeSet<String>) -> Option<Made> {
+    made_by_name(path).or_else(|| marked.contains(path).then_some(Made::Marked))
 }
 
 /// What a file is, in the order they are read.
@@ -147,7 +188,12 @@ pub enum Kind {
 }
 
 pub fn kind(path: &str) -> Kind {
-    if generated(path) {
+    kind_of(path, generated(path))
+}
+
+/// A file's kind, whether it is generated decided apart (`made`).
+pub fn kind_of(path: &str, generated: bool) -> Kind {
+    if generated {
         Kind::Generated
     } else if matches(path, &TESTS) {
         Kind::Tests
@@ -162,24 +208,16 @@ pub fn kind(path: &str) -> Kind {
     }
 }
 
-/// How two files compare in the list: the story's place for each when both
-/// have one (one with a place before one without), else their kinds, then
-/// Haiku's path order (`smart`), then A to Z ignoring case.
+/// How two files compare in the Diff view's list: their kinds (a file
+/// `generated` says is one last), then Haiku's path order (`smart`), then
+/// A to Z ignoring case.
 pub fn reading_order(
     a: &str,
     b: &str,
-    story: Option<&Story>,
     smart: &HashMap<String, usize>,
+    generated: &dyn Fn(&str) -> bool,
 ) -> Ordering {
-    if let Some(story) = story {
-        match (story.place.get(a), story.place.get(b)) {
-            (Some(pa), Some(pb)) => return pa.cmp(pb),
-            (Some(_), None) => return Ordering::Less,
-            (None, Some(_)) => return Ordering::Greater,
-            (None, None) => {}
-        }
-    }
-    let (ka, kb) = (kind(a), kind(b));
+    let (ka, kb) = (kind_of(a, generated(a)), kind_of(b, generated(b)));
     if ka != kb {
         return ka.cmp(&kb);
     }
@@ -229,6 +267,8 @@ pub fn ordered(change: &super::git::Change) -> Vec<Ordered> {
     let files: Vec<Ordered> = change
         .entries
         .iter()
+        // Generated files, the .gitattributes' too, are never sent.
+        .filter(|e| !change.generated(&e.path))
         .map(|e| Ordered {
             path: e.path.clone(),
             additions: e.additions,
@@ -352,6 +392,19 @@ mod tests {
     }
 
     #[test]
+    fn a_file_marked_generated_is_one_whatever_its_name() {
+        let marked: BTreeSet<String> = ["src/schema.ts".to_string()].into();
+        assert_eq!(made("src/schema.ts", &marked), Some(Made::Marked));
+        assert_eq!(made("pnpm-lock.yaml", &marked), Some(Made::Lockfile));
+        assert_eq!(made("dist/a.js", &marked), Some(Made::Named));
+        assert_eq!(made("src/a.ts", &marked), None);
+        let mut files = vec!["src/schema.ts", "src/a.ts"];
+        let none = HashMap::new();
+        files.sort_by(|a, b| reading_order(a, b, &none, &|p| made(p, &marked).is_some()));
+        assert_eq!(files, ["src/a.ts", "src/schema.ts"], "a marked file last");
+    }
+
+    #[test]
     fn the_kinds_go_docs_database_server_code_tests_generated() {
         assert_eq!(kind("CLAUDE.md"), Kind::Docs);
         assert_eq!(kind("docs/setup.txt"), Kind::Docs);
@@ -381,7 +434,7 @@ mod tests {
             "app/api/route.ts",
         ];
         let none = HashMap::new();
-        files.sort_by(|a, b| reading_order(a, b, None, &none));
+        files.sort_by(|a, b| reading_order(a, b, &none, &generated));
         assert_eq!(
             files,
             [
@@ -395,7 +448,7 @@ mod tests {
             ]
         );
         let smart = places(&["src/B.js".into(), "src/a.js".into()]);
-        files.sort_by(|a, b| reading_order(a, b, None, &smart));
+        files.sort_by(|a, b| reading_order(a, b, &smart, &generated));
         assert_eq!(
             &files[3..5],
             ["src/B.js", "src/a.js"],

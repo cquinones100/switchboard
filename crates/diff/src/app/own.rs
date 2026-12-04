@@ -63,14 +63,16 @@ pub(super) enum Choice {
     WorkspaceSettings,
     /// One of the row's buttons, by its place in `BUTTONS`.
     Keys(usize),
-    /// The Story view or the files, with a story told in chapters.
+    /// The Story view or the Diff view, with a story told.
     Mode(super::Mode),
+    /// The test covering what the menu was opened on (`App::test_to`).
+    GoTest,
     /// The file list's width you gave it forgotten (width.rs).
     DefaultWidth,
     /// The story forgotten and told again, by the model the setting
     /// names now.
     TellAgain,
-    /// The change a menu was opened on in the column, shown in the files.
+    /// The change a menu was opened on in the column, shown in Diff.
     InFiles,
     /// Its place copied as path:line.
     CopyPlace,
@@ -89,15 +91,13 @@ pub(super) struct Open {
 }
 
 /// The option an option builds on, by its name, while that one is off:
-/// the story needs the files in reading order, and the story's pages,
-/// progress and notes need the story (`Options::read`).
+/// the story needs the files in reading order, and the story's progress
+/// and notes need the story (`Options::read`).
 fn needs_off(key: &str) -> Option<&'static str> {
     let off = |k: &str| !settings::is_on(k);
     match key {
         "diff_story" if off("diff_order") => Some("Files in reading order"),
-        "diff_story_pages" | "diff_story_progress" | "diff_story_notes"
-            if off("diff_order") || off("diff_story") =>
-        {
+        "diff_story_progress" | "diff_story_notes" if off("diff_order") || off("diff_story") => {
             Some("Diff told as a story")
         }
         _ => None,
@@ -506,13 +506,6 @@ impl App {
         if self.nothing.is_some() || self.failed.is_some() || self.loading.is_some() {
             return;
         }
-        // A page open as a page of its own, with pages turned off, would
-        // have no key to leave it: back to the whole diff.
-        if !now.pages_alone && self.alone.take().is_some() {
-            self.whole_at = None;
-            self.sort();
-            self.pick_first();
-        }
         if now.story != before.story || now.order != before.order {
             self.stop_story();
             self.show_story(None);
@@ -537,8 +530,6 @@ impl App {
         self.story_key = None;
         self.smart.clear();
         self.asked_order = false;
-        self.alone = None;
-        self.whole_at = None;
         self.told = None;
         self.story = None;
     }
@@ -754,13 +745,20 @@ impl App {
         self.count = None;
         let mut choices = Vec::new();
         let mut options = Vec::new();
-        // With a story told in chapters, its two views first, the one
-        // shown chosen as the menu opens.
-        if self.mapped() {
+        // With a story told, its two views first, the one shown chosen
+        // as the menu opens.
+        if self.has_story_view() {
             for (label, mode) in self.views() {
                 choices.push(Choice::Mode(mode));
                 options.push(MenuOption::new(label));
             }
+        }
+        // Over a chapter of the outline, a file of the list or a hunk of a
+        // side that a test covers, its test.
+        self.test_to = self.test_here();
+        if self.test_to.is_some() {
+            choices.push(Choice::GoTest);
+            options.push(MenuOption::new("Go to its test"));
         }
         // Only a story told, never the page of what isn't committed yet
         // drawn without asking.
@@ -813,7 +811,8 @@ impl App {
     }
 
     /// The menu of a change in the Story view's column, beside a click
-    /// or in the middle: shown in the files, or its place copied.
+    /// or in the middle: its test gone to, shown in Diff, or its place
+    /// copied.
     pub(super) fn open_line_menu(&mut self, near: Option<(u16, u16)>) {
         self.pending = None;
         self.selection = None;
@@ -823,11 +822,18 @@ impl App {
             ) => path.clone(),
             _ => return,
         };
-        let choices = vec![Choice::InFiles, Choice::CopyPlace];
-        let options = vec![
-            MenuOption::new("Show it in the files"),
+        let mut choices = Vec::new();
+        let mut options = Vec::new();
+        self.test_to = self.target_test();
+        if self.test_to.is_some() {
+            choices.push(Choice::GoTest);
+            options.push(MenuOption::new("Go to its test"));
+        }
+        choices.extend([Choice::InFiles, Choice::CopyPlace]);
+        options.extend([
+            MenuOption::new("Show it in Diff"),
             MenuOption::new("Copy its place (path:line)"),
-        ];
+        ]);
         let mut menu = Menu::new(&title, options);
         if let Some(at) = near.filter(|_| switchboard_ui::settings::is_on("boxes_near_click")) {
             menu.open_near(at);
@@ -914,6 +920,11 @@ impl App {
         match choice {
             Some(Choice::Settings) => self.toggle_settings(),
             Some(Choice::Mode(mode)) => self.choose_mode(mode),
+            Some(Choice::GoTest) => {
+                if let Some(test) = self.test_to.take() {
+                    self.go_to_test(test);
+                }
+            }
             Some(Choice::DefaultWidth) => self.default_width(),
             Some(Choice::TellAgain) => self.tell_again(),
             Some(Choice::InFiles) => self.show_target(),

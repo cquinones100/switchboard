@@ -32,9 +32,7 @@ impl App {
                 Cell::Gap => String::new(),
             },
             Line::Fold { .. } => String::new(),
-            Line::Card(spans) | Line::Also(_, _, spans) => {
-                spans.iter().map(|s| s.content.as_ref()).collect()
-            }
+            Line::Card(spans) => spans.iter().map(|s| s.content.as_ref()).collect(),
         };
         lines.iter().map(text).collect()
     }
