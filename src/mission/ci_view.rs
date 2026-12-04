@@ -31,6 +31,12 @@ pub const ID: ViewId = ViewId::new("ci");
 pub struct CiView;
 
 impl MissionView for CiView {
+    /// A row clicked in any view lets go of its chosen check, so it doesn't
+    /// come back on the PR it was on.
+    fn row_clicked(&self, m: &mut Mission) {
+        choose_check(m, None);
+    }
+
     fn whole_acts(&self, _items: &[Item], _shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
         if !f.github {
             return Vec::new();

@@ -4667,9 +4667,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 Spot::Index(i) => {
                     m.cursor = i;
                     m.at_top = false;
-                    // A row clicked in any view lets go of the CI view's chosen
-                    // check, so it doesn't come back on the PR it was on.
-                    super::ci_view::choose_check(m, None);
+                    row_clicked(m);
                     if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
                         own.clicked(m, Spot::Index(i));
                     }
@@ -4743,9 +4741,7 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
             // reaches it rather than a focused pane.
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
-            // As a left click does, a row lets go of the CI view's chosen
-            // check.
-            super::ci_view::choose_check(m, None);
+            row_clicked(m);
             if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
                 own.clicked(m, Spot::Index(i));
             }
@@ -5357,6 +5353,14 @@ fn nav_key_in(m: &mut Mission, k: Key) -> bool {
         m.nav_held = Some((held, util::now_ms()));
     }
     true
+}
+
+/// A row clicked or right-clicked in any view, which each view hears
+/// (`MissionView::row_clicked`).
+fn row_clicked(m: &mut Mission) {
+    for own in mission_view::all() {
+        own.row_clicked(m);
+    }
 }
 
 /// How many keycaps of its own the view in front shows (`keycaps`).

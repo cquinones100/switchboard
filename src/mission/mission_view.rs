@@ -415,6 +415,9 @@ pub trait MissionView: Sync {
     fn hidden_in_cell(&self, _view: &View, _item: &Item, _rows: usize, _today: bool) -> bool {
         false
     }
+    /// What a row clicked or right-clicked in any view does to it, before
+    /// the view in front hears the click (`clicked`).
+    fn row_clicked(&self, _m: &mut Mission) {}
     /// How many keycaps of its own it shows over its rows (the
     /// Notifications view's kinds), keyed from 1, each a Tab stop and a
     /// click (`Spot::Kind`).

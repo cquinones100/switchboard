@@ -1753,6 +1753,29 @@ pub(super) fn finish(
     (lines, hits, meters)
 }
 
+/// A scroll bar in the last column of a view's rows, `cols` wide, while
+/// they run past the screen (Settings' `scroll_bars`): the Tabs view's
+/// cards, which end a column before it then, and a list's rows, laid out a
+/// column narrower for it. They
+/// scroll to keep the chosen card or row in view, so the bar shows where
+/// that is and takes no click.
+pub(crate) fn rows_bar(
+    lines: &mut [Line],
+    (total, top, body): (usize, usize, usize),
+    cols: usize,
+    m: &Mission,
+) {
+    if !m.snap.rules.scroll_bars || cols < 2 {
+        return;
+    }
+    let bar = kit::scrollbar(total, top, body, body, &m.snap.theme);
+    for (line, mark) in lines.iter_mut().zip(bar) {
+        let mut spans = text::clip_spans(std::mem::take(&mut line.spans), cols - 1);
+        spans.push(mark);
+        line.spans = spans;
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
