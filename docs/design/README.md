@@ -282,6 +282,10 @@ The relay's DM, threads and Home tab.
 - [162. Zoomed in to Code on step 2: its notes open (decided, instead of what, what to watch), every hunk of the step side by side with its margin notes on rows of their own, and the test the example comes from, edited: its case lit on both sides, the old line beside each lit new one and the deleted statement inside the case lit too, the cases outside it dim; an added test lights only its new side](https://cquinones100.github.io/switchboard/design/162.html)
 - [163. The opening slide when no test in the change gives an example: it says so rather than make one up, and the flow shows its steps without values](https://cquinones100.github.io/switchboard/design/163.html)
 
+## Proposal: the diff in one view
+
+- [204. The diff in one view, opened: the case for the change (the problem today, before and after for the person using it, the plan outside in, why, instead of what, what to watch) over its first chapter, every hunk counted in the totals and the outline, Also changed and Tests last, t jumping to a hunk's test, generated files named as left out; Story or Diff the only switch](https://cquinones100.github.io/switchboard/design/204.html)
+
 ## Proposal: a tab's status set by hand
 
 - [158. A tab's status set by hand, from Set its status… in its menu: every group a tab can be in, by the sidebar's names and in its order, the one it is in marked; Let Switchboard decide first while a status you set holds, naming where Switchboard would file it; in the sidebar the tab carries the kit's set by you chip and what Switchboard still reads, which takes it back once it changes](https://cquinones100.github.io/switchboard/design/158.html)

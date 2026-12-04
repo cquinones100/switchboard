@@ -808,6 +808,10 @@
     "HealthBox.dc.html": {
       "title": "203. Option A's Health box, from a click on the mark, the palette or its Tab stop: one row per problem, as the mark says it, and where to look; the row under the mouse lit, × and Esc to close",
       "page": "design"
+    },
+    "DiffOneView.dc.html": {
+      "title": "204. The diff in one view, opened: the case for the change (the problem today, before and after for the person using it, the plan outside in, why, instead of what, what to watch) over its first chapter, every hunk counted in the totals and the outline, Also changed and Tests last, t jumping to a hunk's test, generated files named as left out; Story or Diff the only switch",
+      "page": "design"
     }
   }
 }
