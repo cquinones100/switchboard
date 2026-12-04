@@ -115,9 +115,6 @@ impl MissionView for CiView {
     /// PR's own row clicked leaves its checks unchosen.
     fn clicked(&self, m: &mut Mission, spot: Spot) -> Option<bool> {
         let Spot::Check(i, n) = spot else {
-            if matches!(spot, Spot::Index(_)) {
-                choose_check(m, None);
-            }
             return None;
         };
         if i == m.cursor && m.chosen_check() == Some(n) {

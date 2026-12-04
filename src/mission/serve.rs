@@ -4667,6 +4667,9 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 Spot::Index(i) => {
                     m.cursor = i;
                     m.at_top = false;
+                    // A row clicked in any view lets go of the CI view's chosen
+                    // check, so it doesn't come back on the PR it was on.
+                    super::ci_view::choose_check(m, None);
                     if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
                         own.clicked(m, Spot::Index(i));
                     }
