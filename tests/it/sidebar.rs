@@ -2943,3 +2943,28 @@ fn a_right_press_on_a_blank_sidebar_row_dismisses_every_notification_shown() {
     });
     client.wait_text("Dismissed 1 notifications.");
 }
+
+// With UX 2.0 the wheel goes up from the first tab past its group's open
+// heading onto the notifications above it, a flick at a time.
+#[test]
+fn the_wheel_goes_up_past_the_first_heading_onto_the_notifications() {
+    let (server, _notes) = two_kinds_of_notification(r#"{"notifications": false, "tips": false}"#);
+    let mut client = server.attach(140, 36);
+    client.wait_text("Slack 2");
+    client.wait_text("Notes 1");
+    client.type_text(&format!("{ALT}s"));
+    wait_list(&server, "the sidebar focused", focused);
+    let deadline = common::deadline(Duration::from_secs(10));
+    loop {
+        client.send(b"\x1b[<64;6;20M");
+        std::thread::sleep(Duration::from_millis(300) * common::patience());
+        let list = server.list();
+        if notices_tab(&list).is_some_and(|i| tabs(&list)[i]["current"] == true) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the wheel never reached the notifications: {list}"
+        );
+    }
+}

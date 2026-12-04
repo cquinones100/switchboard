@@ -639,9 +639,10 @@ mod tests {
             heard.lock().unwrap().drain(..).collect::<Vec<_>>()
         };
         // The conflict seen where the teller looks, before anything could ask.
+        let unmerged = switchboard_plugin_api::sdk::git_as_is(&top, &["ls-files", "--unmerged"]);
         assert!(
-            super::super::git::unmerged(&top),
-            "the conflict in the index the teller reads"
+            unmerged.as_deref().is_ok_and(|out| out.contains("a.txt")),
+            "the conflict in the index the teller reads: {unmerged:?}"
         );
         let untold = tell();
         assert!(
