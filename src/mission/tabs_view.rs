@@ -865,6 +865,7 @@ mod tests {
     use super::*;
     use crate::mission::render::screen;
     use crate::mission::render::tests::{mission, tab, texts};
+    use crate::mission::serve;
     use crate::mux::TabId;
     use crate::sidebar::model::TabState;
     use crate::sidebar::model::tests::rules;
@@ -1658,6 +1659,135 @@ mod tests {
                 "Closed [ABC-2204](https://linear.app/acme/issue/ABC-2204/old) after [#4321](https://github.com/acme/app/pull/4321), see <https://acme.slack.com/archives/D0/p1> and https://linear.app/acme/issue/abc-7/x."
             ),
             "Closed ABC-2204 after #4321, see acme.slack.com and ABC-7."
+        );
+    }
+
+    #[test]
+    fn j_and_k_move_a_row_of_cards_keeping_the_column() {
+        // Five working tabs, four across: rows of 4 and 1.
+        let mut m = mission(
+            (1..=5).map(|n| tab(n, &format!("tab {n}"))).collect(),
+            Vec::new(),
+        );
+        m.size = (3 * 56, 40);
+        for t in &mut m.snap.tabs {
+            t.claude = Some(crate::sidebar::claude::SessionRef::default());
+            t.state = crate::sidebar::model::TabState::Working;
+        }
+        m.size = (3 * 56, 40);
+        m.cursor = 2;
+        assert_eq!(
+            serve::row_step(&m, 1),
+            4,
+            "under the third, the last of the shorter row"
+        );
+        m.cursor = 4;
+        assert_eq!(serve::row_step(&m, -1), 0);
+        assert_eq!(serve::row_step(&m, 1), 4, "nothing below the last row");
+        m.cursor = 1;
+        assert_eq!(serve::row_step(&m, -1), 1, "nothing above the first row");
+    }
+
+    // test/tmux-sidebar.test.js's "k from the top row of tabs reaches the
+    // line of the note worked continuously", and Tab stops on it too.
+    #[test]
+    fn k_from_the_first_row_reaches_the_line_of_the_note_worked_continuously() {
+        let mut m = mission(
+            (1..=5).map(|n| tab(n, &format!("tab {n}"))).collect(),
+            Vec::new(),
+        );
+        m.size = (3 * 56, 40);
+        m.snap.pilot = Some(crate::autopilot::Summary {
+            note: "Work".into(),
+            busy: 0,
+            open: 0,
+            slots: 3,
+            cap: 5,
+            next: String::new(),
+            paused: false,
+            away: false,
+            ready_only: false,
+            skipped: 0,
+            spend_limit: 0.0,
+            spent: 0.0,
+            weekly_limit: 0,
+            weekly: None,
+            lands_alone: false,
+            hands_free: false,
+            drained: false,
+            way: None,
+        });
+        m.cursor = 0;
+        let to = serve::row_step(&m, -1);
+        serve::move_to(&mut m, to, 5);
+        assert_eq!(m.cursor, -1, "on the mode's line");
+        let to = serve::row_step(&m, 1);
+        serve::move_to(&mut m, to, 5);
+        assert_eq!(m.cursor, 0, "j goes back down to the first tab");
+        m.focus = Some(super::super::Focus::Filter);
+        serve::move_focus(&mut m, 1);
+        assert_eq!(
+            (m.focus, m.cursor),
+            (Some(super::super::Focus::Item), -1),
+            "a Tab stop"
+        );
+    }
+
+    // test/tmux-sidebar.test.js's "while a note is worked continuously,
+    // mission control's Tabs view leads with its line, which the cursor and
+    // a click reach above the cards".
+    #[test]
+    fn the_note_worked_continuously_leads_the_tabs_above_the_cards() {
+        let mut m = mission(vec![tab(1, "one"), tab(2, "two")], Vec::new());
+        m.snap.pilot = Some(crate::autopilot::Summary {
+            note: "Work".into(),
+            busy: 2,
+            open: 4,
+            slots: 3,
+            cap: 5,
+            next: "Next thing".into(),
+            paused: false,
+            away: false,
+            ready_only: false,
+            skipped: 1,
+            spend_limit: 0.0,
+            spent: 0.0,
+            weekly_limit: 0,
+            weekly: None,
+            lands_alone: false,
+            hands_free: false,
+            drained: false,
+            way: None,
+        });
+        m.cursor = -1;
+        let (lines, hits) = screen(&m, 120, 30);
+        assert_eq!(lines.len(), 30);
+        for l in &lines {
+            assert_eq!(width(&l.text()), 120, "{:?}", l.text());
+        }
+        let text = texts(&lines);
+        assert!(
+            text[3].starts_with(
+                " AUTO Work  2 of 3 working · 4 of 5 open · next: Next thing · 1 skipped"
+            ),
+            "{}",
+            text[3]
+        );
+        assert_eq!(lines[3].fill, Some(Theme::DARK.highlight), "chosen");
+        assert!(
+            hits.contains(&HitBox {
+                y: 3,
+                x0: 0,
+                x1: 119,
+                spot: Spot::Index(-1)
+            }),
+            "a click on it chooses it"
+        );
+        assert!(
+            hits.iter()
+                .filter(|h| matches!(h.spot, Spot::Index(i) if i >= 0))
+                .all(|h| h.y >= 4),
+            "the cards under it"
         );
     }
 }

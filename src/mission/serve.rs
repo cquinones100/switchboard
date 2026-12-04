@@ -5435,7 +5435,7 @@ fn show_view(m: &mut Mission, to: usize) {
 /// each section of the list (`Mission::sections`, the whole list where it
 /// has one) at its first row, a pane beside, the footer's keys and easy
 /// mode's ×. A section's own rows are reached with `j` and `k`.
-fn move_focus(m: &mut Mission, by: isize) {
+pub(crate) fn move_focus(m: &mut Mission, by: isize) {
     #[derive(Clone, Copy, PartialEq)]
     enum Stop {
         View(usize),
@@ -6330,65 +6330,6 @@ mod tests {
         jump(&mut m, "inbox");
         m.settle_grid();
         assert_eq!((m.view, m.grid.is_none()), (3, true));
-    }
-
-    #[test]
-    fn j_and_k_move_a_row_of_cards_keeping_the_column() {
-        // Five working tabs, four across: rows of 4 and 1.
-        let mut m = mission(5, Vec::new());
-        for t in &mut m.snap.tabs {
-            t.claude = Some(crate::sidebar::claude::SessionRef::default());
-            t.state = crate::sidebar::model::TabState::Working;
-        }
-        m.size = (3 * 56, 40);
-        m.cursor = 2;
-        assert_eq!(
-            row_step(&m, 1),
-            4,
-            "under the third, the last of the shorter row"
-        );
-        m.cursor = 4;
-        assert_eq!(row_step(&m, -1), 0);
-        assert_eq!(row_step(&m, 1), 4, "nothing below the last row");
-        m.cursor = 1;
-        assert_eq!(row_step(&m, -1), 1, "nothing above the first row");
-    }
-
-    // test/tmux-sidebar.test.js's "k from the top row of tabs reaches the
-    // line of the note worked continuously", and Tab stops on it too.
-    #[test]
-    fn k_from_the_first_row_reaches_the_line_of_the_note_worked_continuously() {
-        let mut m = mission(5, Vec::new());
-        m.snap.pilot = Some(crate::autopilot::Summary {
-            note: "Work".into(),
-            busy: 0,
-            open: 0,
-            slots: 3,
-            cap: 5,
-            next: String::new(),
-            paused: false,
-            away: false,
-            ready_only: false,
-            skipped: 0,
-            spend_limit: 0.0,
-            spent: 0.0,
-            weekly_limit: 0,
-            weekly: None,
-            lands_alone: false,
-            hands_free: false,
-            drained: false,
-            way: None,
-        });
-        m.cursor = 0;
-        let to = row_step(&m, -1);
-        move_to(&mut m, to, 5);
-        assert_eq!(m.cursor, -1, "on the mode's line");
-        let to = row_step(&m, 1);
-        move_to(&mut m, to, 5);
-        assert_eq!(m.cursor, 0, "j goes back down to the first tab");
-        m.focus = Some(Focus::Filter);
-        move_focus(&mut m, 1);
-        assert_eq!((m.focus, m.cursor), (Some(Focus::Item), -1), "a Tab stop");
     }
 
     #[test]

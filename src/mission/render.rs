@@ -1899,64 +1899,6 @@ pub(crate) mod tests {
         }
     }
 
-    // test/tmux-sidebar.test.js's "while a note is worked continuously,
-    // mission control's Tabs view leads with its line, which the cursor and
-    // a click reach above the cards".
-    #[test]
-    fn the_note_worked_continuously_leads_the_tabs_above_the_cards() {
-        let mut m = mission(vec![tab(1, "one"), tab(2, "two")], Vec::new());
-        m.snap.pilot = Some(crate::autopilot::Summary {
-            note: "Work".into(),
-            busy: 2,
-            open: 4,
-            slots: 3,
-            cap: 5,
-            next: "Next thing".into(),
-            paused: false,
-            away: false,
-            ready_only: false,
-            skipped: 1,
-            spend_limit: 0.0,
-            spent: 0.0,
-            weekly_limit: 0,
-            weekly: None,
-            lands_alone: false,
-            hands_free: false,
-            drained: false,
-            way: None,
-        });
-        m.cursor = -1;
-        let (lines, hits) = screen(&m, 120, 30);
-        assert_eq!(lines.len(), 30);
-        for l in &lines {
-            assert_eq!(width(&l.text()), 120, "{:?}", l.text());
-        }
-        let text = texts(&lines);
-        assert!(
-            text[3].starts_with(
-                " AUTO Work  2 of 3 working · 4 of 5 open · next: Next thing · 1 skipped"
-            ),
-            "{}",
-            text[3]
-        );
-        assert_eq!(lines[3].fill, Some(Theme::DARK.highlight), "chosen");
-        assert!(
-            hits.contains(&HitBox {
-                y: 3,
-                x0: 0,
-                x1: 119,
-                spot: Spot::Index(-1)
-            }),
-            "a click on it chooses it"
-        );
-        assert!(
-            hits.iter()
-                .filter(|h| matches!(h.spot, Spot::Index(i) if i >= 0))
-                .all(|h| h.y >= 4),
-            "the cards under it"
-        );
-    }
-
     #[test]
     fn the_reminders_view_draws_a_month_with_its_pane_and_the_months_ahead() {
         let now = rules().now_secs();
