@@ -965,7 +965,7 @@ fn a_slack_message_s_menu_in_the_notifications_window_is_the_slack_view_s() {
         "one way to dismiss it: {all}"
     );
     // Taken, it dismisses the message, and the notification with it.
-    client.type_text("jj\r");
+    client.type_text("/Dismiss it\r");
     client.wait_for("the notification gone", |s| {
         !s.iter().any(|l| l.contains("Slack 1"))
     });
