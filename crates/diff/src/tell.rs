@@ -638,6 +638,11 @@ mod tests {
             Teller::default().tell(&asked, &|h| heard.lock().unwrap().push(h));
             heard.lock().unwrap().drain(..).collect::<Vec<_>>()
         };
+        // The conflict seen where the teller looks, before anything could ask.
+        assert!(
+            super::super::git::unmerged(&top),
+            "the conflict in the index the teller reads"
+        );
         let untold = tell();
         assert!(
             matches!(untold.as_slice(), [Heard::Untold(why)] if why == CONFLICT),
