@@ -3713,15 +3713,27 @@ impl Server {
                 thread,
                 ts,
                 shown,
-            } => self.with(|p: &mut crate::day::Day, ctx| {
-                p.slack_replied(
-                    ctx,
-                    &channel,
-                    thread.as_deref(),
-                    ts.as_deref(),
-                    shown.as_deref(),
-                )
-            }),
+                token_refused,
+            } => {
+                self.with(|p: &mut crate::day::Day, ctx| {
+                    p.slack_replied(
+                        ctx,
+                        &channel,
+                        thread.as_deref(),
+                        ts.as_deref(),
+                        shown.as_deref(),
+                    )
+                });
+                // The footer says it all (`Done`'s note, or a box with
+                // mission control closed), which a long reason may not fit,
+                // so with mission control open a box says it whole too, as
+                // `SlackUnshown` does.
+                if let Some(said) = token_refused
+                    && self.mission_open(client)
+                {
+                    self.say(Some(client), &said);
+                }
+            }
             After::SlackReplyAgain { reply, text, why } => {
                 self.slack_reply_box_with(client, *reply, &text, Some(why))
             }
@@ -3729,7 +3741,18 @@ impl Server {
                 reply,
                 link,
                 opening,
-            } => self.slack_drafted(client, *reply, link, opening),
+                token_refused,
+            } => {
+                // The footer says why the token wasn't used, as a send does,
+                // while there is one: with mission control closed the draft's
+                // box says it alone, rather than a second box over it.
+                if let Some(unused) = &token_refused
+                    && self.mission_open(client)
+                {
+                    self.mission_note(client, unused.clone());
+                }
+                self.slack_drafted(client, *reply, link, opening, token_refused)
+            }
             After::SlackNoDraft {
                 reply,
                 text,

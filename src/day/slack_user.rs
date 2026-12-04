@@ -44,8 +44,9 @@ pub const SETUP: &str = "switchboard setup slack-user";
 /// The user scopes the token needs: reading and completing reminders,
 /// reading how far a conversation is read and marking it, and the Slack
 /// view's reads (`slack_api`): its messages, threads, people, search and
-/// pictures, and the workspace's own emoji (`slack_emoji`).
-pub const SCOPES: [&str; 18] = [
+/// pictures, the workspace's own emoji (`slack_emoji`), and sending its
+/// replies as you (`chat:write`).
+pub const SCOPES: [&str; 19] = [
     "reminders:read",
     "reminders:write",
     "channels:read",
@@ -64,6 +65,7 @@ pub const SCOPES: [&str; 18] = [
     "users:read",
     "files:read",
     "emoji:read",
+    "chat:write",
 ];
 /// How often the reminders are read while you're at the computer.
 /// How a read Slack refused for its rate limit starts, Slack's
@@ -182,33 +184,87 @@ pub(super) async fn api(
         .map_err(|e| match e {
             slack::Error::Unreachable { error, .. } => error.to_string(),
             slack::Error::Refused {
-                status: 429,
-                retry_after,
-                ..
-            } => match retry_after {
-                Some(wait) => format!("{RATE_LIMIT}: Slack asked to wait {wait} seconds"),
-                None => RATE_LIMIT.to_string(),
-            },
-            slack::Error::Refused {
                 error,
                 needed,
                 status,
+                retry_after,
                 ..
-            } => match error.as_str() {
-                "missing_scope" => {
-                    let needed = needed.as_deref().unwrap_or("a");
-                    format!(
-                        "your Slack sign-in lacks the {needed} scope: add it and run {SETUP} again"
-                    )
-                }
-                "invalid_auth" | "not_authed" | "token_revoked" | "token_expired"
-                | "account_inactive" => {
-                    format!("Slack refused your sign-in ({error}): run {SETUP} again")
-                }
-                "" => format!("{method}: Slack answered {status}"),
-                other => format!("{method}: {other}"),
-            },
+            } => refusal(method, &error, needed.as_deref(), status, retry_after),
         })
+}
+
+/// `api`, telling a call that never got Slack's answer (the outer error:
+/// out of reach, or an answer that wasn't Slack's JSON), after which what
+/// it asked may or may not have been done, from Slack's refusal (the
+/// inner one), after which it wasn't. `here` posts following no redirect
+/// (`Send::JsonHere`), so the body reaches Slack's address alone, a
+/// redirect being an answer that isn't Slack's.
+pub(super) async fn api_answer(
+    client: &Client,
+    get: bool,
+    method: &str,
+    params: &Value,
+    source: &str,
+    here: bool,
+) -> Result<Result<Value, String>, String> {
+    let send = match (get, here) {
+        (true, _) => Send::Get,
+        (false, true) => Send::JsonHere,
+        (false, false) => Send::Json,
+    };
+    match client.call(send, method, params, source).await {
+        Ok(body) => Ok(Ok(body)),
+        Err(slack::Error::Unreachable { error, .. }) => Err(error.to_string()),
+        // Slack answers 200 whether it did what was asked or refused it, so
+        // anything else (a gateway's page or error, a redirect, an empty
+        // body) isn't its answer: whatever was asked may have been done.
+        Err(slack::Error::Refused { error, status, .. })
+            if status != 429 && (status != 200 || error.is_empty()) =>
+        {
+            Err(format!("{method}: Slack answered {status}"))
+        }
+        Err(slack::Error::Refused {
+            error,
+            needed,
+            status,
+            retry_after,
+            ..
+        }) => Ok(Err(refusal(
+            method,
+            &error,
+            needed.as_deref(),
+            status,
+            retry_after,
+        ))),
+    }
+}
+
+/// Slack's refusal in words that say what to do about it where something
+/// can be done.
+fn refusal(
+    method: &str,
+    error: &str,
+    needed: Option<&str>,
+    status: u16,
+    retry_after: Option<String>,
+) -> String {
+    if status == 429 {
+        return match retry_after {
+            Some(wait) => format!("{RATE_LIMIT}: Slack asked to wait {wait} seconds"),
+            None => RATE_LIMIT.to_string(),
+        };
+    }
+    match error {
+        "missing_scope" => {
+            let needed = needed.unwrap_or("a");
+            format!("your Slack sign-in lacks the {needed} scope: add it and run {SETUP} again")
+        }
+        "invalid_auth" | "not_authed" | "token_revoked" | "token_expired" | "account_inactive" => {
+            format!("Slack refused your sign-in ({error}): run {SETUP} again")
+        }
+        "" => format!("{method}: Slack answered {status}"),
+        other => format!("{method}: {other}"),
+    }
 }
 
 /// Who `token` is for, which also says whether Slack takes it.
