@@ -215,6 +215,17 @@ pub fn write_atomic(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
     })
 }
 
+/// Where a name really is with its folder's links followed but not its
+/// own: the entry a rename onto it replaces.
+pub fn real_entry(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => {
+            fs::canonicalize(dir).map_or_else(|_| path.to_path_buf(), |dir| dir.join(name))
+        }
+        _ => path.to_path_buf(),
+    }
+}
+
 /// `write_atomic` with the file made with `mode` before any of
 /// `contents` is written, so a private file is never readable on the way.
 pub fn write_atomic_with_mode(

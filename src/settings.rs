@@ -1069,7 +1069,9 @@ fn migrate_file(file: &std::path::Path) -> Result<()> {
     let file = &fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     // A link to a backup is left alone: the backup would be written over
     // the file it keeps, and the sync never commits a `.bak` or `.tmp`.
-    let backup = fs::canonicalize(bak_file()).unwrap_or_else(|_| bak_file());
+    // The backup's folder resolved, never its own name, which the write
+    // replaces rather than follows.
+    let backup = switchboard_plugin_api::sdk::real_entry(&bak_file());
     let excluded = file.extension().is_some_and(|e| e == "bak" || e == "tmp");
     if *file == backup || excluded {
         return Ok(());

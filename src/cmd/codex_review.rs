@@ -2243,9 +2243,7 @@ fn run(opts: &Opts) -> Reviewed<ExitCode> {
     if !failed.is_empty() && !found_by_others {
         return fail(failed.join("\n"));
     }
-    let summary = if answered.len() == 1 {
-        answered[0].get("summary").cloned().unwrap_or(Value::Null)
-    } else {
+    let summary = {
         json!(
             answered
                 .iter()

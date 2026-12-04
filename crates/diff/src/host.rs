@@ -156,7 +156,7 @@ pub fn migrate() {
     // A link to its own backup is left alone, which the backup would
     // write over.
     let backup = bak_file(&named);
-    if file == std::fs::canonicalize(&backup).unwrap_or(backup) {
+    if file == sdk::real_entry(&backup) {
         return;
     }
     let Some(Value::Object(mut mine)) = std::fs::read_to_string(&file)
