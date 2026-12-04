@@ -442,7 +442,7 @@
       "page": "design"
     },
     "SlackReplyMenu.dc.html": {
-      "title": "107. Enter on a Slack item with Settings' \"Reply from the Slack view\" on (off by default): the replies that apply, each naming where it goes",
+      "title": "107. Enter on a Slack item with Settings' \"Reply from the Slack view\" on (off by default): the replies that apply, each naming where it goes, and Dismiss every message shown last while the section shows more than one row",
       "page": "design"
     },
     "SlackReplyBox.dc.html": {
