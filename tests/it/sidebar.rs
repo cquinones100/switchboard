@@ -2901,3 +2901,45 @@ fn wait_chosen(client: &mut TestClient, chosen: &str) {
         s.iter().any(|l| l.contains("│▌") && l.contains(chosen))
     });
 }
+
+// A right press on a blank row under the tabs opens the sidebar's own menu
+// by the press, whose "Dismiss every notification shown" empties the
+// notifications.
+#[test]
+fn a_right_press_on_a_blank_sidebar_row_dismisses_every_notification_shown() {
+    let notes = common::TempDir::new("sbrd");
+    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
+    let server = TestServer::start_with_env_and_settings(
+        &[("NOTES_DIR", notes.path().to_str().unwrap())],
+        &all_settings(json!({})).to_string(),
+    );
+    std::fs::create_dir_all(&server.state).unwrap();
+    std::fs::write(
+        server.state.join("new-notes.json"),
+        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
+    )
+    .unwrap();
+    let mut client = server.attach(140, 36);
+    client.wait_text("Notes 1");
+    let tab = row_of(&mut client, "1 home");
+    let screen = client.screen();
+    let blank = (tab + 1..screen.len())
+        .find(|&r| left(&screen[r], 24).trim().is_empty())
+        .unwrap_or_else(|| panic!("{}", screen.join("\n")));
+    client.send(format!("\x1b[<2;7;{}M\x1b[<2;7;{}m", blank + 1, blank + 1).as_bytes());
+    let screen = client.wait_text("Dismiss every notification shown");
+    let at = screen
+        .iter()
+        .position(|l| l.contains("New tab"))
+        .unwrap_or_else(|| panic!("{}", screen.join("\n")));
+    assert!(
+        at.abs_diff(blank) < 8,
+        "the menu by the press on row {blank}:\n{}",
+        screen.join("\n")
+    );
+    client.type_text("G\r");
+    client.wait_for("the notifications dismissed", |s| {
+        !s.iter().any(|l| left(l, 34).contains("Notes 1"))
+    });
+    client.wait_text("Dismissed 1 notifications.");
+}

@@ -1814,14 +1814,7 @@ fn board_cards(
                 .collect(),
         })
         .collect();
-    let drawn = kit::board(
-        &board_columns,
-        board_w,
-        body - week_h,
-        more_lit(m),
-        true,
-        theme,
-    );
+    let drawn = kit::board(&board_columns, board_w, body - week_h, more_lit(m), theme);
     board_hits(&drawn, top_row, hits, |c, i| held[c][i].0);
     let mut rows = drawn.lines;
     let under = side_w == 0 && chosen_item.is_some();
@@ -4138,7 +4131,7 @@ fn pilot_board(
                 .collect(),
         })
         .collect();
-    let drawn = kit::board(&board_columns, board_w, body, more_lit(m), true, theme);
+    let drawn = kit::board(&board_columns, board_w, body, more_lit(m), theme);
     // A blocked card's after lines, each a click of its own that goes to
     // the item it names, ahead of the card's own click.
     for p in &drawn.placed {
