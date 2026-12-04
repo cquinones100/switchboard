@@ -607,7 +607,11 @@ mod tests {
                     "user.email=t@t",
                     "-c",
                     "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
                 ])
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .args(args)
                 .current_dir(&top)
                 .output()

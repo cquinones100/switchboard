@@ -1697,6 +1697,10 @@ impl App {
         if self.change.as_ref().is_some_and(|c| git::unmerged(&c.top)) {
             return self.say("No story is told while a merge conflict is unresolved.");
         }
+        // Nor without claude to ask, so the story kept stays.
+        if tell::claude_command().is_none() {
+            return self.say("No story is told: claude isn't installed.");
+        }
         // Under every key it may be kept, so none is found in its place.
         tell::forget(&key);
         if let Some(change) = &self.change {
