@@ -801,7 +801,7 @@ pub(crate) fn ci_rows(
 pub(crate) mod tests {
     use super::*;
     use crate::mission::choices;
-    use crate::mission::render::tests::{mission, tab};
+    use crate::mission::render::tests::{list_view, mission, tab, texts};
     use std::path::{Path, PathBuf};
 
     /// The CI view: #12 failing two checks, the first with
@@ -939,5 +939,162 @@ pub(crate) mod tests {
         let second = acts(with_check(item, 1));
         assert!(!second.iter().any(|a| matches!(a, Do::ReadLog { .. })));
         assert!(second.contains(&Do::Open("https://ci.example/2".into())));
+    }
+
+    /// The CI view as the source and `views::ci_sections` give it: #27
+    /// failing two checks, each with its failing step read, #19
+    /// running and #13 passing.
+    fn ci_view() -> View {
+        let step = |first: u64, lines: &[&str], why_at: u64| {
+            serde_json::json!({ "name": "cargo test", "first": first, "lines": lines,
+                "whyAt": why_at, "why": lines[why_at as usize] })
+        };
+        let failing = Item::new("f", "#27 Cache the images").data(serde_json::json!({ "ci": {
+            "number": 27, "repo": "acme/app", "branch": "cache", "state": "failing",
+            "failed": 2, "total": 9,
+            "checks": [
+                { "name": "test (ubuntu)", "job": "11", "run": "8812", "secs": 252,
+                  "why": "test result: FAILED", "url": "https://github.com/acme/app/actions/runs/8812/job/11",
+                  "step": step(40, &["Run cargo test", "running 3 tests", "test result: FAILED", "Error: exit 101"], 2) },
+                { "name": "clippy", "job": "12", "run": "8812", "secs": 30,
+                  "why": "error: unused variable", "url": "https://github.com/acme/app/actions/runs/8812/job/12",
+                  "step": step(7, &["Run cargo clippy", "error: unused variable"], 1) },
+            ],
+        } }));
+        let progress = |id: &str, title: &str, state: &str, detail: &str, n: u64| {
+            Item::new(id, title)
+                .detail(detail)
+                .data(serde_json::json!({ "ci": {
+                "number": n, "repo": "acme/app", "state": state } }))
+        };
+        let items = views::ci_sections(&[
+            failing,
+            progress(
+                "r",
+                "#19 Image cache",
+                "running",
+                "4 of 5 passed, 1 running",
+                19,
+            ),
+            progress("p", "#13 Docs", "passing", "9/9", 13),
+        ]);
+        list_view(crate::mission::ci_view::ID, "CI", items)
+    }
+
+    #[test]
+    fn the_ci_view_heads_its_sections_and_shows_the_chosen_check_s_step_beside() {
+        let mut working = tab(6, "cache");
+        working.pr = Some(27);
+        working.pr_repo = Some("acme/app".into());
+        let mut m = mission(vec![working], vec![ci_view()]);
+        m.view = 1;
+        m.cursor = 1;
+        let mut lines = Vec::new();
+        let mut hits = Vec::new();
+        ci_rows(&m.snap.views[0], 160, 21, &m, &mut lines, &mut hits);
+        let text = texts(&lines);
+        assert!(
+            text[0].starts_with(" FAILING") && text[0].contains("1 │"),
+            "{}",
+            text[0]
+        );
+        assert!(
+            text[1].contains("✕ #27 Cache the images") && text[1].contains("tab 6 │"),
+            "{}",
+            text[1]
+        );
+        assert!(
+            text[2].contains("acme/app · cache · 2 of 9 failed"),
+            "{}",
+            text[2]
+        );
+        assert!(
+            text[3].contains("✕ test (ubuntu)  test result: FAILED"),
+            "{}",
+            text[3]
+        );
+        assert!(
+            text[4].contains("✕ clippy  error: unused variable"),
+            "{}",
+            text[4]
+        );
+        assert!(text[6].starts_with(" RUNNING"), "{}", text[6]);
+        assert!(
+            text[7].contains("#19 Image cache")
+                && text[7].contains("4 of 5 passed, 1 running  no tab"),
+            "{}",
+            text[7]
+        );
+        assert!(text[7].contains("no tab"), "{}", text[7]);
+        assert!(
+            text[9].starts_with(" PASSING")
+                && text[10].contains("✓ #13 Docs")
+                && text[10].contains("9/9  no tab")
+        );
+        // The pane: the first check's step, numbered as in its log, the
+        // line that says why marked, then the other check's line.
+        assert!(text[0].contains("│ test (ubuntu)"), "{}", text[0]);
+        assert!(
+            text[1].contains("#27 · run 8812 · 4m 12s · the failing step, cargo test"),
+            "{}",
+            text[1]
+        );
+        assert!(text[3].contains("│  40 Run cargo test"), "{}", text[3]);
+        assert!(text[5].contains("│ ▶42 test result: FAILED"), "{}", text[5]);
+        let marked = lines[5].spans.iter().find(|s| s.content == "▶").unwrap();
+        assert_eq!(marked.style.bg, Some(Tone::Failed.tint(&Theme::DARK)));
+        assert!(text[8].contains("┄┄┄"), "{}", text[8]);
+        assert!(text[9].contains("✕ clippy"), "{}", text[9]);
+        assert!(
+            text[10].contains("▶8 error: unused variable"),
+            "{}",
+            text[10]
+        );
+        assert!(
+            hits.iter().any(|h| h.y == 4 && h.spot == Spot::Check(1, 1)),
+            "a failed check's line is a click"
+        );
+    }
+
+    #[test]
+    fn the_ci_view_draws_on_a_screen_with_room_for_almost_nothing() {
+        let mut m = mission(Vec::new(), vec![ci_view()]);
+        m.view = 1;
+        m.cursor = 1;
+        for rows in 0..4 {
+            let mut lines = Vec::new();
+            let mut hits = Vec::new();
+            ci_rows(&m.snap.views[0], 100, rows, &m, &mut lines, &mut hits);
+        }
+    }
+
+    #[test]
+    fn the_chosen_check_is_the_one_beside_and_a_narrow_screen_puts_it_under() {
+        let mut m = mission(Vec::new(), vec![ci_view()]);
+        m.view = 1;
+        m.cursor = 1;
+        m.ci_check = Some((
+            "f".into(),
+            "clippy\thttps://github.com/acme/app/actions/runs/8812/job/12".into(),
+        ));
+        let mut lines = Vec::new();
+        let mut hits = Vec::new();
+        ci_rows(&m.snap.views[0], 100, 30, &m, &mut lines, &mut hits);
+        let text = texts(&lines);
+        assert!(text[1].contains("no tab"), "{}", text[1]);
+        let under = text
+            .iter()
+            .position(|l| l.contains("  clippy"))
+            .expect("its pane");
+        assert!(under > 10, "under the list: {text:?}");
+        assert!(text[under + 1].contains("#27 · run 8812 · 30s"), "{text:?}");
+        assert!(
+            text.iter().any(|l| l.contains("▶8 error: unused variable")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter().any(|l| l.contains("▶42 test result: FAILED")),
+            "the other check's line under it: {text:?}"
+        );
     }
 }

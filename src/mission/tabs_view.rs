@@ -832,6 +832,57 @@ pub(crate) fn open_label(m: &mut Mission) -> bool {
     true
 }
 
+/// Enter on the Tabs view: autopilot's line opens its menu, a tab its
+/// menu, with the card's screen to show in its place for a card (a line on
+/// the shelf has none).
+pub(crate) fn enter(
+    s: &mut crate::mux::server::Server,
+    client: crate::mux::server::ClientId,
+    m: &Mission,
+) {
+    use crate::mux::part::Ctx as _;
+    if m.cursor < 0 && m.snap.pilot.is_some() {
+        s.autopilot_menu(client);
+        return;
+    }
+    let order = m.order();
+    let Some(tab) = usize::try_from(m.cursor)
+        .ok()
+        .and_then(|i| order.get(i))
+        .and_then(|id| m.snap.tabs.iter().find(|t| t.id == *id))
+        .cloned()
+    else {
+        return;
+    };
+    let screen =
+        (!on_shelf_tab(&tab, &m.snap.rules)).then(|| m.card_screen == Some((tab.id, m.cursor)));
+    s.tab_menu(client, &tab, screen, super::serve::TabMenuFrom::Mission);
+}
+
+/// An option of the Tabs view's own in its `m` menu.
+pub(crate) enum Own {
+    /// Autopilot's settings, while it works.
+    Autopilot,
+    /// The sidebar's repository filter cleared, which the view follows.
+    EveryRepo,
+}
+
+/// The Tabs view's own options in its `m` menu, after what it does over
+/// every tab (`whole_acts`).
+pub(crate) fn view_options(m: &Mission) -> Vec<(&'static str, Own)> {
+    let mut out = Vec::new();
+    if m.snap.pilot.is_some() {
+        out.push((
+            crate::autopilot::mission_view::SETTINGS_LABEL,
+            Own::Autopilot,
+        ));
+    }
+    if m.snap.repo_filter.is_some() {
+        out.push(("Every repository", Own::EveryRepo));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

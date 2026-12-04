@@ -2380,24 +2380,7 @@ impl Server {
 
     pub(crate) fn mission_enter(&mut self, client: ClientId, m: &mut Mission) {
         let Some(view) = m.current().cloned() else {
-            if m.cursor < 0 && m.snap.pilot.is_some() {
-                self.autopilot_menu(client);
-                return;
-            }
-            let order = m.order();
-            let Some(tab) = usize::try_from(m.cursor)
-                .ok()
-                .and_then(|i| order.get(i))
-                .and_then(|id| m.snap.tabs.iter().find(|t| t.id == *id))
-                .cloned()
-            else {
-                return;
-            };
-            // Only a card has a screen to show in its place: a line on
-            // the shelf has none.
-            let screen = (!super::tabs_view::on_shelf_tab(&tab, &m.snap.rules))
-                .then(|| m.card_screen == Some((tab.id, m.cursor)));
-            self.tab_menu(client, &tab, screen, TabMenuFrom::Mission);
+            super::tabs_view::enter(self, client, m);
             return;
         };
         let Some(item) = m.chosen_item().cloned() else {
@@ -2541,14 +2524,12 @@ impl Server {
         }
         match view.as_ref().map(|v| v.id) {
             None => {
-                if m.snap.pilot.is_some() {
-                    add(
-                        crate::autopilot::mission_view::SETTINGS_LABEL,
-                        ViewAct::Autopilot,
-                    );
-                }
-                if m.snap.repo_filter.is_some() {
-                    add("Every repository", ViewAct::EveryRepo);
+                for (label, own) in super::tabs_view::view_options(m) {
+                    let act = match own {
+                        super::tabs_view::Own::Autopilot => ViewAct::Autopilot,
+                        super::tabs_view::Own::EveryRepo => ViewAct::EveryRepo,
+                    };
+                    add(label, act);
                 }
             }
             Some(id) if let Some(name) = id.plugin_name() => {
