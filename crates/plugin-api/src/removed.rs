@@ -113,7 +113,7 @@ pub const REMOVED: &[(&str, &str)] = &[
     ),
     (
         "notice_shows_in_view",
-        "a notification's menu leads with Show it in its view",
+        "a notification's menu leads with Show it in its view while that view is shown",
     ),
     (
         "notices_grouped",

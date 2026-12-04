@@ -2968,3 +2968,58 @@ fn the_wheel_goes_up_past_the_first_heading_onto_the_notifications() {
         );
     }
 }
+
+#[test]
+fn j_and_k_in_the_sidebar_step_over_the_notifications_a_source_at_a_time() {
+    let (server, _notes) = two_kinds_of_notification(r#"{"notifications": false, "tips": false}"#);
+    let mut client = server.attach(140, 36);
+    client.wait_text("Slack 2");
+    client.wait_text("Notes 1");
+
+    // j from the tab: onto the Slack line, the window on its first message.
+    client.type_text(&format!("{ALT}s"));
+    wait_list(&server, "the sidebar focused", focused);
+    client.type_text("j");
+    wait_list(&server, "the Notifications window in front", |l| {
+        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true) && focused(l)
+    });
+    wait_chosen(&mut client, "DM Ada");
+    // One more j: past the second message, onto the note's line.
+    client.type_text("j");
+    wait_chosen(&mut client, "Plan");
+    // k: back onto the Slack line, on its first message again.
+    client.type_text("k");
+    wait_chosen(&mut client, "DM Ada");
+    // k again: back up to the tab.
+    client.type_text("k");
+    wait_list(&server, "the tab in front", |l| {
+        tabs(l)[0]["current"] == true && focused(l)
+    });
+}
+
+// A right press on a notification's line in the sidebar opens its menu, as
+// the Notifications window opens it.
+#[test]
+fn a_right_press_on_a_sidebar_notification_opens_its_menu() {
+    let notes = common::TempDir::new("sbrn");
+    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
+    let server = TestServer::start_with_env_and_settings(
+        &[("NOTES_DIR", notes.path().to_str().unwrap())],
+        &all_settings(json!({})).to_string(),
+    );
+    std::fs::create_dir_all(&server.state).unwrap();
+    std::fs::write(
+        server.state.join("new-notes.json"),
+        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
+    )
+    .unwrap();
+    let mut client = server.attach(140, 36);
+    client.wait_text("Notes 1");
+    let notice = row_of(&mut client, "Notes 1");
+    client.send(format!("\x1b[<2;7;{}M\x1b[<2;7;{}m", notice + 1, notice + 1).as_bytes());
+    client.wait_text("Open it in Notes");
+    client.type_text("\x1b");
+    client.wait_for("the notification's menu closed", |s| {
+        !s.iter().any(|l| l.contains("Open it in Notes"))
+    });
+}

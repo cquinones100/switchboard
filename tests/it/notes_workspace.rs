@@ -691,3 +691,22 @@ fn m_w_in_the_last_pane_beside_the_tabs_notes_keeps_the_tab() {
             && tabs(l)[0]["panes"][0]["pid"] != before
     });
 }
+
+/// M-e in Notes' own tab is the app's: the server passes it on, and no
+/// pane moves.
+#[test]
+fn m_e_in_notes_own_tab_is_passed_to_the_app() {
+    let rig = Rig::with(json!({}));
+    let (mut client, first, notes) = notes_open(&rig);
+    client.type_text(&format!("{ALT}2"));
+    rig.wait("Notes' tab in front", |l| tabs(l)[1]["current"] == true);
+    client.type_text(&format!("{ALT}e"));
+    client.wait_for("M-e passed to the app", |_| {
+        rig.server
+            .ok(&["capture-pane", "-t", &notes])
+            .contains("^[e")
+    });
+    let list = rig.list();
+    assert_eq!(pane_ids(&tabs(&list)[1]), std::slice::from_ref(&notes));
+    assert_eq!(pane_ids(&tabs(&list)[0]), std::slice::from_ref(&first));
+}

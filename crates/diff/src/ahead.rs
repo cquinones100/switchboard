@@ -83,10 +83,6 @@ pub fn commit(dir: &Path, plan: &str) -> Result<Option<String>, String> {
 /// plan note `plan` ("" for none) its context; gives any warning it was
 /// told with, or why it couldn't be told.
 pub fn tell_ahead(top: &Path, base: &str, plan: &str) -> Result<Option<String>, String> {
-    // A merge left unresolved sends nothing: tried again later.
-    if git::unmerged(top) {
-        return Err(super::tell::CONFLICT.into());
-    }
     let change = git::read_change(top, base).map_err(|e| e.to_string())?;
     let (key, paths) = story::key_of(&change);
     // Nothing to tell: told, as far as the next commit is concerned.
@@ -117,6 +113,9 @@ pub fn tell_ahead(top: &Path, base: &str, plan: &str) -> Result<Option<String>, 
         plan: !context.is_empty(),
         fresh: false,
     };
+    // A story kept is told even while a merge is unresolved; with none, the
+    // teller sends nothing then and says so (tell::CONFLICT), tried again
+    // later.
     let teller = Teller::default();
     let (tx, rx) = std::sync::mpsc::channel::<Heard>();
     {

@@ -434,8 +434,8 @@ impl Notes {
 
     // ── M-e ──────────────────────────────────────────────────────────────────
 
-    /// M-e pressed in `here`: Notes brought beside it, or, beside it
-    /// already, back to its own tab; with none open, started beside it.
+    /// M-e pressed in `here`: the tab's Notes opened beside it, or, open
+    /// already, closed; in Notes' own tab, the key passed to the app.
     pub fn beside(&mut self, ctx: &mut dyn Ctx, client: Option<ClientId>, here: PaneId) {
         let Some(here_tab) = ctx.pane_tab(here) else {
             return;
@@ -511,8 +511,9 @@ impl Notes {
         }
     }
 
-    /// M-w on Notes beside a pane: home, rather than closed; gives whether
-    /// it was that. Alone in its own tab, it is closed as any pane is.
+    /// M-w on a tab's Notes: its note remembered, then closed by the
+    /// caller as any pane is; gives whether it was Notes' and kept it open
+    /// (never, now).
     pub fn close(&mut self, ctx: &mut dyn Ctx, pane: PaneId) -> bool {
         if !ctx.pane_marked(pane, "@notes_pane") {
             return false;
@@ -525,9 +526,9 @@ impl Notes {
         false
     }
 
-    /// A pane of `tab` closed: Notes left alone in it, a tab M-e brought it
-    /// beside and not its own, goes home and the tab closes, so it never
-    /// holds a tab but Notes'.
+    /// A pane of `tab` closed: the tab's Notes left alone in a work tab is
+    /// closed with it, its note remembered, so it never holds a tab but
+    /// Notes' own.
     pub fn orphan(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
         let Some(notes) = self.tab_notes_pane(ctx, tab) else {
             return;
