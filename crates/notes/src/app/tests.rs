@@ -4874,7 +4874,7 @@ fn with_no_workspace_the_palette_leaves_out_what_only_it_does() {
     for workspace in [
         "Open the note's tab",
         "Choose a tab's note",
-        "Move Notes beside your work, or back to its own tab",
+        "Close the tab's Notes, back to your work",
         "Search notes, Linear, GitHub and Slack",
         "Start work on this item in a new tab (wt)",
     ] {

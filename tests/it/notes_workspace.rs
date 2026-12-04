@@ -663,3 +663,31 @@ fn which_note_is_the_tabs_lists_the_newest_first_as_you_type() {
         tabs(l)[0]["options"]["@tab_note"] == "Standup notes from the spring.md"
     });
 }
+
+/// M-w in the last work pane beside the tab's own Notes gives it a fresh
+/// shell in its place, the tab and its Notes kept.
+#[test]
+fn m_w_in_the_last_pane_beside_the_tabs_notes_keeps_the_tab() {
+    let rig = Rig::with(json!({}));
+    let mut client = rig.server.attach(140, 36);
+    client.wait_text("$");
+    let list = rig.list();
+    let tab = tabs(&list)[0]["id"].as_str().unwrap().to_string();
+    let first = pane_ids(&tabs(&list)[0])[0].clone();
+    rig.server.ok(&["set", "-t", &tab, "@tab_note", "Plan.md"]);
+    client.type_text(&format!("{ALT}e"));
+    let list = rig.wait("Notes beside the first pane", |l| notes_per_tab(l) == [1]);
+    let notes = pane_ids(&tabs(&list)[0])[1].clone();
+    rig.server.ok(&["select-pane", "-t", &first]);
+    rig.wait("the first pane focused", |l| {
+        tabs(l)[0]["panes"][0]["active"] == true
+    });
+    let before = tabs(&rig.list())[0]["panes"][0]["pid"].clone();
+    client.type_text(&format!("{ALT}w"));
+    rig.wait("a fresh shell beside Notes, the tab kept", |l| {
+        tabs(l).len() == 1
+            && pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
+            && tabs(l)[0]["panes"][0]["pid"] != Value::Null
+            && tabs(l)[0]["panes"][0]["pid"] != before
+    });
+}

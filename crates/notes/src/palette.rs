@@ -154,7 +154,7 @@ pub fn commands(from_list: bool, in_note: bool) -> Vec<Command> {
         command("Open the note's tab", "t", "tabs", Act::NoteTab),
         command("Attach this note to a tab", "", "tabs", Act::AttachNote),
         command(
-            "Move Notes beside your work, or back to its own tab",
+            "Close the tab's Notes, back to your work",
             "M-e",
             "tabs",
             Act::Press("notes-beside"),
@@ -333,7 +333,7 @@ mod tests {
         assert!(
             from_note
                 .iter()
-                .any(|c| c.name.starts_with("Move Notes beside your work") && c.key == "M-e"),
+                .any(|c| c.name.starts_with("Close the tab's Notes") && c.key == "M-e"),
             "Switchboard's commands for Notes"
         );
         assert_eq!(
