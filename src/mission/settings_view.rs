@@ -118,6 +118,11 @@ impl MissionView for SettingsView {
         }
     }
 
+    /// Its categories, on its board.
+    fn has_panel(&self, _v: &View, m: &Mission) -> bool {
+        board_shown(m)
+    }
+
     fn panel_hint(&self, m: &Mission) -> bool {
         board_shown(m)
     }

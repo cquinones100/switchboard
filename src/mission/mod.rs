@@ -1046,17 +1046,9 @@ impl Mission {
         if !crate::settings::is_on(settings::Key::CTRL_W_PANES) {
             return vec![Pane::List];
         }
-        let panel = self.current().is_some_and(|v| {
-            v.id == settings_view::ID && settings_view::board_shown(self)
-                || crate::day::slack_view::board_shown(v)
-                    && slack_board::column(self.laid().0 as usize)
-                    && !v.data.items.is_empty()
-                    // Not while the thread is in the list's place, the
-                    // sections hidden with it.
-                    && !(self.alone.contains(&crate::day::slack_view::ID)
-                        && crate::settings::is_on(settings::Key::SLACK_THREADS)
-                        && !slack_board::beside(self.laid().0 as usize))
-        });
+        let panel = self
+            .current()
+            .is_some_and(|v| mission_view::of(v.id).is_some_and(|own| own.has_panel(v, self)));
         let beside = self.side_last().is_some();
         [
             (panel, Pane::Panel),

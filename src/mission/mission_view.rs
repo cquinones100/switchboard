@@ -304,6 +304,11 @@ pub trait MissionView: Sync {
         None
     }
     /// Whether it has a panel of its own the footer's `C-w h l` reaches.
+    /// Whether it shows a panel left of its list now (Settings'
+    /// categories, Slack's sections), a pane `C-w` and a click reach.
+    fn has_panel(&self, _v: &View, _m: &Mission) -> bool {
+        false
+    }
     fn panel_hint(&self, _m: &Mission) -> bool {
         false
     }

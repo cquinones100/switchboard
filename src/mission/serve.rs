@@ -4633,6 +4633,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 }
                 Spot::View(_) => Then::Redraw,
                 Spot::Index(i) if i == m.cursor && m.chosen_check().is_none() => {
+                    row_clicked(m);
                     // The Reminders view's chosen day goes to the reminder
                     // clicked, which Enter then acts on.
                     chosen_moved(m);
@@ -4655,6 +4656,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                         f.keep();
                     }
                     m.cursor = i;
+                    row_clicked(m);
                     Then::Enter
                 }
                 Spot::Part(i, n) => {

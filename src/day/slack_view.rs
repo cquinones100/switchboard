@@ -26,6 +26,18 @@ pub const ID: ViewId = ViewId::new("slack");
 pub struct SlackView;
 
 impl MissionView for SlackView {
+    /// Its sections in a column of their own, but while the thread is in
+    /// the list's place, the sections hidden with it.
+    fn has_panel(&self, v: &View, m: &Mission) -> bool {
+        let cols = m.laid().0 as usize;
+        board_shown(v)
+            && slack_board::column(cols)
+            && !v.data.items.is_empty()
+            && !(m.alone.contains(&ID)
+                && settings::is_on(settings::Key::SLACK_THREADS)
+                && !slack_board::beside(cols))
+    }
+
     /// Every message shown dismissed or marked read, and Slack looked at
     /// again.
     fn whole_acts(&self, _items: &[Item], shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
