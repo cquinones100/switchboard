@@ -191,8 +191,8 @@ ol(9, ' ', 'The case', '', true);
 put(37, 11, 'OUTSIDE IN', 'f', 'b');
 ol(12, '1', 'Map draws Other', '3 · +46', false, 't');
 ol(13, '2', 'Server folds ZIPs', '5 · +71', false, 't');
-ol(14, '3', 'Floor is a setting', '4 · +33', false, 't');
-ol(15, '4', 'Old counts dropped', '2 · +18', false, 't');
+ol(14, '3', 'Counts read fresh', '2 · +18', false, 't');
+ol(15, '4', 'Floor is a setting', '4 · +33', false, 't');
 put(37, 17, 'THE REST', 'f', 'b');
 ol(18, '5', 'Also changed', '4 · +29', false);
 put(41, 19, 'renames, a helper moved', 'f');
@@ -218,25 +218,42 @@ T(X + 10, 14, ['Before', 'r', 'b', '2']); T(X + 72, 14, ['After', 'g', 'b', '2']
 T(X + 10, 15, ['10001: 12 · 10002: 8 · 10003: 3 on the map', 't', '', '2']);
 T(X + 72, 15, ['10001: 12 · 10002: 8 · ', 't', '', '2'], ['Other: 3', 'a', 'b', '2']);
 T(X + 10, 16, ['10003 names three neighbors', 'd', '', '2']); T(X + 72, 16, ['no area under five people', 'd', '', '2']);
-T(X, 18, ['Plan     ', 'd'], ['1 ', 'a', 'b'], ['The map draws an Other area for what it is given,', 't']);
-T(X + 9, 19, ['2 ', 'a', 'b'], ['so the server folds every ZIP under the floor into Other before it answers,', 't']);
-T(X + 9, 20, ['3 ', 'a', 'b'], ['the floor is a setting, five unless an event sets more,', 't']);
-T(X + 9, 21, ['4 ', 'a', 'b'], ['and the counts cached before this are dropped, so none under five survives.', 't']);
-T(X, 23, ['Why      ', 'd'], ['Folding on the server means no count under five ever leaves it; the map alone would still send them.', 't']);
-T(X, 24, ['Instead  ', 'd'], ['of hiding small ZIPs, which would make the areas no longer add up to the event\'s total.', 't']);
-T(X, 25, ['Watch    ', 'd'], ['A ZIP with exactly five is kept: the floor is "fewer than", not "at most".', 'y']);
-rule(71, 27, W - 71);
+// THE FIGURE: the plan as the change's one diagram, a box a chapter, numbered in reading order (outside in, from what
+// the person sees), the example's values on the arrows as they flow back toward the person. Drawn in cells from the
+// story's nodes and edges, never Mermaid; only when the change has a flow, at most a row of boxes and one under it.
+put(X, 18, 'Plan', 'd');
+const fbox = (x, y, w, n, name, lit) => { const c = lit ? 'a' : 'L';
+  put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c); put(x, y + 1, '│', c); put(x + w - 1, y + 1, '│', c);
+  put(x, y + 2, '╰', c); hl(x + 1, y + 2, w - 2, c); put(x + w - 1, y + 2, '╯', c);
+  put(x + 2, y, ' ' + n + ' ', lit ? 'a' : 'd', 'b'); put(x + 2, y + 1, name, 't', 'b'); };
+const back = (x, y, w, value) => { put(x, y + 1, '◀', 'a'); hl(x + 1, y + 1, w - 1, 'a'); if (value) put(x + Math.max(1, Math.floor((w - [...value].length) / 2)), y, value, 'a', 'b'); };
+{ const y = 18, x0 = X + 9, bw = 24, aw = 17;
+  T(x0, y + 1, ['You', 'd', 'b']); back(x0 + 4, y, 5, '');
+  const b1 = x0 + 9, b2 = b1 + bw + aw, b3 = b2 + bw + aw;
+  fbox(b1, y, bw, 1, 'Map draws Other'); back(b1 + bw, y, aw, '…, Other: 3');
+  fbox(b2, y, bw, 2, 'Server folds ZIPs'); back(b2 + bw, y, aw, 'floor 5');
+  fbox(b3, y, bw, 4, 'Floor is a setting');
+  // Chapter 3 feeds chapter 2 from below: its box under chapter 4's, an arrow up into chapter 2's bottom edge.
+  fbox(b3, y + 3, bw, 3, 'Counts read fresh');
+  const up = b2 + Math.floor(bw / 2); put(up, y + 3, '▲', 'a'); put(up, y + 4, '╰', 'a'); hl(up + 1, y + 4, b3 - up - 1, 'a');
+  put(up + 3, y + 3, '3 fresh counts', 'a', 'b'); }
+T(X, 25, ['Why      ', 'd'], ['Folding on the server means no count under five ever leaves it; the map alone would still send them.', 't']);
+T(X, 26, ['Instead  ', 'd'], ['of hiding small ZIPs, which would make the areas no longer add up to the event\'s total.', 't']);
+T(X, 27, ['Watch    ', 'd'], ['A ZIP with exactly five is kept: the floor is "fewer than", not "at most".', 'y']);
+rule(71, 29, W - 71);
 
-// THE FIRST CHAPTER, under the case in the same column: its number and claim, how much of the change it holds, why
-// it exists; then its hunks side by side, each with the jump to the test that covers it.
-T(X, 28, ['1  The map shows an Other area', 't', 'b']); R(W - 3, 28, '2 files · 3 hunks · +46 −6', 'd');
-put(X + 3, 29, 'The map has to show what the server now sends, or Other would be a ZIP it can\'t place.', 'd');
-T(X, 31, ['src/map/map-callout.tsx', 't', 'b'], ['   hunk 1 of 3', 'd']); R(W - 3, 31, 't  its test: map-callout.spec.ts › draws Other last', 'a');
+// THE FIRST CHAPTER: its number and claim, how much of the change it holds, why it exists; under them THE STRIP, the
+// figure shrunk to a row with this chapter lit, so the reader always knows where in the plan they are; then its hunks
+// side by side, each with the jump to the test that covers it.
+T(X, 30, ['1  The map shows an Other area', 't', 'b']); R(W - 3, 30, '2 files · 3 hunks · +46 −6', 'd');
+put(X + 3, 31, 'The map has to show what the server now sends, or Other would be a ZIP it can\'t place.', 'd');
+{ let x = X + 3; [['1 Map draws Other', true], ['2 Server folds ZIPs'], ['3 Counts read fresh'], ['4 Floor is a setting']].forEach(([t, on], i) => { if (i) x += put(x, 32, i === 3 ? ' · ' : ' ◀ ', 'f'); x += chip(x, 32, t, on ? 'a' : 'd') - 1; }); }
+T(X, 34, ['src/map/map-callout.tsx', 't', 'b'], ['   hunk 1 of 3', 'd']); R(W - 3, 34, 't  its test: map-callout.spec.ts › draws Other last', 'a');
 const sbs = (x, y, w, rows) => { const hw = Math.floor((w - 1) / 2); let yy = y;
   const side = (sx, ln, bg) => { if (!ln) { fill(sx, yy, hw, 1, '1'); return; } fill(sx, yy, hw, 1, bg); R(sx + 3, yy, String(ln[0]), 'f', '', bg); put(sx + 6, yy, clip(ln[1], hw - 7), 't', '', bg); };
   for (const r of rows) { side(x, r.o, r.same ? '0' : 'R'); put(x + hw, yy, '│', 'L'); side(x + hw + 1, r.n, r.same ? '0' : 'G'); yy++; }
   return yy; };
-sbs(X, 32, CW, [
+sbs(X, 35, CW, [
   { same: true, o: [18, 'export function MapCallout({ areas }: Props) {'], n: [18, 'export function MapCallout({ areas }: Props) {'] },
   { o: [19, '  return areas.map((a) => ('], n: [19, '  const [zips, other] = splitOther(areas);'] },
   { o: [20, '    <Area key={a.zip} zip={a.zip} count={a.count} />'], n: [20, '  return ['] },
@@ -244,8 +261,7 @@ sbs(X, 32, CW, [
   { o: null, n: [22, '    other && <OtherArea key="other" count={other.count} />,'] },
   { o: null, n: [23, '  ];'] },
   { same: true, o: [22, '}'], n: [24, '}'] }]);
-T(X, 40, ['src/map/other-area.tsx', 't', 'b'], ['   hunk 2 of 3 · new file · +31', 'd']); R(W - 3, 40, 't  its test: other-area.spec.ts', 'a');
-put(X + 3, 41, '▾ below', 'f');
+put(X, 43, '▾ hunk 2 of 3 · src/map/other-area.tsx', 'f');
 keys(36, 44, [['j k', 'read'], ['[ ]', 'chapter'], ['t', 'its test'], ['Tab', 'outline'], ['d', 'plain diff']]);
 // ─────────────────────────────────────────────────────────────────────────────
 

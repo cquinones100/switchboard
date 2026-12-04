@@ -284,7 +284,7 @@ The relay's DM, threads and Home tab.
 
 ## Proposal: the diff in one view
 
-- [204. The diff in one view, opened: the case for the change (the problem today, before and after for the person using it, the plan outside in, why, instead of what, what to watch) over its first chapter, every hunk counted in the totals and the outline, Also changed and Tests last, t jumping to a hunk's test, generated files named as left out; Story or Diff the only switch](https://cquinones100.github.io/switchboard/design/204.html)
+- [204. The diff in one view, opened: the case for the change (the problem today, before and after for the person using it, the plan as the change's one figure, a box a chapter, the example's values on its arrows, why, instead of what, what to watch) over its first chapter, the figure shrunk to a strip under its title with the chapter lit, every hunk counted in the totals and the outline, Also changed and Tests last, t jumping to a hunk's test, generated files named as left out; Story or Diff the only switch](https://cquinones100.github.io/switchboard/design/204.html)
 
 ## Proposal: a tab's status set by hand
 
