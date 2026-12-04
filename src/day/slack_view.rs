@@ -42,11 +42,7 @@ impl MissionView for SlackView {
     /// again.
     fn whole_acts(&self, _items: &[Item], shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
         let mut out = Vec::new();
-        let messages: Vec<Item> = shown
-            .iter()
-            .filter(|i| i.data.get("message").is_some())
-            .flat_map(slack_board::members)
-            .collect();
+        let messages = messages_of(shown);
         if !messages.is_empty() {
             out.push((
                 "Dismiss every message shown".to_string(),
@@ -387,6 +383,21 @@ impl MissionView for SlackView {
             .collect()
     }
 
+    /// A message's menu, ending with dismissing every message shown while
+    /// the section shows more than one row (board 107).
+    fn item_choices_among(&self, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice> {
+        let mut out = self.item_choices(item, ctx);
+        let messages = messages_of(shown);
+        if item.data.get("message").is_some() && shown.len() > 1 && !messages.is_empty() {
+            out.push(choice(
+                'X',
+                "Dismiss every message shown",
+                Do::SlackDismiss(messages),
+            ));
+        }
+        out
+    }
+
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
         let mut out = Vec::new();
         // One of your reminders: completing it in Slack, asked first,
@@ -467,7 +478,13 @@ impl MissionView for SlackView {
                 .0
                 .is_empty();
         if playable {
-            let at = 1.min(list.len());
+            // Second, but never between the two dismissing choices that end
+            // a message's menu in a section of several rows.
+            let mut at = 1.min(list.len());
+            let dismisses = |c: &Choice| matches!(c.act, Do::SlackDismiss(_));
+            if at < list.len() && dismisses(&list[at - 1]) && dismisses(&list[at]) {
+                at -= 1;
+            }
             list.insert(
                 at,
                 Choice {
@@ -551,6 +568,17 @@ fn board_key(m: &mut Mission, k: Key) -> bool {
         return true;
     }
     false
+}
+
+/// Every message the rows `shown` stand for, each thread's members
+/// included: what the `m` menu's and a message's menu's "Dismiss every
+/// message shown" dismiss.
+fn messages_of(shown: &[Item]) -> Vec<Item> {
+    shown
+        .iter()
+        .filter(|i| i.data.get("message").is_some())
+        .flat_map(slack_board::members)
+        .collect()
 }
 
 /// The Slack board's messages on screen, by their places in `view`: the

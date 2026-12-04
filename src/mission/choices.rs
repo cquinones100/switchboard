@@ -1568,6 +1568,73 @@ mod tests {
     }
 
     #[test]
+    fn a_slack_message_ends_with_dismissing_every_message_shown_among_more_than_one_row() {
+        let tabs: Vec<TabModel> = Vec::new();
+        let repo = |_: &Path| Vec::new();
+        let ctx = ctx(&tabs, &repo);
+        let message = |id: &str| {
+            Item::new(id, "@ Ben · #web-app")
+                .target(Target::Url("https://slack.example/m".into()))
+                .data(
+                    json!({ "kind": "mention", "from": "Ben", "where": "#web-app",
+                    "message": { "channel": "C1", "ts": id } }),
+                )
+        };
+        let (a, b, c) = (message("1.5"), message("2.5"), message("3.5"));
+        // A thread's row stands for its members, each dismissed with it.
+        let mut thread = c.clone();
+        thread.data["members"] = json!([b.clone(), c.clone()]);
+        let reminder = Item::new("reminder:Rm1", "◷ Reminder · due")
+            .data(json!({ "kind": "reminder", "reminder": "Rm1", "old": false }));
+        let shown = [a.clone(), thread.clone(), reminder.clone()];
+        let view = crate::day::slack_view::ID;
+        let choices = item_choices(&view, &a, &shown, &ctx);
+        let labels: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels[labels.len() - 2..],
+            [
+                "Dismiss it, until its thread gets a reply",
+                "Dismiss every message shown"
+            ]
+        );
+        assert_eq!(
+            choices.last().unwrap().act,
+            Do::SlackDismiss(vec![a.clone(), b, c])
+        );
+        // The same list as the m menu's.
+        assert!(matches!(
+            crate::mission::mission_view::of(view).unwrap().whole_acts(
+                &shown,
+                &shown,
+                &crate::mission::view_acts::Facts::default()
+            )[0].1,
+            crate::mission::view_acts::Whole::Do(ref d) if *d == choices.last().unwrap().act
+        ));
+        // One row shown, even a thread's of several messages, as with a
+        // thread in the list's place: not offered.
+        let alone = item_choices(&view, &thread, std::slice::from_ref(&thread), &ctx);
+        assert!(
+            !alone
+                .iter()
+                .any(|c| c.label == "Dismiss every message shown")
+        );
+        // Nor in its notification's menu.
+        let mut notice = a.clone();
+        notice.id = format!("slack\t{}", a.id);
+        assert!(
+            !notice_choices(&notice, &shown, &ctx)
+                .iter()
+                .any(|c| c.label == "Dismiss every message shown")
+        );
+        // A reminder's menu stays as it is.
+        let labels: Vec<String> = item_choices(&view, &reminder, &shown, &ctx)
+            .into_iter()
+            .map(|c| c.label)
+            .collect();
+        assert_eq!(labels, ["Mark it complete", "Dismiss it"]);
+    }
+
+    #[test]
     fn a_slack_message_offers_its_replies_only_with_slack_reply_on() {
         let tabs: Vec<TabModel> = Vec::new();
         let repo = |_: &Path| Vec::new();

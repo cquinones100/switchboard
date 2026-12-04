@@ -3424,8 +3424,7 @@ fn the_slack_views_menu_checks_a_connector_down_again() {
     assert_eq!(std::fs::read_to_string(&asked).unwrap().lines().count(), 1);
 }
 
-// The Slack view's `m` puts away every message its board shows, which no
-// message's own menu offers.
+// The Slack view's `m` puts away every message its board shows.
 #[test]
 fn the_slack_views_menu_dismisses_every_message_shown() {
     let server = TestServer::start();
@@ -3458,6 +3457,99 @@ fn the_slack_views_menu_dismisses_every_message_shown() {
     let gone = std::fs::read_to_string(server.state.join("slack-dismissed.json")).unwrap();
     assert!(gone.contains(&format!("D1:{first}")), "{gone}");
     assert!(gone.contains(&format!("D1:{second}")), "{gone}");
+}
+
+// A message's own menu ends with putting away every message its section
+// shows too, after dismissing it alone, while the section shows more than
+// one row.
+#[test]
+fn a_slack_messages_menu_dismisses_every_message_shown() {
+    let server = TestServer::start();
+    std::fs::create_dir_all(&server.state).unwrap();
+    let now = switchboard::util::now_ms();
+    let ts = |ago: i64| format!("{}.000100", now / 1000 - ago);
+    let (first, second) = (ts(120), ts(60));
+    let message = |text: &str, ts: &str| {
+        json!({ "kind": "dm", "channel": "D1", "from": "Lin", "user": "ULIN",
+            "where": "DM", "text": text, "ts": ts })
+    };
+    std::fs::write(
+        server.state.join("slack.json"),
+        json!({ "checked": now, "items": [
+            message("the first message", &first),
+            message("the second message", &second),
+        ] })
+        .to_string(),
+    )
+    .unwrap();
+    settings(
+        &server,
+        json!({ "view_slack": true, "slack_threads": false, "photos": false }),
+    );
+    let mut client = server.attach(160, 36);
+    client.wait_text("$");
+    open(&mut client);
+    client.type_text("vslack\r");
+    client.wait_text("the second message");
+    client.type_text("\r");
+    let screen = client.wait_for("the message's menu", |s| {
+        menu_rows(s).is_some_and(|rows| rows.iter().any(|l| l.contains("Dismiss it, until")))
+    });
+    let rows = menu_rows(&screen).unwrap();
+    let last = rows.iter().rfind(|l| !l.trim().is_empty()).unwrap();
+    assert!(
+        last.contains("Dismiss every message shown"),
+        "last: {rows:?}"
+    );
+    pick(&mut client, "Dismiss every message shown");
+    client.wait_text("Dismissed.");
+    let gone = std::fs::read_to_string(server.state.join("slack-dismissed.json")).unwrap();
+    assert!(gone.contains(&format!("D1:{first}")), "{gone}");
+    assert!(gone.contains(&format!("D1:{second}")), "{gone}");
+}
+
+// With the chosen thread drawn in the list's place, on a screen too narrow
+// for it beside the list, a message's menu has one row shown and no
+// "Dismiss every message shown".
+#[test]
+fn a_slack_messages_menu_offers_no_dismiss_every_message_shown_with_its_thread_in_the_lists_place()
+{
+    let server = TestServer::start();
+    std::fs::create_dir_all(&server.state).unwrap();
+    let now = switchboard::util::now_ms();
+    let ts = |ago: i64| format!("{}.000100", now / 1000 - ago);
+    let message = |text: &str, ts: &str| {
+        json!({ "kind": "dm", "channel": "D1", "from": "Lin", "user": "ULIN",
+            "where": "DM", "text": text, "ts": ts })
+    };
+    std::fs::write(
+        server.state.join("slack.json"),
+        json!({ "checked": now, "items": [
+            message("the first message", &ts(120)),
+            message("the second message", &ts(60)),
+        ] })
+        .to_string(),
+    )
+    .unwrap();
+    settings(
+        &server,
+        json!({ "view_slack": true, "slack_threads": true, "slack_background": false, "photos": false }),
+    );
+    let mut client = server.attach(110, 36);
+    client.wait_text("$");
+    open(&mut client);
+    client.type_text("vslack\r");
+    client.wait_text("the second message");
+    client.type_text("i");
+    client.wait_for("the thread in the list's place", |s| {
+        !s.join("\n").contains("the first message")
+    });
+    client.type_text("\r");
+    let screen = client.wait_for("the message's menu", |s| {
+        menu_rows(s).is_some_and(|rows| rows.iter().any(|l| l.contains("Dismiss it, until")))
+    });
+    let all = menu_rows(&screen).unwrap().join("\n");
+    assert!(!all.contains("Dismiss every message shown"), "{all}");
 }
 
 // A reconnect in /mcp writes Claude Code's config, which has the server ask
@@ -4583,6 +4675,7 @@ fn your_slack_reminders_are_listed_and_marked_complete_after_a_yes() {
                 "/api/reminders.list" => json!({ "ok": true, "reminders": [
                     { "id": "Rm1", "text": "water the plants", "time": secs - 600, "complete_ts": 0 },
                     { "id": "Rm2", "text": "already done", "time": secs - 900, "complete_ts": secs - 60 },
+                    { "id": "Rm3", "text": "feed the cat", "time": secs - 1200, "complete_ts": 0 },
                 ] }),
                 "/api/reminders.complete" => json!({ "ok": true }),
                 _ => return None,
@@ -4616,9 +4709,16 @@ fn your_slack_reminders_are_listed_and_marked_complete_after_a_yes() {
     let all = screen.join("\n");
     assert!(!all.contains("already done"), "a completed one: {all}");
     assert!(!all.contains("need your Slack sign-in"), "signed in: {all}");
-    // Its menu: completing it asks first, and a yes tells Slack.
+    // Its menu: completing it asks first, and a yes tells Slack. Among
+    // two reminders, it dismisses only itself.
+    client.wait_text("feed the cat");
     client.type_text("l");
     client.type_text("\r");
+    let screen = client.wait_for("the reminder's menu", |s| {
+        menu_rows(s).is_some_and(|rows| rows.iter().any(|l| l.contains("Mark it complete")))
+    });
+    let all = menu_rows(&screen).unwrap().join("\n");
+    assert!(!all.contains("Dismiss every message shown"), "{all}");
     pick(&mut client, "Mark it complete");
     client.wait_text("Mark this reminder complete in Slack?");
     assert!(
