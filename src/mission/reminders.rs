@@ -1,4 +1,4 @@
-//! The Reminders view (UX 2.0 board 28): every tab's reminder, which the
+//! The Reminders view (`MissionView`, UX 2.0 board 28): every tab's reminder, which the
 //! sidebar lists one by one under Reminders, on a month. Its items are the
 //! tabs with a reminder set (`items`), in time order, each its tab's
 //! target, so Enter opens the tab's menu as anywhere else.
@@ -24,16 +24,315 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde_json::{Value, json};
 
-use super::views::{View, ViewId};
-use super::{HitBox, Mission, Spot};
-use crate::items::{Item, State, Target};
+use super::choices::{Choice, Ctx, target_choices};
+use super::mission_view::{Asking, Canvas, Hints, Kept, MissionView};
+use super::serve::TabMenuFrom;
+use super::views::{Group, View, ViewId};
+use super::{Focus, HitBox, Mission, Spot};
+use crate::items::{Item, State, Target, ViewData};
+use crate::mux::TabId;
 use crate::mux::input::{Key, KeyCode, Mods};
+use crate::mux::server::{ClientId, Server};
 use crate::sidebar::model::{self, Rules, TabModel};
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{self, cut, width};
+use crate::ui::kit::nav::{self, Move};
 use crate::ui::kit::{self, Col, Mark, Tone};
+use crate::ui::{PickItem, Picker};
 
 use super::remind;
+
+/// Every tab's reminder, by when it comes due.
+pub const ID: ViewId = ViewId::new("reminders");
+
+/// Its `m` menu's options: a reminder on the chosen day, and today.
+const REMIND_ON: &str = "remind-on";
+const TODAY: &str = "today";
+
+pub struct RemindersView;
+
+impl MissionView for RemindersView {
+    fn id(&self) -> ViewId {
+        ID
+    }
+
+    fn title(&self) -> &'static str {
+        "Reminders"
+    }
+
+    fn about(&self) -> &'static str {
+        "every tab's reminder, by when it comes due"
+    }
+
+    fn detail(&self) -> &'static str {
+        "Each tab M-p's \"Remind me about this tab later\" set, with the time left, on a month. Enter goes to the tab. Settings' \"Reminders\" (reminders)."
+    }
+
+    fn tags(&self) -> &'static [&'static str] {
+        &["mission", "remind", "tabs"]
+    }
+
+    fn place(&self) -> (Group, u8) {
+        (Group::Day, 1)
+    }
+
+    fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
+        crate::settings::is_on(crate::settings::Key::REMINDERS).then(|| ViewData {
+            items: items(&s.sidebar_all_tabs(), &Rules::now()),
+            empty: Some(EMPTY.into()),
+            at: Some(1),
+            ..ViewData::default()
+        })
+    }
+
+    fn nav(&self, view: &View) -> (usize, Tone) {
+        (view.data.items.len(), Tone::Needs)
+    }
+
+    /// How many, and how many came due.
+    fn header_words(&self, view: &View, _m: &Mission) -> Option<String> {
+        Some(bar_words(view))
+    }
+
+    fn hints(&self, _v: &View, _m: &Mission) -> Hints {
+        Hints {
+            moves: &[("hjkl", "day, week"), ("H L", "month")],
+            rest: &[],
+            ..Hints::default()
+        }
+    }
+
+    /// The month's reminders, each a stop.
+    fn side_by_side(&self, _v: &View, _m: &Mission) -> bool {
+        true
+    }
+
+    /// By their time.
+    fn follows_chosen(&self, _m: &Mission) -> bool {
+        true
+    }
+
+    /// Whether the chosen day's reminder is the chosen row, which then
+    /// takes the chosen day with it once it moves to another.
+    fn before_prepare(&self, m: &Mission) -> Kept {
+        let chosen = m
+            .current()
+            .and_then(|v| chosen(m, v))
+            .is_some_and(|i| i as isize == m.cursor);
+        Some(Box::new(chosen))
+    }
+
+    fn after_prepare(&self, _m: &mut Mission, kept: Kept, _chosen_found: bool) -> bool {
+        kept.and_then(|k| k.downcast::<bool>().ok())
+            .is_some_and(|chosen| *chosen)
+    }
+
+    /// A reminder chosen by a click, Tab or a move takes the chosen day to
+    /// its own, so what acts on the chosen day's reminder acts on it.
+    fn chosen_moved(&self, m: &mut Mission) {
+        if let Some(day) = m.chosen_item().map(|i| day_of(i, &m.snap.tz)) {
+            m.reminders_day = (day != today(m)).then_some(day);
+        }
+    }
+
+    /// A day of the month clicked: chosen.
+    fn clicked(&self, m: &mut Mission, spot: Spot) -> Option<bool> {
+        let Spot::Day(day) = spot else {
+            return None;
+        };
+        choose_day(m, day);
+        Some(false)
+    }
+
+    /// The month chooses within its chosen day alone.
+    fn has_chosen(&self, m: &Mission, v: &View) -> bool {
+        chosen(m, v).is_some()
+    }
+
+    /// Its keys move its day and act on its reminders.
+    fn moves_prepare(&self, _v: &View) -> bool {
+        true
+    }
+
+    fn draw(&self, v: &View, m: &Mission, c: Canvas<'_>) {
+        month(v, m, c.cols, c.rows, c.lines, c.hits);
+    }
+
+    fn back_label(&self) -> &'static str {
+        "Back to the chosen day"
+    }
+
+    fn alone_label(
+        &self,
+        _m: &Mission,
+        cols: usize,
+        _chosen: Option<&Item>,
+    ) -> Option<&'static str> {
+        (cols < BESIDE_AT).then_some("Show this month and later")
+    }
+
+    /// A reminder's menu is its tab's, as its card's is.
+    fn enter(&self, s: &mut Server, client: ClientId, _m: &Mission, item: &Item) -> bool {
+        let Target::Tab(id) = item.target else {
+            return false;
+        };
+        let Some(tab) = s.sidebar_all_tabs().into_iter().find(|t| t.id == id) else {
+            return false;
+        };
+        s.tab_menu(client, &tab, None, TabMenuFrom::Mission);
+        true
+    }
+
+    fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
+        target_choices(item, ctx)
+    }
+
+    fn act(&self, _s: &mut Server, _client: ClientId, _item: &str, _act: &str) -> Option<String> {
+        None
+    }
+
+    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
+        let day = chosen_day(m);
+        vec![
+            (
+                format!("Remind me about a tab on {}", day_words(day)),
+                REMIND_ON,
+            ),
+            ("Go to today".into(), TODAY),
+        ]
+    }
+
+    fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
+        let Some(m) = s.mission_mut(client) else {
+            return;
+        };
+        match act {
+            REMIND_ON => {
+                let day = chosen_day(m);
+                remind_on_day(s, client, day);
+            }
+            TODAY => {
+                let day = today(m);
+                choose_day(m, day);
+                m.taken_at = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// With its month drawn: h and l a day, j and k a week, H and L a
+    /// month; Enter the chosen day's reminder's menu (its tab's), or on a
+    /// day with none, says `m` sets one.
+    fn key(&self, s: &mut Server, client: ClientId, m: &mut Mission, k: Key) -> bool {
+        if !k.mods.is_empty() {
+            return false;
+        }
+        let Some(view) = m.current().cloned() else {
+            return false;
+        };
+        let day = chosen_day(m);
+        let moved = nav::step(k);
+        let days = moved
+            .and_then(Move::cols)
+            .or(moved.and_then(Move::rows).map(|r| 7 * r));
+        let to = match k.code {
+            KeyCode::Char('H') => Some(step(day, 0, -1)),
+            KeyCode::Char('L') => Some(step(day, 0, 1)),
+            _ => days.map(|d| step(day, d as i64, 0)),
+        };
+        if let Some(to) = to {
+            choose_day(m, to);
+            if m.focus.is_some() {
+                m.focus = Some(Focus::Item);
+            }
+            return true;
+        }
+        let chosen = chosen(m, &view);
+        let tab = chosen.and_then(|i| match view.data.items[i].target {
+            Target::Tab(t) => Some(t),
+            _ => None,
+        });
+        // What acts on the reminder the pane shows takes the cursor to it, so
+        // the view keeps it chosen once it changes.
+        if let Some(i) = chosen {
+            m.cursor = i as isize;
+        }
+        match (k.code, tab) {
+            (KeyCode::Enter, Some(_)) => {
+                m.cursor = chosen.unwrap_or(0) as isize;
+                s.mission_enter(client, m);
+            }
+            (KeyCode::Enter, None) => {
+                let words = format!("No reminder on {}. m sets one.", day_words(day));
+                s.say(Some(client), &words);
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// A day as the view's words have it: "Tue Mar 3".
+fn day_words(day: Date) -> String {
+    format!(
+        "{} {} {}",
+        remind::short_day(day.weekday()),
+        remind::short_month(day.month()),
+        day.day()
+    )
+}
+
+/// The view's chosen day moved to `day` (today's kept as none, so the
+/// view follows the clock past midnight), and its first reminder chosen.
+pub fn choose_day(m: &mut Mission, day: Date) {
+    m.reminders_day = (day != today(m)).then_some(day);
+    let Some(view) = m.current() else {
+        return;
+    };
+    let tz = &m.snap.tz;
+    if let Some(i) = view.data.items.iter().position(|i| day_of(i, tz) == day) {
+        m.cursor = i as isize;
+    }
+}
+
+/// A tab to remind about on a day of the view, then its reminder's box
+/// with that day at 9:00 typed in (today with nothing typed, and a day
+/// gone by refused).
+fn remind_on_day(s: &mut Server, client: ClientId, day: Date) {
+    let tabs = s.sidebar_all_tabs();
+    if tabs.is_empty() {
+        return;
+    }
+    let today = crate::util::local_now().date();
+    if day < today {
+        s.say(Some(client), "That day has gone by.");
+        return;
+    }
+    let rows = tabs
+        .iter()
+        .map(|t| PickItem {
+            text: format!("{} {}", t.index, t.name),
+            value: t.id.0.to_string(),
+            ..PickItem::default()
+        })
+        .collect();
+    // Today keeps the times offered; another day starts at 9:00 there.
+    let typed = if day == today {
+        String::new()
+    } else {
+        // With its year, so a day a year or more on stays that day.
+        format!("{}-{:02}-{:02} 9am", day.year(), day.month(), day.day())
+    };
+    let picker = Picker::new(format!("Remind me about a tab on {}", day_words(day)), rows);
+    s.pick(client, picker, move |server, client, picked| {
+        let Some(picked) = picked else {
+            return;
+        };
+        if let Some(tab) = picked.value.parse().ok().map(TabId) {
+            server.remind_tab_with(client, tab, &typed);
+        }
+    });
+}
 
 /// Narrower than this, the pane goes under the month.
 pub const BESIDE_AT: usize = 140;
@@ -477,7 +776,7 @@ pub fn month(
         } else {
             cols.saturating_sub(2)
         },
-        beside || m.alone.contains(&ViewId::REMINDERS),
+        beside || m.alone.contains(&crate::mission::reminders::ID),
     );
     let mut out: Vec<GridRow> = Vec::new();
     if pane_w > 0 {
@@ -865,11 +1164,6 @@ fn list_row(item: &Item, m: &Mission, w: usize, chosen: bool, i: usize) -> PaneL
         spans: line,
         hits: vec![(0, w.saturating_sub(1), Spot::Index(i as isize))],
     }
-}
-
-/// The view's keys that move, for the footer, before its actions.
-pub fn hints() -> &'static [(&'static str, &'static str)] {
-    &[("hjkl", "day, week"), ("H L", "month")]
 }
 
 #[cfg(test)]

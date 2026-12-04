@@ -16,7 +16,7 @@
 //! (`Bindings::yours`, "yours") and how often it was pressed this week, from
 //! the habits' counts (src/usage/habits.rs) the server read off its task,
 //! and the view's head how often each Alt key was, by its letter, for the
-//! heatmap UX 2.0's board draws (`keys_board`).
+//! heatmap UX 2.0's board draws (`keys_view`).
 //!
 //! Its `/` filter matches a key, its words and every tag, and a filtered
 //! view leaves out the headings with nothing left under them, as Settings
@@ -399,7 +399,7 @@ fn app_name(app: &str) -> String {
 mod tests {
     use super::*;
     use crate::items::ViewData;
-    use crate::mission::views::{self, View, ViewId, is_header};
+    use crate::mission::views::{self, View, is_header};
 
     const ALL: Shown = Shown {
         github: true,
@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn a_filter_matches_a_key_or_a_tag_and_leaves_out_the_empty_headings() {
         let view = View {
-            id: ViewId::KEYS,
+            id: crate::mission::keys_view::ID,
             title: "Keys".into(),
             data: ViewData {
                 items: items(&Bindings::default(), ALL, &HashMap::new()),

@@ -2,9 +2,11 @@
 //! have a menu (Tabs and the Work map, Slack, PRs, CI,
 //! Landing, Tickets) offer here what applies to all they show, which no
 //! one item's menu could hold (every Slack message shown dismissed, every
-//! PR read again, main's failed jobs run again). A plain function of the
-//! view and of what the server already knows (`Facts`), so the menu is the
-//! same tested without a server; `serve`'s `view_menu` adds what follows
+//! PR read again). Each view says which in its module
+//! (`MissionView::whole_acts`, the Tabs view's `tabs_view::whole_acts`),
+//! from what the server already knows (`Facts`), so the menu is the same
+//! tested without a server; this module holds what they share, the
+//! actions and the facts, and `serve`'s `view_menu` adds what follows
 //! these (what the view shows, several views at once, its settings) and
 //! does what is picked. An action that uses GitHub or Linear is left out
 //! while that service's setting is off, as the palette leaves out what
@@ -15,14 +17,10 @@
 use crate::tickets::{Kept, Source};
 use std::path::PathBuf;
 
-use serde_json::Value;
-
 use super::choices::Do;
-use super::slack_board;
 use super::views::ViewId;
 use crate::items::Item;
 use crate::mux::TabId;
-use crate::mux::keys::Action;
 
 /// What an option of a view's `m` menu does over the whole view.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +67,7 @@ pub struct Facts {
 
 impl Facts {
     /// Whether `source`'s setting is on.
-    fn on(&self, source: Source) -> bool {
+    pub(crate) fn on(&self, source: Source) -> bool {
         self.sources.has(source)
     }
 }
@@ -78,105 +76,12 @@ impl Facts {
 /// `id` is `None` for the Tabs view; `shown` is what the view shows now
 /// (the Slack board's section), `items` all it holds.
 pub fn of(id: Option<&ViewId>, items: &[Item], shown: &[Item], f: &Facts) -> Vec<(String, Whole)> {
-    let mut out: Vec<(String, Whole)> = Vec::new();
-    let mut add = |label: &str, act: Whole| out.push((label.to_string(), act));
-    match id.copied() {
-        None | Some(ViewId::WORK_MAP) => {
-            if !f.merged.is_empty() {
-                add(
-                    "Close every merged tab…",
-                    Whole::Do(Do::CloseMerged(f.merged.clone())),
-                );
-            }
-            add(
-                "Go to the next tab that needs you",
-                Whole::Do(Do::Press(Action::NextNeedsYou)),
-            );
-        }
-        Some(ViewId::SLACK) => {
-            let messages: Vec<Item> = shown
-                .iter()
-                .filter(|i| i.data.get("message").is_some())
-                .flat_map(slack_board::members)
-                .collect();
-            if !messages.is_empty() {
-                add(
-                    "Dismiss every message shown",
-                    Whole::Do(Do::SlackDismiss(messages.clone())),
-                );
-                let newest = newest_by_channel(&messages);
-                if f.slack_mark_read && !newest.is_empty() {
-                    add(
-                        "Mark every message shown read in Slack",
-                        Whole::SlackMarkRead(newest),
-                    );
-                }
-            }
-            if f.slack_background {
-                add(
-                    "Check Slack again",
-                    Whole::CheckSlack { down: f.slack_down },
-                );
-            }
-        }
-        Some(ViewId::PRS) if f.github => {
-            add(
-                "Read every PR again now",
-                Whole::Refresh(crate::sources::PRS),
-            );
-            add(
-                "Open the PRs waiting on your review on GitHub",
-                Whole::Do(Do::Open("https://github.com/pulls/review-requested".into())),
-            );
-        }
-        Some(ViewId::CI) if f.github => {
-            add("Read CI again now", Whole::Refresh(crate::sources::CI));
-        }
-        Some(ViewId::LANDING) if f.github => {
-            let mut queues: Vec<&str> = items
-                .iter()
-                .filter_map(|i| i.data.pointer("/queue/queueUrl")?.as_str())
-                .filter(|u| !u.is_empty())
-                .collect();
-            queues.sort_unstable();
-            queues.dedup();
-            for url in &queues {
-                let label = match (queues.len(), repo_of_github(url)) {
-                    (1, _) | (_, None) => "Open the merge queue on GitHub".to_string(),
-                    (_, Some(repo)) => format!("Open {repo}'s merge queue on GitHub"),
-                };
-                add(&label, Whole::Do(Do::Open(url.to_string())));
-            }
-        }
-        Some(ViewId::TICKETS) => {
-            if f.linear {
-                add(
-                    "Read tickets again now",
-                    Whole::Refresh(crate::sources::TICKETS),
-                );
-            }
-            let source = f.tickets.and_then(Kept::source);
-            let service_on = source.is_none_or(|s| f.on(s));
-            if let Some(dir) = f.dir.as_ref().filter(|_| service_on) {
-                add(
-                    Kept::shape_label(f.tickets),
-                    Whole::Shape {
-                        dir: dir.clone(),
-                        source: f.tickets.map(|k| k.key().to_string()),
-                    },
-                );
-            }
-            // Where the source lists its tickets, while it is on.
-            if let Some((label, url)) = source
-                .filter(|s| f.on(*s))
-                .and_then(|s| s.tickets_link(items, f.repo.as_deref()))
-            {
-                add(&label, Whole::Do(Do::Open(url)));
-            }
-        }
-        _ => {}
+    match id {
+        None => super::tabs_view::whole_acts(f),
+        Some(id) => super::mission_view::of(*id)
+            .map(|own| own.whole_acts(items, shown, f))
+            .unwrap_or_default(),
     }
-    out
 }
 
 /// The yes/no question mission control asks before a view's own option
@@ -187,39 +92,6 @@ pub fn question(act: &Whole) -> Option<String> {
         Whole::Do(act) => super::choices::question(act),
         _ => None,
     }
-}
-
-/// Each channel's newest message among `messages`, in the order the
-/// channels first appear.
-fn newest_by_channel(messages: &[Item]) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    for item in messages {
-        let Some(m) = item.data.get("message") else {
-            continue;
-        };
-        let get = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        let (channel, ts) = (get("channel"), get("ts"));
-        if channel.is_empty() || ts.parse::<f64>().is_err() {
-            continue;
-        }
-        match out.iter_mut().find(|(c, _)| *c == channel) {
-            Some((_, kept)) => {
-                if ts.parse::<f64>().unwrap_or(0.0) > kept.parse::<f64>().unwrap_or(0.0) {
-                    *kept = ts;
-                }
-            }
-            None => out.push((channel, ts)),
-        }
-    }
-    out
-}
-
-/// `owner/name` of a github.com address.
-fn repo_of_github(url: &str) -> Option<String> {
-    let rest = url.strip_prefix("https://github.com/")?;
-    let mut parts = rest.split('/');
-    let (owner, name) = (parts.next()?, parts.next()?);
-    (!owner.is_empty() && !name.is_empty()).then(|| format!("{owner}/{name}"))
 }
 
 #[cfg(test)]
@@ -267,7 +139,7 @@ mod tests {
         );
         let shown = [message("a", "C1", "1.0")];
         assert_eq!(
-            labels(&of(Some(&ViewId::SLACK), &shown, &shown, &f)),
+            labels(&of(Some(&crate::day::slack_view::ID), &shown, &shown, &f)),
             [
                 "Dismiss every message shown",
                 "Mark every message shown read in Slack",
@@ -275,25 +147,35 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(&of(Some(&ViewId::PRS), &[], &[], &f)),
+            labels(&of(Some(&crate::mission::board_view::PRS), &[], &[], &f)),
             [
                 "Read every PR again now",
                 "Open the PRs waiting on your review on GitHub"
             ]
         );
         assert_eq!(
-            labels(&of(Some(&ViewId::CI), &[], &[], &f)),
+            labels(&of(Some(&crate::mission::ci_view::ID), &[], &[], &f)),
             ["Read CI again now"]
         );
         let landing = [Item::new("q", "q")
             .data(json!({ "queue": { "queueUrl": "https://github.com/acme/app/queue/main" } }))];
         assert_eq!(
-            labels(&of(Some(&ViewId::LANDING), &landing, &landing, &f)),
+            labels(&of(
+                Some(&crate::mission::landing_view::ID),
+                &landing,
+                &landing,
+                &f
+            )),
             ["Open the merge queue on GitHub"]
         );
         let tickets = [ticket()];
         assert_eq!(
-            labels(&of(Some(&ViewId::TICKETS), &tickets, &tickets, &f)),
+            labels(&of(
+                Some(&crate::mission::board_view::TICKETS),
+                &tickets,
+                &tickets,
+                &f
+            )),
             [
                 "Read tickets again now",
                 "Shape a new ticket in Linear…",
@@ -310,7 +192,12 @@ mod tests {
             sources: crate::tickets::Set::default(),
             ..on()
         };
-        for id in [ViewId::PRS, ViewId::CI, ViewId::LANDING, ViewId::TICKETS] {
+        for id in [
+            crate::mission::board_view::PRS,
+            crate::mission::ci_view::ID,
+            crate::mission::landing_view::ID,
+            crate::mission::board_view::TICKETS,
+        ] {
             let items = [ticket()];
             assert!(
                 of(Some(&id), &items, &items, &f).is_empty(),
@@ -324,7 +211,12 @@ mod tests {
             ..f
         };
         assert_eq!(
-            labels(&of(Some(&ViewId::TICKETS), &[], &[], &notes)),
+            labels(&of(
+                Some(&crate::mission::board_view::TICKETS),
+                &[],
+                &[],
+                &notes
+            )),
             ["Shape a new ticket as a note's item…"]
         );
     }
@@ -341,7 +233,7 @@ mod tests {
         }));
         let other = message("c", "C2", "5.0");
         let shown = [row.clone(), other.clone()];
-        let list = of(Some(&ViewId::SLACK), &shown, &shown, &f);
+        let list = of(Some(&crate::day::slack_view::ID), &shown, &shown, &f);
         let Whole::Do(Do::SlackDismiss(dismissed)) = &list[0].1 else {
             panic!("{list:?}");
         };
@@ -357,7 +249,7 @@ mod tests {
         assert_eq!(list[2].1, Whole::CheckSlack { down: false });
         f.slack_down = true;
         f.slack_mark_read = false;
-        let list = of(Some(&ViewId::SLACK), &[], &[], &f);
+        let list = of(Some(&crate::day::slack_view::ID), &[], &[], &f);
         assert_eq!(labels(&list), ["Check Slack again"]);
         assert_eq!(list[0].1, Whole::CheckSlack { down: true });
     }
@@ -383,7 +275,12 @@ mod tests {
                 ..on()
             };
             let items = [ticket()];
-            let list = of(Some(&ViewId::TICKETS), &items, &items, &f);
+            let list = of(
+                Some(&crate::mission::board_view::TICKETS),
+                &items,
+                &items,
+                &f,
+            );
             assert_eq!(list[1].0, label);
             assert_eq!(
                 list[1].1,
@@ -397,7 +294,12 @@ mod tests {
         // With no front pane in a repository, nothing to shape in.
         let f = Facts { dir: None, ..on() };
         assert_eq!(
-            labels(&of(Some(&ViewId::TICKETS), &[], &[], &f)),
+            labels(&of(
+                Some(&crate::mission::board_view::TICKETS),
+                &[],
+                &[],
+                &f
+            )),
             ["Read tickets again now"]
         );
     }

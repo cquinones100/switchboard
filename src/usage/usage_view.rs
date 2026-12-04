@@ -1,4 +1,8 @@
-//! UX 2.0's Usage view as a board, board 24 of the UX 2.0 canvas ("Usage
+//! The Usage view as mission control asks for it (`MissionView`): today's
+//! spend and the rate limits as the part keeps them, kept up to date while
+//! it shows, its `m` menu between today and this week.
+//!
+//! Drawn as a board, board 24 of the UX 2.0 canvas ("Usage
 //! as charts"): the day's spend as a chart stacked by tab, the tabs beside
 //! it with each one's spend and share, the rate limits as meters with their
 //! pace, today's spend by model as meters of each one's share, and the
@@ -16,11 +20,16 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::render::{Image, Shape};
-use super::views::View;
-use super::{HitBox, Mission, Spot};
-use crate::items::Item;
+use super::{Usage, ViewKind};
+use crate::items::{Item, Target, ViewData};
+use crate::mission::choices::{Choice, Ctx, target_choices};
+use crate::mission::mission_view::{Asking, Canvas, Hints, MissionView};
+use crate::mission::render::{Image, Shape};
+use crate::mission::views::{Group, View, ViewId};
+use crate::mission::{HitBox, Mission, Spot};
+use crate::mux::server::{ClientId, Server};
 use crate::requests::{ServiceCount, Tally};
+use crate::settings;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{cut, width};
 use crate::status::theme::RED;
@@ -29,6 +38,137 @@ use crate::ui::images::{Bar, Marks};
 use crate::ui::kit::{self, Col, Tone};
 use crate::ui::when::{self, Said};
 use crate::usage::charts::{Limit, Model, ModelSpend, SpanSpend, TabSpend};
+
+/// Today's Claude spend and the rate limits.
+pub const ID: ViewId = ViewId::new("usage");
+
+/// The `m` menu's option between today and this week.
+const WEEK_OR_TODAY: &str = "week-or-today";
+
+pub struct UsageView;
+
+impl MissionView for UsageView {
+    /// Its cell keeps its sessions and the tabs that spent today.
+    fn hidden_in_cell(&self, view: &View, item: &Item, _rows: usize, _today: bool) -> bool {
+        view.loaded
+            && !crate::usage::sessions::is_session_row(item)
+            && (!item.id.starts_with("tab:") || item.detail == "nothing today")
+    }
+
+    fn id(&self) -> ViewId {
+        ID
+    }
+
+    fn title(&self) -> &'static str {
+        "Usage"
+    }
+
+    fn about(&self) -> &'static str {
+        "today's Claude spend and the rate limits"
+    }
+
+    fn detail(&self) -> &'static str {
+        "Spend at API prices as Claude Code estimates it, interactive sessions only, and when each limit resets; below, today's requests to services outside the computer, then each open Claude session's context, model and age, the fullest first. Settings' \"Usage\" (usage)."
+    }
+
+    fn tags(&self) -> &'static [&'static str] {
+        &["mission", "claude", "usage", "cost"]
+    }
+
+    fn place(&self) -> (Group, u8) {
+        (Group::System, 0)
+    }
+
+    fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
+        let kind = ViewKind::Usage;
+        settings::is_on(kind.setting()).then(|| {
+            let mut d = s.part::<Usage>().view(kind);
+            d.empty = Some(
+                "No Claude session has reported its usage yet today: each one does as its statusline draws."
+                    .into(),
+            );
+            d
+        })
+    }
+
+    /// Figures, not things to deal with: nothing.
+    fn nav(&self, _view: &View) -> (usize, Tone) {
+        (0, Tone::Dim)
+    }
+
+    fn grouped(&self) -> bool {
+        true
+    }
+
+    fn hints(&self, _v: &View, m: &Mission) -> Hints {
+        if m.laid().0 as usize >= BOARD_AT {
+            Hints {
+                moves: &[("jk", "tab or service")],
+                ..Hints::default()
+            }
+        } else {
+            Hints::default()
+        }
+    }
+
+    /// Its rows that are neither a tab nor a service are no stop.
+    fn stops_pass_over(&self) -> bool {
+        true
+    }
+
+    /// Its tabs by their spend.
+    fn follows_chosen(&self, _m: &Mission) -> bool {
+        true
+    }
+
+    fn while_shown(&self, s: &mut Server) {
+        s.with(|p: &mut Usage, ctx| p.want_view(ctx, ViewKind::Usage));
+    }
+
+    /// The board where it fits and has its model, else the list.
+    fn draw(&self, v: &View, m: &Mission, c: Canvas<'_>) {
+        if c.cols < BOARD_AT || !board(v, m, c.cols, c.rows, c.lines, c.hits, c.meters) {
+            crate::mission::render::list(v, c.cols, c.rows, m, 0, c.lines, c.hits);
+        }
+    }
+
+    /// A closed tab's row only says so.
+    fn enter(&self, s: &mut Server, client: ClientId, _m: &Mission, item: &Item) -> bool {
+        let closed = item.data.get("tab_key").is_some()
+            && !matches!(item.target, Target::Tab(t) if s.tabs.contains_key(&t));
+        if closed {
+            s.say(Some(client), "That tab has closed.");
+        }
+        closed
+    }
+
+    fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
+        target_choices(item, ctx)
+    }
+
+    fn act(&self, _s: &mut Server, _client: ClientId, _item: &str, _act: &str) -> Option<String> {
+        None
+    }
+
+    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
+        let label = if m.usage_week {
+            "Show today"
+        } else {
+            "Show this week"
+        };
+        vec![(label.into(), WEEK_OR_TODAY)]
+    }
+
+    fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
+        if act == WEEK_OR_TODAY
+            && let Some(m) = s.mission_mut(client)
+        {
+            m.usage_week = !m.usage_week;
+            crate::mission::serve::settle(m);
+            m.taken_at = None;
+        }
+    }
+}
 
 /// How wide the screen must be for the board; narrower, the plain list.
 pub const BOARD_AT: usize = 136;

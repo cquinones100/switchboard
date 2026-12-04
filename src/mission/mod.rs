@@ -27,16 +27,28 @@
 //! which the server takes again before a draw or a key once anything has
 //! changed since (`serve`), so drawing is a plain function of the snapshot
 //! (`render`), and the keys are handled with the whole server at hand.
+//! Each view is a module of its own (`mission_view::MissionView`, listed in
+//! `mission_view::all`), which `render`, `serve` and `choices` ask rather
+//! than name it; the Tabs view, place 0 with no `ViewId`, is `tabs_view`.
 //!
-//! - `views`: the views after the tabs, Reopen and Settings among them; the Work map is M-j's picker.
+//! - `mission_view`: the trait every view implements, and the list of them.
+//! - `tabs_view`: the Tabs view, every tab as a card, the shelf under them.
+//! - `notifications_view`, `work_map_view`, `reminders`, `inbox_view`,
+//!   `ci_view`, `landing_view`, `board_view` (the PR and ticket boards),
+//!   `settings_view` and `keys_view`: those views; the Calendar, Slack,
+//!   Usage, Resources, Reopen, Routines and Autopilot views are in their
+//!   parts' modules (`day`, `usage`, `routines`, `autopilot`).
+//! - `settings_edit`: what changing a row of the Settings view does.
+//! - `views`: a view's data and what the views share (the Work map's rows,
+//!   the Settings rows, the filter).
 //! - `pane_search`: M-j's picker finding tabs by what their panes show.
 //! - `keymap`: the Keys view, every key Switchboard binds (M-/).
-//! - `keys_board`: the Keys view as a board: the groups, the
+//! - `keys_view`: the Keys view as a board: the groups, the
 //!   keyboard as a heatmap of the week's presses, the chosen key, the
 //!   group's table.
 //! - `view_acts`: what a view's `m` menu does over all it shows (every
 //!   merged tab closed, every Slack message shown dismissed, every PR read
-//!   again, main's failed jobs run again, a ticket shaped).
+//!   again, a ticket shaped).
 //! - `find_key`: the Find a key box the Keys view's `m` menu opens: a
 //!   key pressed comes up with what it does.
 //! - `render`: the screen, as lines, and where a click lands.
@@ -46,7 +58,7 @@
 //! - `calendar`: the Calendar view drawn as a day, hours down the side,
 //!   the chosen event beside it with who is going as photos.
 //! - `history`: the Notifications view as a history by day.
-//! - `inbox_board`: the Inbox as a board: the notifications
+//! - `inbox_view`: the Inbox as a board: the notifications
 //!   by day with who acted's photos, the chosen one in its ticket beside.
 //! - `nav`: the list of its groups and views, in the
 //!   sidebar's place or a column of its own.
@@ -62,45 +74,53 @@
 //! - `reply_box`: the Slack view's reply box (board 108).
 //! - `remind_box`: the reminder's box (board 34): when, what
 //!   for, and the reminder set now.
-//! - `settings_board`: the Settings view as a board: the
+//! - `settings_view`: the Settings view as a board: the
 //!   categories and your files at the left, the category in front's
 //!   options with their switches beside them.
 //! - `diagrams`: the Mermaid diagrams of the description beside the PR and
 //!   ticket boards, drawn as pictures off the server's task and kept.
 //! - `serve`: the server's side: opening it, its keys and mouse, the menus,
-//!   the reminders said once, the worktrees read in the background.
+//!   the reminders said once.
 
 pub mod answer;
 pub mod ask;
+pub mod board_view;
 pub mod busy;
 pub mod calendar;
 pub mod choices;
+pub mod ci_view;
 pub mod diagrams;
 pub mod find_key;
 pub mod grid;
 pub mod history;
-pub mod inbox_board;
+pub mod inbox_view;
 pub mod keymap;
-pub mod keys_board;
+pub mod keys_view;
+pub mod landing_view;
 pub mod mission_view;
 pub mod nav;
+pub mod notifications_view;
 pub mod pane_search;
 pub mod remind;
 pub mod remind_box;
 pub mod reminders;
 pub mod render;
-pub mod reopen_board;
+
 pub mod reply_box;
 pub mod serve;
-pub mod settings_board;
+pub mod settings_edit;
+pub mod settings_view;
 pub mod slack_board;
 pub mod summary;
+pub mod tab_card;
+pub mod tabs_view;
 pub mod text_box;
-pub mod usage_board;
+
 pub mod view_acts;
 pub mod view_text;
 pub mod views;
 pub mod views_box;
+pub mod work_map_view;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -118,11 +138,15 @@ use crate::sidebar::model::{Rules, TabModel};
 use crate::ui::menu::Filter;
 use crate::ui::{Look, Overlay, Step, Theme};
 
+#[cfg(feature = "phone")]
+pub(crate) use ci_view::with_check;
+#[cfg(feature = "phone")]
+pub use notifications_view::NoticeLook;
+#[cfg(feature = "phone")]
+pub(crate) use serve::Notice;
 pub use serve::Opening;
 pub(crate) use serve::TabMenuFrom;
 pub(crate) use serve::{Finish, Ran};
-#[cfg(feature = "phone")]
-pub(crate) use serve::{Notice, NoticeLook, with_check};
 pub use views::{Group, Revived, Scope, View, ViewId, Worktree};
 
 /// Where Tab has put the focus: a group's name or a view's
@@ -293,7 +317,7 @@ pub struct Snapshot {
     /// names, once read (`calendar::notes_naming`).
     pub calendar_notes: Vec<calendar::NoteLine>,
     /// The Inbox's chosen notification's ticket as last read, or
-    /// `{"error": why}`; `None` until it is (`inbox_board`).
+    /// `{"error": why}`; `None` until it is (`inbox_view`).
     pub inbox_ticket: Option<serde_json::Value>,
     /// The newest commit naming each of the Inbox's tickets.
     pub inbox_links: HashMap<String, crate::sources::inbox::Commit>,
@@ -451,11 +475,10 @@ pub struct Mission {
     /// When the cards' spinners last turned (ms), which a box over mission
     /// control holds them to for `BOXED_SPIN_MS`.
     pub(crate) spun_at: i64,
-    /// The Landing view kept while this client has it in front, or opens
-    /// on it, with nothing landing.
-    pub keep_landing: bool,
-    /// Autopilot's view kept the same way, with the mode off.
-    pub keep_autopilot: bool,
+    /// The views kept while this client has them in front, or opens on
+    /// them, with nothing to show (`MissionView::stays_while_shown`): the
+    /// Landing view with nothing landing, Autopilot's with the mode off.
+    pub kept: Vec<ViewId>,
     /// Which rows the Reopen view shows (its menu's "Show only tabs" and
     /// "Show only sessions").
     pub reopen_kind: crate::usage::reopen::Kind,
@@ -502,8 +525,9 @@ pub struct Mission {
     /// The day the Calendar view shows (YYYY-MM-DD), `h` and `l` moving
     /// it; `None` is today.
     pub calendar_day: Option<String>,
-    /// The Slack thread's picture a click chose, for the `p` it presses.
-    pub slack_clicked: Option<usize>,
+    /// The picture a click chose in what the view in front shows (a Slack
+    /// thread's), which the view shows (`MissionView::picture_clicked`).
+    pub picture_clicked: Option<usize>,
     /// The Slack file `p` last showed, by the message's item ID and the
     /// file's ID, for the next `p` to step past.
     pub slack_shown: Option<(String, String)>,
@@ -535,9 +559,10 @@ pub struct Mission {
     /// Whether Slack was shown as the view was last put together, alone or
     /// among several, so that it is seen once it no longer shows.
     pub slack_was_shown: bool,
-    /// The Slack board was opened by name, so its next drawing opens its
-    /// section at the newest row, even while it was already in front.
-    pub slack_fresh: bool,
+    /// The view just brought to the front, or opened by name while in
+    /// front, until the view is put together again: the Slack board then
+    /// opens its section at the newest row.
+    pub fresh: Option<ViewId>,
     /// The Slack board's messages shown since it came to the front, by
     /// item ID: its sections show one at a time, so leaving marks only
     /// these seen while others were never shown; `None` while the board
@@ -620,8 +645,7 @@ impl Mission {
             nav_area: None,
             came: None,
             spun_at: 0,
-            keep_landing: false,
-            keep_autopilot: false,
+            kept: Vec::new(),
             reopen_kind: Default::default(),
             alone: Default::default(),
             side: None,
@@ -635,7 +659,7 @@ impl Mission {
             at_top: false,
             resources_sort: crate::usage::resources_view::Sort::default(),
             calendar_day: None,
-            slack_clicked: None,
+            picture_clicked: None,
             slack_shown: None,
             slack_launch: 0,
             reminders_day: None,
@@ -646,7 +670,7 @@ impl Mission {
             cells: Vec::new(),
             cell_front: None,
             slack_was_shown: false,
-            slack_fresh: false,
+            fresh: None,
             slack_viewed: Default::default(),
             slack_all: Default::default(),
             pane: None,
@@ -770,7 +794,9 @@ impl Mission {
     /// it opens alone, else `kept`.
     pub fn first_row(&self, at: usize, kept: isize) -> isize {
         match at.checked_sub(1).and_then(|i| self.snap.views.get(i)) {
-            Some(v) if v.id == ViewId::SLACK => slack_board::section_step(&v.data.items, kept, 0),
+            Some(v) if v.id == crate::day::slack_view::ID => {
+                slack_board::section_step(&v.data.items, kept, 0)
+            }
             _ => kept,
         }
     }
@@ -886,9 +912,9 @@ impl Mission {
     /// says why, so it shows without scrolling.
     fn side_start(&self) -> usize {
         match (self.current(), self.chosen_item()) {
-            (Some(view), Some(item)) if view.id == ViewId::CI => {
-                render::ci_why_row(item, self.chosen_check().unwrap_or(0))
-                    .map_or(0, |row| row.saturating_sub(render::CI_ABOVE_WHY))
+            (Some(view), Some(item)) if view.id == crate::mission::ci_view::ID => {
+                ci_view::ci_why_row(item, self.chosen_check().unwrap_or(0))
+                    .map_or(0, |row| row.saturating_sub(ci_view::CI_ABOVE_WHY))
             }
             _ => 0,
         }
@@ -901,7 +927,7 @@ impl Mission {
         let (id, key) = self.ci_check.as_ref()?;
         let view = self.current()?;
         let item = self.chosen_item()?;
-        if view.id != ViewId::CI || item.id != *id {
+        if view.id != crate::mission::ci_view::ID || item.id != *id {
             return None;
         }
         views::ci_checks(item)
@@ -1020,17 +1046,9 @@ impl Mission {
         if !crate::settings::is_on(settings::Key::CTRL_W_PANES) {
             return vec![Pane::List];
         }
-        let panel = self.current().is_some_and(|v| {
-            v.id == ViewId::SETTINGS && render::settings_board_shown(self)
-                || render::slack_board_shown(v)
-                    && slack_board::column(self.laid().0 as usize)
-                    && !v.data.items.is_empty()
-                    // Not while the thread is in the list's place, the
-                    // sections hidden with it.
-                    && !(self.alone.contains(&ViewId::SLACK)
-                        && crate::settings::is_on(settings::Key::SLACK_THREADS)
-                        && !slack_board::beside(self.laid().0 as usize))
-        });
+        let panel = self
+            .current()
+            .is_some_and(|v| mission_view::of(v.id).is_some_and(|own| own.has_panel(v, self)));
         let beside = self.side_last().is_some();
         [
             (panel, Pane::Panel),
@@ -1061,14 +1079,9 @@ impl Mission {
     /// Whether the view in front is a board whose sections stand side by
     /// side or in a panel of their own.
     fn side_by_side(&self, view: &View) -> bool {
-        let cols = self.laid().0 as usize;
         view.columns().is_some()
-            || render::pilot_board_shown(view, cols)
-            || view.id == ViewId::SETTINGS && render::settings_board_shown(self)
-            || render::slack_board_shown(view)
-            || render::keys_board_shown(self, view, cols)
-            || mission_view::of(view.id).is_some_and(|own| own.side_by_side())
-            || view.id == ViewId::REMINDERS
+            || crate::day::slack_view::board_shown(view)
+            || mission_view::of(view.id).is_some_and(|own| own.side_by_side(view, self))
     }
 
     /// The first item of each group a board stands side by side (the Keys
@@ -1083,13 +1096,9 @@ impl Mission {
             return Vec::new();
         }
         let items = &view.data.items;
-        let mut starts: Vec<usize> = if render::keys_board_shown(self, view, self.laid().0 as usize)
-        {
-            keys_board::groups(items)
-                .iter()
-                .map(|g| g.rows[0])
-                .collect()
-        } else if view.id == ViewId::REMINDERS {
+        let mut starts: Vec<usize> = if keys_view::board_shown(self, view, self.laid().0 as usize) {
+            keys_view::groups(items).iter().map(|g| g.rows[0]).collect()
+        } else if view.id == reminders::ID {
             // The month's reminders: `j` and `k` move a week there, never
             // between a day's reminders, so each is a stop.
             (0..items.len())
@@ -1143,11 +1152,11 @@ impl Mission {
             return Vec::new();
         }
         let kind = |item: &crate::items::Item| -> Option<String> {
-            if view.id == ViewId::USAGE {
+            if view.id == crate::usage::usage_view::ID {
                 return item.id.split_once(':').map(|(kind, _)| kind.to_string());
             }
-            if inbox_board::shown(view) {
-                return inbox_board::day_of(item, &self.snap.tz).map(|d| d.to_string());
+            if inbox_view::shown(view) {
+                return inbox_view::day_of(item, &self.snap.tz).map(|d| d.to_string());
             }
             item.group.clone()
         };
@@ -1247,7 +1256,9 @@ impl Mission {
         }
         let now = self.pane_now();
         let lit = |pane: Pane| pane == now || Self::previews(now, pane);
-        let sections = self.current().is_some_and(render::slack_board_shown);
+        let sections = self
+            .current()
+            .is_some_and(crate::day::slack_view::board_shown);
         // A pane drawn in the list's place previews nothing shown, so it
         // is greyed while the list has the keys; its board marks it so.
         let list_drawn = !self.hits.iter().any(|h| {
@@ -1322,7 +1333,7 @@ impl Mission {
     /// out, as today's board leaves them (the week's board and the plain
     /// list show them).
     pub fn week_only_hidden(&self) -> bool {
-        !self.usage_week && self.laid().0 as usize >= usage_board::BOARD_AT
+        !self.usage_week && self.laid().0 as usize >= crate::usage::usage_view::BOARD_AT
     }
 
     /// The view in front as back and forward know it (`View::slug`, the
@@ -1380,7 +1391,7 @@ impl Mission {
 
     /// The tabs in the order the cards show them.
     pub fn order(&self) -> Vec<TabId> {
-        let g = render::tabs_grid(self, self.laid().0 as usize);
+        let g = tabs_view::tabs_grid(self, self.laid().0 as usize);
         g.order.iter().map(|&i| self.snap.tabs[i].id).collect()
     }
 
@@ -1392,7 +1403,7 @@ impl Mission {
         } else {
             &self.snap.all_tabs
         };
-        render::tab_of_pr(tabs, number, repo)
+        ci_view::tab_of_pr(tabs, number, repo)
     }
 
     /// The chosen item of a view after the tabs.

@@ -54,25 +54,6 @@ use crate::{paths, settings};
 pub struct ViewId(&'static str);
 
 impl ViewId {
-    pub const NOTIFICATIONS: ViewId = ViewId("notifications");
-    pub const WORK_MAP: ViewId = ViewId("work-map");
-    pub const CALENDAR: ViewId = ViewId("calendar");
-    /// Every tab's reminder on a month (src/mission/reminders.rs).
-    pub const REMINDERS: ViewId = ViewId("reminders");
-    pub const SLACK: ViewId = ViewId("slack");
-    /// The tabs closed and the past Claude sessions (src/usage/reopen.rs).
-    pub const REOPEN: ViewId = ViewId("reopen");
-    pub const PRS: ViewId = ViewId("prs");
-    pub const CI: ViewId = ViewId("ci");
-    pub const LANDING: ViewId = ViewId("landing");
-    /// Autopilot's own view (src/autopilot/view.rs).
-    pub const AUTOPILOT: ViewId = ViewId("autopilot");
-    pub const TICKETS: ViewId = ViewId("tickets");
-    pub const INBOX: ViewId = ViewId("inbox");
-    pub const USAGE: ViewId = ViewId("usage");
-    pub const KEYS: ViewId = ViewId("keys");
-    pub const SETTINGS: ViewId = ViewId("settings");
-
     /// A view's key, for a view of its own (`MissionView::id`).
     pub const fn new(key: &'static str) -> ViewId {
         ViewId(key)
@@ -119,11 +100,7 @@ pub struct View {
 impl View {
     /// A board's columns, in their order (the PR and ticket boards).
     pub fn columns(&self) -> Option<&'static [&'static str]> {
-        match self.id {
-            ViewId::PRS => Some(crate::sources::prboard::COLUMNS),
-            ViewId::TICKETS => Some(crate::sources::tickets::COLUMNS),
-            _ => None,
-        }
+        super::mission_view::of(self.id)?.columns()
     }
 
     /// Whether it is drawn as a table (Resources).
@@ -150,7 +127,7 @@ impl View {
 /// plugin's, whose slug follows what it answers, always (opening one gone
 /// shows the tabs).
 pub fn slug_shows(slug: &str) -> bool {
-    ViewId::BUILT_IN
+    ViewId::built_in()
         .iter()
         .find(|v| v.slug() == slug)
         .is_none_or(ViewId::shows)
@@ -162,7 +139,7 @@ pub fn slug_title(slug: &str) -> String {
     if slug == super::grid::TABS {
         return "Tabs".into();
     }
-    ViewId::BUILT_IN
+    ViewId::built_in()
         .iter()
         .find(|v| v.slug() == slug)
         .map_or_else(|| slug.to_string(), |v| v.title().to_string())
@@ -170,53 +147,29 @@ pub fn slug_title(slug: &str) -> String {
 
 /// What M-p says of each view: its "Mission control: <view>" command
 /// (`extras::manifest`'s `mission-<view>`) lists every view here while it shows, so a
-/// view added to `ViewId` is one pick away once it is in `BUILT_IN`. The
-/// Work map is M-j's picker alone, so it is in none.
+/// view added to `mission_view::all` is one pick away. The Work map is
+/// M-j's picker alone, so it is in none.
 impl ViewId {
-    /// Every view but the plugins', in mission control's order.
-    pub const BUILT_IN: &[ViewId] = &[
-        ViewId::NOTIFICATIONS,
-        ViewId::CALENDAR,
-        ViewId::REMINDERS,
-        ViewId::SLACK,
-        ViewId::REOPEN,
-        ViewId::PRS,
-        ViewId::CI,
-        ViewId::LANDING,
-        ViewId::AUTOPILOT,
-        #[cfg(feature = "routines")]
-        crate::routines::mission_view::ID,
-        ViewId::TICKETS,
-        ViewId::INBOX,
-        crate::usage::resources_view::ID,
-        ViewId::USAGE,
-        ViewId::KEYS,
-        ViewId::SETTINGS,
-    ];
+    /// Every view but the plugins' and those only a picker shows
+    /// (`MissionView::in_palette`), in the order `mission_view::all` lists
+    /// them: each has its M-p command.
+    pub fn built_in() -> &'static [ViewId] {
+        static VIEWS: std::sync::LazyLock<Vec<ViewId>> = std::sync::LazyLock::new(|| {
+            super::mission_view::all()
+                .iter()
+                .filter(|v| v.in_palette())
+                .map(|v| v.id())
+                .collect()
+        });
+        &VIEWS
+    }
 
     /// Its title in mission control; a plugin's view by the plugin's name,
     /// since the title it shows can come from what the plugin answers.
     pub fn title(&self) -> &str {
-        if let Some(v) = super::mission_view::of(*self) {
-            return v.title();
-        }
-        match *self {
-            ViewId::NOTIFICATIONS => "Notifications",
-            ViewId::WORK_MAP => "Work map",
-            ViewId::CALENDAR => "Calendar",
-            ViewId::REMINDERS => "Reminders",
-            ViewId::SLACK => "Slack",
-            ViewId::REOPEN => "Reopen",
-            ViewId::PRS => "PRs",
-            ViewId::CI => "CI",
-            ViewId::LANDING => "Landing",
-            ViewId::AUTOPILOT => "Autopilot",
-            ViewId::TICKETS => "Tickets",
-            ViewId::INBOX => "Inbox",
-            ViewId::USAGE => "Usage",
-            ViewId::KEYS => "Keys",
-            ViewId::SETTINGS => "Settings",
-            id => id.plugin_name().unwrap_or(id.0),
+        match super::mission_view::of(*self) {
+            Some(v) => v.title(),
+            None => self.plugin_name().unwrap_or(self.0),
         }
     }
 
@@ -227,7 +180,8 @@ impl ViewId {
     }
 
     /// Whether mission control shows it with the settings as they are: its
-    /// own setting on (`usage::habits::VIEWS`), and the service it needs.
+    /// own setting on (`usage::habits::VIEWS`), and the service it needs;
+    /// a view with no setting there always shows.
     /// Landing shows only while something lands, but opening it keeps it.
     pub fn shows(&self) -> bool {
         self.shows_with(settings::is_on)
@@ -236,94 +190,29 @@ impl ViewId {
     /// `shows`, with `on` saying whether a setting is on.
     pub fn shows_with(&self, on: impl Fn(Key) -> bool) -> bool {
         match *self {
-            ViewId::NOTIFICATIONS => on(Key::SIDEBAR_NOTIFICATIONS),
-            ViewId::REMINDERS => on(Key::REMINDERS),
-            ViewId::AUTOPILOT => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
-            ViewId::SETTINGS => true,
+            crate::mission::notifications_view::ID => on(Key::SIDEBAR_NOTIFICATIONS),
+            crate::mission::reminders::ID => on(Key::REMINDERS),
+            crate::autopilot::mission_view::ID => on(Key::VIEW_AUTOPILOT) && on(Key::AUTOPILOT),
+            crate::mission::settings_view::ID => true,
             id if id.plugin_name().is_some() => true,
             built_in => crate::usage::habits::VIEWS
                 .iter()
                 .find(|v| v.title == built_in.title())
-                .is_some_and(|v| on(v.key) && v.needs.is_none_or(&on)),
+                .is_none_or(|v| on(v.key) && v.needs.is_none_or(&on)),
         }
     }
 
     /// M-p's words for it.
     pub fn about(&self) -> String {
-        let what = match *self {
-            id if let Some(v) = super::mission_view::of(id) => v.about(),
-            ViewId::NOTIFICATIONS => "the sidebar's notifications, each one whole",
-            ViewId::WORK_MAP => "every piece of work in your repositories",
-            ViewId::CALENDAR => "today's meetings",
-            ViewId::REMINDERS => "every tab's reminder, by when it comes due",
-            ViewId::SLACK => "what is new for you on Slack",
-            ViewId::REOPEN => "closed tabs, past sessions and worktrees with no tab",
-            ViewId::PRS => "your pull requests by where they stand",
-            ViewId::CI => "your pull requests failing, running and passing",
-            ViewId::LANDING => {
-                "what is landing in each repository, its landing queue or merge queue, and which tabs have them"
-            }
-            ViewId::AUTOPILOT => "the note autopilot works, a card for each item",
-            ViewId::TICKETS => "your Linear issues by state",
-            ViewId::INBOX => "your unread Linear mentions, comments and assignments",
-            ViewId::USAGE => "today's Claude spend and the rate limits",
-            ViewId::KEYS => "every key, by what it is about",
-            ViewId::SETTINGS => "turn the workspace's options on and off",
-            _ => "a sidebar plugin's view",
-        };
+        let what = super::mission_view::of(*self).map_or("a sidebar plugin's view", |v| v.about());
         format!("Mission control: {}, {what}", self.title())
     }
 
     /// More on it than `about`, for the palette's preview.
     pub fn detail(&self) -> &'static str {
-        match *self {
-            id if let Some(v) = super::mission_view::of(id) => v.detail(),
-            ViewId::NOTIFICATIONS => {
-                "With Settings' \"Group notifications by source\" (notices_grouped) on, under a heading for where each comes from, the newest source first, Enter opening one's actions or a heading's (fold it, dismiss it); off, by day, or one by one without the history. With \"Notifications' history\" (notification_history) on, every one of the last two weeks, with what it led to. Settings' \"Notifications\" (sidebar_notifications)."
-            }
-            ViewId::WORK_MAP => {
-                "M-j's picker: a row for each open tab, with its ticket and where its PR stands. Enter goes to it."
-            }
-            ViewId::CALENDAR => {
-                "Today laid out as Google Calendar's Day view, read from its iCal feed every five minutes, else from what /today last saved. Enter joins a call or answers an invitation. Settings' \"Calendar\" (view_calendar)."
-            }
-            ViewId::REMINDERS => {
-                "Each tab M-p's \"Remind me about this tab later\" set, with the time left, on a month. Enter goes to the tab. Settings' \"Reminders\" (reminders)."
-            }
-            ViewId::SLACK => {
-                "From the last day: direct messages and mentions first, then replies in your threads and the channels in slack-updates.json; with your own Slack sign-in (switchboard setup slack-user), your reminders that are due too. Enter opens one in Slack or a tab for its thread, or marks a reminder complete. Settings' \"Slack\" (view_slack)."
-            }
-            ViewId::REOPEN => {
-                "The tabs closed and the Claude sessions of the last two weeks no tab runs, one row a conversation, newest first by day, with what became of the work and the chosen one's last screen; then the worktrees no tab has open, a line each with where its PR stands, the merged ones folded. Enter opens the row's menu: reopen a tab where it was, resume a session in a new tab, or open a tab in a worktree, and remove a worktree after asking; m shows only tabs or only sessions. Settings' \"Reopen\" (view_reopen)."
-            }
-            ViewId::PRS => {
-                "Columns Draft, In review, Changes asked, Approved, Landing (each PR's place in its repository's way) and Merged in the last 7 days, from the repositories your tabs are in, with checks and reviews. Needs GitHub; Settings' \"PR board\" (pr_board)."
-            }
-            ViewId::CI => {
-                "Failing, running and passing, each failed check with the log line that says why; the chosen check's failing step beside, l its whole log, o its tab, M-r the browser. Enter starts a CI loop on it. Needs GitHub; Settings' \"CI\" (view_ci)."
-            }
-            ViewId::LANDING => {
-                "There only while something lands. A landing queue's row moves up, down or out from its menu; merge queues are asked of GitHub and hold everyone's PRs. Settings' \"Landing view\" (view_landing)."
-            }
-            ViewId::AUTOPILOT => {
-                "The note's tabs working and open against its slots and cap, today's spend, and a card for each item in the column where it stands. Settings' \"Autopilot\" (autopilot) and \"Autopilot view\" (view_autopilot)."
-            }
-            ViewId::TICKETS => {
-                "Columns Todo, In progress, In review and Done, then the tickets canceled, in the last 7 days, an urgent one marked as needing you. Enter starts work or shapes it in a new tab. Needs Linear; Settings' \"Ticket board\" (ticket_board)."
-            }
-            ViewId::INBOX => {
-                "Newest first, each in the sidebar's notifications too; status changes are left out. Enter offers what the Tickets board does, and marks it read in Linear. Needs Linear; Settings' \"Inbox\" (view_inbox)."
-            }
-            ViewId::USAGE => {
-                "Spend at API prices as Claude Code estimates it, interactive sessions only, and when each limit resets; below, today's requests to services outside the computer, then each open Claude session's context, model and age, the fullest first. Settings' \"Usage\" (usage)."
-            }
-            ViewId::KEYS => {
-                "The same as M-/: the workspace's keys by their first tag, then the sidebar's, mission control's, the boxes', the diff's and Notes', then those only through M-p, with / to filter. Settings' \"Keys\" (view_keys)."
-            }
-            ViewId::SETTINGS => {
-                "The same as M-p's \"Settings\": every option under its category, then your own files' settings."
-            }
-            _ => {
+        match super::mission_view::of(*self) {
+            Some(v) => v.detail(),
+            None => {
                 "The items its source last answered, as sidebar.json and sidebar-plugins/ set it up; r looks again."
             }
         }
@@ -332,25 +221,7 @@ impl ViewId {
     /// Its tags in M-p: `#github` and `#linear` take it out while that
     /// service is off.
     pub fn tags(&self) -> &'static [&'static str] {
-        match *self {
-            id if let Some(v) = super::mission_view::of(id) => v.tags(),
-            ViewId::NOTIFICATIONS => &["mission", "notifications"],
-            ViewId::WORK_MAP => &["mission", "worktree"],
-            ViewId::CALENDAR => &["mission", "calendar"],
-            ViewId::REMINDERS => &["mission", "remind", "tabs"],
-            ViewId::SLACK => &["mission", "slack"],
-            ViewId::REOPEN => &["mission", "tabs", "claude", "reopen"],
-            ViewId::PRS => &["mission", "github", "pr"],
-            ViewId::CI => &["mission", "github", "ci"],
-            ViewId::LANDING => &["mission", "queue", "landing"],
-            ViewId::AUTOPILOT => &["mission", "autopilot"],
-            ViewId::TICKETS => &["mission", "linear", "ticket"],
-            ViewId::INBOX => &["mission", "linear", "inbox"],
-            ViewId::USAGE => &["mission", "claude", "usage", "cost"],
-            ViewId::KEYS => &["mission", "help", "keys"],
-            ViewId::SETTINGS => &["mission", "settings"],
-            _ => &["mission", "plugin"],
-        }
+        super::mission_view::of(*self).map_or(&["mission", "plugin"], |v| v.tags())
     }
 }
 
@@ -377,25 +248,7 @@ impl Group {
 /// A view's group and its place in it, after the tabs, which lead Work.
 /// Each plugin's view comes after Keys.
 fn place(id: &ViewId) -> (Group, u8) {
-    match *id {
-        id if let Some(v) = super::mission_view::of(id) => v.place(),
-        ViewId::LANDING => (Group::Work, 1),
-        ViewId::AUTOPILOT => (Group::Work, 2),
-        ViewId::WORK_MAP => (Group::Work, 4),
-        ViewId::REOPEN => (Group::Work, 5),
-        ViewId::PRS => (Group::Code, 0),
-        ViewId::TICKETS => (Group::Code, 1),
-        ViewId::CI => (Group::Code, 2),
-        ViewId::CALENDAR => (Group::Day, 0),
-        ViewId::REMINDERS => (Group::Day, 1),
-        ViewId::SLACK => (Group::Day, 2),
-        ViewId::INBOX => (Group::Day, 3),
-        ViewId::NOTIFICATIONS => (Group::Day, 4),
-        ViewId::USAGE => (Group::System, 0),
-        ViewId::SETTINGS => (Group::System, 2),
-        ViewId::KEYS => (Group::System, 3),
-        _ => (Group::System, 4),
-    }
+    super::mission_view::of(*id).map_or((Group::System, 4), |v| v.place())
 }
 
 /// The bar's groups that have a view, each with its views in their order,
@@ -420,9 +273,9 @@ pub fn groups(views: &[View]) -> Vec<(Group, Vec<usize>)> {
 
 /// A view's name in the grouped bar, where the Work map is the Map.
 pub fn bar_title(view: &View) -> &str {
-    match view.id {
-        ViewId::WORK_MAP => "Map",
-        _ => &view.title,
+    match super::mission_view::of(view.id) {
+        Some(own) => own.bar_title(),
+        None => &view.title,
     }
 }
 
@@ -477,17 +330,7 @@ pub(crate) fn header(id: &str, title: &str, count: usize) -> Item {
 /// never rests on one, and a filter leaves out those with nothing under
 /// them.
 pub fn grouped(id: &ViewId) -> bool {
-    matches!(
-        *id,
-        ViewId::SETTINGS
-            | ViewId::KEYS
-            | ViewId::LANDING
-            | ViewId::AUTOPILOT
-            | ViewId::CI
-            | ViewId::NOTIFICATIONS
-            | ViewId::USAGE
-            | ViewId::REOPEN
-    )
+    super::mission_view::of(*id).is_some_and(|own| own.grouped())
 }
 
 /// The CI view's sections, in order: its items' `ci.state` (the default
@@ -588,7 +431,7 @@ impl Words {
 /// work.
 pub fn shown(view: &View, filter: &str, scope: Option<Scope>, folds: &Folds) -> View {
     let text = filter.trim().to_lowercase();
-    let work_map = view.id == ViewId::WORK_MAP;
+    let work_map = view.id == crate::mission::work_map_view::ID;
     let scope = scope.filter(|_| work_map);
     if !work_map && (text.is_empty() || view.columns().is_some()) {
         return view.clone();
@@ -1533,7 +1376,7 @@ pub fn count_words(view: Option<&View>, tabs: usize) -> String {
     };
     let items = &view.data.items;
     match view.id {
-        ViewId::SLACK => {
+        crate::day::slack_view::ID => {
             // Each message of a thread's row on the Slack board.
             let new = items
                 .iter()
@@ -1542,12 +1385,12 @@ pub fn count_words(view: Option<&View>, tabs: usize) -> String {
                 .count();
             format!("{new} new")
         }
-        ViewId::INBOX => format!("{} unread", items.len()),
-        ViewId::USAGE => {
+        crate::mission::inbox_view::ID => format!("{} unread", items.len()),
+        crate::usage::usage_view::ID => {
             let spent = crate::usage::charts::model_of(items).map_or(0.0, |m| m.today.total);
             format!("${spent:.2} today")
         }
-        ViewId::CALENDAR => {
+        crate::day::calendar_view::ID => {
             let left = items
                 .iter()
                 .filter(|i| {
@@ -1557,7 +1400,7 @@ pub fn count_words(view: Option<&View>, tabs: usize) -> String {
             format!("{left} left")
         }
         // By source, its notifications whatever is folded or split.
-        ViewId::NOTIFICATIONS => super::history::held(items)
+        crate::mission::notifications_view::ID => super::history::held(items)
             .unwrap_or_else(|| items.iter().filter(|i| !is_header(i)).count())
             .to_string(),
         _ => items.iter().filter(|i| !is_header(i)).count().to_string(),
@@ -1625,7 +1468,7 @@ mod tests {
         };
         let message = |n: u32, old: bool| Item::new(n.to_string(), "m").data(json!({ "old": old }));
         let slack = view(
-            ViewId::SLACK,
+            crate::day::slack_view::ID,
             vec![
                 message(1, false),
                 message(2, false),
@@ -1654,13 +1497,13 @@ mod tests {
             ..Default::default()
         };
         let usage = view(
-            ViewId::USAGE,
+            crate::usage::usage_view::ID,
             vec![Item::new("spent", "Spent today").data(json!({ "model": model }))],
         );
         assert_eq!(count_words(Some(&usage), 0), "$8.41 today");
         let event = |n: u32, state: crate::items::State| Item::new(n.to_string(), "e").state(state);
         let calendar = view(
-            ViewId::CALENDAR,
+            crate::day::calendar_view::ID,
             vec![
                 event(1, crate::items::State::Idle),
                 event(2, crate::items::State::Active),
@@ -1682,12 +1525,12 @@ mod tests {
             loaded: true,
         };
         let views = vec![
-            v(ViewId::NOTIFICATIONS, "Notifications"),
-            v(ViewId::WORK_MAP, "Work map"),
-            v(ViewId::CALENDAR, "Calendar"),
-            v(ViewId::REOPEN, "Reopen"),
-            v(ViewId::LANDING, "Landing"),
-            v(ViewId::SETTINGS, "Settings"),
+            v(crate::mission::notifications_view::ID, "Notifications"),
+            v(crate::mission::work_map_view::ID, "Work map"),
+            v(crate::day::calendar_view::ID, "Calendar"),
+            v(crate::usage::reopen_view::ID, "Reopen"),
+            v(crate::mission::landing_view::ID, "Landing"),
+            v(crate::mission::settings_view::ID, "Settings"),
             v(ViewId::plugin("p"), "Plugin"),
         ];
         assert_eq!(
@@ -1733,7 +1576,7 @@ mod tests {
 
     fn map_view(items: Vec<Item>) -> View {
         View {
-            id: ViewId::WORK_MAP,
+            id: crate::mission::work_map_view::ID,
             title: "Work map".into(),
             data: ViewData {
                 items,
@@ -2004,7 +1847,7 @@ mod tests {
         assert_eq!(items[1].id, "computer:github");
         assert!(["on", "off"].contains(&items[1].data["value"].as_str().unwrap()));
         let view = View {
-            id: ViewId::SETTINGS,
+            id: crate::mission::settings_view::ID,
             title: "Settings".into(),
             data: ViewData {
                 items,
@@ -2087,7 +1930,7 @@ mod tests {
     #[test]
     fn a_filter_finds_its_words_in_any_order() {
         let view = View {
-            id: ViewId::SETTINGS,
+            id: crate::mission::settings_view::ID,
             title: "Settings".into(),
             data: ViewData {
                 items: settings_items(&[]),
@@ -2195,7 +2038,7 @@ mod tests {
             leak_checked: true,
         };
         let view = View {
-            id: ViewId::AUTOPILOT,
+            id: crate::autopilot::mission_view::ID,
             title: "Autopilot".into(),
             data: ViewData {
                 items: crate::autopilot::view::items(
@@ -2231,7 +2074,7 @@ mod tests {
 
     #[test]
     fn every_view_says_what_it_is_and_shows_under_its_own_settings() {
-        for id in ViewId::BUILT_IN {
+        for id in ViewId::built_in() {
             assert!(
                 id.about()
                     .starts_with(&format!("Mission control: {}, ", id.title())),
@@ -2247,7 +2090,7 @@ mod tests {
         }
         let off = |off: &'static [&'static str]| move |k: Key| !off.contains(&k.as_str());
         let shown = |on: &dyn Fn(Key) -> bool| -> Vec<&str> {
-            ViewId::BUILT_IN
+            ViewId::built_in()
                 .iter()
                 .filter(|v| v.shows_with(on))
                 .map(|v| v.title())
@@ -2262,17 +2105,17 @@ mod tests {
         assert!(!shown(&off(&["sidebar_notifications"])).contains(&"Notifications"));
         assert!(ViewId::plugin("deploys").shows_with(|_| false));
         assert_eq!(ViewId::plugin("deploys").title(), "deploys");
-        assert!(ViewId::PRS.tags().contains(&"github"));
-        assert!(ViewId::INBOX.tags().contains(&"linear"));
-        assert_eq!(ViewId::WORK_MAP.slug(), "work-map");
+        assert!(crate::mission::board_view::PRS.tags().contains(&"github"));
+        assert!(crate::mission::inbox_view::ID.tags().contains(&"linear"));
+        assert_eq!(crate::mission::work_map_view::ID.slug(), "work-map");
     }
 
     #[test]
     fn every_view_with_a_setting_is_one_of_the_built_in_views() {
         for v in crate::usage::habits::VIEWS {
             assert!(
-                ViewId::BUILT_IN.iter().any(|id| id.title() == v.title),
-                "{} is in mission control but not in ViewId::BUILT_IN",
+                ViewId::built_in().iter().any(|id| id.title() == v.title),
+                "{} is in mission control but not in ViewId::built_in",
                 v.title
             );
         }

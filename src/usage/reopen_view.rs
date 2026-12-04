@@ -1,4 +1,7 @@
-//! The Reopen view as board 18 draws it and board 45 lays it
+//! The Reopen view (`MissionView`): the closings and past sessions the
+//! usage part keeps and the worktrees no tab has open, each row's menu,
+//! and the chosen row's last screen and branch counted for its pane; as
+//! board 18 draws it and board 45 lays it
 //! out, new with the port: the rows under their day's label, each two lines, its
 //! kind's chip (`tab`, `session`), its name bold, its directory dim, what
 //! became of its work as a chip and when at the right edge, then its last
@@ -12,21 +15,523 @@
 //! (src/usage/reopen.rs) and the chosen row's last screen as the server
 //! read it (`Snapshot::reopen_shot`).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ratatui::style::Style;
 use ratatui::text::Span;
 use serde_json::Value;
 
-use super::render::{Image, Shape};
-use super::views::{self, View, ViewId};
-use super::{HitBox, Mission, Spot};
-use crate::items::Item;
+use super::reopen::Kind;
+use super::{Usage, ViewKind};
+use crate::items::{Item, ViewData};
+use crate::mission::choices::Ctx;
+use crate::mission::choices::{Choice, Do, choice};
+use crate::mission::mission_view::{Asking, Canvas, Hints, MissionView};
+use crate::mission::render::{Image, Shape};
+use crate::mission::views::{self, Group, View, ViewId};
+use crate::mission::{HitBox, Mission, MissionEvent, Spot};
+use crate::mux::server::{ClientId, Event, Server};
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{self, width};
 use crate::ui::kit::{self, Col, Tone};
 use crate::ui::when::{self, Said};
 use crate::usage::reopen;
+use crate::{paths, settings};
+
+/// Closed tabs, past sessions and worktrees with no tab.
+pub const ID: ViewId = ViewId::new("reopen");
+
+/// The key its merged worktrees are shown under in a client's
+/// `Folds::merged_open`, beside the Work map's repositories.
+pub const MERGED_OPEN: &str = "reopen";
+
+/// Its `m` menu's options: only tabs, only sessions, both.
+/// The merged worktrees' row's Show them or Hide them.
+const SHOW_MERGED: &str = "show-merged";
+const TABS: &str = "tabs";
+const SESSIONS: &str = "sessions";
+const BOTH: &str = "both";
+
+pub struct ReopenView;
+
+impl MissionView for ReopenView {
+    fn id(&self) -> ViewId {
+        ID
+    }
+
+    fn title(&self) -> &'static str {
+        "Reopen"
+    }
+
+    fn about(&self) -> &'static str {
+        "closed tabs, past sessions and worktrees with no tab"
+    }
+
+    fn detail(&self) -> &'static str {
+        DETAIL
+    }
+
+    fn tags(&self) -> &'static [&'static str] {
+        &["mission", "tabs", "claude", "reopen"]
+    }
+
+    fn place(&self) -> (Group, u8) {
+        (Group::Work, 5)
+    }
+
+    /// The closings and past sessions the part keeps, then the worktrees
+    /// no tab has open; M-o's picker lists it with the view turned off too.
+    fn data(&self, s: &mut Server, asking: &Asking<'_>) -> Option<ViewData> {
+        if !settings::is_on(settings::Key::VIEW_REOPEN) && !asking.picker {
+            return None;
+        }
+        let mut d = s.part::<Usage>().view(ViewKind::Reopen);
+        d.items.extend(reopen::worktrees(
+            asking.work_map.get_or_init(|| s.work_map_rows()),
+        ));
+        // The worktrees a tab has open, with its PR's address.
+        let tabbed: Vec<(PathBuf, Option<String>)> = s
+            .sidebar_all_tabs()
+            .into_iter()
+            .filter_map(|t| {
+                let path = t.path.as_ref()?;
+                let tree = s
+                    .mission
+                    .worktrees
+                    .values()
+                    .flatten()
+                    .filter(|w| !w.main && path.starts_with(&w.path))
+                    .max_by_key(|w| w.path.as_os_str().len())?;
+                let url = settings::is_on(settings::Key::GITHUB)
+                    .then(|| {
+                        let (n, repo) = (s.tab_pr(t.id)?, s.tab_pr_repo(t.id)?);
+                        Some(format!("https://github.com/{repo}/pull/{n}"))
+                    })
+                    .flatten();
+                Some((tree.path.clone(), url))
+            })
+            .collect();
+        let pr_of = |p: &Path| s.sources.untabbed_pr(p).map(|pr| pr.url.clone());
+        reopen::mark_sessions(&mut d.items, &tabbed, &pr_of);
+        d.at.get_or_insert(1);
+        Some(d)
+    }
+
+    fn nav(&self, view: &View) -> (usize, Tone) {
+        let items = view.data.items.iter().filter(|i| !views::is_header(i));
+        (items.count(), Tone::Dim)
+    }
+
+    fn grouped(&self) -> bool {
+        true
+    }
+
+    fn hints(&self, v: &View, _m: &Mission) -> Hints {
+        if shown(v) {
+            Hints {
+                enter: "reopen, forget",
+                menu: "view actions: tabs or sessions only",
+                ..Hints::default()
+            }
+        } else {
+            Hints::default()
+        }
+    }
+
+    /// A filter shows the merged worktrees it matches, as the Work map
+    /// unfolded its matches while filtering; M-o's picker lists rows to
+    /// pick, with no day's heading for Enter to land on.
+    fn order(&self, m: &Mission, items: &mut Vec<Item>) {
+        let filtered = m
+            .filter
+            .as_ref()
+            .is_some_and(|f| !f.typed().trim().is_empty());
+        let merged = m.folds.merged_open.contains(MERGED_OPEN) || filtered;
+        reopen::fold_merged(items, merged);
+        reopen::keep(items, m.reopen_kind);
+        if m.picker {
+            items.retain(|i| !views::is_header(i));
+        }
+    }
+
+    /// Its past sessions arrive after the closings.
+    fn follows_chosen(&self, _m: &Mission) -> bool {
+        true
+    }
+
+    /// Its closings whenever mission control is open, for its count on
+    /// the bar.
+    fn while_open(&self, s: &mut Server, picker: bool) {
+        if settings::is_on(settings::Key::VIEW_REOPEN) || picker {
+            s.with(|p: &mut Usage, ctx| p.want_view(ctx, ViewKind::Reopen));
+        }
+    }
+
+    /// Its past sessions, and the worktrees.
+    fn while_shown(&self, s: &mut Server) {
+        s.with(|p: &mut Usage, ctx| p.want_past_sessions(ctx));
+        s.mission_worktrees(false);
+        s.mission_revived(false);
+    }
+
+    fn came_to(&self, s: &mut Server) {
+        s.mission_worktrees(true);
+        s.mission_revived(true);
+    }
+
+    /// The chosen row brings its last screen.
+    fn moves_prepare(&self, v: &View) -> bool {
+        shown(v)
+    }
+
+    fn extras(&self, s: &mut Server, m: &mut Mission) {
+        s.reopen_extras(m);
+    }
+
+    /// The chosen worktree's branch counted.
+    fn before_draw(&self, s: &mut Server, client: ClientId) {
+        s.reopen_count(client);
+    }
+
+    fn draw(&self, v: &View, m: &Mission, c: Canvas<'_>) {
+        if shown(v) {
+            board(v, c.cols, c.rows, m, c.lines, c.hits, c.meters);
+        } else {
+            crate::mission::render::list(v, c.cols, c.rows, m, 0, c.lines, c.hits);
+        }
+    }
+
+    fn alone_label(
+        &self,
+        _m: &Mission,
+        cols: usize,
+        chosen: Option<&Item>,
+    ) -> Option<&'static str> {
+        (cols < PANE_AT && chosen.is_some_and(|i| reopen::of(i).is_some()))
+            .then_some("Show what reopening it brings back")
+    }
+
+    fn item_choices(&self, item: &Item, _ctx: &Ctx<'_>) -> Vec<Choice> {
+        reopen_choices(item)
+    }
+
+    /// The merged worktrees' row shown or folded.
+    fn act(&self, s: &mut Server, client: ClientId, _item: &str, act: &str) -> Option<String> {
+        if act != SHOW_MERGED {
+            return None;
+        }
+        let mut m = s.take_mission(client)?;
+        m.folds.merged(MERGED_OPEN);
+        m.taken_at = None;
+        s.put_mission(client, m);
+        s.mission_prepare(client);
+        s.mission_redraw();
+        None
+    }
+
+    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
+        [
+            ("Show only tabs", Kind::Tabs, TABS),
+            ("Show only sessions", Kind::Sessions, SESSIONS),
+            ("Show both tabs and sessions", Kind::Both, BOTH),
+        ]
+        .into_iter()
+        .filter(|(_, kind, _)| m.reopen_kind != *kind)
+        .map(|(label, _, act)| (label.to_string(), act))
+        .collect()
+    }
+
+    fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
+        let kind = match act {
+            TABS => Kind::Tabs,
+            SESSIONS => Kind::Sessions,
+            BOTH => Kind::Both,
+            _ => return,
+        };
+        if let Some(m) = s.mission_mut(client) {
+            m.reopen_kind = kind;
+            m.cursor = 0;
+            m.taken_at = None;
+        }
+    }
+}
+
+const DETAIL: &str = "The tabs closed and the Claude sessions of the last two weeks no tab runs, one row a conversation, newest first by day, with what became of the work and the chosen one's last screen; then the worktrees no tab has open, a line each with where its PR stands, the merged ones folded. Enter opens the row's menu: reopen a tab where it was, resume a session in a new tab, or open a tab in a worktree, and remove a worktree after asking; m shows only tabs or only sessions. Settings' \"Reopen\" (view_reopen).";
+
+impl Server {
+    /// The Reopen view's chosen row's last screen, read from its small file
+    /// once and kept while it stays chosen.
+    fn reopen_extras(&mut self, m: &mut Mission) {
+        let name = m
+            .current()
+            .filter(|v| v.id == ID)
+            .and_then(|_| m.chosen_item())
+            .and_then(crate::usage::reopen::of)
+            .and_then(|r| r["screen"].as_str())
+            .map(str::to_string);
+        let Some(name) = name else {
+            m.snap.reopen_shot = None;
+            return;
+        };
+        let kept = self
+            .mission
+            .reopen_shot
+            .as_ref()
+            .filter(|(n, _)| *n == name)
+            .map(|(_, shot)| shot.clone());
+        let shot = kept.or_else(|| {
+            let shot = std::sync::Arc::new(crate::usage::shots::read(&paths::state_dir(), &name)?);
+            self.mission.reopen_shot = Some((name, shot.clone()));
+            Some(shot)
+        });
+        m.snap.reopen_shot = shot;
+    }
+
+    /// Counts, in the background, the branch of Reopen's chosen worktree
+    /// against its default branch and its upstream, for its commits' chip
+    /// and its pane: only with Reopen in front, once
+    /// for each commit it is at (read from git's files, so moving back to
+    /// a row counted starts nothing), one count at a time, so the cursor
+    /// running down the rows counts the one it settles on.
+    pub(crate) fn reopen_count(&mut self, client: ClientId) {
+        if self.mission.counting.is_some() || tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let Some(m) = self
+            .clients
+            .get(&client)
+            .and_then(|c| c.overlays.find::<Mission>())
+        else {
+            return;
+        };
+        if m.current().is_none_or(|v| v.id != ID) {
+            return;
+        }
+        let Some(tree) = m
+            .chosen_item()
+            .filter(|i| reopen::kind_of(i) == reopen::WORKTREE)
+            .and_then(reopen::dir_of)
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
+        let Some(head) = crate::tabs::git::head_commit(&tree) else {
+            return;
+        };
+        let upstream_at = |r: &str| watched_at(&tree, r);
+        if !views::needs_count(&self.mission.counts, &tree, &head, &upstream_at) {
+            return;
+        }
+        self.mission.counting = Some(tree.clone());
+        let tx = self.tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let counts = count_branch(&tree, head);
+            let _ = tx.send(Event::Mission(MissionEvent::Counted(tree, counts)));
+        });
+    }
+}
+
+/// A Reopen row's menu, by its kind (boards 71 to 74).
+fn reopen_choices(item: &Item) -> Vec<Choice> {
+    use reopen::{MERGED, SESSION, WORKTREE};
+    let r = reopen::of(item).cloned().unwrap_or_default();
+    let dir = reopen::dir_of(item).map(Path::to_path_buf);
+    let copy_dir = |out: &mut Vec<Choice>| {
+        if let Some(d) = &dir {
+            out.push(choice(
+                'y',
+                "Copy its directory",
+                Do::Copy(d.to_string_lossy().into_owned()),
+            ));
+        }
+    };
+    let tool = |lazygit| dir.clone().map(|dir| Do::ToolIn { dir, lazygit });
+    let mut out = Vec::new();
+    match reopen::kind_of(item) {
+        SESSION => {
+            out.push(choice(
+                'r',
+                "Resume it in a new tab",
+                Do::ResumeSession(item.id.clone()),
+            ));
+            // Its diff in the worktree it ended in (`mark_sessions`, only
+            // one git still lists), which may not be the folder it resumes
+            // from; else in that folder.
+            let ended = r["diffDir"].as_str().filter(|d| !d.is_empty());
+            let diff = match ended {
+                Some(d) => Some(Do::ToolIn {
+                    dir: PathBuf::from(d),
+                    lazygit: false,
+                }),
+                None => tool(false),
+            };
+            if let Some(diff) = diff {
+                out.push(choice('d', "Open its diff in a tab", diff));
+            }
+            if let Some(url) = r["prUrl"].as_str() {
+                out.push(choice(
+                    'p',
+                    "Open its PR here",
+                    Do::ReadHere(url.to_string()),
+                ));
+            }
+            out.push(choice(
+                's',
+                "Copy its session ID",
+                Do::Copy(item.id.clone()),
+            ));
+            copy_dir(&mut out);
+            if let Some(tree) = r["worktree"].as_str() {
+                out.push(choice(
+                    'x',
+                    "Remove its worktree…",
+                    Do::RemoveWorktree(PathBuf::from(tree)),
+                ));
+            }
+        }
+        WORKTREE => {
+            if let Some(d) = &dir {
+                out.push(choice(
+                    'o',
+                    "Open a tab here and resume its Claude",
+                    Do::OpenHere(d.clone()),
+                ));
+            }
+            if let (Some(diff), Some(lazygit)) = (tool(false), tool(true)) {
+                out.push(choice('d', "Open its diff in a tab", diff));
+                out.push(choice('L', "Open lazygit in a tab", lazygit));
+            }
+            copy_dir(&mut out);
+            if let Some(d) = &dir {
+                out.push(choice(
+                    'x',
+                    "Remove the worktree…",
+                    Do::RemoveWorktree(d.clone()),
+                ));
+            }
+        }
+        MERGED => {
+            let trees: Vec<PathBuf> = r["trees"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t.as_str().map(PathBuf::from))
+                .collect();
+            let label = if r["shown"].as_bool() == Some(true) {
+                "Hide them"
+            } else {
+                "Show them"
+            };
+            out.push(choice(
+                's',
+                label,
+                Do::View {
+                    view: ID,
+                    item: item.id.clone(),
+                    act: SHOW_MERGED,
+                },
+            ));
+            let n = trees.len();
+            let label = if n == 1 {
+                "Remove it…".to_string()
+            } else {
+                format!("Remove all {n}…")
+            };
+            out.push(choice('x', label, Do::RemoveWorktrees(trees)));
+        }
+        _ => {
+            let key = crate::mission::choices::text(&item.data, "/closed/key");
+            let key = if key.is_empty() {
+                item.id.as_str()
+            } else {
+                key
+            };
+            let shell = item.data.get("session").is_none_or(Value::is_null);
+            let sealed = crate::mission::choices::text(&item.data, "/reopen/sealed");
+            out.push(choice(
+                'r',
+                if !sealed.is_empty() {
+                    "Reopen it, resuming its Claude, with a sealed try"
+                } else if shell {
+                    "Reopen it, with a shell"
+                } else {
+                    "Reopen it, resuming its Claude"
+                },
+                Do::Reopen(key.to_string()),
+            ));
+            if let Some(note) = r["note"].as_str().filter(|n| !n.is_empty()) {
+                out.push(choice(
+                    'n',
+                    "Open its note",
+                    Do::OpenTabNote(note.to_string()),
+                ));
+            }
+            copy_dir(&mut out);
+            out.push(choice('x', "Forget it…", Do::RemoveClosed(key.to_string())));
+        }
+    }
+    out
+}
+
+/// What a count with no upstream watches: the repository's config file.
+const CONFIG: &str = "config";
+
+/// Where what a count watches for a push is now: when the repository's
+/// config file last changed, which a push setting an upstream or a changed
+/// upstream writes, and the commit its upstream's ref is at, read from
+/// git's files (none for `CONFIG`, no upstream).
+pub(crate) fn watched_at(tree: &Path, watched: &str) -> String {
+    let config = crate::tabs::git::locate(tree)
+        .and_then(|p| std::fs::metadata(p.common_dir.join("config")).ok())
+        .and_then(|m| m.modified().ok())
+        .map(|t| format!("{t:?}"))
+        .unwrap_or_default();
+    let at = match watched {
+        "" | CONFIG => String::new(),
+        r => crate::tabs::git::ref_at(tree, r).unwrap_or_default(),
+    };
+    format!("{config} {at}")
+}
+
+/// A worktree's branch counted at `head`: commits ahead of the default
+/// branch (on origin when it is there) and not on its upstream, with git;
+/// what git can't count is `None`, kept as the answer for that commit.
+fn count_branch(tree: &Path, head: String) -> views::Counts {
+    let counted = count_with_git(tree);
+    let upstream = counted.as_ref().map(|c| c.3.clone()).unwrap_or_default();
+    views::Counts {
+        head,
+        default: counted.as_ref().map(|c| c.0.clone()).unwrap_or_default(),
+        ahead: counted.as_ref().map(|c| c.1),
+        to_push: counted.as_ref().and_then(|c| c.2),
+        upstream_at: watched_at(tree, &upstream),
+        upstream,
+    }
+}
+
+/// The default branch, the commits ahead of it, those not on the upstream
+/// (`None` with none), and what to watch for a push: the upstream's ref as
+/// git names it, however the config says it, else the repository's config
+/// (`CONFIG`), which a push setting one writes.
+fn count_with_git(tree: &Path) -> Option<(String, u32, Option<u32>, String)> {
+    let git = |args: &[&str]| crate::worktree::git(tree, args).ok();
+    let place = crate::tabs::git::locate(tree)?;
+    let default = crate::tabs::git::default_branch(&place.common_dir)?;
+    let against = [format!("origin/{default}"), default.clone()]
+        .into_iter()
+        .find(|r| git(&["rev-parse", "--verify", "--quiet", r]).is_some())?;
+    let right = |range: &str| -> Option<u32> {
+        let out = git(&["rev-list", "--left-right", "--count", range])?;
+        out.split_whitespace().nth(1)?.parse().ok()
+    };
+    let ahead = right(&format!("{against}...HEAD"))?;
+    // With no upstream, the repository's config alone is watched, which the
+    // push that sets one writes, whatever remote it goes to.
+    let upstream =
+        git(&["rev-parse", "--symbolic-full-name", "@{upstream}"]).unwrap_or_else(|| CONFIG.into());
+    Some((default, ahead, right("@{upstream}...HEAD"), upstream))
+}
 
 /// Under this many columns the chosen row's pane is behind `i`.
 pub const PANE_AT: usize = 140;
@@ -49,10 +554,7 @@ const LIST_LEAST: usize = 6;
 
 /// Whether the board draws the view: UX 2.0's, read, with rows.
 pub fn shown(view: &View) -> bool {
-    view.id == ViewId::REOPEN
-        && view.loaded
-        && view.data.setup.is_none()
-        && !view.data.items.is_empty()
+    view.id == ID && view.loaded && view.data.setup.is_none() && !view.data.items.is_empty()
 }
 
 fn s<'a>(r: &'a Value, key: &str) -> &'a str {
@@ -155,7 +657,7 @@ fn worktree_line(
         } else {
             let mut chip = kit::chip(
                 words,
-                super::render::tone_named(s(r, tone_key)),
+                crate::mission::render::tone_named(s(r, tone_key)),
                 caps,
                 theme,
             );
@@ -545,7 +1047,7 @@ pub fn board(
     // Under PANE_AT, `i` shows the pane in the list's place, while a row
     // is chosen (a view beside it with the focus chooses none here).
     if !wide
-        && m.alone.contains(&ViewId::REOPEN)
+        && m.alone.contains(&crate::usage::reopen_view::ID)
         && let Some((pane, picture)) = pane
     {
         hits.push(HitBox::in_place(lines.len()));

@@ -44,7 +44,7 @@ use serde_json::Value;
 
 use super::diagrams::Ready;
 use super::render::{Image, Shape};
-use super::views::{View, ViewId};
+use super::views::View;
 use super::{HitBox, Spot};
 use crate::day::slack_emoji::{self, Custom, Piece};
 use crate::day::slack_thread::{Said, SlackFile, Thread};
@@ -2022,7 +2022,7 @@ fn from_your_work(messages: &[Said], look: &Look, w: usize) -> Vec<Vec<Run>> {
     let events: Vec<(String, String)> = look
         .work
         .iter()
-        .filter(|v| v.id == ViewId::CALENDAR)
+        .filter(|v| v.id == crate::day::calendar_view::ID)
         .flat_map(|v| v.data.items.iter())
         .filter_map(|i| {
             serde_json::from_value::<crate::day::calendar::CalEvent>(i.data.clone()).ok()
@@ -2062,7 +2062,7 @@ fn from_your_work(messages: &[Said], look: &Look, w: usize) -> Vec<Vec<Run>> {
         let ticket = look
             .work
             .iter()
-            .filter(|v| v.id == ViewId::TICKETS)
+            .filter(|v| v.id == crate::mission::board_view::TICKETS)
             .flat_map(|v| v.data.items.iter())
             .find(|i| i.id.eq_ignore_ascii_case(&id) && i.data.get("ticket").is_some());
         let title = ticket
@@ -2190,7 +2190,7 @@ mod tests {
 
     fn view() -> View {
         View {
-            id: ViewId::SLACK,
+            id: crate::day::slack_view::ID,
             title: "Slack".into(),
             data: ViewData {
                 items: vec![
@@ -2508,7 +2508,7 @@ mod tests {
         let mut items = items;
         in_order(&mut items, by_thread);
         View {
-            id: ViewId::SLACK,
+            id: crate::day::slack_view::ID,
             title: "Slack".into(),
             data: ViewData {
                 items,
@@ -2956,7 +2956,7 @@ mod tests {
     #[test]
     fn the_thread_beside_marks_replies_since_you_looked_and_names_your_work() {
         let tickets = View {
-            id: ViewId::TICKETS,
+            id: crate::mission::board_view::TICKETS,
             title: "Tickets".into(),
             data: ViewData {
                 items: vec![Item::new("ABC-142", "Fix the RSVP menu").data(

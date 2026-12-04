@@ -81,10 +81,10 @@ pub fn view_of(source: &str) -> Option<ViewId> {
         return Some(own.id());
     }
     match source {
-        "slack" => Some(ViewId::SLACK),
-        "inbox" => Some(ViewId::INBOX),
-        "meeting" => Some(ViewId::CALENDAR),
-        "prs" => Some(ViewId::PRS),
+        "slack" => Some(crate::day::slack_view::ID),
+        "inbox" => Some(crate::mission::inbox_view::ID),
+        "meeting" => Some(crate::day::calendar_view::ID),
+        "prs" => Some(crate::mission::board_view::PRS),
         _ => None,
     }
 }

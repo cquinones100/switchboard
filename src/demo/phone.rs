@@ -1268,10 +1268,10 @@ pub fn views(now_ms: i64) -> Vec<Value> {
         views::view_json(&view, &options, acts)
     };
     vec![
-        made(ViewId::LANDING, "Landing", landing, vec![]),
+        made(crate::mission::landing_view::ID, "Landing", landing, vec![]),
         views::autopilot_json(
             made(
-                ViewId::AUTOPILOT,
+                crate::autopilot::mission_view::ID,
                 "Autopilot",
                 autopilot,
                 vec![(views::PAUSE, views::pause_kind(true))],
@@ -1279,7 +1279,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             autopilot_run(now_ms, false),
         ),
         made(
-            ViewId::PRS,
+            crate::mission::board_view::PRS,
             "PRs",
             prs,
             vec![
@@ -1291,21 +1291,13 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             ],
         ),
         made(
-            ViewId::CI,
+            crate::mission::ci_view::ID,
             "CI",
             ci,
-            vec![
-                ("Read CI again now", Kind::Run(None)),
-                (
-                    "Re-run main's failed jobs…",
-                    Kind::Run(Some(
-                        "Run the failed jobs of 1 default branch run again on GitHub?".into(),
-                    )),
-                ),
-            ],
+            vec![("Read CI again now", Kind::Run(None))],
         ),
         made(
-            ViewId::NOTIFICATIONS,
+            crate::mission::notifications_view::ID,
             "Notifications",
             notifications,
             vec![],
@@ -1383,7 +1375,7 @@ fn usage(now_ms: i64) -> Value {
         ..Model::default()
     };
     let view = View {
-        id: ViewId::USAGE,
+        id: crate::usage::usage_view::ID,
         title: "Usage".into(),
         data: ViewData {
             items: charts::items(vec![Item::new("spent", "$14.20 today")], &model),

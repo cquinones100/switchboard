@@ -10,7 +10,7 @@ use super::view;
 use crate::items::{Item, ViewData};
 use crate::mission::Mission;
 use crate::mission::choices::{Choice, Ctx, Do};
-use crate::mission::mission_view::{Canvas, MissionView};
+use crate::mission::mission_view::{Asking, Canvas, MissionView};
 use crate::mission::views::{self, Group, View, ViewId};
 use crate::mux::input::{Key, KeyCode};
 use crate::mux::server::{ClientId, Server};
@@ -62,7 +62,7 @@ impl MissionView for RoutinesView {
         (Group::Work, 3)
     }
 
-    fn data(&self, s: &Server) -> Option<ViewData> {
+    fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
         settings::is_on(settings::Key::ROUTINES).then(|| ViewData {
             items: s.part::<Routines>().items(),
             empty: Some(view::EMPTY.into()),
@@ -89,11 +89,11 @@ impl MissionView for RoutinesView {
     }
 
     /// Recurring, Once and Ran once.
-    fn side_by_side(&self) -> bool {
+    fn side_by_side(&self, _v: &View, _m: &Mission) -> bool {
         true
     }
 
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 
@@ -196,8 +196,8 @@ impl MissionView for RoutinesView {
         })
     }
 
-    fn view_acts(&self, _m: &Mission) -> Vec<(&'static str, &'static str)> {
-        vec![("New routine…", NEW)]
+    fn view_acts(&self, _s: &Server, _m: &Mission) -> Vec<(String, &'static str)> {
+        vec![("New routine…".into(), NEW)]
     }
 
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
@@ -213,6 +213,9 @@ impl MissionView for RoutinesView {
         let Some(v) = m.current().cloned() else {
             return false;
         };
+        if !k.mods.is_empty() {
+            return false;
+        }
         if k.code == KeyCode::Char('n') {
             self.view_act(s, client, NEW);
             return true;

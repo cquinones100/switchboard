@@ -1798,7 +1798,7 @@ impl Views {
         let chosen = m.chosen_item().map(|_| m.cursor as usize);
         let beside = m
             .chosen_item()
-            .filter(|_| view.id == crate::mission::views::ViewId::SLACK)
+            .filter(|_| view.id == crate::day::slack_view::ID)
             .map(|item| ctx.part::<crate::day::Day>().slack_thread_texts(item))
             .unwrap_or_default();
         let mut rows: Vec<Item> = view.data.items.clone();
@@ -1811,7 +1811,7 @@ impl Views {
         }
         Some(InFront {
             title: view.title.clone(),
-            slack: view.id == crate::mission::views::ViewId::SLACK,
+            slack: view.id == crate::day::slack_view::ID,
             texts: view.texts(chosen, beside),
             rows,
         })

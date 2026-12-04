@@ -1044,7 +1044,7 @@ fn work_line(r: &Ref, work: &[View], theme: &Theme) -> Vec<Span<'static>> {
             .filter(move |v| v.id == id)
             .flat_map(|v| v.data.items.iter())
     };
-    let known = items(ViewId::TICKETS)
+    let known = items(crate::mission::board_view::TICKETS)
         .find(|i| i.id.eq_ignore_ascii_case(&r.id) && i.data.get("ticket").is_some())
         .map(|i| {
             (
@@ -1063,7 +1063,7 @@ fn work_line(r: &Ref, work: &[View], theme: &Theme) -> Vec<Span<'static>> {
                 let mut parts = path.split('/');
                 Some(format!("{}/{}", parts.next()?, parts.next()?))
             });
-            items(ViewId::PRS)
+            items(crate::mission::board_view::PRS)
                 .find(|i| {
                     let theirs = text(i, "/pr/repo");
                     let same_repo = match &owned {
@@ -1191,7 +1191,6 @@ mod tests {
     use super::*;
     use crate::items::{Item, ViewData};
     use crate::mission::render::Shape;
-    use crate::mission::views::ViewId;
     use serde_json::json;
 
     fn tz() -> TimeZone {
@@ -1210,7 +1209,7 @@ mod tests {
 
     fn view(items: Vec<Item>) -> View {
         View {
-            id: ViewId::CALENDAR,
+            id: crate::day::calendar_view::ID,
             title: "Calendar".into(),
             data: ViewData {
                 items,
@@ -1509,7 +1508,7 @@ mod tests {
     fn what_of_your_work_an_event_concerns_comes_from_the_boards_and_your_notes() {
         let tz = tz();
         let tickets = View {
-            id: ViewId::TICKETS,
+            id: crate::mission::board_view::TICKETS,
             title: "Tickets".into(),
             data: ViewData {
                 items: vec![
@@ -1533,7 +1532,7 @@ mod tests {
                 { "id": "app#7", "url": "https://github.com/team/app/pull/7" }],
         }))]);
         let prs = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![

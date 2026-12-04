@@ -28,7 +28,7 @@ use serde_json::Value;
 use super::{Usage, ViewKind};
 use crate::items::{Item, Target, ViewData};
 use crate::mission::choices::{self, Choice, Ctx, Do};
-use crate::mission::mission_view::{Canvas, Hints, MissionView};
+use crate::mission::mission_view::{Asking, Canvas, Hints, MissionView};
 use crate::mission::render::{self, Image, Shape};
 use crate::mission::views::{Group, View, ViewId};
 use crate::mission::{HitBox, Mission, Spot};
@@ -80,7 +80,7 @@ impl MissionView for ResourcesView {
         (Group::System, 1)
     }
 
-    fn data(&self, s: &Server) -> Option<ViewData> {
+    fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
         let kind = ViewKind::Resources;
         settings::is_on(kind.setting()).then(|| s.part::<Usage>().view(kind))
     }
@@ -90,7 +90,7 @@ impl MissionView for ResourcesView {
         (0, Tone::Dim)
     }
 
-    fn hints(&self) -> Hints {
+    fn hints(&self, _v: &View, _m: &Mission) -> Hints {
         Hints {
             enter: "actions: go to the tab, end a process",
             ..Hints::default()
@@ -98,7 +98,7 @@ impl MissionView for ResourcesView {
     }
 
     /// The heaviest tab first, by what its `m` menu sorts by.
-    fn order(&self, m: &Mission, items: &mut [Item]) {
+    fn order(&self, m: &Mission, items: &mut Vec<Item>) {
         m.resources_sort.sort(items);
     }
 
@@ -108,7 +108,7 @@ impl MissionView for ResourcesView {
     }
 
     /// A reading moves the rows.
-    fn follows_chosen(&self) -> bool {
+    fn follows_chosen(&self, _m: &Mission) -> bool {
         true
     }
 
@@ -177,12 +177,12 @@ impl MissionView for ResourcesView {
         None
     }
 
-    fn view_acts(&self, m: &Mission) -> Vec<(&'static str, &'static str)> {
+    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
         let label = match m.resources_sort {
             Sort::Cpu => "Sort by memory",
             Sort::Memory => "Sort by CPU",
         };
-        vec![(label, SORT)]
+        vec![(label.into(), SORT)]
     }
 
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {

@@ -24,12 +24,14 @@ pub mod habits;
 pub mod own;
 pub mod plugins;
 pub mod reopen;
+pub mod reopen_view;
 pub mod report;
 pub mod resources;
 pub mod resources_view;
 pub mod serve;
 pub mod sessions;
 pub mod shots;
+pub mod usage_view;
 
 use std::collections::HashMap;
 use std::time::{Instant, SystemTime};

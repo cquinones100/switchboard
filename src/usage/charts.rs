@@ -1,4 +1,4 @@
-//! What UX 2.0's Usage board draws (src/mission/usage_board.rs), worked
+//! What UX 2.0's Usage board draws (src/usage/usage_view.rs), worked
 //! out off the server's task from files: when in the day each session
 //! spent, which tab ran it, how fast each rate limit is filling, and the
 //! request audit by hour and by what made the requests. New with board 24

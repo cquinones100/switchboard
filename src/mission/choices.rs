@@ -16,10 +16,10 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::views::ViewId;
-use crate::day::calendar::{self, CalEvent, Rsvp};
+use crate::day::calendar::{CalEvent, Rsvp};
 use crate::items::{Item, Target};
 use crate::mux::{PaneId, TabId};
-use crate::sidebar::model::{MergeState, TabModel, TabState};
+use crate::sidebar::model::{MergeState, TabModel};
 use crate::sidebar::notices;
 use crate::usage::habits;
 
@@ -152,8 +152,6 @@ pub enum Do {
     /// Worktrees removed together (Reopen's merged ones), asked first,
     /// naming each.
     RemoveWorktrees(Vec<PathBuf>),
-    /// Reopen's merged worktrees shown under their fold line, or folded.
-    ShowMerged,
     /// A closed tab's note opened in Notes, by its file name.
     OpenTabNote(String),
     /// A suggestion's menu.
@@ -291,7 +289,7 @@ fn slack_who(item: &Item) -> String {
 /// you (its name and path alone, since a note's words stay on the
 /// computer), and anything else by its title, words and link. A suggestion
 /// has none, and neither has a PR's CI, which has its CI loop.
-pub fn handoff(source: &str, item: &Item) -> Option<Handoff> {
+pub(crate) fn handoff(source: &str, item: &Item) -> Option<Handoff> {
     let link = match &item.target {
         Target::Url(u) => u.clone(),
         _ => String::new(),
@@ -386,7 +384,7 @@ fn free_key(out: &[Choice], keys: &[char]) -> char {
 /// (`ctx.to_tab`), each where the menu hasn't it yet; with
 /// `send_to_tab_submits` off (`ctx.to_tab_submits`), "Send it to a tab"
 /// pastes without sending and stands alone.
-fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx: &Ctx<'_>) {
+pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx: &Ctx<'_>) {
     let Some(h) = handoff.filter(|_| ctx.to_tab) else {
         return;
     };
@@ -486,137 +484,8 @@ pub fn every_choice(option: &crate::settings::Setting) -> Vec<Choice> {
     out
 }
 
-/// A blocked card's way to an item it waits on (`view::blockers`): the
-/// tab working it while one of autopilot's is open on it, else its plan
-/// note; nothing when it has neither.
-fn blocker_choice(on: &Value, ctx: &Ctx<'_>) -> Option<Choice> {
-    let item = on["item"].as_str().unwrap_or_default();
-    let tab = on["tab"]
-        .as_str()
-        .and_then(|t| ctx.tabs.iter().find(|m| m.id.to_string() == t));
-    if let Some(t) = tab {
-        return Some(choice(
-            'b',
-            format!("Go to tab {}: {item}", t.index),
-            Do::GoTo(t.id),
-        ));
-    }
-    let plan = on["plan"].as_str().filter(|p| !p.is_empty())?;
-    Some(choice(
-        'b',
-        format!("Open the plan of: {item}"),
-        Do::OpenNote(plan.to_string()),
-    ))
-}
-
-/// What a click on the `n`th after line of a blocked card does: the act of
-/// its choice in the card's menu (`list`, `pilot_choices`), found by where
-/// it leads, since an item with no tab and no plan has no choice: its tab
-/// while the menu goes there, else its plan, as the menu falls back to it
-/// once the tab has closed.
-pub fn blocker_act(item: &Item, n: usize, list: &[Choice]) -> Option<Choice> {
-    let on = item.data["after"].get(n)?;
-    let tab = on["tab"].as_str();
-    let plan = on["plan"].as_str();
-    let to_tab = list
-        .iter()
-        .find(|c| matches!(&c.act, Do::GoTo(t) if tab == Some(t.to_string().as_str())));
-    let to_plan = list
-        .iter()
-        .find(|c| matches!(&c.act, Do::OpenNote(p) if plan == Some(p.as_str())));
-    to_tab.or(to_plan).cloned()
-}
-
-/// A card's menu in Autopilot's view (src/autopilot/view.rs): for a
-/// blocked one (boards 113 and 114), first a choice per item it waits on
-/// (`blocker_choice`) and its own plan in Notes; then its tab, its
-/// item skipped (an item to open next too) or a skipped one taken again;
-/// for an issue in line or blocked, "Put next", "Move up" and "Move down",
-/// which change its priority label (`view::say_priorities`).
-/// What changes the whole mode is on the view's own menu (`m`,
-/// `Server::view_menu`), not on every card.
-fn pilot_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
-    use crate::autopilot::Act;
-    let mut out = Vec::new();
-    if let Some(after) = item.data["after"].as_array() {
-        out.extend(after.iter().filter_map(|on| blocker_choice(on, ctx)));
-        if let Some(file) = item.data["planFile"].as_str() {
-            out.push(choice(
-                'p',
-                "Open its plan in Notes",
-                Do::OpenNote(file.to_string()),
-            ));
-        }
-    }
-    let tab = item
-        .data
-        .pointer("/pilot/tab")
-        .and_then(Value::as_str)
-        // A landing whose tab is closed names a tab id another may have since.
-        .filter(|_| item.data.pointer("/pilot/closed") != Some(&Value::Bool(true)))
-        .and_then(|t| ctx.tabs.iter().find(|m| m.id.to_string() == t));
-    if let Some(t) = tab {
-        out.push(choice(
-            'g',
-            format!("Go to tab {}", t.index),
-            Do::GoTo(t.id),
-        ));
-    }
-    // A landed item has nothing left to skip.
-    let landed = item.data.pointer("/pilot/left") == Some(&Value::Bool(true));
-    let skip = item
-        .data
-        .pointer("/pilot/item")
-        .filter(|_| !landed)
-        .or_else(|| item.data.get("next"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    if let Some(text) = skip {
-        out.push(choice(
-            's',
-            format!("Skip its item: {text}"),
-            Do::Autopilot(Act::Skip(text.to_string())),
-        ));
-    }
-    if let Some(text) = item.data.get("skipped").and_then(Value::as_str) {
-        out.push(choice(
-            't',
-            "Take this item again",
-            Do::Autopilot(Act::Unskip(Some(text.to_string()))),
-        ));
-    }
-    if let (Some(text), Some(p)) = (
-        item.data["next"].as_str(),
-        item.data["priority"].as_u64().map(|p| p as u8),
-    ) {
-        use crate::autopilot::issues::{HIGHEST, LOWEST};
-        let to = |n: u8| Do::Autopilot(Act::Priority(text.to_string(), n));
-        // At the highest too, since another issue there may come first.
-        out.push(choice(
-            'n',
-            format!("Put next (priority {HIGHEST})"),
-            to(HIGHEST),
-        ));
-        // One below the highest moves up by "Put next".
-        if p > HIGHEST + 1 {
-            out.push(choice(
-                'u',
-                format!("Move up (priority {})", p - 1),
-                to(p - 1),
-            ));
-        }
-        if p < LOWEST {
-            out.push(choice(
-                'd',
-                format!("Move down (priority {})", p + 1),
-                to(p + 1),
-            ));
-        }
-    }
-    out
-}
-
-/// A tab's menu. `all` every tab, for closing the merged ones together; `title`
+/// A tab's menu. `waiter` is its place in the landing queue when it waits
+/// there; `all` every tab, for closing the merged ones together; `title`
 /// the tab_title setting, for showing its whole title.
 pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool, title: bool) -> Vec<Choice> {
     let mut out = vec![choice(
@@ -740,7 +609,7 @@ pub struct Ctx<'a> {
 
 /// Whether a tab's name has a ticket (or a pattern), and not one whose
 /// number only starts the same (AB-3 isn't AB-30).
-fn names(tab: &TabModel, pattern: &str) -> bool {
+pub(crate) fn names(tab: &TabModel, pattern: &str) -> bool {
     Regex::new(&format!("(?i)(^|[^A-Za-z0-9]){pattern}([^0-9]|$)"))
         .is_ok_and(|re| re.is_match(&tab.ticket_name))
 }
@@ -750,7 +619,7 @@ pub fn tab_naming<'a>(tabs: &'a [TabModel], ticket: &str) -> Option<&'a TabModel
     tabs.iter().find(|t| names(t, &regex::escape(ticket)))
 }
 
-fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
+pub(crate) fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
     v.pointer(pointer).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -759,7 +628,7 @@ fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
 /// project its upstream names too, where its PRs are opened. The tab is the
 /// one whose PR is that number in that repository: where its lookup found
 /// it, else its origin, so a fork's own #41 is never upstream's #41.
-fn pr_places(ctx: &Ctx<'_>, number: u64, repo: &str) -> (Option<TabModel>, PathBuf) {
+pub(crate) fn pr_places(ctx: &Ctx<'_>, number: u64, repo: &str) -> (Option<TabModel>, PathBuf) {
     let in_repo = |t: &&TabModel| {
         t.path.as_deref().is_some_and(|p| {
             (ctx.repos_of)(p)
@@ -787,107 +656,6 @@ fn pr_places(ctx: &Ctx<'_>, number: u64, repo: &str) -> (Option<TabModel>, PathB
         .and_then(|t| t.path.clone())
         .unwrap_or_else(|| ctx.home.clone());
     (tab, dir)
-}
-
-/// A PR's or ticket's menu, on a board or in the Inbox: the tab where it is
-/// open, work started on it in a new tab, closing a ticket, then opening it
-/// and copying it.
-pub fn board_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
-    let mut out = Vec::new();
-    let url = text(&item.data, "/url").to_string();
-    let url = if url.is_empty() {
-        match &item.target {
-            Target::Url(u) => u.clone(),
-            _ => String::new(),
-        }
-    } else {
-        url
-    };
-    let number = item.data.pointer("/pr/number").and_then(Value::as_u64);
-    let repo = text(&item.data, "/pr/repo");
-    if let Some(n) = number
-        && crate::worktree::PR_URL.is_match(&url)
-    {
-        let (tab, dir) = pr_places(ctx, n, repo);
-        if let Some(t) = tab {
-            out.push(choice(
-                't',
-                format!("Go to tab {}, where it is open", t.index),
-                Do::GoTo(t.id),
-            ));
-        }
-        out.push(choice(
-            'w',
-            "Work on it in a new tab (wtpr)",
-            Do::StartIn {
-                dir,
-                work: Work::Pr {
-                    url: url.clone(),
-                    prompt: None,
-                },
-            },
-        ));
-    }
-    let ticket = text(&item.data, "/ticket").to_string();
-    if crate::worktree::TICKET_ID.is_match(&ticket) {
-        if let Some(t) = tab_naming(ctx.tabs, &ticket) {
-            out.push(choice(
-                't',
-                format!("Go to tab {}, where it is open", t.index),
-                Do::GoTo(t.id),
-            ));
-        }
-        let team = ticket.split('-').next().unwrap_or("");
-        let dir = ctx
-            .tabs
-            .iter()
-            .filter(|t| t.path.is_some())
-            .find(|t| names(t, &format!("{}-\\d+", regex::escape(team))))
-            .and_then(|t| t.path.clone())
-            .unwrap_or_else(|| ctx.home.clone());
-        out.push(choice(
-            'w',
-            "Start work on it in a new tab (wt)",
-            Do::StartIn {
-                dir: dir.clone(),
-                work: Work::Ticket(ticket.clone()),
-            },
-        ));
-        out.push(choice(
-            's',
-            "Shape it in a new tab (shape)",
-            Do::StartIn {
-                dir,
-                work: Work::Shape(ticket.clone()),
-            },
-        ));
-        out.push(choice(
-            'D',
-            "Close it in Linear (its team's Done)",
-            Do::CloseTicket {
-                ticket: ticket.clone(),
-                title: item.title.clone(),
-            },
-        ));
-    }
-    if !url.is_empty() {
-        out.push(choice(
-            'v',
-            "Read it here, in a pane beside",
-            Do::ReadHere(url.clone()),
-        ));
-        out.push(choice('o', "Open it in the browser", Do::Open(url.clone())));
-    }
-    if !ticket.is_empty() {
-        out.push(choice(
-            'y',
-            format!("Copy its ID ({ticket})"),
-            Do::Copy(ticket),
-        ));
-    } else if !url.is_empty() {
-        out.push(choice('y', "Copy its link", Do::Copy(url)));
-    }
-    out
 }
 
 /// What an item's target offers when its source has nothing of its own.
@@ -919,528 +687,10 @@ pub(crate) fn target_choices(item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
 
 /// An item's menu in a view after the tabs.
 pub fn item_choices(view: &ViewId, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice> {
-    let mut out = Vec::new();
-    if let Some(own) = super::mission_view::of(*view) {
-        return own.item_choices(item, ctx);
+    match super::mission_view::of(*view) {
+        Some(own) => own.item_choices_among(item, shown, ctx),
+        None => target_choices(item, ctx),
     }
-    match *view {
-        ViewId::PRS | ViewId::TICKETS => return board_choices(item, ctx),
-        ViewId::INBOX => {
-            out = board_choices(item, ctx);
-            let id = text(&item.data, "/notification");
-            let id = if id.is_empty() { item.id.as_str() } else { id };
-            out.push(choice('r', "Mark it read", Do::MarkRead(id.to_string())));
-            add_hand_offs(&mut out, handoff("inbox", item), ctx);
-        }
-        ViewId::CI => {
-            let ci = &item.data["ci"];
-            let url = text(ci, "/url").to_string();
-            let number = ci.get("number").and_then(Value::as_u64).unwrap_or(0);
-            let (tab, dir) = pr_places(ctx, number, text(ci, "/repo"));
-            // A tab already on it whose Claude is idle takes the CI loop
-            // where it is; else a new tab on the PR's worktree starts with
-            // it. A PR running or passing has nothing for it to fix.
-            let failing = super::views::ci_state(item) == "failing";
-            match &tab {
-                _ if !failing => {}
-                Some(t)
-                    if t.claude_pane.is_some()
-                        && matches!(t.state, TabState::Idle | TabState::Done) =>
-                {
-                    out.push(choice(
-                        'c',
-                        format!("Start a CI loop on it in tab {}", t.index),
-                        Do::TypeInto {
-                            tab: t.id,
-                            pane: t.claude_pane.expect("checked"),
-                            text: "/ci-loop".into(),
-                        },
-                    ));
-                }
-                _ if crate::worktree::PR_URL.is_match(&url) => out.push(choice(
-                    'c',
-                    "Start a CI loop on it in a new tab",
-                    Do::StartIn {
-                        dir,
-                        work: Work::Pr {
-                            url: url.clone(),
-                            prompt: Some("/ci-loop".into()),
-                        },
-                    },
-                )),
-                _ => {}
-            }
-            if let Some(t) = tab {
-                out.push(choice(
-                    'g',
-                    format!("Go to tab {}, where it is open", t.index),
-                    Do::GoTo(t.id),
-                ));
-            }
-            // The failing job's log: the copy kept when the view read why it
-            // failed, else GitHub's.
-            let job = text(ci, "/job");
-            let repo = text(ci, "/repo");
-            if !job.is_empty() && !repo.is_empty() {
-                let name = text(ci, "/jobName");
-                let line = ci
-                    .get("checks")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .find(|c| c["job"].as_str() == Some(job))
-                    .and_then(|c| c.pointer("/step/first"))
-                    .and_then(Value::as_u64)
-                    .map(|n| n as usize);
-                out.push(choice(
-                    'l',
-                    format!("Read the failing log ({name}) in a pane beside"),
-                    Do::ReadLog {
-                        repo: repo.to_string(),
-                        job: job.to_string(),
-                        name: name.to_string(),
-                        line,
-                    },
-                ));
-            }
-            let check = text(ci, "/check/url");
-            if !check.is_empty() {
-                out.push(choice(
-                    'o',
-                    "Open the failing check in the browser",
-                    Do::Open(check.to_string()),
-                ));
-            }
-            // A train of Switchboard's merge queue: its branch on GitHub.
-            let train = ci.get("train").and_then(Value::as_bool) == Some(true);
-            if train && !url.is_empty() {
-                out.push(choice(
-                    'p',
-                    "Open the train's branch in the browser",
-                    Do::Open(url.clone()),
-                ));
-                out.push(choice('y', "Copy its link", Do::Copy(url)));
-            } else if !url.is_empty() {
-                out.push(choice(
-                    'v',
-                    "Read the PR here, in a pane beside",
-                    Do::ReadHere(url.clone()),
-                ));
-                out.push(choice(
-                    'p',
-                    "Open the PR in the browser",
-                    Do::Open(url.clone()),
-                ));
-                out.push(choice('y', "Copy its link", Do::Copy(url)));
-            }
-        }
-        ViewId::AUTOPILOT => {
-            out = pilot_choices(item, ctx);
-            add_hand_offs(&mut out, handoff("autopilot", item), ctx);
-        }
-        ViewId::LANDING if item.data.get("prqueue").is_some_and(Value::is_object) => {
-            // A PR in Switchboard's merge queue.
-            let q = &item.data["prqueue"];
-            let common = PathBuf::from(text(q, "/common"));
-            let number = q.get("number").and_then(Value::as_u64).unwrap_or(0);
-            let flag = |k: &str| q.get(k).and_then(Value::as_bool).unwrap_or(false);
-            if let Some(t) = ctx
-                .tabs
-                .iter()
-                .find(|t| Some(t.id.to_string().as_str()) == q.get("tab").and_then(Value::as_str))
-            {
-                out.push(choice(
-                    'g',
-                    format!("Go to tab {}", t.index),
-                    Do::GoTo(t.id),
-                ));
-            }
-            if !flag("testing") {
-                let moved = |way| Do::PrMove {
-                    common: common.clone(),
-                    number,
-                    way,
-                };
-                if !flag("first") {
-                    out.push(choice(
-                        'n',
-                        "Test it once the trains running are done",
-                        moved("first"),
-                    ));
-                    out.push(choice('u', "Move it up in the merge queue", moved("up")));
-                }
-                if !flag("last") {
-                    out.push(choice(
-                        'b',
-                        "Move it down in the merge queue",
-                        moved("down"),
-                    ));
-                }
-            }
-            out.push(choice(
-                'x',
-                "Take it out of the merge queue",
-                Do::PrLeave {
-                    common: common.clone(),
-                    number,
-                },
-            ));
-            let url = text(q, "/url").to_string();
-            if !url.is_empty() {
-                out.push(choice('o', "Open the PR", Do::Open(url.clone())));
-                out.push(choice('y', "Copy its link", Do::Copy(url)));
-            }
-        }
-        ViewId::LANDING => {
-            // A PR in GitHub's merge queue, or a merged one kept until it
-            // is cleaned up, which has its tab and no URL.
-            let q = item
-                .data
-                .get("queue")
-                .filter(|q| q.is_object())
-                .unwrap_or(&item.data["landed"]);
-            let url = text(q, "/url").to_string();
-            if let Some(t) = ctx
-                .tabs
-                .iter()
-                .find(|t| Some(t.id.to_string().as_str()) == q.get("tab").and_then(Value::as_str))
-            {
-                out.push(choice(
-                    'g',
-                    format!("Go to tab {}, where it is open", t.index),
-                    Do::GoTo(t.id),
-                ));
-            }
-            if crate::worktree::PR_URL.is_match(&url) {
-                out.push(choice(
-                    'v',
-                    "Read the PR here, in a pane beside",
-                    Do::ReadHere(url.clone()),
-                ));
-            }
-            if !url.is_empty() {
-                out.push(choice(
-                    'p',
-                    "Open the PR in the browser",
-                    Do::Open(url.clone()),
-                ));
-            }
-            let queue = text(q, "/queueUrl");
-            if !queue.is_empty() {
-                out.push(choice(
-                    'q',
-                    "Open the merge queue in the browser",
-                    Do::Open(queue.to_string()),
-                ));
-            }
-            if !url.is_empty() {
-                out.push(choice('y', "Copy its link", Do::Copy(url)));
-            }
-        }
-        // One of your reminders: completing it in Slack, asked first,
-        // where Slack lists it, then dismissing it here.
-        ViewId::SLACK if item.data.get("reminder").is_some() => {
-            let id = text(&item.data, "/reminder").to_string();
-            out.push(choice(
-                'c',
-                "Mark it complete",
-                Do::SlackReminderDone {
-                    id,
-                    text: whole(item),
-                },
-            ));
-            if let Target::Url(url) = &item.target {
-                out.push(choice('o', "Open it in Slack", Do::Open(url.clone())));
-            }
-            out.push(choice(
-                'x',
-                "Dismiss it",
-                Do::SlackDismiss(vec![item.clone()]),
-            ));
-        }
-        // Opening it, replying (board 107), a tab for its thread, sending
-        // it to a tab, its link, then dismissing.
-        ViewId::SLACK => {
-            if let Target::Url(url) = &item.target {
-                out.push(choice('o', "Open it in Slack", Do::Open(url.clone())));
-            }
-            if ctx.slack_reply {
-                for (reply, key) in crate::day::slack_reply::replies_of(item)
-                    .into_iter()
-                    .zip(['r', 'R'])
-                {
-                    out.push(choice(key, reply.label(), Do::SlackReply(Box::new(reply))));
-                }
-            }
-            if let Target::Url(url) = &item.target {
-                let thread = handoff("slack", item);
-                if let Some(h) = thread.clone() {
-                    out.push(choice('t', "Open a tab for it", Do::TabFor(h)));
-                }
-                add_hand_offs(&mut out, thread, ctx);
-                out.push(choice('y', "Copy its link", Do::Copy(url.clone())));
-            }
-            if item.data.get("message").is_some() {
-                out.push(choice(
-                    'x',
-                    "Dismiss it, until its thread gets a reply",
-                    Do::SlackDismiss(super::slack_board::members(item)),
-                ));
-            }
-        }
-        // Board 54's order: joining first, so Enter twice
-        // joins, then the answers its invitation takes, then the event in
-        // Google Calendar and its call's link.
-        ViewId::CALENDAR => {
-            let event: Option<CalEvent> = serde_json::from_value(item.data.clone()).ok();
-            if let Some(e) = event {
-                let meet = e
-                    .join
-                    .as_deref()
-                    .is_some_and(|j| j.contains("meet.google.com"));
-                if let Some(join) = &e.join {
-                    let label = if meet {
-                        "Join the Meet"
-                    } else {
-                        "Join its call"
-                    };
-                    out.push(choice('o', label, Do::Open(join.clone())));
-                }
-                let offered = calendar::rsvp_choices(&e);
-                for (r, key, label) in [
-                    (Rsvp::Yes, 'y', "Going"),
-                    (Rsvp::No, 'n', "Not going"),
-                    (Rsvp::Maybe, 'm', "Maybe"),
-                ] {
-                    if offered.contains(&r) {
-                        out.push(choice(key, label, Do::Rsvp(Box::new(e.clone()), r)));
-                    }
-                }
-                if let Some(link) = &e.link {
-                    out.push(choice(
-                        'g',
-                        "Open in Google Calendar",
-                        Do::Open(link.clone()),
-                    ));
-                }
-                if let Some(join) = &e.join {
-                    let label = if meet {
-                        "Copy the Meet link"
-                    } else {
-                        "Copy its call's link"
-                    };
-                    out.push(choice('c', label, Do::Copy(join.clone())));
-                }
-                for (i, r) in e.refs.iter().enumerate() {
-                    if let Some(url) = &r.url {
-                        out.push(choice(
-                            char::from_digit(i as u32 + 1, 10).unwrap_or('#'),
-                            format!("Read {} here", r.id),
-                            Do::ReadHere(url.clone()),
-                        ));
-                    }
-                }
-            }
-            add_hand_offs(&mut out, handoff("meeting", item), ctx);
-        }
-        // A row of Reopen (boards 71 to 74): a closed tab reopened where it
-        // was (a sealed review with its sealed try beside it), a past
-        // session resumed in a new tab, a worktree no tab has open opened
-        // in a tab, or the merged worktrees' fold line shown; then what
-        // else each offers; what removes or forgets last, asking first.
-        ViewId::REOPEN => out = reopen_choices(item),
-        // A row of the Work map: its tab, or a tab opened there resuming
-        // its Claude, then its diff and lazygit (in the tab's pane's place,
-        // or for work no tab is in, in a tab of their own there), removing
-        // merged work, and copying its directory.
-        ViewId::WORK_MAP => {
-            let all = target_choices(item, ctx);
-            let (copy, first): (Vec<Choice>, Vec<Choice>) =
-                all.into_iter().partition(|c| matches!(c.act, Do::Copy(_)));
-            out = first;
-            match &item.target {
-                Target::Tab(t) => {
-                    if let Some((pane, text)) = super::pane_search::match_of(item) {
-                        out.push(choice(
-                            'f',
-                            "Go to the match",
-                            Do::GoToMatch {
-                                tab: *t,
-                                pane,
-                                text,
-                            },
-                        ));
-                    }
-                    out.push(choice('d', "Its diff (M-d)", Do::Diff(*t)));
-                    out.push(choice('L', "lazygit", Do::Lazygit(*t)));
-                }
-                Target::Dir(d) => {
-                    let tool = |lazygit| Do::ToolIn {
-                        dir: d.clone(),
-                        lazygit,
-                    };
-                    out.push(choice('d', "Its diff (M-d)", tool(false)));
-                    out.push(choice('L', "lazygit", tool(true)));
-                }
-                Target::Url(_) | Target::None => {}
-            }
-            let merged = item.data.get("merged").and_then(Value::as_bool) == Some(true);
-            if let (true, Target::Dir(d)) = (merged, &item.target) {
-                out.push(choice(
-                    'x',
-                    "Remove this merged worktree",
-                    Do::RemoveWorktree(d.clone()),
-                ));
-            }
-            out.extend(copy);
-        }
-        ViewId::NOTIFICATIONS => return notice_choices(item, shown, ctx),
-        // A workspace key pressed, as Enter did before its menu; an
-        // app's own key has none (`mission_enter` says where it is).
-        ViewId::KEYS => {
-            if let Some(action) = super::keymap::press_of(item) {
-                out.push(choice('p', "Press it here", Do::Press(action)));
-            }
-        }
-        // A setting's are the server's, which reads the settings file.
-        ViewId::SETTINGS => {}
-        _ => out = target_choices(item, ctx),
-    }
-    out
-}
-
-/// A Reopen row's menu, by its kind (boards 71 to 74).
-fn reopen_choices(item: &Item) -> Vec<Choice> {
-    use crate::usage::reopen::{self, MERGED, SESSION, WORKTREE};
-    let r = reopen::of(item).cloned().unwrap_or_default();
-    let dir = reopen::dir_of(item).map(Path::to_path_buf);
-    let copy_dir = |out: &mut Vec<Choice>| {
-        if let Some(d) = &dir {
-            out.push(choice(
-                'y',
-                "Copy its directory",
-                Do::Copy(d.to_string_lossy().into_owned()),
-            ));
-        }
-    };
-    let tool = |lazygit| dir.clone().map(|dir| Do::ToolIn { dir, lazygit });
-    let mut out = Vec::new();
-    match reopen::kind_of(item) {
-        SESSION => {
-            out.push(choice(
-                'r',
-                "Resume it in a new tab",
-                Do::ResumeSession(item.id.clone()),
-            ));
-            // Its diff in the worktree it ended in (`mark_sessions`, only
-            // one git still lists), which may not be the folder it resumes
-            // from; else in that folder.
-            let ended = r["diffDir"].as_str().filter(|d| !d.is_empty());
-            let diff = match ended {
-                Some(d) => Some(Do::ToolIn {
-                    dir: PathBuf::from(d),
-                    lazygit: false,
-                }),
-                None => tool(false),
-            };
-            if let Some(diff) = diff {
-                out.push(choice('d', "Open its diff in a tab", diff));
-            }
-            if let Some(url) = r["prUrl"].as_str() {
-                out.push(choice(
-                    'p',
-                    "Open its PR here",
-                    Do::ReadHere(url.to_string()),
-                ));
-            }
-            out.push(choice(
-                's',
-                "Copy its session ID",
-                Do::Copy(item.id.clone()),
-            ));
-            copy_dir(&mut out);
-            if let Some(tree) = r["worktree"].as_str() {
-                out.push(choice(
-                    'x',
-                    "Remove its worktree…",
-                    Do::RemoveWorktree(PathBuf::from(tree)),
-                ));
-            }
-        }
-        WORKTREE => {
-            if let Some(d) = &dir {
-                out.push(choice(
-                    'o',
-                    "Open a tab here and resume its Claude",
-                    Do::OpenHere(d.clone()),
-                ));
-            }
-            if let (Some(diff), Some(lazygit)) = (tool(false), tool(true)) {
-                out.push(choice('d', "Open its diff in a tab", diff));
-                out.push(choice('L', "Open lazygit in a tab", lazygit));
-            }
-            copy_dir(&mut out);
-            if let Some(d) = &dir {
-                out.push(choice(
-                    'x',
-                    "Remove the worktree…",
-                    Do::RemoveWorktree(d.clone()),
-                ));
-            }
-        }
-        MERGED => {
-            let trees: Vec<PathBuf> = r["trees"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|t| t.as_str().map(PathBuf::from))
-                .collect();
-            let label = if r["shown"].as_bool() == Some(true) {
-                "Hide them"
-            } else {
-                "Show them"
-            };
-            out.push(choice('s', label, Do::ShowMerged));
-            let n = trees.len();
-            let label = if n == 1 {
-                "Remove it…".to_string()
-            } else {
-                format!("Remove all {n}…")
-            };
-            out.push(choice('x', label, Do::RemoveWorktrees(trees)));
-        }
-        _ => {
-            let key = text(&item.data, "/closed/key");
-            let key = if key.is_empty() {
-                item.id.as_str()
-            } else {
-                key
-            };
-            let shell = item.data.get("session").is_none_or(Value::is_null);
-            let sealed = text(&item.data, "/reopen/sealed");
-            out.push(choice(
-                'r',
-                if !sealed.is_empty() {
-                    "Reopen it, resuming its Claude, with a sealed try"
-                } else if shell {
-                    "Reopen it, with a shell"
-                } else {
-                    "Reopen it, resuming its Claude"
-                },
-                Do::Reopen(key.to_string()),
-            ));
-            if let Some(note) = r["note"].as_str().filter(|n| !n.is_empty()) {
-                out.push(choice(
-                    'n',
-                    "Open its note",
-                    Do::OpenTabNote(note.to_string()),
-                ));
-            }
-            copy_dir(&mut out);
-            out.push(choice('x', "Forget it…", Do::RemoveClosed(key.to_string())));
-        }
-    }
-    out
 }
 
 /// An item's message whole, as it was written: its lines, else its detail.
@@ -1606,31 +856,8 @@ pub fn dismiss_all(shown: &[Item]) -> Option<Do> {
 /// Notifications window draw one box for one item.
 pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
     let body = match *view {
-        ViewId::SLACK => whole(item),
-        ViewId::NOTIFICATIONS => {
-            let (source, id) = notice_of(item);
-            let mut own = item.clone();
-            own.id = id;
-            return match notices::view_of(&source) {
-                // A failing branch's and a failed routine's why, a PR's
-                // title and who did what on a ticket, which their views show
-                // in a pane of their own rather than a box, and which a
-                // source's line in the sidebar may cut.
-                // A meeting's tickets alone: its lines say what its own
-                // Enter did in the sidebar, which isn't this menu's first.
-                Some(ViewId::CALENDAR) => Some(item.detail.clone()).filter(|b| !b.is_empty()),
-                Some(ViewId::CI | ViewId::PRS | ViewId::INBOX) => {
-                    Some(whole(item)).filter(|b| !b.is_empty())
-                }
-                Some(view)
-                    if super::mission_view::of(view).is_some_and(|own| own.notice_whole()) =>
-                {
-                    Some(whole(item)).filter(|b| !b.is_empty())
-                }
-                Some(view) => item_body(&view, &notices::as_its_view_has_it(&source, &own)),
-                None => Some(whole(item)).filter(|b| !b.is_empty()),
-            };
-        }
+        id if let Some(own) = super::mission_view::of(id) => own.body(item).unwrap_or_default(),
+
         _ => String::new(),
     };
     Some(body).filter(|b| !b.is_empty())
@@ -1639,12 +866,7 @@ pub fn item_body(view: &ViewId, item: &Item) -> Option<String> {
 /// The Slack message, or reminder, an item's menu marks seen whatever is
 /// picked in it: the Slack view's item, or its notification.
 pub fn is_slack_message(view: &ViewId, item: &Item) -> bool {
-    let from_slack = match *view {
-        ViewId::SLACK => true,
-        ViewId::NOTIFICATIONS => notices::view_of(&notice_of(item).0) == Some(ViewId::SLACK),
-        _ => false,
-    };
-    from_slack && (item.data.get("message").is_some() || item.data.get("reminder").is_some())
+    super::mission_view::of(*view).is_some_and(|own| own.marks_seen(item))
 }
 
 /// What a notification's menu puts away after whatever is picked in it:
@@ -1923,10 +1145,10 @@ mod tests {
         let event = Item::new("e1", "Standup").data(json!({ "title": "Standup" }));
         let pilot = Item::new("autopilot:next:0", "One").data(json!({ "next": "One" }));
         let shown = [
-            (ViewId::SLACK, &message),
-            (ViewId::INBOX, &inbox),
-            (ViewId::CALENDAR, &event),
-            (ViewId::AUTOPILOT, &pilot),
+            (crate::day::slack_view::ID, &message),
+            (crate::mission::inbox_view::ID, &inbox),
+            (crate::day::calendar_view::ID, &event),
+            (crate::autopilot::mission_view::ID, &pilot),
         ];
         for (view, item) in shown {
             assert_eq!(
@@ -1957,7 +1179,7 @@ mod tests {
             let choices = item_choices(&view, item, &[], &c);
             let left: Vec<(char, String)> = handed(&choices);
             // The Slack view's own tab for a thread stays, and its link.
-            if view == ViewId::SLACK {
+            if view == crate::day::slack_view::ID {
                 assert_eq!(left, [('t', "Open a tab for it".to_string())]);
                 assert!(choices.iter().any(|c| c.label == "Copy its link"));
             } else {
@@ -1984,7 +1206,7 @@ mod tests {
                 { "item": "Its tab closed", "tab": "@9", "index": 9, "column": "Working", "plan": "Plans/Plan - Closed.md" },
             ],
         }));
-        let list = item_choices(&ViewId::AUTOPILOT, &item, &[], &c);
+        let list = item_choices(&crate::autopilot::mission_view::ID, &item, &[], &c);
         let menu: Vec<(&str, &Do)> = list.iter().map(|c| (c.label.as_str(), &c.act)).collect();
         assert_eq!(
             menu[..5],
@@ -2010,7 +1232,8 @@ mod tests {
         );
         // A click on an after line does what its choice does; one with no
         // tab and no plan leads nowhere.
-        let act = |n: usize| blocker_act(&item, n, &list).map(|c| c.act);
+        let act =
+            |n: usize| crate::autopilot::mission_view::blocker_act(&item, n, &list).map(|c| c.act);
         assert_eq!(act(0), Some(Do::GoTo(TabId(3))));
         assert_eq!(act(1), Some(Do::OpenNote("Plans/Plan - In line.md".into())));
         assert_eq!(act(2), None);
@@ -2023,7 +1246,7 @@ mod tests {
         // An item in line, not blocked, keeps its menu.
         let next = Item::new("next:One", "1. One")
             .data(json!({ "next": "One", "place": 1, "planFile": "Plans/Plan - One.md" }));
-        let labels: Vec<String> = item_choices(&ViewId::AUTOPILOT, &next, &[], &c)
+        let labels: Vec<String> = item_choices(&crate::autopilot::mission_view::ID, &next, &[], &c)
             .into_iter()
             .map(|c| c.label)
             .collect();
@@ -2034,10 +1257,15 @@ mod tests {
     fn an_autopilot_cards_menu_keeps_to_its_item_and_leaves_the_mode_to_the_views_menu() {
         let repo = |_: &Path| Vec::new();
         let labels = |item: &Item| -> Vec<String> {
-            item_choices(&ViewId::AUTOPILOT, item, &[], &ctx(&[], &repo))
-                .into_iter()
-                .map(|c| c.label)
-                .collect()
+            item_choices(
+                &crate::autopilot::mission_view::ID,
+                item,
+                &[],
+                &ctx(&[], &repo),
+            )
+            .into_iter()
+            .map(|c| c.label)
+            .collect()
         };
         let next = labels(&Item::new("autopilot:next:0", "One").data(json!({ "next": "One" })));
         assert_eq!(next[0], "Skip its item: One");
@@ -2069,13 +1297,18 @@ mod tests {
             let text = "acme/widgets#4: Fix it";
             let item = Item::new(format!("next:{text}"), text)
                 .data(json!({ "next": text, "place": 2, "priority": p }));
-            item_choices(&ViewId::AUTOPILOT, &item, &[], &ctx(&[], &repo))
-                .into_iter()
-                .filter_map(|c| match c.act {
-                    Do::Autopilot(Act::Priority(_, to)) => Some((c.label, to)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
+            item_choices(
+                &crate::autopilot::mission_view::ID,
+                &item,
+                &[],
+                &ctx(&[], &repo),
+            )
+            .into_iter()
+            .filter_map(|c| match c.act {
+                Do::Autopilot(Act::Priority(_, to)) => Some((c.label, to)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
         };
         assert_eq!(
             menu(3),
@@ -2140,7 +1373,7 @@ mod tests {
         also.merge = Some(MergeState::Merged);
         let mut at_work = tab(7, "merged and at work again");
         at_work.merge = Some(MergeState::Merged);
-        at_work.state = TabState::Working;
+        at_work.state = crate::sidebar::model::TabState::Working;
         let mut pinned = tab(8, "merged and pinned");
         pinned.merge = Some(MergeState::Merged);
         pinned.pinned = true;
@@ -2160,7 +1393,12 @@ mod tests {
         let item = Item::new("u", "#12 the fix")
             .target(Target::Url("https://github.com/acme/app/pull/12".into()))
             .data(json!({ "pr": { "number": 12, "repo": "acme/app" }, "url": "https://github.com/acme/app/pull/12" }));
-        let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repo));
+        let choices = item_choices(
+            &crate::mission::board_view::PRS,
+            &item,
+            &[],
+            &ctx(&tabs, &repo),
+        );
         assert_eq!(keys(&choices), "twvoy");
         assert_eq!(
             choices[2].act,
@@ -2192,7 +1430,12 @@ mod tests {
         let item = Item::new("u", "#41 the feature")
             .target(Target::Url(url.into()))
             .data(json!({ "pr": { "number": 41, "repo": "acme/app" }, "url": url }));
-        let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repos));
+        let choices = item_choices(
+            &crate::mission::board_view::PRS,
+            &item,
+            &[],
+            &ctx(&tabs, &repos),
+        );
         assert_eq!(choices[0].act, Do::GoTo(TabId(2)));
         // A tab on the fork's own #41 (its origin's, by its lookup or by
         // default) is no tab of upstream's #41, though its clone is in both.
@@ -2200,7 +1443,12 @@ mod tests {
             let mut fork_s = open.clone();
             fork_s.pr_repo = own;
             let tabs = vec![fork_s];
-            let choices = item_choices(&ViewId::PRS, &item, &[], &ctx(&tabs, &repos));
+            let choices = item_choices(
+                &crate::mission::board_view::PRS,
+                &item,
+                &[],
+                &ctx(&tabs, &repos),
+            );
             assert!(!choices.iter().any(|c| c.act == Do::GoTo(TabId(2))));
         }
     }
@@ -2248,7 +1496,12 @@ mod tests {
                 "check": { "name": "test", "url": "https://github.com/acme/app/actions/runs/1/job/77" },
             } }))
         };
-        let choices = item_choices(&ViewId::CI, &ci(true), &[], &ctx(&tabs, &repo));
+        let choices = item_choices(
+            &crate::mission::ci_view::ID,
+            &ci(true),
+            &[],
+            &ctx(&tabs, &repo),
+        );
         assert_eq!(keys(&choices), "cglovpy");
         assert_eq!(
             choices[2].label,
@@ -2264,7 +1517,12 @@ mod tests {
             }
         );
         // With no copy kept, GitHub's is read.
-        let choices = item_choices(&ViewId::CI, &ci(false), &[], &ctx(&tabs, &repo));
+        let choices = item_choices(
+            &crate::mission::ci_view::ID,
+            &ci(false),
+            &[],
+            &ctx(&tabs, &repo),
+        );
         assert_eq!(keys(&choices), "cglovpy");
     }
 
@@ -2277,7 +1535,7 @@ mod tests {
             .target(Target::Url("https://app.slack.com/client/T1/later".into()))
             .data(json!({ "kind": "reminder", "reminder": "Rm1", "old": false }));
         reminder.lines = vec!["water".into(), "the plants".into()];
-        let choices = item_choices(&ViewId::SLACK, &reminder, &[], &ctx);
+        let choices = item_choices(&crate::day::slack_view::ID, &reminder, &[], &ctx);
         assert_eq!(
             choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
             ["Mark it complete", "Open it in Slack", "Dismiss it"]
@@ -2290,7 +1548,7 @@ mod tests {
             }
         );
         assert_eq!(choices[2].act, Do::SlackDismiss(vec![reminder.clone()]));
-        assert!(is_slack_message(&ViewId::SLACK, &reminder));
+        assert!(is_slack_message(&crate::day::slack_view::ID, &reminder));
         // Its notification: shown in the view first, never handed to a tab.
         let mut notice = reminder.clone();
         notice.id = "slack\treminder:Rm1".into();
@@ -2326,7 +1584,7 @@ mod tests {
                 "message": { "channel": "D1", "ts": "3.5" } }));
         let off = ctx(&tabs, &repo);
         for item in [&in_channel, &dm] {
-            let choices = item_choices(&ViewId::SLACK, item, &[], &off);
+            let choices = item_choices(&crate::day::slack_view::ID, item, &[], &off);
             assert!(
                 !choices.iter().any(|c| matches!(c.act, Do::SlackReply(_))),
                 "off by default"
@@ -2337,7 +1595,7 @@ mod tests {
             ..ctx(&tabs, &repo)
         };
         let labels = |item: &Item| {
-            item_choices(&ViewId::SLACK, item, &[], &on)
+            item_choices(&crate::day::slack_view::ID, item, &[], &on)
                 .into_iter()
                 .map(|c| c.label)
                 .collect::<Vec<_>>()
@@ -2351,7 +1609,7 @@ mod tests {
                 "Reply in #web-app"
             ]
         );
-        let choices = item_choices(&ViewId::SLACK, &in_channel, &[], &on);
+        let choices = item_choices(&crate::day::slack_view::ID, &in_channel, &[], &on);
         match &choices[1].act {
             Do::SlackReply(r) => {
                 assert_eq!(
@@ -2377,7 +1635,12 @@ mod tests {
         let item = Item::new("n1", "AB-3 Do it")
             .target(Target::Url("https://linear.app/x/issue/AB-3".into()))
             .data(json!({ "ticket": "AB-3", "notification": "n1", "url": "https://linear.app/x/issue/AB-3" }));
-        let choices = item_choices(&ViewId::INBOX, &item, &[], &ctx(&tabs, &repo));
+        let choices = item_choices(
+            &crate::mission::inbox_view::ID,
+            &item,
+            &[],
+            &ctx(&tabs, &repo),
+        );
         assert_eq!(keys(&choices), "twsDvoyr");
         assert_eq!(choices[0].act, Do::GoTo(TabId(8)), "AB-3, not AB-30");
         assert_eq!(choices.last().unwrap().act, Do::MarkRead("n1".into()));
@@ -2419,7 +1682,7 @@ mod tests {
         assert_eq!(
             choices[0].act,
             Do::ShowIn {
-                view: ViewId::CALENDAR,
+                view: crate::day::calendar_view::ID,
                 id: "m1".into()
             }
         );
@@ -2455,7 +1718,7 @@ mod tests {
         assert_eq!(
             choices[0].act,
             Do::ShowIn {
-                view: ViewId::SLACK,
+                view: crate::day::slack_view::ID,
                 id: "D1:1.5".into()
             }
         );
@@ -2467,7 +1730,7 @@ mod tests {
         assert_eq!(keys(&notice_choices(&bare, &[], &c)), "ix");
         // With the Slack view off, nothing offers to show it there.
         let no_slack = Ctx {
-            shows: &|v| *v != ViewId::SLACK,
+            shows: &|v| *v != crate::day::slack_view::ID,
             ..ctx(&tabs, &repo)
         };
         assert_eq!(
@@ -2600,31 +1863,34 @@ mod tests {
         let mut message = Item::new("D1:1.5", "DM Ada").detail("its first line");
         message.lines = vec!["its first line".into(), "its second".into()];
         let whole = Some("its first line\nits second".to_string());
-        assert_eq!(item_body(&ViewId::SLACK, &message), whole);
+        assert_eq!(item_body(&crate::day::slack_view::ID, &message), whole);
         let mut notice = message.clone();
         notice.id = "slack\tD1:1.5".into();
-        assert_eq!(item_body(&ViewId::NOTIFICATIONS, &notice), whole);
+        assert_eq!(
+            item_body(&crate::mission::notifications_view::ID, &notice),
+            whole
+        );
         // The Inbox shows nothing above an item's menu, but its
         // notification, whose words a source's line may cut, shows them.
         let inbox = Item::new("inbox\tn1", "AB-3 Do it").detail("Ada: a comment");
-        assert_eq!(item_body(&ViewId::INBOX, &inbox), None);
+        assert_eq!(item_body(&crate::mission::inbox_view::ID, &inbox), None);
         assert_eq!(
-            item_body(&ViewId::NOTIFICATIONS, &inbox).as_deref(),
+            item_body(&crate::mission::notifications_view::ID, &inbox).as_deref(),
             Some("Ada: a comment")
         );
         // One no view lists is read here alone.
         let mut closed = Item::new("landed\tabc", "Landed: Make the thing");
         closed.lines = vec!["Closed by autopilot once it landed".into()];
         assert_eq!(
-            item_body(&ViewId::NOTIFICATIONS, &closed).as_deref(),
+            item_body(&crate::mission::notifications_view::ID, &closed).as_deref(),
             Some("Closed by autopilot once it landed")
         );
         assert!(is_slack_message(
-            &ViewId::NOTIFICATIONS,
+            &crate::mission::notifications_view::ID,
             &Item::new("slack\tD1:1.5", "DM").data(json!({ "message": {} }))
         ));
         assert!(!is_slack_message(
-            &ViewId::NOTIFICATIONS,
+            &crate::mission::notifications_view::ID,
             &Item::new("inbox\tn1", "AB-3").data(json!({ "message": {} }))
         ));
     }
@@ -2637,7 +1903,7 @@ mod tests {
         let event = Item::new("e1", "Standup").data(json!({
             "title": "Standup", "you": "yours",
             "join": "https://meet.google.com/abc", "link": "https://calendar.example/e" }));
-        let choices = item_choices(&ViewId::CALENDAR, &event, &[], &c);
+        let choices = item_choices(&crate::day::calendar_view::ID, &event, &[], &c);
         let labels: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -2660,14 +1926,14 @@ mod tests {
         let repo = |_: &Path| Vec::new();
         let c = ctx(&tabs, &repo);
         let open = Item::new("/r/wt/ab-1", "AB-1  Fix it").target(Target::Tab(TabId(3)));
-        let choices = item_choices(&ViewId::WORK_MAP, &open, &[], &c);
+        let choices = item_choices(&crate::mission::work_map_view::ID, &open, &[], &c);
         assert_eq!(keys(&choices), "gdL");
         assert_eq!(choices[1].act, Do::Diff(TabId(3)));
         let dir = PathBuf::from("/r/wt/ab-5");
         let merged = Item::new("/r/wt/ab-5", "AB-5  done")
             .target(Target::Dir(dir.clone()))
             .data(json!({ "merged": true }));
-        let choices = item_choices(&ViewId::WORK_MAP, &merged, &[], &c);
+        let choices = item_choices(&crate::mission::work_map_view::ID, &merged, &[], &c);
         assert_eq!(keys(&choices), "odLxy");
         assert_eq!(
             choices[2].act,
@@ -2685,7 +1951,7 @@ mod tests {
         let repo = |_: &Path| Vec::new();
         let c = ctx(&tabs, &repo);
         let labels = |item: &Item| -> Vec<String> {
-            item_choices(&ViewId::REOPEN, item, &[], &c)
+            item_choices(&crate::usage::reopen_view::ID, item, &[], &c)
                 .into_iter()
                 .map(|c| c.label)
                 .collect()
@@ -2704,7 +1970,7 @@ mod tests {
                 "Remove the worktree…"
             ]
         );
-        let choices = item_choices(&ViewId::REOPEN, &worktree, &[], &c);
+        let choices = item_choices(&crate::usage::reopen_view::ID, &worktree, &[], &c);
         assert_eq!(choices[0].act, Do::OpenHere(dir.clone()));
         assert_eq!(choices[4].act, Do::RemoveWorktree(dir.clone()));
         let session = Item::new("7c2e", "note-full-titles")
@@ -2727,7 +1993,7 @@ mod tests {
                 "Remove its worktree…"
             ]
         );
-        let choices = item_choices(&ViewId::REOPEN, &session, &[], &c);
+        let choices = item_choices(&crate::usage::reopen_view::ID, &session, &[], &c);
         assert_eq!(
             choices[1].act,
             Do::ToolIn {
@@ -2759,7 +2025,7 @@ mod tests {
         } }));
         assert_eq!(labels(&fold), ["Show them", "Remove all 3…"]);
         assert_eq!(
-            item_choices(&ViewId::REOPEN, &fold, &[], &c)[1].act,
+            item_choices(&crate::usage::reopen_view::ID, &fold, &[], &c)[1].act,
             Do::RemoveWorktrees(vec!["/w/a".into(), "/w/b".into(), "/w/c".into()])
         );
     }

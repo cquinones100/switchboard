@@ -97,12 +97,12 @@ pub fn manifest() -> Manifest {
         )
         .listed(When::Never);
     let formerly = |view: ViewId| match view {
-        ViewId::LANDING => &["mission-merge-queues"][..],
-        ViewId::REOPEN => &["mission-closed"],
-        ViewId::USAGE => &["mission-sessions"],
+        crate::mission::landing_view::ID => &["mission-merge-queues"][..],
+        crate::usage::reopen_view::ID => &["mission-closed"],
+        crate::usage::usage_view::ID => &["mission-sessions"],
         _ => &[],
     };
-    let manifest = ViewId::BUILT_IN.iter().fold(manifest, |m, view| {
+    let manifest = ViewId::built_in().iter().fold(manifest, |m, view| {
         m.palette(
             &format!("{MISSION}{}", view.slug()),
             &view.about(),
@@ -255,7 +255,10 @@ pub fn view_named(name: &str) -> Option<ViewId> {
         return Some(ViewId::plugin(plugin));
     }
     let slug = name.strip_prefix(MISSION)?;
-    ViewId::BUILT_IN.iter().copied().find(|v| v.slug() == slug)
+    ViewId::built_in()
+        .iter()
+        .copied()
+        .find(|v| v.slug() == slug)
 }
 
 // ── What the keys read ──────────────────────────────────────────────────────
@@ -394,7 +397,7 @@ mod tests {
     #[test]
     fn each_view_has_a_command_and_four_have_keys() {
         let manifest = manifest();
-        for view in ViewId::BUILT_IN {
+        for view in ViewId::built_in() {
             let name = format!("mission-{}", view.slug());
             assert_eq!(view_named(&name), Some(*view), "{name}");
         }
@@ -402,9 +405,9 @@ mod tests {
             view_named("mission-plugin:deploys"),
             Some(ViewId::plugin("deploys"))
         );
-        assert_eq!(ViewId::WORK_MAP.slug(), "work-map");
-        assert!(ViewId::PRS.tags().contains(&"github"));
-        assert!(ViewId::INBOX.tags().contains(&"linear"));
+        assert_eq!(crate::mission::work_map_view::ID.slug(), "work-map");
+        assert!(crate::mission::board_view::PRS.tags().contains(&"github"));
+        assert!(crate::mission::inbox_view::ID.tags().contains(&"linear"));
         let keyed: Vec<_> = manifest
             .palette
             .iter()

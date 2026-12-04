@@ -35,6 +35,7 @@
 //!   calls.
 
 pub mod calendar;
+pub mod calendar_view;
 pub mod changes;
 pub mod ical;
 pub mod new_notes;
@@ -48,6 +49,7 @@ pub mod slack_look;
 pub mod slack_reply;
 pub mod slack_thread;
 pub mod slack_user;
+pub mod slack_view;
 pub mod standup;
 
 use std::future::Future;

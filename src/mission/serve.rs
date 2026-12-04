@@ -33,19 +33,18 @@ use crate::sidebar::history::Sidebar;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-
 use super::answer::AnswerBox;
 use super::ask::Ask;
 use super::busy::Busy;
 use super::choices::{self, Choice, Ctx, Do};
-use super::inbox_board;
+
 use super::mission_view;
+use super::notifications_view::NoticeLook;
 use super::remind;
 use super::views::{self, Scope, View, ViewId};
 use super::{After, Focus, Jump, Mission, MissionEvent, Pane, Snapshot, Spot};
 use crate::agent::screen::{self, Press};
-use crate::items::{Item, Target, ViewData};
+use crate::items::{Item, ViewData};
 use crate::mux::input::{self, Input, Key, KeyCode, Mods, Mouse, MouseButton, MouseKind, Parsed};
 use crate::mux::server::{ClientId, Event, Server};
 use crate::mux::{PaneId, TabId};
@@ -56,21 +55,6 @@ use crate::ui::menu::{Filter, Filtered};
 use crate::ui::{Confirm, Menu, MenuOption, Outcome, PickItem, Picker, Theme};
 use crate::usage::ViewKind;
 use crate::{paths, settings, util};
-
-/// How often the worktrees of the tabs' repositories are read again while
-/// Reopen (or M-j's picker) is wanted.
-const WORKTREES_EVERY: Duration = Duration::from_secs(60);
-/// The key Reopen's merged worktrees are shown under in a client's
-/// `Folds::merged_open`, beside the Work map's repositories.
-const REOPEN_MERGED: &str = "reopen";
-/// How long `wt-revive --json` may take before the look is given up.
-const REVIVED_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long your own files' Settings rows are kept before they are read
-/// again.
-pub(crate) const OWN_EVERY: Duration = Duration::from_secs(3);
-/// How long before a repository's landing is worked out again after a look
-/// that failed.
-const LANDING_RETRY: Duration = Duration::from_secs(5 * 60);
 /// How long after a tab opens its shell is typed into: it has drawn its
 /// prompt by then.
 const TYPE_AFTER: Duration = Duration::from_millis(500);
@@ -83,21 +67,6 @@ const REANSWER_AFTER: Duration = Duration::from_millis(400);
 /// being read (the daemon's `BOXED_SPIN_MS`); the busy box's own spinner
 /// keeps its rate.
 const BOXED_SPIN_MS: i64 = 500;
-
-/// How long the note items found for a Calendar event stand before
-/// they are read again.
-const CALENDAR_NOTES_EVERY: Duration = Duration::from_secs(5 * 60);
-
-/// The Inbox board's rows whose photos are asked for: this many around
-/// the chosen one, more than a screen shows, so the rows a scroll
-/// brings in have theirs.
-const INBOX_PHOTOS: usize = 40;
-/// How long after a ticket was asked for the Inbox asks for it again
-/// while its copy is older than its notification, or the read failed.
-const INBOX_TICKET_AGAIN: Duration = Duration::from_secs(60);
-/// How long a ticket read for the Inbox stands before it is read again as
-/// it is chosen, the copy shown meanwhile.
-const INBOX_TICKET_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// Mission control's keys, for `?` (render.js's `HELP.mission`), and its
 /// Keys view.
@@ -175,58 +144,21 @@ pub(super) const KEYS: &[(&str, &str)] = &[
 
 /// The view menu's way to autopilot: its settings box
 /// (`autopilot_menu`), else its menu.
-/// Whether M-j's picker searches what the panes show for this filter.
-fn searches_panes(m: &Mission, text: &str) -> bool {
-    m.picker
-        && m.scope == Some(Scope::Tabs)
-        && !text.is_empty()
-        && settings::is_on(settings::Key::TAB_SEARCH_PANES)
-}
-
-fn autopilot_label() -> &'static str {
-    "Autopilot's settings…"
-}
-
 /// What an option of a view's menu (`m`) does.
 enum ViewAct {
     /// What it does over all the view shows (`view_acts`).
     Whole(super::view_acts::Whole),
-    /// The Notifications view narrowed to a kind, by its key (1 all).
-    Kind(usize),
-    /// The Usage view between today and this week.
-    UsageWeek,
-    FindKey,
-    /// A file opened in your editor: the Settings view's.
-    EditFile(PathBuf, String),
+
     /// Autopilot's own menu.
     Autopilot,
-    /// A change to autopilot as a whole, as its menu's option would make.
-    Pilot(crate::autopilot::Act),
-    /// The Reopen view's rows narrowed to tabs, to sessions, or both.
-    ReopenKind(crate::usage::reopen::Kind),
+
     /// The view's pane beside shown in the list's place, or put away, as
     /// `i` does.
     Alone,
-    /// A day of the Notifications history unfolded.
-    Unfold(String),
-    /// A source of the Notifications view folded to its heading, or
-    /// unfolded.
-    FoldGroup(String, bool),
-    /// Every notification of a source the sidebar shows dismissed, after a
-    /// yes, while they are still the ones its menu opened on (their words,
-    /// `notice_group_words`).
-    DismissGroup(String, Vec<String>),
-    /// The Calendar a day back or forward, or on today.
-    Day(i64),
-    Today,
-    /// A reminder for a tab on a day of the Reminders view, or its today.
-    RemindOn(jiff::civil::Date),
-    RemindToday,
+
     /// One of a view's own options (`MissionView::view_acts`).
     Own(ViewId, &'static str),
-    /// Every notification the sidebar shows put away, as dismissing each
-    /// alone would.
-    DismissShown,
+
     /// A plugin's view asked again.
     AskAgain(String),
     ViewsAtOnce,
@@ -234,38 +166,6 @@ enum ViewAct {
     Settings(String),
     /// The sidebar's repository filter cleared, which the Tabs view follows.
     EveryRepo,
-}
-
-/// The file the Settings view opens for the chosen row: a file of yours
-/// for one of its settings (`repos.json` for a repository's landing), else
-/// the settings file, with the folder it is in.
-fn settings_file_of(item: Option<&Item>) -> (PathBuf, String) {
-    if let Some(file) = super::settings_board::file_of(item) {
-        return (crate::usage::own::dir_of(&file), file);
-    }
-    // A relative SWITCHBOARD_SETTINGS is the server's, not the editor's,
-    // which starts in the file's folder. A setting of this computer's own
-    // is in this computer's file, never the synced one.
-    let computer = item.is_some_and(|i| {
-        i.id == format!("header:{}", settings::THIS_COMPUTER)
-            || i.data
-                .get("setting")
-                .and_then(serde_json::Value::as_str)
-                .and_then(settings::Key::named)
-                .is_some_and(settings::is_computer)
-    });
-    let path = if computer {
-        settings::local_settings_file()
-    } else {
-        settings::settings_file()
-    };
-    let path = std::path::absolute(&path).unwrap_or(path);
-    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let file = path
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "settings.json".into());
-    (dir, file)
 }
 
 /// The columns "Answer: " takes before an option's label in a tab's menu,
@@ -285,27 +185,6 @@ pub(crate) enum TabMenuFrom {
     Mission,
     SidebarPeek,
     SidebarGo,
-}
-
-/// A kept notification's `Notice`: put away after only while the sidebar
-/// still shows it.
-fn kept_notice(item: &Item) -> Notice {
-    notice_for(item, super::history::shown(item))
-}
-
-/// The notification a menu of the Notifications view is for, put away
-/// after what is picked when `dismiss` says so and its kind is one
-/// dismissing puts away (`choices::dismisses`): a suggestion is recorded
-/// too, though its own choices say what becomes of it.
-fn notice_for(item: &Item, dismiss: bool) -> Notice {
-    let (source, id) = choices::notice_of(item);
-    if source.is_empty() {
-        return None;
-    }
-    let dismiss = dismiss && choices::dismisses(item).is_some();
-    let mut own = item.clone();
-    own.id = id;
-    Some((source, own, dismiss))
 }
 
 /// How a notification is put away after what was picked from its menu
@@ -328,100 +207,6 @@ pub enum Ran {
 /// The server's part of an `OffTask`, once its work is done: what it says.
 pub(crate) type Finish = Box<dyn FnOnce(&mut dyn crate::mux::part::Ctx) -> String + Send>;
 
-/// Whether a row of the Notifications view's history is a notification,
-/// not a day's heading or a fold.
-fn is_a_notice(item: &Item) -> bool {
-    super::history::notice_of(item).is_some()
-}
-
-/// How a client looks at the Notifications view, for its rows: the kind
-/// its keycaps chose, the days it unfolded, and how many rows fit before a
-/// day folds.
-pub(crate) struct NoticeLook {
-    kind: usize,
-    unfolded: std::collections::HashSet<String>,
-    screenful: usize,
-    /// A filter's text is on, which looks through every source, folded or
-    /// not.
-    whole: bool,
-    /// Whether the Notifications view is in front (or a cell of several
-    /// views at once): else its rows are only counted, not copied whole.
-    shown: bool,
-    /// That filter's text, which the list by source keeps only the matches
-    /// of before it orders the sources, so they stand by their newest
-    /// match.
-    text: String,
-    /// How many of the newest notifications the list by source holds: a
-    /// phone's screenful for the phone, every one in mission control.
-    most: usize,
-}
-
-impl NoticeLook {
-    /// The rows its own filter finds, all of them with none on.
-    fn matches(&self, mut rows: Vec<Item>) -> Vec<Item> {
-        if !self.whole || self.text.trim().is_empty() {
-            return rows;
-        }
-        // What a sub-heading names it by (a repository's whole name, a
-        // conversation) is found by a filter too.
-        for row in &mut rows {
-            let source = row.id.split_once('\t').map_or("", |(s, _)| s).to_string();
-            // (The name a sub-heading shows, of a row in a part, never an id
-            // it groups by: a Slack row's place, else nothing.)
-            let in_a_part = crate::sidebar::notices::part_of(&source, row).is_some();
-            let part = match source.as_str() {
-                _ if !in_a_part => String::new(),
-                "slack" => row
-                    .data
-                    .get("where")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                _ => crate::sidebar::notices::part_name(&source, row).unwrap_or_default(),
-            };
-            if part.is_empty() || !row.data.is_object() {
-                continue;
-            }
-            let had = row
-                .data
-                .get("search")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            row.data["search"] = serde_json::Value::String(format!("{had} {part}"));
-        }
-        let words = views::Words::new(&self.text.trim().to_lowercase());
-        rows.into_iter()
-            .filter(|r| words.find(&views::search_text(r)))
-            .collect()
-    }
-}
-
-/// A notification's title as its menu says it: a meeting's without the
-/// sidebar's hint that Enter joins it, which isn't this menu's first choice.
-fn menu_title(item: &Item) -> String {
-    if item.id.starts_with("meeting\t") {
-        crate::sidebar::notices::without_join_hint(&item.title)
-    } else {
-        item.title.clone()
-    }
-}
-
-/// A notification as a dismissal question asked about it, so one changed
-/// in place under its id counts as changed.
-fn notice_words(item: &Item) -> String {
-    // What it says, when and what it leads to, but not its data, which a
-    // source fills in after listing it (a Slack thread's replies), nor a
-    // meeting's title, which counts down the minutes to it: neither is a
-    // change to what was asked about.
-    let mut item = item.clone();
-    item.data = serde_json::Value::Null;
-    if item.id.starts_with("meeting\t") {
-        item.title.clear();
-        item.lines.clear();
-    }
-    serde_json::to_string(&item).unwrap_or_default()
-}
-
 /// A view opened by name takes the keys: Tab's focus, wherever it was,
 /// goes to its list, and what was being typed (a filter, the views'
 /// filter, a view's name after v) ends, a filter's text kept.
@@ -434,22 +219,6 @@ fn take_keys(m: &mut Mission) {
     m.jump = None;
     if m.focus.is_some() {
         m.focus = Some(Focus::Item);
-    }
-}
-
-impl NoticeLook {
-    /// Every kind, no day unfolded, and `screenful` rows before a day
-    /// folds: how a client with no keycaps of its own (the phone) looks.
-    pub(crate) fn every(screenful: usize) -> NoticeLook {
-        NoticeLook {
-            kind: 0,
-            unfolded: Default::default(),
-            screenful,
-            whole: true,
-            shown: true,
-            text: String::new(),
-            most: screenful,
-        }
     }
 }
 
@@ -557,7 +326,8 @@ impl Server {
         }
         .filter(|at| m.grid_shown().iter().any(|(_, shown)| shown == at));
         if let Some(at) = shown_by_name {
-            m.slack_fresh = how == Opening::View("slack".into());
+            // Opened by name, the view is fresh even where it already shows.
+            m.fresh = m.snap.views.get(at.wrapping_sub(1)).map(|v| v.id);
             show_view(&mut m, at);
             take_keys(&mut m);
             self.put_mission(client, m);
@@ -567,11 +337,18 @@ impl Server {
         m.scope = None;
         m.picker = false;
         m.cursor = 0;
-        m.slack_fresh = how == Opening::View("slack".into());
+        m.fresh = match &how {
+            Opening::View(key) => mission_view::all()
+                .iter()
+                .map(|own| own.id())
+                .find(|id| id.key() == key.as_str()),
+            _ => None,
+        };
         m.at_top = true;
         // The Landing view opens even with nothing landing, saying so.
-        m.keep_landing = how == Opening::View("landing".into());
-        m.keep_autopilot = how == Opening::View("autopilot".into());
+        m.kept = staying()
+            .filter(|id| how == Opening::View(id.key().into()))
+            .collect();
         if let Opening::Picker(scope) = how {
             m.scope = Some(scope);
             m.picker = true;
@@ -587,10 +364,10 @@ impl Server {
         };
         let to = match &how {
             Opening::Tabs => 0,
-            Opening::Settings => find(&m, &|v| v.id == ViewId::SETTINGS),
+            Opening::Settings => find(&m, &|v| v.id == crate::mission::settings_view::ID),
             Opening::View(slug) => find(&m, &|v| v.slug() == *slug),
-            Opening::Picker(Scope::Reopen) => find(&m, &|v| v.id == ViewId::REOPEN),
-            Opening::Picker(_) => find(&m, &|v| v.id == ViewId::WORK_MAP),
+            Opening::Picker(Scope::Reopen) => find(&m, &|v| v.id == crate::usage::reopen_view::ID),
+            Opening::Picker(_) => find(&m, &|v| v.id == crate::mission::work_map_view::ID),
         };
         // The view opened starts on its list.
         m.pane = None;
@@ -623,27 +400,23 @@ impl Server {
     }
 
     /// Mission control on `view` with the cursor on its item `id`, as a
-    /// notification's "Show it in" takes it there: a Slack message's
-    /// thread row, which stands for it (`slack_board::members`), its
-    /// thread beside it. The view's first row while it no longer lists it.
+    /// notification's "Show it in" takes it there: the row that stands for
+    /// it (`MissionView::stands_for`, a Slack message's thread row). The
+    /// view's first row while it no longer lists it.
     fn show_in_view(&mut self, client: ClientId, view: &ViewId, id: &str) {
-        // The Slack board opens on its first section before the cursor
-        // reaches the item, which never showed it: what it had viewed
-        // before stands, and only the item's section counts as shown.
-        let viewed_before = self
-            .mission_mut(client)
-            .and_then(|m| m.slack_viewed.clone());
+        // What the view keeps of the client's choice through opening on it
+        // (the Slack board, what it had viewed before).
+        let own = mission_view::of(*view);
+        let open = self.mission_mut(client).map(|m| &*m);
+        let kept = own.and_then(|own| own.before_show_in(open));
         self.open_mission(client, Opening::View(view.slug()));
         let Some(m) = self.mission_mut(client) else {
             return;
         };
-        m.slack_viewed = viewed_before;
-        let stands_for = |item: &Item| {
-            item.id == id
-                || super::slack_board::members(item)
-                    .iter()
-                    .any(|member| member.id == id)
-        };
+        if let Some(own) = own {
+            own.after_show_in(m, kept);
+        }
+        let stands_for = |item: &Item| own.map_or(item.id == id, |own| own.stands_for(item, id));
         let at = m
             .current()
             .filter(|v| v.id == *view)
@@ -663,11 +436,7 @@ impl Server {
         let Some(at) = kinds.iter().position(|k| *k == "mission") else {
             return;
         };
-        let leaving_slack = c
-            .overlays
-            .find::<Mission>()
-            .filter(|m| m.came.as_deref() == Some("Slack") || m.grid_has("slack"))
-            .map(Mission::slack_seen);
+        let leaving = c.overlays.find::<Mission>().map(left).unwrap_or_default();
         let shown = c
             .overlays
             .find::<Mission>()
@@ -679,8 +448,8 @@ impl Server {
             self.close_overlays(client, kind);
         }
         self.close_overlays(client, "mission");
-        if let Some(seen) = leaving_slack {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, seen));
+        for then in leaving {
+            then(self);
         }
     }
 
@@ -715,11 +484,11 @@ impl Server {
     /// Takes a client's mission control out of its overlay, leaving a blank
     /// one in its place, so it can be changed with the whole server at hand;
     /// `put_mission` puts it back.
-    fn take_mission(&mut self, client: ClientId) -> Option<Mission> {
+    pub(crate) fn take_mission(&mut self, client: ClientId) -> Option<Mission> {
         self.mission_mut(client).map(std::mem::take)
     }
 
-    fn put_mission(&mut self, client: ClientId, m: Mission) {
+    pub(crate) fn put_mission(&mut self, client: ClientId, m: Mission) {
         if let Some(slot) = self.mission_mut(client) {
             *slot = m;
         }
@@ -761,7 +530,15 @@ impl Server {
             self.mission_prepare(client);
         }
         self.mission_diagrams(client);
-        self.work_map_count(client);
+        let front = self
+            .clients
+            .get(&client)
+            .and_then(|c| c.overlays.find::<Mission>())
+            .and_then(|m| m.current())
+            .and_then(|v| mission_view::of(v.id));
+        if let Some(own) = front {
+            own.before_draw(self, client);
+        }
     }
 
     /// Asks, off the server's task, for the Mermaid diagrams of the
@@ -921,379 +698,6 @@ impl Server {
         out
     }
 
-    /// What the Calendar view in front draws beyond its items: the next
-    /// working day after the day shown, the note items that name the chosen
-    /// event or what it names (read off the task, kept a few minutes per
-    /// event), and the photos of who is going to it, those loaded.
-    fn calendar_extras(&mut self, m: &mut Mission) {
-        let Some(view) = m.current().filter(|v| v.id == ViewId::CALENDAR) else {
-            return;
-        };
-        let _ = view;
-        let today = util::ymd(&util::local_now());
-        let date = m.calendar_day.clone().unwrap_or(today);
-        m.snap.calendar_next = crate::day::calendar::next_day(
-            &self.part_mut::<crate::day::Day>().feed,
-            &date,
-            &m.snap.tz,
-        );
-        let Some(item) = m.chosen_item().cloned() else {
-            return;
-        };
-        let Ok(event) = serde_json::from_value::<crate::day::calendar::CalEvent>(item.data.clone())
-        else {
-            return;
-        };
-        // An attendee's photo sends their address to Linear or Slack, so
-        // only with its own setting on.
-        if settings::is_on(settings::Key::CALENDAR_PHOTOS) {
-            for who in super::calendar::people(&event) {
-                if let Some(photo) =
-                    self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
-                {
-                    m.snap.photos.insert(who, photo);
-                }
-            }
-        }
-        // The note items show in the pane beside the day.
-        let fresh = self
-            .mission
-            .calendar_notes
-            .get(&item.id)
-            .filter(|(at, _)| at.elapsed() < CALENDAR_NOTES_EVERY);
-        match fresh {
-            Some((_, lines)) => m.snap.calendar_notes = lines.clone(),
-            None => {
-                if let Some((_, lines)) = self.mission.calendar_notes.get(&item.id) {
-                    m.snap.calendar_notes = lines.clone();
-                }
-                self.read_calendar_notes(item.id.clone(), &event);
-            }
-        }
-    }
-
-    /// What the Slack board in front draws beyond its items: the chosen
-    /// message's thread and its pictures (`Day::slack_extras`), and the
-    /// photos of the people it shows.
-    fn slack_board_extras(&mut self, m: &mut Mission) {
-        // A Slack cell without the focus, among views shown at once, shows
-        // its first section, which has been shown too.
-        let cell = m
-            .grid_shown()
-            .into_iter()
-            .filter(|(_, at)| *at != m.view)
-            .filter_map(|(_, at)| at.checked_sub(1).and_then(|i| m.snap.views.get(i)))
-            .find(|v| super::render::slack_board_shown(v))
-            .cloned();
-        // The workspace's own emoji in what the boards show: a cell's first
-        // section, then the board in front's rows and thread.
-        let mut emoji_names: Vec<String> = Vec::new();
-        if let Some(v) = cell {
-            let first = super::slack_board::shown(&v.data.items, -1);
-            emoji_names.extend(
-                first
-                    .iter()
-                    .flat_map(|i| super::slack_board::words_of(&v.data.items[*i]))
-                    .flat_map(|text| {
-                        crate::day::slack_emoji::custom_names(&text).collect::<Vec<_>>()
-                    }),
-            );
-            m.slack_viewed.get_or_insert_default().extend(
-                first
-                    .into_iter()
-                    .flat_map(|i| super::slack_board::members(&v.data.items[i]))
-                    .map(|item| (item.id.clone(), item)),
-            );
-        }
-        let Some(view) = m
-            .current()
-            .filter(|v| super::render::slack_board_shown(v))
-            .cloned()
-        else {
-            // The board isn't in front, so it shows no thread: a Slack
-            // cell without the focus, among views shown at once, has no
-            // message chosen.
-            self.part_mut::<crate::day::Day>().slack_pane_shows(None);
-            m.alone.remove(&ViewId::SLACK);
-            m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
-                e.slack_emoji(ctx, emoji_names)
-            });
-            return;
-        };
-        // What the board shows has been shown, every message of a thread's
-        // row.
-        let shown = slack_shown(m, &view);
-        m.slack_viewed.get_or_insert_default().extend(
-            shown
-                .into_iter()
-                .flat_map(|i| super::slack_board::members(&view.data.items[i]))
-                .map(|item| (item.id.clone(), item)),
-        );
-        // Its thread beside the list, or in its place: opened once it has
-        // shown a moment.
-        let pane_shown = settings::is_on(settings::Key::SLACK_THREADS)
-            && (super::slack_board::beside(m.laid().0 as usize)
-                || m.alone.contains(&ViewId::SLACK));
-        self.part_mut::<crate::day::Day>()
-            .slack_pane_shows(m.chosen_item().filter(|_| pane_shown));
-        let extras = self.with(|p: &mut crate::day::Day, ctx| p.slack_extras(ctx, m.chosen_item()));
-        let (thread, pictures) = (extras.thread, extras.pictures);
-        m.snap.slack_thread_failed = extras.failed;
-        m.snap.slack_files_failed = extras.unread;
-        m.snap.slack_files_kept = extras.kept;
-        for who in super::slack_board::people(&view, thread.as_ref()) {
-            if let Some(photo) = self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
-            {
-                m.snap.photos.insert(who, photo);
-            }
-        }
-        emoji_names.extend(
-            slack_shown(m, &view)
-                .into_iter()
-                .flat_map(|i| super::slack_board::words_of(&view.data.items[i]))
-                .chain(
-                    thread
-                        .iter()
-                        .flat_map(|t| t.messages.iter().map(|s| s.text.clone())),
-                )
-                .flat_map(|text| crate::day::slack_emoji::custom_names(&text).collect::<Vec<_>>()),
-        );
-        m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
-            e.slack_emoji(ctx, emoji_names)
-        });
-        m.snap.slack_thread = thread;
-        m.snap.slack_pictures = pictures;
-    }
-
-    /// The Reopen view's chosen row's last screen, read from its small file
-    /// once and kept while it stays chosen.
-    fn reopen_extras(&mut self, m: &mut Mission) {
-        let name = m
-            .current()
-            .filter(|v| v.id == ViewId::REOPEN)
-            .and_then(|_| m.chosen_item())
-            .and_then(crate::usage::reopen::of)
-            .and_then(|r| r["screen"].as_str())
-            .map(str::to_string);
-        let Some(name) = name else {
-            m.snap.reopen_shot = None;
-            return;
-        };
-        let kept = self
-            .mission
-            .reopen_shot
-            .as_ref()
-            .filter(|(n, _)| *n == name)
-            .map(|(_, shot)| shot.clone());
-        let shot = kept.or_else(|| {
-            let shot = std::sync::Arc::new(crate::usage::shots::read(&paths::state_dir(), &name)?);
-            self.mission.reopen_shot = Some((name, shot.clone()));
-            Some(shot)
-        });
-        m.snap.reopen_shot = shot;
-    }
-
-    /// Reads, off the task, the note items that name an event or what it
-    /// names, one read at a time; local alone, never sent.
-    fn read_calendar_notes(&mut self, id: String, event: &crate::day::calendar::CalEvent) {
-        if self.mission.calendar_notes_busy || tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        self.mission.calendar_notes_busy = true;
-        let title = event.title.clone();
-        // Each ticket or PR by its id and by its link, which a note may
-        // name it by instead.
-        let refs: Vec<String> = event
-            .refs
-            .iter()
-            .flat_map(|r| std::iter::once(r.id.clone()).chain(r.url.clone()))
-            .collect();
-        let tx = self.tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let dir = crate::notes::store::notes_dir();
-            let lines = super::calendar::notes_naming(&dir, &title, &refs);
-            let _ = tx.send(Event::Mission(MissionEvent::CalendarNotes(id, lines)));
-        });
-    }
-
-    /// What the Inbox board in front draws beyond its items: the photos of
-    /// who acted and of who wrote the comments it shows, those loaded; the
-    /// commits naming its tickets; and the chosen notification's ticket,
-    /// read off the task when there is no copy yet, the notification is
-    /// newer than the copy, or the copy was read five minutes ago.
-    fn inbox_extras(&mut self, m: &mut Mission) {
-        let Some(view) = m.current().filter(|v| inbox_board::shown(v)) else {
-            return;
-        };
-        let actors: Vec<_> = view
-            .data
-            .items
-            .iter()
-            .skip(
-                usize::try_from(m.cursor)
-                    .unwrap_or(0)
-                    .saturating_sub(INBOX_PHOTOS / 2),
-            )
-            .take(INBOX_PHOTOS)
-            .filter_map(inbox_board::actor_of)
-            .collect();
-        m.snap.inbox_links = self.sources.inbox_links().clone();
-        let item = m.chosen_item().cloned();
-        let mut people = actors;
-        let Some(item) = item else {
-            self.inbox_photos(m, people);
-            return;
-        };
-        let ticket = inbox_board::ticket_of(&item).to_string();
-        let held = self.mission.inbox_tickets.get(&ticket).cloned();
-        if let Some(t) = &held {
-            people.extend(inbox_board::people(t, &item));
-        }
-        self.inbox_photos(m, people);
-        if ticket.is_empty() {
-            return;
-        }
-        let updated = held
-            .as_ref()
-            .and_then(|t| crate::sources::ms_of(t.get("updatedAt").and_then(Value::as_str)));
-        let stale = match (&held, updated) {
-            (None, _) => true,
-            (Some(t), _) if t.get("error").is_some() => true,
-            (Some(_), Some(at)) => item.time.is_some_and(|t| t > at),
-            (Some(_), None) => true,
-        };
-        let asked_lately = self
-            .mission
-            .inbox_asked
-            .get(&ticket)
-            .is_some_and(|at| at.elapsed() < INBOX_TICKET_AGAIN);
-        // A copy stands only so long: the ticket may have changed since
-        // with nothing new in the Inbox to say so.
-        let read_long_ago = self
-            .mission
-            .inbox_asked
-            .get(&ticket)
-            .is_none_or(|at| at.elapsed() >= INBOX_TICKET_EVERY);
-        // Paused while you're away, as the lookups are, the copy shown.
-        if ((stale && !asked_lately) || read_long_ago) && !self.away() {
-            self.read_inbox_ticket(ticket);
-        }
-        m.snap.inbox_ticket = held;
-    }
-
-    fn inbox_photos(&mut self, m: &mut Mission, people: Vec<crate::photos::Who>) {
-        for who in people {
-            if let Some(photo) = self.with(|p: &mut crate::photos::Photos, ctx| p.photo(ctx, &who))
-            {
-                m.snap.photos.insert(who, photo);
-            }
-        }
-    }
-
-    /// Reads an Inbox ticket off the task, one at a time: its cache file
-    /// first (the ticket view's), shown at once, then Linear, whose answer
-    /// is kept in the cache file too.
-    fn read_inbox_ticket(&mut self, ticket: String) {
-        if self.mission.inbox_ticket_busy || tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        self.mission.inbox_ticket_busy = true;
-        self.mission
-            .inbox_asked
-            .insert(ticket.clone(), Instant::now());
-        let cached = !self.mission.inbox_tickets.contains_key(&ticket);
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let file = crate::views::ticket::cache_file(&ticket);
-            if cached {
-                let read = file.clone();
-                let copy = tokio::task::spawn_blocking(move || util::read_json(read))
-                    .await
-                    .ok()
-                    .flatten();
-                if copy.is_some() {
-                    let _ = tx.send(Event::Mission(MissionEvent::InboxTicket {
-                        ticket: ticket.clone(),
-                        value: copy,
-                        last: false,
-                    }));
-                }
-            }
-            let value = match crate::views::ticket::fetch(&ticket).await {
-                Ok(issue) => {
-                    let text = util::json_compact(&issue);
-                    let _ = tokio::task::spawn_blocking(move || {
-                        if let Some(dir) = file.parent() {
-                            let _ = std::fs::create_dir_all(dir);
-                        }
-                        util::write_atomic(&file, text)
-                    })
-                    .await;
-                    issue
-                }
-                Err(why) => serde_json::json!({ "error": why }),
-            };
-            let _ = tx.send(Event::Mission(MissionEvent::InboxTicket {
-                ticket,
-                value: Some(value),
-                last: true,
-            }));
-        });
-    }
-
-    /// Enter on the Inbox board: the Tickets board's menu for its ticket,
-    /// with no "Mark it read", since closing the menu marks it read in
-    /// Linear, whatever was picked but dismissing it here, which leaves it
-    /// unread there; it leaves the view once Linear answers.
-    fn inbox_enter(&mut self, client: ClientId, item: Item) {
-        let mut list: Vec<Choice> = self
-            .item_choices(&ViewId::INBOX, &item, &[])
-            .into_iter()
-            .filter(|c| !matches!(c.act, Do::MarkRead(_)))
-            .collect();
-        list.push(Choice {
-            key: 'x',
-            label: "Dismiss it here: it stays unread in Linear".into(),
-            act: Do::Dismiss {
-                source: "inbox".into(),
-                item: Box::new(item.clone()),
-            },
-        });
-        let id = crate::sources::inbox::notification_of(&item).to_string();
-        let options: Vec<MenuOption> = list
-            .iter()
-            .map(|c| MenuOption::new(c.label.clone()))
-            .collect();
-        let menu = Menu::new(item.title.clone(), options);
-        self.choose(client, menu, move |server, client, chose| {
-            let c = chose.and_then(|i| list.into_iter().nth(i));
-            if !c.as_ref().is_some_and(|c| choices::puts_away(&c.act)) {
-                server.inbox_mark_read(id);
-            }
-            if let Some(c) = c {
-                if let Some(at) = server.clients.get_mut(&client) {
-                    at.options_taken = at.options_taken.wrapping_add(1);
-                }
-                server.mission_pick(client, c, None, None);
-            }
-        });
-    }
-
-    /// Marks an Inbox notification read in Linear in the background.
-    fn inbox_mark_read(&mut self, id: String) {
-        if tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let error = crate::sources::inbox::mark_read(&id)
-                .await
-                .err()
-                .map(|e| first_line(&e));
-            let _ = tx.send(Event::Mission(MissionEvent::InboxRead { id, error }));
-        });
-    }
-
     /// Puts together what a client's mission control shows, and does what
     /// bringing a view to the front does.
     pub(crate) fn mission_prepare(&mut self, client: ClientId) {
@@ -1350,65 +754,20 @@ impl Server {
                 words.find(&fields.join(" "))
             });
         }
-        // The Landing view stays while the client has it in front, or is
-        // opening on it, so it doesn't vanish under you once the last
-        // landing ends.
-        let keep_landing = m.keep_landing
-            || m.current().is_some_and(|v| v.id == ViewId::LANDING)
-            || m.grid_has("landing");
-        let keep_autopilot = m.keep_autopilot
-            || m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT)
-            || m.grid_has("autopilot");
-        let look = NoticeLook {
-            kind: m.notice_kind,
-            unfolded: m.unfolded.clone(),
-            // A text filter looks through every day, folded or not.
-            screenful: if text.is_empty() {
-                (m.laid().1 as usize).saturating_sub(8).max(6)
-            } else {
-                usize::MAX
-            },
-            // Only a filter that is this view's own: one typed in a view
-            // shown beside it leaves its folds.
-            whole: !text.is_empty()
-                && (m.grid.is_none() || m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)),
-            shown: m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
-                || m.grid_has("notifications"),
-            text: text.clone(),
-            most: usize::MAX,
-        };
-        let mut all = self.mission_views(m.scope.is_some(), keep_landing, keep_autopilot, &look);
-        // What the Slack board's From your work reads: today's Calendar and
-        // the Tickets as they are, whatever day the Calendar shows or the
-        // filter leaves.
-        let slack_work: Vec<View> = if m.current().is_some_and(|v| v.id == ViewId::SLACK) {
-            all.iter()
-                .filter(|v| matches!(v.id, ViewId::CALENDAR | ViewId::TICKETS))
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        };
-        // The Slack look whole, for what leaving the board marks seen,
-        // kept while the view is turned off.
-        if let Some(v) = all.iter().find(|v| v.id == ViewId::SLACK) {
-            m.slack_all = v.data.items.iter().map(|i| i.id.clone()).collect();
+        // A view that stays while the client has it in front, or is
+        // opening on it, doesn't vanish under you once it has nothing.
+        let mut kept = m.kept.clone();
+        kept.extend(shown_staying(&m));
+        let look = NoticeLook::of(&m, &text);
+        let mut all = self.mission_views(m.scope.is_some(), &kept, &look);
+        for own in mission_view::all() {
+            own.gathered(&mut m, &all);
         }
-        // The Calendar on another day than today, from the feed's days.
-        if let Some(date) = m.calendar_day.clone() {
-            let now_z = util::local_now();
-            match crate::day::calendar::other_day_view(
-                &self.part_mut::<crate::day::Day>().feed,
-                &date,
-                &now_z,
-            ) {
-                Ok(data) if date != util::ymd(&now_z) => {
-                    if let Some(v) = all.iter_mut().find(|v| v.id == ViewId::CALENDAR) {
-                        v.loaded = true;
-                        v.data = data;
-                    }
-                }
-                _ => m.calendar_day = None,
+        // What a view shows this client of its own (the Calendar on
+        // another day than today).
+        for v in all.iter_mut() {
+            if let Some(own) = mission_view::of(v.id) {
+                own.for_client(self, &mut m, v);
             }
         }
         // A picker lists every repository's rows, whatever the map folds.
@@ -1420,54 +779,21 @@ impl Server {
         } else {
             m.folds.clone()
         };
-        // M-j's picker with a filter finds tabs by what their panes show
-        // too: what the search for this text found, or while it runs, what
-        // the last one found that still holds it.
-        let panes_searched = searches_panes(&m, &text).then(|| match &m.panes_found {
-            Some((was, found)) if *was == text => found.clone(),
-            Some((_, found)) => super::pane_search::narrowed(found, &text),
-            None => std::collections::HashMap::new(),
-        });
         let views: Vec<View> = all
             .iter()
             .map(|v| {
-                if let Some(found) = panes_searched.as_ref().filter(|_| v.id == ViewId::WORK_MAP) {
-                    let mut shown = views::shown(v, "", m.scope, &folds);
-                    shown.data.items = super::pane_search::found_items(&v.data.items, &text, found);
+                let own = mission_view::of(v.id);
+                if let Some(shown) = own.and_then(|own| own.filtered(&m, v, &text, &folds)) {
                     return shown;
                 }
                 let filtered = !gridded || focused_id.as_ref() == Some(&v.id);
                 views::shown(v, if filtered { &text } else { "" }, m.scope, &folds)
             })
             .map(|mut v| {
-                // M-j's picker lists rows to pick, with no repository's
-                // heading for Enter to land on.
-                if m.picker && v.id == ViewId::WORK_MAP {
-                    v.data.items.retain(|i| !views::is_repo_heading(i));
-                }
                 if let Some(own) = mission_view::of(v.id) {
                     own.order(&m, &mut v.data.items);
                 }
-                if v.id == ViewId::REOPEN {
-                    // A filter shows the merged worktrees it matches, as
-                    // the Work map unfolded its matches while filtering.
-                    let merged = m.folds.merged_open.contains(REOPEN_MERGED) || !text.is_empty();
-                    crate::usage::reopen::fold_merged(&mut v.data.items, merged);
-                    crate::usage::reopen::keep(&mut v.data.items, m.reopen_kind);
-                    // M-o's picker lists rows to pick, with no day's
-                    // heading for Enter to land on.
-                    if m.picker {
-                        v.data.items.retain(|i| !views::is_header(i));
-                    }
-                }
-                // The Slack board lists its messages by section, so each
-                // section's are together, oldest to newest.
-                if v.id == ViewId::SLACK {
-                    super::slack_board::in_order(
-                        &mut v.data.items,
-                        settings::is_on(settings::Key::SLACK_THREADS),
-                    );
-                }
+
                 v
             })
             .collect();
@@ -1479,37 +805,12 @@ impl Server {
         // CI by whether their checks fail, run or pass, Resources by each
         // tab's CPU or memory, Usage its tabs by their spend, Reminders by
         // their time, Landing its waiters by their place in the queue, and
-        // Reopen its rows by when, the past sessions arriving after the
-        // closings, so a stage, a check, a reading, a reminder, J and K or a
-        // row coming in moves them: the cursor follows the chosen one. So
-        // does the Slack board, whose conversations move up as new messages
-        // come and which shows only the chosen one's section.
-        let typing_filter = m.filter.as_ref().is_some_and(|f| f.is_open());
-        let follows = |id: &ViewId| {
-            mission_view::of(*id).is_some_and(|own| own.follows_chosen())
-                || matches!(
-                *id,
-                ViewId::AUTOPILOT
-                    | ViewId::CI
-                    | ViewId::USAGE
-                    | ViewId::REMINDERS
-                    | ViewId::LANDING
-                    | ViewId::REOPEN
-            ) || *id == ViewId::SLACK
-                // By source, a new notification reorders the sources: the
-                // cursor stays on its heading or its notification.
-                // (Not while its filter is typed, each letter of which
-                // starts the list again from the first row it finds.)
-                || *id == ViewId::NOTIFICATIONS
-                    && settings::is_on(settings::Key::NOTICES_GROUPED)
-                    && !typing_filter
-        };
-        // The Reminders view's chosen reminder, moved to another day, takes
-        // the chosen day with it.
-        let reminder_chosen = on_reminders(&m)
-            && m.current()
-                .and_then(|v| super::reminders::chosen(&m, v))
-                .is_some_and(|i| i as isize == m.cursor);
+        // Reopen its rows by when, so a row coming in moves them: the cursor
+        // follows the chosen one (`MissionView::follows_chosen`).
+        let follows = |id: &ViewId| mission_view::of(*id).is_some_and(|own| own.follows_chosen(&m));
+        // What the view in front keeps of the client's choice.
+        let front = m.current().and_then(|v| mission_view::of(v.id));
+        let kept = front.and_then(|own| own.before_prepare(&m));
         let followed = m.current().map(|v| v.id).filter(follows);
         // With which occurrence it is, for a notification kept more than
         // once under one id (`history::occurrence_of`).
@@ -1517,7 +818,9 @@ impl Server {
         // filter just changed: its newest is chosen in the new list.)
         let pilot_chosen = followed
             .as_ref()
-            .filter(|id| !(m.at_top && **id == ViewId::NOTIFICATIONS))
+            .filter(|id| {
+                !(m.at_top && mission_view::of(**id).is_some_and(|own| own.chosen_by_source()))
+            })
             .and_then(|_| m.chosen_item())
             // (Not a heading of a filtered list, which the cursor only
             // stands on once the filter's Esc has put it back at the top.)
@@ -1533,18 +836,16 @@ impl Server {
         // for it once a fold hides its row.
         let chosen_source = pilot_chosen
             .as_ref()
-            .filter(|_| followed == Some(ViewId::NOTIFICATIONS))
+            .filter(|_| {
+                followed
+                    .and_then(mission_view::of)
+                    .is_some_and(|own| own.chosen_by_source())
+            })
             .and_then(|_| m.chosen_item())
             // (Its heading's too, which goes with its last notification.)
             .filter(|i| !super::history::is_part(i))
             .and_then(|i| i.group.clone());
-        // The Slack board's chosen row: its section, and whether it was
-        // that section's newest.
-        let slack_before = m.current().filter(|v| v.id == ViewId::SLACK).and_then(|v| {
-            let items = &v.data.items;
-            super::slack_board::section_key_at(items, m.cursor)
-                .map(|key| (key, super::slack_board::on_newest(items, m.cursor)))
-        });
+
         if let Some(id) = was
             && views.get(m.view.wrapping_sub(1)).map(|v| &v.id) != Some(&id)
         {
@@ -1615,7 +916,7 @@ impl Server {
             slack_pictures: Default::default(),
             slack_emoji: Default::default(),
             reopen_shot: None,
-            slack_work,
+            slack_work: std::mem::take(&mut m.snap.slack_work),
             slack_thread_failed: None,
             slack_files_failed: Default::default(),
             slack_files_kept: Default::default(),
@@ -1628,11 +929,8 @@ impl Server {
         if m.view > m.snap.views.len() {
             m.view = 0;
         }
-        m.keep_landing = m.current().is_some_and(|v| v.id == ViewId::LANDING);
-        m.keep_autopilot = m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT);
         // A view shown at once stays as the one in front does.
-        m.keep_landing |= m.grid_has("landing");
-        m.keep_autopilot |= m.grid_has("autopilot");
+        m.kept = shown_staying(&m);
         let mut chosen_found = false;
         if let Some((id, occurrence)) = pilot_chosen
             && let Some(at) = m
@@ -1679,52 +977,23 @@ impl Server {
             m.cursor = at as isize;
             chosen_found = true;
         }
-        // The Slack board opens its section at the newest row, as Slack
-        // opens a conversation: brought to the front, or opened by name
-        // while in front. A cursor on a section's newest row follows a new
-        // message landing below it, and one whose row went (dismissed)
-        // stays in its section, on its newest, or, with the section gone,
-        // goes to the newest of the one now in its place. Rows arriving
-        // where there were none open it too.
-        let slack_to = m.current().filter(|v| v.id == ViewId::SLACK).and_then(|v| {
-            let items = &v.data.items;
-            let opened = m.slack_fresh || !m.slack_was_shown;
-            match &slack_before {
-                _ if opened => Some(super::slack_board::section_step(items, m.cursor, 0)),
-                None => Some(super::slack_board::section_step(items, m.cursor, 0)),
-                // An older row gone leaves the cursor on the row after it,
-                // in the same section.
-                Some((key, newest)) if *newest || !chosen_found => {
-                    match super::slack_board::newest_in(items, key) {
-                        Some(at) if *newest => Some(at),
-                        Some(_) => None,
-                        // The last section gone: the one now last.
-                        None => Some(super::slack_board::section_step(
-                            items,
-                            m.cursor.min(items.len() as isize - 1),
-                            0,
-                        )),
-                    }
-                }
-                _ => None,
-            }
-        });
-        if m.current().is_some_and(|v| v.id == ViewId::SLACK) {
-            m.slack_fresh = false;
-        }
-        if let Some(to) = slack_to {
-            m.cursor = to;
-        }
+        let front = m.current().and_then(|v| mission_view::of(v.id));
+        let follow = front.is_some_and(|own| own.after_prepare(&mut m, kept, chosen_found));
+        m.fresh = None;
         m.settle_grid();
         fit_cursor(&mut m);
-        if reminder_chosen {
-            follow_reminder(&mut m);
+        if follow && let Some(own) = front {
+            own.chosen_moved(&mut m);
         }
-        self.calendar_extras(&mut m);
-        self.inbox_extras(&mut m);
-        self.slack_board_extras(&mut m);
-        self.reopen_extras(&mut m);
-        self.search_panes(client, &mut m, &text);
+        if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+            own.extras(self, &mut m);
+        }
+
+        let after: Vec<mission_view::Then> = mission_view::all()
+            .iter()
+            .filter_map(|own| own.every_prepare(self, client, &mut m))
+            .collect();
+
         m.taken_at = Some(self.mission.changes);
         // The view brought to the front: counted, and its source told.
         let now_view = m.current().map(|v| (v.id, base_title(v)));
@@ -1746,17 +1015,11 @@ impl Server {
             .map(|v| v.id)
             .collect();
         let picker = m.picker;
-        // Slack is left once it shows neither in front nor beside it, the
-        // focus moving between views shown at once leaving nothing.
-        let slack_now = title == "Slack" || m.grid_has("slack");
-        let slack_left = std::mem::replace(&mut m.slack_was_shown, slack_now) && !slack_now;
-        let slack_seen = m.slack_seen();
-        if slack_left {
-            m.slack_viewed = None;
-        }
         self.put_mission(client, m);
-        if slack_left {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, slack_seen));
+        // What a view does once the client's snapshot is taken, so a change
+        // it makes is taken up at the next draw.
+        for then in after {
+            then(self);
         }
         if came.as_deref() != Some(&title) {
             if !picker {
@@ -1774,17 +1037,8 @@ impl Server {
         // closings whenever mission control is open, for its count on the
         // bar, its past sessions only while it shows (below) or M-o's
         // picker lists it.
-        if settings::is_on(settings::Key::VIEW_REOPEN) || picker {
-            self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Reopen));
-        }
-        if picker
-            && now_view
-                .as_ref()
-                .is_some_and(|(id, _)| *id == ViewId::REOPEN)
-        {
-            self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
-            self.mission_worktrees(false);
-            self.mission_revived(false);
+        for own in mission_view::all() {
+            own.while_open(self, picker);
         }
         // A view shown beside the one in front is kept up to date as it is.
         let mut shown_ids = grid_ids;
@@ -1796,24 +1050,6 @@ impl Server {
         for id in shown_ids {
             match id {
                 id if let Some(own) = mission_view::of(id) => own.while_shown(self),
-                ViewId::USAGE => {
-                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_view(ctx, ViewKind::Usage))
-                }
-                ViewId::KEYS => {
-                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_key_counts(ctx))
-                }
-                ViewId::REOPEN => {
-                    self.with(|p: &mut crate::usage::Usage, ctx| p.want_past_sessions(ctx));
-                    self.mission_worktrees(false);
-                    self.mission_revived(false);
-                }
-                ViewId::SLACK if settings::is_on(settings::Key::SLACK_BACKGROUND) => {
-                    self.part_mut::<crate::day::Day>().connector_shown("Slack")
-                }
-                ViewId::WORK_MAP => {
-                    self.mission_worktrees(false);
-                    self.mission_revived(false);
-                }
                 _ => {}
             }
         }
@@ -1824,23 +1060,8 @@ impl Server {
 
     /// Going to a view asks its source again, as the daemon's `cameTo` did.
     fn mission_came_to(&mut self, id: &ViewId) {
-        match *id {
-            ViewId::INBOX => self.came_to_view(crate::sources::INBOX),
-            ViewId::CI => self.came_to_view(crate::sources::CI),
-            ViewId::LANDING => self.came_to_view(crate::sources::LANDING),
-            ViewId::CALENDAR => self.with(|p: &mut crate::day::Day, ctx| p.calendar_opened(ctx)),
-            ViewId::SETTINGS => self.work_out_landing(),
-            ViewId::SLACK => self.with(|p: &mut crate::day::Day, ctx| p.slack_opened(ctx)),
-            ViewId::WORK_MAP => {
-                self.mission_worktrees(true);
-                self.mission_revived(true);
-                self.work_out_landing();
-            }
-            ViewId::REOPEN => {
-                self.mission_worktrees(true);
-                self.mission_revived(true);
-            }
-            _ => {}
+        if let Some(own) = mission_view::of(*id) {
+            own.came_to(self);
         }
     }
 
@@ -1851,11 +1072,8 @@ impl Server {
     pub(crate) fn mission_view_list(
         &mut self,
     ) -> Vec<(views::Group, String, Option<String>, usize)> {
-        let look = NoticeLook {
-            shown: false,
-            ..NoticeLook::every(usize::MAX)
-        };
-        let all = self.mission_views(false, false, false, &look);
+        let look = NoticeLook::counted();
+        let all = self.mission_views(false, &[], &look);
         views::groups(&all)
             .into_iter()
             .flat_map(|(g, held)| held.into_iter().map(move |at| (g, at)))
@@ -1864,9 +1082,8 @@ impl Server {
                 Some(v) => {
                     // Notifications by source: its sources' counts, a folded
                     // one's too.
-                    let rows = (v.id == ViewId::NOTIFICATIONS)
-                        .then(|| super::history::held(&v.data.items))
-                        .flatten()
+                    let rows = mission_view::of(v.id)
+                        .and_then(|own| own.held(v))
                         .unwrap_or_else(|| {
                             v.data.items.iter().filter(|i| !views::is_header(i)).count()
                         });
@@ -1890,17 +1107,14 @@ impl Server {
 
     /// Every view after the tabs, each only while its setting is on (the
     /// Work map for M-j's picker and Reopen for M-o's whatever their
-    /// settings), Landing
-    /// only while something lands or `keep_landing` (the client has it in
-    /// front), Autopilot only while it is on or `keep_autopilot`.
+    /// settings), Landing only while something lands, Autopilot only while
+    /// it is on, but for the views in `kept` (the client has it in front).
     pub(crate) fn mission_views(
         &mut self,
         picker: bool,
-        keep_landing: bool,
-        keep_autopilot: bool,
+        kept: &[ViewId],
         look: &NoticeLook,
     ) -> Vec<View> {
-        let on = settings::is_on;
         let mut out: Vec<View> = Vec::new();
         let view = |id: ViewId, title: &str, data: ViewData, loaded: bool| View {
             id,
@@ -1908,405 +1122,25 @@ impl Server {
             data,
             loaded,
         };
-        if Self::notice_history_on() {
-            let entries = self.notice_history.newest_first();
-            let tz = jiff::tz::TimeZone::system();
-            let today = util::local_now().date();
-            let kind = crate::sidebar::history::Kind::of_key(look.kind);
-            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                super::history::grouped(
-                    look.matches(
-                        entries
-                            .iter()
-                            // Every kind: by source, the headings take the
-                            // kinds' place.
-                            .take(look.most)
-                            .map(|e| {
-                                // A folded source's rows only counted, so
-                                // not copied whole (a filter folds none).
-                                let group = crate::sidebar::notices::group_name(&e.source);
-                                let mut row = if !look.shown && look.text.trim().is_empty()
-                                    || !look.whole && self.mission.notice_folded.contains(group)
-                                {
-                                    super::history::folded_row_of(e)
-                                } else {
-                                    super::history::row_of(e)
-                                };
-                                // One still shown whose words changed since
-                                // it came ranks by the change, as the
-                                // sidebar has it.
-                                let changed = self
-                                    .notice_changed
-                                    .get(&(e.source.clone(), e.id.clone()))
-                                    .and_then(|(_, _, changed)| *changed);
-                                if let Some(changed) = changed
-                                    && e.sidebar == Sidebar::Shown
-                                    && changed > e.at
-                                {
-                                    row.time = Some(changed);
-                                }
-                                row
-                            })
-                            .collect(),
-                    ),
-                    &self.mission.notice_folded,
-                    look.whole,
-                )
-            } else {
-                super::history::rows(&entries, kind, &look.unfolded, today, &tz, look.screenful)
-            };
-            let data = ViewData {
-                items,
-                empty: Some("No notifications in the last two weeks.".into()),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
-        } else if on(settings::Key::SIDEBAR_NOTIFICATIONS) {
-            // One by one, in the order of their kinds, as the sidebar and
-            // the Notifications window have them.
-            let me = &*self;
-            let items: Vec<Item> = me
-                .notice_lists()
-                .into_iter()
-                .flat_map(|(source, items)| {
-                    items.iter().map(move |i| {
-                        let mut item = me.notice_dated(source, i);
-                        item.id = format!("{source}\t{}", i.id);
-                        item
-                    })
-                })
-                .collect();
-            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                super::history::grouped(
-                    look.matches(items),
-                    &self.mission.notice_folded,
-                    look.whole,
-                )
-            } else {
-                items
-            };
-            let data = ViewData {
-                items,
-                empty: Some("No notifications.".into()),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
-        }
-        // The Work map's gathering: M-j's picker lists its open tabs, and
-        // Reopen its worktrees no tab has open.
-        let reopen = on(settings::Key::VIEW_REOPEN) || picker;
-        let map = (picker || reopen).then(|| {
-            let tabs = self.sidebar_all_tabs();
-            let trees: Vec<views::Worktree> =
-                self.mission.worktrees.values().flatten().cloned().collect();
-            let pr_of = |p: &Path| self.sources.untabbed_pr(p).cloned();
-            let facts = views::MapFacts {
-                landings: self.mission.landings.clone(),
-                counts: self.mission.counts.clone(),
-                now_secs: util::now_ms() / 1000,
-            };
-            views::work_map(&tabs, &trees, &self.mission.revived, &pr_of, &facts)
-        });
-        if picker && let Some(items) = &map {
-            let data = ViewData {
-                items: items.clone(),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::WORK_MAP, "Work map", data, true));
-        }
+
+        let asking = mission_view::Asking {
+            picker,
+            kept,
+            look,
+            landing: Default::default(),
+            work_map: Default::default(),
+        };
         for own in mission_view::all() {
-            if let Some(data) = own.data(self) {
+            if let Some(data) = own.data(self, &asking) {
                 let loaded = views::loaded(&data);
                 out.push(view(own.id(), own.title(), data, loaded));
             }
         }
-        if on(settings::Key::VIEW_CALENDAR) {
-            let d = self.part_mut::<crate::day::Day>().calendar.clone();
-            let loaded = views::loaded(&d);
-            out.push(view(ViewId::CALENDAR, "Calendar", d, loaded));
-        }
-        if on(settings::Key::REMINDERS) {
-            let rules = crate::sidebar::model::Rules::now();
-            let data = ViewData {
-                items: super::reminders::items(&self.sidebar_all_tabs(), &rules),
-                empty: Some(super::reminders::EMPTY.into()),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::REMINDERS, "Reminders", data, true));
-        }
-        if on(settings::Key::VIEW_SLACK) {
-            let d = self.part_mut::<crate::day::Day>().slack.clone();
-            let loaded = views::loaded(&d);
-            out.push(view(ViewId::SLACK, "Slack", d, loaded));
-        }
-        // M-o's picker lists it with the view turned off too.
-        if reopen {
-            let mut d = self.part::<crate::usage::Usage>().view(ViewKind::Reopen);
-            d.items.extend(crate::usage::reopen::worktrees(
-                map.as_deref().unwrap_or(&[]),
-            ));
-            // The worktrees a tab has open, with its PR's address.
-            let tabbed: Vec<(PathBuf, Option<String>)> = self
-                .sidebar_all_tabs()
-                .into_iter()
-                .filter_map(|t| {
-                    let path = t.path.as_ref()?;
-                    let tree = self
-                        .mission
-                        .worktrees
-                        .values()
-                        .flatten()
-                        .filter(|w| !w.main && path.starts_with(&w.path))
-                        .max_by_key(|w| w.path.as_os_str().len())?;
-                    let url = settings::is_on(settings::Key::GITHUB)
-                        .then(|| {
-                            let (n, repo) = (self.tab_pr(t.id)?, self.tab_pr_repo(t.id)?);
-                            Some(format!("https://github.com/{repo}/pull/{n}"))
-                        })
-                        .flatten();
-                    Some((tree.path.clone(), url))
-                })
-                .collect();
-            let pr_of = |p: &Path| self.sources.untabbed_pr(p).map(|pr| pr.url.clone());
-            crate::usage::reopen::mark_sessions(&mut d.items, &tabbed, &pr_of);
-            out.push(view(ViewId::REOPEN, "Reopen", d, true));
-        }
-        for (id, name, title) in [
-            (ViewId::PRS, crate::sources::PRS, "PRs"),
-            (ViewId::CI, crate::sources::CI, "CI"),
-            (ViewId::LANDING, crate::sources::LANDING, "Landing"),
-            (ViewId::TICKETS, crate::sources::TICKETS, "Tickets"),
-            (ViewId::INBOX, crate::sources::INBOX, "Inbox"),
-        ] {
-            if id == ViewId::LANDING {
-                let landing = self.landing_view(keep_landing);
-                let landing_items = landing.as_ref().map(|d| d.items.clone());
-                if let Some(d) = landing {
-                    out.push(view(id, title, d, true));
-                }
-                // Autopilot's own view, after Landing.
-                if let Some(items) = self.part::<crate::autopilot::Autopilot>().view(
-                    self,
-                    keep_autopilot,
-                    landing_items.as_deref().unwrap_or(&[]),
-                ) {
-                    let data = ViewData {
-                        items,
-                        at: Some(1),
-                        ..ViewData::default()
-                    };
-                    out.push(view(ViewId::AUTOPILOT, "Autopilot", data, true));
-                }
-                continue;
-            }
-            if let Some(d) = self.sources.view(name) {
-                let mut d = d.clone();
-                if id == ViewId::PRS {
-                    d.items = self.landing_prs(d.items);
-                }
-                if id == ViewId::CI {
-                    d.items = views::ci_sections(&self.ci_with_landing(d.items));
-                }
-                let loaded = views::loaded(&d);
-                out.push(view(id, title, d, loaded));
-            }
-        }
-        if on(ViewKind::Usage.setting()) {
-            let mut d = self.part::<crate::usage::Usage>().view(ViewKind::Usage);
-            d.empty = Some(
-                "No Claude session has reported its usage yet today: each one does as its statusline draws."
-                    .into(),
-            );
-            let loaded = views::loaded(&d);
-            out.push(view(ViewId::USAGE, ViewKind::Usage.title(), d, loaded));
-        }
-        // Every key, from the bindings the server holds (M-/).
-        if on(settings::Key::VIEW_KEYS) {
-            let shown = super::keymap::Shown {
-                github: on(settings::Key::GITHUB),
-                linear: on(settings::Key::LINEAR),
-                easy: on(settings::Key::EASY_KEYS),
-            };
-            let counts = self.part::<crate::usage::Usage>().keys_week();
-            let data = ViewData {
-                items: super::keymap::items(&self.bindings, shown, &counts),
-                head: super::keymap::head(&counts, on(settings::Key::HABITS)),
-                at: Some(1),
-                ..ViewData::default()
-            };
-            out.push(view(ViewId::KEYS, "Keys", data, true));
-        }
-        let own = self.mission_own();
-        let data = ViewData {
-            items: views::settings_items(&own),
-            at: Some(1),
-            ..ViewData::default()
-        };
-        out.push(view(ViewId::SETTINGS, "Settings", data, true));
+
         for p in self.part::<crate::usage::Usage>().plugin_views() {
             out.push(view(ViewId::plugin(&p.name), &p.title, p.data, p.loaded));
         }
         out
-    }
-
-    /// Your own files' Settings rows, each repository's landing first (from
-    /// repos.json), read again at most every `OWN_EVERY`.
-    fn mission_own(&mut self) -> Vec<Item> {
-        if let Some((at, items)) = &self.mission.own
-            && at.elapsed() < OWN_EVERY
-        {
-            return items.clone();
-        }
-        let repos = self
-            .tab_repos()
-            .into_iter()
-            .map(|(r, _)| r)
-            .collect::<Vec<_>>();
-        let mut items = crate::usage::own::landing_items(&repos);
-        items.extend(crate::usage::own::own_items(&crate::usage::own::own_dir()));
-        self.mission.own = Some((Instant::now(), items.clone()));
-        items
-    }
-
-    /// A click on the `n`th after line of the chosen blocked card: to the
-    /// item it names, as that item's choice in the card's menu goes.
-    fn pilot_blocker(&mut self, client: ClientId, n: usize) {
-        let Some(item) = self
-            .mission_mut(client)
-            .and_then(|m| m.chosen_item().cloned())
-        else {
-            return;
-        };
-        let list = self.item_choices(&ViewId::AUTOPILOT, &item, &[]);
-        match super::choices::blocker_act(&item, n, &list) {
-            Some(c) => self.mission_do(client, c.act, &c.label),
-            None => self.say(
-                Some(client),
-                "No tab is working that item and it has no plan to open.",
-            ),
-        }
-    }
-
-    // ── The Work map's sources ──────────────────────────────────────────────
-
-    /// Reads the worktrees of the tabs' repositories again, in the
-    /// background, unless a read is under way or one was made within
-    /// `WORKTREES_EVERY` (`now` asks regardless of the time).
-    pub(crate) fn mission_worktrees(&mut self, now: bool) {
-        if self.mission.worktrees_busy
-            || (!now
-                && self
-                    .mission
-                    .worktrees_at
-                    .is_some_and(|at| at.elapsed() < WORKTREES_EVERY))
-            || tokio::runtime::Handle::try_current().is_err()
-        {
-            return;
-        }
-        let mut mains: Vec<PathBuf> = Vec::new();
-        for tab in self.sidebar_all_tabs() {
-            let Some(path) = tab.path else {
-                continue;
-            };
-            let Some((_, common)) = crate::sources::landing::git_of(&path) else {
-                continue;
-            };
-            let main = if common.file_name().is_some_and(|n| n == ".git") {
-                common.parent().map(Path::to_path_buf)
-            } else {
-                None
-            };
-            if let Some(main) = main.filter(|m| !mains.contains(m)) {
-                mains.push(main);
-            }
-        }
-        self.mission.worktrees_busy = true;
-        self.mission.worktrees_at = Some(Instant::now());
-        let tx = self.tx.clone();
-        // Every repository the map heads: the tabs', and those only worktrees
-        // with no tab are known in.
-        let mut heads = mains.clone();
-        for r in &self.mission.revived {
-            if !r.repo.as_os_str().is_empty() && !heads.contains(&r.repo) {
-                heads.push(r.repo.clone());
-            }
-        }
-        tokio::task::spawn_blocking(move || {
-            let mut found = std::collections::HashMap::new();
-            let mut landings = std::collections::HashMap::new();
-            for main in heads {
-                // How it lands, as repos.json sets it.
-                let lands = crate::repos::lands_known(&main)
-                    .map(|way| format!("lands through a PR, by {}", way.label()));
-                if let Some(lands) = lands {
-                    landings.insert(main, lands);
-                }
-            }
-            for main in mains {
-                let out = util::output_of(
-                    std::process::Command::new("git")
-                        .arg("-C")
-                        .arg(&main)
-                        .args(["worktree", "list", "--porcelain"]),
-                );
-                if let Ok(out) = out {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    // Never someone else's PR, which no Claude is started
-                    // in (src/trust.rs), by its path alone.
-                    let trees = views::parse_worktrees(&main, &text)
-                        .into_iter()
-                        .filter(|w| !crate::trust::in_review_dir(&w.path))
-                        .collect();
-                    found.insert(main.clone(), trees);
-                }
-            }
-            let _ = tx.send(Event::Mission(MissionEvent::Worktrees(found, landings)));
-        });
-    }
-
-    /// Asks for the worktrees no tab is in that are known elsewhere: what
-    /// `switchboard wt-revive --json` prints, one JSON row a line, as the
-    /// daemon read bin/wt-revive. Until that command gives rows, the map
-    /// has the worktrees of the tabs' repositories alone.
-    pub(crate) fn mission_revived(&mut self, now: bool) {
-        if self.mission.revived_busy
-            || (!now
-                && self
-                    .mission
-                    .revived_at
-                    .is_some_and(|at| at.elapsed() < WORKTREES_EVERY))
-            || tokio::runtime::Handle::try_current().is_err()
-        {
-            return;
-        }
-        let Ok(exe) = crate::util::exe() else {
-            return;
-        };
-        self.mission.revived_busy = true;
-        self.mission.revived_at = Some(Instant::now());
-        let tx = self.tx.clone();
-        // A look that fails keeps the rows the last one gave, and one that
-        // hangs is given up (and ended) after REVIVED_TIMEOUT, as the daemon
-        // gave bin/wt-revive 30 seconds, so the next look can start.
-        tokio::spawn(async move {
-            let mut cmd = tokio::process::Command::new(exe);
-            cmd.arg("wt-revive").arg("--json").arg(paths::home());
-            let rows: Option<Vec<views::Revived>> =
-                crate::util::run_async(&mut cmd, Some(REVIVED_TIMEOUT))
-                    .await
-                    .ok()
-                    .map(|o| {
-                        String::from_utf8_lossy(&o.stdout)
-                            .lines()
-                            .filter_map(|l| serde_json::from_str(l).ok())
-                            .collect()
-                    });
-            let _ = tx.send(Event::Mission(MissionEvent::Revived(rows)));
-        });
     }
 
     // ── Timers and events ───────────────────────────────────────────────────
@@ -2421,35 +1255,10 @@ impl Server {
                 ticket,
                 value,
                 last,
-            } => {
-                if last {
-                    self.mission.inbox_ticket_busy = false;
-                    // A notification chosen meanwhile, whose read waited on
-                    // this one, is asked for as the snapshot is taken again.
-                    self.mission_changed();
-                    self.mission_redraw();
-                }
-                // A failed read keeps the copy it had, but not an earlier
-                // failure, which the latest replaces.
-                let failed = value.as_ref().is_some_and(|v| v.get("error").is_some());
-                let kept = failed
-                    && self
-                        .mission
-                        .inbox_tickets
-                        .get(&ticket)
-                        .is_some_and(|t| t.get("error").is_none());
-                if let Some(value) = value.filter(|_| !kept)
-                    && self.mission.inbox_tickets.get(&ticket) != Some(&value)
-                {
-                    self.mission.inbox_tickets.insert(ticket, value);
-                    self.mission_changed();
-                    self.mission_redraw();
-                }
+            } => super::inbox_view::ticket_read(self, ticket, value, last),
+            MissionEvent::InboxRead { id, error } => {
+                super::inbox_view::marked_read(self, id, error)
             }
-            MissionEvent::InboxRead { id, error } => match error {
-                None => self.inbox_dropped(&id),
-                Some(why) => self.say(None, &format!("Couldn't mark it read in Linear: {why}")),
-            },
             MissionEvent::CalendarNotes(id, lines) => {
                 self.mission.calendar_notes_busy = false;
                 let changed = self
@@ -2479,16 +1288,7 @@ impl Server {
                 client,
                 text,
                 found,
-            } => {
-                if let Some(c) = self.clients.get_mut(&client) {
-                    c.dirty = true;
-                }
-                if let Some(m) = self.mission_mut(client) {
-                    m.panes_searching = None;
-                    m.panes_found = Some((text, found));
-                    m.taken_at = None;
-                }
-            }
+            } => super::work_map_view::panes_searched(self, client, text, found),
             MissionEvent::Counted(tree, counts) => {
                 self.mission.counting = None;
                 self.mission.counts.insert(tree, counts);
@@ -2656,21 +1456,11 @@ impl Server {
         };
         // Any key puts out what the mouse lit.
         m.hover = None;
-        // A key pressed with the Calendar view in front, whole and on
-        // today, is the calendar looked at: what it shows is seen.
-        // Its cell among several views leaves events out, so isn't the
-        // whole day looked at.
-        let looked = m.current().is_some_and(|v| v.id == ViewId::CALENDAR)
-            && m.grid.is_none()
-            && m.calendar_day.is_none()
-            && m.filter.as_ref().is_none_or(|f| f.typed().is_empty())
-            && settings::is_on(settings::Key::CALENDAR_CHANGES)
-            && self.notices.contains_key("calendar");
-        if looked {
-            self.with(|p: &mut crate::day::Day, ctx| p.calendar_looked_at(ctx));
+        if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+            own.keyed(self, &m);
         }
         let view = m.view;
-        let only_moving = !looked && only_moves(&m, key);
+        let only_moving = only_moves(&m, key);
         // A key that leaves the view and its cursor where they were (its
         // menu, the keys' help) leaves its newest still to be chosen.
         let (cursor, waiting) = (m.cursor, m.at_top);
@@ -2881,8 +1671,10 @@ impl Server {
                 show_view(m, v);
                 return;
             }
-            Some(Focus::Kind(key)) if press && notice_board(m) => {
-                choose_kind(m, key);
+            Some(Focus::Kind(key)) if press && key <= own_keycaps(m) => {
+                if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                    own.press_keycap(m, key);
+                }
                 return;
             }
             Some(Focus::Filter) if press => k = Key::new(KeyCode::Char('/'), Mods::NONE),
@@ -2931,10 +1723,11 @@ impl Server {
             );
             return;
         }
-        // Space changes a setting, as Enter does.
         if k.code == KeyCode::Char(' ')
             && plain(&k)
-            && m.current().is_some_and(|v| v.id == ViewId::SETTINGS)
+            && m.current()
+                .and_then(|v| mission_view::of(v.id))
+                .is_some_and(|own| own.space_is_enter())
         {
             k = Key::new(KeyCode::Enter, Mods::NONE);
         }
@@ -2946,19 +1739,10 @@ impl Server {
         if alone_key(m, k) {
             return;
         }
-        if self.reminders_key(client, m, k) || self.own_key(client, m, k) || ci_key(m, k) {
+        if self.own_key(client, m, k) {
             return;
         }
-        if keys_board_key(m, k) || self.inbox_key(client, m, k) {
-            return;
-        }
-        if Self::slack_board_key(m, k) {
-            return;
-        }
-        if let Some(by) = calendar_key(m, k) {
-            self.calendar_day_step(client, m, by);
-            return;
-        }
+
         let count = match m.current() {
             Some(v) => v.data.items.len(),
             None => m.order().len(),
@@ -3009,13 +1793,8 @@ impl Server {
             KeyCode::Esc if m.filter.is_some() => {
                 // Esc clears a filter before it closes mission control.
                 m.filter = None;
-                // The Notifications view by source from its top again, on
-                // its first notification, as a filter's edit leaves it.
-                if m.snap.notices_grouped
-                    && m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
-                {
-                    m.cursor = 0;
-                    m.at_top = true;
+                if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                    own.filter_cleared(m);
                 }
             }
             KeyCode::Esc => self.mission_close_from(client, m),
@@ -3031,21 +1810,10 @@ impl Server {
                 }
             }
             KeyCode::Char('v') if none => m.jump = Some(Jump::default()),
-            KeyCode::Enter if notice_history_here(m) => self.notice_enter(client, m),
+
             // The shelf folded to its labels opens on one, and
             // Other repos on its own.
-            KeyCode::Enter if shelf_label_chosen(m) || repos_label_chosen(m) => {
-                // The cursor stays on the label's first tab as the rest
-                // of the group comes out around it.
-                let chosen = chosen_tab(m);
-                // On a narrow screen Other repos is folded with the shelf
-                // too, so its label opens both.
-                m.other_repos_open |= repos_label_chosen(m);
-                m.shelf_open |= shelf_label_chosen(m);
-                if let Some(at) = chosen.and_then(|t| m.order().iter().position(|x| *x == t)) {
-                    m.cursor = at as isize;
-                }
-            }
+            KeyCode::Enter if super::tabs_view::open_label(m) => {}
             KeyCode::Enter => self.mission_enter(client, m),
             KeyCode::Char(c @ '1'..='9') if none && m.view == 0 => {
                 let n = c.to_digit(10).unwrap_or(0) as usize;
@@ -3061,294 +1829,6 @@ impl Server {
         }
     }
 
-    /// The Inbox board's own key: Enter its menu, marking it read. True
-    /// when it took the key.
-    fn inbox_key(&mut self, client: ClientId, m: &mut Mission, k: Key) -> bool {
-        if !m.current().is_some_and(inbox_board::shown) {
-            return false;
-        }
-        let Some(item) = m.chosen_item().cloned() else {
-            return false;
-        };
-        if k.code != KeyCode::Enter {
-            return false;
-        }
-        self.inbox_enter(client, item);
-        true
-    }
-
-    /// `h` and `l` in the Calendar: the day before or after the one shown,
-    /// from the feed's days; past them, or with /today's day alone, says
-    /// why not.
-    /// The Slack board's own keys: `h` and `l` move the focus between the
-    /// sections, the messages and the thread, as `C-w` and a direction do
-    /// (with the sections folded into a line, or Settings' `ctrl_w_panes`
-    /// off, they change the section);
-    /// `j` and `k` in the messages stay within the section; `i` (or Esc)
-    /// shows or hides the thread in the list's place on a screen too
-    /// narrow for both. Enter opens the message's menu, as in every view,
-    /// which plays its video or shows its picture. True when it took the
-    /// key.
-    fn slack_board_key(m: &mut Mission, k: Key) -> bool {
-        let shown = m.current().is_some_and(super::render::slack_board_shown);
-        let step = nav::step(k);
-        if !shown || !(plain(&k) || k.code == KeyCode::Enter || step.is_some()) {
-            return false;
-        }
-        // With the sections folded into a line, or no panes to move
-        // between (Settings' `ctrl_w_panes` off), h and l change the
-        // section.
-        let folded =
-            !super::slack_board::column(m.laid().0 as usize) || !m.panes().contains(&Pane::Panel);
-        if let Some(by) = step.and_then(Move::cols) {
-            if folded {
-                if let Some(v) = m.current() {
-                    m.cursor = super::slack_board::section_step(&v.data.items, m.cursor, by);
-                }
-            } else {
-                let panes = m.panes();
-                let at = panes.iter().position(|p| *p == m.pane_now()).unwrap_or(0);
-                if let Some(to) = at.checked_add_signed(by).and_then(|i| panes.get(i)) {
-                    m.pane = Some((m.view, *to));
-                }
-            }
-            if m.focus.is_some() {
-                m.focus = Some(Focus::Item);
-            }
-            return true;
-        }
-        if let Some(by) = step.and_then(Move::rows)
-            && m.pane_now() == Pane::List
-        {
-            if let Some(v) = m.current() {
-                m.cursor = super::slack_board::row_step(&v.data.items, m.cursor, by);
-            }
-            if m.focus.is_some() {
-                m.focus = Some(Focus::Item);
-            }
-            return true;
-        }
-        false
-    }
-
-    /// The chosen Slack message's video played or picture shown with Quick
-    /// Look: the one clicked in its thread (`slack_clicked`), else, picked
-    /// again from its menu, the thread's next after the one shown last, so
-    /// each is reached from the keyboard too. Threads and pictures turned
-    /// off in Settings show nothing.
-    fn slack_play(&mut self, client: ClientId, m: &mut Mission, item: Option<Item>) {
-        let clicked = m.slack_clicked.take();
-        if !settings::is_on(settings::Key::SLACK_THREADS) {
-            return;
-        }
-        let Some(item) = item.or_else(|| m.chosen_item().cloned()) else {
-            return;
-        };
-        let (files, clicked) = self
-            .part::<crate::day::Day>()
-            .slack_playable(&item, clicked);
-        if files.is_empty() {
-            self.say(
-                Some(client),
-                "No picture or video of it is on this computer yet: they are read once its thread is.",
-            );
-            return;
-        }
-        let at = match (&clicked, &m.slack_shown) {
-            (Some(id), _) => files.iter().position(|f| f.0 == *id),
-            (None, Some((shown_on, id))) if *shown_on == item.id => files
-                .iter()
-                .position(|f| f.0 == *id)
-                .map(|i| (i + 1) % files.len()),
-            _ => None,
-        }
-        .unwrap_or(0);
-        let (id, name, file, video) = files[at].clone();
-        m.slack_shown = Some((item.id.clone(), id.clone()));
-        // Quick Look alone, never the app its type names: the file is
-        // whatever a message's sender uploaded. One it couldn't show is
-        // said (`MissionEvent::SlackUnshown`) and logged, since the choice was already
-        // told it would show.
-        let doing = if video { "Playing" } else { "Showing" };
-        let note = if files.len() > 1 {
-            format!(
-                "{doing} {name} ({} of {}): its menu again for the next.",
-                at + 1,
-                files.len()
-            )
-        } else {
-            format!("{doing} {name}.")
-        };
-        // The name is its sender's: in the failure and the log without
-        // control characters and cut short, so it stays on its line and a
-        // box wraps it.
-        let shown: String = name.chars().filter(|c| !c.is_control()).collect();
-        let shown = crate::ui::draw::cut(&shown, 60);
-        let (tx, row, over) = (self.tx.clone(), item.id.clone(), note.clone());
-        self.mission.slack_launches += 1;
-        let launch = self.mission.slack_launches;
-        m.slack_launch = launch;
-        tokio::task::spawn_blocking(move || {
-            if let Err(why) = crate::platform::preview(&file) {
-                eprintln!(
-                    "switchboard server: Slack file {id} chosen from {row}: showing {shown}: {why:#}"
-                );
-                let _ = tx.send(Event::Mission(MissionEvent::SlackUnshown {
-                    client,
-                    launch,
-                    over,
-                    text: format!("Couldn't show {shown}: {why:#}"),
-                }));
-            }
-        });
-        m.note = Some(note);
-    }
-
-    /// Runs `slack_play` once mission control is back in its overlay (a
-    /// pick from a message's menu, `item`, or a click on a picture of the
-    /// chosen one); from the Notifications window, with no mission control,
-    /// on a mission of its own, what it did said in a box.
-    fn slack_play_now(&mut self, client: ClientId, item: Option<Item>) {
-        let (mut m, open) = match self.take_mission(client) {
-            Some(m) => (m, true),
-            None => {
-                let mut m = Mission::new();
-                m.slack_shown = self.mission.slack_shown.get(&client).cloned();
-                (m, false)
-            }
-        };
-        self.slack_play(client, &mut m, item);
-        if open {
-            self.put_mission(client, m);
-            self.mission_redraw();
-        } else {
-            if let Some(shown) = m.slack_shown {
-                self.mission.slack_shown.insert(client, shown);
-            }
-            if let Some(note) = m.note {
-                self.say(Some(client), &note);
-            }
-        }
-    }
-
-    fn calendar_day_step(&mut self, client: ClientId, m: &mut Mission, by: i64) {
-        let now = util::local_now();
-        match calendar_step(
-            &self.part_mut::<crate::day::Day>().feed,
-            m.calendar_day.as_deref(),
-            by,
-            &now,
-        ) {
-            Ok(day) => {
-                m.calendar_day = day;
-                m.cursor = 0;
-                m.side = None;
-                // A keycap's focus was for the event left behind.
-                if matches!(m.focus, Some(Focus::Key(_))) {
-                    m.focus = Some(Focus::Item);
-                }
-            }
-            Err(why) => self.say(Some(client), &why),
-        }
-    }
-
-    /// Counts, in the background, the branch of Reopen's chosen worktree
-    /// against its default branch and its upstream, for its commits' chip
-    /// and its pane: only with Reopen in front, once
-    /// for each commit it is at (read from git's files, so moving back to
-    /// a row counted starts nothing), one count at a time, so the cursor
-    /// running down the rows counts the one it settles on.
-    fn work_map_count(&mut self, client: ClientId) {
-        if self.mission.counting.is_some() || tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        let Some(m) = self
-            .clients
-            .get(&client)
-            .and_then(|c| c.overlays.find::<Mission>())
-        else {
-            return;
-        };
-        if m.current().is_none_or(|v| v.id != ViewId::REOPEN) {
-            return;
-        }
-        let Some(tree) = m
-            .chosen_item()
-            .filter(|i| crate::usage::reopen::kind_of(i) == crate::usage::reopen::WORKTREE)
-            .and_then(crate::usage::reopen::dir_of)
-            .map(Path::to_path_buf)
-        else {
-            return;
-        };
-        let Some(head) = crate::tabs::git::head_commit(&tree) else {
-            return;
-        };
-        let upstream_at = |r: &str| watched_at(&tree, r);
-        if !views::needs_count(&self.mission.counts, &tree, &head, &upstream_at) {
-            return;
-        }
-        self.mission.counting = Some(tree.clone());
-        let tx = self.tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let counts = count_branch(&tree, head);
-            let _ = tx.send(Event::Mission(MissionEvent::Counted(tree, counts)));
-        });
-    }
-
-    /// Searches what the open tabs' panes show for M-j's picker's filter
-    /// (`tab_search_panes`), off the server's task: each pane's screen and
-    /// the last `tab_search_lines` of its scrollback copied as plain lines
-    /// (a pane parked behind a tool left out),
-    /// a copy kept while its pane's output stands. One search runs at a
-    /// time; the filter typed on while it runs is searched for once it
-    /// answers.
-    fn search_panes(&mut self, client: ClientId, m: &mut Mission, text: &str) {
-        if !searches_panes(m, text) {
-            m.panes_found = None;
-            m.pane_copies.clear();
-            return;
-        }
-        let searched = m.panes_found.as_ref().is_some_and(|(was, _)| was == text);
-        if searched || m.panes_searching.is_some() {
-            return;
-        }
-        if tokio::runtime::Handle::try_current().is_err() {
-            return;
-        }
-        let lines = super::pane_search::lines_setting(
-            settings::cached(settings::Key::TAB_SEARCH_LINES).as_ref(),
-        );
-        let mut copies = Vec::new();
-        let mut kept = std::collections::HashMap::new();
-        for (id, slot) in self.searchable_panes() {
-            let version = slot.pane.version();
-            let copied = match m.pane_copies.get(&id) {
-                Some((v, n, copy)) if *v == version && *n == lines => copy.clone(),
-                _ => {
-                    std::sync::Arc::new(slot.pane.text(lines).lines().map(str::to_string).collect())
-                }
-            };
-            kept.insert(id, (version, lines, copied.clone()));
-            copies.push(super::pane_search::Copied {
-                tab: slot.tab,
-                pane: id,
-                lines: copied,
-            });
-        }
-        m.pane_copies = kept;
-        m.panes_searching = Some(text.to_string());
-        let text = text.to_string();
-        let tx = self.tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let found = super::pane_search::search(&copies, &text);
-            let _ = tx.send(Event::Mission(MissionEvent::PanesSearched {
-                client,
-                text,
-                found,
-            }));
-        });
-    }
-
     /// The panes a search of what the tabs show reads (M-j's picker, M-F's
     /// Tabs): every open tab's, but one parked behind a tool in its place
     /// (M-d's diff), which can't be shown at its match.
@@ -3361,14 +1841,14 @@ impl Server {
     }
 
     /// Closes mission control from inside a key's handling, where its state
-    /// is out of its overlay: Slack's view left is seen.
+    /// is out of its overlay: what each view does as it is left is done
+    /// from the state here.
     fn mission_close_from(&mut self, client: ClientId, m: &Mission) {
         // Its state is out of the overlay, so the view on the screen is
         // read here.
         self.settle_view_left(client, m.walk_unsettled().then(|| m.view_shown()));
-        // Shown among several views, it was looked at too.
-        if m.came.as_deref() == Some("Slack") || m.grid_has("slack") {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_left(ctx, m.slack_seen()));
+        for then in left(m) {
+            then(self);
         }
         self.mission_close(client);
     }
@@ -3603,14 +2083,23 @@ impl Server {
                 self.mission_prepare(client);
                 self.mission_dirty(client);
             }
-            Then::SlackPlay => self.slack_play_now(client, None),
-            // A blocked card's after line on the Autopilot board.
-            Then::Part(n) => {
-                let on_autopilot = self
+            Then::Picture => {
+                let own = self
                     .mission_mut(client)
-                    .is_some_and(|m| m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT));
-                if on_autopilot {
-                    self.pilot_blocker(client, n);
+                    .and_then(|m| m.current())
+                    .and_then(|v| mission_view::of(v.id));
+                if let Some(own) = own {
+                    own.picture_clicked(self, client);
+                }
+            }
+            // Part `n` of the chosen row (a blocked card's after line).
+            Then::Part(n) => {
+                let own = self
+                    .mission_mut(client)
+                    .and_then(|m| m.current())
+                    .and_then(|v| mission_view::of(v.id));
+                if let Some(own) = own {
+                    own.part_clicked(self, client, n);
                 }
             }
         }
@@ -3859,9 +2348,9 @@ impl Server {
                 more: prompt.more.clone(),
                 ..Default::default()
             };
-            super::render::ask_fits(tab, Some(&shown))
+            super::tab_card::ask_fits(tab, Some(&shown))
         } else {
-            super::render::ask_whole(tab, None)
+            super::tab_card::ask_whole(tab, None)
         };
         if prompt.multi || !whole {
             return Vec::new();
@@ -3889,81 +2378,32 @@ impl Server {
             .collect()
     }
 
-    fn mission_enter(&mut self, client: ClientId, m: &mut Mission) {
+    pub(crate) fn mission_enter(&mut self, client: ClientId, m: &mut Mission) {
         let Some(view) = m.current().cloned() else {
-            if m.cursor < 0 && m.snap.pilot.is_some() {
-                self.autopilot_menu(client);
-                return;
-            }
-            let order = m.order();
-            let Some(tab) = usize::try_from(m.cursor)
-                .ok()
-                .and_then(|i| order.get(i))
-                .and_then(|id| m.snap.tabs.iter().find(|t| t.id == *id))
-                .cloned()
-            else {
-                return;
-            };
-            // Only a card has a screen to show in its place: a line on
-            // the shelf has none.
-            let screen = (!super::render::on_shelf_tab(&tab, &m.snap.rules))
-                .then(|| m.card_screen == Some((tab.id, m.cursor)));
-            self.tab_menu(client, &tab, screen, TabMenuFrom::Mission);
+            super::tabs_view::enter(self, client, m);
             return;
         };
         let Some(item) = m.chosen_item().cloned() else {
             return;
         };
-        // A reminder's menu is its tab's, as its card's is.
-        if m.current().is_some_and(|v| v.id == ViewId::REMINDERS)
-            && let Target::Tab(id) = item.target
-            && let Some(tab) = self.sidebar_all_tabs().into_iter().find(|t| t.id == id)
-        {
-            self.tab_menu(client, &tab, None, TabMenuFrom::Mission);
-            return;
-        }
-        // Autopilot's view's heading opens its menu.
-        if view.id == ViewId::AUTOPILOT && item.id == crate::autopilot::view::HEADING {
-            self.autopilot_menu(client);
-            return;
-        }
-        if view.id == ViewId::NOTIFICATIONS
-            && let Some(group) = super::history::group_heading(&item)
-        {
-            self.notice_group_menu(client, group, &item);
-            return;
-        }
-        if views::is_header(&item)
-            || (view.id == ViewId::NOTIFICATIONS && super::history::is_part(&item))
+        // What the view does itself (Autopilot's heading opens its menu).
+        if let Some(own) = mission_view::of(view.id)
+            && own.enter(self, client, m, &item)
         {
             return;
         }
-        // An app's own key only says so: a workspace key's menu presses it.
-        if view.id == ViewId::KEYS && super::keymap::press_of(&item).is_none() {
-            self.say(Some(client), &super::keymap::only_there(&item));
+        if views::is_header(&item) {
             return;
         }
-        if view.id == ViewId::USAGE
-            && item.data.get("tab_key").is_some()
-            && !matches!(item.target, Target::Tab(t) if self.tabs.contains_key(&t))
-        {
-            self.say(Some(client), "That tab has closed.");
-            return;
-        }
-        // The CI view's menu is for the failed check chosen under its PR.
-        let item = match m.chosen_check() {
-            Some(n) if view.id == ViewId::CI => with_check(item, n),
-            _ => item,
+        let item = match mission_view::of(view.id) {
+            Some(own) => own.menu_item(m, item),
+            None => item,
         };
-        // The Slack board shows one section at a time, what its item's
-        // menu is opened among.
-        let shown: Vec<Item> = if super::render::slack_board_shown(&view) {
-            slack_shown(m, &view)
-                .into_iter()
-                .map(|i| view.data.items[i].clone())
-                .collect()
-        } else {
-            view.data.items.clone()
+        // What its item's menu is opened among (the Slack board's one
+        // section).
+        let shown = match mission_view::of(view.id) {
+            Some(own) => own.shown(m, &view),
+            None => view.data.items.clone(),
         };
         self.item_menu(client, &view.id, item, &shown);
     }
@@ -3971,29 +2411,29 @@ impl Server {
     /// An item's menu in a view, with what the view shows of the item above
     /// its choices (`choices::item_body`): the one box the Slack view, the
     /// Notifications view and the Notifications window draw for an item.
-    fn item_menu(&mut self, client: ClientId, view: &ViewId, item: Item, shown: &[Item]) {
+    pub(crate) fn item_menu(
+        &mut self,
+        client: ClientId,
+        view: &ViewId,
+        item: Item,
+        shown: &[Item],
+    ) {
         let list = self.item_choices(view, &item, shown);
         if list.is_empty() {
             return;
         }
         let body = choices::item_body(view, &item);
-        // Opened in the Slack view: read in Slack too, while that is on.
-        if *view == ViewId::SLACK {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_item_opened(ctx, &item));
+        let own = mission_view::of(*view);
+        if let Some(own) = own {
+            own.item_opened(self, &item);
         }
         // A Slack message acted on, whatever was picked, is seen.
         let seen = choices::is_slack_message(view, &item);
         // A notification is dismissed after whatever is picked in its menu.
-        let notice = (*view == ViewId::NOTIFICATIONS)
-            .then(|| notice_for(&item, true))
-            .flatten();
-        let title = if *view == ViewId::NOTIFICATIONS {
-            menu_title(&item)
-        } else {
-            item.title.clone()
-        };
+        let notice = own.and_then(|own| own.menu_notice(&item));
+        let title = own.map_or_else(|| item.title.clone(), |own| own.menu_title(&item));
         // A calendar event's choices keep their keys, unshown (board 54).
-        let keyed = *view == ViewId::CALENDAR;
+        let keyed = mission_view::of(*view).is_some_and(|own| own.menu_keyed());
         self.mission_menu(
             client,
             title,
@@ -4045,49 +2485,14 @@ impl Server {
             slack_reply: settings::is_on(settings::Key::SLACK_REPLY),
             shows: &shows,
         };
-        if *view == ViewId::SETTINGS {
-            return self.setting_choices(item);
-        }
-        // A notification's menu dismisses every one the sidebar shows, as
-        // the view's own menu does, whatever the view lists beside it.
-        let notices;
-        let shown = if *view == ViewId::NOTIFICATIONS {
-            notices = self.sidebar_notice_items();
-            &notices[..]
-        } else {
-            shown
-        };
+
+        let among = mission_view::of(*view).and_then(|own| own.menu_among(self, shown));
+        let shown = among.as_deref().unwrap_or(shown);
         let mut list = choices::item_choices(view, item, shown, &ctx);
         // A message with a picture or video in its thread plays it, in the
         // Slack view and in its notification's menu alike, after opening it.
-        let message = match *view {
-            ViewId::SLACK => Some(item.clone()),
-            ViewId::NOTIFICATIONS if choices::is_slack_message(view, item) => {
-                let (source, id) = choices::notice_of(item);
-                let mut own = item.clone();
-                own.id = id;
-                Some(crate::sidebar::notices::as_its_view_has_it(&source, &own))
-            }
-            _ => None,
-        };
-        let playable = message.filter(|m| {
-            settings::is_on(settings::Key::SLACK_THREADS)
-                && !self
-                    .part::<crate::day::Day>()
-                    .slack_playable(m, None)
-                    .0
-                    .is_empty()
-        });
-        if let Some(message) = playable {
-            let at = 1.min(list.len());
-            list.insert(
-                at,
-                Choice {
-                    key: 'p',
-                    label: "Play its video or show its picture".into(),
-                    act: Do::SlackPlay(Box::new(message)),
-                },
-            );
+        if let Some(own) = mission_view::of(*view) {
+            own.menu_more(self, item, &mut list);
         }
         list
     }
@@ -4101,10 +2506,7 @@ impl Server {
         let view = m.current().cloned();
         // What it does over all it shows first, then what it shows.
         let shown: Vec<Item> = match &view {
-            Some(v) if super::render::slack_board_shown(v) => slack_shown(m, v)
-                .into_iter()
-                .map(|i| v.data.items[i].clone())
-                .collect(),
+            Some(v) if let Some(own) = mission_view::of(v.id) => own.shown(m, v),
             Some(v) => v.data.items.clone(),
             None => Vec::new(),
         };
@@ -4116,116 +2518,18 @@ impl Server {
             add(&label, ViewAct::Whole(act));
         }
         if let Some(own) = view.as_ref().and_then(|v| mission_view::of(v.id)) {
-            for (label, act) in own.view_acts(m) {
-                add(label, ViewAct::Own(own.id(), act));
+            for (label, act) in own.view_acts(self, m) {
+                add(&label, ViewAct::Own(own.id(), act));
             }
         }
         match view.as_ref().map(|v| v.id) {
             None => {
-                if m.snap.pilot.is_some() {
-                    add(autopilot_label(), ViewAct::Autopilot);
-                }
-                if m.snap.repo_filter.is_some() {
-                    add("Every repository", ViewAct::EveryRepo);
-                }
-            }
-            Some(ViewId::NOTIFICATIONS) => {
-                use crate::sidebar::history::Kind;
-                add("Dismiss every notification shown", ViewAct::DismissShown);
-                // The view lists only what the sidebar shows, or by source,
-                // whose headings take the kinds' place: no kinds.
-                if m.snap.notice_counts.is_none() || m.snap.notices_grouped {
-                } else {
-                    for key in 1..=7 {
-                        let name = Kind::of_key(key).map_or("All", Kind::name);
-                        let label = if key == 1 {
-                            "Show every kind".to_string()
-                        } else {
-                            format!("Show only {name}")
-                        };
-                        if key != m.notice_kind {
-                            add(&label, ViewAct::Kind(key));
-                        }
-                    }
-                }
-            }
-            Some(ViewId::USAGE) => add(
-                if m.usage_week {
-                    "Show today"
-                } else {
-                    "Show this week"
-                },
-                ViewAct::UsageWeek,
-            ),
-            Some(ViewId::KEYS) => add("Find a key by pressing it", ViewAct::FindKey),
-            Some(ViewId::SETTINGS) => {
-                let (dir, file) = settings_file_of(m.chosen_item());
-                add(
-                    &format!("Open {file} in your editor"),
-                    ViewAct::EditFile(dir, file),
-                );
-            }
-            Some(ViewId::AUTOPILOT) => {
-                use crate::autopilot::Act;
-                add(autopilot_label(), ViewAct::Autopilot);
-                // What changes autopilot as a whole, kept off its cards' menus.
-                let mode = &self.part::<crate::autopilot::Autopilot>().mode;
-                if mode.on {
-                    if mode.paused {
-                        add(crate::autopilot::line::RESUME, ViewAct::Pilot(Act::Resume));
-                    } else {
-                        add(crate::autopilot::line::PAUSE, ViewAct::Pilot(Act::Pause));
-                    }
-                    if mode.land_without_asking {
-                        add("Ask before landing", ViewAct::Pilot(Act::AskBeforeLanding));
-                    } else {
-                        add(
-                            "Land without asking",
-                            ViewAct::Pilot(Act::LandWithoutAsking),
-                        );
-                    }
-                    if mode.hands_free {
-                        add("Ask me again: hands-free off", ViewAct::Pilot(Act::AskMe));
-                    } else if settings::is_on(settings::Key::AUTOPILOT_HANDSFREE) {
-                        add("Hands-free: decide for me", ViewAct::Pilot(Act::HandsFree));
-                    }
-                    if mode.skipped_here().next().is_some() {
-                        add(
-                            "Take the skipped items again",
-                            ViewAct::Pilot(Act::Unskip(None)),
-                        );
-                    }
-                    add("Stop working the note", ViewAct::Pilot(Act::Stop));
-                }
-            }
-            Some(ViewId::CALENDAR) if view.as_ref().is_some_and(|v| v.data.setup.is_none()) => {
-                add("Go to today", ViewAct::Today);
-                add("The day before", ViewAct::Day(-1));
-                add("The day after", ViewAct::Day(1));
-            }
-            Some(ViewId::REMINDERS) if on_reminders(m) => {
-                let day = super::reminders::chosen_day(m);
-                add(
-                    &format!(
-                        "Remind me about a tab on {} {} {}",
-                        remind::short_day(day.weekday()),
-                        remind::short_month(day.month()),
-                        day.day()
-                    ),
-                    ViewAct::RemindOn(day),
-                );
-                add("Go to today", ViewAct::RemindToday);
-            }
-            Some(ViewId::REOPEN) => {
-                use crate::usage::reopen::Kind;
-                for (label, kind) in [
-                    ("Show only tabs", Kind::Tabs),
-                    ("Show only sessions", Kind::Sessions),
-                    ("Show both tabs and sessions", Kind::Both),
-                ] {
-                    if m.reopen_kind != kind {
-                        add(label, ViewAct::ReopenKind(kind));
-                    }
+                for (label, own) in super::tabs_view::view_options(m) {
+                    let act = match own {
+                        super::tabs_view::Own::Autopilot => ViewAct::Autopilot,
+                        super::tabs_view::Own::EveryRepo => ViewAct::EveryRepo,
+                    };
+                    add(label, act);
                 }
             }
             Some(id) if let Some(name) = id.plugin_name() => {
@@ -4239,7 +2543,11 @@ impl Server {
         }
         add("Several views at once…", ViewAct::ViewsAtOnce);
         let title = view.as_ref().map_or("Tabs", views::bar_title).to_string();
-        if view.as_ref().is_none_or(|v| v.id != ViewId::SETTINGS) {
+        let offers = view
+            .as_ref()
+            .and_then(|v| mission_view::of(v.id))
+            .is_none_or(|own| own.offers_its_settings());
+        if offers {
             add("This view's settings", ViewAct::Settings(title.clone()));
         }
         let options: Vec<MenuOption> = list.iter().map(|(l, _)| MenuOption::new(l)).collect();
@@ -4372,93 +2680,17 @@ impl Server {
             .collect()
     }
 
-    /// A menu of one choice over mission control, done as a view's is.
-    fn small_view_menu(&mut self, client: ClientId, title: &str, label: &str, act: ViewAct) {
-        let menu = Menu::new(title.to_string(), vec![MenuOption::new(label)]);
-        self.choose(client, menu, move |server, client, chose| {
-            if chose == Some(0) {
-                server.view_act(client, act);
-            }
-        });
-    }
-
     /// What was picked in a view's menu, done on mission control once it
     /// is back in its overlay.
     fn view_act(&mut self, client: ClientId, act: ViewAct) {
         match act {
-            ViewAct::FindKey => return self.find_key(client),
             ViewAct::Autopilot => return self.autopilot_menu(client),
-            ViewAct::Pilot(act) => return self.mission_do(client, Do::Autopilot(act), ""),
-            ViewAct::EditFile(dir, file) => return self.edit_own_file(client, &dir, &file),
-            ViewAct::RemindOn(day) => return self.remind_on_day(client, day),
+
             ViewAct::Own(id, act) => {
                 if let Some(own) = mission_view::of(id) {
                     own.view_act(self, client, act);
                     self.mission_prepare(client);
                     self.mission_redraw();
-                }
-                return;
-            }
-            ViewAct::DismissGroup(group, opened_on) => {
-                let Some(Do::DismissAll(every_one)) =
-                    choices::dismiss_all(&self.notice_group_shown(&group))
-                else {
-                    self.mission_note(client, format!("Nothing of {group} to dismiss."));
-                    return;
-                };
-                let n = every_one.len();
-                let s = if n == 1 { "" } else { "s" };
-                // What it leaves, a suggestion being put away from its own
-                // menu, so the sidebar's count and the question's agree.
-                let left = self.notice_group_shown(&group).len().saturating_sub(n);
-                let kept = match left {
-                    0 => String::new(),
-                    1 => " Its suggestion stays.".to_string(),
-                    _ => format!(" Its {left} suggestions stay."),
-                };
-                // What was asked about, its words and time too, which a yes
-                // dismisses only while it is still what the source shows;
-                // else it dismisses nothing, so a change is seen first.
-                let asked = self.notice_group_words(&group);
-                // Changed since its menu opened: the menu described others.
-                if asked != opened_on {
-                    self.say(
-                        Some(client),
-                        &format!("{group} changed while its menu was open: nothing dismissed."),
-                    );
-                    return;
-                }
-                self.ask(
-                    client,
-                    Confirm::new(format!("Dismiss {n} notification{s} in {group}?{kept}")),
-                    move |server, client, yes| {
-                        if !yes {
-                            return;
-                        }
-                        // Dismissed as the source holds them now, by what a
-                        // refresh filled in since (a Slack thread's root).
-                        let now = choices::dismiss_all(&server.notice_group_shown(&group));
-                        if let (true, Some(now)) = (server.notice_group_words(&group) == asked, now)
-                        {
-                            server.mission_do(client, now, "");
-                        } else {
-                            // Not what was asked about: nothing dismissed, the
-                            // change left to be seen first.
-                            server.say(
-                                Some(client),
-                                &format!(
-                                    "{group} changed while you were asked: nothing dismissed."
-                                ),
-                            );
-                        }
-                    },
-                );
-                return;
-            }
-            ViewAct::DismissShown => {
-                match choices::dismiss_all(&self.sidebar_notice_items()) {
-                    Some(all) => self.mission_do(client, all, ""),
-                    None => self.mission_note(client, "Nothing in the sidebar to dismiss."),
                 }
                 return;
             }
@@ -4480,43 +2712,7 @@ impl Server {
             return;
         };
         match act {
-            ViewAct::Kind(key) => choose_kind(&mut m, key),
-            ViewAct::UsageWeek => {
-                m.usage_week = !m.usage_week;
-                settle(&mut m);
-            }
-            ViewAct::ReopenKind(kind) => {
-                m.reopen_kind = kind;
-                m.cursor = 0;
-            }
             ViewAct::Alone => toggle_alone(&mut m),
-            ViewAct::Day(by) => self.calendar_day_step(client, &mut m, by),
-            ViewAct::Today => {
-                m.calendar_day = None;
-                m.cursor = 0;
-                m.side = None;
-            }
-            ViewAct::RemindToday => {
-                let today = super::reminders::today(&m);
-                choose_day(&mut m, today);
-            }
-            ViewAct::FoldGroup(group, fold) => {
-                // The cursor stays on its heading, where the view lists it
-                // for every client.
-                if fold {
-                    self.mission.notice_folded.insert(group);
-                } else {
-                    self.mission.notice_folded.remove(&group);
-                }
-                // Every client's view lists it so, each taking its rows
-                // again.
-                self.mission_changed();
-            }
-            ViewAct::Unfold(day) => {
-                // On its first notification, under its heading.
-                m.unfolded.insert(day);
-                m.cursor += 1;
-            }
             ViewAct::ViewsAtOnce => {
                 self.views_at_once(client, &mut m);
             }
@@ -4543,297 +2739,6 @@ impl Server {
         self.mission_redraw();
     }
 
-    /// Mission control on its Notifications view, the cursor on the
-    /// notification `id` of `source` where the view lists it, and its menu
-    /// open over it, as the sidebar leads to it with the Notifications
-    /// window off: nothing picked yet, and never a view that doesn't show it
-    /// (its history lists what the sidebar shows only once written).
-    pub(crate) fn mission_on_notice(&mut self, client: ClientId, source: &str, id: &str) {
-        // Its source unfolded, so the view lists it.
-        if settings::is_on(settings::Key::NOTICES_GROUPED)
-            && self
-                .mission
-                .notice_folded
-                .remove(crate::sidebar::notices::group_name(source))
-        {
-            self.mission_changed();
-        }
-        self.open_mission(client, Opening::View("notifications".into()));
-        let wanted = (source.to_string(), id.to_string());
-        if let Some(m) = self.mission_mut(client)
-            && let Some(at) = m
-                .current()
-                .filter(|v| v.id == ViewId::NOTIFICATIONS)
-                .and_then(|v| {
-                    v.data
-                        .items
-                        .iter()
-                        .position(|i| choices::notice_of(i) == wanted)
-                })
-        {
-            m.cursor = at as isize;
-            m.at_top = false;
-        }
-        self.mission_redraw();
-        // A kind's row names its first notification.
-        let item = self
-            .notices
-            .get(source)
-            .and_then(|items| items.iter().find(|i| i.id == id).or(items.first()))
-            .cloned();
-        if let Some(mut item) = item {
-            item.id = format!("{source}\t{}", item.id);
-            self.notice_menu(client, item);
-        }
-    }
-
-    /// Mission control on its Notifications view, the cursor on a source's
-    /// heading where the view lists it, as the sidebar's line for that
-    /// source leads to it.
-    /// Whether the view lists that source: not one whose notifications the
-    /// history no longer keeps.
-    pub(crate) fn mission_on_notice_group(&mut self, client: ClientId, group: &str) -> bool {
-        self.open_mission(client, Opening::View("notifications".into()));
-        let mut found = false;
-        if let Some(m) = self.mission_mut(client)
-            && let Some(at) = m
-                .current()
-                .filter(|v| v.id == ViewId::NOTIFICATIONS)
-                .and_then(|v| {
-                    v.data
-                        .items
-                        .iter()
-                        .position(|i| super::history::group_heading(i) == Some(group))
-                })
-        {
-            m.cursor = at as isize;
-            m.at_top = false;
-            found = true;
-        }
-        self.mission_redraw();
-        found
-    }
-
-    /// A source's heading's menu in the Notifications view, the view opened
-    /// on it, as a right click on its line in the sidebar opens it; whether
-    /// the view lists that source.
-    pub(crate) fn mission_notice_group_menu(&mut self, client: ClientId, group: &str) -> bool {
-        if !self.mission_on_notice_group(client, group) {
-            return false;
-        }
-        let heading = self
-            .mission_mut(client)
-            .and_then(|m| m.chosen_item().cloned());
-        if let Some(heading) = heading {
-            self.notice_group_menu(client, group, &heading);
-        }
-        true
-    }
-
-    /// A notification's menu, over whatever is in front (the Notifications
-    /// window's Enter), as its row in the Notifications view opens it.
-    /// `item.id` is `<source>\t<id>`, as that view gives it.
-    pub(crate) fn notice_menu(&mut self, client: ClientId, item: Item) {
-        self.item_menu(client, &ViewId::NOTIFICATIONS, item, &[]);
-    }
-
-    /// Enter in the Notifications view's history: on a fold, its day
-    /// unfolded, the cursor on its first notification; on a notification,
-    /// its menu (`notice_menu_choices`), what Enter did before it first.
-    fn notice_enter(&mut self, client: ClientId, m: &mut Mission) {
-        let Some(item) = m.chosen_item().cloned() else {
-            return;
-        };
-        if let Some(group) = super::history::group_heading(&item) {
-            self.notice_group_menu(client, group, &item);
-            return;
-        }
-        if let Some(day) = super::history::fold_of(&item) {
-            self.small_view_menu(
-                client,
-                &item.title,
-                "Show them",
-                ViewAct::Unfold(day.to_string()),
-            );
-            return;
-        }
-        if is_a_notice(&item) {
-            self.notice_entry_menu(client, item);
-        }
-    }
-
-    /// A Notifications view row's menu and the notification it puts away,
-    /// as mission control opens it, for a menu opened with no client (the
-    /// phone): with the history on, a notification's row through
-    /// `notice_menu_choices` and `kept_notice`, none for a fold or a row
-    /// whose service is off; else the notification's own menu, put away
-    /// after what is picked.
-    #[cfg(feature = "phone")]
-    pub(crate) fn notice_row_menu(&self, item: &Item) -> Option<(Vec<Choice>, Notice)> {
-        if !Self::notice_history_on() {
-            let list = self.item_choices(&ViewId::NOTIFICATIONS, item, &[]);
-            return Some((list, notice_for(item, true)));
-        }
-        if !is_a_notice(item) {
-            return None;
-        }
-        let (source, _) = choices::notice_of(item);
-        let service = match source.as_str() {
-            "prs" => Some(settings::Key::GITHUB),
-            "inbox" => Some(settings::Key::LINEAR),
-            _ => None,
-        };
-        if service.is_some_and(|key| !settings::is_on(key)) {
-            return None;
-        }
-        Some((self.notice_menu_choices(item), kept_notice(item)))
-    }
-
-    /// The words and times of what a source's dismissal would dismiss,
-    /// sorted, since the window's order may change meanwhile: a dismissal
-    /// goes ahead only while they are what was shown.
-    fn notice_group_words(&self, group: &str) -> Vec<String> {
-        let mut words: Vec<String> = self
-            .notice_group_shown(group)
-            .into_iter()
-            .filter(|i| choices::dismisses(i).is_some())
-            .map(|i| notice_words(&i))
-            .collect();
-        words.sort();
-        words
-    }
-
-    /// Enter on a source's heading (board 116): folding it first, so Enter
-    /// twice folds it and unfolds it again, then dismissing every one of its
-    /// notifications the sidebar shows, which asks first.
-    fn notice_group_menu(&mut self, client: ClientId, group: &str, heading: &Item) {
-        let count = heading
-            .data
-            .get("count")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
-        let folded = super::history::folded(heading);
-        let shown = self.notice_group_shown(group).len();
-        let fold = if folded {
-            format!("Unfold {group}")
-        } else {
-            format!("Fold {group}")
-        };
-        // Under a filter a heading has no menu, by a key or a click: every
-        // source is listed whole there, and its dismissal would reach the
-        // notifications the filter hides.
-        if super::history::under_filter(heading) {
-            return;
-        }
-        let mut list = vec![(fold, ViewAct::FoldGroup(group.to_string(), !folded))];
-        // (Only while one of them can be: a suggestion is put away from
-        // its own menu.)
-        let words = self.notice_group_words(group);
-        if !words.is_empty() {
-            list.push((
-                format!("Dismiss every notification in {group}"),
-                ViewAct::DismissGroup(group.to_string(), words),
-            ));
-        }
-        // Then every source's, as every notification's menu ends.
-        if choices::dismiss_all(&self.sidebar_notice_items()).is_some() {
-            list.push((
-                "Dismiss every notification shown".to_string(),
-                ViewAct::DismissShown,
-            ));
-        }
-        let options: Vec<MenuOption> = list.iter().map(|(l, _)| MenuOption::new(l)).collect();
-        let s = if count == 1 { "" } else { "s" };
-        // How many the sidebar still shows and when the newest came, as
-        // board 116 says them under its title.
-        let now = util::local_now();
-        let newest = heading
-            .data
-            .get("newest")
-            .and_then(serde_json::Value::as_i64)
-            .map(|ms| crate::ui::when::notice(ms, &now))
-            .filter(|w| !w.is_empty())
-            .map(|w| format!(" · newest {w}"))
-            .unwrap_or_default();
-        let menu = Menu::new(format!("{group} · {count} notification{s}"), options)
-            .body(format!("{shown} in the sidebar{newest}"));
-        self.choose(client, menu, move |server, client, chose| {
-            let Some((_, act)) = chose.and_then(|i| list.into_iter().nth(i)) else {
-                return;
-            };
-            // A choice taken: keys typed ahead after it are dropped, so the
-            // question it opens isn't answered unseen.
-            if let Some(at) = server.clients.get_mut(&client) {
-                at.options_taken = at.options_taken.wrapping_add(1);
-            }
-            server.view_act(client, act);
-        });
-    }
-
-    /// The notifications of a source the sidebar shows, each under the id
-    /// the Notifications view gives it.
-    fn notice_group_shown(&self, group: &str) -> Vec<Item> {
-        self.sidebar_notice_items()
-            .into_iter()
-            .filter(|i| super::history::group_of_row(i) == group)
-            .collect()
-    }
-
-    /// A kept notification's menu: its menu as the sidebar's has it, but
-    /// one the sidebar no longer shows is neither put away nor offered to
-    /// be.
-    fn notice_menu_choices(&self, item: &Item) -> Vec<Choice> {
-        let list = self.item_choices(&ViewId::NOTIFICATIONS, item, &[]);
-        if super::history::shown(item) {
-            return list;
-        }
-        list.into_iter()
-            .filter(|c| !choices::puts_away(&c.act))
-            .collect()
-    }
-
-    /// Whether a kept notification's service is turned off (`github` for
-    /// a PR's news, `linear` for the Inbox),
-    /// saying so: its choices would reach it.
-    fn notice_service_off(&mut self, client: ClientId, item: &Item) -> bool {
-        let (source, _) = choices::notice_of(item);
-        let (key, name) = match source.as_str() {
-            "prs" => (settings::Key::GITHUB, "GitHub"),
-            "inbox" => (settings::Key::LINEAR, "Linear"),
-            _ => return false,
-        };
-        if settings::is_on(key) {
-            return false;
-        }
-        self.say(Some(client), &format!("{name} is off in Settings."));
-        true
-    }
-
-    /// A kept notification's whole menu, which Enter opens.
-    fn notice_entry_menu(&mut self, client: ClientId, item: Item) {
-        if self.notice_service_off(client, &item) {
-            return;
-        }
-        let list = self.notice_menu_choices(&item);
-        if list.is_empty() {
-            return;
-        }
-        let body = choices::item_body(&ViewId::NOTIFICATIONS, &item);
-        let seen = choices::is_slack_message(&ViewId::NOTIFICATIONS, &item);
-        let notice = kept_notice(&item);
-        let title = menu_title(&item);
-        self.mission_menu(
-            client,
-            title,
-            body,
-            list,
-            seen.then_some(item),
-            notice,
-            false,
-            0,
-        );
-    }
-
     /// A menu of choices over mission control; the one taken is done. Its
     /// options show no letter keys (board 54): ↑↓ or `/` move, Enter or a
     /// click takes; with `keyed`, each choice's own key takes it too,
@@ -4842,7 +2747,7 @@ impl Server {
     /// is picked recorded as what it led to, and dismissed after it when
     /// its flag says so; `at` the choice chosen as it opens.
     #[allow(clippy::too_many_arguments)]
-    fn mission_menu(
+    pub(crate) fn mission_menu(
         &mut self,
         client: ClientId,
         title: String,
@@ -4885,7 +2790,13 @@ impl Server {
     /// seen whatever it is; `notice` the notification it was picked for,
     /// what it led to recorded on it, and put away after it when its flag
     /// says so, unless the choice put it away itself.
-    fn mission_pick(&mut self, client: ClientId, c: Choice, seen: Option<Item>, notice: Notice) {
+    pub(crate) fn mission_pick(
+        &mut self,
+        client: ClientId,
+        c: Choice,
+        seen: Option<Item>,
+        notice: Notice,
+    ) {
         let label = c.label.clone();
         let after = self.pick_before(&c.act, &label, seen.as_ref(), &notice);
         self.mission_do(client, c.act, &label);
@@ -4912,19 +2823,18 @@ impl Server {
         // The restart may yet refuse or fail its build, so the notification
         // that main is ahead stays until a build at or past main takes over.
         let restarting = matches!(c, Do::Restart);
-        // Shown in the Slack view or the Inbox, an item stays listed there,
-        // since dismissing either takes it out of the view it is being shown
-        // in: a Slack message seen puts its notification away, an Inbox one
-        // stays until it is dismissed from the view.
-        let kept_in_its_view = matches!(
-            c,
-            Do::ShowIn {
-                view: ViewId::SLACK | ViewId::INBOX,
-                ..
+        // Shown in a view that lists it until it is dismissed there (the
+        // Slack view, the Inbox), an item's notification stays listed.
+        let kept_in_its_view = match c {
+            Do::ShowIn { view, .. } => {
+                mission_view::of(*view).is_some_and(|own| own.keeps_shown_in())
             }
-        );
+            _ => false,
+        };
         if let Some(item) = seen.filter(|_| !playing) {
-            self.with(|p: &mut crate::day::Day, ctx| p.slack_item_acted(ctx, item));
+            for own in mission_view::all() {
+                own.acted(self, item);
+            }
         }
         if let Some((source, item, _)) = notice {
             self.notice_led_to_by(source, item, c, label);
@@ -5006,49 +2916,6 @@ impl Server {
 
     // ── Doing it ────────────────────────────────────────────────────────────
 
-    /// Does what an option says. `label` names it in the busy box, for one
-    /// that takes a moment.
-    /// The Find a key box over the Keys view: Enter in it shows the key
-    /// at its row in the list, its filter cleared.
-    fn find_key(&mut self, client: ClientId) {
-        let on = settings::is_on;
-        let shown = super::keymap::Shown {
-            github: on(settings::Key::GITHUB),
-            linear: on(settings::Key::LINEAR),
-            easy: on(settings::Key::EASY_KEYS),
-        };
-        let counts = self.part::<crate::usage::Usage>().keys_week();
-        let lookup = super::find_key::Lookup {
-            rows: super::keymap::items(&self.bindings, shown, &counts),
-            bindings: self.bindings.clone(),
-            counts: on(settings::Key::HABITS).then_some(counts),
-        };
-        let caps = self
-            .clients
-            .get(&client)
-            .is_some_and(|c| crate::mux::graphics::round_ends(&c.term));
-        self.open(
-            client,
-            Box::new(super::find_key::FindKey::new(lookup, caps)),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
-                let Outcome::Chose(row) = outcome else {
-                    return;
-                };
-                if let Some(m) = server.mission_mut(client) {
-                    m.filter = None;
-                    m.cursor = row as isize;
-                    // So Enter presses it, whatever Tab had focused.
-                    if m.focus.is_some() {
-                        m.focus = Some(Focus::Item);
-                    }
-                    m.taken_at = None;
-                }
-                server.mission_prepare(client);
-                server.mission_redraw();
-            })),
-        );
-    }
-
     /// "Several views at once…": the "Views at once" box, from the views shown now, else the
     /// choice kept last time (board 11's four the first time); its Enter
     /// shows them at once, kept for next time, and its Esc, or fewer than
@@ -5120,7 +2987,7 @@ impl Server {
                 if let Some(at) = m.grid_shown().first().map(|(_, at)| *at) {
                     m.view = at;
                     m.cursor = 0;
-                    m.slack_fresh = m.current().is_some_and(|v| v.id == ViewId::SLACK);
+                    m.fresh = m.current().map(|v| v.id);
                 }
             }
             (Outcome::Yes, Some(choice)) if choice.views.len() == 1 => {
@@ -5580,16 +3447,6 @@ impl Server {
                     p.open_note(ctx, client, &note)
                 });
             }
-            Do::ShowMerged => {
-                let Some(mut m) = self.take_mission(client) else {
-                    return;
-                };
-                m.folds.merged(REOPEN_MERGED);
-                m.taken_at = None;
-                self.put_mission(client, m);
-                self.mission_prepare(client);
-                self.mission_redraw();
-            }
             Do::RemoveWorktrees(dirs) => {
                 let n = dirs.len();
                 let shown: Vec<String> = dirs.iter().map(paths::tilde).collect();
@@ -5661,7 +3518,8 @@ impl Server {
                     return;
                 };
                 let shown = m.card_screen.is_some_and(|(t, _)| t == tab);
-                m.card_screen = (!shown && chosen_tab(&m) == Some(tab)).then_some((tab, m.cursor));
+                m.card_screen = (!shown && super::tabs_view::chosen_tab(&m) == Some(tab))
+                    .then_some((tab, m.cursor));
                 self.put_mission(client, m);
                 self.mission_redraw();
             }
@@ -5773,27 +3631,9 @@ impl Server {
         }
     }
 
-    /// A CI job's log in a pane beside the one you're in, in place of one
-    /// read there before, paged from `line` (its failing step's first) or
-    /// else from its end (`switchboard view --log --repo --job`), as the CI
-    /// view's "Read the failing log" showed it in a popup with `less +G`:
-    /// the copy the lookup kept, else GitHub's, and GitHub's again on r and
-    /// on M-p's "Read this view again".
-    fn read_ci_log(&mut self, client: ClientId, repo: &str, job: &str, line: Option<usize>) {
-        let mut args = vec!["view".to_string(), "--log".into()];
-        args.extend(line.map(|n| format!("+{n}")));
-        args.extend([
-            "--repo".into(),
-            repo.to_string(),
-            "--job".into(),
-            job.to_string(),
-        ]);
-        self.page_beside(client, crate::views::again::CI_LOG, args);
-    }
-
     /// `switchboard <args>` paging in a pane beside the one you're in,
     /// marked `mark`, in place of one with that mark read there before.
-    fn page_beside(&mut self, client: ClientId, mark: &str, args: Vec<String>) {
+    pub(crate) fn page_beside(&mut self, client: ClientId, mark: &str, args: Vec<String>) {
         self.mission_close(client);
         let Some(pane) = self.current_pane(client) else {
             return;
@@ -5820,15 +3660,20 @@ impl Server {
     /// Runs `work` in a task of its own under the busy box, which closes
     /// when it is done; what it gives is said in the footer, and `after`
     /// done on the server.
-    fn mission_busy<F>(&mut self, client: ClientId, label: &str, after: Option<After>, work: F)
-    where
+    pub(crate) fn mission_busy<F>(
+        &mut self,
+        client: ClientId,
+        label: &str,
+        after: Option<After>,
+        work: F,
+    ) where
         F: std::future::Future<Output = Option<String>> + Send + 'static,
     {
         self.mission_busy_with(client, label, async move { (work.await, after) });
     }
 
     /// As `mission_busy`, the work itself saying what the server does after.
-    fn mission_busy_with<F>(&mut self, client: ClientId, label: &str, work: F)
+    pub(crate) fn mission_busy_with<F>(&mut self, client: ClientId, label: &str, work: F)
     where
         F: std::future::Future<Output = (Option<String>, Option<After>)> + Send + 'static,
     {
@@ -5845,183 +3690,6 @@ impl Server {
                 note,
                 after,
             }));
-        });
-    }
-
-    /// A notification marked read in Linear: off the Inbox at once, read
-    /// in the history, and the Inbox asked again.
-    fn inbox_dropped(&mut self, id: &str) {
-        self.notice_history_mark("inbox", id, Sidebar::Read, true);
-        self.led_to("inbox", id, None, "marked read in Linear");
-        self.sources.drop_inbox_item(id);
-        self.inbox_notices();
-        self.refresh_sources(Some(crate::sources::INBOX));
-    }
-
-    /// The Slack view's reply box (board 108), `text` typed to start with.
-    /// Send leaves the text, as typed, as Settings' `slack_send_as` says,
-    /// for the conversation and thread the item named: as a draft in Slack
-    /// (board 109), with nothing asked since nothing is sent, or at once,
-    /// which asks first, naming who can read it, a no coming back to the
-    /// box with the text kept, and only a yes sending.
-    pub(crate) fn slack_reply_box(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        text: &str,
-    ) {
-        self.slack_reply_box_with(client, reply, text, None);
-    }
-
-    /// `slack_reply_box`, saying in the box why the last Send didn't send.
-    fn slack_reply_box_with(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        text: &str,
-        failed: Option<String>,
-    ) {
-        use crate::day::slack_reply::Way;
-        let boxed = super::reply_box::ReplyBox::new(reply.clone(), text)
-            .failed(failed)
-            .as_draft(Way::now() == Way::Draft);
-        self.open(
-            client,
-            Box::new(boxed),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
-                let Outcome::Picked(p) = outcome else {
-                    return;
-                };
-                let text = p.query;
-                // As the setting says now, were it changed under the box.
-                if Way::now() == Way::Draft {
-                    server.slack_reply_deliver(client, reply, text, Way::Draft);
-                    return;
-                }
-                let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-                let quoted = format!("\"{}\"", crate::ui::draw::cut(first, 60));
-                let question = Confirm::new(reply.question()).list(vec![reply.readers(), quoted]);
-                server.ask(client, question, move |server, client, yes| {
-                    if !yes {
-                        server.slack_reply_box(client, reply, &text);
-                        return;
-                    }
-                    server.slack_reply_deliver(client, reply, text, Way::Now);
-                });
-            })),
-        );
-    }
-
-    /// Leaves `text` for where `reply` says, as `way` says, through
-    /// `slack_reply::deliver`, the one way a message leaves as you. A draft
-    /// made: its conversation opened in Slack, the thread for a thread's
-    /// reply, so the draft is in front of you, and the box left behind
-    /// saying where it is. Sent: said, and what came before it read. Not
-    /// delivered: said why, the reply's box back with the text kept.
-    fn slack_reply_deliver(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        text: String,
-        way: crate::day::slack_reply::Way,
-    ) {
-        use crate::day::slack_reply::{Delivered, Way, deliver};
-        let tx = self.tx.clone();
-        let label = match way {
-            Way::Draft => "Making the draft",
-            Way::Now => "Sending it",
-        };
-        self.mission_busy_with(client, label, async move {
-            match deliver(&crate::day::ClaudeNow, &reply, &text, way).await {
-                Ok(Delivered::Drafted(link)) => {
-                    let opening = match link.clone() {
-                        Some(link) => open_under_busy(tx, client, link).await,
-                        None => None,
-                    };
-                    let drafted = After::SlackDrafted {
-                        reply: Box::new(reply),
-                        link,
-                        opening,
-                    };
-                    (None, Some(drafted))
-                }
-                Ok(Delivered::Sent(ts)) => (
-                    Some(format!("Sent to {}.", reply.place)),
-                    Some(After::SlackReplied {
-                        channel: reply.channel.clone(),
-                        thread: reply.thread.clone(),
-                        ts,
-                        shown: reply.shown.clone(),
-                    }),
-                ),
-                Err(none) if way == Way::Draft => (
-                    None,
-                    Some(After::SlackNoDraft {
-                        reply: Box::new(reply),
-                        text,
-                        why: none.why,
-                        draft_there: none.draft_there,
-                    }),
-                ),
-                Err(none) => (
-                    None,
-                    Some(After::SlackReplyAgain {
-                        reply: Box::new(reply),
-                        text,
-                        why: none.why,
-                    }),
-                ),
-            }
-        });
-    }
-
-    /// The box a draft leaves behind: where it is, "OK" chosen, and "Take
-    /// me to the draft", which opens it again.
-    fn slack_drafted(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        link: Option<String>,
-        opening: Option<String>,
-    ) {
-        let mut body = reply.drafted();
-        if let Some(said) = opening {
-            body.push_str(&format!("\n{said}"));
-        }
-        let mut options = vec![MenuOption::new("OK")];
-        if link.is_some() {
-            options.push(MenuOption::new("Take me to the draft"));
-        }
-        let menu = Menu::new("A draft in Slack", options).body(body);
-        self.choose(client, menu, move |server, client, chose| {
-            if let (Some(1), Some(link)) = (chose, link) {
-                server.mission_do(client, Do::Open(link), "Take me to the draft");
-            }
-        });
-    }
-
-    /// The box a draft Slack didn't make leaves: why, and, where a draft
-    /// is already there, "Take me to it"; then the reply's box again with
-    /// the text kept.
-    fn slack_no_draft(
-        &mut self,
-        client: ClientId,
-        reply: crate::day::slack_reply::Reply,
-        text: String,
-        why: String,
-        draft_there: bool,
-    ) {
-        let there = reply.link.clone().filter(|_| draft_there);
-        let mut options = vec![MenuOption::new("OK")];
-        if there.is_some() {
-            options.push(MenuOption::new("Take me to it"));
-        }
-        let menu = Menu::new("No draft made", options).body(why);
-        self.choose(client, menu, move |server, client, chose| {
-            server.slack_reply_box(client, reply, &text);
-            if let (Some(1), Some(link)) = (chose, there) {
-                server.mission_do(client, Do::Open(link), "Take me to it");
-            }
         });
     }
 
@@ -6221,7 +3889,7 @@ impl Server {
         }
     }
 
-    fn mission_new_tab(
+    pub(crate) fn mission_new_tab(
         &mut self,
         client: ClientId,
         dir: &Path,
@@ -6391,116 +4059,10 @@ impl Server {
     /// A key of the view in front's own (`MissionView::key`).
     fn own_key(&mut self, client: ClientId, m: &mut Mission, k: Key) -> bool {
         let own = m.current().and_then(|v| mission_view::of(v.id));
-        plain(&k) && own.is_some_and(|own| own.key(self, client, m, k))
+        own.is_some_and(|own| own.key(self, client, m, k))
     }
 
     // ── Reminders ───────────────────────────────────────────────────────────
-
-    /// The Reminders view's keys with its month drawn: h and l a day, j
-    /// and k a week, H and L a month, t today; Enter the chosen day's
-    /// reminder's menu (its tab's), or on a day with none, says `m`
-    /// sets one; i the pane's lists under a narrow month. True when it
-    /// took the key.
-    fn reminders_key(&mut self, client: ClientId, m: &mut Mission, k: Key) -> bool {
-        if !on_reminders(m) || !plain(&k) {
-            return false;
-        }
-        let Some(view) = m.current().cloned() else {
-            return false;
-        };
-        use super::reminders::{chosen_day, step};
-        let day = chosen_day(m);
-        let moved = nav::step(k);
-        let days = moved
-            .and_then(Move::cols)
-            .or(moved.and_then(Move::rows).map(|r| 7 * r));
-        let to = match k.code {
-            KeyCode::Char('H') => Some(step(day, 0, -1)),
-            KeyCode::Char('L') => Some(step(day, 0, 1)),
-            _ => days.map(|d| step(day, d as i64, 0)),
-        };
-        if let Some(to) = to {
-            choose_day(m, to);
-            if m.focus.is_some() {
-                m.focus = Some(Focus::Item);
-            }
-            return true;
-        }
-        let chosen = super::reminders::chosen(m, &view);
-        let tab = chosen.and_then(|i| match view.data.items[i].target {
-            Target::Tab(t) => Some(t),
-            _ => None,
-        });
-        // What acts on the reminder the pane shows takes the cursor to it, so
-        // the view keeps it chosen once it changes.
-        if let Some(i) = chosen {
-            m.cursor = i as isize;
-        }
-        match (k.code, tab) {
-            (KeyCode::Enter, Some(_)) => {
-                m.cursor = chosen.unwrap_or(0) as isize;
-                self.mission_enter(client, m);
-            }
-            (KeyCode::Enter, None) => {
-                let words = format!(
-                    "No reminder on {} {} {}. m sets one.",
-                    remind::short_day(day.weekday()),
-                    remind::short_month(day.month()),
-                    day.day()
-                );
-                self.say(Some(client), &words);
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    /// `e` on a day of the Reminders view with none: a tab to remind
-    /// about, then its reminder's box with that day at 9:00 typed in
-    /// (today with nothing typed, and a day gone by refused).
-    fn remind_on_day(&mut self, client: ClientId, day: jiff::civil::Date) {
-        let tabs = self.sidebar_all_tabs();
-        if tabs.is_empty() {
-            return;
-        }
-        let today = util::local_now().date();
-        if day < today {
-            self.say(Some(client), "That day has gone by.");
-            return;
-        }
-        let rows = tabs
-            .iter()
-            .map(|t| PickItem {
-                text: format!("{} {}", t.index, t.name),
-                value: t.id.0.to_string(),
-                ..PickItem::default()
-            })
-            .collect();
-        // Today keeps the times offered; another day starts at 9:00 there.
-        let typed = if day == today {
-            String::new()
-        } else {
-            // With its year, so a day a year or more on stays that day.
-            format!("{}-{:02}-{:02} 9am", day.year(), day.month(), day.day())
-        };
-        let picker = Picker::new(
-            format!(
-                "Remind me about a tab on {} {} {}",
-                remind::short_day(day.weekday()),
-                remind::short_month(day.month()),
-                day.day()
-            ),
-            rows,
-        );
-        self.pick(client, picker, move |server, client, picked| {
-            let Some(picked) = picked else {
-                return;
-            };
-            if let Some(tab) = picked.value.parse().ok().map(TabId) {
-                server.remind_tab_with(client, tab, &typed);
-            }
-        });
-    }
 
     /// A tab's reminder cleared, and said through the footer.
     pub(crate) fn clear_reminder(&mut self, client: ClientId, tab: TabId) {
@@ -6595,751 +4157,6 @@ impl Server {
                 }
             })),
         );
-    }
-
-    // ── Settings ────────────────────────────────────────────────────────────
-
-    /// A Settings row changed, as its menu's first choice: an on/off
-    /// flipped or a choice to the next, a setting kept in a file of yours,
-    /// or a repository's landing.
-    fn change_item(&mut self, client: ClientId, m: &mut Mission, item: &Item) {
-        if let Some(key) = item.data.get("setting").and_then(Value::as_str) {
-            let key = key.to_string();
-            if let Some(note) = self.change_setting(&key) {
-                m.note = Some(note);
-            }
-        } else if item.data.get("own").is_some() {
-            self.change_own(client, m, item);
-        } else if item.data.get("repo_setting").is_some() {
-            self.change_repo(client, item);
-        }
-    }
-
-    /// A Settings row's menu: changing it, then its file in your editor.
-    fn setting_choices(&self, item: &Item) -> Vec<Choice> {
-        let mut out = Vec::new();
-        let change = |label: String| Choice {
-            key: 'c',
-            label,
-            act: Do::Change(Box::new(item.clone())),
-        };
-        if let Some(key) = item.data.get("setting").and_then(Value::as_str) {
-            let option = settings::read_settings().into_iter().find(|o| o.key == key);
-            match option {
-                Some(o) if o.choices.is_none() && o.is_on() => {
-                    out.push(change("Turn it off".into()))
-                }
-                Some(o) if o.choices.is_none() => out.push(change("Turn it on".into())),
-                Some(o) => out.extend(choices::every_choice(&o)),
-                None => out.push(change("Change it".into())),
-            }
-        } else if item.data.get("own").is_some() || item.data.get("repo_setting").is_some() {
-            out.push(change("Change it".into()));
-        }
-        let (dir, file) = settings_file_of(Some(item));
-        out.push(Choice {
-            key: 'e',
-            label: format!("Open {file} in your editor"),
-            act: Do::EditFile { dir, file },
-        });
-        out
-    }
-
-    /// A setting to its next value, written to the settings file and taken
-    /// up at once; what went wrong, if anything.
-    fn change_setting(&mut self, key: &str) -> Option<String> {
-        let option = settings::read_settings()
-            .into_iter()
-            .find(|o| o.key == key)?;
-        self.set_setting(key, option.next_value())
-    }
-
-    /// A setting set to one of its choices from its menu, or a number typed
-    /// in, and Settings drawn again; what went wrong said.
-    fn set_setting_shown(&mut self, client: ClientId, key: &str, value: Value) {
-        if let Some(note) = self.set_setting(key, value) {
-            self.mission_note(client, note);
-        }
-        self.mission_prepare(client);
-        self.mission_redraw();
-    }
-
-    /// A setting's number or folder typed in, starting from the one it
-    /// has, for an option that takes one besides its choices
-    /// (`settings::Typed`).
-    fn type_setting(&mut self, client: ClientId, key: String) {
-        use settings::TypedKind;
-        let Some(option) = settings::read_settings().into_iter().find(|o| o.key == key) else {
-            return;
-        };
-        let Some(typed) = option.typed.clone() else {
-            return;
-        };
-        let (title, hint, now) = match typed.kind {
-            TypedKind::Number => (
-                format!("{} ({})", option.label, typed.unit),
-                format!("A number from {}.", typed.least),
-                typed.number(&option.value).map(|n| n.to_string()),
-            ),
-            TypedKind::Folder => (
-                option.label.clone(),
-                "A folder, as ~/... or an absolute path.".to_string(),
-                typed.words(&option.value),
-            ),
-            TypedKind::Text => (
-                option.label.clone(),
-                "Words on one line.".to_string(),
-                typed.words(&option.value),
-            ),
-        };
-        let ask = Ask::new(title, hint).text(now.unwrap_or_default());
-        self.open(
-            client,
-            Box::new(ask),
-            Some(Box::new(move |server: &mut Server, client, outcome| {
-                let Outcome::Picked(p) = outcome else {
-                    return;
-                };
-                let given = p.value.trim();
-                let value = Value::from(given);
-                let refused = match typed.kind {
-                    TypedKind::Number => typed
-                        .number(&value)
-                        .is_none()
-                        .then(|| format!("Not saved: {given} isn't a number from {}", typed.least)),
-                    TypedKind::Folder => (!typed.folder(&value).is_some_and(|d| d.is_dir()))
-                        .then(|| format!("Not saved: {given} isn't a folder")),
-                    TypedKind::Text => typed
-                        .text(&value)
-                        .is_none()
-                        .then(|| "Not saved: it is empty".to_string()),
-                };
-                if let Some(refused) = refused {
-                    server.mission_note(client, refused);
-                    return;
-                }
-                server.set_setting_shown(client, &key, value);
-            })),
-        );
-    }
-
-    /// A setting set to `value`, written to the settings file and taken up
-    /// at once; what went wrong, if anything.
-    fn set_setting(&mut self, key: &str, value: Value) -> Option<String> {
-        if let Err(e) = settings::Key::named(key)
-            .ok_or_else(|| anyhow::anyhow!("no setting named {key}"))
-            .and_then(|key| settings::write_setting(key, value))
-        {
-            return Some(format!("Couldn't save it: {e}"));
-        }
-        settings::reload_settings();
-        self.fit_sidebars();
-        for c in self.clients.values_mut() {
-            c.dirty = true;
-        }
-        None
-    }
-
-    /// A file of yours (or the settings file) opened in your editor in a
-    /// tab of its own, mission control closed.
-    fn edit_own_file(&mut self, client: ClientId, dir: &Path, file: &str) {
-        let _ = std::fs::create_dir_all(dir);
-        let path = dir.join(file);
-        let editor = std::env::var("VISUAL")
-            .ok()
-            .filter(|e| !e.trim().is_empty())
-            .or_else(|| {
-                std::env::var("EDITOR")
-                    .ok()
-                    .filter(|e| !e.trim().is_empty())
-            })
-            .unwrap_or_else(|| "vi".into());
-        let mut command: Vec<String> = editor.split_whitespace().map(str::to_string).collect();
-        command.push(path.to_string_lossy().into_owned());
-        self.mission_close(client);
-        self.mission_new_tab(client, dir, Some(command), Some(file.to_string()));
-    }
-
-    /// Enter on a setting kept in a file of yours: typed in, starting from
-    /// what it is; a Chrome profile picked from Chrome's own; a whole file
-    /// opened in your editor in a tab of its own.
-    fn change_own(&mut self, client: ClientId, m: &mut Mission, item: &Item) {
-        use crate::usage::own;
-        let o = &item.data["own"];
-        let text = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        let (file, key, label, typed) = (text("file"), text("key"), text("label"), text("typed"));
-        let min = o.get("min").and_then(Value::as_i64).unwrap_or(0);
-        let kind = match text("kind").as_str() {
-            "number" => own::Kind::Number,
-            "list" => own::Kind::List,
-            "map" => own::Kind::Map,
-            "profile" => own::Kind::Profile,
-            "file" => own::Kind::File,
-            "rules" => own::Kind::Rules,
-            #[cfg(feature = "phone")]
-            "phones" => own::Kind::Phones,
-            _ => own::Kind::Text,
-        };
-        let dir = own::dir_of(&file);
-        match kind {
-            own::Kind::Rules => self.change_rules(client, dir),
-            #[cfg(feature = "phone")]
-            own::Kind::Phones => {
-                let devices: Vec<String> = crate::phone::pairing::devices()
-                    .into_iter()
-                    .map(|d| d.device)
-                    .collect();
-                if devices.is_empty() {
-                    m.note = Some("No phone is paired.".into());
-                    return;
-                }
-                let options = devices
-                    .iter()
-                    .map(|d| MenuOption::new(format!("Unpair {d}")))
-                    .collect();
-                self.choose(
-                    client,
-                    Menu::new(label, options),
-                    move |server, client, chose| {
-                        let Some(device) = chose.and_then(|i| devices.get(i)) else {
-                            return;
-                        };
-                        let said = match crate::phone::pairing::revoke(device) {
-                            Ok(true) => format!("{device} is no longer paired."),
-                            Ok(false) => format!("{device} wasn't paired."),
-                            Err(e) => format!("Couldn't unpair {device}: {e}"),
-                        };
-                        server.mission.own = None;
-                        server.mission_note(client, said);
-                    },
-                );
-            }
-            own::Kind::Profile => {
-                let Some(profiles) = own::chrome_profiles() else {
-                    m.note = Some(
-                        "Chrome has no profiles here: it isn't installed, or hasn't been opened yet."
-                            .into(),
-                    );
-                    return;
-                };
-                let mut labels: Vec<String> = profiles
-                    .iter()
-                    .map(|p| {
-                        if p.name == p.dir {
-                            p.name.clone()
-                        } else {
-                            format!("{} ({})", p.name, p.dir)
-                        }
-                    })
-                    .collect();
-                labels.push("None (the default browser)".into());
-                let mut dirs: Vec<String> = profiles.iter().map(|p| p.dir.clone()).collect();
-                dirs.push(String::new());
-                let at = profiles
-                    .iter()
-                    .position(|p| p.dir == typed)
-                    .unwrap_or(profiles.len());
-                let menu =
-                    Menu::new(label.clone(), labels.iter().map(MenuOption::new).collect()).at(at);
-                self.choose(client, menu, move |server, client, chose| {
-                    let Some(value) = chose.and_then(|i| dirs.get(i)) else {
-                        return;
-                    };
-                    let said = match own::write_own(&dir, &file, &key, kind, value, min) {
-                        Ok(()) => format!("Saved {label} in {}", crate::files::shown(&file)),
-                        Err(e) => format!("Not saved: {e}"),
-                    };
-                    server.mission.own = None;
-                    server.mission_note(client, said);
-                });
-            }
-            own::Kind::File => self.edit_own_file(client, &dir, &file),
-            _ => {
-                let hint = match kind {
-                    own::Kind::Number => "A number; empty for the default.",
-                    own::Kind::List => "Comma-separated; empty to unset it.",
-                    own::Kind::Map => "site=profile, comma-separated; empty to unset it.",
-                    _ => "Empty to unset it.",
-                };
-                let ask = Ask::new(format!("{label} ({file})"), hint)
-                    .text(typed)
-                    .empty_ok();
-                self.open(
-                    client,
-                    Box::new(ask),
-                    Some(Box::new(move |server: &mut Server, client, outcome| {
-                        let Outcome::Picked(p) = outcome else {
-                            return;
-                        };
-                        let saved = own::write_own(&dir, &file, &key, kind, &p.value, min);
-                        let said = match &saved {
-                            Ok(()) => format!("Saved {label} in {}", crate::files::shown(&file)),
-                            Err(e) => format!("Not saved: {e}"),
-                        };
-                        if file == "sidebar.json" {
-                            server.sidebar_load();
-                        }
-                        server.mission.own = None;
-                        // Which file of your rules' repository is read:
-                        // ~/.claude/CLAUDE.md is written again to import it.
-                        if file == "claude.json" && saved.is_ok() {
-                            server.claude_md_setup(client, said);
-                        } else {
-                            server.mission_note(client, said);
-                        }
-                    })),
-                );
-            }
-        }
-    }
-
-    /// Enter on a repository's row in Settings' Repositories: the way its
-    /// work lands from the menu of ways (`choose_way`), where its work is
-    /// kept from a menu, and a label or check typed in, written to
-    /// ~/.config/switchboard/repos.json (`repos::set_repo`), as the daemon's
-    /// `changeRepo` did.
-    fn change_repo(&mut self, client: ClientId, item: &Item) {
-        let r = &item.data["repo_setting"];
-        let repo = r["repo"].as_str().unwrap_or("").to_string();
-        let field = r["field"].as_str().unwrap_or("").to_string();
-        let now = r["value"].clone();
-        let save = move |server: &mut Server, client: ClientId, value: Value| {
-            let ask_first = server
-                .part::<crate::autopilot::Autopilot>()
-                .would_close_unasked(&repo, &field, &value);
-            let write = move |server: &mut Server, client: ClientId| {
-                let said = match crate::repos::set_repo(&repo, &field, value) {
-                    Ok(()) => format!(
-                        "Saved {repo}'s {field} in {}",
-                        crate::files::shown("repos.json")
-                    ),
-                    Err(e) => format!("Not saved: {e}"),
-                };
-                server.mission.own = None;
-                server.mission_note(client, said);
-            };
-            // Autopilot landing there without asking would start taking
-            // its issues, closing each it lands unasked: asked first, as
-            // starting it on them is.
-            if ask_first {
-                let (question, list) = crate::autopilot::line::issues_question();
-                server.ask(
-                    client,
-                    crate::ui::Confirm::new(question).list(list),
-                    move |server, client, yes| {
-                        if yes {
-                            write(server, client);
-                        } else {
-                            server.mission.own = None;
-                            server.mission_note(client, "Not saved".to_string());
-                        }
-                    },
-                );
-            } else {
-                write(server, client);
-            }
-        };
-        let name = r["repo"].as_str().unwrap_or("").to_string();
-        match r["field"].as_str().unwrap_or("") {
-            "lands" => self.choose_way(
-                client,
-                name,
-                now.as_str().and_then(crate::repos::Way::parse),
-            ),
-            "tickets" => {
-                let options: Vec<(&str, &str)> = std::iter::once((
-                    "unset",
-                    "Not set: /shape, wt <number>, M-i and autopilot refuse",
-                ))
-                .chain(crate::tickets::Kept::all().map(|k| (k.key(), k.label())))
-                .collect();
-                let at = options
-                    .iter()
-                    .position(|(v, _)| now.as_str() == Some(v))
-                    .unwrap_or(0);
-                let values: Vec<String> = options.iter().map(|(v, _)| v.to_string()).collect();
-                let title = format!("{name}: where its work is kept");
-                let menu = Menu::new(
-                    title,
-                    options.iter().map(|(_, l)| MenuOption::new(*l)).collect(),
-                )
-                .at(at);
-                self.choose(client, menu, move |server, client, chose| {
-                    if let Some(v) = chose.and_then(|i| values.get(i)) {
-                        save(server, client, Value::String(v.clone()));
-                    }
-                });
-            }
-            field => {
-                let title = match field {
-                    "issueLabel" => format!("{name}: the label autopilot takes issues by"),
-                    "serviceLabel" => format!("{name}: the label the service merges by"),
-                    "serviceComment" => {
-                        format!("{name}: the comment that hands a PR to the service")
-                    }
-                    _ => format!("{name}: the check the service reports"),
-                };
-                let about = if field == "issueLabel" {
-                    "One GitHub label, with no quotes; empty for none, so autopilot takes no issues."
-                } else if field == "serviceLabel" {
-                    "The one GitHub label the service merges a PR by; empty for none."
-                } else if field == "serviceComment" {
-                    "One comment, such as a bot's /merge, posted on a PR to hand it to the service; empty for none."
-                } else {
-                    "The name of the check the service reports on a PR; empty for none."
-                };
-                let ask = Ask::new(title, about)
-                    .text(now.as_str().unwrap_or("").to_string())
-                    .empty_ok();
-                self.open(
-                    client,
-                    Box::new(ask),
-                    Some(Box::new(move |server: &mut Server, client, outcome| {
-                        if let Outcome::Picked(p) = outcome {
-                            save(server, client, Value::String(p.value.trim().to_string()));
-                        }
-                    })),
-                );
-            }
-        }
-    }
-
-    /// Enter on a repository's row in Settings' Repositories: the menu of
-    /// the five ways its work can land (board 192), the one set marked,
-    /// each with what a tab does, when it is done, what it fixes, what it
-    /// never does and what it needs, with whether that is set up here; and
-    /// under them, that a change applies from the next landing, the tabs
-    /// landing now finishing the way they started with. A merge service
-    /// asks for its label and check before it is saved.
-    fn choose_way(&mut self, client: ClientId, repo: String, set: Option<crate::repos::Way>) {
-        use crate::repos::Way;
-        let setup = crate::repos::setup_in(&crate::repos::setup_file(), &repo);
-        let entry = crate::repos::entry_of(&crate::repos::read_safely(), &repo);
-        let options: Vec<MenuOption> = Way::ALL
-            .iter()
-            .map(|&way| {
-                let check = crate::repos::check(way, setup.as_ref(), &entry);
-                let mark = match check.ok {
-                    Some(true) => "✓",
-                    Some(false) => "✗",
-                    None => "?",
-                };
-                let rows = way
-                    .facts()
-                    .into_iter()
-                    .map(|(label, words)| {
-                        let words = if label == "it needs" {
-                            format!("{words}: {mark} {}", check.words)
-                        } else {
-                            words.to_string()
-                        };
-                        (label.to_string(), words)
-                    })
-                    .collect();
-                let dot = if Some(way) == set { "●" } else { "○" };
-                let ellipsis = if way == Way::Service { "…" } else { "" };
-                MenuOption::new(format!("{dot} {}{ellipsis}", way.label()))
-                    .aside(way.aside())
-                    .about(way.label(), rows)
-            })
-            .collect();
-        let landing_now = self
-            .sources
-            .landing
-            .repos
-            .iter()
-            .filter(|r| {
-                r.repo
-                    .as_deref()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(&repo))
-            })
-            .map(|r| r.prs.prs.len())
-            .sum::<usize>();
-        let foot = match (set, landing_now) {
-            (Some(way), n) if n > 0 => format!(
-                "{n} {} landing by {} and {} that way; a change applies from the next landing.",
-                if n == 1 { "tab is" } else { "tabs are" },
-                way.label(),
-                if n == 1 { "finishes" } else { "finish" }
-            ),
-            _ => "A change applies from the next landing; a branch landing already finishes the way it started with.".to_string(),
-        };
-        let at = set
-            .and_then(|s| Way::ALL.iter().position(|w| *w == s))
-            .unwrap_or(0);
-        let menu = Menu::new(format!("How {repo} lands"), options)
-            .foot("Changing it", foot)
-            .at(at);
-        let label_now = crate::repos::service_of(&entry);
-        self.choose(client, menu, move |server, client, chose| {
-            let Some(&way) = chose.and_then(|i| Way::ALL.get(i)) else {
-                return;
-            };
-            if way != Way::Service {
-                server.save_way(client, &repo, way, None);
-                return;
-            }
-            let (label, comment, check) = label_now
-                .map(|s| {
-                    (
-                        s.label.unwrap_or_default(),
-                        s.comment.unwrap_or_default(),
-                        s.check,
-                    )
-                })
-                .unwrap_or_default();
-            let ask = Ask::new(
-                format!("{repo}: the label the service merges by"),
-                "The one GitHub label queue-and-clean adds once a PR's checks pass, for the service to merge it; empty for none, when a comment hands it over.",
-            )
-            .text(label)
-            .empty_ok();
-            server.open(
-                client,
-                Box::new(ask),
-                Some(Box::new(move |server: &mut Server, client, outcome| {
-                    let Outcome::Picked(p) = outcome else {
-                        return;
-                    };
-                    let label = p.value.trim().to_string();
-                    let ask = Ask::new(
-                        format!("{repo}: the comment that hands a PR to the service"),
-                        "The comment queue-and-clean posts once a PR's checks pass, such as a bot's /merge; empty for none, when the label hands it over.",
-                    )
-                    .text(comment)
-                    .empty_ok();
-                    server.open(
-                        client,
-                        Box::new(ask),
-                        Some(Box::new(move |server: &mut Server, client, outcome| {
-                            let Outcome::Picked(p) = outcome else {
-                                return;
-                            };
-                            let comment = p.value.trim().to_string();
-                            if label.is_empty() && comment.is_empty() {
-                                server.mission.own = None;
-                                server.mission_note(
-                                    client,
-                                    "Not saved: a merge service needs the label or the comment that hands it a PR",
-                                );
-                                return;
-                            }
-                            let ask = Ask::new(
-                                format!("{repo}: the check the service reports"),
-                                "The name of the check the service reports on a PR, which queue-and-clean waits on.",
-                            )
-                            .text(check);
-                            server.open(
-                                client,
-                                Box::new(ask),
-                                Some(Box::new(move |server: &mut Server, client, outcome| {
-                                    if let Outcome::Picked(p) = outcome {
-                                        let check = p.value.trim().to_string();
-                                        server.save_way(
-                                            client,
-                                            &repo,
-                                            Way::Service,
-                                            Some([label, comment, check]),
-                                        );
-                                    }
-                                })),
-                            );
-                        })),
-                    );
-                })),
-            );
-        });
-    }
-
-    /// Saves a repository's way in repos.json, a merge service's label,
-    /// comment and check first, and says so.
-    fn save_way(
-        &mut self,
-        client: ClientId,
-        repo: &str,
-        way: crate::repos::Way,
-        service: Option<[String; 3]>,
-    ) {
-        let saved = service
-            .map(|values| {
-                let mut keys: Vec<(&str, String)> =
-                    ["serviceLabel", "serviceComment", "serviceCheck"]
-                        .into_iter()
-                        .zip(values)
-                        .collect();
-                // What is set goes first, so taking the other hand-over out
-                // never leaves the service with none in between.
-                keys.sort_by_key(|(_, v)| v.is_empty());
-                keys.into_iter().try_for_each(|(key, value)| {
-                    crate::repos::set_repo(repo, key, Value::String(value))
-                })
-            })
-            .unwrap_or(Ok(()))
-            .and_then(|()| crate::repos::set_repo(repo, "lands", Value::String(way.key().into())));
-        let said = match saved {
-            Ok(()) => format!("{repo} lands by {} from its next landing", way.label()),
-            Err(e) => format!("Not saved: {e}"),
-        };
-        self.mission.own = None;
-        self.mission_note(client, said);
-    }
-
-    /// Each GitHub repository the tabs are in, once, with a directory of it.
-    fn tab_repos(&mut self) -> Vec<(String, PathBuf)> {
-        let mut out: Vec<(String, PathBuf)> = Vec::new();
-        for tab in self.source_tabs() {
-            if let (Some(repo), Some(path)) = (tab.repo, tab.path)
-                && !out
-                    .iter()
-                    .any(|(r, _)| r.eq_ignore_ascii_case(&repo.to_string()))
-            {
-                out.push((repo.to_string(), path));
-            }
-        }
-        out
-    }
-
-    /// Going to Settings asks GitHub, in the background, whether each way
-    /// to land is set up for each repository a tab is in and each
-    /// repos.json names by `owner/name` (`repos::ask_setup`), for its
-    /// Repositories row's ✓ or ✗, kept in the state directory; only with the
-    /// github setting on, each at most once a day and every `LANDING_RETRY`.
-    fn work_out_landing(&mut self) {
-        if !settings::is_on(settings::Key::GITHUB) || tokio::runtime::Handle::try_current().is_err()
-        {
-            return;
-        }
-        let file = crate::repos::setup_file();
-        let now = util::now_ms();
-        let mut repos: Vec<String> = self.tab_repos().into_iter().map(|(r, _)| r).collect();
-        let data = crate::repos::read_safely();
-        for key in data.keys() {
-            if crate::integrations::github::parse_name_with_owner(key).is_some()
-                && !repos.iter().any(|r| r.eq_ignore_ascii_case(key))
-            {
-                repos.push(key.clone());
-            }
-        }
-        let mut due = Vec::new();
-        for repo in repos {
-            // A merge service's check needs its names, which an answer kept
-            // by an earlier build, or a look for them that failed, lacks.
-            let entry = crate::repos::landing_entry(&data, &repo);
-            let service = (crate::repos::lands_of(&entry) == Some(crate::repos::Way::Service))
-                .then(|| crate::repos::service_of(&entry))
-                .flatten();
-            let fresh = crate::repos::setup_in(&file, &repo).is_some_and(|s| {
-                now - s.at < crate::repos::DAY_MS && service.as_ref().is_none_or(|v| s.knows(v))
-            });
-            let asked = self
-                .mission
-                .landing_asked
-                .get(&repo)
-                .is_some_and(|at| at.elapsed() < LANDING_RETRY);
-            if fresh || asked {
-                continue;
-            }
-            self.mission
-                .landing_asked
-                .insert(repo.clone(), Instant::now());
-            due.push(repo);
-        }
-        if due.is_empty() {
-            return;
-        }
-        // One at a time, since each answer is read into the file and
-        // written back whole.
-        tokio::task::spawn_blocking(move || {
-            for repo in due {
-                match crate::repos::ask_setup(&repo, now) {
-                    Ok(setup) => crate::repos::remember_setup(&file, &repo, &setup),
-                    Err(e) => eprintln!("settings: how {repo} can land: {e}"),
-                }
-            }
-        });
-    }
-
-    /// Settings' "Your CLAUDE.md": where your rules come from, the local
-    /// file, another file or a git repository, the last two typed in;
-    /// written to claude.json, then setup's claude-md part run (the daemon's
-    /// `claudeMdChoices` and `setClaudeMd`).
-    fn change_rules(&mut self, client: ClientId, dir: PathBuf) {
-        let menu = Menu::new(
-            "Where your CLAUDE.md's rules come from",
-            vec![
-                MenuOption::new(format!("Local file, {}", crate::files::shown("CLAUDE.md"))),
-                MenuOption::new("Another file…"),
-                MenuOption::new("A git repository…"),
-            ],
-        );
-        self.choose(client, menu, move |server, client, chose| {
-            let (title, hint, repo) = match chose {
-                Some(0) => {
-                    server.save_rules(client, &dir, None, None);
-                    return;
-                }
-                Some(1) => (
-                    "Your CLAUDE.md: a file",
-                    "The path of the file that holds your rules (~ for your home).",
-                    false,
-                ),
-                Some(2) => (
-                    "Your CLAUDE.md: a repository",
-                    "Its URL, as git clone takes it. Your rules are its CLAUDE.md, at its root or in a folder; it is cloned into ~/.local/share/switchboard/claude-md and pulled each time setup runs.",
-                    true,
-                ),
-                _ => return,
-            };
-            let ask = Ask::new(title, hint);
-            server.open(
-                client,
-                Box::new(ask),
-                Some(Box::new(move |server: &mut Server, client, outcome| {
-                    let Outcome::Picked(p) = outcome else {
-                        return;
-                    };
-                    let typed = p.value.trim().to_string();
-                    if typed.is_empty() {
-                        return;
-                    }
-                    if repo {
-                        server.save_rules(client, &dir, Some(&typed), None);
-                    } else {
-                        server.save_rules(client, &dir, None, Some(&typed));
-                    }
-                })),
-            );
-        });
-    }
-
-    fn save_rules(&mut self, client: ClientId, dir: &Path, repo: Option<&str>, path: Option<&str>) {
-        self.mission.own = None;
-        match crate::usage::own::write_rules(dir, repo, path) {
-            Ok(()) => {
-                let (_, words) = crate::usage::own::rules_source(
-                    dir,
-                    &crate::usage::own::read_own(dir, "claude.json").unwrap_or_default(),
-                );
-                self.claude_md_setup(client, format!("Your CLAUDE.md: {words}"));
-            }
-            Err(e) => self.mission_note(client, format!("Not saved: {e}")),
-        }
-    }
-
-    /// Setup's claude-md part, run after claude.json changed, which clones a
-    /// repository named and writes ~/.claude/CLAUDE.md to import the rules;
-    /// `said` is said with what it changed, or why it couldn't finish.
-    fn claude_md_setup(&mut self, client: ClientId, said: String) {
-        self.mission_busy(client, "Writing your CLAUDE.md", None, async move {
-            let result = tokio::task::spawn_blocking(crate::setup::run_claude_md)
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()));
-            Some(match result {
-                Ok(changed) if changed.is_empty() => said,
-                Ok(changed) => format!("{said} ({changed})"),
-                Err(why) => format!("{said}; setup couldn't finish: {why}"),
-            })
-        });
     }
 
     // ── Worktrees ───────────────────────────────────────────────────────────
@@ -7506,7 +4323,7 @@ fn merged_worktree(path: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// An error's first line, for a note.
-fn first_line(e: &anyhow::Error) -> String {
+pub(crate) fn first_line(e: &anyhow::Error) -> String {
     e.to_string().lines().next().unwrap_or("").to_string()
 }
 
@@ -7533,69 +4350,11 @@ enum Then {
     Press(Key),
     /// A view or the cursor changed: shown again.
     Prepare,
-    /// A picture in a Slack thread clicked: shown.
-    SlackPlay,
+    /// A picture the view in front shows clicked: shown
+    /// (`MissionView::picture_clicked`).
+    Picture,
     /// Part `n` of the chosen row's switch clicked: set.
     Part(usize),
-}
-
-/// What a count with no upstream watches: the repository's config file.
-const CONFIG: &str = "config";
-
-/// Where what a count watches for a push is now: when the repository's
-/// config file last changed, which a push setting an upstream or a changed
-/// upstream writes, and the commit its upstream's ref is at, read from
-/// git's files (none for `CONFIG`, no upstream).
-fn watched_at(tree: &Path, watched: &str) -> String {
-    let config = crate::tabs::git::locate(tree)
-        .and_then(|p| std::fs::metadata(p.common_dir.join("config")).ok())
-        .and_then(|m| m.modified().ok())
-        .map(|t| format!("{t:?}"))
-        .unwrap_or_default();
-    let at = match watched {
-        "" | CONFIG => String::new(),
-        r => crate::tabs::git::ref_at(tree, r).unwrap_or_default(),
-    };
-    format!("{config} {at}")
-}
-
-/// A worktree's branch counted at `head`: commits ahead of the default
-/// branch (on origin when it is there) and not on its upstream, with git;
-/// what git can't count is `None`, kept as the answer for that commit.
-fn count_branch(tree: &Path, head: String) -> views::Counts {
-    let counted = count_with_git(tree);
-    let upstream = counted.as_ref().map(|c| c.3.clone()).unwrap_or_default();
-    views::Counts {
-        head,
-        default: counted.as_ref().map(|c| c.0.clone()).unwrap_or_default(),
-        ahead: counted.as_ref().map(|c| c.1),
-        to_push: counted.as_ref().and_then(|c| c.2),
-        upstream_at: watched_at(tree, &upstream),
-        upstream,
-    }
-}
-
-/// The default branch, the commits ahead of it, those not on the upstream
-/// (`None` with none), and what to watch for a push: the upstream's ref as
-/// git names it, however the config says it, else the repository's config
-/// (`CONFIG`), which a push setting one writes.
-fn count_with_git(tree: &Path) -> Option<(String, u32, Option<u32>, String)> {
-    let git = |args: &[&str]| crate::worktree::git(tree, args).ok();
-    let place = crate::tabs::git::locate(tree)?;
-    let default = crate::tabs::git::default_branch(&place.common_dir)?;
-    let against = [format!("origin/{default}"), default.clone()]
-        .into_iter()
-        .find(|r| git(&["rev-parse", "--verify", "--quiet", r]).is_some())?;
-    let right = |range: &str| -> Option<u32> {
-        let out = git(&["rev-list", "--left-right", "--count", range])?;
-        out.split_whitespace().nth(1)?.parse().ok()
-    };
-    let ahead = right(&format!("{against}...HEAD"))?;
-    // With no upstream, the repository's config alone is watched, which the
-    // push that sets one writes, whatever remote it goes to.
-    let upstream =
-        git(&["rev-parse", "--symbolic-full-name", "@{upstream}"]).unwrap_or_else(|| CONFIG.into());
-    Some((default, ahead, right("@{upstream}...HEAD"), upstream))
 }
 
 /// Whether `key` is a pane resize key taken by the pane beside a board,
@@ -7731,11 +4490,12 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
             }
             // The wheel over the Slack board's sections walks them, which
             // take the focus, as a click on one gives it.
-            if slack_sections_at(m, mouse.col)
-                && let Some(v) = m.current()
+            if let Some(v) = m.current()
+                && let Some(own) = mission_view::of(v.id)
+                && own.panel_at(m, mouse.col)
             {
                 let by = if up { -1 } else { 1 };
-                m.cursor = super::slack_board::section_step(&v.data.items, m.cursor, by);
+                m.cursor = own.panel_step(v, m.cursor, by);
                 m.pane = Some((m.view, Pane::Panel));
                 return Then::Prepare;
             }
@@ -7826,7 +4586,13 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 // it leaves the focus where it is.
                 Spot::Side(_) | Spot::PaneBar { .. } => Some(Pane::Beside),
                 Spot::Category(_) => Some(Pane::Panel),
-                Spot::Choose(_) if slack_sections_at(m, mouse.col) => Some(Pane::Panel),
+                Spot::Choose(_)
+                    if m.current()
+                        .and_then(|v| mission_view::of(v.id))
+                        .is_some_and(|own| own.panel_at(m, mouse.col)) =>
+                {
+                    Some(Pane::Panel)
+                }
                 Spot::Index(_)
                 | Spot::Menu(_)
                 | Spot::Part(..)
@@ -7867,16 +4633,19 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 }
                 Spot::View(_) => Then::Redraw,
                 Spot::Index(i) if i == m.cursor && m.chosen_check().is_none() => {
+                    row_clicked(m);
                     // The Reminders view's chosen day goes to the reminder
                     // clicked, which Enter then acts on.
-                    follow_reminder(m);
+                    chosen_moved(m);
                     Then::Enter
                 }
-                Spot::Check(i, n) if i == m.cursor && m.chosen_check() == Some(n) => Then::Enter,
-                Spot::Check(i, n) => {
-                    m.cursor = i;
-                    choose_check(m, Some(n));
-                    Then::Prepare
+                spot @ (Spot::Check(..) | Spot::Day(_)) => {
+                    let own = m.current().and_then(|v| mission_view::of(v.id));
+                    match own.and_then(|own| own.clicked(m, spot)) {
+                        Some(true) => Then::Enter,
+                        Some(false) => Then::Prepare,
+                        None => Then::Nothing,
+                    }
                 }
                 Spot::Key(k) => Then::Press(k),
                 // A row's menu button or a setting's switch: chosen and
@@ -7887,6 +4656,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                         f.keep();
                     }
                     m.cursor = i;
+                    row_clicked(m);
                     Then::Enter
                 }
                 Spot::Part(i, n) => {
@@ -7894,17 +4664,17 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                         f.keep();
                     }
                     m.cursor = i;
+                    row_clicked(m);
                     Then::Part(n)
                 }
                 Spot::Index(i) => {
                     m.cursor = i;
                     m.at_top = false;
-                    choose_check(m, None);
-                    follow_reminder(m);
-                    Then::Prepare
-                }
-                Spot::Day(day) => {
-                    choose_day(m, day);
+                    row_clicked(m);
+                    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                        own.clicked(m, Spot::Index(i));
+                    }
+                    chosen_moved(m);
                     Then::Prepare
                 }
                 Spot::Side(_) | Spot::InPlace => Then::Redraw,
@@ -7921,15 +4691,19 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     }
                 }
                 Spot::Kind(key) => {
-                    choose_kind(m, key);
+                    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                        own.press_keycap(m, key);
+                    }
                     Then::Prepare
                 }
                 Spot::Category(i) => {
                     m.cursor = i;
+                    row_clicked(m);
                     Then::Prepare
                 }
                 Spot::Choose(i) => {
                     m.cursor = i;
+                    row_clicked(m);
                     if m.focus.is_some() {
                         m.focus = Some(Focus::Item);
                     }
@@ -7941,8 +4715,8 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     if let Some(f) = m.filter.as_mut() {
                         f.keep();
                     }
-                    m.slack_clicked = Some(n);
-                    Then::SlackPlay
+                    m.picture_clicked = Some(n);
+                    Then::Picture
                 }
             }
         }
@@ -7972,14 +4746,19 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
             // reaches it rather than a focused pane.
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
-            choose_check(m, None);
-            follow_reminder(m);
+            row_clicked(m);
+            if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                own.clicked(m, Spot::Index(i));
+            }
+            chosen_moved(m);
             true
         }
-        Some(Spot::Check(i, n)) => {
+        Some(spot @ Spot::Check(i, _)) => {
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
-            choose_check(m, Some(n));
+            if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+                own.clicked(m, spot);
+            }
             true
         }
         Some(Spot::Side(_)) | None if !on_bar && !on_footer => false,
@@ -8008,105 +4787,8 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
     }
 }
 
-/// The Slack board's messages on screen, by their places in `view`: the
-/// chosen section's, or with the thread in the list's place on a narrow
-/// screen, the chosen message alone.
-fn slack_shown(m: &Mission, view: &View) -> Vec<usize> {
-    let thread_alone = m.alone.contains(&ViewId::SLACK)
-        && settings::is_on(settings::Key::SLACK_THREADS)
-        && !super::slack_board::beside(m.laid().0 as usize);
-    if thread_alone {
-        usize::try_from(m.cursor)
-            .ok()
-            .filter(|c| *c < view.data.items.len())
-            .into_iter()
-            .collect()
-    } else {
-        super::slack_board::shown(&view.data.items, m.cursor)
-    }
-}
-
-/// Whether column `col` is the Slack board's sections column, its own
-/// pane, in the view in front, where its sections were last drawn (a cell
-/// of views shown at once starts where it is).
-fn slack_sections_at(m: &Mission, col: u16) -> bool {
-    let shown = m.current().is_some_and(super::render::slack_board_shown);
-    shown
-        && m.hits.iter().any(|h| {
-            matches!(h.spot, Spot::Choose(_))
-                && usize::from(h.x1 - h.x0) + 1 == super::slack_board::SECTIONS_W
-                && (h.x0..=h.x1).contains(&col)
-        })
-}
-
-/// The Keys board's moves: h and l between groups, j and k
-/// between the group's keys (the arrows too). True when it took the key.
-fn keys_board_key(m: &mut Mission, k: Key) -> bool {
-    let Some(view) = m.current() else {
-        return false;
-    };
-    if !super::render::keys_board_shown(m, view, m.laid().0 as usize) || !plain(&k) {
-        return false;
-    }
-    let items = &view.data.items;
-    let moved = nav::step(k);
-    let to = match (moved.and_then(Move::cols), moved.and_then(Move::rows)) {
-        (Some(by), _) => super::keys_board::group_step(items, m.cursor, by),
-        (_, Some(by)) => super::keys_board::row_step(items, m.cursor, by),
-        _ => return false,
-    };
-    if let Some(to) = to {
-        m.cursor = to as isize;
-    }
-    // As `move_to`: a move takes Tab's focus to the chosen row.
-    if m.focus.is_some() {
-        m.focus = Some(Focus::Item);
-    }
-    true
-}
-
 // ── Moving about ────────────────────────────────────────────────────────────
 
-/// Chooses the chosen CI item's failed check `n`, or its own row with
-/// none; the pane beside starts again where it shows that check's line
-/// that says why.
-fn choose_check(m: &mut Mission, n: Option<usize>) {
-    let chosen = m.chosen_item().and_then(|item| {
-        let key = views::ci_check_key(views::ci_checks(item).get(n?)?);
-        Some((item.id.clone(), key))
-    });
-    let was = m.chosen_check();
-    m.ci_check = chosen;
-    if m.chosen_check() != was {
-        m.side = None;
-    }
-}
-
-/// The day `by` days from the one the Calendar shows (`None` is today):
-/// `None` for today, else its date while the feed was read for it; `Err`
-/// says why it can't be shown.
-fn calendar_step(
-    feed: &crate::day::calendar::Feed,
-    shown: Option<&str>,
-    by: i64,
-    now: &jiff::Zoned,
-) -> Result<Option<String>, String> {
-    let today = now.date();
-    let from = shown
-        .and_then(|d| d.parse::<jiff::civil::Date>().ok())
-        .unwrap_or(today);
-    let to = from
-        .checked_add(jiff::Span::new().days(by))
-        .map_err(|e| e.to_string())?;
-    if to == today {
-        return Ok(None);
-    }
-    let date = to.to_string();
-    crate::day::calendar::other_day_view(feed, &date, now)?;
-    Ok(Some(date))
-}
-
-/// Whether the Reminders view is in front, drawn as its month.
 /// What the context-menu key (S-F10) presses in mission control, as a right
 /// click opens: Enter, the chosen item's menu, or with none chosen m, the
 /// view's. A filter or a view's name being typed ends first, as for the
@@ -8127,8 +4809,7 @@ fn context_menu_key(m: &mut Mission) -> Key {
     }
     let an_item_is_chosen = matches!(m.focus, None | Some(Focus::Item))
         && match m.current() {
-            // The Reminders month chooses within its chosen day alone.
-            Some(v) if on_reminders(m) => super::reminders::chosen(m, v).is_some(),
+            Some(v) if let Some(own) = mission_view::of(v.id) => own.has_chosen(m, v),
             Some(_) => m.chosen_item().is_some(),
             None => !m.order().is_empty(),
         };
@@ -8142,64 +4823,37 @@ fn context_menu_key(m: &mut Mission) -> Key {
     }
 }
 
-fn on_reminders(m: &Mission) -> bool {
-    m.current().is_some_and(|v| v.id == ViewId::REMINDERS)
+/// The views that stay while shown (`MissionView::stays_while_shown`)
+/// the client has in front or among several shown at once.
+fn shown_staying(m: &Mission) -> Vec<ViewId> {
+    staying()
+        .filter(|id| m.current().is_some_and(|v| v.id == *id) || m.grid_has(id.key()))
+        .collect()
 }
 
-/// The Reminders view's chosen day moved to `day` (today's kept as
-/// none, so the view follows the clock past midnight), and its first
-/// reminder chosen.
-fn choose_day(m: &mut Mission, day: jiff::civil::Date) {
-    m.reminders_day = (day != super::reminders::today(m)).then_some(day);
-    let Some(view) = m.current() else {
-        return;
-    };
-    let tz = &m.snap.tz;
-    if let Some(i) = view
-        .data
-        .items
+/// The views that stay while shown.
+fn staying() -> impl Iterator<Item = ViewId> {
+    mission_view::all()
         .iter()
-        .position(|i| super::reminders::day_of(i, tz) == day)
-    {
-        m.cursor = i as isize;
-    }
+        .filter(|own| own.stays_while_shown())
+        .map(|own| own.id())
 }
 
-/// A reminder chosen by a click, Tab or a move takes the chosen day to its
-/// own, so what acts on the chosen day's reminder acts on it.
-fn follow_reminder(m: &mut Mission) {
-    if !on_reminders(m) {
-        return;
-    }
-    if let Some(day) = m
-        .chosen_item()
-        .map(|i| super::reminders::day_of(i, &m.snap.tz))
-    {
-        m.reminders_day = (day != super::reminders::today(m)).then_some(day);
-    }
+/// What each view does as mission control closes on client `m`, read from
+/// its state before it goes (`MissionView::closing`).
+fn left(m: &Mission) -> Vec<mission_view::Then> {
+    mission_view::all()
+        .iter()
+        .filter_map(|own| own.closing(m))
+        .collect()
 }
 
-/// A CI item as its failed check `n` would be its only one: the check's
-/// job, name and link in its place, so its menu reads that check's log
-/// and opens that check.
-pub(crate) fn with_check(mut item: Item, n: usize) -> Item {
-    let Some(check) = views::ci_checks(&item).get(n).map(|c| (*c).clone()) else {
-        return item;
-    };
-    if let Some(ci) = item.data.get_mut("ci").and_then(Value::as_object_mut) {
-        let logged = check.get("step").is_some_and(Value::is_object);
-        ci.insert(
-            "job".into(),
-            check.get("job").cloned().unwrap_or(Value::Null),
-        );
-        ci.insert(
-            "jobName".into(),
-            check.get("name").cloned().unwrap_or(Value::Null),
-        );
-        ci.insert("logged".into(), Value::Bool(logged));
-        ci.insert("check".into(), check);
+/// What follows the chosen row of the view in front once it moved (a
+/// click, Tab, a move): `MissionView::chosen_moved`.
+fn chosen_moved(m: &mut Mission) {
+    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+        own.chosen_moved(m);
     }
-    item
 }
 
 /// A worktree removed with `git worktree remove` from its main clone,
@@ -8239,9 +4893,12 @@ fn remove_one_worktree(dir: &Path) -> String {
 fn alone_key(m: &mut Mission, k: Key) -> bool {
     let i = k.code == KeyCode::Char('i') && plain(&k);
     let alone = m.current().is_some_and(|v| m.alone.contains(&v.id));
-    // Esc goes back first, but past a kept filter on Slack, as it always has.
-    let slack = m.current().is_some_and(|v| v.id == ViewId::SLACK);
-    let back = alone && k.code == KeyCode::Esc && !(slack && m.filter.is_some());
+    // Esc goes back first, but past a kept filter where a view says so.
+    let filter_first = m
+        .current()
+        .and_then(|v| mission_view::of(v.id))
+        .is_some_and(|own| own.filter_before_back());
+    let back = alone && k.code == KeyCode::Esc && !(filter_first && m.filter.is_some());
     if (i && alone_label(m).is_some()) || back {
         toggle_alone(m);
         return true;
@@ -8266,118 +4923,11 @@ fn toggle_alone(m: &mut Mission) {
 fn alone_label(m: &Mission) -> Option<&'static str> {
     let v = m.current()?;
     if m.alone.contains(&v.id) {
-        let day = v.id == ViewId::REMINDERS;
-        return Some(if day {
-            "Back to the chosen day"
-        } else {
-            "Back to the list"
-        });
+        return Some(mission_view::of(v.id).map_or("Back to the list", |own| own.back_label()));
     }
     let cols = m.laid().0 as usize;
     let chosen = m.chosen_item();
-    if let Some(own) = mission_view::of(v.id) {
-        return own.alone_label(m, cols, chosen);
-    }
-    match v.id {
-        ViewId::INBOX
-            if inbox_board::shown(v) && !inbox_board::beside(cols) && chosen.is_some() =>
-        {
-            Some("Show its ticket")
-        }
-        ViewId::SLACK
-            if super::render::slack_board_shown(v)
-                && !super::slack_board::beside(cols)
-                && settings::is_on(settings::Key::SLACK_THREADS) =>
-        {
-            Some("Show the chosen thread")
-        }
-        ViewId::REMINDERS if on_reminders(m) && cols < super::reminders::BESIDE_AT => {
-            Some("Show this month and later")
-        }
-        ViewId::REOPEN
-            if cols < super::reopen_board::PANE_AT
-                && chosen.is_some_and(|i| crate::usage::reopen::of(i).is_some()) =>
-        {
-            Some("Show what reopening it brings back")
-        }
-        _ => None,
-    }
-}
-
-/// The Calendar's own keys, with its day drawn: `h` and `l` move a day
-/// (`j` and `k` still walk every event), the days back or forward they
-/// move. What acts on the chosen event is in its menu, which Enter opens.
-fn calendar_key(m: &Mission, k: Key) -> Option<i64> {
-    // A day shown as a list (an empty one the feed failed since, today or
-    // another) still moves a day, or there would be no way past it.
-    m.current()
-        .filter(|v| v.id == ViewId::CALENDAR && v.data.setup.is_none())?;
-    if !plain(&k) {
-        return None;
-    }
-    match k.code {
-        KeyCode::Char('h') | KeyCode::Left => Some(-1),
-        KeyCode::Char('l') | KeyCode::Right => Some(1),
-        _ => None,
-    }
-}
-
-/// What a key does in the CI view, before mission control's
-/// own keys: `j` and `k` move through the PRs and their failed checks'
-/// lines. What acts on the chosen check is in its menu, which Enter opens.
-/// True when it took the key.
-fn ci_key(m: &mut Mission, k: Key) -> bool {
-    let Some(view) = m.current().filter(|v| v.id == ViewId::CI) else {
-        return false;
-    };
-    let count = view.data.items.len() as isize;
-    let Some(item) = m.chosen_item().cloned() else {
-        return false;
-    };
-    let checks: Vec<Value> = views::ci_checks(&item).into_iter().cloned().collect();
-    let check = m.chosen_check();
-    let down = nav::step(k) == Some(Move::Down);
-    let up = nav::step(k) == Some(Move::Up);
-    if (down || up) && m.focus.is_some() {
-        // Moving takes the focus Tab gave a name or the filter back to the
-        // items, as moving between rows does.
-        m.focus = Some(Focus::Item);
-    }
-    if down {
-        match check {
-            None if !checks.is_empty() => choose_check(m, Some(0)),
-            Some(n) if n + 1 < checks.len() => choose_check(m, Some(n + 1)),
-            _ => {
-                // The last line of the last PR stays where it is.
-                let was = m.cursor;
-                let to = row_step(m, 1);
-                move_to(m, to, count);
-                if m.cursor != was {
-                    choose_check(m, None);
-                }
-            }
-        }
-        return true;
-    }
-    if up {
-        match check {
-            Some(0) => choose_check(m, None),
-            Some(n) => choose_check(m, Some(n - 1)),
-            None => {
-                let was = m.cursor;
-                let to = row_step(m, -1);
-                move_to(m, to, count);
-                let last = m
-                    .chosen_item()
-                    .map(|i| views::ci_checks(i).len())
-                    .filter(|_| m.cursor != was)
-                    .and_then(|n| n.checked_sub(1));
-                choose_check(m, last);
-            }
-        }
-        return true;
-    }
-    false
+    mission_view::of(v.id).and_then(|own| own.alone_label(m, cols, chosen))
 }
 
 /// The first place the cursor can be: -1, the line of the note worked
@@ -8404,7 +4954,9 @@ fn fit_cursor(m: &mut Mission) {
         None => m.order().len(),
     } as isize;
     m.cursor = m.cursor.min(count - 1).max(floor(m));
-    to_newest_notice(m);
+    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
+        own.at_top(m);
+    }
     settle(m);
 }
 
@@ -8422,19 +4974,12 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     // l move a day, the Slack board's chosen message its thread, and the
     // Reminders view's keys move its day and act on its reminders, so each
     // takes its snapshot again.
-    if on_reminders(m)
-        || m.current()
-            .is_some_and(|v| v.id == ViewId::CALENDAR || super::render::slack_board_shown(v))
-    {
-        return false;
-    }
-    // So does the Inbox's chosen notification, with its ticket, and the
-    // Reopen board's chosen row, with its last screen.
     if m.current()
-        .is_some_and(|v| inbox_board::shown(v) || super::reopen_board::shown(v))
+        .is_some_and(|v| mission_view::of(v.id).is_some_and(|own| own.moves_prepare(v)))
     {
         return false;
     }
+
     if nav::step(k).is_some() {
         return true;
     }
@@ -8446,48 +4991,7 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     }
 }
 
-/// The tab of the chosen card on the Tabs view.
-fn chosen_tab(m: &Mission) -> Option<TabId> {
-    if m.view != 0 {
-        return None;
-    }
-    let at = usize::try_from(m.cursor).ok()?;
-    m.order().get(at).copied()
-}
-
-/// Whether the chosen place is a label of the shelf folded on a narrow
-/// screen, which Enter opens.
-fn shelf_label_chosen(m: &Mission) -> bool {
-    if m.view != 0 || m.shelf_open {
-        return false;
-    }
-    if super::render::across(m.laid().0 as usize) > 1 {
-        return false;
-    }
-    chosen_tab(m).is_some_and(|tab| {
-        m.snap
-            .tabs
-            .iter()
-            .any(|t| t.id == tab && super::render::on_shelf_tab(t, &m.snap.rules))
-    })
-}
-
-/// Whether the chosen place is the label of Other repos folded while the
-/// sidebar's repository filter is on, which Enter opens.
-fn repos_label_chosen(m: &Mission) -> bool {
-    if m.view != 0 || !super::render::repos_folded(m) {
-        return false;
-    }
-    chosen_tab(m).is_some_and(|tab| {
-        m.snap.tabs.iter().any(|t| {
-            t.id == tab
-                && crate::sidebar::model::stage_of(t, &m.snap.rules)
-                    == crate::sidebar::model::Stage::OtherRepos
-        })
-    })
-}
-
-fn settle(m: &mut Mission) {
+pub(crate) fn settle(m: &mut Mission) {
     let Some(view) = m
         .current()
         .filter(|v| views::grouped(&v.id) || m.grid.is_some())
@@ -8508,7 +5012,7 @@ fn settle(m: &mut Mission) {
     }
 }
 
-fn floor(m: &Mission) -> isize {
+pub(crate) fn floor(m: &Mission) -> isize {
     if m.view == 0 && m.snap.pilot.is_some() {
         -1
     } else {
@@ -8518,12 +5022,12 @@ fn floor(m: &Mission) -> isize {
 
 /// The cursor to `to`, kept within the view; moving takes the focus Tab
 /// gave a view's name or the filter back to the items.
-fn move_to(m: &mut Mission, to: isize, count: isize) {
+pub(crate) fn move_to(m: &mut Mission, to: isize, count: isize) {
     m.cursor = to.min(count - 1).max(floor(m));
     if m.focus.is_some() {
         m.focus = Some(Focus::Item);
     }
-    follow_reminder(m);
+    chosen_moved(m);
 }
 
 /// j and k: in the tabs a row of cards, keeping the column as far as the
@@ -8531,7 +5035,7 @@ fn move_to(m: &mut Mission, to: isize, count: isize) {
 /// starts from the last row it is in and moving up from the first); in a
 /// list a row. The Notifications view's list wraps, past its last row to
 /// its first and back, as every menu does (`ui::menu::wrap_step`).
-fn row_step(m: &Mission, by: isize) -> isize {
+pub(crate) fn row_step(m: &Mission, by: isize) -> isize {
     if m.view != 0 {
         let mut to = m.cursor + by;
         // In Settings and Keys a heading is passed over, staying put
@@ -8545,7 +5049,7 @@ fn row_step(m: &Mission, by: isize) -> isize {
                 to += by;
             }
             if to < 0 || to as usize >= items.len() {
-                if view.id != ViewId::NOTIFICATIONS {
+                if !mission_view::of(view.id).is_some_and(|own| own.wraps()) {
                     return m.cursor;
                 }
                 let rests = |i: &usize| !m.passes_over(&items[*i]);
@@ -8559,35 +5063,7 @@ fn row_step(m: &Mission, by: isize) -> isize {
         }
         return to;
     }
-    let g = super::render::tabs_grid(m, m.laid().0 as usize);
-    // The line of the note worked continuously, above the first row: j goes
-    // down to the first card, and k from the first row up to it.
-    if m.cursor < 0 {
-        return match g.rows.first().and_then(|r| r.first()) {
-            Some(&first) if by > 0 => first as isize,
-            _ => m.cursor,
-        };
-    }
-    let cursor = m.cursor.max(0) as usize;
-    let holding: Vec<usize> = g
-        .rows
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.contains(&cursor))
-        .map(|(i, _)| i)
-        .collect();
-    let Some(&at) = (if by > 0 {
-        holding.last()
-    } else {
-        holding.first()
-    }) else {
-        return m.cursor;
-    };
-    let Some(next) = at.checked_add_signed(by).and_then(|i| g.rows.get(i)) else {
-        return if by < 0 && floor(m) < 0 { -1 } else { m.cursor };
-    };
-    let column = g.rows[at].iter().position(|c| *c == cursor).unwrap_or(0);
-    next[column.min(next.len() - 1)] as isize
+    super::tabs_view::row_step(m, by)
 }
 
 /// The key after `C-w`: `h` (or `C-h`, ←) the pane at the left, `l` (or
@@ -8692,12 +5168,10 @@ fn pane_key(m: &mut Mission, k: Key) -> bool {
                 }
                 _ => return false,
             };
-            if let Some(view) = m.current() {
-                m.cursor = if view.id == ViewId::SLACK {
-                    super::slack_board::section_step(&view.data.items, m.cursor, by)
-                } else {
-                    super::settings_board::side_step(&view.data.items, m.cursor, by)
-                };
+            if let Some(view) = m.current()
+                && let Some(own) = mission_view::of(view.id)
+            {
+                m.cursor = own.panel_step(view, m.cursor, by);
             }
             true
         }
@@ -8725,104 +5199,10 @@ fn side_step(m: &Mission, by: isize) -> isize {
     let Some(view) = m.current() else {
         return m.cursor + by;
     };
-    if view.id == ViewId::SETTINGS && super::render::settings_board_shown(m) {
-        return super::settings_board::side_step(&view.data.items, m.cursor, by);
+    if let Some(to) = mission_view::of(view.id).and_then(|own| own.side_step(m, view, by)) {
+        return to;
     }
-    if super::render::pilot_board_shown(view, m.laid().0 as usize) {
-        return pilot_side_step(m, &view.data.items, by);
-    }
-    let Some(columns) = view.columns() else {
-        return m.cursor;
-    };
-    let counts: Vec<usize> = columns
-        .iter()
-        .map(|c| {
-            view.data
-                .items
-                .iter()
-                .filter(|i| i.group.as_deref() == Some(c))
-                .count()
-        })
-        .collect();
-    let starts: Vec<usize> = counts
-        .iter()
-        .scan(0, |sum, n| {
-            let at = *sum;
-            *sum += n;
-            Some(at)
-        })
-        .collect();
-    let cursor = m.cursor.max(0) as usize;
-    let Some(at) = (0..columns.len())
-        .rev()
-        .find(|&i| cursor >= starts[i] && counts[i] > 0)
-    else {
-        return m.cursor;
-    };
-    let row = cursor - starts[at];
-    // The PR and ticket boards draw their last group as a row
-    // under the columns, where h and l go from card to card, h from its
-    // first card to the columns.
-    let in_week_row = matches!(view.id, ViewId::PRS | ViewId::TICKETS) && at == columns.len() - 1;
-    if in_week_row {
-        let next = row as isize + by;
-        if next >= 0 && (next as usize) < counts[at] {
-            return m.cursor + by;
-        }
-        if by > 0 {
-            return m.cursor;
-        }
-    }
-    // A column its cell leaves out (a board's week row in a short cell) is
-    // passed over as an empty one.
-    let shown = |c: usize| {
-        (starts[c]..starts[c] + counts[c]).any(|i| {
-            view.data
-                .items
-                .get(i)
-                .is_some_and(|item| !m.passes_over(item))
-        })
-    };
-    let mut i = at as isize + by;
-    while i >= 0 && (i as usize) < columns.len() {
-        let c = i as usize;
-        if counts[c] > 0 && shown(c) {
-            return (starts[c] + row.min(counts[c] - 1)) as isize;
-        }
-        i += by;
-    }
-    m.cursor
-}
 
-/// h and l on the Autopilot board: the next column with cards in it, at
-/// the same row as far as it reaches. Its items aren't in their columns'
-/// order alone (headings lead them and the skipped), so each column
-/// is found by its items' group.
-fn pilot_side_step(m: &Mission, items: &[crate::items::Item], by: isize) -> isize {
-    let columns: Vec<Vec<usize>> = crate::autopilot::view::COLUMNS
-        .iter()
-        .map(|c| {
-            (0..items.len())
-                .filter(|&i| items[i].group.as_deref() == Some(*c))
-                .collect()
-        })
-        .collect();
-    let cursor = m.cursor.max(0) as usize;
-    let Some((at, row)) = columns
-        .iter()
-        .enumerate()
-        .find_map(|(c, held)| Some((c, held.iter().position(|&i| i == cursor)?)))
-    else {
-        return m.cursor;
-    };
-    let mut c = at as isize + by;
-    while c >= 0 && (c as usize) < columns.len() {
-        let held = &columns[c as usize];
-        if let Some(&last) = held.last() {
-            return held.get(row).copied().unwrap_or(last) as isize;
-        }
-        c += by;
-    }
     m.cursor
 }
 
@@ -8980,6 +5360,21 @@ fn nav_key_in(m: &mut Mission, k: Key) -> bool {
     true
 }
 
+/// A row clicked or right-clicked in any view, which each view hears
+/// (`MissionView::row_clicked`).
+fn row_clicked(m: &mut Mission) {
+    for own in mission_view::all() {
+        own.row_clicked(m);
+    }
+}
+
+/// How many keycaps of its own the view in front shows (`keycaps`).
+fn own_keycaps(m: &Mission) -> usize {
+    m.current()
+        .and_then(|v| mission_view::of(v.id))
+        .map_or(0, |own| own.keycaps(m))
+}
+
 /// Whether moving the list of views' cursor brings each view to the front
 /// (Settings' `mission_nav_follow`), the list one Tab stop: not while
 /// several views show at once, where a view is a cell to focus.
@@ -9026,52 +5421,12 @@ fn show_view(m: &mut Mission, to: usize) {
         m.focus = Some(Focus::Item);
     }
     m.cursor = 0;
-    // The Slack board brought to the front opens at its newest row, even
-    // picked again while in front.
-    m.slack_fresh = m.current().is_some_and(|v| v.id == ViewId::SLACK);
+    // Brought to the front, even picked again while in front.
+    m.fresh = m.current().map(|v| v.id);
     // Its newest chosen once its rows are taken (`fit_cursor`), which a
     // view not shown before has only counted.
     m.at_top = true;
     m.scope = None;
-}
-
-/// The Notifications view by source, just brought to the front
-/// (`Mission::at_top`), starts on its newest notification, under the first
-/// heading, as it does under a day's, so Enter acts on it; a heading the
-/// cursor was moved to keeps it.
-fn to_newest_notice(m: &mut Mission) {
-    if !m.at_top || m.cursor != 0 {
-        return;
-    }
-    let Some(items) = m
-        .current()
-        .filter(|v| v.id == ViewId::NOTIFICATIONS)
-        .map(|v| &v.data.items)
-    else {
-        return;
-    };
-    // Its rows not come yet: the choice waits for them.
-    if !items
-        .first()
-        .is_some_and(|i| super::history::group_heading(i).is_some())
-    {
-        return;
-    }
-    // The newest listed, past a folded source's heading; a view with every
-    // source folded stays on its first heading. Once, either way: a later
-    // fold or unfold from another client leaves the cursor on its heading.
-    // The newest by its time, the first listed of equal ones: a split
-    // source lists its parts first, which may hold older ones.
-    let first = items
-        .iter()
-        .enumerate()
-        .filter(|(_, i)| !views::is_header(i) && !super::history::is_part(i))
-        .min_by_key(|(at, i)| (std::cmp::Reverse(i.time.unwrap_or(i64::MIN)), *at))
-        .map(|(at, _)| at);
-    m.at_top = false;
-    if let Some(first) = first {
-        m.cursor = first as isize;
-    }
 }
 
 /// Tab and Shift-Tab with tab_focus: focus a section at a time, in reading
@@ -9080,7 +5435,7 @@ fn to_newest_notice(m: &mut Mission) {
 /// each section of the list (`Mission::sections`, the whole list where it
 /// has one) at its first row, a pane beside, the footer's keys and easy
 /// mode's ×. A section's own rows are reached with `j` and `k`.
-fn move_focus(m: &mut Mission, by: isize) {
+pub(crate) fn move_focus(m: &mut Mission, by: isize) {
     #[derive(Clone, Copy, PartialEq)]
     enum Stop {
         View(usize),
@@ -9113,9 +5468,7 @@ fn move_focus(m: &mut Mission, by: isize) {
     } else {
         order.into_iter().map(Stop::View).collect()
     };
-    if notice_board(m) {
-        stops.extend((1..=7).map(Stop::Kind));
-    }
+    stops.extend((1..=own_keycaps(m)).map(Stop::Kind));
     if !board {
         stops.push(Stop::Filter);
     }
@@ -9123,14 +5476,15 @@ fn move_focus(m: &mut Mission, by: isize) {
         stops.push(Stop::Pane(Pane::Panel));
     }
     // A grouped view's headings are no stop, the cursor never resting on
-    // one, nor are the Usage view's rows that are neither a tab nor a
-    // service; a list of one section is one stop at its first row.
+    // one, nor are the rows a view passes over (`stops_pass_over`); a list
+    // of one section is one stop at its first row.
     let heading = |i: isize| {
         m.current().is_some_and(|v| {
             let item = v.data.items.get(i as usize);
             (views::grouped(&v.id)
                 && item.is_some_and(|it| views::is_header(it) && !views::is_summary(it)))
-                || ((v.id == ViewId::USAGE || m.grid.is_some())
+                || ((mission_view::of(v.id).is_some_and(|own| own.stops_pass_over())
+                    || m.grid.is_some())
                     && item.is_some_and(|i| m.passes_over(i)))
         })
     };
@@ -9138,16 +5492,10 @@ fn move_focus(m: &mut Mission, by: isize) {
     // Beside a side panel (Settings' categories, the Slack board's
     // sections) the list shows only the part the panel chose, which the
     // cursor names, so the list's stop is where the cursor is.
-    // While a filter searches Settings, every category with a match shows,
-    // as sections; the Slack board still shows the section chosen.
-    let searching = m
-        .filter
-        .as_ref()
-        .is_some_and(|f| !f.typed().trim().is_empty());
-    let panel_chooses = m.current().is_some_and(|v| {
-        v.id == ViewId::SETTINGS && super::render::settings_board_shown(m) && !searching
-            || super::render::slack_board_shown(v)
-    }) && (floor(m)..count as isize).contains(&m.cursor)
+    let panel_chooses = m
+        .current()
+        .is_some_and(|v| mission_view::of(v.id).is_some_and(|own| own.panel_chooses(m, v)))
+        && (floor(m)..count as isize).contains(&m.cursor)
         && !heading(m.cursor);
     if starts.is_empty() && panel_chooses {
         starts.push(m.cursor);
@@ -9233,7 +5581,7 @@ fn move_focus(m: &mut Mission, by: isize) {
         Stop::Section(i) => {
             m.focus = Some(Focus::Item);
             m.cursor = i;
-            follow_reminder(m);
+            chosen_moved(m);
         }
         Stop::Pane(pane) => {
             m.focus = Some(Focus::Item);
@@ -9242,26 +5590,6 @@ fn move_focus(m: &mut Mission, by: isize) {
         Stop::Close => m.focus = Some(Focus::Close),
         Stop::Key(k) => m.focus = Some(Focus::Key(k)),
     }
-}
-
-/// Whether the Notifications view in front shows the history with its
-/// keycaps (UX 2.0).
-fn notice_board(m: &Mission) -> bool {
-    notice_history_here(m) && !m.snap.notices_grouped
-}
-
-/// Whether the Notifications view in front shows the history, by day.
-fn notice_history_here(m: &Mission) -> bool {
-    m.snap.notice_counts.is_some() && m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
-}
-
-/// The Notifications view narrowed to a kind's notifications by its key
-/// (1 all), from the top.
-fn choose_kind(m: &mut Mission, key: usize) {
-    m.notice_kind = key;
-    m.cursor = 0;
-    // By source, on the newest of what the kind lists.
-    m.at_top = true;
 }
 
 /// Keys while typing a view's name after `v`: the first view whose name
@@ -9310,7 +5638,7 @@ fn jump_key(m: &mut Mission, k: Key) {
 /// Opens `url` under a busy box, which says where it is opening as soon as
 /// that is read and lasts until the browser comes to the front; gives what
 /// to say when it didn't open or hasn't shown yet.
-async fn open_under_busy(
+pub(crate) async fn open_under_busy(
     tx: tokio::sync::mpsc::UnboundedSender<Event>,
     client: ClientId,
     url: String,
@@ -9335,6 +5663,7 @@ async fn open_under_busy(
 mod tests {
     use super::*;
     use crate::items::ViewData;
+    use crate::mission::ci_view::tests::ci_mission;
     use crate::mission::{HitBox, WINDOW_WAIT_MS};
     use crate::mux::TabId;
     use crate::sidebar::model::TabModel;
@@ -9429,122 +5758,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn calendar_mission() -> Mission {
-        let event = |id: &str, title: &str, h: i64, extra: serde_json::Value| {
-            let mut data = serde_json::json!({
-                "title": title, "id": id, "you": "not answered",
-                "start": format!("2026-11-02T{h:02}:00:00Z"),
-                "end": format!("2026-11-02T{h:02}:30:00Z"),
-            });
-            if let (Some(d), Some(x)) = (data.as_object_mut(), extra.as_object()) {
-                d.extend(x.clone());
-            }
-            Item::new(id, title).data(data)
-        };
-        let view = View {
-            id: ViewId::CALENDAR,
-            title: "Calendar".into(),
-            data: ViewData {
-                items: vec![
-                    event(
-                        "g1",
-                        "Standup",
-                        9,
-                        serde_json::json!({ "join": "https://meet.google.com/x" }),
-                    ),
-                    event("g2", "Review", 10, serde_json::json!({ "you": "yours" })),
-                ],
-                at: Some(1),
-                ..ViewData::default()
-            },
-            loaded: true,
-        };
-        let mut m = mission(0, vec![view]);
-        m.view = 1;
-        m
-    }
-
-    #[test]
-    fn the_calendars_keys_move_a_day_and_leave_its_actions_to_its_menu() {
-        let key = |c: char| Key::new(KeyCode::Char(c), Mods::NONE);
-        let m = calendar_mission();
-        assert_eq!(calendar_key(&m, key('l')), Some(1));
-        assert_eq!(calendar_key(&m, key('h')), Some(-1));
-        assert!(
-            calendar_key(&m, key('j')).is_none(),
-            "j walks the events, as everywhere"
-        );
-        assert_eq!(row_step(&m, 1), 1, "j moves to the next event, not joining");
-        for c in ['o', 'y', 'n', 'm'] {
-            assert_eq!(calendar_key(&m, key(c)), None, "{c} is in the event's menu");
-        }
-    }
-
-    #[test]
-    fn h_and_l_move_a_day_through_the_feeds_days_and_say_why_not_past_them() {
-        use crate::day::calendar::{Feed, SavedDay};
-        let now = jiff::civil::date(2026, 11, 2)
-            .at(12, 0, 0, 0)
-            .to_zoned(jiff::tz::TimeZone::UTC)
-            .unwrap();
-        let alone = Feed::default();
-        let said = calendar_step(&alone, None, 1, &now).unwrap_err();
-        assert!(said.starts_with("Only today is saved"), "{said}");
-        let mut feed = Feed::default();
-        for date in ["2026-11-01", "2026-11-02", "2026-11-03"] {
-            feed.days.insert(
-                date.into(),
-                SavedDay {
-                    date: date.into(),
-                    ..SavedDay::default()
-                },
-            );
-        }
-        assert_eq!(
-            calendar_step(&feed, None, 1, &now),
-            Ok(Some("2026-11-03".into()))
-        );
-        assert_eq!(
-            calendar_step(&feed, Some("2026-11-03"), -1, &now),
-            Ok(None),
-            "back to today"
-        );
-        assert_eq!(
-            calendar_step(&feed, None, -1, &now),
-            Ok(Some("2026-11-01".into()))
-        );
-        let mut m = calendar_mission();
-        m.snap.views[0].data.items.clear();
-        m.snap.views[0].data.error = Some("Google answered 500".into());
-        assert_eq!(
-            calendar_key(&m, Key::new(KeyCode::Char('l'), Mods::NONE)),
-            Some(1),
-            "an empty today the feed failed since moves on too"
-        );
-        m.calendar_day = Some("2026-11-03".into());
-        m.snap.views[0].data.items.clear();
-        m.snap.views[0].data.error = Some("Google answered 500".into());
-        assert_eq!(
-            calendar_key(&m, Key::new(KeyCode::Char('h'), Mods::NONE)),
-            Some(-1),
-            "an empty day the feed failed since still moves back"
-        );
-        let mut gone = feed.clone();
-        gone.take(crate::day::calendar::Fetched::NoAddress, 2);
-        assert!(
-            calendar_step(&gone, None, 1, &now)
-                .unwrap_err()
-                .starts_with("Only today"),
-            "an address taken away takes its days with it"
-        );
-        let past = calendar_step(&feed, Some("2026-11-03"), 1, &now).unwrap_err();
-        assert!(past.contains("two weeks ahead"), "{past}");
-        // A feed failing since says so on the other days too.
-        feed.failed("Google answered 500".into(), 1);
-        let other = crate::day::calendar::other_day_view(&feed, "2026-11-03", &now).unwrap();
-        assert_eq!(other.error.as_deref(), Some("Google answered 500"));
-    }
-
     fn mission(tabs: usize, views: Vec<View>) -> Mission {
         let mut m = Mission::new();
         m.snap.tabs = (1..=tabs)
@@ -9558,7 +5771,7 @@ mod tests {
 
     fn list(title: &str, n: usize) -> View {
         View {
-            id: ViewId::REOPEN,
+            id: crate::usage::reopen_view::ID,
             title: title.into(),
             data: ViewData {
                 items: (0..n)
@@ -9568,142 +5781,6 @@ mod tests {
             },
             loaded: true,
         }
-    }
-
-    /// The CI view: #12 failing two checks, the first with
-    /// its step read, then #13 passing.
-    fn ci_mission() -> Mission {
-        let failing = Item::new("f", "#12 Fix").data(serde_json::json!({ "ci": {
-            "number": 12, "repo": "acme/app", "state": "failing",
-            "url": "https://github.com/acme/app/pull/12",
-            "checks": [
-                { "name": "test", "job": "77", "url": "https://github.com/acme/app/actions/runs/1/job/77",
-                  "step": { "first": 40, "lines": ["Run test"], "whyAt": 0 } },
-                { "name": "deploy", "job": null, "url": "https://ci.example/2" },
-            ],
-        } }));
-        let passing = Item::new("p", "#13 Docs").data(serde_json::json!({ "ci": {
-            "number": 13, "repo": "acme/app", "state": "passing" } }));
-        let view = View {
-            id: ViewId::CI,
-            title: "CI".into(),
-            data: ViewData {
-                items: views::ci_sections(&[failing, passing]),
-                ..ViewData::default()
-            },
-            loaded: true,
-        };
-        let mut m = mission(1, vec![view]);
-        m.view = 1;
-        m.cursor = 1;
-        m
-    }
-
-    #[test]
-    fn in_the_ci_view_j_and_k_go_through_a_pr_s_failed_checks() {
-        let key = |k: &str| Key::parse(k).unwrap();
-        let mut m = ci_mission();
-        let at = |m: &Mission| (m.cursor, m.chosen_check());
-        m.focus = Some(Focus::Filter);
-        assert!(ci_key(&mut m, key("j")));
-        assert_eq!(at(&m), (1, Some(0)));
-        assert_eq!(m.focus, Some(Focus::Item), "the focus back on the items");
-        ci_key(&mut m, key("j"));
-        assert_eq!(at(&m), (1, Some(1)));
-        ci_key(&mut m, key("j"));
-        assert_eq!(at(&m), (3, None), "over the Passing heading to #13");
-        ci_key(&mut m, key("j"));
-        assert_eq!(at(&m), (3, None), "the last row stays");
-        ci_key(&mut m, key("k"));
-        assert_eq!(at(&m), (1, Some(1)), "back up to the last check's line");
-        ci_key(&mut m, key("k"));
-        ci_key(&mut m, key("k"));
-        assert_eq!(at(&m), (1, None), "the PR's own row");
-        // A look that finds the chosen check passing lets it go, and one
-        // that drops another keeps it chosen, wherever it now is.
-        m.ci_check = Some(("f".into(), "deploy\thttps://ci.example/2".into()));
-        let checks = &mut m.snap.views[0].data.items[1].data["ci"]["checks"];
-        checks.as_array_mut().unwrap().remove(0);
-        assert_eq!(m.chosen_check(), Some(0), "the same check");
-        let checks = &mut m.snap.views[0].data.items[1].data["ci"]["checks"];
-        checks.as_array_mut().unwrap().pop();
-        assert_eq!(m.chosen_check(), None, "its first shows");
-        m.forget_side_elsewhere();
-        assert_eq!(m.ci_check, None);
-        // A failing PR last keeps its last check chosen.
-        let mut m = ci_mission();
-        m.snap.views[0].data.items.truncate(2);
-        for _ in 0..3 {
-            ci_key(&mut m, key("j"));
-        }
-        assert_eq!(at(&m), (1, Some(1)), "its last check stays chosen");
-    }
-
-    #[test]
-    fn two_failed_checks_of_one_name_are_chosen_apart() {
-        let key = |k: &str| Key::parse(k).unwrap();
-        let mut m = ci_mission();
-        let checks = &mut m.snap.views[0].data.items[1].data["ci"]["checks"];
-        checks[1]["name"] = serde_json::json!("test");
-        ci_key(&mut m, key("j"));
-        ci_key(&mut m, key("j"));
-        assert_eq!(m.chosen_check(), Some(1), "the second, by its own page");
-        let item = m.chosen_item().cloned().unwrap();
-        assert_eq!(
-            with_check(item, 1).data["ci"]["check"]["url"],
-            "https://ci.example/2"
-        );
-        // And two of one page, by their names.
-        let checks = &mut m.snap.views[0].data.items[1].data["ci"]["checks"];
-        checks[1]["name"] = serde_json::json!("deploy");
-        checks[1]["url"] = checks[0]["url"].clone();
-        ci_key(&mut m, key("k"));
-        ci_key(&mut m, key("k"));
-        ci_key(&mut m, key("j"));
-        ci_key(&mut m, key("j"));
-        assert_eq!(m.chosen_check(), Some(1), "the second, by its own name");
-    }
-
-    #[test]
-    fn in_the_ci_view_the_menu_is_the_chosen_checks_and_its_keys_are_gone() {
-        let key = |k: &str| Key::parse(k).unwrap();
-        let mut m = ci_mission();
-        for k in ["l", "o", "M-r", "v"] {
-            assert!(!ci_key(&mut m, key(k)), "{k} is no key of the view's");
-        }
-        let repos_of = |_: &Path| Vec::new();
-        let habit = |_: &str| Vec::new();
-        let ctx = Ctx {
-            tabs: &[],
-            repos_of: &repos_of,
-            home: PathBuf::from("/home"),
-            habit: &habit,
-            to_tab: false,
-            to_tab_submits: true,
-            slack_reply: false,
-            shows: &|_| true,
-        };
-        let item = m.snap.views[0].data.items[1].clone();
-        let acts = |item: Item| -> Vec<Do> {
-            choices::item_choices(&ViewId::CI, &item, &[], &ctx)
-                .into_iter()
-                .map(|c| c.act)
-                .collect()
-        };
-        let first = acts(with_check(item.clone(), 0));
-        assert!(first.contains(&Do::ReadLog {
-            repo: "acme/app".into(),
-            job: "77".into(),
-            name: "test".into(),
-            line: Some(40),
-        }));
-        assert!(first.contains(&Do::Open(
-            "https://github.com/acme/app/actions/runs/1/job/77".into()
-        )));
-        // A check with no Actions job has no log, and opens its own page.
-        let second = acts(with_check(item, 1));
-        assert!(!second.iter().any(|a| matches!(a, Do::ReadLog { .. })));
-        assert!(second.contains(&Do::Open("https://ci.example/2".into())));
     }
 
     #[test]
@@ -9755,7 +5832,7 @@ mod tests {
     fn usage_sections() -> Mission {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let usage = View {
-            id: ViewId::USAGE,
+            id: crate::usage::usage_view::ID,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![
@@ -9828,7 +5905,7 @@ mod tests {
             ]
         );
         let view = View {
-            id: ViewId::NOTIFICATIONS,
+            id: crate::mission::notifications_view::ID,
             title: "Notifications".into(),
             data: ViewData {
                 items,
@@ -9858,7 +5935,7 @@ mod tests {
     #[test]
     fn tab_from_settings_categories_keeps_the_category_chosen_there() {
         let settings = View {
-            id: ViewId::SETTINGS,
+            id: crate::mission::settings_view::ID,
             title: "Settings".into(),
             data: ViewData {
                 items: vec![
@@ -9905,7 +5982,7 @@ mod tests {
     fn tab_goes_column_to_column_on_a_board() {
         let item = |n: u32, column: &str| Item::new(n.to_string(), format!("#{n}")).group(column);
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![
@@ -9964,7 +6041,7 @@ mod tests {
 
     #[test]
     fn tab_goes_reminder_to_reminder_in_the_month() {
-        let mut m = mission(0, vec![view(ViewId::REMINDERS, "Reminders")]);
+        let mut m = mission(0, vec![view(crate::mission::reminders::ID, "Reminders")]);
         m.snap.views[0].data.items = (0..3)
             .map(|i| Item::new(i.to_string(), format!("reminder {i}")))
             .collect();
@@ -10018,7 +6095,7 @@ mod tests {
 
     #[test]
     fn tab_stops_on_a_narrow_board_s_more_markers() {
-        let mut m = mission(1, vec![view(ViewId::PRS, "PRs")]);
+        let mut m = mission(1, vec![view(crate::mission::board_view::PRS, "PRs")]);
         m.view = 1;
         m.cursor = 0;
         m.focus = Some(Focus::Item);
@@ -10037,7 +6114,7 @@ mod tests {
     fn shift_tab_passes_over_the_usage_rows_the_cursor_does() {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let usage = View {
-            id: ViewId::USAGE,
+            id: crate::usage::usage_view::ID,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![
@@ -10078,12 +6155,12 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::NOTIFICATIONS, "Notifications"),
-                view(ViewId::WORK_MAP, "Work map"),
-                view(ViewId::CALENDAR, "Calendar"),
-                view(ViewId::PRS, "PRs"),
-                view(ViewId::CI, "CI"),
-                view(ViewId::SETTINGS, "Settings"),
+                view(crate::mission::notifications_view::ID, "Notifications"),
+                view(crate::mission::work_map_view::ID, "Work map"),
+                view(crate::day::calendar_view::ID, "Calendar"),
+                view(crate::mission::board_view::PRS, "PRs"),
+                view(crate::mission::ci_view::ID, "CI"),
+                view(crate::mission::settings_view::ID, "Settings"),
             ],
         );
         switch_view(&mut m, 1, true);
@@ -10122,9 +6199,9 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::WORK_MAP, "Work map"),
-                view(ViewId::PRS, "PRs"),
-                view(ViewId::SETTINGS, "Settings"),
+                view(crate::mission::work_map_view::ID, "Work map"),
+                view(crate::mission::board_view::PRS, "PRs"),
+                view(crate::mission::settings_view::ID, "Settings"),
             ],
         );
         let key = |c| Key::new(KeyCode::Char(c), Mods::NONE);
@@ -10164,9 +6241,9 @@ mod tests {
         let mut m = mission(
             1,
             vec![
-                view(ViewId::WORK_MAP, "Work map"),
-                view(ViewId::PRS, "PRs"),
-                view(ViewId::SETTINGS, "Settings"),
+                view(crate::mission::work_map_view::ID, "Work map"),
+                view(crate::mission::board_view::PRS, "PRs"),
+                view(crate::mission::settings_view::ID, "Settings"),
             ],
         );
         m.snap.nav_follow = true;
@@ -10207,7 +6284,7 @@ mod tests {
 
     #[test]
     fn with_the_list_not_following_j_leaves_the_view_in_front() {
-        let mut m = mission(1, vec![view(ViewId::PRS, "PRs")]);
+        let mut m = mission(1, vec![view(crate::mission::board_view::PRS, "PRs")]);
         m.focus = Some(Focus::View(0));
         nav_key(&mut m, Key::new(KeyCode::Char('j'), Mods::NONE));
         assert_eq!((m.view, m.focus), (0, Some(Focus::View(1))));
@@ -10228,9 +6305,9 @@ mod tests {
     #[test]
     fn v_in_a_grid_focuses_a_view_shown_and_leaves_it_for_another() {
         let views = vec![
-            view(ViewId::REOPEN, "Reopen"),
-            view(ViewId::LANDING, "Merge queues"),
-            view(ViewId::INBOX, "Inbox"),
+            view(crate::usage::reopen_view::ID, "Reopen"),
+            view(crate::mission::landing_view::ID, "Merge queues"),
+            view(crate::mission::inbox_view::ID, "Inbox"),
         ];
         let mut m = mission(1, views);
         let choice = super::super::grid::Choice {
@@ -10256,69 +6333,10 @@ mod tests {
     }
 
     #[test]
-    fn j_and_k_move_a_row_of_cards_keeping_the_column() {
-        // Five working tabs, four across: rows of 4 and 1.
-        let mut m = mission(5, Vec::new());
-        for t in &mut m.snap.tabs {
-            t.claude = Some(crate::sidebar::claude::SessionRef::default());
-            t.state = crate::sidebar::model::TabState::Working;
-        }
-        m.size = (3 * 56, 40);
-        m.cursor = 2;
-        assert_eq!(
-            row_step(&m, 1),
-            4,
-            "under the third, the last of the shorter row"
-        );
-        m.cursor = 4;
-        assert_eq!(row_step(&m, -1), 0);
-        assert_eq!(row_step(&m, 1), 4, "nothing below the last row");
-        m.cursor = 1;
-        assert_eq!(row_step(&m, -1), 1, "nothing above the first row");
-    }
-
-    // test/tmux-sidebar.test.js's "k from the top row of tabs reaches the
-    // line of the note worked continuously", and Tab stops on it too.
-    #[test]
-    fn k_from_the_first_row_reaches_the_line_of_the_note_worked_continuously() {
-        let mut m = mission(5, Vec::new());
-        m.snap.pilot = Some(crate::autopilot::Summary {
-            note: "Work".into(),
-            busy: 0,
-            open: 0,
-            slots: 3,
-            cap: 5,
-            next: String::new(),
-            paused: false,
-            away: false,
-            ready_only: false,
-            skipped: 0,
-            spend_limit: 0.0,
-            spent: 0.0,
-            weekly_limit: 0,
-            weekly: None,
-            lands_alone: false,
-            hands_free: false,
-            drained: false,
-            way: None,
-        });
-        m.cursor = 0;
-        let to = row_step(&m, -1);
-        move_to(&mut m, to, 5);
-        assert_eq!(m.cursor, -1, "on the mode's line");
-        let to = row_step(&m, 1);
-        move_to(&mut m, to, 5);
-        assert_eq!(m.cursor, 0, "j goes back down to the first tab");
-        m.focus = Some(Focus::Filter);
-        move_focus(&mut m, 1);
-        assert_eq!((m.focus, m.cursor), (Some(Focus::Item), -1), "a Tab stop");
-    }
-
-    #[test]
     fn h_and_l_on_a_board_go_to_the_next_column_with_items_at_the_same_row() {
         let item = |n: u32, column: &str| Item::new(n.to_string(), format!("#{n}")).group(column);
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![
@@ -10346,7 +6364,7 @@ mod tests {
         let columns = crate::sources::prboard::COLUMNS;
         let week = columns[columns.len() - 1];
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![item(1, "In review"), item(2, week), item(3, week)],
@@ -10371,7 +6389,7 @@ mod tests {
         let columns = crate::sources::prboard::COLUMNS;
         let week = columns[columns.len() - 1];
         let board = View {
-            id: ViewId::PRS,
+            id: crate::mission::board_view::PRS,
             title: "PRs".into(),
             data: ViewData {
                 items: vec![item(1, columns[0]), item(2, week)],
@@ -10379,7 +6397,10 @@ mod tests {
             },
             loaded: true,
         };
-        let mut m = mission(0, vec![board, view(ViewId::INBOX, "Inbox")]);
+        let mut m = mission(
+            0,
+            vec![board, view(crate::mission::inbox_view::ID, "Inbox")],
+        );
         let choice = super::super::grid::Choice {
             views: vec!["prs".into(), "inbox".into()],
             layout: super::super::grid::Layout::Side,
@@ -10403,7 +6424,7 @@ mod tests {
             }
         };
         let board = View {
-            id: ViewId::AUTOPILOT,
+            id: crate::autopilot::mission_view::ID,
             title: "Autopilot".into(),
             data: ViewData {
                 items: vec![
@@ -10440,7 +6461,7 @@ mod tests {
             let mut m = mission(
                 0,
                 vec![View {
-                    id: ViewId::AUTOPILOT,
+                    id: crate::autopilot::mission_view::ID,
                     title: "Autopilot".into(),
                     data: ViewData {
                         items,
@@ -10552,7 +6573,7 @@ mod tests {
             .group("Todo")
             .data(serde_json::json!({ "description": "Do it." }));
         let mut tickets = list("Tickets", 0);
-        tickets.id = ViewId::TICKETS;
+        tickets.id = crate::mission::board_view::TICKETS;
         tickets.data.items = vec![ticket];
         let mut m = mission(1, vec![tickets]);
         m.view = 1;
@@ -10652,8 +6673,8 @@ mod tests {
             row: 5,
             mods: Mods::NONE,
         };
-        assert_eq!(mouse_in(&mut m, click, true), Then::SlackPlay);
-        assert_eq!(m.slack_clicked, Some(2));
+        assert_eq!(mouse_in(&mut m, click, true), Then::Picture);
+        assert_eq!(m.picture_clicked, Some(2));
         assert!(
             !m.filter.as_ref().unwrap().is_open(),
             "the filter done typing"
@@ -10664,7 +6685,7 @@ mod tests {
     fn a_click_chooses_a_view_or_a_row_and_a_second_click_takes_it() {
         // A plain list: the Reopen view's board needs its rows' kinds.
         let plain = View {
-            id: ViewId::WORK_MAP,
+            id: crate::mission::work_map_view::ID,
             ..list("Closed", 3)
         };
         let mut m = mission(2, vec![plain]);
@@ -10733,7 +6754,7 @@ mod tests {
         let head = |id: &str| Item::new(id, id).data(serde_json::json!({ "header": true }));
         let option = |id: &str| Item::new(id, id);
         let view = View {
-            id: ViewId::SETTINGS,
+            id: crate::mission::settings_view::ID,
             title: "Settings".into(),
             data: ViewData {
                 items: vec![
@@ -10972,7 +6993,7 @@ mod tests {
         let still = |id: &str| Item::new(id, id).data(serde_json::json!({ "still": true }));
         let row = |id: &str| Item::new(id, id);
         let view = View {
-            id: ViewId::USAGE,
+            id: crate::usage::usage_view::ID,
             title: "Usage".into(),
             data: ViewData {
                 items: vec![
@@ -11034,7 +7055,7 @@ mod tests {
             i
         };
         let view = View {
-            id: ViewId::REOPEN,
+            id: crate::usage::reopen_view::ID,
             title: "Reopen".into(),
             data: ViewData {
                 items: vec![
@@ -11050,7 +7071,7 @@ mod tests {
         m.view = 1;
         assert_eq!(m.sections(), vec![0, 2]);
         let view = View {
-            id: ViewId::NOTIFICATIONS,
+            id: crate::mission::notifications_view::ID,
             title: "Notifications".into(),
             data: ViewData {
                 items: vec![
@@ -11069,7 +7090,7 @@ mod tests {
         // folded one, with nothing under it, is a section of its own, and
         // the line merged work folds under stays in its repository's.
         let view = View {
-            id: ViewId::WORK_MAP,
+            id: crate::mission::work_map_view::ID,
             title: "Work map".into(),
             data: ViewData {
                 items: vec![
@@ -11089,7 +7110,7 @@ mod tests {
     }
 
     #[test]
-    fn the_inbox_board_s_sections_are_its_days() {
+    fn the_inbox_view_s_sections_are_its_days() {
         let day = 86_400_000;
         let at = |id: &str, t: i64| {
             let mut i = Item::new(id, id);
@@ -11097,7 +7118,7 @@ mod tests {
             i
         };
         let view = View {
-            id: ViewId::INBOX,
+            id: crate::mission::inbox_view::ID,
             title: "Inbox".into(),
             data: ViewData {
                 items: vec![
