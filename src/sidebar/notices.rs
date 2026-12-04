@@ -5,7 +5,7 @@
 //! moving onto a tab does, with every notification whole (a Slack message
 //! as Slack draws it, an Inbox item's comment), the one the cursor is on
 //! chosen; Enter there opens its menu, and Esc goes back to the tab it was
-//! brought in front of (the notice_list setting).
+//! brought in front of.
 //!
 //! The window is a tab marked `@notices_window`, which the tab bar shows
 //! only while it is in front and the sidebar, mission control and the tab
@@ -17,7 +17,6 @@
 //! This module is the list's lines, a plain function of what is shown, and
 //! the program the pane runs.
 
-use crate::settings::Key;
 use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
 
@@ -109,8 +108,7 @@ pub const NO_VIEW: [&str; 8] = [
 ];
 
 /// Where a kind of notification comes from, the heading it is listed under
-/// with Settings' "Group notifications by source" on (`notices_grouped`,
-/// board 115): its view's name where a view lists it (`view_of`), else its
+/// (board 115): its view's name where a view lists it (`view_of`), else its
 /// app's: Calendar for what changed on the calendar, Notes for a note
 /// written for you, Autopilot for what it said and the tabs it closed,
 /// Tabs for a tab whose diff finished loading, Switchboard for a suggestion and main ahead of the running build. A new
@@ -259,14 +257,9 @@ pub fn without_join_hint(title: &str) -> String {
     title.trim_end_matches(" · ↵ joins").to_string()
 }
 
-/// The row of the sidebar a kind of notification is on: its group's with
-/// `notices_grouped` on, else its own.
+/// The row of the sidebar a kind of notification is on: its group's.
 pub fn row_of(source: &str) -> &str {
-    if crate::settings::is_on(Key::NOTICES_GROUPED) {
-        group_name(source)
-    } else {
-        source
-    }
+    group_name(source)
 }
 
 /// The id a notification's item has in its view, from the notification's
@@ -416,8 +409,7 @@ pub struct Look<'a> {
     pub theme: &'a Theme,
     /// Now, in the time zone each notification's time is read in.
     pub now: &'a jiff::Zoned,
-    /// A scroll bar at the right while the list runs past the window
-    /// (scroll_bars), every line laid out a column narrower for it.
+    /// A scroll bar at the right while the list runs past the window, every line laid out a column narrower for it.
     pub bars: bool,
 }
 

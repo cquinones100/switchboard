@@ -17,7 +17,7 @@ use crate::ui::kit::{Mark, Tone};
 use super::drawer::tone_name;
 
 /// What a tab can show on the phone, in the order its panel opens them,
-/// `tab_opens_beside`'s.
+/// the order a new tab opens them beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Pr,

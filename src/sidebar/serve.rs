@@ -19,7 +19,6 @@ use std::time::Duration;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use serde_json::Value;
 
 use super::model::{self, MergeState, Rules, Stage, TabLoop, TabModel, TabState};
 use super::peek::Peek;
@@ -72,10 +71,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("h esc q ^c", "back to your pane"),
     ("1-9", "go to that tab"),
     ("/", "find a tab by title (↵ go, esc clear)"),
-    (
-        "tab ⇧tab",
-        "next, last tab (with tab_focus off: mission control)",
-    ),
+    ("tab ⇧tab", "next, last tab"),
     ("M-space", "mission control"),
     (
         "space",
@@ -168,11 +164,9 @@ impl Server {
     /// The columns the sidebar takes in a session `cols` wide, its line
     /// beside the panes included: none with the sidebar setting off or a
     /// window narrower than sidebar.json's `minWindowWidth`. `kept` is the
-    /// session's own width for it (`Session::sidebar_width`), which counts
-    /// only while Settings' `sidebar_resize` is on.
+    /// session's own width for it (`Session::sidebar_width`).
     pub fn sidebar_columns(&self, cols: u16, kept: Option<u16>) -> u16 {
         if settings::is_on(settings::Key::SIDEBAR) {
-            let kept = kept.filter(|_| settings::is_on(settings::Key::SIDEBAR_RESIZE));
             self.sidebar.config.columns_at(cols, kept)
         } else {
             0
@@ -182,11 +176,8 @@ impl Server {
     /// The sidebar's edge, the line between it and the panes, when
     /// (`col`, `row`) is on it and it can be dragged: its session shows a
     /// sidebar (or mission control drawn from that edge, its list of views
-    /// in the sidebar's place) and Settings' `sidebar_resize` is on.
+    /// in the sidebar's place).
     pub fn sidebar_edge_at(&self, client: ClientId, col: u16, row: u16) -> bool {
-        if !settings::is_on(settings::Key::SIDEBAR_RESIZE) {
-            return false;
-        }
         let Some(c) = self.clients.get(&client) else {
             return false;
         };
@@ -233,8 +224,8 @@ impl Server {
     /// A key bound without the prefix to a pane resize left or right,
     /// pressed while the sidebar shows and has the keys: it moves the
     /// sidebar's edge. The prefix's own resize keys, the palette's command
-    /// and `switchboard press` stay the pane's, as does every one with
-    /// sidebar_resize off. Gives whether it took the key.
+    /// and `switchboard press` stay the pane's. Gives whether it took the
+    /// key.
     pub fn sidebar_resize_pressed(&mut self, client: ClientId, action: &Action) -> bool {
         let Action::Resize(
             dir @ (crate::mux::Direction::Left | crate::mux::Direction::Right),
@@ -246,8 +237,7 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return false;
         };
-        if !settings::is_on(settings::Key::SIDEBAR_RESIZE)
-            || !self.sidebar.focused(&session)
+        if !self.sidebar.focused(&session)
             || !self.sidebar_shown(&session)
             || self.mission_open(client)
         {
@@ -652,12 +642,8 @@ impl Server {
             .collect()
     }
 
-    /// The repository a session's sidebar is filtered to, while Settings'
-    /// sidebar_repo_filter is on.
+    /// The repository a session's sidebar is filtered to.
     pub(crate) fn sidebar_repo(&self, session: &str) -> Option<&std::path::Path> {
-        if !settings::is_on(settings::Key::SIDEBAR_REPO_FILTER) {
-            return None;
-        }
         self.sidebar.sides.get(session)?.repo.as_deref()
     }
 
@@ -848,20 +834,15 @@ impl Server {
         t.own_name = self.tab_own_name(id).map(str::to_string);
         t.color = self.tab_color(id);
         t.state = state;
-        t.opened = settings::is_on(settings::Key::TAB_AGE)
-            .then(|| crate::tabs::opened(&tab.opts))
-            .flatten();
+        t.opened = crate::tabs::opened(&tab.opts);
         t.pinned = opt("@pinned").is_some_and(|v| v != "0");
-        t.by_hand = opt(status::OPTION)
-            .filter(|_| settings::is_on(settings::Key::TAB_STATUS_BY_HAND))
-            .and_then(|v| model::by_hand_of(&v));
+        t.by_hand = opt(status::OPTION).and_then(|v| model::by_hand_of(&v));
         t.land = opt(crate::mux::server::LAND).is_some_and(|v| v == "1");
         t.remind_at = opt("@remind_at")
             .and_then(|v| v.trim().parse::<i64>().ok())
             .filter(|n| *n != 0);
         t.remind_note = opt("@remind_note");
-        t.ready =
-            opt(crate::agent::TAB_READY).filter(|_| settings::is_on(crate::agent::READY_SETTING));
+        t.ready = opt(crate::agent::TAB_READY);
         t.routine_next = opt(crate::tabs::ROUTINE_NEXT).and_then(|v| v.trim().parse::<i64>().ok());
         // A landed tab made yours (`@autopilot_yours`) is a plain tab here.
         t.autopilot = opt("@autopilot")
@@ -870,8 +851,7 @@ impl Server {
             && opt("@autopilot_yours").is_none();
         t.autopilot_landed = t.autopilot && opt("@autopilot_left").is_some();
         t.autopilot_autoland = t.autopilot && opt("@autopilot_autoland").is_some();
-        // Notes beside this tab's work, or, on Notes' own tab while it is
-        // away, where it went (model.js's notesHere, notesAway, notesOwner).
+        // Notes beside this tab's work (model.js's notesHere).
         let marked = |p: &PaneId, name: &str| {
             self.panes
                 .get(p)
@@ -879,12 +859,6 @@ impl Server {
                 .is_some_and(|v| !v.is_empty() && v != "0")
         };
         t.notes_here = panes.len() > 1 && panes.iter().any(|p| marked(p, "@notes_pane"));
-        t.notes_away = panes.iter().any(|p| marked(p, "@notes_placeholder"));
-        if t.notes_away {
-            t.notes_owner = self
-                .part::<crate::notes::serve::Notes>()
-                .owner(self, &s.name);
-        }
         // The Notes tab's own line names the note it shows, as the app
         // that owns the notes directory marks its pane; a tab Notes is
         // beside says "Notes here" instead.
@@ -1047,22 +1021,20 @@ impl Server {
         lists.sort_by_key(|(source, _)| notices::rank(source));
         // By source, the sources in the order of their newest notification,
         // each one's kinds together.
-        if settings::is_on(settings::Key::NOTICES_GROUPED) {
-            let mut newest: std::collections::HashMap<&str, i64> = Default::default();
-            for (source, items) in &lists {
-                let at = items
-                    .iter()
-                    .filter_map(|i| self.notice_time(source, i))
-                    .max()
-                    .unwrap_or(0);
-                let known = newest.entry(notices::group_name(source)).or_insert(at);
-                *known = (*known).max(at);
-            }
-            lists.sort_by_key(|(source, _)| {
-                let group = notices::group_name(source);
-                (std::cmp::Reverse(newest[group]), group)
-            });
+        let mut newest: std::collections::HashMap<&str, i64> = Default::default();
+        for (source, items) in &lists {
+            let at = items
+                .iter()
+                .filter_map(|i| self.notice_time(source, i))
+                .max()
+                .unwrap_or(0);
+            let known = newest.entry(notices::group_name(source)).or_insert(at);
+            *known = (*known).max(at);
         }
+        lists.sort_by_key(|(source, _)| {
+            let group = notices::group_name(source);
+            (std::cmp::Reverse(newest[group]), group)
+        });
         lists
     }
 
@@ -1094,75 +1066,25 @@ impl Server {
         item: &crate::items::Item,
     ) -> crate::items::Item {
         let mut item = item.clone();
-        // By kind, as it was: its own time, else the history's.
-        item.time = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-            self.notice_time(source, &item)
-        } else {
-            item.time.or_else(|| {
-                Self::notice_history_on()
-                    .then(|| self.notice_history.came(source, &item.id))
-                    .flatten()
-            })
-        };
+        item.time = self.notice_time(source, &item);
         item
-    }
-
-    /// The notifications in the sidebar's shape: a row for each kind, with
-    /// how many there are (`notices::summary`), named by its first, so the
-    /// tabs keep the room however many come in; the Notifications window
-    /// lists each.
-    pub(crate) fn sidebar_notices(&self) -> Vec<Notice> {
-        if settings::is_on(settings::Key::NOTICES_GROUPED) {
-            return self.sidebar_notice_groups();
-        }
-        self.notice_lists()
-            .into_iter()
-            .map(|(source, items)| {
-                let (title, detail) = notices::summary(source, items);
-                Notice {
-                    owner: Owner::Notice {
-                        source: source.to_string(),
-                        id: items[0].id.clone(),
-                    },
-                    title,
-                    detail,
-                    // The newest one's time; a meeting's is when it starts,
-                    // not when it came.
-                    time: (source != "meeting")
-                        .then(|| items.iter().filter_map(|i| i.time).max())
-                        .flatten()
-                        .map(|ms| ms.div_euclid(1000)),
-                    count: None,
-                }
-            })
-            .collect()
     }
 
     /// The notification a source's line names now, for a cursor resting on
     /// that line since an older one of its source's was its newest: the
-    /// line shows the newest, which is what Enter and its menu act on. With
-    /// the Notifications window on the cursor is the one chosen there, and
-    /// by kind a line's own rules say which it names.
+    /// line shows the newest, which is what Enter and its menu act on: the
+    /// one chosen in the Notifications window.
     pub(crate) fn notice_line_now(&self, owner: &Owner) -> Owner {
-        if !matches!(owner, Owner::Notice { .. })
-            || !settings::is_on(settings::Key::NOTICES_GROUPED)
-        {
+        if !matches!(owner, Owner::Notice { .. }) {
             return owner.clone();
         }
         notice_line_in(owner, &self.notice_line_owners())
     }
 
     /// What `notice_line_now` reads a cursor against: the window's
-    /// notifications in its order, else the sidebar's lines.
+    /// notifications in its order.
     fn notice_line_owners(&self) -> Vec<Owner> {
-        if settings::is_on(settings::Key::NOTICE_LIST) {
-            self.notice_entries().into_iter().map(|(o, _)| o).collect()
-        } else {
-            self.sidebar_notices()
-                .into_iter()
-                .map(|n| n.owner)
-                .collect()
-        }
+        self.notice_entries().into_iter().map(|(o, _)| o).collect()
     }
 
     /// By source, the notification each window has chosen and each
@@ -1177,7 +1099,7 @@ impl Server {
                 .sides
                 .values()
                 .any(|s| matches!(s.cursor, Some(Owner::Notice { .. })));
-        if !settings::is_on(settings::Key::NOTICES_GROUPED) || !any_on_a_notice {
+        if !any_on_a_notice {
             return;
         }
         // The notifications listed, read once for every cursor.
@@ -1218,7 +1140,7 @@ impl Server {
     /// board 117): its name, how many it has, and its newest one's words,
     /// which is the one the line names; the sources in the order of their
     /// newest, as `notice_lists` has them.
-    fn sidebar_notice_groups(&self) -> Vec<Notice> {
+    pub(crate) fn sidebar_notices(&self) -> Vec<Notice> {
         let mut out: Vec<(Notice, i64)> = Vec::new();
         for (source, items) in self.notice_lists() {
             let group = notices::group_name(source);
@@ -1460,9 +1382,7 @@ impl Server {
             notices_folded: side.is_some_and(|x| x.notices_folded),
             reminders: self.sidebar_reminders_hidden(&s.name),
             build: build.as_ref(),
-            selected: side
-                .and_then(|x| x.select.as_ref())
-                .filter(|_| focused && settings::is_on(settings::Key::SIDEBAR_SELECT)),
+            selected: side.and_then(|x| x.select.as_ref()).filter(|_| focused),
             buttons: buttons.as_ref(),
             caps: self
                 .clients
@@ -1498,10 +1418,7 @@ impl Server {
             // The line beside the list is its scroll bar while the list runs
             // past its room: the thumb a heavier line where the list is.
             let sc = &out.scroll;
-            if crate::ui::kit::scroll_bars()
-                && let Some((at, len)) =
-                    crate::ui::kit::thumb(sc.length, sc.top, sc.space, sc.space)
-            {
+            if let Some((at, len)) = crate::ui::kit::thumb(sc.length, sc.top, sc.space, sc.space) {
                 for y in at..at + len {
                     let y = (sc.list_y + y) as u16;
                     if y < rows {
@@ -1552,34 +1469,31 @@ impl Server {
     pub fn header_nav(&self, s: &Session) -> crate::mux::header::Nav {
         let all = self.sidebar_tabs(&s.name);
         crate::mux::header::Nav {
-            trail: settings::is_on(settings::Key::TAB_BACK_FORWARD).then(|| {
+            trail: {
                 let here = s.trail.here(s.current);
                 (
                     s.trail.peek_back(&here, place_usable).is_some(),
                     s.trail.peek_forward(&here, place_usable).is_some(),
                 )
-            }),
+            },
             needs: model::needs_you(&all, &Rules::now()).len(),
             health: self.part::<crate::health::Health>().words(),
         }
     }
 
     /// What the workspace's own buttons on a session's top line show for a
-    /// client: the tabs back and forward go to (while tab_back_forward is
-    /// on), whether its mission control is open and how many tabs need you.
+    /// client: the tabs back and forward go to, whether its mission control is open and how many tabs need you.
     fn sidebar_buttons(&self, s: &Session, client: ClientId, r: &Rules) -> render::Buttons {
         let all = self.sidebar_tabs(&s.name);
-        let trail = settings::is_on(settings::Key::TAB_BACK_FORWARD).then(|| {
-            let here = s.trail.here(s.current);
-            (
-                s.trail
-                    .peek_back(&here, place_usable)
-                    .and_then(|p| self.going_model(s, &p)),
-                s.trail
-                    .peek_forward(&here, place_usable)
-                    .and_then(|p| self.going_model(s, &p)),
-            )
-        });
+        let here = s.trail.here(s.current);
+        let trail = (
+            s.trail
+                .peek_back(&here, place_usable)
+                .and_then(|p| self.going_model(s, &p)),
+            s.trail
+                .peek_forward(&here, place_usable)
+                .and_then(|p| self.going_model(s, &p)),
+        );
         render::Buttons {
             trail,
             mission_open: self.mission_open(client),
@@ -1632,9 +1546,9 @@ impl Server {
     }
 
     /// Whether a client's terminal should report every mouse movement for
-    /// the sidebar: while it shows one and hover_highlight is on.
+    /// the sidebar: while it shows one.
     pub fn sidebar_wants_motion(&self, client: ClientId) -> bool {
-        self.sidebar.drawn.contains_key(&client) && settings::is_on(settings::Key::HOVER_HIGHLIGHT)
+        self.sidebar.drawn.contains_key(&client)
     }
 
     // ── Focus ───────────────────────────────────────────────────────────────
@@ -1770,7 +1684,9 @@ impl Server {
     /// "Turn the sidebar on or off" (the palette's): the sidebar setting.
     fn sidebar_toggle(&mut self, client: ClientId) {
         let on = settings::is_on(settings::Key::SIDEBAR);
-        if let Err(e) = settings::write_setting(settings::Key::SIDEBAR, Value::Bool(!on)) {
+        if let Err(e) =
+            settings::write_setting(settings::Key::SIDEBAR, serde_json::Value::Bool(!on))
+        {
             self.say(Some(client), &format!("Couldn't change the setting: {e}"));
             return;
         }
@@ -1827,7 +1743,7 @@ impl Server {
         // keeping the focus and its cursor going to the row below, else
         // above; on a group's line, or a tab a search leaves out, it does
         // nothing.
-        if *action == Action::CloseHere && settings::is_on(settings::Key::CLOSE_TAB_FROM_CLAUDE) {
+        if *action == Action::CloseHere {
             if let Some(Owner::Tab(tab)) = self
                 .sidebar
                 .sides
@@ -1979,10 +1895,8 @@ impl Server {
             let i = ((to - stops.len() as isize) as usize).min(notices.len() - 1);
             self.sidebar.side(session).cursor = Some(notices[i].clone());
             // Onto a notification, the Notifications window comes to the
-            // front on it, as a tab would (notice_list setting).
-            if settings::is_on(settings::Key::NOTICE_LIST) {
-                self.show_notices(session, &notices[i]);
-            }
+            // front on it, as a tab would.
+            self.show_notices(session, &notices[i]);
             self.dirty_session(session);
             return;
         }
@@ -2021,14 +1935,14 @@ impl Server {
         self.dirty_session(session);
     }
 
-    /// Whether up and down go round the list's ends: the keys do with
-    /// sidebar_wrap on; the mouse, stepping as they do, never does.
+    /// Whether up and down go round the list's ends: the keys do; the
+    /// mouse, stepping as they do, never does.
     fn sidebar_wraps(&self) -> bool {
-        settings::is_on(settings::Key::SIDEBAR_WRAP) && !self.sidebar.stepping_by_mouse
+        !self.sidebar.stepping_by_mouse
     }
 
     /// The wheel or a press on the scroll bar stepping as Down or Up do,
-    /// stopping at the list's ends whatever sidebar_wrap says.
+    /// stopping at the list's ends.
     fn sidebar_step_by_mouse(&mut self, client: ClientId, session: &str, down: bool) {
         let code = if down { KeyCode::Down } else { KeyCode::Up };
         self.sidebar.stepping_by_mouse = true;
@@ -2037,8 +1951,7 @@ impl Server {
     }
 
     /// Up or down one stop from `at` of `count` (the tabs, then the
-    /// notifications' rows): past either end round to the other
-    /// (sidebar_wrap), else held at it as `sidebar_move` holds it.
+    /// notifications' rows): past either end round to the other, else held at it as `sidebar_move` holds it.
     fn sidebar_step(&mut self, session: &str, at: isize, by: isize, count: usize) {
         let to = at + by;
         let past_an_end = to < 0 || to >= count as isize;
@@ -2073,7 +1986,7 @@ impl Server {
     /// from the first tab onto the last kind of notification, down from the
     /// last kind onto the first tab, a kind's row at a time, the
     /// Notifications window on that kind's first; past the top or the
-    /// bottom round to the other end (sidebar_wrap), else no further.
+    /// bottom round to the other end, else no further.
     fn sidebar_step_rows(
         &mut self,
         session: &str,
@@ -2149,7 +2062,7 @@ impl Server {
         // A kind's row holds the cursor while it is on any of its
         // notifications, as the Notifications window goes through them.
         let on_notice = notices.iter().position(|o| o.same_row(&cursor));
-        let by_item = on_notice.is_some() && settings::is_on(settings::Key::NOTICE_LIST);
+        let by_item = on_notice.is_some();
         // Every group's heading is a stop, a folded one's in its tabs' place.
         let stops = stop_list.len();
         let on_heading = match &cursor {
@@ -2165,7 +2078,6 @@ impl Server {
         let k = key.normalized();
         let none = k.mods.is_empty();
         let ctrl = k.mods == Mods::CTRL;
-        let tab_focus = settings::is_on(settings::Key::TAB_FOCUS);
         // The tab under the cursor, only while the sidebar lists it, so a
         // key never acts on another tab in its place.
         let chosen = cursor.tab().filter(|t| order.contains(t));
@@ -2178,16 +2090,14 @@ impl Server {
                 _ if let Some(by) = nav::typing_rows(k) => {
                     self.sidebar_step(session, at, by, stops)
                 }
-                KeyCode::Tab | KeyCode::BackTab if tab_focus && stops > 0 => {
+                KeyCode::Tab | KeyCode::BackTab if stops > 0 => {
                     let n = stops as isize;
                     let by = if k.code == KeyCode::Tab { 1 } else { -1 };
                     self.sidebar_move(session, (at + by).rem_euclid(n));
                 }
                 // In select mode, Enter keeps the filter and goes back to
                 // select mode's keys, the tabs still selected.
-                KeyCode::Enter
-                    if side.select.is_some() && settings::is_on(settings::Key::SIDEBAR_SELECT) =>
-                {
+                KeyCode::Enter if side.select.is_some() => {
                     if let Some(f) = self.sidebar.side(session).filter.as_mut() {
                         f.keep();
                     }
@@ -2230,11 +2140,7 @@ impl Server {
         // Select mode: Space or v selects or unselects the tab under the
         // cursor, Enter or m opens what to do with them, Esc leaves it; j,
         // k and the rest move as ever.
-        if let Some(picked) = side
-            .select
-            .as_ref()
-            .filter(|_| settings::is_on(settings::Key::SIDEBAR_SELECT))
-        {
+        if let Some(picked) = side.select.as_ref() {
             match k.code {
                 KeyCode::Char(' ' | 'v') if none => {
                     if let Some(t) = chosen.filter(|_| on_notice.is_none()) {
@@ -2304,27 +2210,24 @@ impl Server {
                     self.sidebar_fold(session, stage, true);
                 }
             }
-            KeyCode::Char('d' | 'u') if ctrl => {
-                self.sidebar_half_page(client, session, k, raw, &order, on_notice.is_some())
-            }
+            KeyCode::Char('d' | 'u') if ctrl => self.sidebar_half_page(
+                client,
+                session,
+                k.code == KeyCode::Char('d'),
+                on_notice.is_some(),
+            ),
             // Enter and Space open the row's menu, as in mission control,
             // with what each did alone chosen as it opens: going to the tab
             // for Enter, peeking at it for Space.
-            KeyCode::Enter if settings::is_on(settings::Key::SIDEBAR_ENTER_MENU) => {
-                self.sidebar_menu_key(client, session, TabMenuFrom::SidebarGo)
-            }
-            KeyCode::Char(' ') if none && settings::is_on(settings::Key::SIDEBAR_ENTER_MENU) => {
+            KeyCode::Enter => self.sidebar_menu_key(client, session, TabMenuFrom::SidebarGo),
+            KeyCode::Char(' ') if none => {
                 self.sidebar_menu_key(client, session, TabMenuFrom::SidebarPeek)
             }
-            KeyCode::Enter | KeyCode::Right | KeyCode::Char('l')
-                if none || k.code == KeyCode::Enter =>
-            {
-                if on_notice.is_some() && settings::is_on(settings::Key::NOTICE_LIST) {
-                    // Into the Notifications window, as Enter goes into a
-                    // tab's pane.
+            KeyCode::Right | KeyCode::Char('l') if none => {
+                if on_notice.is_some() {
+                    // Into the Notifications window, as l goes into a tab's
+                    // pane.
                     self.notices_enter(session, &cursor);
-                } else if on_notice.is_some() {
-                    self.sidebar_open_notice(client, &cursor);
                 } else if let Some(t) = chosen {
                     self.sidebar_go(session, t);
                 }
@@ -2347,9 +2250,8 @@ impl Server {
             KeyCode::Char('c') if ctrl => self.sidebar_leave(session),
             // Tab and Shift-Tab go round its tabs and notifications, as on a
             // webpage, the last wrapping to the first, one notification at a
-            // time with the Notifications window; with tab_focus off, Tab
-            // opens mission control, as M-Space does.
-            KeyCode::Tab if tab_focus => {
+            // time with the Notifications window.
+            KeyCode::Tab => {
                 let entries = self.notice_entries();
                 let last = match on_notice {
                     Some(_) if by_item => {
@@ -2369,11 +2271,7 @@ impl Server {
                     self.sidebar_move(session, at + 1);
                 }
             }
-            KeyCode::Tab => {
-                self.sidebar_leave(session);
-                self.open_mission(client, crate::mission::Opening::Tabs);
-            }
-            KeyCode::BackTab if tab_focus => {
+            KeyCode::BackTab => {
                 let last = stops as isize + notices.len() as isize - 1;
                 let entries = self.notice_entries();
                 if by_item {
@@ -2387,21 +2285,15 @@ impl Server {
                     // the last one by one with the Notifications window.
                     self.sidebar_move(session, last);
                     // Folded notifications are no stop, so none is gone to.
-                    if settings::is_on(settings::Key::NOTICE_LIST)
-                        && !notices.is_empty()
+                    if !notices.is_empty()
                         && let Some((owner, _)) = entries.last()
                     {
                         self.sidebar_notice_to(session, owner);
                     }
                 }
             }
-            KeyCode::Char(' ') if none => {
-                if let Some(t) = chosen.filter(|_| on_notice.is_none()) {
-                    self.sidebar_peek(client, t);
-                }
-            }
             // v: select mode, the chosen tab selected.
-            KeyCode::Char('v') if none && settings::is_on(settings::Key::SIDEBAR_SELECT) => {
+            KeyCode::Char('v') if none => {
                 if let Some(t) = chosen.filter(|_| on_notice.is_none()) {
                     self.sidebar.side(session).select = Some([t].into());
                     self.dirty_session(session);
@@ -2446,8 +2338,8 @@ impl Server {
                     self.act(client, Action::NewClaudeTab);
                 }
             }
-            // i: its whole title in a box, as M-T shows it.
-            KeyCode::Char('i') if none && settings::is_on(settings::Key::TAB_TITLE) => {
+            // i: its whole title in a box.
+            KeyCode::Char('i') if none => {
                 if let Some(t) = chosen.filter(|_| on_notice.is_none()) {
                     self.show_tab_title(client, t);
                 }
@@ -2502,7 +2394,6 @@ impl Server {
             .sides
             .get(session)
             .is_some_and(|s| s.focused && s.select.is_some())
-            && settings::is_on(settings::Key::SIDEBAR_SELECT)
     }
 
     /// A tab selected, or unselected, by a click: the focus into the
@@ -2589,31 +2480,9 @@ impl Server {
     /// C-d and C-u: the list half a screen on, and the cursor onto the tab
     /// there, as in Vim, stopping at the first and last tab rather than going
     /// on into the notifications; from a notification, C-u goes back to the
-    /// last tab. With sidebar_half_page off, the key runs in the chosen tab.
-    fn sidebar_half_page(
-        &mut self,
-        client: ClientId,
-        session: &str,
-        key: Key,
-        raw: &[u8],
-        order: &[TabId],
-        on_notice: bool,
-    ) {
-        let down = key.code == KeyCode::Char('d');
+    /// last tab.
+    fn sidebar_half_page(&mut self, client: ClientId, session: &str, down: bool, on_notice: bool) {
         let cursor = self.sidebar.side(session).cursor.clone();
-        if !settings::is_on(settings::Key::SIDEBAR_HALF_PAGE) {
-            // Only to a tab the cursor is on and the sidebar lists, never
-            // another in its place (a folded group's line has none).
-            let at = match cursor.as_ref() {
-                Some(c) => c.tab().filter(|t| order.contains(t)),
-                None => order.first().copied(),
-            };
-            if let Some(t) = at {
-                self.sidebar_go(session, t);
-                self.press_key(client, key, raw);
-            }
-            return;
-        }
         let stops = self.sidebar_stops(session);
         if stops.is_empty() {
             return;
@@ -2669,24 +2538,18 @@ impl Server {
 
     /// A click on the ▲ or ▼ more row: the list half a screen up or down,
     /// the cursor with it, as C-u and C-d, whether or not a filter is being
-    /// typed, the focus coming into the sidebar as the wheel brings it;
-    /// nothing with sidebar_half_page off.
+    /// typed, the focus coming into the sidebar as the wheel brings it.
     fn sidebar_scroll_click(&mut self, client: ClientId, session: &str, down: bool) {
-        if !settings::is_on(settings::Key::SIDEBAR_HALF_PAGE) {
-            return;
-        }
         if !self.sidebar.focused(session) {
             self.sidebar_enter(session, None);
         }
-        let order = self.sidebar_order(session);
         let on_notice = self
             .sidebar
             .side(session)
             .cursor
             .as_ref()
             .is_some_and(|c| matches!(c, Owner::Notice { .. }));
-        let key = Key::new(KeyCode::Char(if down { 'd' } else { 'u' }), Mods::CTRL);
-        self.sidebar_half_page(client, session, key, &[], &order, on_notice);
+        self.sidebar_half_page(client, session, down, on_notice);
     }
 
     /// Presses a key as if the sidebar weren't there: in the tab's pane, or
@@ -2937,7 +2800,7 @@ impl Server {
     /// to a tab (a right click opens a menu by it, serve/menu.rs) or, on the
     /// ▲ or ▼ more row,
     /// scrolls half a screen, as the wheel does, and
-    /// the mouse lights the row it is over (hover_highlight); a press
+    /// the mouse lights the row it is over; a press
     /// anywhere else takes the focus out of the sidebar. Drags and releases
     /// are the panes'. Gives whether the sidebar took it.
     pub fn sidebar_mouse(&mut self, client: ClientId, m: Mouse) -> bool {
@@ -2963,7 +2826,7 @@ impl Server {
         };
         match (m.kind, m.button) {
             (MouseKind::Move, _) => {
-                let lit = owner.filter(|_| settings::is_on(settings::Key::HOVER_HIGHLIGHT));
+                let lit = owner;
                 let changed = self.sidebar.hover.get(&client) != lit.as_ref();
                 match lit {
                     Some(o) => {
@@ -2983,25 +2846,21 @@ impl Server {
                 // flick (the same way within FLICK of the move) is let go.
                 // On a notification, or at the first or last tab going on
                 // past it, it steps as j and k do, so the notifications stay
-                // in reach, one step a flick; with sidebar_half_page off it
-                // always steps, every event.
+                // in reach, one step a flick.
                 let down = m.button == MouseButton::WheelDown;
                 if !self.sidebar.focused(&session) {
                     self.sidebar_enter(&session, None);
                 }
-                let half_page = settings::is_on(settings::Key::SIDEBAR_HALF_PAGE);
-                if half_page {
-                    let now = std::time::Instant::now();
-                    let same_flick = self
-                        .sidebar
-                        .wheel
-                        .get(&client)
-                        .is_some_and(|(was, at)| *was == down && now - *at < FLICK);
-                    if same_flick {
-                        return true;
-                    }
-                    self.sidebar.wheel.insert(client, (down, now));
+                let now = std::time::Instant::now();
+                let same_flick = self
+                    .sidebar
+                    .wheel
+                    .get(&client)
+                    .is_some_and(|(was, at)| *was == down && now - *at < FLICK);
+                if same_flick {
+                    return true;
                 }
+                self.sidebar.wheel.insert(client, (down, now));
                 // On a stop short of the last place half a page lands, in
                 // the way it goes: at or past it (an open group's heading
                 // above the first tab), it steps on, so the notifications
@@ -3018,18 +2877,15 @@ impl Server {
                     (Some(here), Some(edge)) => here > edge,
                     _ => false,
                 };
-                if half_page && on_tab_short_of_the_edge {
+                if on_tab_short_of_the_edge {
                     self.sidebar_scroll_click(client, &session, down);
                 } else {
                     self.sidebar_step_by_mouse(client, &session, down);
                 }
             }
             // A press on the line beside the list, where its scroll bar is,
-            // pages it toward the press, as C-u and C-d do (with half-page
-            // scrolling off, a tab at a time, as the wheel does).
-            (MouseKind::Press, MouseButton::Left)
-                if m.col == d.area.right() && crate::ui::kit::scroll_bars() =>
-            {
+            // pages it toward the press, as C-u and C-d do.
+            (MouseKind::Press, MouseButton::Left) if m.col == d.area.right() => {
                 let sc = &d.scroll;
                 let row = usize::from(m.row - d.area.y);
                 if let Some((at, len)) =
@@ -3037,38 +2893,22 @@ impl Server {
                     && let Some(row) = row.checked_sub(sc.list_y).filter(|r| *r < sc.space)
                     && !(at..at + len).contains(&row)
                 {
-                    let down = row >= at + len;
-                    if settings::is_on(settings::Key::SIDEBAR_HALF_PAGE) {
-                        self.sidebar_scroll_click(client, &session, down);
-                    } else {
-                        // With half-page scrolling off, a tab at a time, as
-                        // the wheel moves then.
-                        if !self.sidebar.focused(&session) {
-                            self.sidebar_enter(&session, None);
-                        }
-                        self.sidebar_step_by_mouse(client, &session, down);
-                    }
+                    self.sidebar_scroll_click(client, &session, row >= at + len);
                 }
             }
             (MouseKind::Press, MouseButton::Left) => match owner {
                 // In select mode a click selects or unselects a tab, and a
                 // Shift-click starts it.
-                Some(Owner::Tab(t))
-                    if m.mods.shift && settings::is_on(settings::Key::SIDEBAR_SELECT)
-                        || self.sidebar_selecting(&session) =>
-                {
+                Some(Owner::Tab(t)) if m.mods.shift || self.sidebar_selecting(&session) => {
                     self.sidebar_select_toggle(&session, t)
                 }
                 Some(Owner::Tab(t)) => self.sidebar_go(&session, t),
                 Some(Owner::SelectChip) => self.sidebar_select_menu(client, &session),
                 // A notification clicked: the Notifications window, on it.
-                Some(notice @ Owner::Notice { .. })
-                    if settings::is_on(settings::Key::NOTICE_LIST) =>
-                {
+                Some(notice @ Owner::Notice { .. }) => {
                     self.sidebar_enter(&session, Some(notice.clone()));
                     self.show_notices(&session, &notice);
                 }
-                Some(notice @ Owner::Notice { .. }) => self.sidebar_open_notice(client, &notice),
                 // The ▲ and ▼ more rows scroll half a screen, as C-u and C-d.
                 Some(Owner::ScrollUp) => self.sidebar_scroll_click(client, &session, false),
                 Some(Owner::ScrollDown) => self.sidebar_scroll_click(client, &session, true),
@@ -3132,11 +2972,6 @@ impl Server {
 
     // ── What it opens ───────────────────────────────────────────────────────
 
-    /// A look at a tab without going there; Enter in it goes there.
-    fn sidebar_peek(&mut self, client: ClientId, tab: TabId) {
-        self.open_peek(client, tab, None, false);
-    }
-
     /// A look at a tab, from the sidebar or mission control (`mission`,
     /// whose Enter goes there as its menus do): its last turn, or its screen
     /// with `SCROLLBACK` lines above it, on `mode` when given. Its `r` asks
@@ -3189,89 +3024,9 @@ impl Server {
         );
     }
 
-    /// A notification chosen with the Notifications window off: mission
-    /// control's Notifications view, on it, doing nothing else; its menu,
-    /// dismissing and every other choice are the view's and the window's.
-    pub(crate) fn sidebar_open_notice(&mut self, client: ClientId, owner: &Owner) {
-        self.sidebar_open_notice_as(client, owner, false);
-    }
-
-    /// As `sidebar_open_notice`, with `menu` a right click's: by source, a
-    /// line of several opens its heading's menu too.
-    pub(crate) fn sidebar_open_notice_as(&mut self, client: ClientId, owner: &Owner, menu: bool) {
-        let owner = &self.notice_line_now(owner);
-        let Owner::Notice { source, id } = owner else {
-            return;
-        };
-        let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
-            return;
-        };
-        // A source's line leads to the view on its heading, where its
-        // notifications are listed; its only one, to that one with its menu
-        // open, as a kind's line does.
-        if settings::is_on(settings::Key::NOTICES_GROUPED) {
-            let group = notices::group_name(source);
-            let held: usize = self
-                .notice_lists()
-                .iter()
-                .filter(|(s, _)| notices::group_name(s) == group)
-                .map(|(_, items)| items.len())
-                .sum();
-            // A line gone since it was chosen (its last notification went)
-            // leads nowhere.
-            if held == 0 {
-                return;
-            }
-            self.sidebar_leave(&session);
-            // A source the view doesn't list (its notifications older
-            // than the history keeps) is led to by its newest's menu.
-            let listed = if held == 1 {
-                false
-            } else if menu {
-                self.mission_notice_group_menu(client, group)
-            } else {
-                self.mission_on_notice_group(client, group)
-            };
-            if !listed {
-                self.mission_on_notice(client, source, id);
-            }
-            return;
-        }
-        // The landed tabs closed unseen show the newest on their line
-        // (`notices::summary`), which is the one it leads to.
-        let id = match source.as_str() {
-            "landed" => self
-                .notices
-                .get(source)
-                .and_then(|items| items.last())
-                .map_or(id.clone(), |i| i.id.clone()),
-            _ => id.clone(),
-        };
-        self.sidebar_leave(&session);
-        self.mission_on_notice(client, source, &id);
-    }
-
-    /// The view mission control shows a kind of notification in, while that
-    /// view is on (goToNotices), for "Go to the notifications" with no
-    /// sidebar to go to.
-    fn notice_view(source: &str) -> Option<crate::mission::Opening> {
-        let on = settings::is_on;
-        let view = |slug: &str| Some(crate::mission::Opening::View(slug.to_string()));
-        match source {
-            "slack" if on(settings::Key::VIEW_SLACK) => view("slack"),
-            "inbox" if on(settings::Key::LINEAR) && on(settings::Key::VIEW_INBOX) => view("inbox"),
-            "prs" if crate::sources::enabled(crate::sources::PRS) => view("prs"),
-            "meeting" | "calendar" if on(settings::Key::VIEW_CALENDAR) => view("calendar"),
-            "habits" => Some(crate::mission::Opening::Settings),
-            "autopilot" => Some(crate::autopilot::opening()),
-            _ => None,
-        }
-    }
-
     /// The cursor onto the first notification, in the sidebar of the
     /// client's session, the Notifications window coming to the front on it
-    /// (goToNotices); with notice_list off and no sidebar there, it says
-    /// why.
+    /// (goToNotices), or the window alone with no sidebar to browse from.
     pub(crate) fn sidebar_to_notices(&mut self, client: ClientId) {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return;
@@ -3280,59 +3035,21 @@ impl Server {
             self.say(Some(client), "No notifications");
             return;
         };
-        // With the Notifications window, it comes to the front on the
-        // first, browsed from the sidebar, or from its own keys with no
-        // sidebar to browse from.
-        if settings::is_on(settings::Key::NOTICE_LIST) {
-            if self.sidebar_shown(&session) {
-                self.sidebar.side(&session).filter = None;
-                self.sidebar_enter(&session, Some(first.owner.clone()));
-                self.show_notices(&session, &first.owner);
-            } else {
-                self.notices_enter(&session, &first.owner);
-            }
-            return;
+        if self.sidebar_shown(&session) {
+            self.sidebar.side(&session).filter = None;
+            self.sidebar_enter(&session, Some(first.owner.clone()));
+            self.show_notices(&session, &first.owner);
+        } else {
+            self.notices_enter(&session, &first.owner);
         }
-        if !self.sidebar_shown(&session) {
-            // The first one's view, when that view is on; else why there is
-            // nowhere to show them.
-            let source = match &first.owner {
-                Owner::Notice { source, .. } => source.as_str(),
-                _ => "",
-            };
-            // By source the first is the newest's, whatever its kind: the
-            // first kind in the kinds' order, as before.
-            let view = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                self.notice_lists()
-                    .into_iter()
-                    .map(|(s, _)| s)
-                    .min_by_key(|s| notices::rank(s))
-                    .and_then(Self::notice_view)
-            } else {
-                Self::notice_view(source)
-            };
-            if let Some(view) = view {
-                self.open_mission(client, view);
-                return;
-            }
-            let why = if settings::is_on(settings::Key::SIDEBAR) {
-                "The notifications are in the sidebar, which this window is too narrow for; Settings' Notifications window shows them in a tab of their own"
-            } else {
-                "The notifications are in the sidebar, which is off; Settings' Notifications window shows them in a tab of their own"
-            };
-            self.say(Some(client), why);
-            return;
-        }
-        self.sidebar.side(&session).filter = None;
-        self.sidebar_enter(&session, Some(first.owner));
     }
 
     // ── M-a ─────────────────────────────────────────────────────────────────
 
     /// What M-a walks, in its order: the tabs under Needs you, then those
-    /// under Flagged, then those under Build failing (walk_build_failing setting), then those under
-    /// a filtered sidebar's Reminders elsewhere, then the notifications
-    /// while there are any (needs_notices setting).
+    /// under Flagged, then those under Build failing, then those under a
+    /// filtered sidebar's Reminders elsewhere, then the notifications while
+    /// there are any.
     fn sidebar_needs_stops(&self, all: &[TabModel]) -> Vec<Stop> {
         let r = Rules::now();
         let mut stops: Vec<Stop> = model::needs_you(all, &r)
@@ -3350,17 +3067,15 @@ impl Server {
                 },
             })
             .collect();
-        if settings::is_on(settings::Key::WALK_BUILD_FAILING) {
-            stops.extend(model::failing_tabs(all, &r).iter().map(|t| Stop {
-                place: Place::Tab(t.id),
-                why: Why::BuildFailing,
-            }));
-        }
+        stops.extend(model::failing_tabs(all, &r).iter().map(|t| Stop {
+            place: Place::Tab(t.id),
+            why: Why::BuildFailing,
+        }));
         stops.extend(model::reminders_elsewhere(all, &r).iter().map(|t| Stop {
             place: Place::Tab(t.id),
             why: Why::ReminderElsewhere,
         }));
-        if settings::is_on(settings::Key::NEEDS_NOTICES) && !self.sidebar_notices().is_empty() {
+        if !self.sidebar_notices().is_empty() {
             stops.push(Stop {
                 place: Place::Notices,
                 why: Why::Notices,
@@ -3388,10 +3103,8 @@ impl Server {
 
     /// M-a: the next of what needs you, in the sidebar's order, across every
     /// session: the tabs under Needs you, then those under Flagged, then
-    /// those under Build failing
-    /// (walk_build_failing setting), then those under a filtered sidebar's
-    /// Reminders elsewhere, then the notifications while there are any
-    /// (needs_notices setting). Pressed from the sidebar, the cursor
+    /// those under Build failing, then those under a filtered sidebar's
+    /// Reminders elsewhere, then the notifications while there are any. Pressed from the sidebar, the cursor
     /// stays in a sidebar, on the tab it went to.
     pub fn sidebar_next_needs_you(&mut self, client: ClientId) {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
@@ -3494,21 +3207,12 @@ pub fn filed_state(base: TabState, work: &claude::Work) -> TabState {
     }
 }
 
-/// A notification cursor read against what is listed (`owners`): with the
-/// window, one no longer listed (dismissed) gives way to the first still on
-/// its line, else the window's first, as the window shows it chosen
-/// (`notice_cursor`); without it, the line it is on names its newest, and
-/// a line gone gives way to the first.
+/// A notification cursor read against what is listed (`owners`): one no
+/// longer listed (dismissed) gives way to the first still on its line, else
+/// the window's first, as the window shows it chosen (`notice_cursor`).
 fn notice_line_in(owner: &Owner, owners: &[Owner]) -> Owner {
     if !matches!(owner, Owner::Notice { .. }) {
         return owner.clone();
-    }
-    if !settings::is_on(settings::Key::NOTICE_LIST) {
-        return owners
-            .iter()
-            .find(|o| o.same_row(owner))
-            .or(owners.first())
-            .map_or_else(|| owner.clone(), Clone::clone);
     }
     if owners.contains(owner) {
         return owner.clone();

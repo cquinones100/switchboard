@@ -279,7 +279,7 @@ impl ViewId {
         match *self {
             id if let Some(v) = super::mission_view::of(id) => v.detail(),
             ViewId::NOTIFICATIONS => {
-                "With Settings' \"Group notifications by source\" (notices_grouped) on, under a heading for where each comes from, the newest source first, Enter opening one's actions or a heading's (fold it, dismiss it); off, by day, or one by one without the history. With \"Notifications' history\" (notification_history) on, every one of the last two weeks, with what it led to. Settings' \"Notifications\" (sidebar_notifications)."
+                "Under a heading for where each comes from, the newest source first, Enter opening one's actions or a heading's (fold it, dismiss it). With \"Notifications' history\" (notification_history) on, every one of the last two weeks, with what it led to; off, the sidebar's alone. Settings' \"Notifications\" (sidebar_notifications)."
             }
             ViewId::WORK_MAP => {
                 "M-j's picker: a row for each open tab, with its ticket and where its PR stands. Enter goes to it."

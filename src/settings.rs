@@ -14,7 +14,8 @@
 //! (`REVALUED`) has its saved on or off read as the choice that means the
 //! same, and written over as that choice then; the settings `tab_colors`
 //! took in (`MERGED`) are read as its choice that means the same, and
-//! written over as it.
+//! written over as it; a setting removed for the one behavior its default
+//! gave (`switchboard_plugin_api::removed`) is dropped from the file.
 //!
 //! The settings that depend on the computer (`"scope": "computer"`,
 //! `COMPUTER`: whether a service is used here, what runs on one computer
@@ -38,6 +39,7 @@ use serde_json::{Map, Value};
 
 use crate::paths;
 use crate::util;
+use switchboard_plugin_api::removed;
 
 /// A setting's key, one of `assets/settings.json`'s: `Key::GITHUB` and the
 /// rest are written by build.rs from the schema, so every setting is read
@@ -52,7 +54,7 @@ include!(concat!(env!("OUT_DIR"), "/setting_keys.rs"));
 impl Key {
     /// The setting the schema lists by this name: one of `ALL`, or one the
     /// clone's newer schema lists that this build doesn't (`schema`, read
-    /// from the clone while `assets_from_checkout` is on), so a skill read
+    /// from the clone), so a skill read
     /// from the clone can read a setting it added before the build catches
     /// up. Such a key is kept for the rest of the run, once a name.
     pub fn named(name: &str) -> Option<Key> {
@@ -503,6 +505,8 @@ pub fn reset_setting(key: Key) -> Result<()> {
     }
     let file = file_of(key);
     let mut mine = read_to_change(&file)?;
+    // Written as it is read: a removed setting dropped, its meaning kept.
+    removed::drop_removed(&mut mine);
     if mine.shift_remove(key.as_str()).is_some() {
         write_whole(&file, mine)?;
     }
@@ -556,7 +560,10 @@ pub fn revalued(key: &str, value: &Value) -> Value {
 
 /// Every option with its value now.
 pub fn read_settings() -> Vec<Setting> {
-    let mine = saved();
+    let mut mine = saved();
+    // A removed setting's meaning kept until `migrate` rewrites the file
+    // (diff_order off read as diff_story off).
+    removed::drop_removed(&mut mine);
     schema()
         .into_iter()
         .map(|mut option| {
@@ -696,6 +703,21 @@ pub fn write_setting(key: Key, value: Value) -> Result<()> {
     }
     let file = file_of(key);
     let mut mine = read_to_change(&file)?;
+    if file == local_settings_file() {
+        // Written as it is read: a removed setting dropped, its meaning kept.
+        removed::drop_removed(&mut mine);
+    } else {
+        // The synced file waits for `migrate_synced`, after a pull, so two
+        // computers never each commit the rewrite; only a removed setting
+        // read as this one goes as it is set.
+        removed::drop_read_as(&mut mine, key.as_str());
+        // Nor is an older name of this one left to be read over it.
+        for (old, new) in RENAMED {
+            if *new == key.as_str() {
+                mine.shift_remove(*old);
+            }
+        }
+    }
     // A choice of `tab_colors` is the one that counts from now, over what
     // the settings it took in said.
     if key == Key::TAB_COLORS {
@@ -949,7 +971,8 @@ fn tab_colors_merged(mine: &Map<String, Value>) -> Option<Value> {
 
 /// Your file with what an earlier version saved read as this one names it:
 /// a renamed key's off kept under its new name (unless that is set already),
-/// the old key dropped, and the settings `tab_colors` took in read as it.
+/// the old key dropped, the settings `tab_colors` took in read as it, and
+/// the removed settings (`switchboard_plugin_api::removed`) dropped.
 /// `None` when there is nothing to change.
 pub fn migrated(mine: &Map<String, Value>) -> Option<Map<String, Value>> {
     let stale: Vec<&str> = REVALUED
@@ -961,10 +984,12 @@ pub fn migrated(mine: &Map<String, Value>) -> Option<Map<String, Value>> {
     if stale.is_empty()
         && tab_colors.is_none()
         && !RENAMED.iter().any(|(old, _)| mine.contains_key(*old))
+        && !mine.keys().any(|key| removed::removed(key).is_some())
     {
         return None;
     }
     let mut out = mine.clone();
+    removed::drop_removed(&mut out);
     if let Some(value) = tab_colors {
         for key in MERGED {
             out.shift_remove(*key);
@@ -1000,12 +1025,54 @@ pub fn migrated(mine: &Map<String, Value>) -> Option<Map<String, Value>> {
     Some(out)
 }
 
-/// Writes your file as `migrated` reads it, when it changes anything, the
-/// version before kept as `settings.json.bak`; a file that can't be read
-/// as a JSON object is left alone.
+/// Writes this computer's own file as `migrated` reads it, when it changes
+/// anything, the version before kept as `settings.json.bak`; a file that
+/// can't be read as a JSON object is left alone. The synced file, while
+/// your files come from a repository, waits for `migrate_synced`, after a
+/// pull: rewritten here before it, two computers upgraded one after the
+/// other would each commit the same rewrite, and their files would no
+/// longer fast-forward.
 pub fn migrate() -> Result<()> {
-    let file = settings_file();
-    let Some(Value::Object(mine)) = fs::read_to_string(&file)
+    migrate_file(&local_settings_file(), true)
+}
+
+/// `migrate` for the synced settings file, run once the files' repository
+/// has been brought up to date with its remote (src/files), so a rewrite
+/// another computer already pushed comes in rather than being made again.
+/// Nothing while the synced file is this computer's own.
+pub fn migrate_synced(clone: &std::path::Path) -> Result<()> {
+    let synced = settings_file();
+    if synced == local_settings_file() {
+        return Ok(());
+    }
+    // A link in the clone never leads a read or a write out of it: the
+    // file itself no link, and where it really is inside the clone.
+    let is_link = fs::symlink_metadata(&synced).is_ok_and(|m| m.file_type().is_symlink());
+    let inside = match (fs::canonicalize(&synced), fs::canonicalize(clone)) {
+        (Ok(real), Ok(top)) => real.starts_with(top),
+        _ => false,
+    };
+    if is_link || !inside {
+        return Ok(());
+    }
+    migrate_file(&synced, false)
+}
+
+/// `migrate` for one settings file: rewritten once, and only when it holds
+/// something to change.
+fn migrate_file(file: &std::path::Path, follow_link: bool) -> Result<()> {
+    // A file kept elsewhere through a link (your dotfiles) is rewritten
+    // there, the link left as it is, where `follow_link` allows.
+    let file = &if follow_link {
+        fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())
+    } else {
+        file.to_path_buf()
+    };
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(file).map_or(0o600, |m| m.permissions().mode() & 0o7777)
+    };
+    let Some(Value::Object(mine)) = fs::read_to_string(file)
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
     else {
@@ -1014,10 +1081,13 @@ pub fn migrate() -> Result<()> {
     let Some(out) = migrated(&mine) else {
         return Ok(());
     };
-    fs::copy(&file, bak_file())?;
-    util::write_atomic(
-        &file,
+    // The backup written anew, never through a link at its name.
+    switchboard_plugin_api::sdk::write_atomic_with_mode(bak_file(), fs::read(file)?, 0o600)?;
+    // Its permissions kept, a private file staying private.
+    switchboard_plugin_api::sdk::write_atomic_with_mode(
+        file,
         format!("{}\n", util::json_pretty(&Value::Object(out))),
+        mode,
     )?;
     Ok(())
 }
@@ -1031,8 +1101,6 @@ mod tests {
     fn developing_switchboard_is_shown_only_on_a_build_from_its_clone() {
         let developing = [
             "review_before_push",
-            "assets_from_checkout",
-            "build_before_restart",
             "build_behind_notice",
             "worktree_clone_build",
         ];
@@ -1108,6 +1176,35 @@ mod tests {
             "both on, the default's soft, is dropped"
         );
         assert_eq!(migrated(&mine(json!({ "tab_colors": "vivid" }))), None);
+    }
+
+    #[test]
+    fn diff_order_off_reads_as_diff_story_off_until_the_story_is_turned_on() {
+        let mine = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(
+            migrated(&mine(json!({ "diff_order": false }))),
+            Some(mine(json!({ "diff_story": false })))
+        );
+        let mut file = mine(json!({ "diff_order": false }));
+        removed::drop_removed(&mut file);
+        file.shift_remove("diff_story");
+        assert!(
+            !file.contains_key("diff_order"),
+            "turned on, nothing keeps it off"
+        );
+    }
+
+    #[test]
+    fn a_removed_setting_is_dropped_from_the_file_and_never_listed() {
+        let mine = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(
+            migrated(&mine(json!({ "menu_mouse": false, "theme": "light" }))),
+            Some(mine(json!({ "theme": "light" })))
+        );
+        let schema = schema();
+        for (key, _) in removed::REMOVED {
+            assert!(!schema.iter().any(|o| o.key == *key), "{key} is listed");
+        }
     }
 
     #[test]

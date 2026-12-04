@@ -1012,17 +1012,6 @@ fn m_y_copies_the_latest_reply_of_the_tabs_claude() {
         std::thread::sleep(Duration::from_millis(50));
     }
     client.type_text("\x1b");
-
-    // Off, the key reaches the pane.
-    // The sidebar going too shows the settings were read again.
-    settings(&server, json!({"copy_reply": false, "sidebar": false}));
-    wait_list(&server, "the settings read", |l| {
-        l["sessions"][0]["sidebar"]["columns"] == 0
-    });
-    server.ok(&["send-keys", "-t", &pane, "-l", "cat -v"]);
-    server.ok(&["send-keys", "-t", &pane, "Enter"]);
-    client.type_text(&format!("{ALT}yafter\r"));
-    client.wait_text("^[yafter");
 }
 
 #[test]
@@ -1053,20 +1042,6 @@ fn m_shift_a_walks_the_idle_tabs_wrapping_round() {
     wait_list(&server, "the next one", at(1));
     client.type_text(&format!("{ALT}A"));
     wait_list(&server, "round to the first again", at(0));
-
-    // Off, the key reaches the pane.
-    settings(&server, json!({"idle_walk": false, "sidebar": false}));
-    wait_list(&server, "the settings read", |l| {
-        l["sessions"][0]["sidebar"]["columns"] == 0
-    });
-    let pane = tabs(&server.list())[0]["panes"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    server.ok(&["send-keys", "-t", &pane, "-l", "cat -v"]);
-    server.ok(&["send-keys", "-t", &pane, "Enter"]);
-    client.type_text(&format!("{ALT}Aafter\r"));
-    client.wait_text("^[Aafter");
 }
 
 /// `switchboard claude-context` as a SessionStart hook runs it in `pane`:

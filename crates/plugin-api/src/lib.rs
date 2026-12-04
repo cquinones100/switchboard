@@ -48,6 +48,7 @@
 pub mod feed;
 #[cfg(feature = "release")]
 pub mod release;
+pub mod removed;
 pub mod sdk;
 
 use std::path::{Path, PathBuf};
@@ -1019,7 +1020,7 @@ mod tests {
         });
         for action in [
             Action::Settings(ask::Settings::Value {
-                key: "diff_order".into(),
+                key: "diff_story".into(),
             }),
             Action::Workspace(ask::Workspace::Folders),
             Action::Workspace(ask::Workspace::InPane),
@@ -1054,7 +1055,7 @@ mod tests {
                 plan: Some("Plans/Plan - x.md".into()),
             }),
             Action::Settings(ask::Settings::Values {
-                keys: vec!["notes_images".into()],
+                keys: vec!["notes_relative_numbers".into()],
             }),
             Action::Desktop(ask::Desktop::Paste),
             Action::Desktop(ask::Desktop::PasteImage {

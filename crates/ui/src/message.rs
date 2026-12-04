@@ -177,12 +177,12 @@ impl Overlay for Message {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         match draw::gesture(&mouse) {
             Gesture::Click => Step::Close(Outcome::Dismissed),
             Gesture::WheelDown if self.scrolls() => self.scroll(1),
             Gesture::WheelUp if self.scrolls() => self.scroll(-1),
-            Gesture::Move if look.hover => {
+            Gesture::Move => {
                 let over = self
                     .drawn
                     .as_ref()

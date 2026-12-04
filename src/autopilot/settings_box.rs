@@ -1380,9 +1380,9 @@ impl SettingsBox {
 impl Overlay for SettingsBox {
     /// A hand over a part a click presses (only Leave and Stay while the
     /// question before leaving is up), the arrow elsewhere.
-    fn pointer(&self, col: u16, row: u16, look: &Look) -> Option<Pointer> {
+    fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<Pointer> {
         let pressed = self.part_at(col, row).1.is_some();
-        Some(if pressed && look.mouse {
+        Some(if pressed {
             Pointer::Hand
         } else {
             Pointer::Arrow
@@ -1568,22 +1568,22 @@ impl Overlay for SettingsBox {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         if self.form.drawn.is_none() {
             return Step::Same;
         }
         let (hit, part) = self.part_at(mouse.col, mouse.row);
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse && self.leaving.is_some() => match part {
+            Gesture::Click if self.leaving.is_some() => match part {
                 Some(p) => self.press(p),
                 None => Step::Same,
             },
-            Gesture::Click if look.mouse => match part {
+            Gesture::Click => match part {
                 Some(p) => self.press(p),
                 None if hit == Hit::Outside => self.cancel(),
                 None => Step::Same,
             },
-            Gesture::Move if look.hover => self.form.hover_on(part),
+            Gesture::Move => self.form.hover_on(part),
             _ => Step::Same,
         }
     }

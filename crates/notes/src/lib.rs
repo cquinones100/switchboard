@@ -136,27 +136,15 @@ pub fn manifest() -> Manifest {
         )
         .key(
             "M-N",
-            "Go to Notes, wherever it is open, or open it in its own tab",
+            "Go to the Notes in Notes' own tab, or open one there",
         )
         .key(
             "M-e",
             "Open this tab's Notes in a pane to the right, or close it",
         )
         .settings(vec![
-            Setting::new("notes_toolbar", true),
-            Setting::new("notes_palette", true),
-            Setting::new("notes_ctrl_v_image", true),
-            Setting::new("notes_images", true),
-            Setting::new("notes_mermaid", true),
-            Setting::new("notes_item_chips", true),
-            Setting::new("notes_recent", true),
             Setting::new("notes_relative_numbers", false),
-            Setting::new("notes_per_tab", true),
-            Setting::new("picture_full_size", true),
             Setting::new("key_help_line", true),
-            Setting::new("palette_button", true),
-            Setting::new("pane_arrows", true),
-            Setting::new("notes_resize", true),
         ])
 }
 

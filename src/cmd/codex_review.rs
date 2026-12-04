@@ -32,7 +32,7 @@
 //!
 //! A branch's reviewer is asked for every concrete defect it can verify,
 //! not the first, since a reviewer that stopped at one sent a large branch
-//! round after round. With Settings' `review_parallel` on, each round runs
+//! round after round. Each round runs
 //! three reviewers at once, the same prompt with a paragraph naming each
 //! one's focus (`FOCUSES`: failure paths, the change's other surfaces, the
 //! change against its claims), and merges what they find into the round's
@@ -202,7 +202,6 @@
 //! Progress from Codex is discarded; only the JSON reaches stdout. Set
 //! CODEX_REVIEW_VERBOSE=1 to see Codex's event stream on stderr.
 
-use crate::settings::Key;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -989,8 +988,8 @@ fn untrusted(label: &str, text: &str) -> String {
     format!("<{UNTRUSTED_TAG} source=\"{label}\">\n{body}\n</{UNTRUSTED_TAG}>")
 }
 
-/// One of a round's reviewers' angles on the branch, with Settings'
-/// `review_parallel` on: each reads the whole change, looking hardest
+/// One of a round's reviewers' angles on the branch. Each reads the whole
+/// change, looking hardest
 /// where its focus points, so one round finds what three would one at a
 /// time.
 struct Focus {
@@ -1013,14 +1012,9 @@ const FOCUSES: [Focus; 3] = [
     },
 ];
 
-/// The round's focuses: three with Settings' `review_parallel` on, one with
-/// none off.
+/// The round's focuses: three.
 fn focuses() -> Vec<Option<&'static Focus>> {
-    if settings::is_on(Key::REVIEW_PARALLEL) {
-        FOCUSES.iter().map(Some).collect()
-    } else {
-        vec![None]
-    }
+    FOCUSES.iter().map(Some).collect()
 }
 
 /// The findings of a round's reviewers as one list, the most severe first:

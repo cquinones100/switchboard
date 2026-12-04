@@ -157,7 +157,7 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ),
     (
         "tab ⇧tab",
-        "move focus through the groups' and views' names, the filter, each section of the view and the panes beside it, the footer's keys and easy mode's ×, round; ↵ presses it (with tab_focus off: next, last view)",
+        "move focus through the groups' and views' names, the filter, each section of the view and the panes beside it, the footer's keys and easy mode's ×, round; ↵ presses it",
     ),
     ("v", "go to a view by typing its name (↵ go, esc cancel)"),
     ("esc q", "close"),
@@ -191,8 +191,6 @@ fn autopilot_label() -> &'static str {
 enum ViewAct {
     /// What it does over all the view shows (`view_acts`).
     Whole(super::view_acts::Whole),
-    /// The Notifications view narrowed to a kind, by its key (1 all).
-    Kind(usize),
     /// The Usage view between today and this week.
     UsageWeek,
     FindKey,
@@ -207,8 +205,6 @@ enum ViewAct {
     /// The view's pane beside shown in the list's place, or put away, as
     /// `i` does.
     Alone,
-    /// A day of the Notifications history unfolded.
-    Unfold(String),
     /// A source of the Notifications view folded to its heading, or
     /// unfolded.
     FoldGroup(String, bool),
@@ -334,13 +330,8 @@ fn is_a_notice(item: &Item) -> bool {
     super::history::notice_of(item).is_some()
 }
 
-/// How a client looks at the Notifications view, for its rows: the kind
-/// its keycaps chose, the days it unfolded, and how many rows fit before a
-/// day folds.
+/// How a client looks at the Notifications view, for its rows.
 pub(crate) struct NoticeLook {
-    kind: usize,
-    unfolded: std::collections::HashSet<String>,
-    screenful: usize,
     /// A filter's text is on, which looks through every source, folded or
     /// not.
     whole: bool,
@@ -438,13 +429,9 @@ fn take_keys(m: &mut Mission) {
 }
 
 impl NoticeLook {
-    /// Every kind, no day unfolded, and `screenful` rows before a day
-    /// folds: how a client with no keycaps of its own (the phone) looks.
+    /// The newest `screenful`, every source unfolded: how the phone looks.
     pub(crate) fn every(screenful: usize) -> NoticeLook {
         NoticeLook {
-            kind: 0,
-            unfolded: Default::default(),
-            screenful,
             whole: true,
             shown: true,
             text: String::new(),
@@ -518,12 +505,9 @@ impl Server {
                 && settings::is_on(settings::Key::TIPS)
                 && !self.tip_was_seen("mission")
             {
-                m.note = Some(if settings::is_on(settings::Key::TAB_FOCUS) {
-                    "Tip: [ ] switch views · Tab moves focus · Enter acts on it · m on the view · ? every key".into()
-                } else {
-                    "Tip: Tab and [ ] switch views · Enter acts on it · m on the view · ? every key"
-                        .into()
-                });
+                m.note = Some(
+                    "Tip: [ ] switch views · Tab moves focus · Enter acts on it · m on the view · ? every key".into(),
+                );
                 self.tip_seen("mission");
             }
             self.open(client, Box::new(m), None);
@@ -1360,14 +1344,6 @@ impl Server {
             || m.current().is_some_and(|v| v.id == ViewId::AUTOPILOT)
             || m.grid_has("autopilot");
         let look = NoticeLook {
-            kind: m.notice_kind,
-            unfolded: m.unfolded.clone(),
-            // A text filter looks through every day, folded or not.
-            screenful: if text.is_empty() {
-                (m.laid().1 as usize).saturating_sub(8).max(6)
-            } else {
-                usize::MAX
-            },
             // Only a filter that is this view's own: one typed in a view
             // shown beside it leaves its folds.
             whole: !text.is_empty()
@@ -1500,9 +1476,7 @@ impl Server {
                 // cursor stays on its heading or its notification.
                 // (Not while its filter is typed, each letter of which
                 // starts the list again from the first row it finds.)
-                || *id == ViewId::NOTIFICATIONS
-                    && settings::is_on(settings::Key::NOTICES_GROUPED)
-                    && !typing_filter
+                || *id == ViewId::NOTIFICATIONS && !typing_filter
         };
         // The Reminders view's chosen reminder, moved to another day, takes
         // the chosen day with it.
@@ -1572,11 +1546,8 @@ impl Server {
                     .get(&client)
                     .is_some_and(crate::mux::server::Client::truecolor),
             ),
-            tab_focus: settings::is_on(settings::Key::TAB_FOCUS),
-            nav_follow: settings::is_on(settings::Key::MISSION_NAV_FOLLOW),
             side_keys: super::side_keys(&self.bindings),
-            close: settings::is_on(settings::Key::EASY_KEYS)
-                && settings::is_on(settings::Key::MENU_MOUSE),
+            close: settings::is_on(settings::Key::EASY_KEYS),
             now_secs: now.div_euclid(1000),
             tz: jiff::tz::TimeZone::system(),
             frame,
@@ -1598,7 +1569,6 @@ impl Server {
                 .and_then(|c| self.graphics_of(c))
                 .map(|g| g.cell),
             diagrams: self.mission.diagrams.ready(crate::status::theme::light()),
-            notices_grouped: settings::is_on(settings::Key::NOTICES_GROUPED),
             notice_counts: Self::notice_history_on().then(|| {
                 super::history::counts(
                     &self.notice_history.newest_first(),
@@ -1910,51 +1880,44 @@ impl Server {
         };
         if Self::notice_history_on() {
             let entries = self.notice_history.newest_first();
-            let tz = jiff::tz::TimeZone::system();
-            let today = util::local_now().date();
-            let kind = crate::sidebar::history::Kind::of_key(look.kind);
-            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                super::history::grouped(
-                    look.matches(
-                        entries
-                            .iter()
-                            // Every kind: by source, the headings take the
-                            // kinds' place.
-                            .take(look.most)
-                            .map(|e| {
-                                // A folded source's rows only counted, so
-                                // not copied whole (a filter folds none).
-                                let group = crate::sidebar::notices::group_name(&e.source);
-                                let mut row = if !look.shown && look.text.trim().is_empty()
-                                    || !look.whole && self.mission.notice_folded.contains(group)
-                                {
-                                    super::history::folded_row_of(e)
-                                } else {
-                                    super::history::row_of(e)
-                                };
-                                // One still shown whose words changed since
-                                // it came ranks by the change, as the
-                                // sidebar has it.
-                                let changed = self
-                                    .notice_changed
-                                    .get(&(e.source.clone(), e.id.clone()))
-                                    .and_then(|(_, _, changed)| *changed);
-                                if let Some(changed) = changed
-                                    && e.sidebar == Sidebar::Shown
-                                    && changed > e.at
-                                {
-                                    row.time = Some(changed);
-                                }
-                                row
-                            })
-                            .collect(),
-                    ),
-                    &self.mission.notice_folded,
-                    look.whole,
-                )
-            } else {
-                super::history::rows(&entries, kind, &look.unfolded, today, &tz, look.screenful)
-            };
+            let items = super::history::grouped(
+                look.matches(
+                    entries
+                        .iter()
+                        // Every kind: by source, the headings take the
+                        // kinds' place.
+                        .take(look.most)
+                        .map(|e| {
+                            // A folded source's rows only counted, so
+                            // not copied whole (a filter folds none).
+                            let group = crate::sidebar::notices::group_name(&e.source);
+                            let mut row = if !look.shown && look.text.trim().is_empty()
+                                || !look.whole && self.mission.notice_folded.contains(group)
+                            {
+                                super::history::folded_row_of(e)
+                            } else {
+                                super::history::row_of(e)
+                            };
+                            // One still shown whose words changed since
+                            // it came ranks by the change, as the
+                            // sidebar has it.
+                            let changed = self
+                                .notice_changed
+                                .get(&(e.source.clone(), e.id.clone()))
+                                .and_then(|(_, _, changed)| *changed);
+                            if let Some(changed) = changed
+                                && e.sidebar == Sidebar::Shown
+                                && changed > e.at
+                            {
+                                row.time = Some(changed);
+                            }
+                            row
+                        })
+                        .collect(),
+                ),
+                &self.mission.notice_folded,
+                look.whole,
+            );
             let data = ViewData {
                 items,
                 empty: Some("No notifications in the last two weeks.".into()),
@@ -1963,8 +1926,8 @@ impl Server {
             };
             out.push(view(ViewId::NOTIFICATIONS, "Notifications", data, true));
         } else if on(settings::Key::SIDEBAR_NOTIFICATIONS) {
-            // One by one, in the order of their kinds, as the sidebar and
-            // the Notifications window have them.
+            // With no history kept, the sidebar's notifications as they are,
+            // by where they come from.
             let me = &*self;
             let items: Vec<Item> = me
                 .notice_lists()
@@ -1977,17 +1940,12 @@ impl Server {
                     })
                 })
                 .collect();
-            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                super::history::grouped(
+            let data = ViewData {
+                items: super::history::grouped(
                     look.matches(items),
                     &self.mission.notice_folded,
                     look.whole,
-                )
-            } else {
-                items
-            };
-            let data = ViewData {
-                items,
+                ),
                 empty: Some("No notifications.".into()),
                 at: Some(1),
                 ..ViewData::default()
@@ -2736,20 +2694,13 @@ impl Server {
             }
             // Back, forward and M-Tab go from the view in front, once its
             // place is on the trail, after the key (mission control's state
-            // is out of its overlay until then). With the history off, M-{
-            // and M-} go to the tab on either side and M-Tab to the tab
-            // before, closing it first.
+            // is out of its overlay until then).
             Some(
                 a @ (crate::mux::keys::Action::TabBack
                 | crate::mux::keys::Action::TabForward
                 | crate::mux::keys::Action::LastTab),
             ) => {
                 let a = a.clone();
-                if !settings::is_on(settings::Key::TAB_BACK_FORWARD) {
-                    self.mission_close_from(client, m);
-                    self.act(client, a);
-                    return;
-                }
                 // The view the list's cursor rests on is a place to come
                 // back to, however briefly it rested there.
                 let walked = m.nav_held.take().is_some();
@@ -2849,10 +2800,7 @@ impl Server {
         if waited && window_key(m, k) {
             return;
         }
-        if k.code == KeyCode::Char('w')
-            && k.mods == Mods::CTRL
-            && settings::is_on(settings::Key::CTRL_W_PANES)
-        {
+        if k.code == KeyCode::Char('w') && k.mods == Mods::CTRL {
             m.window_key = Some(now);
             return;
         }
@@ -2879,10 +2827,6 @@ impl Server {
             }
             Some(Focus::View(v)) if press => {
                 show_view(m, v);
-                return;
-            }
-            Some(Focus::Kind(key)) if press && notice_board(m) => {
-                choose_kind(m, key);
                 return;
             }
             Some(Focus::Filter) if press => k = Key::new(KeyCode::Char('/'), Mods::NONE),
@@ -2963,7 +2907,6 @@ impl Server {
             Some(v) => v.data.items.len(),
             None => m.order().len(),
         } as isize;
-        let tab_focus = m.snap.tab_focus;
         let ctrl = k.mods == Mods::CTRL;
         let none = plain(&k);
         if m.grid.is_some() {
@@ -2997,10 +2940,8 @@ impl Server {
                     m.scroll_side(-1, last);
                 }
             }
-            KeyCode::Tab if tab_focus => move_focus(m, 1),
-            KeyCode::BackTab if tab_focus => move_focus(m, -1),
-            KeyCode::Tab => switch_view(m, 1, false),
-            KeyCode::BackTab => switch_view(m, -1, false),
+            KeyCode::Tab => move_focus(m, 1),
+            KeyCode::BackTab => move_focus(m, -1),
             KeyCode::Char(']') if none => switch_view(m, 1, true),
             KeyCode::Char('[') if none => switch_view(m, -1, true),
             // M-] and M-[ move between the groups.
@@ -3011,9 +2952,7 @@ impl Server {
                 m.filter = None;
                 // The Notifications view by source from its top again, on
                 // its first notification, as a filter's edit leaves it.
-                if m.snap.notices_grouped
-                    && m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
-                {
+                if m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS) {
                     m.cursor = 0;
                     m.at_top = true;
                 }
@@ -3082,8 +3021,7 @@ impl Server {
     /// why not.
     /// The Slack board's own keys: `h` and `l` move the focus between the
     /// sections, the messages and the thread, as `C-w` and a direction do
-    /// (with the sections folded into a line, or Settings' `ctrl_w_panes`
-    /// off, they change the section);
+    /// (with the sections folded into a line, they change the section);
     /// `j` and `k` in the messages stay within the section; `i` (or Esc)
     /// shows or hides the thread in the list's place on a screen too
     /// narrow for both. Enter opens the message's menu, as in every view,
@@ -3096,7 +3034,7 @@ impl Server {
             return false;
         }
         // With the sections folded into a line, or no panes to move
-        // between (Settings' `ctrl_w_panes` off), h and l change the
+        // between, h and l change the
         // section.
         let folded =
             !super::slack_board::column(m.laid().0 as usize) || !m.panes().contains(&Pane::Panel);
@@ -3378,7 +3316,7 @@ impl Server {
     /// row's menu, the filter typing on once it closes, and Esc closes.
     fn filter_key(&mut self, client: ClientId, m: &mut Mission, k: Key) {
         let moving = nav::typing_rows(k).is_some();
-        let tabbing = matches!(k.code, KeyCode::Tab | KeyCode::BackTab) && m.snap.tab_focus;
+        let tabbing = matches!(k.code, KeyCode::Tab | KeyCode::BackTab);
         // In a picker, Tab and Shift-Tab go round its rows, still typing,
         // and past either end to easy mode's × (when it has one), which
         // Enter or Space presses, then on round; typing takes the focus
@@ -3463,11 +3401,6 @@ impl Server {
     /// card or row chooses it and a second click on the chosen one does
     /// what Enter does; the mouse moving lights what a click would press.
     pub(crate) fn mission_mouse(&mut self, client: ClientId, mouse: Mouse) {
-        let look = self
-            .clients
-            .get(&client)
-            .map(|c| *c.overlays.look())
-            .unwrap_or_default();
         let Some(m) = self.mission_mut(client) else {
             return;
         };
@@ -3483,7 +3416,7 @@ impl Server {
                 && mouse.row < a.y + a.height
         });
         if on_nav && !dragging {
-            self.nav_mouse(client, mouse, look);
+            self.nav_mouse(client, mouse);
             return;
         }
         let beside = mouse.col >= m.left && m.col_in(mouse.col).is_none();
@@ -3545,15 +3478,6 @@ impl Server {
         let Some(m) = self.mission_mut(client) else {
             return;
         };
-        // The right button opens menus, so it follows Settings' "Click in
-        // menus" as every click on a menu does.
-        let menus_take_clicks = look.mouse;
-        if mouse.kind == MouseKind::Press
-            && mouse.button == MouseButton::Right
-            && !menus_take_clicks
-        {
-            return;
-        }
         // A press in the view ends the list's filter being typed, so the
         // keys it leads to (Enter, `m`) reach the view, and the wheel there
         // moves the view's items rather than the list's focus.
@@ -3566,7 +3490,7 @@ impl Server {
             }
         }
         let mouse = Mouse { col, ..mouse };
-        let then = mouse_in(m, mouse, look.hover);
+        let then = mouse_in(m, mouse);
         save_side(m);
         match then {
             Then::Nothing => {}
@@ -3622,7 +3546,7 @@ impl Server {
     /// tabs, closing mission control, and on the filter starts typing one;
     /// the mouse moving lights what a click would press. The rest of the
     /// list takes no click.
-    fn nav_mouse(&mut self, client: ClientId, mouse: Mouse, look: crate::ui::Look) {
+    fn nav_mouse(&mut self, client: ClientId, mouse: Mouse) {
         let Some(m) = self.mission_mut(client) else {
             return;
         };
@@ -3644,9 +3568,7 @@ impl Server {
         }
         let view = match (mouse.kind, mouse.button) {
             (MouseKind::Move, _) => {
-                let lit = hit
-                    .filter(|_| look.hover)
-                    .filter(|s| *s != Spot::View(m.view));
+                let lit = hit.filter(|s| *s != Spot::View(m.view));
                 if lit != m.nav_hover || m.hover.is_some() {
                     m.nav_hover = lit;
                     m.hover = None;
@@ -3678,7 +3600,7 @@ impl Server {
                 self.mission_dirty(client);
                 return;
             }
-            (MouseKind::Press, MouseButton::Right) if look.mouse => match hit {
+            (MouseKind::Press, MouseButton::Right) => match hit {
                 Some(Spot::View(v)) => {
                     if v != m.view {
                         show_view(m, v);
@@ -3724,12 +3646,7 @@ impl Server {
         from: TabMenuFrom,
     ) {
         let all = self.sidebar_all_tabs();
-        let mut list = choices::tab_choices(
-            tab,
-            &all,
-            settings::is_on(settings::Key::REMINDERS),
-            settings::is_on(settings::Key::TAB_TITLE),
-        );
+        let mut list = choices::tab_choices(tab, &all, settings::is_on(settings::Key::REMINDERS));
         let (cols, rows) = self
             .clients
             .get(&client)
@@ -4034,16 +3951,12 @@ impl Server {
                 .map(|(_, c)| c.clone())
                 .unwrap_or_default()
         };
-        let shows = |v: &ViewId| settings::is_on(settings::Key::NOTICE_SHOWS_IN_VIEW) && v.shows();
         let ctx = Ctx {
             tabs: &tabs,
             repos_of: &repos_of,
             home: paths::home(),
             habit: &habit,
-            to_tab: settings::is_on(settings::Key::NOTICE_TO_TAB),
-            to_tab_submits: settings::is_on(settings::Key::SEND_TO_TAB_SUBMITS),
             slack_reply: settings::is_on(settings::Key::SLACK_REPLY),
-            shows: &shows,
         };
         if *view == ViewId::SETTINGS {
             return self.setting_choices(item);
@@ -4130,24 +4043,7 @@ impl Server {
                 }
             }
             Some(ViewId::NOTIFICATIONS) => {
-                use crate::sidebar::history::Kind;
                 add("Dismiss every notification shown", ViewAct::DismissShown);
-                // The view lists only what the sidebar shows, or by source,
-                // whose headings take the kinds' place: no kinds.
-                if m.snap.notice_counts.is_none() || m.snap.notices_grouped {
-                } else {
-                    for key in 1..=7 {
-                        let name = Kind::of_key(key).map_or("All", Kind::name);
-                        let label = if key == 1 {
-                            "Show every kind".to_string()
-                        } else {
-                            format!("Show only {name}")
-                        };
-                        if key != m.notice_kind {
-                            add(&label, ViewAct::Kind(key));
-                        }
-                    }
-                }
             }
             Some(ViewId::USAGE) => add(
                 if m.usage_week {
@@ -4372,16 +4268,6 @@ impl Server {
             .collect()
     }
 
-    /// A menu of one choice over mission control, done as a view's is.
-    fn small_view_menu(&mut self, client: ClientId, title: &str, label: &str, act: ViewAct) {
-        let menu = Menu::new(title.to_string(), vec![MenuOption::new(label)]);
-        self.choose(client, menu, move |server, client, chose| {
-            if chose == Some(0) {
-                server.view_act(client, act);
-            }
-        });
-    }
-
     /// What was picked in a view's menu, done on mission control once it
     /// is back in its overlay.
     fn view_act(&mut self, client: ClientId, act: ViewAct) {
@@ -4480,7 +4366,6 @@ impl Server {
             return;
         };
         match act {
-            ViewAct::Kind(key) => choose_kind(&mut m, key),
             ViewAct::UsageWeek => {
                 m.usage_week = !m.usage_week;
                 settle(&mut m);
@@ -4512,11 +4397,6 @@ impl Server {
                 // again.
                 self.mission_changed();
             }
-            ViewAct::Unfold(day) => {
-                // On its first notification, under its heading.
-                m.unfolded.insert(day);
-                m.cursor += 1;
-            }
             ViewAct::ViewsAtOnce => {
                 self.views_at_once(client, &mut m);
             }
@@ -4543,93 +4423,6 @@ impl Server {
         self.mission_redraw();
     }
 
-    /// Mission control on its Notifications view, the cursor on the
-    /// notification `id` of `source` where the view lists it, and its menu
-    /// open over it, as the sidebar leads to it with the Notifications
-    /// window off: nothing picked yet, and never a view that doesn't show it
-    /// (its history lists what the sidebar shows only once written).
-    pub(crate) fn mission_on_notice(&mut self, client: ClientId, source: &str, id: &str) {
-        // Its source unfolded, so the view lists it.
-        if settings::is_on(settings::Key::NOTICES_GROUPED)
-            && self
-                .mission
-                .notice_folded
-                .remove(crate::sidebar::notices::group_name(source))
-        {
-            self.mission_changed();
-        }
-        self.open_mission(client, Opening::View("notifications".into()));
-        let wanted = (source.to_string(), id.to_string());
-        if let Some(m) = self.mission_mut(client)
-            && let Some(at) = m
-                .current()
-                .filter(|v| v.id == ViewId::NOTIFICATIONS)
-                .and_then(|v| {
-                    v.data
-                        .items
-                        .iter()
-                        .position(|i| choices::notice_of(i) == wanted)
-                })
-        {
-            m.cursor = at as isize;
-            m.at_top = false;
-        }
-        self.mission_redraw();
-        // A kind's row names its first notification.
-        let item = self
-            .notices
-            .get(source)
-            .and_then(|items| items.iter().find(|i| i.id == id).or(items.first()))
-            .cloned();
-        if let Some(mut item) = item {
-            item.id = format!("{source}\t{}", item.id);
-            self.notice_menu(client, item);
-        }
-    }
-
-    /// Mission control on its Notifications view, the cursor on a source's
-    /// heading where the view lists it, as the sidebar's line for that
-    /// source leads to it.
-    /// Whether the view lists that source: not one whose notifications the
-    /// history no longer keeps.
-    pub(crate) fn mission_on_notice_group(&mut self, client: ClientId, group: &str) -> bool {
-        self.open_mission(client, Opening::View("notifications".into()));
-        let mut found = false;
-        if let Some(m) = self.mission_mut(client)
-            && let Some(at) = m
-                .current()
-                .filter(|v| v.id == ViewId::NOTIFICATIONS)
-                .and_then(|v| {
-                    v.data
-                        .items
-                        .iter()
-                        .position(|i| super::history::group_heading(i) == Some(group))
-                })
-        {
-            m.cursor = at as isize;
-            m.at_top = false;
-            found = true;
-        }
-        self.mission_redraw();
-        found
-    }
-
-    /// A source's heading's menu in the Notifications view, the view opened
-    /// on it, as a right click on its line in the sidebar opens it; whether
-    /// the view lists that source.
-    pub(crate) fn mission_notice_group_menu(&mut self, client: ClientId, group: &str) -> bool {
-        if !self.mission_on_notice_group(client, group) {
-            return false;
-        }
-        let heading = self
-            .mission_mut(client)
-            .and_then(|m| m.chosen_item().cloned());
-        if let Some(heading) = heading {
-            self.notice_group_menu(client, group, &heading);
-        }
-        true
-    }
-
     /// A notification's menu, over whatever is in front (the Notifications
     /// window's Enter), as its row in the Notifications view opens it.
     /// `item.id` is `<source>\t<id>`, as that view gives it.
@@ -4646,15 +4439,6 @@ impl Server {
         };
         if let Some(group) = super::history::group_heading(&item) {
             self.notice_group_menu(client, group, &item);
-            return;
-        }
-        if let Some(day) = super::history::fold_of(&item) {
-            self.small_view_menu(
-                client,
-                &item.title,
-                "Show them",
-                ViewAct::Unfold(day.to_string()),
-            );
             return;
         }
         if is_a_notice(&item) {
@@ -7606,7 +7390,7 @@ fn resize_key(bindings: &crate::mux::keys::Bindings, m: &mut Mission, key: Key) 
     let Some(crate::mux::keys::Action::Resize(dir, cells)) = bindings.root.get(&key) else {
         return false;
     };
-    if m.side_shown().is_none() || !settings::is_on(settings::Key::RESIZE_SIDE_PANES) {
+    if m.side_shown().is_none() {
         return false;
     }
     let cells = *cells as isize;
@@ -7621,8 +7405,7 @@ fn resize_key(bindings: &crate::mux::keys::Bindings, m: &mut Mission, key: Key) 
 /// The columns a pane resize key left or right moves the sidebar's edge by
 /// while mission control's list of views is drawn in the sidebar's place
 /// and has the keys; none when `key` is no such key, the list is a column
-/// of its own or the keys are in the view, or Settings' `sidebar_resize`
-/// is off.
+/// of its own or the keys are in the view.
 fn nav_resize_key(bindings: &crate::mux::keys::Bindings, m: &Mission, key: Key) -> Option<i32> {
     use crate::mux::Direction;
     let Some(crate::mux::keys::Action::Resize(dir @ (Direction::Left | Direction::Right), cells)) =
@@ -7644,8 +7427,7 @@ fn nav_resize_key(bindings: &crate::mux::keys::Bindings, m: &Mission, key: Key) 
     }
     let typing = m.nav_filter.as_ref().is_some_and(|f| f.is_open());
     let list_has_the_keys = typing || matches!(m.focus, Some(Focus::View(_) | Focus::Group(_)));
-    if !m.nav_in_sidebar() || !list_has_the_keys || !settings::is_on(settings::Key::SIDEBAR_RESIZE)
-    {
+    if !m.nav_in_sidebar() || !list_has_the_keys {
         return None;
     }
     Some(i32::from(*cells) * if *dir == Direction::Right { 1 } else { -1 })
@@ -7670,7 +7452,7 @@ fn save_side(m: &mut Mission) {
 /// wheel moves card by card on the tabs, row by row elsewhere; a click on
 /// a view's name goes there, on a card or row chooses it, and on the
 /// chosen one does what Enter does.
-fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
+fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
     // A drag of the pane's bar ends at any press, so one let go over the
     // sidebar, which never reaches here, leaves no drag behind.
     if mouse.kind == MouseKind::Press {
@@ -7685,9 +7467,6 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
         .map(|h| h.spot);
     match (mouse.kind, mouse.button) {
         (MouseKind::Move, _) => {
-            if !hover {
-                return Then::Nothing;
-            }
             // The footer's keys are on the bottom edge, and light there.
             let edge = mouse.col == 0 || mouse.col + 1 >= cols || mouse.row + 1 >= rows;
             let footer_key = matches!(hit, Some(Spot::Key(_)));
@@ -7919,10 +7698,6 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     } else {
                         Then::Nothing
                     }
-                }
-                Spot::Kind(key) => {
-                    choose_kind(m, key);
-                    Then::Prepare
                 }
                 Spot::Category(i) => {
                     m.cursor = i;
@@ -8410,7 +8185,7 @@ fn fit_cursor(m: &mut Mission) {
 
 /// Whether a key only moves the cursor or Tab's focus (`mission_key_in`'s
 /// h j k l, the arrows, C-n and C-p, g and G, Home and End, a tab's number,
-/// Tab and Shift-Tab with tab_focus), which leaves the snapshot standing:
+/// Tab and Shift-Tab), which leaves the snapshot standing:
 /// not while a filter or a view's name is typed, and not Enter or Space,
 /// which press what the focus is on.
 fn only_moves(m: &Mission, key: Key) -> bool {
@@ -8440,7 +8215,7 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     }
     let none = plain(&k);
     match k.code {
-        KeyCode::Tab | KeyCode::BackTab => m.snap.tab_focus,
+        KeyCode::Tab | KeyCode::BackTab => true,
         KeyCode::Char('1'..='9') => none && m.view == 0,
         _ => false,
     }
@@ -8886,7 +8661,7 @@ fn open_group(m: &mut Mission, g: views::Group) {
 /// Keys for the list of groups and views (src/mission/nav.rs): while its
 /// filter is typed, the filter's; while Tab's focus is on a view's row,
 /// `j` `k` and the arrows move it through the listed views, which Enter
-/// opens (with Settings' `mission_nav_follow` on, each comes to the front
+/// opens (each comes to the front
 /// as the focus lands on it), and `/` types a filter that narrows them by
 /// name. Whether the key was the list's.
 fn nav_key(m: &mut Mission, k: Key) -> bool {
@@ -8980,11 +8755,11 @@ fn nav_key_in(m: &mut Mission, k: Key) -> bool {
     true
 }
 
-/// Whether moving the list of views' cursor brings each view to the front
-/// (Settings' `mission_nav_follow`), the list one Tab stop: not while
+/// Whether moving the list of views' cursor brings each view to the front,
+/// the list one Tab stop: not while
 /// several views show at once, where a view is a cell to focus.
 fn follows(m: &Mission) -> bool {
-    m.snap.nav_follow && m.grid.is_none()
+    m.grid.is_none()
 }
 
 /// Enter on the list's row of the view in front: the keys go to the view,
@@ -9074,7 +8849,7 @@ fn to_newest_notice(m: &mut Mission) {
     }
 }
 
-/// Tab and Shift-Tab with tab_focus: focus a section at a time, in reading
+/// Tab and Shift-Tab: focus a section at a time, in reading
 /// order, round: each view's row in the list of groups and
 /// views, else each view's name; the filter (not on a board), a side panel,
 /// each section of the list (`Mission::sections`, the whole list where it
@@ -9084,7 +8859,6 @@ fn move_focus(m: &mut Mission, by: isize) {
     #[derive(Clone, Copy, PartialEq)]
     enum Stop {
         View(usize),
-        Kind(usize),
         Filter,
         Section(isize),
         Pane(Pane),
@@ -9113,9 +8887,6 @@ fn move_focus(m: &mut Mission, by: isize) {
     } else {
         order.into_iter().map(Stop::View).collect()
     };
-    if notice_board(m) {
-        stops.extend((1..=7).map(Stop::Kind));
-    }
     if !board {
         stops.push(Stop::Filter);
     }
@@ -9201,7 +8972,6 @@ fn move_focus(m: &mut Mission, by: isize) {
         Some(Focus::Group(_)) => None,
         Some(Focus::View(_)) if follow => Some(0),
         Some(Focus::View(v)) => stops.iter().position(|s| *s == Stop::View(v)),
-        Some(Focus::Kind(k)) => stops.iter().position(|s| *s == Stop::Kind(k)),
         Some(Focus::Filter) => stops.iter().position(|s| *s == Stop::Filter),
         Some(Focus::Item) if pane_was != Pane::List => {
             stops.iter().position(|s| *s == Stop::Pane(pane_was))
@@ -9228,7 +8998,6 @@ fn move_focus(m: &mut Mission, by: isize) {
     }
     match stops[to as usize] {
         Stop::View(v) => m.focus = Some(Focus::View(v)),
-        Stop::Kind(k) => m.focus = Some(Focus::Kind(k)),
         Stop::Filter => m.focus = Some(Focus::Filter),
         Stop::Section(i) => {
             m.focus = Some(Focus::Item);
@@ -9244,24 +9013,9 @@ fn move_focus(m: &mut Mission, by: isize) {
     }
 }
 
-/// Whether the Notifications view in front shows the history with its
-/// keycaps (UX 2.0).
-fn notice_board(m: &Mission) -> bool {
-    notice_history_here(m) && !m.snap.notices_grouped
-}
-
 /// Whether the Notifications view in front shows the history, by day.
 fn notice_history_here(m: &Mission) -> bool {
     m.snap.notice_counts.is_some() && m.current().is_some_and(|v| v.id == ViewId::NOTIFICATIONS)
-}
-
-/// The Notifications view narrowed to a kind's notifications by its key
-/// (1 all), from the top.
-fn choose_kind(m: &mut Mission, key: usize) {
-    m.notice_kind = key;
-    m.cursor = 0;
-    // By source, on the newest of what the kind lists.
-    m.at_top = true;
 }
 
 /// Keys while typing a view's name after `v`: the first view whose name
@@ -9316,10 +9070,8 @@ async fn open_under_busy(
     url: String,
 ) -> Option<String> {
     let opened = tokio::task::spawn_blocking(move || {
-        if crate::links::says_it() {
-            let text = crate::links::opening_words(&url);
-            let _ = tx.send(Event::Mission(MissionEvent::Relabel { client, text }));
-        }
+        let text = crate::links::opening_words(&url);
+        let _ = tx.send(Event::Mission(MissionEvent::Relabel { client, text }));
         crate::links::open_url_watched(&url)
     })
     .await;
@@ -9678,10 +9430,7 @@ mod tests {
             repos_of: &repos_of,
             home: PathBuf::from("/home"),
             habit: &habit,
-            to_tab: false,
-            to_tab_submits: true,
             slack_reply: false,
-            shows: &|_| true,
         };
         let item = m.snap.views[0].data.items[1].clone();
         let acts = |item: Item| -> Vec<Do> {
@@ -9738,9 +9487,8 @@ mod tests {
         m.view = 0;
         move_focus(&mut m, 1);
         assert_eq!(m.focus, Some(Focus::View(0)));
-        for _ in 0..3 {
-            move_focus(&mut m, 1);
-        }
+        // The list of views is one stop, following the view in front.
+        move_focus(&mut m, 1);
         assert_eq!(m.focus, Some(Focus::Filter));
         move_focus(&mut m, 1);
         assert_eq!((m.focus, m.cursor), (Some(Focus::Item), 0));
@@ -9787,7 +9535,7 @@ mod tests {
         move_focus(&mut m, 1);
         assert_eq!((m.focus, m.cursor), (Some(Focus::Item), 7), "the sessions");
         move_focus(&mut m, 1);
-        assert_eq!(m.focus, Some(Focus::View(0)), "round to the first stop");
+        assert_eq!(m.focus, Some(Focus::View(1)), "round to the list's stop");
         move_focus(&mut m, -1);
         assert_eq!((m.focus, m.cursor), (Some(Focus::Item), 7));
         m.cursor = 5;
@@ -10102,14 +9850,12 @@ mod tests {
         assert_eq!(m.view, 6, "round to System's Settings");
         switch_view(&mut m, 1, false);
         assert_eq!(m.view, 0, "Tab goes on past the group, round");
-        // Tab goes through every listed view's row, in the list's order.
+        // Tab stops once on the list of views, at the view in front.
         m.focus = None;
         move_focus(&mut m, 1);
         assert_eq!(m.focus, Some(Focus::View(0)));
         move_focus(&mut m, 1);
-        assert_eq!(m.focus, Some(Focus::View(2)), "the Map, after the tabs");
-        move_focus(&mut m, 1);
-        assert_eq!(m.focus, Some(Focus::View(4)), "Code's PRs");
+        assert_eq!(m.focus, Some(Focus::Filter), "the list one stop");
         open_group(&mut m, views::Group::Day);
         assert_eq!(m.view, 3, "a group's name pressed: its first view");
         m.view = 1;
@@ -10169,7 +9915,6 @@ mod tests {
                 view(ViewId::SETTINGS, "Settings"),
             ],
         );
-        m.snap.nav_follow = true;
         let key = |c| Key::new(KeyCode::Char(c), Mods::NONE);
         let before = m.trail_view();
         m.focus = Some(Focus::View(0));
@@ -10203,14 +9948,6 @@ mod tests {
         m.focus = Some(Focus::Filter);
         move_focus(&mut m, -1);
         assert_eq!(m.focus, Some(Focus::View(3)));
-    }
-
-    #[test]
-    fn with_the_list_not_following_j_leaves_the_view_in_front() {
-        let mut m = mission(1, vec![view(ViewId::PRS, "PRs")]);
-        m.focus = Some(Focus::View(0));
-        nav_key(&mut m, Key::new(KeyCode::Char('j'), Mods::NONE));
-        assert_eq!((m.view, m.focus), (0, Some(Focus::View(1))));
     }
 
     #[test]
@@ -10512,14 +10249,14 @@ mod tests {
         let footer = at(&m, Spot::Key(enter));
         assert_eq!(footer.1, 19, "on the footer");
         assert_eq!(
-            mouse_in(&mut m, click(footer), true),
+            mouse_in(&mut m, click(footer)),
             Then::Press(enter),
             "pressed as the key is, so a filter being typed keeps it"
         );
         let second = at(&m, Spot::Check(1, 1));
-        assert_eq!(mouse_in(&mut m, click(second), true), Then::Prepare);
+        assert_eq!(mouse_in(&mut m, click(second)), Then::Prepare);
         assert_eq!(m.chosen_check(), Some(1));
-        assert_eq!(mouse_in(&mut m, click(second), true), Then::Enter);
+        assert_eq!(mouse_in(&mut m, click(second)), Then::Enter);
     }
 
     #[test]
@@ -10540,7 +10277,7 @@ mod tests {
             row: 3,
             mods: Mods::NONE,
         };
-        assert_eq!(mouse_in(&mut m, click, true), Then::Enter);
+        assert_eq!(mouse_in(&mut m, click), Then::Enter);
         assert_eq!(m.cursor, 2);
         assert!(m.filter.as_ref().is_some_and(|f| !f.is_open()));
     }
@@ -10610,15 +10347,9 @@ mod tests {
             row: edge.y,
             mods: Mods::NONE,
         };
-        assert_eq!(
-            mouse_in(&mut m, mouse(MouseKind::Press, 110), true),
-            Then::Redraw
-        );
+        assert_eq!(mouse_in(&mut m, mouse(MouseKind::Press, 110)), Then::Redraw);
         assert_eq!(m.side_drag, Some(160));
-        assert_eq!(
-            mouse_in(&mut m, mouse(MouseKind::Drag, 95), true),
-            Then::Redraw
-        );
+        assert_eq!(mouse_in(&mut m, mouse(MouseKind::Drag, 95)), Then::Redraw);
         assert_eq!(m.side_widths.get("tickets"), Some(&65));
         save_side(&mut m);
         assert_eq!(
@@ -10627,7 +10358,7 @@ mod tests {
             "kept while dragged"
         );
         assert_eq!(
-            mouse_in(&mut m, mouse(MouseKind::Release, 95), true),
+            mouse_in(&mut m, mouse(MouseKind::Release, 95)),
             Then::Redraw
         );
         assert_eq!(m.side_drag, None);
@@ -10652,7 +10383,7 @@ mod tests {
             row: 5,
             mods: Mods::NONE,
         };
-        assert_eq!(mouse_in(&mut m, click, true), Then::SlackPlay);
+        assert_eq!(mouse_in(&mut m, click), Then::SlackPlay);
         assert_eq!(m.slack_clicked, Some(2));
         assert!(
             !m.filter.as_ref().unwrap().is_open(),
@@ -10689,7 +10420,7 @@ mod tests {
         // The mouse over the second row lights it; over the chosen one, not.
         let row = at(&m, Spot::Index(1));
         assert_eq!(
-            mouse_in(&mut m, mouse(MouseKind::Move, MouseButton::None, row), true),
+            mouse_in(&mut m, mouse(MouseKind::Move, MouseButton::None, row)),
             Then::Redraw
         );
         assert_eq!(m.hover, Some(Spot::Index(1)));
@@ -10703,28 +10434,16 @@ mod tests {
             .expect("a cell nothing is on");
         assert_eq!(m.pointer(bare.0, bare.1, &look), Some(Pointer::Arrow));
         let chosen = at(&m, Spot::Index(0));
-        mouse_in(
-            &mut m,
-            mouse(MouseKind::Move, MouseButton::None, chosen),
-            true,
-        );
+        mouse_in(&mut m, mouse(MouseKind::Move, MouseButton::None, chosen));
         assert_eq!(m.hover, None);
         // A click chooses it, a second takes it.
         assert_eq!(
-            mouse_in(
-                &mut m,
-                mouse(MouseKind::Press, MouseButton::Left, row),
-                true
-            ),
+            mouse_in(&mut m, mouse(MouseKind::Press, MouseButton::Left, row)),
             Then::Prepare
         );
         assert_eq!(m.cursor, 1);
         assert_eq!(
-            mouse_in(
-                &mut m,
-                mouse(MouseKind::Press, MouseButton::Left, row),
-                true
-            ),
+            mouse_in(&mut m, mouse(MouseKind::Press, MouseButton::Left, row)),
             Then::Enter
         );
     }
@@ -10960,7 +10679,7 @@ mod tests {
             mods: Mods::NONE,
         };
         assert_eq!(
-            mouse_in(&mut m, wheel, true),
+            mouse_in(&mut m, wheel),
             Then::Key(Key::new(KeyCode::Char('j'), Mods::NONE))
         );
         assert_eq!(m.pane_now(), Pane::List);

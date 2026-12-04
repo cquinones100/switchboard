@@ -43,7 +43,7 @@ switchboard-diff --working [dir]        # the changes not yet committed, staged 
 
 The keys are Vim's, and the same as in Switchboard: [Keys in the diff](../../docs/guide.md#keys-in-the-diff) lists them. The cursor stays in the file it is in, stopping at its first and last lines: `]f` and `[f` go to the next file and the one before. `q` closes it. A drag of the mouse selects text in the part of the screen it starts in and copies it when the button is let go, a side of the diff without its line numbers or the other side; a double click takes a word and a triple click a line. With the keys, `v` selects lines and `y` copies their text.
 
-A story told in chapters opens on what changes: Before and After in plain words and a line of why for each page, an outline of the chapters (the goal's first, then each part it can be read without, and the side work) and their pages at the left, a ✓ on each read. `Enter` in the outline reads from there down one column: each page with its claim, what it decided and instead of what, what to watch, and its changes inline, side by side where the column is at least 121 columns wide and `diff_side_by_side` is on (removed over added otherwise, as in the talk's Steps and Code), tests folded last. `]` and `[` move page to page, `Tab` between the outline and the column, and `Enter` on a change opens its menu (shown in the files, or its place copied). What runs, always over the column, lays the steps out in the order they happen, `h` and `l` in the column moving along them. `g s` shows the story view, `g m` the story's map (a box a page, an arrow to what each builds on, Enter reading a page in the column), `g f` the page being read in the file view, which lists the change by chapter, then page, then file, and `m` a menu of the three with Tell it again. A change of more than 20 files or 1,500 changed lines is told by Sonnet, any other by Haiku (`"diff_story_model": "haiku"` or `"sonnet"` in the settings picks one). `"diff_story_map": false` in the settings tells the story as one list instead.
+A story told in chapters opens on what changes: Before and After in plain words and a line of why for each page, an outline of the chapters (the goal's first, then each part it can be read without, and the side work) and their pages at the left, a ✓ on each read. `Enter` in the outline reads from there down one column: each page with its claim, what it decided and instead of what, what to watch, and its changes inline, side by side where the column is at least 121 columns wide and `diff_side_by_side` is on (removed over added otherwise, as in the talk's Steps and Code), tests folded last. `]` and `[` move page to page, `Tab` between the outline and the column, and `Enter` on a change opens its menu (shown in the files, or its place copied). What runs, always over the column, lays the steps out in the order they happen, `h` and `l` in the column moving along them. `g s` shows the story view, `g m` the story's map (a box a page, an arrow to what each builds on, Enter reading a page in the column), `g f` the page being read in the file view, which lists the change by chapter, then page, then file, and `m` a menu of the three with Tell it again. A change of more than 20 files or 1,500 changed lines is told by Sonnet, any other by Haiku (`"diff_story_model": "haiku"` or `"sonnet"` in the settings picks one).
 
 With the story in chapters, it opens as a talk, read outside in (`"diff_story_talk": false` opens on what changes instead): the change in one sentence and one worked example taken from the change's own tests, its Before and After, then the flow the example takes, each step a box lit where it passes with its value over the arrow, then each step on a slide of its own, then the code. `-` and `+` zoom out and in through Gist, Flow, Steps and Code, `←` and `→` go between the slides, a row of dots at the foot showing which, and `Tab` reaches the zoom's switch and the dots. A slide shows its step's claim, the example going in and coming out, its hunk with notes in the margin, and its Decided, Instead and Watch (`n`); Code shows every hunk of the step and the example's test with its case lit. With no test giving an example, it says so rather than make one up. `g t` shows the talk from the other views. The talk's flow, What runs and the map scroll sideways where they are wider than the pane: `h` and `l` bring a step or a page out of sight into view, Shift with the wheel moves them, and a scroll bar at their foot shows where.
 
@@ -55,16 +55,9 @@ The first line of the screen is its header: its name, the repository and what th
 
 | Option | Key | Default |
 |---|---|---|
-| Files in reading order | `diff_order` | on |
 | Diff told as a story | `diff_story` | on |
-| Diff story progress | `diff_story_progress` | on |
-| Diff story a page at a time | `diff_story_pages` | on |
-| Diff story notes on changes | `diff_story_notes` | on |
-| Open the diff on what changes | `diff_story_map` | on |
 | Open the diff as a talk | `diff_story_talk` | on |
-| Uncommitted changes in M-d | `diff_uncommitted` | on |
 | Diff side by side | `diff_side_by_side` | on |
-| Diff file list wide | `diff_list_wide` | on |
 | Check for a newer switchboard-diff | `diff_update_check` | on |
 
 A change is kept in `~/.config/switchboard-diff/settings.json`, the diff's own file, apart from Switchboard's (`SWITCHBOARD_DIFF_SETTINGS` names another): only what differs from its default is written, the version before is kept as `settings.json.bak`, and a file that doesn't read as JSON is never written over. The diff follows a change at once. You can edit the file by hand too. In Switchboard the same options are rows of its own Settings, kept in its own file.
@@ -83,10 +76,10 @@ switchboard-diff update --force    # install it in place of a build from a clone
 
 ## What it sends
 
-With Claude Code installed, the diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to order the files and tell the story. To keep the diff on your computer, turn off "Files in reading order" and "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository, with `diff_update_check` to ask GitHub for no releases either (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
+With Claude Code installed, the diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to order the files and tell the story. To keep the diff on your computer, turn off "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository, with `diff_update_check` to ask GitHub for no releases either (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
 
 ```json
-{ "diff_order": false, "diff_story": false, "diff_update_check": false }
+{ "diff_story": false, "diff_update_check": false }
 ```
 
 A `switchboard-diff` built from a clone before it had settings of its own read them from Switchboard's `~/.config/switchboard/settings.json`; it reads only its own file now, so write any of these you had set there into `~/.config/switchboard-diff/settings.json` before running it again.
@@ -105,7 +98,7 @@ It is the same program in both. Alone, it answers for the workspace itself:
 | Updates | Its own look once a day, and `switchboard-diff update` | `switchboard update`, which covers the diff built into Switchboard |
 | Its files | `~/.cache/switchboard-diff` and `~/.local/state/switchboard-diff` | Switchboard's own cache and state |
 | Copying | Through the terminal (OSC 52) | The desktop's clipboard too |
-| The mouse pointer (a hand over what a click presses, the text beam over text, with `hover_highlight`) | Set by the diff, in Ghostty and kitty | Shown by the workspace over the diff's pane |
+| The mouse pointer (a hand over what a click presses, the text beam over text, as the workspace does) | Set by the diff, in Ghostty and kitty | Shown by the workspace over the diff's pane |
 | The pane beside it, a file opened below, a message in a box | Not there | The workspace's |
 | Someone else's pull request | Read as your own code | A worktree opened untrusted is read as one: binary files as text, and no Claude started in it |
 

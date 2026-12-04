@@ -109,7 +109,7 @@ pub struct Notice {
     /// as how long ago; none for a kind that keeps no time.
     pub time: Option<i64>,
     /// How many notifications its line stands for, where the line is a
-    /// source's (`notices_grouped`, board 117): its title is then the
+    /// source's (board 117): its title is then the
     /// source's name and its detail the newest one's words, drawn on one
     /// line.
     pub count: Option<usize>,
@@ -148,13 +148,12 @@ pub enum Going {
 }
 
 /// The workspace's own buttons on the top line (boards 57
-/// to 60): ← and → while back and forward step through the tabs visited
-/// (tab_back_forward), with the place each goes to, and ⊞ mission control.
+/// to 60): ← and → while back and forward step through the tabs visited, with the place each goes to, and ⊞ mission control.
 #[derive(Clone, Debug, Default)]
 pub struct Buttons {
-    /// The places back and forward go to, while they step through the
-    /// places visited; none draws no ← and →.
-    pub trail: Option<(Option<Going>, Option<Going>)>,
+    /// The places back and forward go to, stepping through the places
+    /// visited.
+    pub trail: (Option<Going>, Option<Going>),
     /// Mission control is open on this client, which lights ⊞.
     pub mission_open: bool,
     /// How many tabs need you, beside ⊞ while over 0.
@@ -352,15 +351,14 @@ fn buttons(
         }
     };
     let mut list = Vec::new();
-    if let Some((back, forward)) = &b.trail {
-        list.push((Owner::Back, "←", None, press(&Owner::Back, back.is_none())));
-        list.push((
-            Owner::Forward,
-            "→",
-            None,
-            press(&Owner::Forward, forward.is_none()),
-        ));
-    }
+    let (back, forward) = &b.trail;
+    list.push((Owner::Back, "←", None, press(&Owner::Back, back.is_none())));
+    list.push((
+        Owner::Forward,
+        "→",
+        None,
+        press(&Owner::Forward, forward.is_none()),
+    ));
     let count = (b.needs > 0).then(|| (b.needs.to_string(), Tone::Needs));
     let mission = if b.mission_open {
         kit::Press::Lit
@@ -476,16 +474,8 @@ pub fn sidebar_lines(
     // The sidebar's cursor on the mark names it whatever the mouse is over.
     let keyed_health = view.health.is_some() && view.focused && view.cursor == Some(&Owner::Health);
     let going: Option<(&Going, &str)> = match (view.buttons, view.hover.filter(|_| !keyed_health)) {
-        (Some(b), Some(Owner::Back)) => b
-            .trail
-            .as_ref()
-            .and_then(|(to, _)| to.as_ref())
-            .map(|t| (t, "←")),
-        (Some(b), Some(Owner::Forward)) => b
-            .trail
-            .as_ref()
-            .and_then(|(_, to)| to.as_ref())
-            .map(|t| (t, "→")),
+        (Some(b), Some(Owner::Back)) => b.trail.0.as_ref().map(|t| (t, "←")),
+        (Some(b), Some(Owner::Forward)) => b.trail.1.as_ref().map(|t| (t, "→")),
         _ => None,
     };
     // The count, a ☕ while the computer is held awake, and on the
@@ -1273,14 +1263,12 @@ pub fn sidebar_lines(
     shown_owners.extend(notice_owners);
     shown.truncate(rows);
     shown_owners.truncate(rows);
-    if r.panel {
-        // The sidebar on its shade, as the canvas draws it: every line not
-        // filled already (the chosen row, a hovered one) on the sunken
-        // surface, which the spans without a background of their own show.
-        let shade = kit::Surface::Sunken.color(theme);
-        for line in &mut shown {
-            line.fill.get_or_insert(shade);
-        }
+    // The sidebar on its shade, as the canvas draws it: every line not
+    // filled already (the chosen row, a hovered one) on the sunken surface,
+    // which the spans without a background of their own show.
+    let shade = kit::Surface::Sunken.color(theme);
+    for line in &mut shown {
+        line.fill.get_or_insert(shade);
     }
     Lines {
         lines: shown,
@@ -1654,7 +1642,7 @@ mod tests {
         // With the workspace's buttons first, the count gives way, then the
         // name is cut.
         let b = Buttons {
-            trail: Some((None, None)),
+            trail: (None, None),
             mission_open: false,
             needs: 1,
         };
@@ -1755,7 +1743,7 @@ mod tests {
     fn the_top_lines_buttons_and_chips_round_their_ends_where_the_terminal_can() {
         let tabs = vec![tab(1, "planning", TabState::Working)];
         let b = Buttons {
-            trail: Some((None, None)),
+            trail: (None, None),
             mission_open: false,
             needs: 1,
         };
@@ -1819,7 +1807,7 @@ mod tests {
         };
         // Nothing back or forward: both faint; a tab needs you: its count.
         let b = Buttons {
-            trail: Some((None, None)),
+            trail: (None, None),
             mission_open: false,
             needs: 1,
         };
@@ -1842,7 +1830,7 @@ mod tests {
         // With a tab back there, the mouse over ← names it in place of the
         // count, and lights its row with the arrow at its right edge.
         let b = Buttons {
-            trail: Some((Some(Going::Tab(Box::new(tabs[1].clone()))), None)),
+            trail: (Some(Going::Tab(Box::new(tabs[1].clone()))), None),
             mission_open: false,
             needs: 0,
         };
@@ -1877,13 +1865,6 @@ mod tests {
             .find(|s| s.content == "⊞")
             .unwrap();
         assert_eq!(lit.style.bg, Some(crate::mux::compose::colors::ACCENT));
-        // With back and forward off, ⊞ alone.
-        let off = Buttons {
-            trail: None,
-            ..b.clone()
-        };
-        let text = texts(&draw(&off, None));
-        assert!(text[0].starts_with("  ⊞  2 tabs"), "{:?}", text[0]);
     }
 
     #[test]
@@ -2031,12 +2012,8 @@ mod tests {
             tab(1, "work", TabState::Idle),
             tab(2, "other", TabState::Idle),
         ];
-        let shaded = |panel: bool, theme: &Theme| {
-            let r = Rules { panel, ..rules() };
-            sidebar_lines(&tabs, None, &[], &[], 34, 20, &view(1), &r, theme)
-        };
         for theme in [Theme::DARK, Theme::DARK_TRUE, Theme::LIGHT] {
-            let out = shaded(true, &theme);
+            let out = sidebar_lines(&tabs, None, &[], &[], 34, 20, &view(1), &rules(), &theme);
             assert_eq!(out.lines.len(), 20);
             let sunken = kit::Surface::Sunken.color(&theme);
             let chosen: Vec<usize> = (0..out.lines.len())
@@ -2055,13 +2032,6 @@ mod tests {
         assert_eq!(
             kit::Surface::Sunken.color(&Theme::DARK_TRUE),
             Color::Rgb(0x11, 0x12, 0x1a)
-        );
-        let plain = shaded(false, &Theme::DARK);
-        assert!(
-            plain
-                .lines
-                .iter()
-                .all(|l| l.fill.is_none() || l.fill == Some(Theme::DARK.highlight))
         );
     }
 

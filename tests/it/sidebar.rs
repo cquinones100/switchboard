@@ -375,33 +375,6 @@ fn a_turn_that_ends_over_a_background_shell_is_under_needs_you_until_seen_then_m
     client.wait_text("waiting on 1 shell");
 }
 
-// With "Enter opens the row's menu" off, Enter in the sidebar goes into
-// the chosen tab's pane at once, as before.
-#[test]
-fn with_sidebar_enter_menu_off_enter_goes_to_the_tab() {
-    let server = TestServer::start_with_settings(
-        r#"{"notifications": false, "tips": false, "sidebar_enter_menu": false}"#,
-    );
-    let mut client = server.attach(120, 30);
-    client.wait_text("$");
-    server.ok(&["new-tab", "-n", "second"]);
-    client.wait_text("2 second");
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("k");
-    wait_list(&server, "the first tab in front", |l| {
-        tabs(l)[0]["current"] == true && focused(l)
-    });
-    client.type_text("\r");
-    wait_list(&server, "into the first tab by Enter", |l| {
-        !focused(l) && tabs(l)[0]["current"] == true
-    });
-    assert!(
-        !client.screen().iter().any(|l| l.contains("Go to tab 1")),
-        "no menu"
-    );
-}
-
 #[test]
 fn m_s_and_its_keys_move_between_tabs() {
     let server = start(json!({}));
@@ -669,26 +642,6 @@ fn the_wheel_over_the_sidebar_moves_half_a_screen_once_a_flick() {
 }
 
 #[test]
-fn with_half_page_scrolling_off_the_wheel_moves_a_tab_at_a_time() {
-    // Off from the start, so the wheel never meets it still on.
-    let server = TestServer::start_with_settings(
-        r#"{"notifications": false, "tips": false, "sidebar_half_page": false}"#,
-    );
-    let mut client = short_screen_of_tabs(&server);
-    // One wheel-down moves the cursor one tab, as j does, the list not
-    // scrolled: to t2, the next by number, though t8 opened beside the first.
-    client.send(b"\x1b[<65;6;5M");
-    wait_list(&server, "the next tab", |l| focused(l) && in_front(l) > 0);
-    std::thread::sleep(Duration::from_millis(100) * common::patience());
-    let list = server.list();
-    assert_eq!(tabs(&list)[in_front(&list)]["name"], "t2");
-    let screen = client.wait_for("the cursor on t2", |s| {
-        s.iter().any(|l| left(l, 34).contains("▌○ 2 t2"))
-    });
-    assert!(!left(&screen[1], 34).contains("▲"), "{}", screen.join("\n"));
-}
-
-#[test]
 fn d_and_l_in_the_sidebar_put_a_tool_in_the_chosen_tab_s_pane_s_place() {
     let server = start(json!({}));
     // A stand-in lazygit, as tests/diff.rs has.
@@ -900,372 +853,9 @@ fn notices_tab(list: &Value) -> Option<usize> {
         .position(|t| t["options"]["@notices_window"] == "1")
 }
 
-#[test]
-fn the_cursor_onto_a_notification_brings_the_notifications_window_to_the_front() {
-    // A note written for you is a notification, as the meeting notes give one.
-    let notes = common::TempDir::new("sbnw");
-    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
-    let server = TestServer::start_with_env_and_settings(
-        &[("NOTES_DIR", notes.path().to_str().unwrap())],
-        &all_settings(json!({"notices_grouped": false})).to_string(),
-    );
-    std::fs::create_dir_all(&server.state).unwrap();
-    std::fs::write(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
-    )
-    .unwrap();
-    let mut client = server.attach(140, 36);
-    client.wait_text("✎ New note: Plan");
-
-    // M-s, then n: the cursor onto it, and the window in front, the focus
-    // still in the sidebar, the notification's whole message in it.
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("n");
-    let list = wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true) && focused(l)
-    });
-    assert_eq!(notices_tab(&list), Some(1), "last, after the one tab");
-    let screen = client.wait_text("‹ tabs");
-    let has = |text: &str| screen.iter().any(|l| l.contains(text));
-    assert!(has("‹ tabs"), "{}", screen.join("\n"));
-    assert!(has("▌ Plan"));
-    assert!(has("Written from Fathom into Plan.md"), "whole");
-    // No tab in the sidebar or mission control: one tab under the heading.
-    assert!(
-        screen.iter().any(|l| l.starts_with(" OTHER ")),
-        "{}",
-        screen.join("\n")
-    );
-
-    // k: back up to the tab, which comes to the front, the window out of
-    // the tab bar.
-    client.type_text("k");
-    wait_list(&server, "the tab in front", |l| {
-        tabs(l)[0]["current"] == true
-    });
-    let screen = client.wait_for("the window out of the bar", |s| {
-        !s.last().unwrap().contains("Notifications")
-    });
-    assert!(screen.iter().any(|l| l.contains("✎ New note: Plan")));
-
-    // Enter on the notification: its menu, as m opens it, which Esc
-    // closes.
-    client.type_text("j");
-    wait_list(&server, "the window again", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true)
-    });
-    client.type_text("\r");
-    client.wait_text("Open it in Notes");
-    client.type_text("\x1b");
-    client.wait_for("the sidebar's menu closed", |s| {
-        !s.iter().any(|l| l.contains("Open it in Notes"))
-    });
-    // l: into the window's pane; Enter there opens its menu over it, Esc
-    // closes that, and Esc goes back to the tab.
-    client.type_text("l");
-    wait_list(&server, "the focus in the window", |l| {
-        !focused(l) && notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true)
-    });
-    client.type_text("\r");
-    client.wait_text("Open it in Notes");
-    client.type_text("\x1b");
-    client.wait_for("the menu closed", |s| {
-        !s.iter().any(|l| l.contains("Open it in Notes"))
-    });
-    // m opens the view's own menu, as in mission control's view.
-    client.type_text("m");
-    client.wait_text("Dismiss every notification shown");
-    client.type_text("\x1b");
-    client.wait_for("the view's menu closed", |s| {
-        !s.iter()
-            .any(|l| l.contains("Dismiss every notification shown"))
-    });
-    client.type_text("\x1b");
-    wait_list(&server, "back on the tab it came from", |l| {
-        tabs(l)[0]["current"] == true && !focused(l)
-    });
-    // A new tab goes before the window, and `switchboard tabs` leaves it out.
-    server.ok(&["new-tab", "-n", "second"]);
-    let list = wait_list(&server, "the second tab", |l| tabs(l).len() == 3);
-    assert_eq!(notices_tab(&list), Some(2), "kept last");
-    let (code, out, _) = server.run(&["tabs"]);
-    assert_eq!(code, 0);
-    assert!(!out.contains("Notifications"), "no tab for `tabs`: {out}");
-}
-
-/// Two Slack messages and a note written for you, in the state and notes
-/// directories of a server started with `settings`.
-fn two_kinds_of_notification(settings: &str) -> (TestServer, common::TempDir) {
-    let notes = common::TempDir::new("sbnk");
-    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
-    let server = TestServer::start_with_env_and_settings(
-        &[("NOTES_DIR", notes.path().to_str().unwrap())],
-        settings,
-    );
-    std::fs::create_dir_all(&server.state).unwrap();
-    switchboard::util::write_atomic(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
-    )
-    .unwrap();
-    let now = switchboard::util::now_ms() / 1000;
-    let message = |from: &str, text: &str, ts: String| {
-        json!({
-            "kind": "dm", "channel": "D1", "from": from, "where": from,
-            "text": text, "ts": ts, "link": "https://slack.example/m",
-        })
-    };
-    switchboard::util::write_atomic(
-        server.state.join("slack.json"),
-        json!({ "checked": switchboard::util::now_ms(), "items": [
-            message("Ada", "first-message", format!("{now}.000100")),
-            message("Grace", "second-message", format!("{now}.000200")),
-        ] })
-        .to_string(),
-    )
-    .unwrap();
-    (server, notes)
-}
-
-/// The Notifications window in front, its chosen notification's line
-/// holding `chosen`.
-fn wait_chosen(client: &mut TestClient, chosen: &str) {
-    client.wait_for(&format!("{chosen} chosen in the window"), |s| {
-        s.iter().any(|l| l.contains("│▌") && l.contains(chosen))
-    });
-}
-
-#[test]
-fn j_and_k_in_the_sidebar_step_over_the_notifications_a_kind_at_a_time() {
-    let (server, _notes) = two_kinds_of_notification(
-        r#"{"notices_grouped": false, "notifications": false, "tips": false}"#,
-    );
-    let mut client = server.attach(140, 36);
-    client.wait_text("2 new on Slack");
-    client.wait_text("New note: Plan");
-
-    // j from the tab: onto the Slack line, the window on its first message.
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("j");
-    wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true) && focused(l)
-    });
-    wait_chosen(&mut client, "DM Ada");
-    // One more j: past the second message, onto the note's line.
-    client.type_text("j");
-    wait_chosen(&mut client, "Plan");
-    // k: back onto the Slack line, on its first message again.
-    client.type_text("k");
-    wait_chosen(&mut client, "DM Ada");
-    // k again: back up to the tab.
-    client.type_text("k");
-    wait_list(&server, "the tab in front", |l| {
-        tabs(l)[0]["current"] == true && focused(l)
-    });
-
-    // Inside the window, j still chooses one by one.
-    client.type_text("j");
-    wait_chosen(&mut client, "DM Ada");
-    client.type_text("l");
-    wait_list(&server, "the focus in the window", |l| !focused(l));
-    client.type_text("j");
-    wait_chosen(&mut client, "DM Grace");
-}
-
-#[test]
-fn j_and_k_in_the_notifications_window_wrap_from_its_last_to_its_first_and_back() {
-    let (server, _notes) = two_kinds_of_notification(
-        r#"{"notices_grouped": false, "notifications": false, "tips": false}"#,
-    );
-    let mut client = server.attach(140, 36);
-    client.wait_text("2 new on Slack");
-    client.wait_text("New note: Plan");
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("j");
-    wait_chosen(&mut client, "DM Ada");
-    client.type_text("l");
-    wait_list(&server, "the focus in the window", |l| !focused(l));
-    client.type_text("G");
-    wait_chosen(&mut client, "Plan");
-    client.type_text("j");
-    wait_chosen(&mut client, "DM Ada");
-    client.type_text("k");
-    wait_chosen(&mut client, "Plan");
-}
-
-#[test]
-fn j_from_the_last_kind_of_notification_goes_onto_the_first_tab() {
-    let (server, _notes) = two_kinds_of_notification(
-        r#"{"notices_grouped": false, "notifications": false, "tips": false}"#,
-    );
-    let mut client = server.attach(140, 36);
-    client.wait_text("2 new on Slack");
-    client.wait_text("New note: Plan");
-
-    // k from the tab, past its group's heading: onto the last kind, the
-    // note's.
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("kk");
-    wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true) && focused(l)
-    });
-    wait_chosen(&mut client, "Plan");
-    // k: onto the Slack line's first message, past the second.
-    client.type_text("k");
-    wait_chosen(&mut client, "DM Ada");
-    // j, j, j: the note, the first group's heading, then the first tab.
-    client.type_text("j");
-    wait_chosen(&mut client, "Plan");
-    client.type_text("jj");
-    wait_list(&server, "the tab in front", |l| {
-        tabs(l)[0]["current"] == true && focused(l)
-    });
-}
-
 // By source (board 117), as they are by default: a line a source with its
 // count and its newest one's words, which leads to mission control's
 // Notifications view on that source's heading.
-#[test]
-fn with_ux2_the_notifications_are_a_line_a_source_which_leads_to_its_heading() {
-    let (server, _notes) = two_kinds_of_notification(
-        r#"{"notifications": false, "tips": false, "ux2": true, "sidebar_wrap": false, "notice_list": false}"#,
-    );
-    // The note written now, so the history's two weeks keep it listed.
-    switchboard::util::write_atomic(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom",
-            "at": switchboard::util::now_ms() }])
-        .to_string(),
-    )
-    .unwrap();
-    let mut client = server.attach(140, 36);
-    let screen = client.wait_for("a line a source", |s| {
-        s.iter().any(|l| l.contains("Slack 2")) && s.iter().any(|l| l.contains("Notes 1"))
-    });
-    let all = screen.join("\n");
-    assert!(
-        !all.contains("2 new on Slack") && !all.contains("New note: Plan"),
-        "{all}"
-    );
-    assert!(
-        screen
-            .iter()
-            .any(|l| l.contains("Notes 1") && l.contains("Plan")),
-        "its newest one's words: {all}"
-    );
-    // k from the only tab goes up past its group's heading onto the
-    // sources' lines. Enter on Slack's, which has two, opens the view on its
-    // heading.
-    let onto = |client: &mut TestClient, words: &str| {
-        for _ in 0..6 {
-            let before = client.screen();
-            if before
-                .iter()
-                .any(|l| l.starts_with('▌') && l.contains(words))
-            {
-                return;
-            }
-            client.type_text("k");
-            client.wait_for("the cursor to move", |s| s != before.as_slice());
-        }
-        panic!("the cursor never reached {words}");
-    };
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    onto(&mut client, "Slack 2");
-    // Enter opens what the row leads to with its menu, as Enter on a row
-    // of the sidebar does: the heading's.
-    client.type_text("\r");
-    client.wait_text("Fold Slack");
-    client.type_text("\x1b");
-    let screen = client.wait_for("the view on Slack's heading", |s| {
-        s.iter().any(|l| l.contains("│▌ ▾ SLACK 2"))
-    });
-    assert!(
-        screen.iter().any(|l| l.contains("▾ NOTES 1")),
-        "{}",
-        screen.join("\n")
-    );
-    // A source's only notification is led to itself, its menu open.
-    client.type_text("\x1b");
-    client.wait_text("Notes 1");
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused again", focused);
-    onto(&mut client, "Notes 1");
-    client.type_text("\r");
-    client.wait_text("Open it in Notes");
-    // Folded, its source is unfolded again for it.
-    client.type_text("\x1b");
-    client.wait_for("the menu closed", |s| {
-        !s.iter().any(|l| l.contains("Open it in Notes"))
-    });
-    client.type_text("k");
-    client.wait_for("Notes' heading chosen", |s| {
-        s.iter().any(|l| l.contains("│▌ ▾ NOTES 1"))
-    });
-    client.type_text("\r");
-    client.wait_text("Fold Notes");
-    client.type_text("\r");
-    client.wait_text("▸ NOTES 1   folded");
-    client.type_text("\x1b");
-    client.wait_text("Notes 1");
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused once more", focused);
-    onto(&mut client, "Notes 1");
-    client.type_text("\r");
-    // (The menu, beside the row, covers the heading until it closes.)
-    client.wait_text("Open it in Notes");
-    client.type_text("\x1b");
-    client.wait_text("▾ NOTES 1");
-}
-
-#[test]
-fn k_from_the_first_tab_goes_up_onto_the_notifications() {
-    let notes = common::TempDir::new("sbnu");
-    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
-    // UX 2.0 from the start: the notification drawn before the server read
-    // a later setting would be the classic sidebar's, below the tab.
-    let server = TestServer::start_with_env_and_settings(
-        &[("NOTES_DIR", notes.path().to_str().unwrap())],
-        r#"{"notices_grouped": false, "notifications": false, "tips": false, "sidebar_wrap": false}"#,
-    );
-    std::fs::create_dir_all(&server.state).unwrap();
-    std::fs::write(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
-    )
-    .unwrap();
-    let mut client = server.attach(140, 36);
-    client.wait_text("New note: Plan");
-
-    // With wrapping off, j from the only tab stays on it: the
-    // notifications are above.
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("j");
-    std::thread::sleep(Duration::from_millis(300));
-    let list = wait_list(&server, "the tab still in front", focused);
-    assert_eq!(notices_tab(&list), None, "no window opened");
-
-    // k, k: up past its group's heading onto the notification, its window
-    // in front.
-    client.type_text("kk");
-    wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true) && focused(l)
-    });
-
-    // k again stays; j, j go back down past the heading to the tab.
-    client.type_text("k");
-    client.type_text("jj");
-    wait_list(&server, "the tab in front", |l| {
-        tabs(l)[0]["current"] == true
-    });
-}
 
 #[test]
 fn up_and_down_wrap_around_the_tabs() {
@@ -1290,141 +880,6 @@ fn up_and_down_wrap_around_the_tabs() {
     client.type_text("kk");
     wait_list(&server, "the last tab in front", |l| {
         tabs(l)[2]["current"] == true && focused(l)
-    });
-}
-
-#[test]
-fn with_wrapping_off_up_and_down_stop_at_the_ends() {
-    let server = TestServer::start_with_settings(
-        r#"{"notifications": false, "tips": false, "sidebar_wrap": false}"#,
-    );
-    let mut client = server.attach(120, 30);
-    client.wait_text("$");
-    server.ok(&["new-tab", "-n", "second"]);
-    server.ok(&["new-tab", "-n", "third"]);
-    client.wait_text("3 third");
-    wait_list(&server, "the third tab in front", |l| {
-        tabs(l)[2]["current"] == true
-    });
-
-    // j on the last stays, so k goes up to the second rather than staying
-    // on the first.
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("j");
-    client.type_text("k");
-    wait_list(&server, "the second tab in front", |l| {
-        tabs(l)[1]["current"] == true && focused(l)
-    });
-}
-
-#[test]
-fn the_wheel_stops_at_the_last_tab_while_the_keys_wrap() {
-    let server = TestServer::start_with_settings(
-        r#"{"notifications": false, "tips": false, "sidebar_half_page": false}"#,
-    );
-    let mut client = server.attach(120, 30);
-    client.wait_text("$");
-    server.ok(&["new-tab", "-n", "second"]);
-    server.ok(&["new-tab", "-n", "third"]);
-    client.wait_text("3 third");
-    wait_list(&server, "the third tab in front", |l| {
-        tabs(l)[2]["current"] == true
-    });
-
-    // Down on the last tab stays, so up goes to the second rather than
-    // staying on the first.
-    client.send(b"\x1b[<65;6;5M");
-    wait_list(&server, "the sidebar focused", focused);
-    client.send(b"\x1b[<64;6;5M");
-    wait_list(&server, "the second tab in front", |l| {
-        tabs(l)[1]["current"] == true && focused(l)
-    });
-}
-
-#[test]
-fn j_from_the_last_kind_of_notification_goes_round_to_the_first_tab() {
-    let (server, _notes) = two_kinds_of_notification(
-        r#"{"notices_grouped": false, "notifications": false, "tips": false}"#,
-    );
-    let mut client = server.attach(140, 36);
-    client.wait_text("2 new on Slack");
-    client.wait_text("New note: Plan");
-
-    // k from the only tab, past its group's heading: round to the last
-    // kind, the note's.
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("kk");
-    wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true) && focused(l)
-    });
-    wait_chosen(&mut client, "Plan");
-    // j, j: round to the heading, then the tab.
-    client.type_text("jj");
-    wait_list(&server, "the tab in front", |l| {
-        tabs(l)[0]["current"] == true && focused(l)
-    });
-    // j, j, j, j: Slack, the note, and round past the heading to the tab
-    // again.
-    client.type_text("j");
-    wait_chosen(&mut client, "DM Ada");
-    client.type_text("j");
-    wait_chosen(&mut client, "Plan");
-    client.type_text("jj");
-    wait_list(&server, "the tab in front again", |l| {
-        tabs(l)[0]["current"] == true && focused(l)
-    });
-}
-
-// With UX 2.0 the wheel goes up from the first tab past its group's open
-// heading onto the notifications above it, a flick at a time.
-#[test]
-fn the_wheel_goes_up_past_the_first_heading_onto_the_notifications() {
-    let (server, _notes) = two_kinds_of_notification(
-        r#"{"notices_grouped": false, "notifications": false, "tips": false}"#,
-    );
-    let mut client = server.attach(140, 36);
-    client.wait_text("2 new on Slack");
-    client.wait_text("New note: Plan");
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    let deadline = common::deadline(Duration::from_secs(10));
-    loop {
-        client.send(b"\x1b[<64;6;20M");
-        std::thread::sleep(Duration::from_millis(300) * common::patience());
-        let list = server.list();
-        if notices_tab(&list).is_some_and(|i| tabs(&list)[i]["current"] == true) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the wheel never reached the notifications: {list}"
-        );
-    }
-}
-
-#[test]
-fn j_from_the_last_tab_goes_round_to_the_first_kind_of_notification() {
-    let (server, _notes) = two_kinds_of_notification(
-        r#"{"notices_grouped": false, "notifications": false, "tips": false}"#,
-    );
-    let mut client = server.attach(140, 36);
-    client.wait_text("2 new on Slack");
-    client.wait_text("New note: Plan");
-
-    // j from the only tab: round to the top, the Slack line.
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("j");
-    wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true) && focused(l)
-    });
-    wait_chosen(&mut client, "DM Ada");
-    // k from the first kind: round to the bottom, the tab.
-    client.type_text("k");
-    wait_list(&server, "the tab in front", |l| {
-        tabs(l)[0]["current"] == true && focused(l)
     });
 }
 
@@ -1462,61 +917,6 @@ fn cd(server: &TestServer, client: &mut TestClient, dir: &Path) {
 
 // The window's menu on a Slack message is the Slack view's: the message
 // above the choices, its dismissing worded as there.
-#[test]
-fn a_slack_message_s_menu_in_the_notifications_window_is_the_slack_view_s() {
-    let server = start(json!({"notices_grouped": false}));
-    std::fs::create_dir_all(&server.state).unwrap();
-    // Sent now: a dismissal is kept two days past its message.
-    let ts = format!("{}.000100", switchboard::util::now_ms() / 1000);
-    std::fs::write(
-        server.state.join("slack.json"),
-        json!({ "checked": 1, "items": [{
-            "kind": "dm", "channel": "D1", "from": "Ada", "where": "Ada",
-            "text": "its first line\nits second line\nits third line",
-            "ts": ts, "link": "https://slack.example/m",
-        }] })
-        .to_string(),
-    )
-    .unwrap();
-    let mut client = server.attach(140, 36);
-    client.wait_text("1 new on Slack");
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("n");
-    wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true) && focused(l)
-    });
-    client.type_text("l");
-    wait_list(&server, "the focus in the window", |l| !focused(l));
-    client.type_text("\r");
-    let screen = client.wait_text("Dismiss it, until its thread gets a reply");
-    let all = screen.join("\n");
-    let choices = screen
-        .iter()
-        .position(|l| l.contains("Open it in Slack"))
-        .unwrap_or_else(|| panic!("{all}"));
-    assert!(
-        screen[..choices]
-            .iter()
-            .any(|l| l.contains("its third line")),
-        "the message above the choices: {all}"
-    );
-    for choice in ["Open a tab for it", "Send it to a tab", "Copy its link"] {
-        assert!(all.contains(choice), "{choice}: {all}");
-    }
-    assert!(!all.contains("Dismiss every message shown"), "{all}");
-    assert!(
-        !all.replace("Dismiss it, until", "").contains("Dismiss it"),
-        "one way to dismiss it: {all}"
-    );
-    // Taken, it dismisses the message, and the notification with it.
-    client.type_text("jj\r");
-    client.wait_for("the notification gone", |s| {
-        !s.iter().any(|l| l.contains("1 new on Slack"))
-    });
-    let gone = std::fs::read_to_string(server.state.join("slack-dismissed.json")).unwrap();
-    assert!(gone.contains(&format!("D1:{ts}")), "{gone}");
-}
 
 #[test]
 fn list_gives_each_tab_its_stage_as_the_sidebar_groups_it() {
@@ -1549,7 +949,7 @@ fn list_gives_each_tab_its_stage_as_the_sidebar_groups_it() {
 // folded into one Other repos line with its mark, count and repository,
 // unfolded with Enter there; the top line's chip names the clone and a click
 // on it clears the filter, as M-p's "Show every repository's tabs" does; the
-// filter outlives an upgrade; and with the setting off there is none.
+// filter outlives an upgrade.
 #[test]
 fn the_sidebar_filtered_to_one_repository_folds_the_others_under_other_repos() {
     let server = start(json!({}));
@@ -1682,15 +1082,6 @@ fn the_sidebar_filtered_to_one_repository_folds_the_others_under_other_repos() {
 
     client.type_text("q");
     wait_list(&server, "out of the sidebar", |l| !focused(l));
-
-    // With the setting off, the sidebar is as before and the command fails.
-    settings(&server, json!({"sidebar_repo_filter": false}));
-    client.wait_for("Other repos gone with the setting off", |s| {
-        !s.iter().any(|l| left(l, 34).contains("OTHER REPOS"))
-    });
-    let (code, _, err) = server.run(&["sidebar-repo", "--all"]);
-    assert_ne!(code, 0);
-    assert!(err.contains("sidebar_repo_filter"), "{err}");
 }
 
 // Filtered to one repository, another's tab with a reminder come due is
@@ -2028,6 +1419,7 @@ fn the_repository_filters_list_ranks_by_the_tabs_left_through_a_step_back() {
     for (key, name) in [("2", "ant"), ("3", "bee"), ("4", "cee"), ("{", "bee")] {
         client.type_text(&format!("{ALT}{key}"));
         wait_list(&server, name, in_front(name));
+        common::stay();
     }
 
     client.type_text(&format!("{ALT}R"));
@@ -2063,78 +1455,6 @@ fn the_repository_filters_list_ranks_by_the_tabs_left_through_a_step_back() {
 // A right press on a notification in the Notifications window opens its
 // menu, on the window's empty part the window's menu; a right click on a
 // tab in the sidebar opens its menu, peeking first.
-#[test]
-fn a_right_press_in_the_notifications_window_opens_a_menu_and_on_a_tab_peeks() {
-    let notes = common::TempDir::new("sbrw");
-    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
-    let server = TestServer::start_with_env_and_settings(
-        &[("NOTES_DIR", notes.path().to_str().unwrap())],
-        &all_settings(json!({"notices_grouped": false})).to_string(),
-    );
-    std::fs::create_dir_all(&server.state).unwrap();
-    std::fs::write(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
-    )
-    .unwrap();
-    let mut client = server.attach(140, 36);
-    client.wait_text("✎ New note: Plan");
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("n");
-    wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true)
-    });
-    let screen = client.wait_text("Written from Fathom into Plan.md");
-    let row = screen
-        .iter()
-        .position(|l| l.contains("▌ Plan"))
-        .unwrap_or_else(|| panic!("{}", screen.join("\n")));
-    let col = switchboard::ui::draw::width(&screen[row][..screen[row].find("▌ Plan").unwrap()]) + 3;
-    let right = |client: &mut TestClient, col: usize, row: usize| {
-        client.send(
-            format!(
-                "\x1b[<2;{};{}M\x1b[<2;{};{}m",
-                col + 1,
-                row + 1,
-                col + 1,
-                row + 1
-            )
-            .as_bytes(),
-        );
-    };
-
-    right(&mut client, col, row);
-    client.wait_text("Open it in Notes");
-    client.type_text("\x1b");
-    client.wait_for("the menu closed", |s| {
-        !s.iter().any(|l| l.contains("Open it in Notes"))
-    });
-    right(&mut client, col, 25);
-    let screen = client.wait_text("Dismiss every notification shown");
-    assert!(
-        !screen.iter().any(|l| l.contains("Open it in Notes")),
-        "{}",
-        screen.join("\n")
-    );
-    client.type_text("\x1b");
-    client.wait_for("the window's menu closed", |s| {
-        !s.iter()
-            .any(|l| l.contains("Dismiss every notification shown"))
-    });
-
-    // The tab's row in the sidebar: its menu, peeking first, Enter peeking.
-    let row = row_of(&mut client, "1 home");
-    right(&mut client, 6, row);
-    client.wait_text("Peek at its screen");
-    client.type_text("\r");
-    client.wait_text("r capture again");
-    // A right press outside the peek closes it, as a left one does.
-    right(&mut client, 0, 0);
-    client.wait_for("the peek closed", |s| {
-        !s.iter().any(|l| l.contains("r capture again"))
-    });
-}
 
 // Any group folds: `z` on a tab folds its group to its heading and a line
 // of its tabs' marks, the cursor onto that line, where Enter unfolds it,
@@ -2319,20 +1639,9 @@ fn a_search_matching_nothing_keeps_the_sidebar_focused() {
 // notification's own.
 #[test]
 fn m_and_shift_f10_in_the_sidebar_open_the_chosen_rows_menu() {
-    let notes = common::TempDir::new("sbmk");
-    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
-    let server = TestServer::start_with_env_and_settings(
-        &[("NOTES_DIR", notes.path().to_str().unwrap())],
-        &all_settings(json!({"notices_grouped": false})).to_string(),
-    );
-    std::fs::create_dir_all(&server.state).unwrap();
-    std::fs::write(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
-    )
-    .unwrap();
+    let server = TestServer::start_with_settings(&all_settings(json!({})).to_string());
     let mut client = server.attach(140, 36);
-    client.wait_text("✎ New note: Plan");
+    client.wait_text("$");
     client.type_text(&format!("{ALT}s"));
     wait_list(&server, "the sidebar focused", focused);
     let close = |client: &mut TestClient, text: &str| {
@@ -2365,130 +1674,11 @@ fn m_and_shift_f10_in_the_sidebar_open_the_chosen_rows_menu() {
     client.wait_text("Unfold Other");
     client.type_text("\r");
     wait_list(&server, "Other unfolded", |l| folded(l) == json!([]));
-
-    // On a notification: its own menu.
-    client.type_text("n");
-    client.wait_text("NOTIFICATIONS");
-    client.type_text("m");
-    client.wait_text("Open it in Notes");
-    close(&mut client, "Open it in Notes");
-    assert!(focused(&server.list()), "still in the sidebar");
-
-    // Into the Notifications window: S-F10 there opens the chosen one's.
-    client.type_text("l");
-    wait_list(&server, "the focus in the window", |l| !focused(l));
-    client.type_text("\x1b[21;2~");
-    client.wait_text("Open it in Notes");
 }
 
 // A right press in the sidebar opens a menu by it: a notification's own, as
 // the Notifications window opens it, and the sidebar's own elsewhere, whose
-// "Dismiss every notification shown" empties the notifications; with
-// Settings' "Click in menus" off, a right press on a tab peeks as before.
-#[test]
-fn a_right_press_in_the_sidebar_opens_a_menu_by_it() {
-    let notes = common::TempDir::new("sbrm");
-    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
-    let server = TestServer::start_with_env_and_settings(
-        &[("NOTES_DIR", notes.path().to_str().unwrap())],
-        &all_settings(json!({"notices_grouped": false})).to_string(),
-    );
-    std::fs::create_dir_all(&server.state).unwrap();
-    std::fs::write(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
-    )
-    .unwrap();
-    let mut client = server.attach(140, 36);
-    let right = |client: &mut TestClient, col: usize, row: usize| {
-        client.send(
-            format!(
-                "\x1b[<2;{};{}M\x1b[<2;{};{}m",
-                col + 1,
-                row + 1,
-                col + 1,
-                row + 1
-            )
-            .as_bytes(),
-        );
-    };
-
-    let notice = row_of(&mut client, "New note: Plan");
-    right(&mut client, 6, notice);
-    client.wait_text("Open it in Notes");
-    client.type_text("\x1b");
-    client.wait_for("the notification's menu closed", |s| {
-        !s.iter().any(|l| l.contains("Open it in Notes"))
-    });
-
-    // A group's heading: folding it first, then unfolding it.
-    let folded = |l: &Value| l["sessions"][0]["sidebar"]["folded"].clone();
-    let heading = row_of(&mut client, "OTHER");
-    right(&mut client, 4, heading);
-    client.wait_text("Fold Other");
-    client.type_text("\r");
-    wait_list(&server, "Other folded", |l| folded(l) == json!(["other"]));
-    let heading = row_of(&mut client, "OTHER");
-    right(&mut client, 4, heading);
-    client.wait_text("Unfold Other");
-    client.type_text("\r");
-    wait_list(&server, "Other unfolded", |l| folded(l) == json!([]));
-    client.type_text("q");
-    wait_list(&server, "out of the sidebar", |l| !focused(l));
-
-    // A blank row under the tabs: the sidebar's own menu, by the press.
-    let tab = row_of(&mut client, "1 home");
-    let screen = client.screen();
-    let blank = (tab + 1..screen.len())
-        .find(|&r| left(&screen[r], 24).trim().is_empty())
-        .unwrap_or_else(|| panic!("{}", screen.join("\n")));
-    right(&mut client, 6, blank);
-    let screen = client.wait_text("Dismiss every notification shown");
-    let at = screen
-        .iter()
-        .position(|l| l.contains("New tab"))
-        .unwrap_or_else(|| panic!("{}", screen.join("\n")));
-    assert!(
-        at.abs_diff(blank) < 8,
-        "the menu by the press on row {blank}:\n{}",
-        screen.join("\n")
-    );
-    client.type_text("G\r");
-    client.wait_for("the notifications dismissed", |s| {
-        !s.iter().any(|l| left(l, 34).contains("New note: Plan"))
-    });
-    client.wait_text("Dismissed 1 notifications.");
-    client.type_text("\x1b");
-    client.wait_for("the message closed", |s| {
-        !s.iter().any(|l| l.contains("Dismissed 1 notifications."))
-    });
-
-    // With "Click in menus" off, a right press on a tab peeks, once the
-    // server's tick has read the settings again (the menu until then).
-    settings(&server, json!({"menu_mouse": false}));
-    let tab = row_of(&mut client, "1 home");
-    let deadline = common::deadline(Duration::from_secs(10));
-    loop {
-        right(&mut client, 6, tab);
-        let screen = client.wait_for("a peek or the tab's menu", |s| {
-            s.iter()
-                .any(|l| l.contains("r capture again") || l.contains("Peek at its screen"))
-        });
-        if screen.iter().any(|l| l.contains("r capture again")) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "still a menu with menu_mouse off:\n{}",
-            screen.join("\n")
-        );
-        client.type_text("\x1b");
-        client.wait_for("the menu closed", |s| {
-            !s.iter().any(|l| l.contains("Peek at its screen"))
-        });
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
+// "Dismiss every notification shown" empties the notifications.
 
 /// Five tabs, the first in front, the focus in the sidebar.
 fn five_tabs_in_the_sidebar(server: &TestServer) -> TestClient {
@@ -2585,24 +1775,6 @@ fn esc_leaves_select_mode_and_a_shift_click_starts_it() {
 }
 
 #[test]
-fn with_sidebar_select_off_v_does_nothing() {
-    // Off from the start, so v can't come before the settings are read.
-    let server = TestServer::start_with_settings(
-        r#"{"notifications": false, "tips": false, "sidebar_select": false}"#,
-    );
-    let mut client = five_tabs_in_the_sidebar(&server);
-    client.type_text("v");
-    client.type_text("j");
-    wait_list(&server, "the second tab in front", |l| in_front(l) != 0);
-    assert!(
-        !client
-            .screen()
-            .iter()
-            .any(|l| left(l, 34).contains("selected"))
-    );
-}
-
-#[test]
 fn the_line_beside_a_list_cut_short_is_its_scroll_bar_and_a_press_below_the_thumb_pages_down() {
     let server = start(json!({}));
     let mut client = short_screen_of_tabs(&server);
@@ -2672,23 +1844,13 @@ fn the_pointer_is_a_hand_over_a_tab_s_row_and_an_arrow_over_a_divider() {
     client.wait_exit();
     assert_eq!(count(&client, beam), beams + 1);
 
-    // A terminal that doesn't take OSC 22 is never sent it, nor is one on a
-    // server with hover_highlight off.
+    // A terminal that doesn't take OSC 22 is never sent it.
     let mut plain = server.attach(120, 30);
     plain.wait_text("$");
     plain.send(format!("\x1b[<35;6;{row}M\x1b[<35;60;5M").as_bytes());
     std::thread::sleep(Duration::from_millis(300) * common::patience());
     plain.screen();
     assert_eq!(count(&plain, b"\x1b]22;"), 0);
-    let server = TestServer::start_with_settings(
-        r#"{"hover_highlight": false, "notifications": false, "tips": false}"#,
-    );
-    let mut off = server.attach_as("xterm-ghostty", 120, 30);
-    off.wait_text("$");
-    off.send(format!("\x1b[<35;6;{row}M").as_bytes());
-    std::thread::sleep(Duration::from_millis(300) * common::patience());
-    off.screen();
-    assert_eq!(count(&off, b"\x1b]22;"), 0);
 }
 
 /// A press of `button` (0 the left, 2 the right) at a 0-based cell.
@@ -2730,11 +1892,14 @@ fn three_visited_as(term: &str, extra: Value) -> (TestServer, TestClient) {
     settings(&server, all);
     let mut client = server.attach_as(term, 140, 36);
     client.wait_text("$");
+    common::stay();
     server.ok(&["new-tab", "-n", "second"]);
+    common::stay();
     server.ok(&["new-tab", "-n", "third"]);
     wait_list(&server, "the third tab in front", |l| {
         tabs(l).len() == 3 && tabs(l)[2]["current"] == true
     });
+    common::stay();
     (server, client)
 }
 
@@ -2838,13 +2003,6 @@ fn the_mission_control_button_opens_and_closes_it_and_its_right_click_lists_the_
 }
 
 #[test]
-fn with_back_and_forward_off_the_top_line_has_mission_control_alone() {
-    let (_server, mut client) = three_visited(json!({"tab_back_forward": false}));
-    let screen = client.wait_for("the button on the top line", |s| s[0].starts_with("  ⊞"));
-    assert!(!screen[0].contains('←'), "{}", screen[0]);
-}
-
-#[test]
 fn with_the_sidebar_hidden_the_buttons_start_the_tab_header() {
     let (server, mut client) = three_visited(json!({"sidebar": false}));
     let screen = client.wait_for("the buttons in the header", |s| {
@@ -2857,47 +2015,6 @@ fn with_the_sidebar_hidden_the_buttons_start_the_tab_header() {
     let screen = client.wait_for("the buttons in the header", |s| s[0].starts_with("  ←"));
     press(&mut client, 0, cell_of(&screen, "⊞").unwrap());
     client.wait_text("MISSION CONTROL");
-}
-
-#[test]
-fn the_notifications_window_on_the_trail_is_named_by_the_buttons_and_the_menu() {
-    let notes = common::TempDir::new("sbtw");
-    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
-    let server = TestServer::start_with_env_and_settings(
-        &[("NOTES_DIR", notes.path().to_str().unwrap())],
-        &all_settings(json!({"sidebar": true, "notices_grouped": false})).to_string(),
-    );
-    std::fs::create_dir_all(&server.state).unwrap();
-    std::fs::write(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
-    )
-    .unwrap();
-    let mut client = server.attach(140, 36);
-    client.wait_text("New note: Plan");
-    // Into the Notifications window and back out to the tab.
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the sidebar focused", focused);
-    client.type_text("n");
-    wait_list(&server, "the Notifications window in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true)
-    });
-    client.type_text(&format!("{ALT}{{"));
-    wait_list(&server, "the first tab in front", |l| {
-        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == false)
-    });
-    // Forward goes to the window: → isn't faint, and its menu lists it.
-    let screen = client.wait_for("the buttons on the top line", |s| {
-        s[0].starts_with("  ←   →   ⊞")
-    });
-    let forward = cell_of(&screen, "→").unwrap();
-    client.send(format!("\x1b[<35;{};{}M", forward.1 + 1, forward.0 + 1).as_bytes());
-    client.wait_for("the window named on the top line", |s| {
-        !s[0].contains("tab")
-    });
-    press(&mut client, 2, forward);
-    let screen = client.wait_text("you are here");
-    assert!(cell_of(&screen, "→ 1").is_some(), "{}", screen.join("\n"));
 }
 
 #[test]
@@ -3139,33 +2256,6 @@ fn m_w_in_a_tabs_one_pane_without_claude_closes_the_tab() {
 }
 
 #[test]
-fn m_w_closes_the_last_pane_and_its_tab_with_the_setting_off() {
-    let server = start(json!({"close_tab_from_claude": false}));
-    let mut client = server.attach(120, 30);
-    client.wait_text("$");
-    server.ok(&["new-tab", "-n", "second"]);
-    client.wait_text("2 second");
-    // Its shell in front, so M-w doesn't ask: a login shell's profile can
-    // run a command of its own (Ubuntu's runs `locale`) first.
-    wait_list(
-        &server,
-        "the second tab in front, its shell in front",
-        |l| {
-            tabs(l)[1]["current"] == true
-                && matches!(
-                    tabs(l)[1]["panes"][0]["command"].as_str(),
-                    Some("sh" | "bash" | "dash")
-                )
-        },
-    );
-    client.wait_text("$");
-    client.type_text(&format!("{ALT}w"));
-    wait_list(&server, "the second tab closed with its pane", |l| {
-        tabs(l).len() == 1
-    });
-}
-
-#[test]
 fn m_w_on_a_sidebar_row_asks_to_close_that_tab() {
     let server = start(json!({}));
     let mut client = server.attach(120, 30);
@@ -3282,33 +2372,6 @@ fn m_o_goes_to_the_notifications() {
     });
     client.wait_for("mission control closed", |s| {
         !s.iter().any(|l| l.contains("MISSION CONTROL"))
-    });
-}
-
-// With the Notifications window off, M-O puts the sidebar's cursor on the
-// first notification.
-#[test]
-fn without_the_window_m_o_moves_the_sidebar_cursor_onto_the_first_notification() {
-    let notes = common::TempDir::new("sbmn");
-    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
-    let server = TestServer::start_with_env_and_settings(
-        &[("NOTES_DIR", notes.path().to_str().unwrap())],
-        &json!({ "notifications": false, "tips": false, "notice_list": false }).to_string(),
-    );
-    std::fs::create_dir_all(&server.state).unwrap();
-    std::fs::write(
-        server.state.join("new-notes.json"),
-        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
-    )
-    .unwrap();
-    let mut client = server.attach(140, 36);
-    client.wait_text("✎ Notes 1  from Fathom · Plan");
-
-    client.type_text(&format!("{ALT}O"));
-    let list = wait_list(&server, "the sidebar focused", focused);
-    assert_eq!(notices_tab(&list), None, "no window opened");
-    client.wait_for("the cursor on the notification", |s| {
-        s.iter().any(|l| l.contains("▌") && l.contains("Notes 1"))
     });
 }
 
@@ -3445,35 +2508,6 @@ fn the_sidebars_own_menu_goes_back_to_the_default_width() {
     client.send(format!("\x1b[<0;{};{}M\x1b[<0;{};{}m", x + 2, y + 1, x + 2, y + 1).as_bytes());
     wait_list(&server, "the sidebar back at its default width", |_| {
         side_columns(&server) == 35
-    });
-}
-
-#[test]
-fn with_resizing_off_the_sidebars_edge_takes_no_drag_and_a_kept_width_is_left_alone() {
-    let server = start(json!({}));
-    let mut client = server.attach(200, 40);
-    client.wait_text("$");
-    drag_edge(&mut client, 34, 50);
-    wait_list(&server, "the sidebar dragged to 50 columns", |_| {
-        side_columns(&server) == 51
-    });
-    // Off, the sidebar is at sidebar.json's width again and neither a drag
-    // nor the keys move it.
-    settings(&server, json!({"sidebar_resize": false}));
-    wait_list(&server, "the sidebar at its fixed width", |_| {
-        side_columns(&server) == 35
-    });
-
-    drag_edge(&mut client, 34, 60);
-    client.type_text(&format!("{ALT}s"));
-    wait_list(&server, "the focus in the sidebar", focused);
-    client.send(b"\x1b[108;8u");
-    std::thread::sleep(Duration::from_millis(300) * common::patience());
-    assert_eq!(side_columns(&server), 35);
-    // On again, the width it was given is back.
-    settings(&server, json!({}));
-    wait_list(&server, "the kept width back", |_| {
-        side_columns(&server) == 51
     });
 }
 

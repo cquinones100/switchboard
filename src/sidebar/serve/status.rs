@@ -10,8 +10,6 @@
 use super::super::model::{self, Rules, Stage};
 use crate::mux::TabId;
 use crate::mux::server::{ClientId, Server};
-use crate::settings;
-use crate::settings::Key;
 use crate::ui::menu::{Menu, MenuOption};
 
 /// The tab option a status set by hand is kept in.
@@ -25,13 +23,6 @@ impl Server {
     /// first while a status you set holds, naming the group Switchboard
     /// would file it in, and the group it is in marked.
     pub fn tab_status_menu(&mut self, client: ClientId, tab: TabId) {
-        if !settings::is_on(Key::TAB_STATUS_BY_HAND) {
-            self.say(
-                Some(client),
-                "Setting a tab's status by hand is off in Settings (tab_status_by_hand).",
-            );
-            return;
-        }
         let Some(t) = self.sidebar_all_tabs().into_iter().find(|t| t.id == tab) else {
             return;
         };
@@ -111,14 +102,12 @@ impl Server {
     }
 
     /// On each pass: drops every status set by hand whose tab Switchboard
-    /// now reads otherwise than as it was set, and all of them with Settings'
-    /// `tab_status_by_hand` off. A status not yet seen holding this run (one
+    /// now reads otherwise than as it was set. A status not yet seen holding this run (one
     /// kept through a restart or an upgrade) is dropped only once seen to
     /// hold and then moved, or after `SETTLE_GRACE`, since until its
     /// Claude has resumed and its PR been looked up again Switchboard's
     /// reading is still loading, not changed.
     pub(super) fn tab_status_settle(&mut self) {
-        let on = settings::is_on(Key::TAB_STATUS_BY_HAND);
         let r = Rules::now();
         let since = *self
             .sidebar
@@ -136,14 +125,14 @@ impl Server {
                 gone.push(t.id);
             }
         }
-        // Off, or a value no build reads (a stage renamed since).
+        // A value no build reads (a stage renamed since).
         gone.extend(
             self.tabs
                 .iter()
                 .filter(|(_, t)| {
                     t.opts
                         .get(OPTION)
-                        .is_some_and(|v| !on || model::by_hand_of(v).is_none())
+                        .is_some_and(|v| model::by_hand_of(v).is_none())
                 })
                 .map(|(id, _)| *id),
         );

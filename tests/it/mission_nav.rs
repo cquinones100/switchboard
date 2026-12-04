@@ -15,19 +15,18 @@ const ALT: &str = "\x1b";
 
 fn settings(extra: Value) -> String {
     let mut all = json!({
-        "notifications": false,
-        "tips": false,
-        "github": false,
-        "linear": false,
-        "view_calendar": false,
-        "view_slack": false,
-        "view_reopen": false,
-        "view_resources": false,
-        "usage": false,
-        "view_keys": true,
-        "reminders": false,
-        "standup_note": false,
-        "new_notes": false,
+    "notifications": false,
+    "tips": false,
+    "github": false,
+    "linear": false,
+    "view_calendar": false,
+    "view_slack": false,
+    "view_reopen": false,
+    "view_resources": false,
+    "usage": false,
+    "view_keys": true,
+    "reminders": false,
+    "standup_note": false,
     });
     for (k, v) in extra.as_object().unwrap() {
         all[k] = v.clone();
@@ -104,7 +103,7 @@ fn the_sidebar_lists_its_groups_and_views_with_a_header_over_the_view_and_no_bar
 
 #[test]
 fn tab_then_j_and_enter_opens_the_next_view_and_a_click_opens_one() {
-    let (_server, mut client, _) = opened(json!({ "tab_focus": true }));
+    let (_server, mut client, _) = opened(json!({}));
     // Tab's first stop is the list's first view; j moves to the next.
     client.type_text("\t");
     client.type_text("j");
@@ -203,7 +202,8 @@ fn next_header(client: &mut TestClient, not: &str) -> String {
 
 #[test]
 fn j_in_the_list_shows_each_view_and_back_skips_the_views_walked_past() {
-    let (_server, mut client, screen) = opened(json!({ "tab_focus": true }));
+    let (_server, mut client, screen) = opened(json!({}));
+    common::stay();
     assert_eq!(header_view(&screen), "Tabs");
     client.type_text("\t");
     let started = std::time::Instant::now();
@@ -226,7 +226,7 @@ fn j_in_the_list_shows_each_view_and_back_skips_the_views_walked_past() {
 
 #[test]
 fn tab_from_the_list_goes_into_the_view_and_shift_tab_comes_back_to_the_list() {
-    let (_server, mut client, _) = opened(json!({ "tab_focus": true }));
+    let (_server, mut client, _) = opened(json!({}));
     client.type_text("\t");
     client.type_text("j");
     let first = next_header(&mut client, "Tabs");
@@ -243,22 +243,8 @@ fn tab_from_the_list_goes_into_the_view_and_shift_tab_comes_back_to_the_list() {
 }
 
 #[test]
-fn with_the_list_not_following_j_only_moves_the_cursor() {
-    let (_server, mut client, _) =
-        opened(json!({ "tab_focus": true, "mission_nav_follow": false }));
-    client.type_text("\t");
-    client.type_text("j");
-    std::thread::sleep(std::time::Duration::from_millis(
-        300 * u64::from(common::patience()),
-    ));
-    assert_eq!(header_view(&client.screen()), "Tabs");
-    client.type_text("\r");
-    next_header(&mut client, "Tabs");
-}
-
-#[test]
 fn m_tab_returns_to_the_view_walked_to_and_left_with_esc_at_once() {
-    let (_server, mut client, _) = opened(json!({ "tab_focus": true }));
+    let (_server, mut client, _) = opened(json!({}));
     client.type_text("\t");
     client.type_text("j");
     let walked = next_header(&mut client, "Tabs");

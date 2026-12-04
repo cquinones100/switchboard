@@ -355,13 +355,11 @@ fn a_tab_moved_by_hand_or_named_by_you_is_left_as_it_is() {
 }
 
 #[test]
-fn m_shift_t_shows_the_tabs_whole_title_and_its_branch_and_copies_it() {
+fn the_tab_title_box_shows_the_tabs_whole_title_and_its_branch_and_copies_it() {
     let server = TestServer::start();
-    // M-T shows the title with reopen_tab_key off, as it did before it
-    // reopened the last closed tab.
     settings(
         &server,
-        json!({"github": false, "linear": false, "tab_colors": "project_soft", "reopen_tab_key": false}),
+        json!({"github": false, "linear": false, "tab_colors": "project_soft"}),
     );
     let work = server.dir.path().join("shop");
     repo(&work, "feature-x");
@@ -374,7 +372,7 @@ fn m_shift_t_shows_the_tabs_whole_title_and_its_branch_and_copies_it() {
     let id = first_tab(&server)["id"].as_str().unwrap().to_string();
     let long = "A tab's name long enough that the status line and the sidebar would cut it short somewhere";
     server.ok(&["set", "-t", &id, "@tab_name", long]);
-    client.type_text("\x1bT");
+    server.ok(&["press", "tab-title"]);
     let screen = client.wait_text("Copy the title");
     let text = screen.join("\n");
     assert!(text.contains("Tab 1"), "{text}");
@@ -398,7 +396,7 @@ fn m_shift_t_shows_the_tabs_whole_title_and_its_branch_and_copies_it() {
             .as_str()
             .is_some_and(|l| l.ends_with("clipboard…"))
     });
-    client.type_text("\x1bT");
+    server.ok(&["press", "tab-title"]);
     let text = client.wait_text("Copy the title").join("\n");
     assert!(text.contains("a tip"), "the item whole: {text}");
     client.type_text("\x1b");
@@ -410,7 +408,7 @@ fn m_shift_t_shows_the_tabs_whole_title_and_its_branch_and_copies_it() {
     client.wait_for("the new name", |_| {
         first_tab(&server)["label"] == "Copy Claude's last reply"
     });
-    client.type_text("\x1bT");
+    server.ok(&["press", "tab-title"]);
     let text = client.wait_text("Copy the title").join("\n");
     assert!(!text.contains("a tip"), "{text}");
 }

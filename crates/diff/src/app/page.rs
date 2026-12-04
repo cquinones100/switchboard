@@ -91,7 +91,6 @@ fn draw(
 ) -> Option<String> {
     let opts = Options {
         light,
-        map: true,
         alone: true,
         keep: false,
         haiku: false,
@@ -99,8 +98,6 @@ fn draw(
         clipboard: false,
         pointer: false,
         easy: false,
-        hover: false,
-        scroll_bars: false,
         ..*opts
     };
     let (tx, _rx) = channel();

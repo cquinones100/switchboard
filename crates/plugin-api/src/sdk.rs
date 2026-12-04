@@ -215,6 +215,39 @@ pub fn write_atomic(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
     })
 }
 
+/// `write_atomic` with the file made with `mode` before any of
+/// `contents` is written, so a private file is never readable on the way.
+pub fn write_atomic_with_mode(
+    path: impl AsRef<Path>,
+    contents: impl AsRef<[u8]>,
+    mode: u32,
+) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = path.as_ref();
+    if let Some(dir) = path.parent() {
+        make_dirs(dir)?;
+    }
+    let tmp = tmp_beside(path);
+    let _ = fs::remove_file(&tmp);
+    let written = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&tmp)?;
+        // The mode asked for, whatever the umask took off it.
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
+        file.write_all(contents.as_ref())?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
+}
+
 fn tmp_beside(path: &Path) -> PathBuf {
     let mut name = path
         .file_name()

@@ -1,10 +1,10 @@
-//! M-T: a tab's whole title in a box, since the sidebar cuts it at three
+//! The palette's "Show this tab's full title": a tab's whole title in a box, since the sidebar cuts it at three
 //! lines and the header at its width: the title as `@tab_label` has it
 //! (`@tab_label`, its PR number in front), wrapped, and under it the
 //! branch, the directory, the PR and the Linear ticket, as far as they are
 //! known. Copy the title (or `y`) copies it; Close, Esc or a click off the
 //! options closes it. The sidebar's `i` and a tab's menu in mission control
-//! ("Show its full title") open the same box (the tab_title setting).
+//! ("Show its full title") open the same box.
 //!
 //! It reads what the server holds alone, the branch from git's files and
 //! the PR and the ticket as the tab's name was last worked out, never the

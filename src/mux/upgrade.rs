@@ -598,8 +598,9 @@ impl Server {
             );
             return;
         };
-        let build_first = settings::is_on(super::latest::SETTING);
-        if build_first && let Some(checkout) = super::latest::checkout() {
+        if !crate::demo::running()
+            && let Some(checkout) = super::latest::checkout()
+        {
             // The build row appearing is the answer; where it can't show,
             // a box says it is under way, as before the row.
             self.upgrade.shown = Some(Shown::Building(Build::new(
@@ -628,8 +629,7 @@ impl Server {
             let report = |report: super::latest::Report| {
                 let _ = tx.send(Event::Upgrade(UpgradeEvent::Progress(report)));
             };
-            let result =
-                super::latest::bring_up_to_date(&paths::home(), &binary, build_first, &report);
+            let result = super::latest::bring_up_to_date(&paths::home(), &binary, &report);
             let _ = tx.send(Event::Upgrade(UpgradeEvent::Built(client, result)));
         });
     }

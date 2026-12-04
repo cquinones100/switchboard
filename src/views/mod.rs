@@ -274,7 +274,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             OPEN_CODE,
             "Open a file from this pane in the side panel",
-            "The list is the files the pane names that exist, newest first, a path:line opening at that line; typing searches the repository's files too. The file opens read-only in the side panel beside a narrow lone pane, else in the pane's place, with Vim's keys and the diff's colors, following its changes on disk; q closes it. Off in Settings (code_view), it isn't listed.",
+            "The list is the files the pane names that exist, newest first, a path:line opening at that line; typing searches the repository's files too. The file opens read-only in the side panel beside a narrow lone pane, else in the pane's place, with Vim's keys and the diff's colors, following its changes on disk; q closes it.",
             &["files", "navigate"],
             None,
         )

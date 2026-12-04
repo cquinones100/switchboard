@@ -6,7 +6,7 @@
 //! two never disagree about a tab.
 //!
 //! Its own keys only move about: h j k l, g G, numbers, `[` `]` between
-//! views, Tab and Shift-Tab moving focus (with tab_focus), `v` to go to a
+//! views, Tab and Shift-Tab moving focus, `v` to go to a
 //! view by name, `/` to filter, `?` for its keys, Esc and q to close, M-w
 //! closing it whatever is open over it, and a few views' own that move or
 //! show (the Calendar's `h` `l` a day back or forward, the Work map's
@@ -19,7 +19,7 @@
 //! `grid`, this view's settings) in the menu `m` opens. Each is a box over
 //! the view; an option that takes a moment shows a box with a
 //! spinner until it is done. A click takes what it lands on, the wheel
-//! moves, and with hover_highlight the mouse lights what a click would
+//! moves, and the mouse lights what a click would
 //! press.
 //!
 //! The overlay (`Mission`) holds only what one client is doing with it (the
@@ -102,7 +102,7 @@ pub mod view_text;
 pub mod views;
 pub mod views_box;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -135,8 +135,6 @@ pub enum Focus {
     Filter,
     Item,
     Close,
-    /// A keycap of the Notifications view, by its key.
-    Kind(usize),
     /// A keycap that presses its key (the Calendar's chosen event's).
     Key(Key),
 }
@@ -173,8 +171,6 @@ pub enum Spot {
     Check(isize, usize),
     /// A key named in the footer, which a click presses.
     Key(Key),
-    /// A keycap of the Notifications view, by its key.
-    Kind(usize),
     /// A category of the Settings board, by the place of its first row,
     /// which a click chooses without changing it.
     Category(isize),
@@ -240,10 +236,6 @@ pub struct Snapshot {
     pub views: Vec<View>,
     pub rules: Rules,
     pub theme: Theme,
-    pub tab_focus: bool,
-    /// Settings' `mission_nav_follow`: moving the list of views' cursor
-    /// brings each view to the front, and the list is one Tab stop.
-    pub nav_follow: bool,
     /// The keys the pane resize actions are bound to left and right
     /// (`side_keys`), which the footer names beside a board's pane; empty
     /// with neither bound.
@@ -281,9 +273,6 @@ pub struct Snapshot {
     /// The Notifications view's counts, while it shows the history; `None`
     /// when it shows the sidebar's notifications as they are.
     pub notice_counts: Option<history::Counts>,
-    /// Whether the Notifications view lists them by where they come from
-    /// (`notices_grouped`), with no keycaps of kinds.
-    pub notices_grouped: bool,
     /// The photos of the people the view in front draws, those loaded
     /// (`render::people`).
     pub photos: HashMap<crate::photos::Who, Arc<image::RgbaImage>>,
@@ -326,12 +315,8 @@ impl Default for Snapshot {
                 now_ms: 0,
                 reminders: true,
                 build_failing: true,
-                panel: false,
-                scroll_bars: false,
             },
             theme: Theme::DARK,
-            tab_focus: true,
-            nav_follow: false,
             side_keys: String::new(),
             close: false,
             now_secs: 0,
@@ -345,7 +330,6 @@ impl Default for Snapshot {
             cell: None,
             diagrams: HashMap::new(),
             notice_counts: None,
-            notices_grouped: false,
             photos: HashMap::new(),
             calendar_next: None,
             calendar_notes: Vec::new(),
@@ -488,11 +472,6 @@ pub struct Mission {
     /// chosen; none, another item's, or a check no longer failing is the
     /// PR's own row, whose pane shows its first.
     pub ci_check: Option<(String, String)>,
-    /// The Notifications view's keycap lit: 1 all, else a kind's
-    /// (`sidebar::history::Kind::key`).
-    pub notice_kind: usize,
-    /// The Notifications view's days unfolded, by their date.
-    pub unfolded: HashSet<String>,
     /// The view in front was just brought there, its cursor not moved
     /// since: the Notifications view by source then puts it on its newest
     /// notification, under the first heading, as its rows come.
@@ -552,8 +531,7 @@ pub struct Mission {
     /// When `C-w` was pressed (ms), its second key awaited until
     /// `WINDOW_WAIT_MS` after it.
     pub window_key: Option<i64>,
-    /// While the cursor walks the list of views with Settings'
-    /// `mission_nav_follow` on, the place back and forward knew before
+    /// While the cursor walks the list of views, the place back and forward knew before
     /// the walk and when the cursor last moved (ms): the view it rests on
     /// joins the trail only `NAV_SETTLE_MS` after that, or on Enter, so a
     /// walk past several views is one step.
@@ -630,8 +608,6 @@ impl Mission {
             side_drag: None,
             side_unsaved: None,
             ci_check: None,
-            notice_kind: 1,
-            unfolded: HashSet::new(),
             at_top: false,
             resources_sort: crate::usage::resources_view::Sort::default(),
             calendar_day: None,
@@ -1014,12 +990,8 @@ impl Mission {
 
     /// The most the first line of the pane beside a board can be, as it
     /// was last drawn; `None` with no pane shown.
-    /// The view in front's panes from left to right, as last drawn; the
-    /// list alone with Settings' `ctrl_w_panes` off.
+    /// The view in front's panes from left to right, as last drawn.
     pub fn panes(&self) -> Vec<Pane> {
-        if !crate::settings::is_on(settings::Key::CTRL_W_PANES) {
-            return vec![Pane::List];
-        }
         let panel = self.current().is_some_and(|v| {
             v.id == ViewId::SETTINGS && render::settings_board_shown(self)
                 || render::slack_board_shown(v)

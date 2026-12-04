@@ -567,8 +567,7 @@ fn m_a_visits_a_build_failing_tab_after_those_that_need_you() {
         ("SWITCHBOARD_GITHUB_API", &fake.url),
     ]);
     let settings = |extra: Value| {
-        let mut all = json!({"notifications": false, "linear": false, "pause_when_away": false,
-            "pr_notices": false, "needs_notices": false});
+        let mut all = json!({"notifications": false, "linear": false, "pause_when_away": false});
         for (k, v) in extra.as_object().unwrap() {
             all[k] = v.clone();
         }
@@ -614,26 +613,6 @@ fn m_a_visits_a_build_failing_tab_after_those_that_need_you() {
     server.ok(&["set", "-t", &pinned, "@pinned", "0"]);
     client.type_text("\x1ba");
     wait("the failing tab alone", tabs, at(0));
-
-    // Off, M-a passes it by.
-    settings(json!({"walk_build_failing": false}));
-    // Pressed until the server has read the setting.
-    let deadline = common::deadline(Duration::from_secs(10));
-    loop {
-        client.type_text("\x1ba");
-        if client
-            .screen()
-            .iter()
-            .any(|l| l.contains("Nothing needs you."))
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "M-a still visits the failing tab"
-        );
-        std::thread::sleep(Duration::from_millis(300));
-    }
 }
 
 /// The health light (src/health.rs) names a lookup left waiting on its

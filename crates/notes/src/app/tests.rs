@@ -617,7 +617,6 @@ fn the_list_is_put_away_and_shown_again_and_notes_sidebar_off_starts_without_it(
             ..options()
         },
     );
-    beside.store.unlock();
     beside.start();
     assert!(!beside.list_shown, "started beside a tab, without it");
 }
@@ -641,9 +640,6 @@ fn ctrl_w_and_the_m_arrows_move_between_the_list_and_the_note() {
     // with no server), and the focus stays.
     app.key(alt(KeyCode::Left));
     assert_eq!(app.focus, Focus::List);
-    app.opts.pane_arrows = false;
-    app.key(alt(KeyCode::Right));
-    assert_eq!(app.focus, Focus::List, "off, they do nothing");
 }
 
 #[test]
@@ -759,10 +755,6 @@ fn a_long_note_and_list_have_scroll_bars_that_page_and_drag() {
         list.bottom() - 1,
     );
     assert!(app.list_top > 0);
-    // Off, neither is drawn.
-    app.opts.scroll_bars = false;
-    screen(&mut app);
-    assert!(app.geo.note_bar.is_none());
 }
 
 /// A narrow app, as beside a tab, on a note of `count` lines after its
@@ -1407,50 +1399,6 @@ fn ctrl_o_back_to_a_note_changed_meanwhile_finds_the_line_where_it_went() {
 }
 
 #[test]
-fn only_one_app_opens_the_notes_and_another_says_so() {
-    let (dir, store) = temp("locked");
-    // Held by a live process: the test runner's parent.
-    // SAFETY: getppid has no preconditions.
-    let parent = unsafe { libc::getppid() } as i64;
-    fs::write(dir.path.join(".notes.lock"), parent.to_string()).unwrap();
-    let (mut app, _) = app_in(store, options());
-    app.start();
-    let shown = screen(&mut app);
-    assert!(shown.iter().any(|l| l.contains(&format!(
-        "Notes is open already, in another window (process {parent})"
-    ))));
-    assert!(
-        !fs::read_dir(&dir.path)
-            .unwrap()
-            .flatten()
-            .any(|e| e.file_name().to_string_lossy().ends_with(".md")),
-        "and not even the welcome note written"
-    );
-    keys(&mut app, "q");
-    assert!(app.quit);
-    app.stop();
-    assert_eq!(
-        fs::read_to_string(dir.path.join(".notes.lock")).unwrap(),
-        parent.to_string(),
-        "the lock is left to its holder"
-    );
-}
-
-#[test]
-fn quitting_lets_the_lock_go() {
-    let (dir, mut app) = started("quit");
-    let me = std::process::id().to_string();
-    assert_eq!(
-        fs::read_to_string(dir.path.join(".notes.lock")).unwrap(),
-        me
-    );
-    keys(&mut app, ":q<CR>");
-    assert!(app.quit);
-    app.stop();
-    assert!(!dir.path.join(".notes.lock").exists(), "gone once it quits");
-}
-
-#[test]
 fn deleting_the_open_note_from_the_list_moves_it_to_recently_deleted_and_shows_the_next() {
     let (_dir, mut store) = temp("delete");
     let keep = store.create("", Some("Keep"));
@@ -1735,18 +1683,6 @@ fn the_toolbar_has_a_button_for_its_items_and_a_click_styles_the_word() {
         app.editor.doc.line(2),
         "**hello** big world",
         "B bolds the word under the cursor"
-    );
-    let (mut bare, _) = app_in(
-        temp("bare").1,
-        Options {
-            toolbar: false,
-            ..options()
-        },
-    );
-    bare.start();
-    assert!(
-        !screen(&mut bare).iter().any(|l| l.contains(" H1 ")),
-        "with the toolbar off, no toolbar"
     );
 }
 
@@ -2846,17 +2782,6 @@ fn an_items_chips_take_its_plan_lines_place_and_sit_at_its_right_while_the_curso
         "the tab and the plan at the right edge: {item:?}"
     );
     assert!(item.contains("word…  ⠹"), "{item:?}");
-
-    // Off, the items are their text alone.
-    app.opts.item_chips = false;
-    app.editor.doc.row = 5;
-    let shown = screen(&mut app);
-    assert!(
-        !shown
-            .iter()
-            .any(|l| l.contains("tab 7") || l.contains("landed"))
-    );
-    assert!(shown.iter().any(|l| l.contains("Plan: Plan - Logo")));
 }
 
 #[test]
@@ -4293,21 +4218,6 @@ fn show_diagram_code_pins_a_notes_blocks_to_their_code_until_show_diagrams() {
 }
 
 #[test]
-fn with_the_setting_off_every_block_shows_its_code() {
-    let (_dir, mut app) = diagram_app(
-        "mermaid-off",
-        Options {
-            mermaid: false,
-            ..options()
-        },
-    );
-    let shown = screen(&mut app);
-    assert!(shows(&shown, "graph LR"), "{}", shown.join("\n"));
-    assert!(!shows(&shown, "│ Build ├"), "{}", shown.join("\n"));
-    assert!(!shows(&shown, "aren't drawn"), "{}", shown.join("\n"));
-}
-
-#[test]
 fn a_diagram_wider_than_the_note_is_cut_at_its_edge() {
     let (_dir, mut store) = temp("mermaid-wide");
     let path = store.create("", Some("Wide"));
@@ -4374,13 +4284,7 @@ fn a_note_open_in_another_app_is_read_only_until_that_app_lets_it_go() {
     let (_dir, store) = temp("held");
     let plan = store.absolute("Plan.md");
     write(&plan, "# Plan\n\n- [ ] one\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     assert!(app.held.is_none(), "a note no app has is this one's");
     let key = id::in_text(&fs::read_to_string(&plan).unwrap()).unwrap();
@@ -4434,7 +4338,6 @@ fn an_edit_tried_on_a_held_note_opens_a_box_naming_its_tab() {
     let (mut app, _) = app_in(
         store,
         Options {
-            per_note: true,
             server: true,
             ..options()
         },
@@ -4487,13 +4390,7 @@ fn a_note_given_to_another_app_is_saved_let_go_and_shown_read_only() {
     let (_dir, store) = temp("held-give");
     let plan = store.absolute("Plan.md");
     write(&plan, "# Plan\n\none\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     let key = id::in_text(&fs::read_to_string(&plan).unwrap()).unwrap();
     let lock = app.store.root().join(store::LOCKS).join(&key);
@@ -4536,13 +4433,7 @@ fn notes_another_app_has_open_keep_their_own_text_and_files() {
     let b = store.absolute("B.md");
     write(&a, "# A\n\nthe first\n");
     write(&b, "# B\n\nthe second\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     app.open_note(&a, false, false);
     app.open_note(&b, false, false);
@@ -4586,13 +4477,7 @@ fn a_squash_keeps_its_notes_locked_while_another_note_is_opened() {
     for (path, title) in [(&a, "A"), (&b, "B"), (&c, "C")] {
         write(path, &format!("# {title}\n"));
     }
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     for path in [&c, &b, &a] {
         app.open_note(path, false, false);
@@ -4615,13 +4500,7 @@ fn a_squashed_note_never_opened_is_locked_by_the_id_opening_it_takes() {
     let (_dir, store) = temp("squash-new-id");
     let d = store.absolute("D.md");
     write(&d, "# D\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     assert!(app.lock_for_squash(std::slice::from_ref(&d)));
     let key = id::in_text(&fs::read_to_string(&d).unwrap()).expect("given its ID");
     assert!(app.store.root().join(store::LOCKS).join(key).exists());
@@ -4633,13 +4512,7 @@ fn a_notes_lock_follows_its_id_through_an_outside_rewrite() {
     let (_dir, store) = temp("lock-follows-id");
     let a = store.absolute("A.md");
     write(&a, "# A\n\none\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     let key = id::in_text(&fs::read_to_string(&a).unwrap()).unwrap();
     let locks = app.store.root().join(store::LOCKS);
@@ -4668,13 +4541,7 @@ fn a_held_note_renamed_by_the_app_that_has_it_is_followed() {
     let (_dir, store) = temp("held-renamed");
     let a = store.absolute("A.md");
     write(&a, "# A\n\none\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     let text = fs::read_to_string(&a).unwrap();
     let key = id::in_text(&text).unwrap();
@@ -4705,13 +4572,7 @@ fn a_held_note_given_another_id_waits_on_that_ids_lock() {
     let (_dir, store) = temp("held-new-id");
     let a = store.absolute("A.md");
     write(&a, "# A\n\none\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     let key = id::in_text(&fs::read_to_string(&a).unwrap()).unwrap();
     let other = unsafe { libc::getppid() } as i64;
@@ -4733,13 +4594,7 @@ fn undo_on_a_held_note_keeps_its_history_for_when_it_is_this_apps_again() {
     let (_dir, store) = temp("held-undo");
     let a = store.absolute("A.md");
     write(&a, "# A\n\none\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     keys(&mut app, "Gotwo<Esc>");
     app.save();
@@ -4769,13 +4624,7 @@ fn a_held_note_renamed_as_its_app_lets_it_go_is_followed() {
     let (_dir, store) = temp("held-renamed-released");
     let a = store.absolute("A.md");
     write(&a, "# A\n\none\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     let text = fs::read_to_string(&a).unwrap();
     let key = id::in_text(&text).unwrap();
@@ -4801,13 +4650,7 @@ fn add_an_item_is_refused_on_a_note_another_app_has_open() {
     let (_dir, store) = temp("held-add");
     let a = store.absolute("A.md");
     write(&a, "# A\n\n- [ ] one\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     let key = id::in_text(&fs::read_to_string(&a).unwrap()).unwrap();
     let other = unsafe { libc::getppid() } as i64;
@@ -4973,12 +4816,6 @@ fn the_list_top_line_has_commands_which_a_click_opens_the_palette_with() {
     let (x, y) = find(&shown, "⌘ Commands");
     click(&mut app, x, y);
     assert_eq!(app.layers.len(), 1, "the palette open");
-
-    // Off in Settings, it isn't drawn.
-    let (_dir, mut app) = started("no commands");
-    app.opts.commands = false;
-    let shown = screen(&mut app);
-    assert!(!shown[0].contains("Commands"), "{:?}", shown[0]);
 }
 
 #[test]
@@ -5002,18 +4839,6 @@ fn with_the_list_put_away_commands_sits_in_the_top_right_corner() {
     let (x, y) = find(&shown, "⌘ Commands");
     click(&mut app, x, y);
     assert_eq!(app.layers.len(), 1, "the palette open");
-    app.layers.clear();
-
-    // With no toolbar, the note starts a row down, under it.
-    app.opts.toolbar = false;
-    let shown = screen(&mut app);
-    assert!(
-        shown[0].trim_end().ends_with("⌘ Commands"),
-        "{:?}",
-        shown[0]
-    );
-    assert!(!shown[0].contains("Corner"), "{:?}", shown[0]);
-    assert!(shown[1].contains("Corner"), "{:?}", shown[1]);
 }
 
 #[test]
@@ -5079,13 +4904,7 @@ fn with_no_workspace_a_held_note_says_who_has_it_and_offers_nothing_of_a_tab_s()
     let (_dir, store) = temp("held-alone");
     let plan = store.absolute("Plan.md");
     write(&plan, "# Plan\n\n- [ ] one\n");
-    let (mut app, _) = app_in(
-        store,
-        Options {
-            per_note: true,
-            ..options()
-        },
-    );
+    let (mut app, _) = app_in(store, options());
     app.start();
     // The workspace's Notes holds it, in a pane this app can't reach.
     let key = id::in_text(&fs::read_to_string(&plan).unwrap()).unwrap();
@@ -5104,7 +4923,7 @@ fn with_no_workspace_a_held_note_says_who_has_it_and_offers_nothing_of_a_tab_s()
     assert_eq!(lines(&app), ["# Plan", "", "- [ ] one"]);
 }
 
-// The list's width, set by hand (notes_resize).
+// The list's width, set by hand.
 
 fn mouse(app: &mut App, kind: MouseKind, x: u16, y: u16) {
     app.mouse(Mouse {
@@ -5165,7 +4984,6 @@ fn a_drag_of_the_list_s_edge_sets_its_width_kept_once_it_is_let_go() {
 
     // Notes started again has it.
     let (mut again, _) = app_in(app.store.clone(), options());
-    app.store.unlock();
     again.start();
     assert_eq!(list_edge(&mut again), 41);
     // In a narrower app it stays within half of it.
@@ -5237,36 +5055,6 @@ fn use_the_default_width_puts_the_list_back_and_keeps_nothing() {
     assert_eq!(list_edge(&mut app), edge);
     assert_eq!(kept(&app), None);
     assert!(!names(&mut app).contains(&default));
-}
-
-#[test]
-fn with_notes_resize_off_the_list_keeps_its_width_and_its_edge_takes_no_drag() {
-    let (_dir, mut app) = started("list-off");
-    let edge = list_edge(&mut app);
-    app.focus = Focus::List;
-    app.key(resize('l'));
-    assert_eq!(list_edge(&mut app), edge + 5);
-    settle(&mut app);
-    app.opts.resize = false;
-    app.rebuild();
-    assert_eq!(list_edge(&mut app), edge, "the width kept isn't followed");
-    mouse(&mut app, MouseKind::Press, edge, 5);
-    mouse(&mut app, MouseKind::Drag, 50, 5);
-    mouse(&mut app, MouseKind::Release, 50, 5);
-    assert_eq!(list_edge(&mut app), edge);
-    app.focus = Focus::List;
-    app.key(resize('l'));
-    assert_eq!(list_edge(&mut app), edge);
-    assert!(
-        !app.palette_commands(true)
-            .iter()
-            .any(|c| c.name == "Use the default width")
-    );
-    assert_eq!(
-        kept(&app),
-        Some(u64::from(edge) + 5),
-        "and stays kept for when it is on again"
-    );
 }
 
 #[test]
@@ -5438,7 +5226,7 @@ fn the_palette_lists_no_note_preview_in_a_workspace_or_alone() {
     assert!(!listed(&app), "in a workspace's pane");
 }
 
-// The plan's width beside its note, set by hand (notes_resize).
+// The plan's width beside its note, set by hand.
 
 #[test]
 fn a_drag_of_the_plan_s_edge_sets_its_width_kept_once_it_is_let_go() {
@@ -5470,7 +5258,6 @@ fn a_drag_of_the_plan_s_edge_sets_its_width_kept_once_it_is_let_go() {
 
     // Notes started again has it.
     let (mut again, _) = app_in(app.store.clone(), options());
-    app.store.unlock();
     again.start();
     assert_eq!(again.plan_width, Some(79));
 
@@ -5549,26 +5336,6 @@ fn the_pane_resize_keys_move_the_plan_s_edge_while_the_plan_has_the_keys() {
     let _ = screen(&mut app);
     assert_eq!(app.geo.plan.width, share);
     assert_eq!(app.kept_plan_width(), None);
-}
-
-#[test]
-fn with_notes_resize_off_the_plan_keeps_board_8_s_share() {
-    let (_dir, mut app, _path, _plan) = with_plan("plan-off", 160);
-    keys(&mut app, "4G<CR><C-w>l");
-    let _ = screen(&mut app);
-    let share = app.geo.plan.width;
-    app.key(resize('h'));
-    settle(&mut app);
-    app.opts.resize = false;
-    let _ = screen(&mut app);
-    assert_eq!(app.geo.plan.width, share, "the width kept isn't followed");
-    let edge = app.geo.plan.x - 1;
-    mouse(&mut app, MouseKind::Press, edge, 5);
-    mouse(&mut app, MouseKind::Drag, 60, 5);
-    mouse(&mut app, MouseKind::Release, 60, 5);
-    let _ = screen(&mut app);
-    assert_eq!(app.geo.plan.width, share);
-    assert_eq!(app.kept_plan_width(), Some(share + 5), "and stays kept");
 }
 
 #[test]
@@ -5867,7 +5634,6 @@ fn use_the_default_width_with_the_plan_hidden_behind_its_note_is_the_list_s() {
 fn the_card_lit_under_a_still_mouse_follows_a_rewrap() {
     let (_dir, mut app, _path, _plan) = with_plan("plan-hover-rewrap", 160);
     app.rows = 60;
-    app.opts.hover = true;
     keys(&mut app, "4G<CR>");
     app.plan_width = Some(99);
     let _ = screen(&mut app);

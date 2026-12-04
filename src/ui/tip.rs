@@ -18,7 +18,6 @@ use ratatui::buffer::Buffer;
 use super::draw::{self, BoxLine, BoxSpec, Drawn, Gesture, Hit, Place};
 use super::{Look, Outcome, Overlay, Step};
 use crate::mux::input::{Key, Mouse};
-use crate::settings;
 use crate::{paths, util};
 
 /// How long a tip stays up.
@@ -46,13 +45,9 @@ pub fn read_seen() -> BTreeSet<String> {
 /// `text_of`, word for word; a tip whose key isn't ported yet still says it,
 /// since its trigger comes with the key.
 pub fn text_of(name: &str, key: Option<&str>) -> Option<Vec<String>> {
-    // M-p, and the Commands button that opens it too while the
-    // palette_button setting shows it: the key first, the click after.
-    let palette = if crate::settings::is_on(settings::Key::PALETTE_BUTTON) {
-        "M-p (or click ⌘ Commands)"
-    } else {
-        "M-p"
-    };
+    // M-p, and the Commands button that opens it too: the key first, the
+    // click after.
+    let palette = "M-p (or click ⌘ Commands)";
     let lines: Vec<String> = match name {
         "waiting" => vec![
             "A tab is waiting on you.".into(),
@@ -97,17 +92,11 @@ pub fn text_of(name: &str, key: Option<&str>) -> Option<Vec<String>> {
             "M-v  the PR, and whether it can merge".into(),
             "M-d  its diff, as GitHub shows it".into(),
         ],
-        "sidebar" if crate::settings::is_on(settings::Key::SIDEBAR_ENTER_MENU) => vec![
+        "sidebar" => vec![
             "The sidebar.".into(),
             String::new(),
             "Enter  its menu        a  answer it".into(),
             "l      go to a tab     ?  every key".into(),
-        ],
-        "sidebar" => vec![
-            "The sidebar.".into(),
-            String::new(),
-            "Enter  go to a tab     a  answer it".into(),
-            "Space  peek at it      ?  every key".into(),
         ],
         "loop" => vec![
             "A tab is looping.".into(),
@@ -238,12 +227,12 @@ impl Overlay for Tip {
 
     /// A click or the wheel closes it, and goes no further, as tip.sh closed
     /// on any mouse report.
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         match draw::gesture(&mouse) {
             Gesture::Click | Gesture::WheelUp | Gesture::WheelDown => {
                 Step::Close(Outcome::Dismissed)
             }
-            Gesture::Move if look.hover => {
+            Gesture::Move => {
                 let over = self
                     .drawn
                     .as_ref()

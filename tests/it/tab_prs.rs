@@ -5,8 +5,7 @@
 //! "Show another of this tab's PRs" makes another current, which M-v then
 //! opens; a merged one leaves the list once the tab has been in front, but
 //! one it made stays current back on the default branch until other work; the
-//! list survives a restart; and with Settings' `tab_prs` off only the
-//! branch's PR shows. GitHub is a stand-in on 127.0.0.1.
+//! list survives a restart. GitHub is a stand-in on 127.0.0.1.
 
 use crate::common;
 
@@ -299,14 +298,6 @@ fn a_tab_follows_every_pr_its_session_opens() {
         prs(t).len() == 2 && t["pr"] == 318
     });
     assert_eq!(prs(&t), ["acme/web-app#2040", "acme/oncall-tools#318"]);
-
-    // Off, only the branch's PR.
-    common::write_settings(
-        &server.home,
-        json!({"notifications": false, "linear": false, "tab_prs": false}),
-    );
-    let t = wait_tab(&server, "only the branch's PR", |t| prs(t).len() == 1);
-    assert_eq!(t["pr"], 2040);
 }
 
 #[test]

@@ -1117,7 +1117,7 @@ impl Overlay for Picker {
         self.edited()
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         // Its scroll bar: a press pages toward it, a drag moves the list,
         // the cursor kept on a row shown.
         let bar = self
@@ -1127,7 +1127,7 @@ impl Overlay for Picker {
                 Some(_) => draw::edge_bar_drag_row(d, self.first_row(), mouse.row),
                 None => draw::edge_bar_row(d, (self.first_row(), self.room), mouse.col, mouse.row),
             })
-            .filter(|_| look.mouse && look.scroll_bars && self.shown.len() > self.room);
+            .filter(|_| self.shown.len() > self.room);
         let (total, room) = (self.shown.len(), self.room);
         let to = match (mouse.kind, mouse.button, bar) {
             (MouseKind::Press, MouseButton::Left, Some(row)) => {
@@ -1163,9 +1163,7 @@ impl Overlay for Picker {
         let first = self.first_row();
         // A row that can't be taken neither lights nor takes a click.
         // A click in what is typed puts the cursor there.
-        if let (Hit::Line(0, col), Gesture::Click) = (hit, draw::gesture(&mouse))
-            && look.mouse
-        {
+        if let (Hit::Line(0, col), Gesture::Click) = (hit, draw::gesture(&mouse)) {
             let (room, start) = self.field_at;
             self.field
                 .click_one_row(room, (col as usize).saturating_sub(start));
@@ -1178,7 +1176,7 @@ impl Overlay for Picker {
             _ => None,
         };
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse => {
+            Gesture::Click => {
                 if hit == Hit::Outside {
                     return Step::Close(Outcome::Dismissed);
                 }
@@ -1195,7 +1193,7 @@ impl Overlay for Picker {
             }
             Gesture::WheelDown => self.move_to(self.cursor + 1),
             Gesture::WheelUp => self.move_to(self.cursor.saturating_sub(1)),
-            Gesture::Move if look.hover => {
+            Gesture::Move => {
                 if row == self.hover {
                     Step::Same
                 } else {
@@ -1623,16 +1621,6 @@ mod tests {
         p.mouse(at(MouseKind::Drag, rows[0]), &look);
         assert_eq!(p.top, 0, "dragged to the top");
         p.mouse(at(MouseKind::Release, rows[0]), &look);
-        let off = Look {
-            scroll_bars: false,
-            ..look
-        };
-        p.draw(&mut buf, &off);
-        let edge: String = rows
-            .iter()
-            .map(|y| buf[(x, *y)].symbol().to_string())
-            .collect();
-        assert!(!edge.contains('┃'), "{edge}");
     }
 
     #[test]

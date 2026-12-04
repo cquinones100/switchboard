@@ -1408,9 +1408,8 @@ fn a_change(home: &Path) -> std::path::PathBuf {
     work
 }
 
-// Each reviewer is asked for every defect it can verify; with
-// review_parallel on, three reviewers each get a focus, and off, one gets
-// none. A ticket's prompt keeps its own reporting rule.
+// Each reviewer is asked for every defect it can verify, three reviewers
+// each with a focus. A ticket's prompt keeps its own reporting rule.
 #[test]
 fn a_round_asks_three_reviewers_for_every_defect_each_from_its_angle() {
     let tmp = TempDir::new("cr-angles");
@@ -1448,18 +1447,6 @@ fn a_round_asks_three_reviewers_for_every_defect_each_from_its_angle() {
         );
         assert!(out.contains(&format!("Yours is {focus}: ")), "{out}");
     }
-
-    fs::write(home.join("settings.json"), r#"{"review_parallel": false}"#).unwrap();
-    let out = dry(&[]);
-    assert!(!out.contains("# Reviewer"), "{out}");
-    assert!(!out.contains("## Your focus"), "{out}");
-    assert_eq!(
-        out.matches("Report every concrete defect you can verify")
-            .count(),
-        1,
-        "{out}"
-    );
-    fs::remove_file(home.join("settings.json")).unwrap();
 
     let ticket = home.join("ticket.md");
     fs::write(&ticket, "# FEAT: Count the b's\n").unwrap();
@@ -1574,17 +1561,6 @@ fn three_reviewers_make_one_round_their_findings_merged() {
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(json["next"], "confirm", "{json}");
     assert_eq!(json["round"], 4, "{json}");
-
-    // Off, one reviewer.
-    fs::write(home.join("settings.json"), r#"{"review_parallel": false}"#).unwrap();
-    fs::write(&count, "").unwrap();
-    let out = round_by_focus(home, &work, "next");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        fs::read_to_string(&count).unwrap().lines().count(),
-        1,
-        "one reviewer"
-    );
 }
 
 #[test]

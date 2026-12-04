@@ -1,8 +1,7 @@
 //! A code file a pane names, read beside it: `switchboard code` (`view`),
 //! the shared Vim read-only (crates/vim) over the diff's colors
 //! (crates/highlight); the paths a pane's text names (`find`); and M-p's
-//! "Open a file from this pane in the side panel" on the server (`serve`),
-//! behind Settings' `code_view`. New, with no tmux-version file behind it.
+//! "Open a file from this pane in the side panel" on the server (`serve`). New, with no tmux-version file behind it.
 
 use std::process::ExitCode;
 

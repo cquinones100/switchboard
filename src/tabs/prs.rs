@@ -11,7 +11,7 @@
 //! `wt-jump` reads it), and M-v, M-d, the sidebar's facts and mission
 //! control's cards read: the one picked with "Show another of this tab's
 //! PRs" (`@tab_pr_current`) while it is still listed, else the branch's,
-//! else the newest opened that the lookups know is open. With Settings' `tab_prs` off, a tab has only its
+//! else the newest opened that the lookups know is open. With GitHub off, a tab has only its
 //! branch's PR, as before.
 //!
 //! Plain data, read and written as text, with nothing in it that reads a
@@ -31,8 +31,6 @@ pub const LIST: &str = "@tab_prs";
 pub const MADE: &str = "@tab_prs_made";
 /// The one picked as current, `<owner>/<name>#<n>`.
 pub const CURRENT: &str = "@tab_pr_current";
-/// Settings' switch.
-pub const SETTING: crate::settings::Key = crate::settings::Key::TAB_PRS;
 
 /// One PR a tab follows. Its repository is known for every PR the session
 /// opened; only the branch's may lack it (a `wtpr` directory's number),

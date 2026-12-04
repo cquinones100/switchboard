@@ -7,9 +7,8 @@
 //! from the scripts around it (tmux/notes-open.sh and the rest).
 //!
 //! - `host`: this program answering Notes for the workspace.
-//! - `serve`: Notes on the server: M-N, M-e, a note's tab, a tab's note,
-//!   the palette's commands, and `away`, what Notes' tab shows while it is
-//!   beside another.
+//! - `serve`: Notes on the server: M-N, M-e, a note's tab, a tab's note
+//!   and the palette's commands.
 //!
 //! The app's own modules are given at the paths they had (`notes::store`,
 //! `notes::id`, `notes::render` and the rest), for the parts that read a
@@ -37,15 +36,11 @@ pub fn plugin() -> &'static dyn Plugin {
 /// build can't load one built for a newer protocol) with this program
 /// answering for the workspace (`host`); `switchboard notes open <note>`,
 /// `sidebar on|off` and `shown` ask the running one, as tmux/notes-open.sh
-/// did; `away` is what the server runs in Notes' tab while it is beside
-/// another (serve/away.rs).
+/// did.
 pub fn main(args: Vec<String>) -> ExitCode {
     if let Err(why) = plugin().manifest().check() {
         eprintln!("switchboard notes: {why}");
         return ExitCode::FAILURE;
-    }
-    if args.first().is_some_and(|a| a == "away") {
-        return serve::away::main();
     }
     plugin().run("switchboard notes", args, host::core())
 }

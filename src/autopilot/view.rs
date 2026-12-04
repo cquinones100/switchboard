@@ -33,7 +33,6 @@
 //! carries when its tab opened and when it landed (`times_of_tab`,
 //! `times_of_closed`), for the card's timer, which stops at the landing.
 
-use crate::settings::Key;
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
@@ -172,15 +171,9 @@ fn waiting() -> Cell {
 }
 
 /// A tab's eight stages, as the module's comment says, each done or
-/// running one with how long it took or has taken so far (`timed`), with
-/// the tab_age setting on.
+/// running one with how long it took or has taken so far (`timed`).
 pub fn stages(r: &Row) -> [Cell; 8] {
-    let cells = cells(r);
-    if crate::settings::is_on(Key::TAB_AGE) {
-        timed(cells, r)
-    } else {
-        cells
-    }
+    timed(cells(r), r)
 }
 
 /// How long the phases matching `which` took, together: each from when
