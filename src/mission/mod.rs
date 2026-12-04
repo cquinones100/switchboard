@@ -48,7 +48,7 @@
 //!   group's table.
 //! - `view_acts`: what a view's `m` menu does over all it shows (every
 //!   merged tab closed, every Slack message shown dismissed, every PR read
-//!   again, main's failed jobs run again, a ticket shaped).
+//!   again, a ticket shaped).
 //! - `find_key`: the Find a key box the Keys view's `m` menu opens: a
 //!   key pressed comes up with what it does.
 //! - `render`: the screen, as lines, and where a click lands.

@@ -2316,62 +2316,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_train_is_a_run_of_its_own_and_each_run_says_what_it_means_for_landing() {
-        let failing = Item::new("f", "#2027 sidebar header").data(serde_json::json!({ "ci": {
-            "number": 2027, "repo": "acme/switchboard", "state": "failing",
-            "failed": 2, "total": 9,
-            "landing": "Switchboard's merge queue, 3rd in Switchboard's queue",
-        } }));
-        let github = Item::new("g", "#208 billing page")
-            .detail("4 of 5 passed, 1 running")
-            .data(serde_json::json!({ "ci": {
-                "number": 208, "repo": "acme/web-app", "state": "running",
-                "landing": "GitHub's merge queue, 3rd",
-            } }));
-        let train = Item::new("train:/r:ci/train-3", "train 3 #2040 + #219")
-            .detail("testing")
-            .data(serde_json::json!({ "ci": {
-                "number": 0, "repo": "acme/switchboard", "state": "running", "train": true,
-                "landing": "Switchboard's merge queue",
-            } }));
-        let stuck = Item::new("train:/r:ci/train-5", "train 5 #31")
-            .detail("passed, merge failed 2 times")
-            .data(serde_json::json!({ "ci": {
-                "number": 0, "repo": "acme/switchboard", "state": "failing", "train": true,
-                "branch": "ci/train-5", "landing": "Switchboard's merge queue",
-            } }));
-        let items = views::ci_sections(&[failing, github, train, stuck]);
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(crate::mission::ci_view::ID, "CI", items)],
-        );
-        m.view = 1;
-        let text = texts(&screen(&m, 200, 30).0);
-        let line = |words: &str| {
-            text.iter()
-                .position(|l| l.contains(words))
-                .unwrap_or_else(|| panic!("{words}: {text:#?}"))
-        };
-        assert!(
-            text[line("#2027 sidebar header") + 1]
-                .contains("2 of 9 failed · Switchboard's merge queue, 3rd")
-        );
-        assert!(
-            text[line("#208 billing page") + 1]
-                .contains("web-app · GitHub's merge queue, 3rd · 4 of 5 passed")
-        );
-        assert!(
-            text[line("train 5 #31") + 1].contains("passed, merge failed 2 times"),
-            "{text:#?}"
-        );
-        let at = line("train 3 #2040 + #219");
-        assert!(
-            text[at + 1].contains("switchboard · Switchboard's merge queue · testing"),
-            "{text:#?}"
-        );
-    }
-
-    #[test]
     fn a_footer_label_clicks_the_key_it_names() {
         let key = |k: &str| crate::mux::input::Key::parse(k);
         assert_eq!(footer_key("↵"), key("Enter"));

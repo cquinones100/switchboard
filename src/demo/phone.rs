@@ -1294,15 +1294,7 @@ pub fn views(now_ms: i64) -> Vec<Value> {
             crate::mission::ci_view::ID,
             "CI",
             ci,
-            vec![
-                ("Read CI again now", Kind::Run(None)),
-                (
-                    "Re-run main's failed jobs…",
-                    Kind::Run(Some(
-                        "Run the failed jobs of 1 default branch run again on GitHub?".into(),
-                    )),
-                ),
-            ],
+            vec![("Read CI again now", Kind::Run(None))],
         ),
         made(
             crate::mission::notifications_view::ID,
