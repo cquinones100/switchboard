@@ -278,19 +278,25 @@ keys(36, 44, [['j/k', 'move'], ['h/l', 'sections, messages, thread'], ['Enter', 
 
 
 {
-// ENTER ON A THREAD'S ROW, with Settings' "Reply from the Slack view" on (off by default): its menu gains the replies that
-// apply, each naming where it goes. A thread in a channel: the thread, or the channel; a DM: the DM. Off, none show.
-const MX = 66, MY = 9, MW = 54;
-box(MX, MY, MW, 13, 'Ana · #web-app');
-option(MX, MY + 2, MW, 'Open it in Slack', '', false);
-option(MX, MY + 3, MW, 'Reply in the thread', 'Ana\'s thread', true);
-option(MX, MY + 4, MW, 'Reply in the channel', '#web-app', false);
-hl(MX + 1, MY + 5, MW - 2, 'L');
-option(MX, MY + 6, MW, 'Mark it seen', '', false);
-option(MX, MY + 7, MW, 'Copy its link', '', false);
-option(MX, MY + 8, MW, 'Start a tab on WEB-142', '', false);
-hl(MX + 1, MY + 10, MW - 2, 'L');
-keys(MX + 2, MY + 11, [["↑↓","move"],["↵","choose"],["/","search"],["esc","close"]]); for (let x = MX + 1; x < MX + MW - 1; x++) if (g[MY + 11][x].bg === '0') g[MY + 11][x].bg = 'E';
+// ENTER ON A THREAD'S ROW, as the menu is today with Settings' "Reply from the Slack view" on (off by default): the replies
+// that apply, each naming where it goes (a thread in a channel: the thread, or the channel; a one-to-one DM: the DM; a group DM: none; off, none show),
+// then its hand-offs and its link, and dismissing it until its thread gets a reply. New: "Dismiss every message shown" last,
+// the view's m menu's choice of that name, every message of the section's rows (each thread's members included) put away
+// until something newer comes in its thread; offered only while more than one row is shown, so not on a section's only
+// row or a thread drawn in the list's place. The menu opens on its first choice, as every item's menu does. A reminder's
+// menu stays as it is.
+// Opened by a key, the menu is centered on the screen, 72 columns wide since it shows a message.
+const MX = 44, MY = 13, MW = 72;
+// The row's message above its choices, wrapped to the box: a thread's row stands for the newest of the messages the look
+// brought it (your own replies aren't among them), here Priya's reply, which is short enough to show whole (a long one is cut with … to leave the choices room).
+const said = ['Could it wait until after the review?'];
+box(MX, MY, MW, 16 + said.length + 1, '# Priya · #web-app');
+said.forEach((l, i) => put(MX + 2, MY + 2 + i, l, 't', '', 'E'));
+const OY = MY + 2 + said.length + 1;
+const opts = ['Open it in Slack', 'Play its video or show its picture', "Reply in Ana's thread", 'Reply in #web-app', 'Open a tab for it', 'Send it to a tab', 'Paste it into a tab', 'Copy its link', 'Dismiss it, until its thread gets a reply', 'Dismiss every message shown'];
+opts.forEach((o, i) => option(MX, OY + i, MW, o, '', i === 0));
+hl(MX + 1, OY + 11, MW - 2, 'L');
+keys(MX + 2, OY + 12, [["↑↓","move"],["↵","choose"],["/","search"],["esc","close"]]); for (let x = MX + 1; x < MX + MW - 1; x++) if (g[OY + 12][x].bg === '0') g[OY + 12][x].bg = 'E';
 backdrop();
 }
 
