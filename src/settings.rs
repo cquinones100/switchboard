@@ -1072,7 +1072,10 @@ fn migrate_file(file: &std::path::Path) -> Result<()> {
     // The backup's folder resolved, never its own name, which the write
     // replaces rather than follows.
     let backup = switchboard_plugin_api::sdk::real_entry(&bak_file());
-    let excluded = file.extension().is_some_and(|e| e == "bak" || e == "tmp");
+    let excluded = file
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .is_some_and(|n| n.ends_with(".bak") || n.ends_with(".tmp"));
     if *file == backup || excluded {
         return Ok(());
     }

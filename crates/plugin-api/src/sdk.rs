@@ -220,6 +220,11 @@ pub fn write_atomic(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
 pub fn real_entry(path: &Path) -> PathBuf {
     match (path.parent(), path.file_name()) {
         (Some(dir), Some(name)) => {
+            let dir = if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            };
             fs::canonicalize(dir).map_or_else(|_| path.to_path_buf(), |dir| dir.join(name))
         }
         _ => path.to_path_buf(),
