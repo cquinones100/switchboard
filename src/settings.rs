@@ -1033,7 +1033,7 @@ pub fn migrated(mine: &Map<String, Value>) -> Option<Map<String, Value>> {
 /// other would each commit the same rewrite, and their files would no
 /// longer fast-forward.
 pub fn migrate() -> Result<()> {
-    migrate_file(&local_settings_file(), true)
+    migrate_file(&local_settings_file())
 }
 
 /// `migrate` for the synced settings file, run once the files' repository
@@ -1045,29 +1045,24 @@ pub fn migrate_synced(clone: &std::path::Path) -> Result<()> {
     if synced == local_settings_file() {
         return Ok(());
     }
-    // A link in the clone never leads a read or a write out of it: the
-    // file itself no link, and where it really is inside the clone.
-    let is_link = fs::symlink_metadata(&synced).is_ok_and(|m| m.file_type().is_symlink());
+    // A link in the clone never leads a read or a write out of it: where
+    // the file really is must be inside the clone.
     let inside = match (fs::canonicalize(&synced), fs::canonicalize(clone)) {
         (Ok(real), Ok(top)) => real.starts_with(top),
         _ => false,
     };
-    if is_link || !inside {
+    if !inside {
         return Ok(());
     }
-    migrate_file(&synced, false)
+    migrate_file(&synced)
 }
 
 /// `migrate` for one settings file: rewritten once, and only when it holds
 /// something to change.
-fn migrate_file(file: &std::path::Path, follow_link: bool) -> Result<()> {
+fn migrate_file(file: &std::path::Path) -> Result<()> {
     // A file kept elsewhere through a link (your dotfiles) is rewritten
-    // there, the link left as it is, where `follow_link` allows.
-    let file = &if follow_link {
-        fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())
-    } else {
-        file.to_path_buf()
-    };
+    // there, the link left as it is.
+    let file = &fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     let mode = {
         use std::os::unix::fs::PermissionsExt;
         fs::metadata(file).map_or(0o600, |m| m.permissions().mode() & 0o7777)
