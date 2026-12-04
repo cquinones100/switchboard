@@ -89,7 +89,7 @@ pub fn manifest() -> Manifest {
             Setting::new("diff_story", true)
                 .said(
                     "Diff told as a story",
-                    "M-d's file list grouped into a few pages Claude names from the whole diff (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and the commits' messages, each with a heading, two or three sentences that make the case for it to the colleagues reviewing it, and a line of what to watch for, read from the change's core to its edges, and told in chapters (]c and [c move between them, yS copies the story as Markdown); off, the files keep the reading order by kind. Sends the diff's text and the commit messages, not only the paths, to Claude",
+                    "M-d's file list grouped into a few pages Claude names from the committed diff (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and the commits' messages, each with a heading, two or three sentences that make the case for it to the colleagues reviewing it, and a line of what to watch for, read from the change's core to its edges, and told in chapters (]c and [c move between them, yS copies the story as Markdown); off, the files keep the reading order by kind. Sends the committed diff's text and the commit messages to Claude, or its paths and line counts when it asks only for a reading order",
                 ),
             Setting::new("diff_story_talk", true)
                 .said(

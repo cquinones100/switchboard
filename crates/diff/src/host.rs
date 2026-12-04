@@ -156,7 +156,12 @@ pub fn migrate() {
     // A link to its own backup is left alone, which the backup would
     // write over.
     let backup = bak_file(&named);
-    if file == sdk::real_entry(&backup) {
+    // Nor a backup or a file half written of any name.
+    let excluded = file
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .is_some_and(|n| n.ends_with(".bak") || n.ends_with(".tmp"));
+    if file == sdk::real_entry(&backup) || excluded {
         return;
     }
     let Some(Value::Object(mut mine)) = std::fs::read_to_string(&file)

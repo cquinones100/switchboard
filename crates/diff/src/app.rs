@@ -1695,7 +1695,9 @@ impl App {
         // with what is asked.
         self.opts.talk = self.opts.story && settings::is_on("diff_story_talk");
         // A merge left unresolved tells nothing, so the story kept stays.
-        if self.change.as_ref().is_some_and(|c| git::unmerged(&c.top)) {
+        let conflicted =
+            |c: &Change| c.entries.iter().any(|e| e.status == 'U') || git::unmerged(&c.top);
+        if self.change.as_ref().is_some_and(conflicted) {
             return self.say("No story is told while a merge conflict is unresolved.");
         }
         // Nor without claude to ask, so the story kept stays.
