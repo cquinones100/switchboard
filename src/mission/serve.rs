@@ -4698,6 +4698,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 }
                 Spot::Category(i) => {
                     m.cursor = i;
+                    row_clicked(m);
                     Then::Prepare
                 }
                 Spot::Choose(i) => {
