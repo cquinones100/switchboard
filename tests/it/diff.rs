@@ -1063,6 +1063,18 @@ fn m_d_opens_beside_a_narrow_lone_pane_and_in_its_place_without_the_room() {
     wait_until("the pane back", || {
         panes(&server)[0]["id"] == first.as_str()
     });
+
+    // Something beside the pane already: in its place.
+    with(json!({"lone_pane_width": "80"}));
+    wait_until("capped again", || panes(&server)[0]["cols"] == 80);
+    client.send(format!("{}L", "\x1b").as_bytes());
+    wait_until("a split", || panes(&server).len() == 2);
+    server.ok(&["select-pane", "-t", &first]);
+    client.send(b"\x1bd");
+    client.wait_text(" 1 Change the core");
+    let shown = panes(&server);
+    assert_eq!(shown.len(), 2, "in the pane's place: {shown:?}");
+    assert!(shown.iter().all(|p| p["id"] != first.as_str()));
 }
 
 #[test]

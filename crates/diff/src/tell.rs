@@ -595,6 +595,14 @@ mod tests {
 
     #[test]
     fn an_unresolved_merge_asks_nothing_and_a_kept_story_is_still_told() {
+        // The teller reads git as the program would, so nothing may point
+        // its git at another repository or index.
+        for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"] {
+            assert!(
+                std::env::var_os(var).is_none(),
+                "run the tests without {var} set"
+            );
+        }
         let top = std::env::temp_dir().join(format!("diff-conflict-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&top);
         std::fs::create_dir_all(&top).unwrap();
