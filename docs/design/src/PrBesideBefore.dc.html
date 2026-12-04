@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Before M-v beside a narrow lone pane</title>
+<title>Before a view key beside a narrow lone pane</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -45,7 +45,7 @@ const clip = (s, n) => [...s].length > n ? [...s].slice(0, n - 1).join('').trimE
 const keys = (x, y, list) => { for (const [k, what] of list) { x += put(x, y, k, 'a'); x += put(x, y, ' ' + what + '  ', 'd'); } return x; };
 // A tab header's view keys (M-c Claude ...), the one shown lit.
 const view = (x, y, k, label, on) => { if (!k) return put(x, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0') + 1; let n = put(x, y, ' ' + k + ' ', on ? 'k' : 'a', 'b', on ? 'A' : '3'); n += put(x + n, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0'); return n + 1; };
-const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History'], ['M-\\', 'Beside']]) x += view(x, y, k, l, l === on); };
+const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['M-i', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History'], ['M-\\', 'Beside']]) x += view(x, y, k, l, l === on); };
 
 // KITTY GRAPHICS: what Ghostty draws as images over the cells, in cell units (fractions allowed, so pixels).
 // K(x, y, w, h, css, text) places one; css is any extra CSS (background, border-radius, opacity...).
@@ -167,45 +167,50 @@ const mcBar = (group, current, right) => {
 
 // ─── THE BOARD ───────────────────────────────────────────────────────────────
 sidebar(1);
-// TAB 1 IN A LONE PANE, capped at 165 columns on this 365-column screen.
+// Claude's pane, capped at 165 columns on this 365-column screen, the focus in it.
 const X0 = 35, PW = 165;
+// TAB 1 IN A LONE PANE at the left of the spare columns.
 fill(X0, 0, PW, 1, 'D1');
-T(X0 + 1, 0, ['⠹', 'b', '', 'D1'], [' 1 planning', 't', 'b', 'D1'], ['   ~/switchboard · main · working 2m', 't', '', 'D1']);
+T(X0 + 1, 0, ['⠹', 'b', '', 'D1'], [' 1 planning', 't', 'b', 'D1'], ['   ~/switchboard · fork-parity · working 2m', 't', '', 'D1']);
 views(X0 + 1, 2, 'Claude');
 hl(X0, 3, PW);
 const say = (y, s, fg) => put(X0 + 1, y, s, fg || 't');
 say(5, '> how many commits are left for the fork to port?');
-say(7, '⏺ About five commits are still unported. GitHub counts our main as 27 commits ahead, but the');
-say(8, '  fork rebuilt most of them its own way: https://github.com/acme/switchboard/compare/main...port');
+say(7, '⏺ About five commits are still unported. GitHub counts our main as 27 commits');
+say(8, '  ahead, but the fork rebuilt most of them its own way.');
 say(10, '  1. Land without asking, with bin/leak-check');
 say(11, '  2. Uncommitted changes in M-d');
 say(12, '  3. Sealed review of community PRs');
 say(13, '  4. Stable note IDs');
-say(14, '  5. The plan-item project skill (tab 5 benchmark harness and tab 7 Rust port notes touch src/mux/upgrade.rs)');
+say(14, '  5. The plan-item project skill');
 say(16, '> monitor the fork and let me know when it reaches parity');
 say(18, '⏺ Monitor(Rust port fork reaching feature parity)');
 say(19, '  ⎿  Monitor started (task bwil573qd, expires in 30m)', 'd');
-say(21, '⏺ Saved the comparison as fork-parity.png; the open issues are at https://github.com/acme/switchboard/issues,');
-say(22, '  and Ana\'s PR at https://github.com/acme/web-app/pull/2040');
 hl(X0, H - 4, PW); say(H - 3, '> ', 'd'); hl(X0, H - 2, PW);
 say(H - 1, '  ⏵⏵ auto mode on', 'd');
-
-// THE TICKET (M-i) IN THE SPARE COLUMNS, as a box about this tab is drawn there (board 111): Claude's pane as wide as ever.
+// THE PR (M-v) IN THE SPARE COLUMNS, beside the pane at its width. Any view key pressed now, in Claude's pane or in
+// this one (M-d, M-i, M-e, M-u, lazygit, the failing checks, a CI log from mission control), takes these columns.
 const SX = X0 + PW + 1, SW = W - SX;
 fill(SX, 0, SW, H, '0');
 fill(SX, 0, SW, 1, '3');
-T(SX + 1, 0, ['◆ ', 'a', 'b', '3'], ['WEB-142  Show signups on a map', 't', 'b', '3'], ['   tab 1 · planning', 'd', '', '3']);
+T(SX + 1, 0, ['⇡ ', 'a', 'b', '3'], ['PR #41  Benchmark fixtures for Notes\' redraw', 't', 'b', '3'], ['   tab 1 · planning', 'd', '', '3']);
 put(SX + SW - 4, 0, ' × ', 'd', '', '3');
-
-T(SX + 2, 2, [' In progress ', 'b', 'b', 'B'], ['  Ana', 't'], ['  · high · due Friday', 'd']);
+{ let x = SX + 2 + chip(SX + 2, 1, 'Open', 'g'); x += chip(x, 1, '✕ Conflicts with main', 'r'); T(x, 1, ['Priya wants to merge 4 commits into ', 'd'], ['main', 'b'], [' from ', 'd'], ['notes-bench', 'b'], [' · ', 'd'], ['+812', 'g'], [' −14', 'r']); }
+T(SX + 2, 2, ['Not ready: it has merge conflicts.', 'r', 'b'], ['  required 2 of 3 passed · changes requested', 'd']);
 rule(SX, 3, SW);
-label(SX + 2, 5, 'Description');
-T(SX + 2, 6, 'The event page lists signups as a table. Show them on a map by ZIP code instead, with the top topics beside it,');
-T(SX + 2, 7, 'and never send a person\'s row to the browser.');
-label(SX + 2, 9, 'Acceptance criteria');
-T(SX + 2, 10, ['☐ ', 'd'], 'A ZIP with fewer than five signups is drawn as Other');
-T(SX + 2, 11, ['☐ ', 'd'], 'The server sends one row a ZIP');
-keys(SX + 2, H - 1, [['j/k', 'scroll'], ['m', 'view actions'], ['Esc', 'close']]);
+label(SX + 2, 5, 'Checks', 'd'); R(SX + SW - 3, 5, '3 of 5', 'd');
+T(SX + 2, 6, ['Required ', 'f']); [['passed', 'fmt'], ['passed', 'clippy'], ['failed', 'test (macos)']].reduce((x, [st, n]) => { mark(x, 6, st); return x + put(x + 2, 6, n) + 4; }, SX + 12);
+T(SX + 2, 7, ['Optional ', 'f']); [['passed', 'test (linux)'], ['pending', 'build (intel)']].reduce((x, [st, n]) => { mark(x, 7, st); return x + put(x + 2, 7, n) + 4; }, SX + 12);
+rule(SX, 9, SW);
+avatar(SX + 2, 11, 'Priya', true); T(SX + 7, 11, ['Priya', 't', 'b'], ['  opened this 2 days ago', 'd']);
+label(SX + 2, 13, 'Summary');
+T(SX + 2, 14, 'Adds two fixture sets for the notes app and a test that times a full redraw,');
+T(SX + 2, 15, 'so a change to drawing can be checked against a note of 400 items.');
+keys(SX + 2, H - 1, [['j/k', 'scroll'], ['m', 'view actions'], ['M-v', 'close']]);
+// The keys are in Claude's pane: the PR greyed, as any pane without them, its pictures too.
+for (const im of imgs) if (im.r[0] >= SX) im.style += ';opacity:.35';
+for (let y = 0; y < H; y++) for (let x = SX; x < W; x++) { const c = g[y][x]; c.fg = c.c === '\uE0B6' || c.c === '\uE0B4' ? '2' : 'f'; if (['3', 'G', 'R', 'Y', 'B', 'M', '5'].includes(c.bg)) c.bg = '2'; }
+
 // The rule at the pane's edge, the pane's only border, drawn last so nothing breaks it.
 vl(X0 + PW, 0, H);
 // ─────────────────────────────────────────────────────────────────────────────

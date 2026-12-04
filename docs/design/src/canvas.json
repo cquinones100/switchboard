@@ -634,11 +634,11 @@
       "page": "design"
     },
     "PrBesideBefore.dc.html": {
-      "title": "155. Before M-v beside a narrow lone pane: the ticket (M-i) in the spare columns, Claude's pane capped at its width",
+      "title": "155. Before a view key beside a narrow lone pane: the PR (M-v) in the spare columns, Claude's pane capped at its width, the focus in it",
       "page": "design"
     },
     "PrBesideAfter.dc.html": {
-      "title": "156. M-v then: the PR closes the ticket and takes its columns, its verdict chip first, Claude's pane where and as wide as it was; M-v again leaves the columns empty",
+      "title": "156. M-d then: the diff closes the PR and takes the side panel at Diff's share, Claude's pane where it was, narrowed to the rest; M-i, M-e, M-u, lazygit, the checks and a CI log take it the same way, and M-d again leaves the columns empty",
       "page": "design"
     },
     "NotesToolbar.dc.html": {
