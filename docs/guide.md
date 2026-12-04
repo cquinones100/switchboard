@@ -2153,7 +2153,7 @@ The programs the workspace runs by name are stand-ins on its PATH (`switchboard 
 
 ## Your own files
 
-Everything of your own is in `~/.config/switchboard/`, which nothing writes over but Settings, so an update leaves it be. Each file is read after Switchboard's defaults, so what it says wins, and Settings lists each setting in these files under the file's name.
+Everything of your own is in `~/.config/switchboard/`, which nothing writes over but Settings, and an update only to take a setting it removed out of `settings.json` or turn a value an earlier version saved into today's, keeping the version before as `settings.json.bak`. Each file is read after Switchboard's defaults, so what it says wins, and Settings lists each setting in these files under the file's name.
 
 ### Your files in a git repository
 
