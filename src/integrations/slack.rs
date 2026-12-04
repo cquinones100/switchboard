@@ -40,10 +40,13 @@ pub fn api_base() -> String {
     format!("{base}/")
 }
 
-/// How a call's arguments go out.
+/// How a call's arguments go out. `JsonHere` is `Json` following no
+/// redirect (`net::post_here`), for a body that must reach Slack's address
+/// alone: a redirect comes back as an answer that isn't Slack's.
 pub enum Send {
     Get,
     Json,
+    JsonHere,
     Form,
 }
 
@@ -126,6 +129,7 @@ impl Client {
                     net::get_json(&url, &headers, audit()).await
                 }
                 Send::Json => net::post(&url, &headers, Body::Json(params), audit()).await,
+                Send::JsonHere => net::post_here(&url, &headers, Body::Json(params), audit()).await,
                 Send::Form => {
                     net::post(&url, &headers, Body::Form(form_body(params)), audit()).await
                 }
@@ -145,10 +149,19 @@ impl Client {
                 waited += 1;
                 continue;
             }
-            if response.status != 429 && response.body.get("ok") == Some(&Value::Bool(true)) {
+            // Slack answers 200 whether it did what was asked or refused it,
+            // saying which in `ok`: anything else (a gateway's status, a body
+            // without `ok: false`) isn't its answer, so names no error.
+            let ok = response.body.get("ok");
+            if response.status == 200 && ok == Some(&Value::Bool(true)) {
                 return Ok(response.body);
             }
-            let text = |k: &str| response.body.get(k).and_then(Value::as_str);
+            let refused = ok == Some(&Value::Bool(false));
+            let text = |k: &str| {
+                refused
+                    .then(|| response.body.get(k).and_then(Value::as_str))
+                    .flatten()
+            };
             return Err(Error::Refused {
                 method: method.to_string(),
                 error: text("error").unwrap_or("").to_string(),
