@@ -195,6 +195,8 @@ impl Plugin for Diff {
                     return ExitCode::SUCCESS;
                 }
                 _ if arg.starts_with('-') => return usage(),
+                // One directory at most.
+                _ if dir.is_some() => return usage(),
                 _ => dir = Some(PathBuf::from(arg)),
             }
         }

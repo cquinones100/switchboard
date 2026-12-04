@@ -2746,3 +2746,103 @@ fn a_right_press_in_the_notifications_window_opens_a_menu_and_on_a_tab_peeks() {
         !s.iter().any(|l| l.contains("r capture again"))
     });
 }
+
+#[test]
+fn j_and_k_in_the_notifications_window_wrap_from_its_last_to_its_first_and_back() {
+    let (server, _notes) = two_kinds_of_notification(r#"{"notifications": false, "tips": false}"#);
+    let mut client = server.attach(140, 36);
+    client.wait_text("Slack 2");
+    client.wait_text("Notes 1");
+    client.type_text(&format!("{ALT}s"));
+    wait_list(&server, "the sidebar focused", focused);
+    client.type_text("j");
+    wait_chosen(&mut client, "DM Ada");
+    client.type_text("l");
+    wait_list(&server, "the focus in the window", |l| !focused(l));
+    client.type_text("G");
+    wait_chosen(&mut client, "Plan");
+    client.type_text("j");
+    wait_chosen(&mut client, "DM Ada");
+    client.type_text("k");
+    wait_chosen(&mut client, "Plan");
+}
+
+#[test]
+fn the_notifications_window_on_the_trail_is_named_by_the_buttons_and_the_menu() {
+    let notes = common::TempDir::new("sbtw");
+    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
+    let server = TestServer::start_with_env_and_settings(
+        &[("NOTES_DIR", notes.path().to_str().unwrap())],
+        &all_settings(json!({"sidebar": true})).to_string(),
+    );
+    std::fs::create_dir_all(&server.state).unwrap();
+    std::fs::write(
+        server.state.join("new-notes.json"),
+        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
+    )
+    .unwrap();
+    let mut client = server.attach(140, 36);
+    client.wait_text("Notes 1");
+    // Into the Notifications window and back out to the tab.
+    client.type_text(&format!("{ALT}s"));
+    wait_list(&server, "the sidebar focused", focused);
+    client.type_text("n");
+    wait_list(&server, "the Notifications window in front", |l| {
+        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == true)
+    });
+    client.type_text(&format!("{ALT}{{"));
+    wait_list(&server, "the first tab in front", |l| {
+        notices_tab(l).is_some_and(|i| tabs(l)[i]["current"] == false)
+    });
+    // Forward goes to the window: → isn't faint, and its menu lists it.
+    let screen = client.wait_for("the buttons on the top line", |s| {
+        s[0].starts_with("  ←   →   ⊞")
+    });
+    let forward = cell_of(&screen, "→").unwrap();
+    client.send(format!("\x1b[<35;{};{}M", forward.1 + 1, forward.0 + 1).as_bytes());
+    client.wait_for("the window named on the top line", |s| {
+        !s[0].contains("tab")
+    });
+    press(&mut client, 2, forward);
+    let screen = client.wait_text("you are here");
+    assert!(cell_of(&screen, "→ 1").is_some(), "{}", screen.join("\n"));
+}
+fn two_kinds_of_notification(settings: &str) -> (TestServer, common::TempDir) {
+    let notes = common::TempDir::new("sbnk");
+    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
+    let server = TestServer::start_with_env_and_settings(
+        &[("NOTES_DIR", notes.path().to_str().unwrap())],
+        settings,
+    );
+    std::fs::create_dir_all(&server.state).unwrap();
+    switchboard::util::write_atomic(
+        server.state.join("new-notes.json"),
+        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom", "at": 1 }]).to_string(),
+    )
+    .unwrap();
+    let now = switchboard::util::now_ms() / 1000;
+    let message = |from: &str, text: &str, ts: String| {
+        json!({
+            "kind": "dm", "channel": "D1", "from": from, "where": from,
+            "text": text, "ts": ts, "link": "https://slack.example/m",
+        })
+    };
+    switchboard::util::write_atomic(
+        server.state.join("slack.json"),
+        json!({ "checked": switchboard::util::now_ms(), "items": [
+            message("Ada", "first-message", format!("{now}.000100")),
+            message("Grace", "second-message", format!("{now}.000200")),
+        ] })
+        .to_string(),
+    )
+    .unwrap();
+    (server, notes)
+}
+
+/// The Notifications window in front, its chosen notification's line
+/// holding `chosen`.
+fn wait_chosen(client: &mut TestClient, chosen: &str) {
+    client.wait_for(&format!("{chosen} chosen in the window"), |s| {
+        s.iter().any(|l| l.contains("│▌") && l.contains(chosen))
+    });
+}
