@@ -362,7 +362,13 @@ impl Server {
     /// view's "Read the failing log" showed it in a popup with `less +G`:
     /// the copy the lookup kept, else GitHub's, and GitHub's again on r and
     /// on M-p's "Read this view again".
-    pub(crate) fn read_ci_log(&mut self, client: ClientId, repo: &str, job: &str, line: Option<usize>) {
+    pub(crate) fn read_ci_log(
+        &mut self,
+        client: ClientId,
+        repo: &str,
+        job: &str,
+        line: Option<usize>,
+    ) {
         let mut args = vec!["view".to_string(), "--log".into()];
         args.extend(line.map(|n| format!("+{n}")));
         args.extend([
