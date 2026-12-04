@@ -4743,6 +4743,9 @@ fn right_press(m: &mut Mission, mouse: Mouse, hit: Option<Spot>) -> Then {
             // reaches it rather than a focused pane.
             m.pane = Some((m.view, Pane::List));
             m.cursor = i;
+            // As a left click does, a row lets go of the CI view's chosen
+            // check.
+            super::ci_view::choose_check(m, None);
             if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
                 own.clicked(m, Spot::Index(i));
             }
