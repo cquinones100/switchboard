@@ -4664,6 +4664,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                         f.keep();
                     }
                     m.cursor = i;
+                    row_clicked(m);
                     Then::Part(n)
                 }
                 Spot::Index(i) => {
@@ -4701,6 +4702,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                 }
                 Spot::Choose(i) => {
                     m.cursor = i;
+                    row_clicked(m);
                     if m.focus.is_some() {
                         m.focus = Some(Focus::Item);
                     }
