@@ -180,7 +180,8 @@ impl ViewId {
     }
 
     /// Whether mission control shows it with the settings as they are: its
-    /// own setting on (`usage::habits::VIEWS`), and the service it needs.
+    /// own setting on (`usage::habits::VIEWS`), and the service it needs;
+    /// a view with no setting there always shows.
     /// Landing shows only while something lands, but opening it keeps it.
     pub fn shows(&self) -> bool {
         self.shows_with(settings::is_on)
@@ -197,7 +198,7 @@ impl ViewId {
             built_in => crate::usage::habits::VIEWS
                 .iter()
                 .find(|v| v.title == built_in.title())
-                .is_some_and(|v| on(v.key) && v.needs.is_none_or(&on)),
+                .is_none_or(|v| on(v.key) && v.needs.is_none_or(&on)),
         }
     }
 

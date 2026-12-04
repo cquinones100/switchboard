@@ -565,12 +565,29 @@ mod tests {
 
     #[test]
     fn views_are_gathered_in_the_order_a_typed_name_goes_by() {
+        // A typed name takes the first view it begins: `v` then `s` goes
+        // to Slack, not Settings, and `r` to Routines, not Resources.
         let titles: Vec<&str> = all().iter().map(|v| v.title()).collect();
-        let at = |title: &str| titles.iter().position(|t| *t == title).unwrap();
-        assert_eq!(titles[0], "Notifications");
-        // `v` then `s` goes to Slack, as it always has, not Settings.
-        assert!(at("Slack") < at("Settings"), "{titles:?}");
-        assert!(at("Calendar") < at("CI"), "{titles:?}");
-        assert!(at("PRs") < at("Tickets"), "{titles:?}");
+        let mut want = vec!["Notifications", "Work map"];
+        if cfg!(feature = "routines") {
+            want.push("Routines");
+        }
+        want.extend([
+            "Resources",
+            "Calendar",
+            "Reminders",
+            "Slack",
+            "Reopen",
+            "PRs",
+            "CI",
+            "Landing",
+            "Autopilot",
+            "Tickets",
+            "Inbox",
+            "Usage",
+            "Keys",
+            "Settings",
+        ]);
+        assert_eq!(titles, want);
     }
 }
