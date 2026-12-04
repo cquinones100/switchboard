@@ -372,6 +372,12 @@ The relay's DM, threads and Home tab.
 - [199. Autopilot on the phone, option B: a slim summary over a board of columns swiped sideways a column at a time, a strip of their names and counts to tap, Pause in ⋯](https://cquinones100.github.io/switchboard/design/199.html)
 - [200. Autopilot on the phone, option C: a summary card with Pause at the top of one list grouped by column, what needs you first, Resume asked first and a limited state in red](https://cquinones100.github.io/switchboard/design/200.html)
 
+## Proposal: what stopped, in the sidebar
+
+- [201. Option A: what stopped, on the sidebar's top line: after the tab count and the ☕ a red ● and how many stopped, in place of / filter; drawn here under the mouse, the line after the buttons naming them joined by commas, cut to fit; a click opens board 203; nothing while all is well](https://cquinones100.github.io/switchboard/design/201.html)
+- [202. Option A with the sidebar hidden: the red ● and the problems at the right end of the tab header's first line, in place of the M-a hint, cut to fit](https://cquinones100.github.io/switchboard/design/202.html)
+- [203. Option A's Health box, from a click on the mark, the palette or its Tab stop: one row per problem, as the mark says it, and where to look; the row under the mouse lit, × and Esc to close](https://cquinones100.github.io/switchboard/design/203.html)
+
 ## Other boards
 
 - [183. Settings' This computer: the settings that depend on the computer (whether a service is used here, what runs on one computer only, the hardware) listed first under a heading of their own and still in their own categories, every row of one carrying a this computer chip; a service off until it has worked here says so in its default](https://cquinones100.github.io/switchboard/design/183.html)

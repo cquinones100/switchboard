@@ -68,29 +68,35 @@ fn fake_github(merged: Arc<AtomicBool>) -> Fake {
         if request.path() != "/graphql" {
             return None;
         }
-        let asked = request.text();
-        let pr = pr(merged.load(Ordering::SeqCst));
-        let answer = if asked.contains("pullRequest(number:") {
-            json!({"data": {"r0": {"a0": pr}}})
-        } else if asked.contains("pullRequests(headRefName") {
-            json!({"data": {"repository": {"pullRequests": {"nodes": [pr]}}}})
-        } else if asked.contains("search(") {
-            json!({"data": {"open": {"nodes": [pr]}, "merged": {"nodes": []}, "search": {"nodes": []}}})
-        } else if asked.contains("mergeQueue {") {
-            json!({"data": {"r0": {"mergeQueue": {
-                "url": "https://github.com/acme/widgets/queue/main",
-                "entries": {"nodes": [{
-                    "position": 2, "state": "AWAITING_CHECKS",
-                    "enqueuedAt": "2026-11-03T10:00:00Z", "estimatedTimeToMerge": 600,
-                    "pullRequest": {"number": 12, "title": "Fix the login",
-                        "url": "https://github.com/acme/widgets/pull/12", "author": {"login": "me"}}
-                }]}
-            }}}})
-        } else {
-            json!({"data": {}})
-        };
-        Some(Reply::json(200, answer))
+        Some(Reply::json(
+            200,
+            github_answer(&request.text(), merged.load(Ordering::SeqCst)),
+        ))
     })
+}
+
+/// What the stand-in GitHub answers a GraphQL query with, the PR merged or not.
+fn github_answer(asked: &str, merged: bool) -> Value {
+    let pr = pr(merged);
+    if asked.contains("pullRequest(number:") {
+        json!({"data": {"r0": {"a0": pr}}})
+    } else if asked.contains("pullRequests(headRefName") {
+        json!({"data": {"repository": {"pullRequests": {"nodes": [pr]}}}})
+    } else if asked.contains("search(") {
+        json!({"data": {"open": {"nodes": [pr]}, "merged": {"nodes": []}, "search": {"nodes": []}}})
+    } else if asked.contains("mergeQueue {") {
+        json!({"data": {"r0": {"mergeQueue": {
+            "url": "https://github.com/acme/widgets/queue/main",
+            "entries": {"nodes": [{
+                "position": 2, "state": "AWAITING_CHECKS",
+                "enqueuedAt": "2026-11-03T10:00:00Z", "estimatedTimeToMerge": 600,
+                "pullRequest": {"number": 12, "title": "Fix the login",
+                    "url": "https://github.com/acme/widgets/pull/12", "author": {"login": "me"}}
+            }]}
+        }}}})
+    } else {
+        json!({"data": {}})
+    }
 }
 
 /// Waits for `pred` to hold of what `read` gives.
@@ -628,4 +634,75 @@ fn m_a_visits_a_build_failing_tab_after_those_that_need_you() {
         );
         std::thread::sleep(Duration::from_millis(300));
     }
+}
+
+/// The health light (src/health.rs) names a lookup left waiting on its
+/// answer and GitHub's hour running low, each until it recovers: the
+/// stand-in holds the landing queue's lookup and reports 12% of the hour
+/// left, until told otherwise.
+#[test]
+fn the_health_light_names_a_lookup_stuck_and_githubs_limit_running_low_until_each_recovers() {
+    let held = Arc::new(AtomicBool::new(true));
+    let low = Arc::new(AtomicBool::new(true));
+    let reset = (switchboard::util::now_secs() + 3600).to_string();
+    let (h, l) = (held.clone(), low.clone());
+    let fake = Fake::github("test-token", move |request| {
+        if request.path() != "/graphql" {
+            return None;
+        }
+        if request.text().contains("mergeQueue {") {
+            // Held until told otherwise, or the test's patience is up.
+            let until = common::deadline(Duration::from_secs(60));
+            while h.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let reply = github_answer(&request.text(), false);
+        let remaining = if l.load(Ordering::SeqCst) {
+            "600"
+        } else {
+            "4900"
+        };
+        Some(
+            Reply::json(200, reply)
+                .header("x-ratelimit-remaining", remaining)
+                .header("x-ratelimit-limit", "5000")
+                .header("x-ratelimit-reset", reset.clone())
+                .header("x-ratelimit-resource", "graphql"),
+        )
+    });
+    let stuck = (1500 * common::patience()).to_string();
+    let server = TestServer::start_with_env(&[
+        ("GH_TOKEN", "test-token"),
+        ("SWITCHBOARD_GITHUB_GRAPHQL", &fake.graphql_url()),
+        ("SWITCHBOARD_GITHUB_API", &fake.url),
+        ("SWITCHBOARD_STUCK_LOOKUP_MS", &stuck),
+    ]);
+    common::write_settings(
+        &server.home,
+        json!({"notifications": false, "tips": false, "linear": false, "pause_when_away": false}),
+    );
+    let work = server.dir.path().join("widgets");
+    std::fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q"]);
+    git(&work, &["symbolic-ref", "HEAD", "refs/heads/fix-login"]);
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(
+        &work,
+        &["remote", "add", "origin", "git@github.com:acme/widgets.git"],
+    );
+    let mut client = server.attach(120, 30);
+    client.wait_text("$");
+    client.type_text(&format!("cd {}\r", work.display()));
+
+    crate::health::wait_mark(&mut client, Some(2));
+    server.ok(&["press", "health"]);
+    client.wait_text("● Landing not updating");
+    client.wait_text("● GitHub: 12% of the hour left");
+    client.send(b"\x1b");
+
+    // Plenty left again, and the landing queue answers.
+    low.store(false, Ordering::SeqCst);
+    held.store(false, Ordering::SeqCst);
+    crate::health::wait_mark(&mut client, None);
 }

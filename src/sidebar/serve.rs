@@ -45,6 +45,7 @@ use crate::{paths, settings, util};
 /// flick is let go: a trackpad or a fast wheel sends many events at once.
 const FLICK: Duration = Duration::from_millis(150);
 
+mod cursor;
 mod history;
 mod menu;
 mod status;
@@ -1443,6 +1444,7 @@ impl Server {
             .collect();
         let build = self.build_row();
         let buttons = Some(self.sidebar_buttons(s, client, &r));
+        let health = self.part::<crate::health::Health>().mark();
         let view = View {
             focused,
             cursor: side.and_then(|x| x.cursor.as_ref()),
@@ -1470,6 +1472,7 @@ impl Server {
             coordinator: self.part::<crate::coordinator::Coordinator>().row(self),
             #[cfg(not(feature = "coordinator"))]
             coordinator: None,
+            health: health.as_ref().map(|(w, n)| (w.as_str(), *n)),
         };
         let out = render::sidebar_lines(
             &tabs,
@@ -1513,6 +1516,8 @@ impl Server {
             scroll: out.scroll,
             spins: out.spins,
             reminders_at: out.reminders_at,
+            health_at: out.health_at,
+            health_fits: out.health_fits,
             buttons_at: out.buttons_at,
         })
     }
@@ -1555,6 +1560,7 @@ impl Server {
                 )
             }),
             needs: model::needs_you(&all, &Rules::now()).len(),
+            health: self.part::<crate::health::Health>().words(),
         }
     }
 
@@ -1810,7 +1816,7 @@ impl Server {
             .get(&session)
             .and_then(|s| s.cursor.as_ref())
         {
-            Some(Owner::Group(_)) => true,
+            Some(Owner::Group(_) | Owner::Health) => true,
             Some(Owner::Tab(t)) => Some(*t) != current || !self.sidebar_order(&session).contains(t),
             _ => false,
         };
@@ -1960,7 +1966,7 @@ impl Server {
     /// Moves the cursor to the `to`th stop: a tab, which comes to the front
     /// with the focus still in the sidebar, or a folded group's line; or
     /// past the last of them, one of the notifications.
-    fn sidebar_move(&mut self, session: &str, to: isize) {
+    pub(crate) fn sidebar_move(&mut self, session: &str, to: isize) {
         let stops = self.sidebar_stops(session);
         let notices = self.sidebar_notice_stops(session);
         let typing = self
@@ -2152,9 +2158,10 @@ impl Server {
         };
         let on_fold = on_heading.filter(|stage| self.sidebar_group_folded(session, *stage));
         let at = match on_notice {
-            Some(i) => stops + i,
-            None => stop_list.iter().position(|o| *o == cursor).unwrap_or(0),
-        } as isize;
+            Some(i) => (stops + i) as isize,
+            None if cursor == Owner::Health => -1, // the mark: before the first stop
+            None => stop_list.iter().position(|o| *o == cursor).unwrap_or(0) as isize,
+        };
         let k = key.normalized();
         let none = k.mods.is_empty();
         let ctrl = k.mods == Mods::CTRL;
@@ -2263,6 +2270,9 @@ impl Server {
             self.sidebar_step_rows(session, stops, on_notice, at, by);
             return;
         }
+        if self.sidebar_health_key(client, session, &cursor, k) {
+            return;
+        }
         // On a group's heading, Enter or Space folds or unfolds it, as a
         // click does; on a folded one, l or the right arrow unfolds it too.
         if let Some(stage) = on_heading
@@ -2349,7 +2359,9 @@ impl Server {
                     Some(i) => i + 1 >= notices.len(),
                     None => at + 1 >= stops as isize && notices.is_empty(),
                 };
-                if last {
+                if last && self.sidebar_health_stop(session) {
+                    self.sidebar_to_health(session);
+                } else if last {
                     self.sidebar_move(session, 0);
                 } else if by_item {
                     self.sidebar_notice_step(session, stops, &cursor, 1);
@@ -2366,7 +2378,9 @@ impl Server {
                 let entries = self.notice_entries();
                 if by_item {
                     self.sidebar_notice_step(session, stops, &cursor, -1);
-                } else if on_notice.is_some() || at != 0 {
+                } else if on_notice.is_none() && at == 0 && self.sidebar_health_stop(session) {
+                    self.sidebar_to_health(session);
+                } else if on_notice.is_some() || at > 0 {
                     self.sidebar_move(session, at - 1);
                 } else {
                     // From the first tab round to the last notification,
@@ -2884,87 +2898,6 @@ impl Server {
         self.dirty_session(session);
     }
 
-    /// The cursor back to the tab in front when it is on a tab or a line
-    /// the sidebar no longer lists; on a tab of a folded group, onto that
-    /// group's line.
-    fn sidebar_cursor_back(&mut self, session: &str) {
-        let stops = self.sidebar_stops(session);
-        // With every tab left out for its reminder, the cursor goes onto a
-        // notification, or with none, the sidebar gives the focus back.
-        // A search matching nothing isn't that: it keeps the focus.
-        let searching = self
-            .sidebar
-            .sides
-            .get(session)
-            .is_some_and(|s| s.filter.is_some());
-        if stops.is_empty() && !searching && self.sidebar.focused(session) {
-            let notices = self.sidebar_notice_stops(session);
-            let cursor = self.sidebar.side(session).cursor.clone();
-            let on_notice = cursor
-                .as_ref()
-                .is_some_and(|c| notices.iter().any(|n| n.same_row(c)));
-            match notices.first() {
-                _ if on_notice => {}
-                Some(first) => self.sidebar.side(session).cursor = Some(first.clone()),
-                None => self.sidebar_leave(session),
-            }
-            return;
-        }
-        // A tab a / search leaves out stays under the cursor; one the
-        // repository filter or hidden reminders leave out does not.
-        let searching = self
-            .sidebar
-            .sides
-            .get(session)
-            .and_then(|s| s.filter.as_ref())
-            .is_some_and(|f| !f.typed().trim().is_empty());
-        let filtered = self.sidebar_repo(session).is_some() || !searching;
-        let cursor = self.sidebar.side(session).cursor.clone();
-        let folded_over = cursor
-            .as_ref()
-            .and_then(Owner::tab)
-            .and_then(|t| self.sidebar_group_of(session, t))
-            .filter(|stage| self.sidebar_group_folded(session, *stage))
-            .map(Owner::Group);
-        if let Some(group) = folded_over {
-            self.sidebar.side(session).cursor = Some(group);
-            return;
-        }
-        let gone = match cursor.as_ref() {
-            Some(Owner::Tab(t)) => filtered && !stops.contains(&Owner::Tab(*t)),
-            Some(group @ Owner::Group(_)) => !stops.contains(group),
-            // A notification the Notifications window kept, while they are
-            // folded.
-            Some(Owner::Notice { .. }) => self
-                .sidebar
-                .sides
-                .get(session)
-                .is_some_and(|s| s.notices_folded),
-            _ => false,
-        };
-        if !gone {
-            return;
-        }
-        // The tab in front when the sidebar lists it, else its first stop.
-        let here = self.session(session).map(|s| Owner::Tab(s.current));
-        let back = here
-            .clone()
-            .filter(|h| stops.contains(h))
-            .or_else(|| stops.first().cloned())
-            .or(here);
-        // Onto another tab than the one in front, it comes to the front, as
-        // j and k bring one, so the cursor and the pane agree.
-        let focused = self.sidebar.focused(session);
-        let current = self.session(session).map(|s| s.current);
-        self.sidebar.side(session).cursor = back.clone();
-        if focused
-            && let Some(Owner::Tab(t)) = back
-            && Some(t) != current
-        {
-            self.select_tab(session, t);
-        }
-    }
-
     // ── The mouse ───────────────────────────────────────────────────────────
 
     /// What a cell of a client's sidebar is, where it last drew it: the row
@@ -2991,6 +2924,8 @@ impl Server {
             on_button
         } else if on_reminders {
             Some(Owner::Reminders)
+        } else if d.health_at.is_some_and(on_top) {
+            Some(Owner::Health)
         } else {
             (col < d.area.right())
                 .then(|| d.owners.get((row - d.area.y) as usize).cloned().flatten())
@@ -3184,6 +3119,7 @@ impl Server {
                     self.sidebar_leave(&session);
                     self.open_mission(client, crate::mission::Opening::View("reminders".into()));
                 }
+                Some(Owner::Health) => self.health_box(client),
                 None => {}
             },
             (MouseKind::Press, MouseButton::Right) => {

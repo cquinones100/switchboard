@@ -4071,21 +4071,18 @@ impl Server {
                 self.act(id, button.action());
             }
             // A right click on ← or → opens the trail, on ⊞ mission
-            // control's views, as on the sidebar's.
+            // control's views, as on the sidebar's, and on ● its box.
             if m.kind == MouseKind::Press
                 && m.button == MouseButton::Right
                 && crate::settings::is_on(settings::Key::MENU_MOUSE)
             {
-                let session = self
-                    .clients
-                    .get(&id)
-                    .map(|c| c.session.clone())
-                    .unwrap_or_default();
+                let session = self.clients.get(&id).map(|c| c.session.clone());
                 match button {
                     super::header::Button::Back | super::header::Button::Forward => {
-                        self.sidebar_trail_menu(id, &session)
+                        self.sidebar_trail_menu(id, &session.unwrap_or_default())
                     }
                     super::header::Button::Mission => self.sidebar_views_menu(id),
+                    super::header::Button::Health => self.health_box(id),
                     _ => {}
                 }
             }

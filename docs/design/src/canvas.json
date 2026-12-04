@@ -796,6 +796,18 @@
     "PhoneTabSheet.dc.html": {
       "title": "197. A tab's sheet on the phone, from a long press on its row in the drawer: three quarters of the screen high, the tab's last turn as its channel draws it (live while it works, a question it asks ending it) above the options board 175's menu had, fixed at its foot; a tap on the turn opens the channel, Close tab still asks first",
       "page": "design"
+    },
+    "HealthMark.dc.html": {
+      "title": "201. Option A: what stopped, on the sidebar's top line: after the tab count and the ☕ a red ● and how many stopped, in place of / filter; drawn here under the mouse, the line after the buttons naming them joined by commas, cut to fit; a click opens board 203; nothing while all is well",
+      "page": "design"
+    },
+    "HealthHeader.dc.html": {
+      "title": "202. Option A with the sidebar hidden: the red ● and the problems at the right end of the tab header's first line, in place of the M-a hint, cut to fit",
+      "page": "design"
+    },
+    "HealthBox.dc.html": {
+      "title": "203. Option A's Health box, from a click on the mark, the palette or its Tab stop: one row per problem, as the mark says it, and where to look; the row under the mouse lit, × and Esc to close",
+      "page": "design"
     }
   }
 }

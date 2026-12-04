@@ -3411,8 +3411,11 @@ fn the_slack_views_menu_checks_a_connector_down_again() {
     client.wait_for("the connector's line gone", |s| {
         !s.join("\n").contains("isn't connected in Claude")
     });
-    let status = std::fs::read_to_string(server.state.join("connectors-down")).unwrap();
-    assert_eq!(status, "", "Slack is no longer down");
+    let status: Value = serde_json::from_str(
+        &std::fs::read_to_string(server.state.join("connectors.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(status["Slack"]["ok"], true, "Slack is no longer down");
     assert_eq!(std::fs::read_to_string(&asked).unwrap().lines().count(), 1);
     // Connected, it looks at Slack again rather than asking Claude Code.
     client.type_text("m");
@@ -3469,7 +3472,6 @@ fn a_change_to_claude_codes_config_asks_about_a_connector_down() {
         json!({ "Fathom": { "ok": false, "at": now, "checked": now, "message": "m" } }).to_string(),
     )
     .unwrap();
-    std::fs::write(server.state.join("connectors-down"), "Fathom\t1\n").unwrap();
     Claude::new()
         .answer(
             "case $CLAUDE_CALL in\n  'mcp get') printf 'claude.ai Fathom:\\n  Status: \\342\\234\\224 Connected\\n' ;;\n  *) exit 1 ;;\nesac",
@@ -3488,7 +3490,11 @@ fn a_change_to_claude_codes_config_asks_about_a_connector_down() {
         let file = std::fs::File::options().write(true).open(&config).unwrap();
         file.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(second))
             .unwrap();
-        if std::fs::read_to_string(server.state.join("connectors-down")).unwrap() == "" {
+        let status: Value = serde_json::from_str(
+            &std::fs::read_to_string(server.state.join("connectors.json")).unwrap(),
+        )
+        .unwrap();
+        if status["Fathom"]["ok"] == true {
             break;
         }
         assert!(Instant::now() < deadline, "Fathom is still down");

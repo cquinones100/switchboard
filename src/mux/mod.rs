@@ -28,7 +28,8 @@
 //!   (Windows Terminal).
 //! - `terminal`: what the attached terminal says of itself (its cell's
 //!   size, its colours), which the panes' programs are told when they ask.
-//! - `persist`: the layout saved as it changes and restored on start.
+//! - `persist`: the layout saved as it changes and restored on start;
+//!   `saver`, the thread that writes it and what it answered.
 //! - `replay`: what a pane shows, as the bytes that draw it again.
 //! - `upgrade`: the server restarted on a new build in place, its panes'
 //!   programs, its socket and its terminals handed over across an exec.
@@ -64,6 +65,7 @@ pub mod proto;
 pub mod pty;
 pub mod replay;
 pub mod respawn;
+pub mod saver;
 pub mod server;
 pub mod sixel;
 pub mod socket;

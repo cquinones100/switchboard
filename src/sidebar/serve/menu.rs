@@ -120,6 +120,8 @@ impl Server {
             }
             Some(Owner::Back | Owner::Forward) => self.sidebar_trail_menu(client, session),
             Some(Owner::Mission) => self.sidebar_views_menu(client),
+            // The health light's mark: the box of what stopped, as Enter opens.
+            Some(Owner::Health) => self.health_box(client),
             other => self.sidebar_own_menu(client, session, other),
         }
     }

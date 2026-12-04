@@ -5,7 +5,10 @@
 //!
 //! With the sidebar hidden, its first row starts with the workspace's own
 //! buttons, as the sidebar's top line does (boards 57 to 60): ← and → back
-//! and forward through the tabs visited, and ⊞ mission control.
+//! and forward through the tabs visited, and ⊞ mission control; and its
+//! right end has the health light (src/health.rs), a red ● and what stopped,
+//! joined by commas and cut to fit, in place of where M-a goes next (board
+//! 202), which a click opens the box of.
 //!
 //! Its first row is filled with the tab's own color (the one its number
 //! has in the sidebar, src/tabs/color.rs), and on it, dark, the state's
@@ -150,6 +153,9 @@ pub enum Button {
     /// M-h, the tab's history (src/history).
     History,
     Commands,
+    /// The health light at the first row's right end, with the sidebar
+    /// hidden.
+    Health,
     /// A row of the hints in the spare columns beside a lone pane
     /// (src/mux/beside.rs), which go where the header's keys go.
     Beside(super::beside::Beside),
@@ -166,6 +172,7 @@ impl Button {
             Button::Show(shown) => shown.action(),
             Button::History => Action::History,
             Button::Commands => Action::Palette,
+            Button::Health => Action::Part(crate::health::BOX.into()),
             Button::Beside(beside) => beside.action(),
         }
     }
@@ -214,13 +221,16 @@ pub struct Header {
 }
 
 /// What the workspace's own buttons show: whether ← and → are drawn and
-/// have a tab to go to, and ⊞'s count of tabs that need you.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// have a tab to go to, and ⊞'s count of tabs that need you; and what the
+/// health light names as stopped, joined by commas (`None` while all is
+/// well), at the first row's right end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Nav {
     /// Back and forward step through the tabs visited (tab_back_forward):
     /// whether each has a tab that way.
     pub trail: Option<(bool, bool)>,
     pub needs: usize,
+    pub health: Option<String>,
 }
 
 /// A state's mark in the kit.
@@ -287,7 +297,7 @@ pub fn draw(
         None => band.patch(mark.style),
     };
     let mut x = area.x + 1;
-    if let Some(nav) = h.nav {
+    if let Some(nav) = &h.nav {
         let press = |button: Button, idle: bool| {
             if hover == Some(button) {
                 kit::Press::Hover
@@ -365,6 +375,31 @@ pub fn draw(
     let left_of = |right: u16| right.saturating_sub(2).saturating_sub(name_x) as usize;
     let name_room = |right: u16| left_of(right).saturating_sub(3 + joined(&must));
     let least_facts = joined(&must) - text::width(&h.path) + text::width(&h.path).min(PATH_MIN);
+    // The health light at the right end, in place of where M-a goes next,
+    // given up to two fifths of the row (board 202), and never the room
+    // the name and facts keep at their least; before the moment a tab's history shows, while it shows one.
+    let health_end = viewing_at.map_or(area.right(), |at| at.saturating_sub(1));
+    let health = h
+        .nav
+        .as_ref()
+        .and_then(|n| n.health.as_ref())
+        .and_then(|words| {
+            // The name, the path and the state at their least keep their room.
+            let name_least =
+                name_x as usize + NAME_MIN.min(text::width(&h.name)) + 3 + least_facts + 2;
+            let room = (area.width as usize * 2 / 5)
+                .max(12)
+                .min((health_end as usize).saturating_sub(name_least));
+            // Too little room even for the mark: none, rather than over the name.
+            if room < 5 {
+                return None;
+            }
+            let said = format!(" ● {} ", text::cut(words, room.saturating_sub(4)));
+            let at = health_end
+                .saturating_sub(text::width(&said) as u16)
+                .max(area.x);
+            Some((said, at))
+        });
     // Its name is cut to what the least of those leaves (a long item's
     // title is the usual name), and it gives way only below a few columns.
     const NEXT_NAME_MIN: usize = 6;
@@ -374,7 +409,7 @@ pub fn draw(
     let next = h
         .next
         .as_ref()
-        .filter(|_| h.viewing.is_none())
+        .filter(|_| h.viewing.is_none() && health.is_none())
         .and_then(|(number, name)| {
             let key = format!("M-a next: {number} ");
             let least = NEXT_NAME_MIN.min(text::width(name));
@@ -393,7 +428,10 @@ pub fn draw(
             let at = area.right().saturating_sub(text::width(&next) as u16);
             (next, at)
         });
-    let right = viewing_at
+    let right = health
+        .as_ref()
+        .map(|(_, at)| *at)
+        .or(viewing_at)
         .or(next.as_ref().map(|(_, at)| *at))
         .unwrap_or(first.right());
     let name = text::cut(&h.name, name_room(right).max(NAME_MIN));
@@ -435,9 +473,11 @@ pub fn draw(
     facts.extend(state);
     facts.extend(extra);
     let facts_room = Rect {
-        width: viewing_at.map_or(first.width, |at| {
-            at.saturating_sub(2).saturating_sub(first.x)
-        }),
+        width: viewing_at
+            .or(health.as_ref().map(|(_, at)| *at))
+            .map_or(first.width, |_| {
+                right.saturating_sub(2).saturating_sub(first.x)
+            }),
         ..first
     };
     let end = compose::put(
@@ -460,6 +500,16 @@ pub fn draw(
         && *at > end + 1
     {
         compose::put(buf, *at, first, next, band.fg(words_fg));
+    }
+    if let Some((said, at)) = &health {
+        let lit = hover == Some(Button::Health);
+        let bg = if lit { theme.panel } else { Color::Reset };
+        let red = kit::Tone::Failed.fg(&theme);
+        let end = compose::put(buf, *at, first, said, Style::new().bg(bg).fg(red));
+        if let Some(cell) = buf.cell_mut((*at + 1, first.y)) {
+            cell.set_style(Style::new().bg(bg).fg(red).add_modifier(Modifier::BOLD));
+        }
+        keys.push((Rect::new(*at, first.y, end - *at, 1), Button::Health));
     }
     if area.height < 3 {
         return keys;
@@ -567,6 +617,72 @@ mod tests {
     }
 
     #[test]
+    fn with_the_sidebar_hidden_the_health_light_takes_m_as_place_at_the_right_end() {
+        let area = Rect::new(0, 0, 120, ROWS);
+        let mut buf = Buffer::empty(area);
+        let h = Header {
+            nav: Some(Nav {
+                trail: None,
+                needs: 0,
+                health: Some("saves 7m old, Linear not connected".into()),
+            }),
+            next: Some((3, "billing".into())),
+            ..header(Shown::Claude)
+        };
+        let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+        let first = text(&buf, 0);
+        assert!(
+            first
+                .trim_end()
+                .ends_with(" ● saves 7m old, Linear not connected"),
+            "{first:?}"
+        );
+        assert!(!first.contains("M-a next"), "in its place: {first:?}");
+        let (at, _) = *keys.iter().find(|(_, b)| *b == Button::Health).unwrap();
+        assert_eq!(at.right(), 120);
+        assert_eq!(Button::Health.action(), Action::Part("health".into()));
+        // A long list is cut to two fifths of the row.
+        let mut buf = Buffer::empty(area);
+        let h = Header {
+            nav: Some(Nav {
+                trail: None,
+                needs: 0,
+                health: Some(
+                    "saves 7m old, Linear not connected, GitHub: 12% of the hour left".into(),
+                ),
+            }),
+            ..h
+        };
+        draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+        let first = text(&buf, 0);
+        assert!(first.trim_end().ends_with('…'), "{first:?}");
+        // With the sidebar shown, the sidebar has it.
+        let mut buf = Buffer::empty(area);
+        let h = Header { nav: None, ..h };
+        draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+        assert!(text(&buf, 0).contains("M-a next: 3 billing"));
+        // While a moment of the tab's history shows, before it.
+        let mut buf = Buffer::empty(area);
+        let h = Header {
+            nav: Some(Nav {
+                trail: None,
+                needs: 0,
+                health: Some("saves 7m old".into()),
+            }),
+            viewing: Some("viewing 2:14 PM".into()),
+            ..header(Shown::Claude)
+        };
+        draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+        let first = text(&buf, 0);
+        assert!(
+            first
+                .trim_end()
+                .ends_with(" ● saves 7m old  viewing 2:14 PM"),
+            "{first:?}"
+        );
+    }
+
+    #[test]
     fn with_the_sidebar_hidden_its_buttons_start_the_first_row_and_take_clicks() {
         let area = Rect::new(0, 0, 90, ROWS);
         let mut buf = Buffer::empty(area);
@@ -574,6 +690,7 @@ mod tests {
             nav: Some(Nav {
                 trail: Some((true, false)),
                 needs: 3,
+                health: None,
             }),
             ..header(Shown::Claude)
         };
@@ -592,6 +709,7 @@ mod tests {
             nav: Some(Nav {
                 trail: None,
                 needs: 0,
+                health: None,
             }),
             ..header(Shown::Claude)
         };

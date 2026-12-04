@@ -168,6 +168,12 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// The views whose lookups have waited on their answer for over
+    /// `after`, by their labels (`Schedule::stuck`), for the health light.
+    pub fn stuck(&self, now: std::time::Instant, after: std::time::Duration) -> Vec<&'static str> {
+        self.schedule.stuck(now, after)
+    }
+
     /// A directory's origin as `owner/name`, as the lookups last read it,
     /// with no read of its own, so the drawing path may ask
     /// (`source_tabs` keeps it fresh).

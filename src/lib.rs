@@ -16,6 +16,8 @@
 //! - `slots`: the queue for heavy work, so only so many builds and test
 //!   runs go at once.
 //! - `connector`: one call to a Claude connector.
+//! - `health`: the health light, naming what quietly stopped (saves, a
+//!   lookup, a connector, GitHub's limit) on the sidebar's top line, as a part.
 //! - `worktree`: what the worktree commands share.
 //! - `net`: HTTPS requests, each counted in the request audit.
 //! - `integrations`: GitHub and Linear over their APIs.
@@ -124,6 +126,7 @@ pub mod diff;
 pub mod extras;
 pub mod facts;
 pub mod files;
+pub mod health;
 pub mod history;
 pub mod integrations;
 pub mod items;

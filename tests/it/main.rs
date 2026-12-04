@@ -27,6 +27,7 @@ mod graphics;
 mod guard_hooks;
 mod header;
 mod headless;
+mod health;
 mod land_lock;
 mod lazygit_beside;
 mod leak_check;

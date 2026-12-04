@@ -72,6 +72,9 @@ pub enum Owner {
     /// The coordinator's row in the footer, which a click shows or hides
     /// as M-C does (src/coordinator).
     Coordinator,
+    /// The health light's red ● on the top line (src/health.rs), which a
+    /// click or Enter opens the box of what stopped from.
+    Health,
 }
 
 impl Owner {
@@ -207,6 +210,9 @@ pub struct View<'a> {
     /// The coordinator's row over the keys at the bottom, while it runs:
     /// its mark and whether it works, waits on you or sleeps.
     pub coordinator: Option<(Mark, &'static str)>,
+    /// What the health light names as stopped, joined by commas, and how
+    /// many (src/health.rs); `None` while all is well.
+    pub health: Option<(&'a str, usize)>,
 }
 
 /// One line: its spans, exactly the sidebar's width, and a background for
@@ -287,6 +293,13 @@ pub struct Lines {
     /// The columns of the top line each of the workspace's own buttons
     /// takes, from and to, which a click there takes for it.
     pub buttons_at: Vec<(Owner, usize, usize)>,
+    /// The columns the health light's mark takes, from and to, while it
+    /// shows, which a click there takes for `Owner::Health`.
+    pub health_at: Option<(usize, usize)>,
+    /// Whether the mark has room on the top line once all that gives way
+    /// to it has (the count, the ☕, the chips), whatever is under the mouse:
+    /// what makes it a Tab stop.
+    pub health_fits: bool,
 }
 
 /// The columns a landing tab's name keeps before the way's chip after it
@@ -450,9 +463,19 @@ pub fn sidebar_lines(
         Some((from, to))
     };
     let mut reminders_at = None;
+    let mut health_at = None;
+    let mut health_fits = false;
+    let mut repo_drawn = false;
     let mut buttons_at = Vec::new();
+    // The health light named in full, under the mouse or the cursor: the
+    // line after the buttons says what stopped (board 201).
+    let health_lit = view.health.is_some()
+        && (view.hover == Some(&Owner::Health)
+            || view.focused && view.cursor == Some(&Owner::Health));
     // The place ← or → goes to while the mouse is over it, and its arrow.
-    let going: Option<(&Going, &str)> = match (view.buttons, view.hover) {
+    // The sidebar's cursor on the mark names it whatever the mouse is over.
+    let keyed_health = view.health.is_some() && view.focused && view.cursor == Some(&Owner::Health);
+    let going: Option<(&Going, &str)> = match (view.buttons, view.hover.filter(|_| !keyed_health)) {
         (Some(b), Some(Owner::Back)) => b
             .trail
             .as_ref()
@@ -474,6 +497,10 @@ pub fn sidebar_lines(
     if let Some(b) = view.buttons {
         buttons_at = buttons(&mut pill_row, b, view.hover, view.caps, theme);
     }
+    if let Some((_, n)) = view.health {
+        let after: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
+        health_fits = after + 2 + width(&format!("● {n}")) <= cols;
+    }
     // Under the mouse, a button names where it goes in place of the
     // rest of the line.
     let named = match (going, view.hover) {
@@ -493,41 +520,86 @@ pub fn sidebar_lines(
                 .put(tab.name.clone(), fg(theme.text));
             true
         }
-        (None, Some(Owner::Mission)) if view.buttons.is_some() => {
+        (None, Some(Owner::Mission)) if view.buttons.is_some() && !keyed_health => {
             pill_row.put("Mission control", bold(theme.text));
+            true
+        }
+        _ if health_lit => {
+            let (words, _) = view.health.unwrap_or_default();
+            let from: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
+            pill_row.put("● ", Tone::Failed.bold(theme)).put(
+                text::cut(words, cols.saturating_sub(from + 3)),
+                Tone::Failed.style(theme),
+            );
+            health_at = Some((from, cols));
             true
         }
         _ => false,
     };
     if !named {
-        // The ⏰ chip first, so a long repository chip never pushes it off.
-        if view.reminders > 0 {
+        // The ⏰ chip first, so a long repository chip never pushes it off;
+        // it gives way to the health light's mark where a narrow sidebar has
+        // room for only one of them, as the count and the ☕ do.
+        let chip_w: usize = kit::chip(
+            &format!("⏰ {}", view.reminders),
+            Tone::Dim,
+            view.caps,
+            theme,
+        )
+        .iter()
+        .map(|s| width(&s.content))
+        .sum();
+        let mark_w = view.health.map_or(0, |(_, n)| 2 + width(&format!("● {n}")));
+        let at: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
+        if view.reminders > 0 && (mark_w == 0 || at + chip_w + 1 + mark_w <= cols) {
             reminders_at = reminders_chip(&mut pill_row);
             pill_row.put(" ", Style::new());
         }
         // Room for "/ filter" at the right, a column apart, as the
-        // board has it beside the chip (43).
+        // board has it beside the chip (43); while something stopped, the
+        // health light's ● and how many after the ☕ in its place (201).
+        let mark = view.health.map(|(_, n)| format!("● {n}"));
         let before: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
         let cup = if view.awake { 3 } else { 0 };
-        repo_chip(
-            &mut pill_row,
-            cols.saturating_sub(before + cup + width("/ filter") + 2),
-        );
-        if view.repo.is_none() {
+        let right = mark
+            .as_deref()
+            .map_or(width("/ filter") + 2, |m| width(m) + 2);
+        let repo_room = cols.saturating_sub(before + cup + right);
+        // Its × alone takes four columns, which the mark comes before.
+        if view.repo.is_some() && (mark.is_none() || repo_room >= 4) {
+            repo_chip(&mut pill_row, repo_room);
+            repo_drawn = true;
+        }
+        // The count gives way to the mark where a narrow sidebar has room
+        // for only one of them.
+        let mark_w = mark.as_deref().map_or(0, |m| 2 + width(m));
+        let before: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
+        if view.repo.is_none() && (mark.is_none() || before + width(&said) + mark_w <= cols) {
             pill_row.put(said.clone(), fg(theme.dim));
         }
         let mut used: usize = pill_row.spans.iter().map(|s| width(&s.content)).sum();
-        if view.awake {
-            let cup = kit::mark(Mark::Awake, 0, theme);
+        let cup = kit::mark(Mark::Awake, 0, theme);
+        // So does the ☕.
+        if view.awake && (mark.is_none() || used + 2 + width(&cup.content) + mark_w <= cols) {
             used += 2 + width(&cup.content);
             pill_row.put("  ", Style::new());
             pill_row.spans.push(cup);
         }
-        let gap = cols.saturating_sub(used + width("/ filter") + 1);
-        if gap > 0 {
-            pill_row
-                .put(" ".repeat(gap), Style::new())
-                .put("/ filter", fg(theme.faint));
+        if let Some(mark) = mark {
+            let from = used + 2;
+            if from + width(&mark) <= cols {
+                pill_row
+                    .put("  ", Style::new())
+                    .put(mark.clone(), Tone::Failed.bold(theme));
+                health_at = Some((from, from + width(&mark)));
+            }
+        } else {
+            let gap = cols.saturating_sub(used + width("/ filter") + 1);
+            if gap > 0 {
+                pill_row
+                    .put(" ".repeat(gap), Style::new())
+                    .put("/ filter", fg(theme.faint));
+            }
         }
     }
     // In select mode, the top line is how many are selected, a chip a
@@ -538,6 +610,7 @@ pub fn sidebar_lines(
         let n = picked.len();
         pill_row = Row::default();
         reminders_at = None;
+        health_at = None;
         buttons_at.clear();
         pill_row.put(" ", Style::new());
         pill_row.spans.extend(kit::chip(
@@ -557,6 +630,7 @@ pub fn sidebar_lines(
         None => {
             view.repo.is_some() && view.hover == Some(&Owner::RepoChip)
                 || reminders_at.is_some() && view.hover == Some(&Owner::Reminders)
+                || health_lit
         }
     };
     head.push(pill_row.fit(cols, chip_lit.then_some(theme.panel)));
@@ -1160,7 +1234,7 @@ pub fn sidebar_lines(
     head_owners.extend(top_owners);
     if view.selected.is_some() {
         head_owners[0] = Some(Owner::SelectChip);
-    } else if view.repo.is_some() {
+    } else if repo_drawn {
         head_owners[0] = Some(Owner::RepoChip);
     }
     if build_row {
@@ -1228,6 +1302,8 @@ pub fn sidebar_lines(
         },
         spins,
         reminders_at,
+        health_at,
+        health_fits,
         buttons_at: buttons_at
             .into_iter()
             .filter(|(_, from, _)| *from < cols)
@@ -1313,7 +1389,59 @@ mod tests {
             build: None,
             selected: None,
             coordinator: None,
+            health: None,
         }
+    }
+
+    #[test]
+    fn the_health_light_counts_what_stopped_after_the_cup_and_names_it_under_the_mouse() {
+        let r = rules();
+        let t = tab(1, "a", TabState::Idle);
+        let words = "saves 7m old, CI not updating, Linear not connected";
+        let with = |hover: Option<&'static Owner>| {
+            sidebar_lines(
+                std::slice::from_ref(&t),
+                None,
+                &[],
+                &[],
+                34,
+                20,
+                &View {
+                    awake: true,
+                    hover,
+                    health: Some((words, 3)),
+                    ..view(1)
+                },
+                &r,
+                &Theme::DARK,
+            )
+        };
+        let resting = with(None);
+        let top = texts(&resting)[0].clone();
+        assert_eq!(top, " 1 tab  ☕  ● 3", "in place of / filter");
+        let (from, to) = resting.health_at.expect("the mark's columns");
+        assert_eq!(crate::ui::draw::width(&top), to);
+        assert_eq!(to - from, 3);
+        static HEALTH: Owner = Owner::Health;
+        let named = with(Some(&HEALTH));
+        let top = texts(&named)[0].clone();
+        assert!(top.starts_with(" ● saves 7m old, CI not"), "{top:?}");
+        assert!(top.ends_with('…'), "cut to fit: {top:?}");
+        assert_eq!(named.lines[0].fill, Some(Theme::DARK.panel), "lit");
+        assert_eq!(named.health_at, Some((1, 34)));
+        // All is well: no mark, the filter's hint back.
+        let well = texts(&sidebar_lines(
+            std::slice::from_ref(&t),
+            None,
+            &[],
+            &[],
+            34,
+            20,
+            &view(1),
+            &r,
+            &Theme::DARK,
+        ));
+        assert!(well[0].ends_with("/ filter"), "{:?}", well[0]);
     }
 
     fn texts(out: &Lines) -> Vec<String> {
