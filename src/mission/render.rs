@@ -832,6 +832,14 @@ pub(crate) fn list(
     let own = super::mission_view::of(view.id);
     let items: Vec<&Item> = shown.iter().map(|(_, i)| *i).collect();
     let own_rows = own.and_then(|own| own.list_rows(&items, cols));
+    // The rows a column narrower while the scroll bar is beside them.
+    let full = cols;
+    let cols = if snap.rules.scroll_bars && total_rows > room && cols > 1 {
+        cols - 1
+    } else {
+        cols
+    };
+    // Each row's time measured in that same width, as the row draws it.
     let row_when = |item: &Item| own.and_then(|own| own.row_when(item, &now, cols));
     let when_w = shown
         .iter()
@@ -840,13 +848,6 @@ pub(crate) fn list(
         .max()
         .unwrap_or(0)
         .max(5);
-    // The rows a column narrower while the scroll bar is beside them.
-    let full = cols;
-    let cols = if snap.rules.scroll_bars && total_rows > room && cols > 1 {
-        cols - 1
-    } else {
-        cols
-    };
     let rows_from = lines.len();
     for (index, item) in shown {
         let chosen = index == cursor && m.cursor >= 0;
