@@ -236,7 +236,7 @@ impl MissionView for SlackView {
     /// Left while shown, in front or among several views, what it showed
     /// is seen.
     fn closing(&self, m: &Mission) -> Option<crate::mission::mission_view::Then> {
-        if m.came.as_deref() != Some("Slack") && !m.grid_has("slack") {
+        if !m.current().is_some_and(|v| v.id == ID) && !m.grid_has("slack") {
             return None;
         }
         let seen = m.slack_seen();
