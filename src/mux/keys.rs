@@ -1260,7 +1260,7 @@ mod declared {
     #[test]
     fn every_when_names_a_setting_or_a_view() {
         use switchboard_plugin_api::When;
-        let slugs: Vec<String> = crate::mission::ViewId::BUILT_IN
+        let slugs: Vec<String> = crate::mission::ViewId::built_in()
             .iter()
             .map(|v| v.slug())
             .collect();

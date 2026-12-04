@@ -127,7 +127,7 @@ impl View {
 /// plugin's, whose slug follows what it answers, always (opening one gone
 /// shows the tabs).
 pub fn slug_shows(slug: &str) -> bool {
-    ViewId::BUILT_IN
+    ViewId::built_in()
         .iter()
         .find(|v| v.slug() == slug)
         .is_none_or(ViewId::shows)
@@ -139,7 +139,7 @@ pub fn slug_title(slug: &str) -> String {
     if slug == super::grid::TABS {
         return "Tabs".into();
     }
-    ViewId::BUILT_IN
+    ViewId::built_in()
         .iter()
         .find(|v| v.slug() == slug)
         .map_or_else(|| slug.to_string(), |v| v.title().to_string())
@@ -147,29 +147,22 @@ pub fn slug_title(slug: &str) -> String {
 
 /// What M-p says of each view: its "Mission control: <view>" command
 /// (`extras::manifest`'s `mission-<view>`) lists every view here while it shows, so a
-/// view added to `ViewId` is one pick away once it is in `BUILT_IN`. The
-/// Work map is M-j's picker alone, so it is in none.
+/// view added to `mission_view::all` is one pick away. The Work map is
+/// M-j's picker alone, so it is in none.
 impl ViewId {
-    /// Every view but the plugins', in mission control's order.
-    pub const BUILT_IN: &[ViewId] = &[
-        crate::mission::notifications_view::ID,
-        crate::day::calendar_view::ID,
-        crate::mission::reminders::ID,
-        crate::day::slack_view::ID,
-        crate::usage::reopen_view::ID,
-        crate::mission::board_view::PRS,
-        crate::mission::ci_view::ID,
-        crate::mission::landing_view::ID,
-        crate::autopilot::mission_view::ID,
-        #[cfg(feature = "routines")]
-        crate::routines::mission_view::ID,
-        crate::mission::board_view::TICKETS,
-        crate::mission::inbox_view::ID,
-        crate::usage::resources_view::ID,
-        crate::usage::usage_view::ID,
-        super::keys_view::ID,
-        crate::mission::settings_view::ID,
-    ];
+    /// Every view but the plugins' and those only a picker shows
+    /// (`MissionView::in_palette`), in the order `mission_view::all` lists
+    /// them: each has its M-p command.
+    pub fn built_in() -> &'static [ViewId] {
+        static VIEWS: std::sync::LazyLock<Vec<ViewId>> = std::sync::LazyLock::new(|| {
+            super::mission_view::all()
+                .iter()
+                .filter(|v| v.in_palette())
+                .map(|v| v.id())
+                .collect()
+        });
+        &VIEWS
+    }
 
     /// Its title in mission control; a plugin's view by the plugin's name,
     /// since the title it shows can come from what the plugin answers.
@@ -2080,7 +2073,7 @@ mod tests {
 
     #[test]
     fn every_view_says_what_it_is_and_shows_under_its_own_settings() {
-        for id in ViewId::BUILT_IN {
+        for id in ViewId::built_in() {
             assert!(
                 id.about()
                     .starts_with(&format!("Mission control: {}, ", id.title())),
@@ -2096,7 +2089,7 @@ mod tests {
         }
         let off = |off: &'static [&'static str]| move |k: Key| !off.contains(&k.as_str());
         let shown = |on: &dyn Fn(Key) -> bool| -> Vec<&str> {
-            ViewId::BUILT_IN
+            ViewId::built_in()
                 .iter()
                 .filter(|v| v.shows_with(on))
                 .map(|v| v.title())
@@ -2120,8 +2113,8 @@ mod tests {
     fn every_view_with_a_setting_is_one_of_the_built_in_views() {
         for v in crate::usage::habits::VIEWS {
             assert!(
-                ViewId::BUILT_IN.iter().any(|id| id.title() == v.title),
-                "{} is in mission control but not in ViewId::BUILT_IN",
+                ViewId::built_in().iter().any(|id| id.title() == v.title),
+                "{} is in mission control but not in ViewId::built_in",
                 v.title
             );
         }

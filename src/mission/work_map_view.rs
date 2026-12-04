@@ -66,6 +66,11 @@ impl MissionView for WorkMapView {
         (Group::Work, 4)
     }
 
+    /// M-j's picker alone, with no command of its own in M-p.
+    fn in_palette(&self) -> bool {
+        false
+    }
+
     /// Listed only in M-j's picker.
     fn data(&self, s: &mut Server, asking: &Asking<'_>) -> Option<ViewData> {
         asking.picker.then(|| ViewData {

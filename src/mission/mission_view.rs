@@ -125,6 +125,11 @@ pub trait MissionView: Sync {
     fn tags(&self) -> &'static [&'static str];
     /// Its group in the list of views and its place there.
     fn place(&self) -> (Group, u8);
+    /// Whether M-p has a command opening it (`ViewId::built_in`); not for
+    /// a view only a picker shows.
+    fn in_palette(&self) -> bool {
+        true
+    }
     /// What it shows, from what the server already holds; `None` while
     /// it is off.
     fn data(&self, s: &mut Server, asking: &Asking<'_>) -> Option<ViewData>;

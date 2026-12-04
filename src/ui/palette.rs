@@ -574,7 +574,7 @@ mod tests {
             Some(name) => Action::part(&format!("mission-plugin:{name}")),
             None => Action::part(&format!("mission-{}", id.slug())),
         };
-        for id in ViewId::BUILT_IN.iter().copied().filter(|v| v.shows()) {
+        for id in ViewId::built_in().iter().copied().filter(|v| v.shows()) {
             let entry = all.iter().find(|e| e.action == mission(id));
             assert!(entry.is_some(), "no entry for {}", id.title());
             assert!(entry.unwrap().tags.contains("#mission"));
