@@ -322,7 +322,13 @@ fn a_run_that_reaches_for_a_tool_not_allowed_fails_naming_it_until_allowed() {
     wait(&server, "claude resumed there", || {
         starts(&server).len() == runs_so_far + 1
     });
-    assert_eq!(starts(&server).pop().unwrap(), ["--resume", "sess-1"]);
+    // After Switchboard's statusline, passed by `--settings`.
+    let resumed = starts(&server).pop().unwrap();
+    assert!(
+        after(&resumed, "--settings").is_some_and(|s| s.contains("switchboard statusline")),
+        "{resumed:?}"
+    );
+    assert_eq!(resumed[2..], ["--resume", "sess-1"]);
 }
 
 #[test]

@@ -699,7 +699,7 @@ impl StartWork {
             ctx.say(Some(client), &refusal);
             return;
         }
-        let command = worktree::tab_command("claude", "claude", &[]);
+        let command = worktree::claude_tab(&[]);
         if let Some(tab) = self.tab_at_end(ctx, client, dir, command, Opened::Front) {
             self.front(ctx, client, &[tab]);
             // Then what to call it, as new-tab.zsh ended in tab-name.zsh.
@@ -1306,11 +1306,7 @@ impl StartWork {
                         return;
                     }
                 };
-                let command = worktree::tab_command(
-                    "claude \"$@\"",
-                    "claude",
-                    &[format!("/review-pr {number}")],
-                );
+                let command = worktree::claude_tab(&[format!("/review-pr {number}")]);
                 if let Some(tab) = server.tab_at_end(client, &repo, command, Opened::Front)
                     && let Some(t) = server.tab_mut(tab)
                 {
@@ -1864,11 +1860,7 @@ impl StartWork {
                 server.say(Some(client), &refusal);
                 return;
             }
-            let command = worktree::tab_command(
-                "claude \"$@\"",
-                "claude",
-                &[format!("/shape --notes {text}")],
-            );
+            let command = worktree::claude_tab(&[format!("/shape --notes {text}")]);
             let Some(tab) = server.tab_at_end(client, &repo, command, Opened::Front) else {
                 return;
             };

@@ -2055,7 +2055,35 @@ fn program_line(args: &[String], own_exe: &str) -> String {
             _ => arg,
         }
     };
-    let words = std::iter::once(name.clone()).chain(rest.iter().map(short));
+    // Claude's settings given as JSON (Switchboard's statusline among them,
+    // `plugin::settings_args`) left out, so its session shows.
+    // Claude however it runs (its version's name, npm's script under node),
+    // as the agents know it.
+    let is_claude = crate::agent::sessions::is_claude_name(&name, || Some(args.to_vec()));
+    let mut shown: Vec<&String> = Vec::new();
+    let mut words_left = rest.iter();
+    let json = |v: &str| matches!(serde_json::from_str(v), Ok(serde_json::Value::Object(_)));
+    while let Some(arg) = words_left.next() {
+        // After `--`, the prompt's words, shown as they are.
+        if arg == "--" {
+            shown.push(arg);
+            shown.extend(words_left.by_ref());
+            break;
+        }
+        if is_claude && arg == "--settings" {
+            match words_left.next() {
+                Some(v) if json(v) => continue,
+                Some(v) => shown.extend([arg, v]),
+                None => shown.push(arg),
+            }
+            continue;
+        }
+        if is_claude && arg.strip_prefix("--settings=").is_some_and(json) {
+            continue;
+        }
+        shown.push(arg);
+    }
+    let words = std::iter::once(name.clone()).chain(shown.into_iter().map(short));
     draw::cut(&words.collect::<Vec<_>>().join(" "), 60)
 }
 
@@ -2207,6 +2235,62 @@ mod tests {
         let home = crate::paths::home().display().to_string();
         let home = home.trim_end_matches('/');
         assert_eq!(line(&["/usr/local/bin/npm", "run", "dev"]), "npm run dev");
+        // Claude's JSON settings, Switchboard's statusline among them, left
+        // out so its session shows; a settings file's path kept.
+        assert_eq!(
+            line(&[
+                "claude",
+                "--settings",
+                "{\"statusLine\":{}}",
+                "--resume",
+                "ab-1"
+            ]),
+            "claude --resume ab-1"
+        );
+        assert_eq!(
+            line(&["claude", "--settings={\"a\":1}", "--resume", "ab-1"]),
+            "claude --resume ab-1"
+        );
+        assert_eq!(
+            line(&[
+                "node",
+                "/opt/bin/claude",
+                "--settings",
+                "{}",
+                "--resume",
+                "ab-1"
+            ]),
+            "node /opt/bin/claude --resume ab-1"
+        );
+        assert_eq!(
+            line(&[
+                "node",
+                "--no-warnings",
+                "/opt/bin/claude",
+                "--settings",
+                "{}",
+                "-c"
+            ]),
+            "node --no-warnings /opt/bin/claude -c"
+        );
+        assert_eq!(
+            line(&[
+                "node",
+                "/n/@anthropic-ai/claude-code/cli.js",
+                "--settings",
+                "{}",
+                "-c"
+            ]),
+            "node /n/@anthropic-ai/claude-code/cli.js -c"
+        );
+        assert_eq!(
+            line(&["claude", "--settings", "s.json", "-c"]),
+            "claude --settings s.json -c"
+        );
+        assert_eq!(
+            line(&["claude", "--settings", "{team}.json", "--", "--settings={}"]),
+            "claude --settings {team}.json -- --settings={}"
+        );
         assert_eq!(
             line(&["/usr/bin/vim", &format!("{home}/code/a.rs")]),
             "vim ~/code/a.rs"

@@ -220,8 +220,13 @@ fn m_o_lists_a_past_session_and_resumes_it_in_a_new_tab() {
     client.wait_text("Resume it in a new tab");
     client.send(b"\r");
     wait("Claude resumed in a new tab", || {
-        std::fs::read_to_string(server.home.join("claude-ran"))
-            .is_ok_and(|t| t.contains(&format!("{} --resume sess-1", repo.display())))
+        std::fs::read_to_string(server.home.join("claude-ran")).is_ok_and(|t| {
+            // After Switchboard's statusline, passed by `--settings`.
+            t.lines().any(|l| {
+                l.starts_with(&format!("{} --settings ", repo.display()))
+                    && l.ends_with(" --resume sess-1")
+            })
+        })
     });
 }
 
@@ -513,10 +518,13 @@ fn reviewing_a_contributors_pr_lists_forks_prs_and_starts_review_pr_in_the_main_
     client.type_text("\r");
     // The workspace's own background `claude -p` calls (its connectors)
     // write to the same file, so the tab's is one line among them.
-    let ran = format!("{} /review-pr 7", repo.display());
+    // After Switchboard's statusline, passed by `--settings`.
+    let (dir, prompt) = (format!("{} ", repo.display()), " /review-pr 7");
     wait("Claude to run in the main clone", || {
-        std::fs::read_to_string(server.home.join("claude-ran"))
-            .is_ok_and(|t| t.lines().any(|l| l == ran))
+        std::fs::read_to_string(server.home.join("claude-ran")).is_ok_and(|t| {
+            t.lines()
+                .any(|l| l.starts_with(&dir) && l.ends_with(prompt) && l.contains("--settings "))
+        })
     });
     let all = tabs(&server);
     assert_eq!(all.len(), before + 1);
@@ -1090,11 +1098,10 @@ fn shape_a_new_ticket_is_a_text_box_titled_after_the_repository_s_tickets() {
             .is_ok_and(|t| t.contains("first line"))
     });
     let ran = std::fs::read_to_string(server.home.join("claude-ran")).unwrap();
+    // After Switchboard's statusline, passed by `--settings`.
     assert!(
-        ran.starts_with(&format!(
-            "{} /shape --github first line\nsecond line",
-            repo.display()
-        )),
+        ran.starts_with(&format!("{} --settings ", repo.display()))
+            && ran.contains(" /shape --github first line\nsecond line"),
         "{ran}"
     );
     assert!(!ran.contains("--linear"), "{ran}");

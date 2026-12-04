@@ -2383,7 +2383,8 @@ fn the_phone_opens_a_claude_tab_in_a_listed_place_and_refuses_any_other() {
         .to_string();
     assert!(cwd.ends_with("/home/work"), "{cwd}");
     wait_until(&server, "claude typed with the prompt", || {
-        screen(&server, pane).contains("claude 'fix it'")
+        screen(&server, pane).contains("claude --settings '{")
+            && screen(&server, pane).contains("}' 'fix it'")
     });
     assert!(
         server.log().contains("from your phone: tab 4 (")

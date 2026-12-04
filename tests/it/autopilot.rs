@@ -20,13 +20,11 @@ use common::{TempDir, TestClient, TestServer};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(["-c", "commit.gpgsign=false"])
+    // The test's repositories and settings alone: no config, hooks or
+    // repository of the caller's.
+    let out = switchboard::worktree::git_isolated(dir)
         .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_CONFIG")
         .output()
         .unwrap();
     assert!(
@@ -688,12 +686,11 @@ fn a_landed_item_stays_under_landed_once_its_tab_is_yours_and_once_it_is_closed(
     );
 
     // Closed, its landing is listed still, with the commit it landed.
-    let head = Command::new("git")
-        .arg("-C")
-        .arg(&repo)
+    let head = switchboard::worktree::git_isolated(&repo)
         .args(["rev-parse", "--short=7", "HEAD"])
         .output()
         .unwrap();
+    assert!(head.status.success(), "git rev-parse HEAD");
     let landed = format!("landed {}", String::from_utf8_lossy(&head.stdout).trim());
     server.ok(&["kill-tab", "-t", &tab_id]);
     let screen = client.wait_text("✓ closed ");
@@ -871,6 +868,42 @@ fn its_settings_box_saves_what_changed_at_once_and_asks_before_leaving_changes()
     assert_eq!(mode(&server)["paused"], true);
 }
 
+/// What the stand-in claude was last started with, a line an argument.
+fn claude_args(home: &Path) -> String {
+    std::fs::read_to_string(home.join("claude-args")).unwrap_or_default()
+}
+
+/// The settings the stand-in Claude was last given with `--settings`,
+/// checked to be passed once; `Null` for none.
+fn claude_settings(home: &Path) -> Value {
+    let args = claude_args(home);
+    let lines: Vec<&str> = args.lines().collect();
+    let given: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i] == "--settings")
+        .collect();
+    match given.as_slice() {
+        [] => Value::Null,
+        [at] => serde_json::from_str(lines[at + 1]).expect("JSON settings"),
+        _ => panic!("--settings passed more than once: {args}"),
+    }
+}
+
+/// Switchboard's statusline, as `--settings` gives it in a pane.
+fn statusline() -> Value {
+    json!({ "type": "command", "command": "switchboard statusline" })
+}
+
+/// `wt --item <line>` on the note "Work", through its shell function as a
+/// tab runs it, in `repo`, from the pane given (none, outside a pane).
+fn wt(server: &TestServer, notes: &Path, repo: &Path, pane: Option<&str>, more: &[&str]) {
+    let out = wt_output(server, notes, repo, pane, more);
+    assert!(
+        out.status.success(),
+        "wt {more:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// What `wt` gives, as above, succeeding or not.
 fn wt_output(
     server: &TestServer,
@@ -898,9 +931,26 @@ fn wt_output(
         "PATH",
         format!("{}:{path}", server.home.join("bin").display()),
     )
+    // The test's own Claude Code policy, never the computer's.
+    .env(
+        "SWITCHBOARD_CLAUDE_MANAGED_SETTINGS",
+        server.home.join("managed-settings.json"),
+    )
     .env("SWITCHBOARD_STATE_DIR", &server.state)
     .env("NOTES_DIR", notes)
+    // The assets compiled in, never the checkout's, as the test server's.
+    .env("SWITCHBOARD_CHECKOUT", "")
+    .env("SWITCHBOARD_MAIN_CLONE", "")
     .env("GIT_CONFIG_NOSYSTEM", "1")
+    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    // No repository of the caller's, as `git_isolated` leaves out.
+    .env_remove("GIT_CONFIG")
+    .env_remove("GIT_DIR")
+    .env_remove("GIT_WORK_TREE")
+    .env_remove("GIT_INDEX_FILE")
+    .env_remove("GIT_COMMON_DIR")
+    .env_remove("GIT_OBJECT_DIRECTORY")
+    .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
     .env("SWITCHBOARD_FETCH_RETRY_MS", "0")
     .env_remove("SWITCHBOARD")
     .env_remove("SWITCHBOARD_PANE")
@@ -1148,6 +1198,129 @@ fn an_issue_whose_start_failed_three_times_is_skipped_on_this_computer_alone() {
         )),
         "{mode}"
     );
+}
+
+#[test]
+fn wt_and_its_claude_function_start_claude_with_the_statusline_in_a_pane() {
+    let notes = TempDir::new("sbn");
+    std::fs::write(
+        notes.path().join("Work.md"),
+        "# Work\n\n- [ ] One\n- [ ] Two\n- [ ] Three\n- [ ] Four\n- [ ] Five\n- [ ] Six\n",
+    )
+    .unwrap();
+    let server = TestServer::start_with_env(&[("NOTES_DIR", notes.path().to_str().unwrap())]);
+    let config = server.home.join(".config/switchboard");
+    std::fs::create_dir_all(&config).unwrap();
+    let quiet = json!({"notifications": false, "tips": false, "github": false, "linear": false});
+    common::write_settings(&server.home, quiet.clone());
+    Claude::new()
+        .answer("printf '%s\\n' \"$@\" > \"$HOME/claude-args\"")
+        .install(&server.home.join("bin"));
+    let origin = server.home.join("origin.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "--bare"]);
+    let repo = server.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&repo, &["push", "-q", "origin", "main"]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    let repo = repo.canonicalize().unwrap();
+    std::fs::write(
+        config.join("repos.json"),
+        json!({ repo.join(".git").to_str().unwrap(): { "lands": "auto-merge", "tickets": "notes" } })
+            .to_string(),
+    )
+    .unwrap();
+
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let tab = server.list()["sessions"][0]["tabs"][0].clone();
+    let pane = tab["panes"][0]["id"].as_str().unwrap().to_string();
+    // In a pane, Switchboard's statusline in the one `--settings` Claude
+    // Code takes.
+    let just_statusline = json!({ "statusLine": statusline() });
+
+    // `wt` in a pane, and a run outside any pane: none there.
+    wt(&server, notes.path(), &repo, Some(&pane), &["--item", "3"]);
+    assert_eq!(claude_settings(&server.home), just_statusline);
+    assert!(claude_args(&server.home).contains("\nWork on this checklist item"));
+    wt(&server, notes.path(), &repo, None, &["--item", "4"]);
+    assert!(
+        !claude_args(&server.home).contains("--settings"),
+        "none outside a pane"
+    );
+    let mut off = quiet;
+
+    // The `claude` function `wt`'s init defines, started alone in a pane:
+    // the statusline by the flag, merged into a `--settings` of the
+    // start's own given as JSON, since Claude Code takes one, and a
+    // settings file's path left as it is.
+    let claude = |args: &[&str]| {
+        let script = format!(
+            "eval \"$('{}' worktree-from-ticket init bash)\"; claude \"$@\"",
+            common::BIN
+        );
+        let path = std::env::var("PATH").unwrap_or_default();
+        let out = Command::new("bash")
+            .args(["-c", &script, "claude"])
+            .args(args)
+            .current_dir(&repo)
+            .env("HOME", &server.home)
+            .env(
+                "PATH",
+                format!("{}:{path}", server.home.join("bin").display()),
+            )
+            .env(
+                "SWITCHBOARD_CLAUDE_MANAGED_SETTINGS",
+                server.home.join("managed-settings.json"),
+            )
+            .env("SWITCHBOARD_STATE_DIR", &server.state)
+            .env("SWITCHBOARD_CHECKOUT", "")
+            .env("SWITCHBOARD_MAIN_CLONE", "")
+            .env("SWITCHBOARD", server.socket())
+            .env("SWITCHBOARD_PANE", &pane)
+            .env_remove("SWITCHBOARD_SETTINGS")
+            .env_remove("CLAUDE_CODE_PLUGIN_DIRS")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    claude(&["hi"]);
+    assert_eq!(claude_settings(&server.home), just_statusline);
+    assert!(claude_args(&server.home).ends_with("\nhi\n"));
+    claude(&["--settings", "{\"model\":\"haiku\"}", "hi"]);
+    assert_eq!(
+        claude_settings(&server.home),
+        json!({ "model": "haiku", "statusLine": statusline() })
+    );
+    claude(&["--settings={\"model\":\"haiku\"}", "hi"]);
+    assert!(
+        claude_args(&server.home).starts_with("--settings={"),
+        "{}",
+        claude_args(&server.home)
+    );
+    assert!(claude_args(&server.home).contains("switchboard statusline"));
+    claude(&["--settings", "mine.json", "hi"]);
+    assert!(claude_args(&server.home).starts_with("--settings\nmine.json\nhi\n"));
+
+    // With Settings' pane statusline off, the person's own: no flag.
+    off["pane_statusline"] = json!(false);
+    common::write_settings(&server.home, off);
+    claude(&["hi"]);
+    assert_eq!(claude_settings(&server.home), Value::Null);
+    wt(&server, notes.path(), &repo, Some(&pane), &["--item", "3"]);
+    let args = claude_args(&server.home);
+    assert!(args.starts_with("Work on this checklist item"), "{args}");
 }
 
 #[test]

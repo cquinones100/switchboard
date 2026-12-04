@@ -350,16 +350,12 @@ impl Notes {
         title: &str,
     ) {
         let command = if settings::is_on(Key::NOTE_TAB_PROMPT) {
-            worktree::tab_command(
-                "claude \"$@\"",
-                "claude",
-                &[
-                    "--append-system-prompt".into(),
-                    new_tab_context(note, Some(title)),
-                ],
-            )
+            worktree::claude_tab(&[
+                "--append-system-prompt".into(),
+                new_tab_context(note, Some(title)),
+            ])
         } else {
-            worktree::tab_command("claude", "claude", &[])
+            worktree::claude_tab(&[])
         };
         let Some(session) = ctx.clients().get(&client).map(|c| c.session.clone()) else {
             return;

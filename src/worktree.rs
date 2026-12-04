@@ -899,11 +899,9 @@ fn program_of(function: &str) -> &'static str {
 /// What differs by command: `wt` passes `WT_PROMPT` and `WT_NOTE` on as
 /// `--prompt` and `--note`, takes the rest of the cd-file as Claude's
 /// prompt, since an item it carries can run to several lines, and comes
-/// with a `claude` function:
-/// in one of Switchboard's panes, each Claude it starts takes Switchboard's
-/// plugin as it should now (`claude-plugin-dirs`), since a shell open from
-/// before keeps the value its pane started with; only Switchboard's entry
-/// changes, one process a launch, none outside the workspace. `wtb` takes
+/// with the `claude` function (`claude_function`). `wtb` and `wtpr` start
+/// Claude with the settings that function would pass, Switchboard's
+/// statusline, asked of `claude-plugin-dirs` as it asks. `wtb` takes
 /// the cd-file's second line, `--prompt`'s text, as Claude's prompt.
 /// `wtpr` reads exit code 3 as an untrusted PR's worktree, which no shell
 /// or Claude goes into, and starts Claude with WTPR_PROMPT when set
@@ -913,9 +911,18 @@ fn program_of(function: &str) -> &'static str {
 pub fn shell_function(function: &str) -> String {
     let wt = function == "wt";
     let prompt = function != "wtr";
+    // `wtb` and `wtpr` start Claude with the settings `wt`'s `claude`
+    // function would add, asked of the same command while the shell's
+    // plugin directories, which stay as they are, name the plugin.
+    let settings = matches!(function, "wtb" | "wtpr");
     let mut s = format!(
-        "{function}() {{\n  local cdfile rc dir{}\n",
-        if prompt { " prompt" } else { "" }
+        "{function}() {{\n  local cdfile rc dir{}{}\n",
+        if prompt { " prompt" } else { "" },
+        if settings {
+            " switchboard_settings="
+        } else {
+            ""
+        }
     );
     if wt {
         s.push_str(
@@ -941,16 +948,89 @@ pub fn shell_function(function: &str) -> String {
     s.push_str(&format!(
         "  rm -f \"$cdfile\"\n  if [ ! -d \"$dir\" ]; then\n    echo \"{function}: expected a worktree directory, got: $dir\" >&2\n    return 1\n  fi\n  cd \"$dir\" || return 1\n"
     ));
-    s.push_str(&match function {
-        "wt" => format!(
-            "  claude \"$prompt\"\n}}\n\nclaude() {{\n  if [ -n \"${{SWITCHBOARD:-}}\" ]; then\n    local dirs\n    if dirs=$({} 2>/dev/null); then\n      if [ -n \"$dirs\" ]; then export CLAUDE_CODE_PLUGIN_DIRS=\"$dirs\"; else unset CLAUDE_CODE_PLUGIN_DIRS; fi\n    fi\n  fi\n  command claude \"$@\"\n}}",
+    if settings {
+        // Claude's arguments in the function's own "$@", which an empty
+        // list expands to nothing under `set -u` in any bash.
+        s.push_str(&format!(
+            "  if [ -n \"${{SWITCHBOARD:-}}\" ]; then\n    switchboard_settings=$({} --with-settings --as-is 2>/dev/null | sed -n 1p) || switchboard_settings=\n  fi\n  set --\n  if [ -n \"$switchboard_settings\" ]; then\n    set -- --settings \"$switchboard_settings\"\n  fi\n",
             self_command("claude-plugin-dirs")
-        ),
-        "wtb" => "  if [ -n \"$prompt\" ]; then\n    claude -- \"$prompt\"\n  else\n    claude\n  fi\n}".to_string(),
-        "wtpr" => "  if [ -n \"${WTPR_PROMPT:-}\" ]; then claude \"$WTPR_PROMPT\"\n  elif [ -n \"$prompt\" ]; then claude \"$prompt\"\n  else claude; fi\n}".to_string(),
+        ));
+    }
+    s.push_str(&match function {
+        "wt" => "  claude \"$prompt\"\n}".to_string(),
+        "wtb" => "  if [ -n \"$prompt\" ]; then\n    set -- \"$@\" -- \"$prompt\"\n  fi\n  claude \"$@\"\n}".to_string(),
+        "wtpr" => "  if [ -n \"${WTPR_PROMPT:-}\" ]; then set -- \"$@\" \"$WTPR_PROMPT\"\n  elif [ -n \"$prompt\" ]; then set -- \"$@\" \"$prompt\"; fi\n  claude \"$@\"\n}".to_string(),
         _ => format!("  {}\n}}", self_command("claude-here")),
     });
+    if wt {
+        s.push_str("\n\n");
+        s.push_str(&claude_function());
+    }
     s
+}
+
+/// The `claude` function `wt` comes with, so the Claude it starts, and
+/// any other started in its shell, has it: in one
+/// of Switchboard's panes, each Claude it starts takes Switchboard's
+/// plugin as it should now (`claude-plugin-dirs`), since a shell open
+/// from before keeps the value its pane started with, and Switchboard's
+/// statusline by `--settings` (`plugin::pane_settings`, asked of the
+/// same process), merged into the JSON of a `--settings` it is given (a
+/// file's path left as it is), which a managed plugin answering Claude
+/// Code's settings first can't pass over. Claude Code's subcommands get
+/// no flag. Only Switchboard's entry changes; one process a launch, none
+/// outside the workspace.
+fn claude_function() -> String {
+    format!(
+        r#"claude() {{
+  if [ -n "${{SWITCHBOARD:-}}" ]; then
+    local out settings dirs arg given at=0 i=0 eq= next= sub=
+    local -a ask words
+    case ${{1:-}} in
+      {subcommands}) sub=1 ;;
+    esac
+    for arg in "$@"; do
+      i=$((i + 1))
+      if [ -n "$next" ]; then given=$arg; at=$i; break; fi
+      case $arg in
+        --) break ;;
+        --settings) next=1 ;;
+        --settings=*) given=${{arg#--settings=}}; at=$i; eq=1; break ;;
+      esac
+    done
+    ask=(--with-settings)
+    [ "$at" -gt 0 ] && ask+=(--given "$given")
+    if out=$({dirs} "${{ask[@]}}" 2>/dev/null); then
+      settings=${{out%%$'\n'*}}
+      case $out in
+        *$'\n'*) dirs=${{out#*$'\n'}} ;;
+        *) dirs= ;;
+      esac
+      if [ -n "$dirs" ]; then export CLAUDE_CODE_PLUGIN_DIRS="$dirs"; else unset CLAUDE_CODE_PLUGIN_DIRS; fi
+      [ -n "$sub" ] && settings=
+      if [ -n "$settings" ] && [ "$at" -eq 0 ]; then
+        command claude --settings "$settings" "$@"
+        return
+      fi
+      if [ -n "$settings" ]; then
+        words=()
+        i=0
+        for arg in "$@"; do
+          i=$((i + 1))
+          if [ "$i" -ne "$at" ]; then words+=("$arg")
+          elif [ -n "$eq" ]; then words+=("--settings=$settings")
+          else words+=("$settings"); fi
+        done
+        command claude "${{words[@]}}"
+        return
+      fi
+    fi
+  fi
+  command claude "$@"
+}}"#,
+        dirs = self_command("claude-plugin-dirs"),
+        subcommands = crate::setup::plugin::CLAUDE_SUBCOMMANDS.join("|"),
+    )
 }
 
 /// For `<command> init <zsh|bash>`, the one handler every worktree command
@@ -1022,6 +1102,19 @@ pub fn tab_running(program: &str, function: &str, args: &[String]) -> Vec<String
         self_command(program)
     );
     tab_command(&script, function, args)
+}
+
+/// A new tab's command that starts Claude with `args`: as `claude` in
+/// its shell, so a `claude` function of your own still starts it, with
+/// Switchboard's statusline by `--settings` while it is wanted
+/// (`plugin::statusline_wanted`), since a managed plugin answering Claude
+/// Code's settings first can pass the plugin's hook over.
+pub fn claude_tab(args: &[String]) -> Vec<String> {
+    let args = crate::setup::plugin::settings_args(
+        args.to_vec(),
+        crate::setup::plugin::statusline_wanted(),
+    );
+    tab_command("claude \"$@\"", "claude", &args)
 }
 
 /// Whether a tab's command, as `tab_running` builds it, opens a worktree's

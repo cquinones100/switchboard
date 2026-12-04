@@ -342,6 +342,9 @@ fn press_runs_an_action_by_name_and_opens_a_notes_tab() {
     }
     let args = std::fs::read_to_string(&args).unwrap();
     let mut lines = args.lines();
+    // Switchboard's statusline first, by the flag.
+    assert_eq!(lines.next(), Some("--settings"));
+    assert!(lines.next().unwrap().contains("switchboard statusline"));
     assert_eq!(lines.next(), Some("--append-system-prompt"));
     let context = lines.next().unwrap();
     assert!(

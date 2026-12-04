@@ -912,7 +912,10 @@ impl Usage {
             ctx.dirty_tab(tab);
             ctx.name_tab(tab);
         }
-        if let Some(text) = super::closed::resume_line(closing.session.as_deref()) {
+        if let Some(text) = super::closed::resume_line(
+            closing.session.as_deref(),
+            crate::setup::plugin::statusline_wanted,
+        ) {
             ctx.send_later(
                 TYPE_AFTER,
                 Event::to::<Usage>(UsageEvent::Type { pane, text }),
@@ -976,7 +979,9 @@ impl Usage {
         let Some(row) = self.sessions.iter().find(|s| s.id == id).cloned() else {
             return Err("That session isn't in the list any more.".into());
         };
-        let Some(text) = super::closed::resume_line(Some(&row.id)) else {
+        let Some(text) =
+            super::closed::resume_line(Some(&row.id), crate::setup::plugin::statusline_wanted)
+        else {
             return Err("That session can't be resumed.".into());
         };
         // Where Claude finds the conversation: the folder its project is

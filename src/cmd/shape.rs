@@ -137,7 +137,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
     warn_if_behind(&root);
     name_tab(&asked.tab_name);
     match Command::new("claude")
-        .arg(&asked.prompt)
+        .args(crate::setup::plugin::with_pane_settings(vec![
+            asked.prompt.clone(),
+        ]))
         .current_dir(&root)
         .status()
     {

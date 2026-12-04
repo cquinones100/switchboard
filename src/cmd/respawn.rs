@@ -71,12 +71,19 @@ fn usage() -> ExitCode {
 }
 
 /// The command the new pane runs.
-pub fn command_for(program: &str, args: &[String]) -> Vec<String> {
+pub fn command_for(
+    program: &str,
+    args: &[String],
+    statusline: impl FnOnce() -> bool,
+) -> Vec<String> {
     match FUNCTIONS.iter().find(|(f, _)| *f == program) {
         Some((function, defined_by)) => worktree::tab_running(defined_by, function, args),
         None => {
             let mut words = vec![program.to_string()];
             words.extend(args.iter().cloned());
+            // Claude, by any path, with Switchboard's statusline, as every
+            // Claude started in a pane, still run as `"$@"`.
+            let words = crate::setup::plugin::claude_command(words, statusline);
             worktree::tab_command("\"$@\"", program, &words)
         }
     }
@@ -173,7 +180,11 @@ fn respawn(pane: &str, dir: Option<&str>, program: &str, args: &[String]) -> any
         );
     }
     // A server from before `respawn-program`, which checks nothing.
-    let words = server_args(pane, dir, &command_for(program, args));
+    let words = server_args(
+        pane,
+        dir,
+        &command_for(program, args, crate::setup::plugin::statusline_wanted),
+    );
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     socket::ask_ok(&words)?;
     Ok(())
@@ -185,12 +196,18 @@ mod tests {
 
     #[test]
     fn worktree_functions_are_defined_and_anything_else_runs_as_it_is() {
-        let wt = command_for("wt", &["ABC-1".into(), "--prompt".into(), "it's".into()]);
+        let wt = command_for(
+            "wt",
+            &["ABC-1".into(), "--prompt".into(), "it's".into()],
+            || false,
+        );
         let line = &wt[3];
         assert!(line.contains("worktree-from-ticket init"), "{line}");
         assert!(line.contains("wt \"$@\""), "{line}");
         assert_eq!(&wt[4..], ["wt", "ABC-1", "--prompt", "it's"]);
-        let claude = command_for("claude", &["--resume".into(), "abc".into()]);
+        // Without the statusline here, whose JSON comes from the asset
+        // (`plugin::claude_command`'s own test gives it).
+        let claude = command_for("claude", &["--resume".into(), "abc".into()], || false);
         assert!(claude[3].starts_with("\"$@\"; exec "), "{}", claude[3]);
         assert_eq!(&claude[4..], ["claude", "claude", "--resume", "abc"]);
     }
