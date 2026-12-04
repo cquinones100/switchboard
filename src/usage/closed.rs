@@ -365,11 +365,13 @@ pub fn removed(state: &Path) -> HashMap<String, i64> {
 
 /// What to type into a reopened tab's shell: `claude --resume <session>`,
 /// so the shell and its PATH are there once Claude ends, as the daemon's
-/// `zsh -i -c 'claude --resume …; exec zsh -i'` did.
-pub fn resume_line(session: Option<&str>) -> Option<String> {
+/// `zsh -i -c 'claude --resume …; exec zsh -i'` did; with Switchboard's
+/// statusline by `--settings` when `statusline` says so, asked only for a
+/// session to resume (`plugin::typed_resume`).
+pub fn resume_line(session: Option<&str>, statusline: impl FnOnce() -> bool) -> Option<String> {
     let s = session?;
     (!s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-        .then(|| format!("claude --resume {s}\r"))
+        .then(|| format!("{}\r", crate::setup::plugin::typed_resume(s, statusline())))
 }
 
 #[cfg(test)]
@@ -449,10 +451,10 @@ mod tests {
             "each conversation, two in one directory included, and not the tool's tab"
         );
         assert_eq!(
-            resume_line(listed[1].1.session.as_deref()).as_deref(),
+            resume_line(listed[1].1.session.as_deref(), || false).as_deref(),
             Some("claude --resume 1234-abcd\r")
         );
-        assert_eq!(resume_line(listed[0].1.session.as_deref()), None);
+        assert_eq!(resume_line(listed[0].1.session.as_deref(), || false), None);
         assert_eq!(
             names(closed.listed(&state, &[open("/work/scratch", None)])),
             vec!["ABC-1: Feat", "ABC-1 older"],

@@ -127,9 +127,15 @@ impl Coordinator {
         self.note = note_title();
         let note = super::note_file(&notes, &self.note);
         let written = std::fs::create_dir_all(super::posts_dir()).and_then(|()| {
-            let text =
-                serde_json::to_string_pretty(&super::permissions(&note, &super::posts_dir()))
-                    .unwrap_or_default();
+            let mut permissions = super::permissions(&note, &super::posts_dir());
+            // Switchboard's statusline too, as every Claude it starts in a
+            // pane gets it (`plugin::pane_settings`), since its `--settings`
+            // file is the one Claude Code takes.
+            let ours = crate::setup::claude_settings::ours()["statusLine"].clone();
+            if ours.is_object() && crate::setup::plugin::statusline_wanted() {
+                permissions["statusLine"] = ours;
+            }
+            let text = serde_json::to_string_pretty(&permissions).unwrap_or_default();
             util::write_atomic(super::settings_file(), text.as_bytes())
         });
         if let Err(e) = written {

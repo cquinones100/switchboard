@@ -434,10 +434,12 @@ fn restored_opts(
     opts
 }
 
-/// What to type into a restored pane's shell, if anything.
-fn command_line(pane: &SavedPane) -> Option<String> {
+/// What to type into a restored pane's shell, if anything; Claude's with
+/// Switchboard's statusline by `--settings` when `statusline` says so,
+/// asked only for Claude (`plugin::typed_resume`).
+fn command_line(pane: &SavedPane, statusline: impl FnOnce() -> bool) -> Option<String> {
     if let Some(id) = pane.claude.as_deref().filter(|id| safe_id(id)) {
-        return Some(format!("claude --resume {id}"));
+        return Some(crate::setup::plugin::typed_resume(id, statusline()));
     }
     let argv = pane.command.as_ref()?;
     let name = program_name(argv.first()?);
@@ -1150,6 +1152,9 @@ impl Persist {
         let mut feeds: Vec<(PaneId, String)> = Vec::new();
         let mut typing = Vec::new();
         let mut expect = HashMap::new();
+        // Asked once, and only when a pane comes back to Claude.
+        let mut statusline = None;
+        let mut wanted = || *statusline.get_or_insert_with(crate::setup::plugin::statusline_wanted);
         for ss in saved.sessions {
             if ss.name.is_empty() {
                 continue;
@@ -1171,7 +1176,7 @@ impl Persist {
                 };
                 tabs.push(id);
                 for pane in restored {
-                    if let Some(line) = command_line(&pane) {
+                    if let Some(line) = command_line(&pane, &mut wanted) {
                         typing.push((pane.id, line));
                         expect.insert(
                             pane.id,
@@ -1354,7 +1359,7 @@ fn restore_tab(
             // the PR view (its checks among them) and the ticket view follow,
             // whichever build saved them.
             let program = pane.command.as_ref().and_then(|a| a.get(1));
-            let relaunched = command_line(pane).is_some() && pane.claude.is_none();
+            let relaunched = command_line(pane, || false).is_some() && pane.claude.is_none();
             let view_again = relaunched && program.is_some_and(|c| c == "ticket-view");
             let pr_again = relaunched && program.is_some_and(|c| c == "pr-view");
             slot.opts = pane
@@ -1846,30 +1851,34 @@ mod tests {
     fn claude_and_safe_programs_are_typed_again_and_nothing_else() {
         let tabs = &sample().sessions[0].tabs;
         assert_eq!(
-            command_line(&tabs[1].panes[0]).as_deref(),
+            command_line(&tabs[1].panes[0], || false).as_deref(),
             Some("claude --resume 0b8c-41aa")
         );
         assert_eq!(
-            command_line(&tabs[1].panes[1]).as_deref(),
+            command_line(&tabs[1].panes[1], || false).as_deref(),
             Some("nvim 'my file.rs'")
         );
-        assert_eq!(command_line(&tabs[0].panes[0]), None);
+        assert_eq!(command_line(&tabs[0].panes[0], || false), None);
         let build = SavedPane {
             command: Some(vec!["make".into(), "deploy".into()]),
             ..SavedPane::new(PaneId(0))
         };
-        assert_eq!(command_line(&build), None, "a command isn't run again");
+        assert_eq!(
+            command_line(&build, || false),
+            None,
+            "a command isn't run again"
+        );
         let odd = SavedPane {
             claude: Some("x; rm -rf ~".into()),
             ..SavedPane::new(PaneId(0))
         };
-        assert_eq!(command_line(&odd), None);
+        assert_eq!(command_line(&odd, || false), None);
         let path = SavedPane {
             command: Some(vec!["/usr/bin/less".into(), "it's".into()]),
             ..SavedPane::new(PaneId(0))
         };
         assert_eq!(
-            command_line(&path).as_deref(),
+            command_line(&path, || false).as_deref(),
             Some(r"/usr/bin/less 'it'\''s'")
         );
         let notes = SavedPane {
@@ -1880,14 +1889,18 @@ mod tests {
             ..SavedPane::new(PaneId(0))
         };
         assert_eq!(
-            command_line(&notes).as_deref(),
+            command_line(&notes, || false).as_deref(),
             Some("/home/jo/.local/bin/switchboard notes")
         );
         let other = SavedPane {
             command: Some(vec!["switchboard".into(), "wt".into(), "feature".into()]),
             ..SavedPane::new(PaneId(0))
         };
-        assert_eq!(command_line(&other), None, "only Notes of the binary's own");
+        assert_eq!(
+            command_line(&other, || false),
+            None,
+            "only Notes of the binary's own"
+        );
     }
 
     #[test]
@@ -1909,7 +1922,7 @@ mod tests {
             ..SavedPane::new(PaneId(0))
         };
         assert_eq!(
-            command_line(&pr).as_deref(),
+            command_line(&pr, || false).as_deref(),
             Some("exec /home/jo/.local/bin/switchboard pr-view /home/jo/work")
         );
         let ticket = SavedPane {
@@ -1922,7 +1935,7 @@ mod tests {
             ..SavedPane::new(PaneId(0))
         };
         assert_eq!(
-            command_line(&ticket).as_deref(),
+            command_line(&ticket, || false).as_deref(),
             Some("exec switchboard ticket-view --ticket 'acme/widgets#12'")
         );
     }

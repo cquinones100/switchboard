@@ -458,13 +458,19 @@ pub fn shell_quote(text: &str) -> String {
 }
 
 /// The line typed into a new tab's shell to start Claude with `prompt`,
-/// so the shell stays once Claude exits; Claude alone with none.
-pub fn claude_line(prompt: &str) -> String {
-    if prompt.trim().is_empty() {
-        "claude".into()
-    } else {
-        format!("claude {}", shell_quote(prompt.trim()))
+/// so the shell stays once Claude exits; Claude alone with none. With
+/// `settings` (Switchboard's statusline, `plugin::with_statusline`), passed
+/// by `--settings`, since the shell's rc may not define the `claude`
+/// function that would add it.
+pub fn claude_line(prompt: &str, settings: Option<&str>) -> String {
+    let mut line = "claude".to_string();
+    if let Some(settings) = settings {
+        line.push_str(&format!(" --settings {}", shell_quote(settings)));
     }
+    if !prompt.trim().is_empty() {
+        line.push_str(&format!(" {}", shell_quote(prompt.trim())));
+    }
+    line
 }
 
 #[cfg(test)]
@@ -500,11 +506,18 @@ mod tests {
     #[test]
     fn a_prompt_is_quoted_on_one_line_without_control_characters() {
         assert_eq!(
-            claude_line("fix the 'login'\n  bug"),
+            claude_line("fix the 'login'\n  bug", None),
             "claude 'fix the '\\''login'\\'' bug'"
         );
-        assert_eq!(claude_line("fix\u{1b}[201~ it\r"), "claude 'fix[201~ it'");
-        assert_eq!(claude_line("  "), "claude");
+        assert_eq!(
+            claude_line("fix\u{1b}[201~ it\r", None),
+            "claude 'fix[201~ it'"
+        );
+        assert_eq!(claude_line("  ", None), "claude");
+        assert_eq!(
+            claude_line("hi", Some(r#"{"statusLine":{}}"#)),
+            r#"claude --settings '{"statusLine":{}}' 'hi'"#
+        );
     }
 
     #[test]

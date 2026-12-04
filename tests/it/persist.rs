@@ -36,9 +36,12 @@ fn tabs_panes_names_options_and_screens_come_back() {
     let mut server = TestServer::start();
     let proj = server.home.join("proj");
     std::fs::create_dir_all(&proj).unwrap();
-    // A stand-in for Claude, so the test never starts the real one.
+    // A stand-in for Claude, so the test never starts the real one; it
+    // says whether it was given Switchboard's statusline by `--settings`.
     Claude::new()
-        .answer("echo \"resumed $*\"")
+        .answer(
+            "case \"$1 $2\" in '--settings '*'switchboard statusline'*) shift 2; echo \"resumed with the statusline $*\" ;; *) echo \"resumed $*\" ;; esac",
+        )
         .install(&server.home.join("bin"));
 
     let mut client = server.attach(100, 30);
@@ -137,7 +140,7 @@ fn tabs_panes_names_options_and_screens_come_back() {
     server.ok(&["select-tab", "-t", "@1"]);
     client.wait_text("marker-42");
     server.ok(&["select-tab", "-t", "@3"]);
-    client.wait_text("resumed --resume sess-abc");
+    client.wait_text("resumed with the statusline --resume sess-abc");
 }
 
 #[test]

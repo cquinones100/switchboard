@@ -1002,11 +1002,7 @@ impl Routines {
         let Some(name) = ctx.clients().get(&client).map(|c| c.session.clone()) else {
             return;
         };
-        let command = worktree::tab_command(
-            "claude \"$@\"",
-            "claude",
-            &["--resume".to_string(), session],
-        );
+        let command = worktree::claude_tab(&["--resume".to_string(), session]);
         match ctx.new_tab(
             &name,
             Some(PathBuf::from(&r.dir)),

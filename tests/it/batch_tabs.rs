@@ -128,9 +128,10 @@ fn shape_batch_runs_shape_in_a_tab_per_item_which_names_it_and_starts_claude_the
     let pane = first_pane(&server);
     let repo = repo(&server);
     let args_file = server.home.join("claude-args");
+    // It records whether Switchboard's statusline came first, by `--settings`.
     Claude::new()
         .answer(&format!(
-            "printf '%s|%s\\n' \"$PWD\" \"$*\" >> {}",
+            "s=; if [ \"$1\" = --settings ]; then s=statusline; shift 2; fi; printf '%s|%s|%s\\n' \"$PWD\" \"$s\" \"$*\" >> {}",
             sh_quote(&args_file.to_string_lossy())
         ))
         .install(&server.home.join("bin"));
@@ -166,9 +167,12 @@ fn shape_batch_runs_shape_in_a_tab_per_item_which_names_it_and_starts_claude_the
     assert_eq!(
         lines,
         vec![
-            format!("{}|/shape --linear ABC-7 --continue", at.display()),
             format!(
-                "{}|/shape --linear results load slowly, sometimes",
+                "{}|statusline|/shape --linear ABC-7 --continue",
+                at.display()
+            ),
+            format!(
+                "{}|statusline|/shape --linear results load slowly, sometimes",
                 at.display()
             ),
         ],

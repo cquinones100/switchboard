@@ -540,6 +540,9 @@ pub(crate) fn hand_over(
     if !prompt.is_empty() {
         args.extend(["--".to_string(), prompt.to_string()]);
     }
+    // With Switchboard's statusline, so a managed plugin answering Claude
+    // Code's settings first can't pass it over.
+    let args = crate::setup::plugin::with_pane_settings(args);
     Ok(worktree::run_in("claude", &args, path))
 }
 

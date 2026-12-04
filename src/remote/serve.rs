@@ -579,7 +579,12 @@ impl Remote {
             ctx,
             &["set", "-t", &tab, super::protocol::CLAUDE_PANE, &pane],
         )?;
-        let line = places::claude_line(prompt);
+        // Switchboard's statusline by the flag, as every Claude started in a
+        // pane gets it (`plugin::pane_settings`).
+        let settings = crate::setup::plugin::statusline_wanted()
+            .then(|| crate::setup::plugin::with_statusline(None))
+            .flatten();
+        let line = places::claude_line(prompt, settings.as_deref());
         ask(ctx, &["send-keys", "-l", "-t", &pane, "--", &line])?;
         ask(ctx, &["send-keys", "-t", &pane, "Enter"])?;
         Ok((tab, pane))

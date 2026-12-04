@@ -28,7 +28,10 @@
 //!   so the sessions that load the plugin draw Switchboard's statusline,
 //!   every other Claude yours, and no file changes; Settings'
 //!   `pane_statusline` off, which it asks `switchboard setting` for, has it
-//!   leave the statusline alone.
+//!   leave the statusline alone. A Claude Switchboard starts in a pane is
+//!   given the same statusline by `--settings` besides (`pane_settings`),
+//!   since a managed plugin answering the settings first can pass the
+//!   hook over, and the hook leaves settings that already hold it alone.
 //! - `hooks/permissions.js`: the permissions (src/setup/permissions.rs),
 //!   whose `tool.check` hook allows the few of the asset's `switchboard`
 //!   commands Switchboard's instructions run on any turn and refuses what
@@ -209,7 +212,8 @@ pub fn manifest() -> Value {
 /// `hooks/statusline.js`: the module that layers the asset's statusline
 /// over the settings Claude Code merged from its files, read after every
 /// hook beneath it has answered (`next`). A read of one file as it stands
-/// (`e.source`) is left as it came, so it is the file's own.
+/// (`e.source`) is left as it came, so it is the file's own, and so are
+/// settings that already hold it, from `pane_settings`' flag.
 pub fn statusline_module() -> String {
     let statusline = super::claude_settings::ours()["statusLine"].clone();
     format!(
@@ -239,6 +243,11 @@ export function register(on) {{
   on('settings.read', async ($, e, next) => {{
     const read = await next(e);
     if (e.source || !read || !('value' in read)) return read;
+    // A Claude Switchboard started in a pane has it already, from its
+    // `--settings` (`pane_settings` in src/setup/plugin.rs), so it is drawn
+    // once and no process is started to ask.
+    if (!statusLine) return read;
+    if (read.value?.statusLine?.command === statusLine.command) return read;
     if (!(await wanted($))) return read;
     return {{ value: {{ ...read.value, statusLine }} }};
   }});
@@ -246,6 +255,183 @@ export function register(on) {{
 ",
         serde_json::to_string(&statusline).unwrap_or_else(|_| "null".into())
     )
+}
+
+/// The settings a Claude Switchboard starts in one of its panes is given
+/// with `--settings`: `given` (Claude Code takes one such flag, so a start
+/// passing its own, as `wt`'s, has the statusline merged into it) with the
+/// asset's statusline, while Settings' `pane_statusline` is on. The flag
+/// reaches Claude whatever plugin answers its settings first, which a
+/// managed one (Claude Code's `cc-plugin-sec-default`) may do, passing
+/// `settings.read` on past the plugin's hook; the hook stays for a Claude
+/// started some other way. Outside a pane, or with the setting off,
+/// `given` as it came.
+pub fn pane_settings(given: Option<String>) -> Option<String> {
+    let wanted = crate::mux::socket::in_pane() && statusline_wanted();
+    if !wanted {
+        return given;
+    }
+    with_statusline(given)
+}
+
+/// Whether a Claude in a pane is given Switchboard's statusline: Settings'
+/// `pane_statusline`, as the plugin's hook reads it, where the panes load
+/// the plugin (`blocked::panes_load_plugin`, the managed settings' small
+/// file, as the server decides for every pane it starts), so a Claude that
+/// loads no plugin keeps your own; `claude-plugin-dirs`, which also
+/// withholds the plugin for an earlier version's hooks, asks that itself.
+pub fn statusline_wanted() -> bool {
+    crate::settings::is_on(crate::settings::Key::PANE_STATUSLINE)
+        && super::blocked::panes_load_plugin()
+}
+
+/// `given` (Claude Code's settings as JSON, `None` for none) with the
+/// asset's statusline in it; settings that aren't a JSON object (a file's
+/// path) as they came.
+pub fn with_statusline(given: Option<String>) -> Option<String> {
+    // An asset with no statusline (a checkout's, being edited) adds none.
+    let ours = super::claude_settings::ours()["statusLine"].clone();
+    if !ours.is_object() {
+        return given;
+    }
+    let mut settings = match given {
+        None => json!({}),
+        Some(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(value @ Value::Object(_)) => value,
+            _ => return Some(text),
+        },
+    };
+    settings["statusLine"] = ours;
+    Some(settings.to_string())
+}
+
+/// `args` for a Claude started in a pane, with `pane_settings` in their
+/// one `--settings`: merged into the one they pass, else a flag of its own
+/// before them.
+pub fn with_pane_settings(args: Vec<String>) -> Vec<String> {
+    // A command of its own, off the server's task, so it reads ~/.claude
+    // for an earlier version's hooks as `claude-plugin-dirs` does.
+    let wanted = crate::mux::socket::in_pane()
+        && statusline_wanted()
+        && names_plugin_now()
+        && !super::claude_settings::has_hooks();
+    settings_args(args, wanted)
+}
+
+/// Whether `CLAUDE_CODE_PLUGIN_DIRS` as this process has it names
+/// Switchboard's plugin: a start that keeps the shell's directories, as a
+/// command run in a pane does, passes the statusline only then, so a shell
+/// whose rc took the plugin out gets none of it.
+pub fn names_plugin_now() -> bool {
+    names_plugin(
+        std::env::var(ENV).ok().as_deref(),
+        &crate::paths::plugin_dir(),
+        &crate::paths::home(),
+    )
+}
+
+/// Whether `current`, the variable's value, names `plugin`.
+pub fn names_plugin(current: Option<&str>, plugin: &Path, home: &Path) -> bool {
+    current
+        .unwrap_or_default()
+        .split(':')
+        .any(|p| !p.is_empty() && names(p, plugin, home))
+}
+
+/// Claude Code's subcommands, which start no session of the kind that
+/// draws a statusline: a start whose first argument is one is left as it
+/// came (`settings_args`, and the `claude` function `wt`'s init prints).
+pub const CLAUDE_SUBCOMMANDS: &[&str] = &[
+    "agents",
+    "attach",
+    "auth",
+    "auto-mode",
+    "doctor",
+    "gateway",
+    "import",
+    "install",
+    "logs",
+    "mcp",
+    "plugin",
+    "plugins",
+    "purge",
+    "respawn",
+    "rm",
+    "setup-token",
+    "stop",
+    "kill",
+    "ultrareview",
+    "update",
+    "upgrade",
+];
+
+/// `args` with the statusline merged into their `--settings` (or one put
+/// first) when `wanted`; as they came otherwise. A settings file's path
+/// is passed as it came (`with_statusline`): read into the arguments, the
+/// file's values would show in the process list, and a large one could
+/// pass the system's limit on one argument.
+pub fn settings_args(mut args: Vec<String>, wanted: bool) -> Vec<String> {
+    let subcommand = args
+        .first()
+        .is_some_and(|a| CLAUDE_SUBCOMMANDS.contains(&a.as_str()));
+    if !wanted || subcommand {
+        return args;
+    }
+    let given = |text: String| with_statusline(Some(text));
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let at = args[..end]
+        .iter()
+        .position(|a| a == "--settings" || a.starts_with("--settings="));
+    match at {
+        Some(i) if args[i] == "--settings" => {
+            if i + 1 < end {
+                let text = std::mem::take(&mut args[i + 1]);
+                args[i + 1] = given(text).unwrap_or_default();
+            }
+        }
+        Some(i) => {
+            let text = args[i]["--settings=".len()..].to_string();
+            let merged = given(text).unwrap_or_default();
+            args[i] = format!("--settings={merged}");
+        }
+        None => {
+            if let Some(settings) = with_statusline(None) {
+                args.splice(0..0, ["--settings".to_string(), settings]);
+            }
+        }
+    }
+    args
+}
+
+/// `command` with the statusline in its `--settings` when its program is
+/// `claude` and `statusline` (`statusline_wanted`, asked only then):
+/// a Claude a command opens a tab or a split on, or respawns a pane with,
+/// as `new-tab`, `split` and `respawn-pane` do.
+pub fn claude_command(mut command: Vec<String>, statusline: impl FnOnce() -> bool) -> Vec<String> {
+    let is_claude = command
+        .first()
+        .and_then(|p| Path::new(p).file_name())
+        .is_some_and(|n| n == "claude");
+    if !is_claude {
+        return command;
+    }
+    let rest = command.split_off(1);
+    command.extend(settings_args(rest, statusline()));
+    command
+}
+
+/// `claude --resume <id>` as typed into a restored or reopened pane's
+/// shell, with Switchboard's statusline by `--settings` when `statusline`
+/// (`statusline_wanted`, asked by the caller), since that shell may define
+/// no `claude` function to add it.
+pub fn typed_resume(id: &str, statusline: bool) -> String {
+    match statusline.then(|| with_statusline(None)).flatten() {
+        Some(settings) => format!(
+            "claude --settings {} --resume {id}",
+            crate::worktree::shell_quote(&settings)
+        ),
+        None => format!("claude --resume {id}"),
+    }
 }
 
 /// Every file of the plugin, by its path within it, plugin.json last.
@@ -616,6 +802,25 @@ mod tests {
     }
 
     #[test]
+    fn the_variable_names_the_plugin_by_its_path_or_from_the_home() {
+        let home = Path::new("/h");
+        let plugin = Path::new("/h/.local/share/switchboard/claude/plugin");
+        assert!(names_plugin(
+            Some("/a:/h/.local/share/switchboard/claude/plugin"),
+            plugin,
+            home
+        ));
+        assert!(names_plugin(
+            Some("~/.local/share/switchboard/claude/plugin"),
+            plugin,
+            home
+        ));
+        assert!(!names_plugin(Some("/a:/b"), plugin, home));
+        assert!(!names_plugin(Some(""), plugin, home));
+        assert!(!names_plugin(None, plugin, home));
+    }
+
+    #[test]
     fn a_tool_call_hook_of_the_asset_s_own_besides_switchboard_s_stays() {
         let mut events = json!({
             "PreToolUse": [
@@ -859,5 +1064,129 @@ mod tests {
         assert!(claude_version("2.1.279 (Claude Code)").unwrap() < CLAUDE_VERSION);
         assert_eq!(claude_version(""), None);
         assert_eq!(claude_version("Claude Code"), None);
+    }
+
+    #[test]
+    fn a_start_s_own_settings_flag_takes_the_statusline_and_none_gets_one() {
+        let v = |s: &[&str]| s.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let ours = with_statusline(None).unwrap();
+        assert_eq!(
+            settings_args(v(&["--resume", "x"]), true),
+            v(&["--settings", &ours, "--resume", "x"])
+        );
+        assert_eq!(
+            settings_args(v(&["--resume", "x"]), false),
+            v(&["--resume", "x"])
+        );
+        let merged = with_statusline(Some(r#"{"model":"haiku"}"#.into())).unwrap();
+        assert_eq!(
+            settings_args(v(&["--settings", r#"{"model":"haiku"}"#]), true),
+            v(&["--settings", &merged])
+        );
+        assert_eq!(
+            settings_args(v(&[r#"--settings={"model":"haiku"}"#]), true),
+            v(&[&format!("--settings={merged}")])
+        );
+        // After `--`, an argument of the prompt's.
+        assert_eq!(
+            settings_args(v(&["--", "--settings"]), true),
+            v(&["--settings", &ours, "--", "--settings"])
+        );
+        // A file's path, as it came.
+        assert_eq!(
+            settings_args(v(&["--settings", "s.json"]), true),
+            v(&["--settings", "s.json"])
+        );
+        assert_eq!(
+            claude_command(v(&["/bin/claude", "-c"]), || true),
+            v(&["/bin/claude", "--settings", &ours, "-c"])
+        );
+        assert_eq!(claude_command(v(&["vim", "x"]), || true), v(&["vim", "x"]));
+        // A subcommand, which starts no session, as it came.
+        assert_eq!(
+            claude_command(v(&["claude", "mcp", "list"]), || true),
+            v(&["claude", "mcp", "list"])
+        );
+        assert_eq!(typed_resume("ab-1", false), "claude --resume ab-1");
+        assert!(typed_resume("ab-1", true).starts_with("claude --settings '{"));
+        assert!(typed_resume("ab-1", true).ends_with("}' --resume ab-1"));
+    }
+
+    #[test]
+    fn the_flag_s_settings_carry_the_statusline_merged_into_a_start_s_own() {
+        let statusline = json!({ "type": "command", "command": "switchboard statusline" });
+        let parsed = |s: Option<String>| serde_json::from_str::<Value>(&s.unwrap()).unwrap();
+        assert_eq!(
+            parsed(with_statusline(None)),
+            json!({ "statusLine": statusline })
+        );
+        assert_eq!(
+            parsed(with_statusline(Some(
+                r#"{"permissions":{"allow":["Bash(x)"]}}"#.into()
+            ))),
+            json!({ "permissions": { "allow": ["Bash(x)"] }, "statusLine": statusline })
+        );
+        // A file's path is left as it came.
+        assert_eq!(
+            with_statusline(Some("/tmp/s.json".into())).as_deref(),
+            Some("/tmp/s.json")
+        );
+    }
+
+    /// Runs the statusline module's `settings.read` hook with node over
+    /// `merged`, the settings the hooks beneath it answered, and gives what
+    /// it answers and whether it asked `switchboard setting`; `None` with no
+    /// node.
+    fn run_statusline_hook(merged: Value) -> Option<(Value, bool)> {
+        let dir = temp("statusline-hook");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("statusline.mjs"), statusline_module()).unwrap();
+        let driver = format!(
+            "import {{ register }} from './statusline.mjs';
+let hook; register((_, h) => {{ hook = h; }});
+let asked = false;
+const $ = {{ process: {{ run: async () => {{ asked = true; return {{ exitCode: 0, stdout: 'on\\n' }}; }} }} }};
+const read = await hook($, {{}}, async () => ({{ value: {merged} }}));
+console.log(JSON.stringify({{ read, asked }}));"
+        );
+        fs::write(dir.join("driver.mjs"), driver).unwrap();
+        let out = match std::process::Command::new("node")
+            .arg(dir.join("driver.mjs"))
+            .output()
+        {
+            Ok(out) => out,
+            Err(_) => {
+                eprintln!("skipped: no node");
+                return None;
+            }
+        };
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        Some((
+            answer["read"]["value"].clone(),
+            answer["asked"] == json!(true),
+        ))
+    }
+
+    #[test]
+    fn the_statusline_hook_leaves_settings_that_already_hold_it_alone() {
+        let ours = super::super::claude_settings::ours()["statusLine"].clone();
+        // From the flag: left as it came, and nothing asked.
+        let flagged = json!({ "model": "haiku", "statusLine": ours });
+        let Some((read, asked)) = run_statusline_hook(flagged.clone()) else {
+            return;
+        };
+        assert_eq!(read, flagged);
+        assert!(!asked);
+        // A statusline of yours: Switchboard's over it, as before.
+        let yours = json!({ "statusLine": { "type": "command", "command": "mine" } });
+        let (read, asked) = run_statusline_hook(yours).unwrap();
+        assert_eq!(read, json!({ "statusLine": ours }));
+        assert!(asked);
     }
 }

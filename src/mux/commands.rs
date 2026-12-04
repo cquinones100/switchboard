@@ -1094,7 +1094,14 @@ impl Server {
             .value('c')
             .map(|d| resolve(cwd, d))
             .unwrap_or_else(|| cwd.to_path_buf());
-        let command = (!a.rest.is_empty()).then(|| a.rest.clone());
+        // Claude with Switchboard's statusline, as every Claude started in
+        // a pane (`plugin::claude_command`).
+        let command = (!a.rest.is_empty()).then(|| {
+            crate::setup::plugin::claude_command(
+                a.rest.clone(),
+                crate::setup::plugin::statusline_wanted,
+            )
+        });
         let (tab, pane) = self
             .new_tab(
                 &session,
@@ -1167,7 +1174,12 @@ impl Server {
                     .map_err(|_| format!("-p {p} isn't a percentage"))
             })
             .transpose()?;
-        let command = (!a.rest.is_empty()).then(|| a.rest.clone());
+        let command = (!a.rest.is_empty()).then(|| {
+            crate::setup::plugin::claude_command(
+                a.rest.clone(),
+                crate::setup::plugin::statusline_wanted,
+            )
+        });
         let pane = self
             .split(target, side, dir, command, percent, a.has('d'))
             .map_err(|e| format!("{e:#}"))?;
@@ -1183,7 +1195,12 @@ impl Server {
         let a = Args::parse(rest, "tc")?;
         let pane = self.pane_from(&a, caller)?;
         let dir = a.value('c').map(|d| resolve(cwd, d));
-        let command = (!a.rest.is_empty()).then(|| a.rest.clone());
+        let command = (!a.rest.is_empty()).then(|| {
+            crate::setup::plugin::claude_command(
+                a.rest.clone(),
+                crate::setup::plugin::statusline_wanted,
+            )
+        });
         self.respawn_pane(pane, dir, command, a.has('k'))
             .map_err(|e| format!("{e:#}"))?;
         Ok(Reply::ok(""))
@@ -1204,7 +1221,11 @@ impl Server {
         let pane = self.pane_from(&a, caller)?;
         let dir = a.value('c').map(|d| resolve(cwd, d));
         let (program, args) = a.rest.split_first().ok_or("respawn: which program?")?;
-        let command = crate::cmd::respawn::command_for(program, args);
+        let command = crate::cmd::respawn::command_for(
+            program,
+            args,
+            crate::setup::plugin::statusline_wanted,
+        );
         self.respawn_pane(pane, dir, Some(command), true)
             .map_err(|e| format!("{e:#}"))?;
         Ok(Reply::ok(""))

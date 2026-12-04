@@ -574,10 +574,10 @@ pub fn main(args: Vec<String>) -> ExitCode {
             format!(" in {}", printable(&session.cwd))
         }
     ));
+    let mut claude_args = vec!["--resume".to_string(), session.id.clone()];
+    claude_args.extend(args.iter().cloned());
     let child = Command::new("claude")
-        .arg("--resume")
-        .arg(&session.id)
-        .args(&args)
+        .args(crate::setup::plugin::with_pane_settings(claude_args))
         .current_dir(&session.cwd)
         .spawn();
     let mut child = match child {
