@@ -1671,12 +1671,9 @@ impl App {
         };
         let teller = self.teller.clone();
         let tx = self.tx.clone();
-        let top = change.top.clone();
+        // The teller looks for a merge left unresolved before it asks,
+        // after a story already kept is found.
         std::thread::spawn(move || {
-            if git::unmerged(&top) {
-                let _ = tx.send(Msg::Heard(id, Heard::Untold(tell::CONFLICT.into())));
-                return;
-            }
             teller.tell(&asked, &|heard| {
                 let _ = tx.send(Msg::Heard(id, heard));
             });

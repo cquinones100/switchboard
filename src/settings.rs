@@ -1045,10 +1045,14 @@ pub fn migrate_synced(clone: &std::path::Path) -> Result<()> {
     if synced == local_settings_file() {
         return Ok(());
     }
-    // A link in the clone never leads a read or a write out of it: where
-    // the file really is must be inside the clone.
-    let inside = match (fs::canonicalize(&synced), fs::canonicalize(clone)) {
-        (Ok(real), Ok(top)) => real.starts_with(top),
+    // A link never leads a read or a write out of what the sync commits:
+    // where the file really is must be inside the clone and inside the
+    // folder of it the sync takes your files from.
+    let folder = synced.parent().map(fs::canonicalize);
+    let inside = match (fs::canonicalize(&synced), fs::canonicalize(clone), folder) {
+        (Ok(real), Ok(top), Some(Ok(folder))) => {
+            real.starts_with(&top) && real.starts_with(&folder)
+        }
         _ => false,
     };
     if !inside {
