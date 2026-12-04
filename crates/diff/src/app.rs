@@ -1659,6 +1659,7 @@ impl App {
             model: model.into(),
             plan: !context.is_empty(),
             fresh: std::mem::take(&mut self.retelling),
+            conflicted: change.entries.iter().any(|e| e.status == 'U'),
         };
         let teller = self.teller.clone();
         let tx = self.tx.clone();

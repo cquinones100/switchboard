@@ -112,6 +112,7 @@ pub fn tell_ahead(top: &Path, base: &str, plan: &str) -> Result<Option<String>, 
         model,
         plan: !context.is_empty(),
         fresh: false,
+        conflicted: change.entries.iter().any(|e| e.status == 'U'),
     };
     // A story kept is told even while a merge is unresolved; with none, the
     // teller sends nothing then and says so (tell::CONFLICT), tried again

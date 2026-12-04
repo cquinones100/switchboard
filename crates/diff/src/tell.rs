@@ -217,6 +217,9 @@ pub struct Asked {
     /// Asked anew (Tell it again): never taken from another program's
     /// telling under way, which was asked with the settings before.
     pub fresh: bool,
+    /// Whether the change as read holds a file still in conflict, its
+    /// markers no one's change to tell, however the index stands now.
+    pub conflicted: bool,
 }
 
 impl Asked {
@@ -351,7 +354,7 @@ impl Teller {
         }
         // A merge left unresolved sends nothing, however the story came to
         // be asked here (a follower whose teller stopped among them).
-        if super::git::unmerged(&asked.top) {
+        if asked.conflicted || super::git::unmerged(&asked.top) {
             return heard(Heard::Untold(CONFLICT.into()));
         }
         self.ask(asked, &file, &partial, heard);
@@ -639,6 +642,7 @@ mod tests {
             model: "haiku".into(),
             plan: false,
             fresh: false,
+            conflicted: false,
         };
         let heard = Mutex::new(Vec::new());
         let tell = || {
@@ -689,6 +693,7 @@ mod tests {
             model: "haiku".into(),
             plan: true,
             fresh: false,
+            conflicted: false,
         };
         util::write_atomic(model_file(&file), kept_text(&asked)).unwrap();
         assert_eq!(kept_with(&file), ("haiku".into(), Some(true)));
