@@ -2023,3 +2023,20 @@ fn a_tab_switch_tells_a_pane_that_asked_of_the_focus() {
     server.ok(&["kill-tab", "-t", &second]);
     client.wait_text("^[[O^[[I^[[O^[[I");
 }
+
+// A terminal that draws none of the server's images opens a picture in the
+// desktop's viewer beside a narrow pane too, and `look` says why.
+#[test]
+fn look_from_a_terminal_without_graphics_opens_the_desktops_viewer() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
+    let mut client = server.attach(240, 40);
+    client.wait_text("SIDE PANEL");
+    let shot = picture_at(&server, "shot.png");
+    let said = server.ok(&["look", &shot]);
+    assert!(
+        said.contains("doesn't draw the workspace's images"),
+        "{said}"
+    );
+    assert_eq!(wait_opened(&server, 1), [shot]);
+    assert!(cell_of(&client.screen(), "M-Esc close").is_none());
+}

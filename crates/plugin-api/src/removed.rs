@@ -14,7 +14,7 @@ pub const REMOVED: &[(&str, &str)] = &[
     ),
     (
         "sidebar_enter_menu",
-        "Enter or Space on a sidebar row opens its menu",
+        "Enter or Space on a tab's row in the sidebar opens its menu (on a group's heading they fold it)",
     ),
     (
         "note_by_precedence",
