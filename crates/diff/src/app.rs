@@ -1595,7 +1595,6 @@ impl App {
         let commits = story::commits(&told.raw_commits);
         let input = story::input(&entries, &diffs, &hunks, &commits, &context);
         let nothing_committed = change.to_work_tree() && told.entries.is_empty();
-        let conflict = change.entries.iter().any(|e| e.status == 'U');
         // What the model is given, and which model, for the cover's
         // first lines.
         let (additions, deletions) = (
@@ -1638,20 +1637,12 @@ impl App {
             });
             return;
         }
-        // A file still in conflict has no story, its markers no change of
-        // anyone's to tell (diffview.lua's guard).
-        if conflict {
-            self.telling = Telling::Untold(tell::CONFLICT.into());
-            return;
-        }
         if !self.opts.haiku {
             self.telling = Telling::Untold("Haiku isn't asked here".into());
             return;
         }
-        if tell::claude_command().is_none() {
-            self.telling = Telling::Untold("claude isn't installed".into());
-            return;
-        }
+        // A file still in conflict, or no claude to ask, the teller says
+        // so once it finds no story kept.
         self.telling = Telling::Waiting;
         // A telling before this one said nothing of this one.
         self.progress = None;
@@ -6995,18 +6986,6 @@ mod tests {
         press(&mut app, "j");
         screen(&mut app);
         assert_eq!(app.list_top, 4, "a key brings the cursor back in sight");
-    }
-
-    #[test]
-    fn a_merge_conflict_unresolved_has_no_story() {
-        let (tx, _rx) = channel();
-        let mut app = App::new(opts(), 100, 16, tx);
-        app.loaded(Change {
-            top: PathBuf::from("/repo"),
-            entries: vec![entry("src/a.js", 'U', 1, 1), entry("src/b.js", 'M', 1, 0)],
-            ..Change::default()
-        });
-        assert_eq!(app.telling, Telling::Untold(tell::CONFLICT.into()));
     }
 
     #[test]

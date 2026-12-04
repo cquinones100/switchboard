@@ -1067,6 +1067,13 @@ fn migrate_file(file: &std::path::Path) -> Result<()> {
     // A file kept elsewhere through a link (your dotfiles) is rewritten
     // there, the link left as it is.
     let file = &fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    // A link to a backup is left alone: the backup would be written over
+    // the file it keeps, and the sync never commits a `.bak` or `.tmp`.
+    let backup = fs::canonicalize(bak_file()).unwrap_or_else(|_| bak_file());
+    let excluded = file.extension().is_some_and(|e| e == "bak" || e == "tmp");
+    if *file == backup || excluded {
+        return Ok(());
+    }
     let mode = {
         use std::os::unix::fs::PermissionsExt;
         fs::metadata(file).map_or(0o600, |m| m.permissions().mode() & 0o7777)

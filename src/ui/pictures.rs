@@ -556,7 +556,7 @@ impl Overlay for Pictures {
         if !self.inside(col, row) {
             return None;
         }
-        let shape = self.drawn.as_ref().and_then(|d| d.pointer(col, row, true));
+        let shape = self.drawn.as_ref().and_then(|d| d.pointer(col, row));
         Some(shape.unwrap_or(Pointer::Arrow))
     }
 }

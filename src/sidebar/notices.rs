@@ -409,8 +409,6 @@ pub struct Look<'a> {
     pub theme: &'a Theme,
     /// Now, in the time zone each notification's time is read in.
     pub now: &'a jiff::Zoned,
-    /// A scroll bar at the right while the list runs past the window, every line laid out a column narrower for it.
-    pub bars: bool,
 }
 
 /// A window's rows as last drawn: the size drawn at (columns, rows), and
@@ -497,7 +495,7 @@ pub fn list_lines(
 ) -> (Vec<Line>, Vec<Option<Spot>>) {
     // A column kept at the right for the scroll bar.
     let full = cols;
-    let cols = cols - usize::from(look.bars && cols > 1);
+    let cols = cols - usize::from(cols > 1);
     let theme = look.theme;
     let fg = |c: Color| Style::new().fg(c);
     let back_style = if look.back || look.hover == Some(Spot::Back) {
@@ -590,7 +588,7 @@ pub fn list_lines(
     spots.extend(owners.into_iter().skip(top).take(room));
     // The list follows the chosen notification, so its bar only shows where
     // that is.
-    if look.bars && cols < full {
+    if cols < full {
         let bar = crate::ui::kit::scrollbar(total, top, room, room, theme);
         for (l, mark) in lines.iter_mut().skip(2).zip(bar) {
             l.spans.push(mark);
@@ -670,7 +668,6 @@ mod tests {
             hover: None,
             theme: &Theme::DARK,
             now: &NOW,
-            bars: false,
         }
     }
 
@@ -696,7 +693,7 @@ mod tests {
         let text = texts(&lines);
         assert_eq!(
             text[2],
-            format!("▌ 3 new on Slack{}9:10 AM", " ".repeat(16))
+            format!("▌ 3 new on Slack{}9:10 AM", " ".repeat(15))
         );
         assert_eq!(text[3], "   Ada · #general");
         assert!(text[5].ends_with("  Sat 2:10 PM"), "{}", text[5]);
@@ -715,7 +712,7 @@ mod tests {
         let (lines, spots) = list_lines(&items, &look(1), 40, 12);
         let text = texts(&lines);
         assert_eq!(text[0], " ‹ tabs  NOTIFICATIONS 2");
-        assert_eq!(text[1], format!(" {}", "═".repeat(38)));
+        assert_eq!(text[1], format!(" {}", "═".repeat(37)));
         assert_eq!(
             text[2..9],
             [
@@ -869,19 +866,13 @@ mod tests {
         let items: Vec<Item> = (0..20)
             .map(|i| Item::new(format!("{i}"), format!("notice {i}")).detail("more"))
             .collect();
-        let bars = Look {
-            bars: true,
-            ..look(15)
-        };
-        let (lines, _) = list_lines(&items, &bars, 30, 10);
+        let (lines, _) = list_lines(&items, &look(15), 30, 10);
         let last: String = lines
             .iter()
             .map(|l| l.text().chars().last().unwrap_or(' '))
             .collect();
         assert!(last.contains('┃') && last.contains('│'), "{last:?}");
         assert!(lines.iter().all(|l| width(&l.text()) == 30));
-        let (lines, _) = list_lines(&items, &look(15), 30, 10);
-        assert!(!lines.iter().any(|l| l.text().contains('┃')));
     }
 
     #[test]
@@ -891,7 +882,10 @@ mod tests {
             .collect();
         let (lines, _) = list_lines(&items, &look(15), 30, 10);
         let text = texts(&lines);
-        assert!(text.iter().any(|l| l == "▌ notice 15"), "{text:?}");
+        assert!(
+            text.iter().any(|l| l.starts_with("▌ notice 15 ")),
+            "{text:?}"
+        );
         assert_eq!(text[0], " ‹ tabs  NOTIFICATIONS 20", "the heading stays");
         let (lines, _) = list_lines(&[], &look(0), 30, 10);
         assert_eq!(texts(&lines)[2], "   Nothing new.");

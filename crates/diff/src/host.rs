@@ -153,6 +153,12 @@ pub fn migrate() {
     // left as it is; its backup beside the name, as a setting's write
     // keeps one.
     let file = std::fs::canonicalize(&named).unwrap_or_else(|_| named.clone());
+    // A link to its own backup is left alone, which the backup would
+    // write over.
+    let backup = bak_file(&named);
+    if file == std::fs::canonicalize(&backup).unwrap_or(backup) {
+        return;
+    }
     let Some(Value::Object(mut mine)) = std::fs::read_to_string(&file)
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())

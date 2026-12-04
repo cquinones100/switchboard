@@ -594,6 +594,78 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unresolved_merge_asks_nothing_and_a_kept_story_is_still_told() {
+        let top = std::env::temp_dir().join(format!("diff-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(&top)
+                .output()
+                .unwrap();
+            ok.status.success()
+        };
+        assert!(git(&["init", "-q", "-b", "main"]));
+        std::fs::write(top.join("a.txt"), "one\n").unwrap();
+        assert!(git(&["add", "."]) && git(&["commit", "-qm", "one"]));
+        assert!(git(&["checkout", "-qb", "other"]));
+        std::fs::write(top.join("a.txt"), "two\n").unwrap();
+        assert!(git(&["commit", "-qam", "two"]));
+        assert!(git(&["checkout", "-q", "main"]));
+        std::fs::write(top.join("a.txt"), "three\n").unwrap();
+        assert!(git(&["commit", "-qam", "three"]));
+        assert!(
+            !git(&["merge", "-q", "other"]),
+            "the merge stops on its conflict"
+        );
+        let key = format!("conflict-test-{}", std::process::id());
+        let (files, hunks) = story::split(&[
+            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+three\n",
+        ]);
+        let asked = Asked {
+            top: top.clone(),
+            key: key.clone(),
+            input: String::new(),
+            paths: files.keys().cloned().collect(),
+            hunks,
+            model: "haiku".into(),
+            plan: false,
+            fresh: false,
+        };
+        let heard = Mutex::new(Vec::new());
+        let tell = || {
+            heard.lock().unwrap().clear();
+            Teller::default().tell(&asked, &|h| heard.lock().unwrap().push(h));
+            heard.lock().unwrap().drain(..).collect::<Vec<_>>()
+        };
+        let untold = tell();
+        assert!(
+            matches!(untold.as_slice(), [Heard::Untold(why)] if why == CONFLICT),
+            "nothing asked"
+        );
+        let _ = std::fs::create_dir_all(story_dir());
+        let file = story_dir().join(format!("{key}.txt"));
+        let story = r#"{"before": "B.", "after": "A.", "chapters": [{"chapter": "Main", "kind": "main", "pages": [{"id": "p1", "title": "T", "why": "W.", "watch": "", "goal": true, "needs": [], "hunks": [{"id": "a.txt#1", "note": ""}], "files": []}]}], "runs": []}"#;
+        util::write_atomic(&file, story).unwrap();
+        let kept = tell();
+        forget(&key);
+        let _ = std::fs::remove_dir_all(&top);
+        assert!(
+            matches!(kept.as_slice(), [Heard::Told(_)]),
+            "the kept story"
+        );
+    }
+
+    #[test]
     fn a_story_kept_has_the_model_that_told_it_and_tell_it_again_forgets_both() {
         let key = format!("model-test-{}", std::process::id());
         let file = story_dir().join(format!("{key}.txt"));
