@@ -44,6 +44,11 @@ fn a_setting_is_changed_from_the_command_line() {
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(mine["review_security"], false);
     assert!(dir.path().join("settings.json.bak").exists());
+    // --reset takes the saved value out, back to the default.
+    assert_eq!(run(&["review_security", "--reset"]), (0, "on".into()));
+    let mine: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(mine.get("review_security").is_none(), "{mine}");
     // What isn't a value is refused, and the file left as it was.
     assert_eq!(run(&["review_security", "maybe"]).0, 2);
     assert_eq!(run(&["no_such_setting", "on"]).0, 2);
@@ -68,10 +73,6 @@ fn a_setting_is_changed_from_the_command_line() {
     let mine: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert!(mine.get("diff_order").is_none(), "{mine}");
-    assert_eq!(run(&["review_security", "--reset"]), (0, "on".into()));
-    let mine: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    assert!(mine.get("review_security").is_none(), "{mine}");
     // A file that can't be read as JSON is never written over.
     std::fs::write(&file, "not json").unwrap();
     assert_eq!(run(&["review_security", "off"]).0, 1);
