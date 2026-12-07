@@ -1,6 +1,6 @@
 # The design of UX 2.0
 
-The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-04 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
+The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-07 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
 
 ## The kit and the index
 
@@ -289,6 +289,12 @@ The relay's DM, threads and Home tab.
 ## Proposal: a tab's status set by hand
 
 - [158. A tab's status set by hand, from Set its status… in its menu: every group a tab can be in, by the sidebar's names and in its order, the one it is in marked; Let Switchboard decide first while a status you set holds, naming where Switchboard would file it; in the sidebar the tab carries the kit's set by you chip and what Switchboard still reads, which takes it back once it changes](https://cquinones100.github.io/switchboard/design/158.html)
+
+## Proposal: a tab waiting on another
+
+- [205. A tab waiting on another: under Waiting on a tab, right after Needs you, ahead of Build failing, Flagged and a status you set; each row naming the tabs it waits on (after 12, after 12, 15) over its own state; its Enter menu with Wait on another tab… and Stop waiting on tab N for each](https://cquinones100.github.io/switchboard/design/205.html)
+- [206. Waiting on a tab first on the Tabs view's shelf: each line its tab's own mark, after and the tabs it waits on in the group's tone, then its sentence; the tab waited on saying how many wait on it](https://cquinones100.github.io/switchboard/design/206.html)
+- [207. Wait on another tab… (its Enter menu, M-p's Make this tab wait on another…): the other open tabs by number and name, where each stands, the tab itself, the ones it already waits on and those done left out; a choice that would make a loop refused in Switchboard's message](https://cquinones100.github.io/switchboard/design/207.html)
 
 ## Proposal: can it merge, in the pr view
 

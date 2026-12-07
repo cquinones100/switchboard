@@ -812,6 +812,18 @@
     "DiffOneView.dc.html": {
       "title": "204. The diff in one view, opened: the case for the change (the problem today, before and after for the person using it, the plan as the change's one figure, a box a chapter, the example's values on its arrows, why, instead of what, what to watch) over its first chapter, the figure shrunk to a strip under its title with the chapter lit, every hunk counted in the totals and the outline, Also changed and Tests last, t jumping to a hunk's test, generated files named as left out; Story or Diff the only switch",
       "page": "design"
+    },
+    "TabWaitSidebar.dc.html": {
+      "title": "205. A tab waiting on another: under Waiting on a tab, right after Needs you, ahead of Build failing, Flagged and a status you set; each row naming the tabs it waits on (after 12, after 12, 15) over its own state; its Enter menu with Wait on another tab… and Stop waiting on tab N for each",
+      "page": "design"
+    },
+    "TabWaitMission.dc.html": {
+      "title": "206. Waiting on a tab first on the Tabs view's shelf: each line its tab's own mark, after and the tabs it waits on in the group's tone, then its sentence; the tab waited on saying how many wait on it",
+      "page": "design"
+    },
+    "TabWaitPicker.dc.html": {
+      "title": "207. Wait on another tab… (its Enter menu, M-p's Make this tab wait on another…): the other open tabs by number and name, where each stands, the tab itself, the ones it already waits on and those done left out; a choice that would make a loop refused in Switchboard's message",
+      "page": "design"
     }
   }
 }
