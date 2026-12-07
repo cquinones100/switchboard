@@ -127,7 +127,7 @@ pub fn half_page(m: &mut Mission, dir: isize, mut own: impl FnMut(&mut Mission, 
     // Built once a press: the walk below looks a stop up at each step.
     let laid = laid(m);
     let half = (height(m, panel, &laid) / 2).max(1);
-    let pitch = pitch(m, panel);
+    let pitch = pitch(m, panel, &laid);
     let step = Key::new(KeyCode::Char(if dir > 0 { 'j' } else { 'k' }), Mods::NONE);
     let mut crossed = 0;
     // Steps between stops laid on one row (the Calendar's all-day chips)
@@ -275,10 +275,13 @@ fn height(m: &Mission, panel: bool, laid: &BTreeMap<Stop, i64>) -> usize {
 
 /// What a step past the rows the board laid out counts: the middle
 /// distance between the stops laid out, or drawn; one at least.
-fn pitch(m: &Mission, panel: bool) -> usize {
-    let mut laid = laid(m);
-    laid.retain(|k, _| matches!(k, Stop::Panel(_)) == panel);
-    let rows: BTreeSet<i64> = if laid.is_empty() {
+fn pitch(m: &Mission, panel: bool, laid: &BTreeMap<Stop, i64>) -> usize {
+    let mine: BTreeSet<i64> = laid
+        .iter()
+        .filter(|(k, _)| matches!(k, Stop::Panel(_)) == panel)
+        .map(|(_, row)| *row)
+        .collect();
+    let rows: BTreeSet<i64> = if mine.is_empty() {
         let mut firsts = BTreeMap::new();
         for h in &m.hits {
             let stop = match h.spot {
@@ -291,7 +294,7 @@ fn pitch(m: &Mission, panel: bool) -> usize {
         }
         firsts.into_values().map(i64::from).collect()
     } else {
-        laid.into_values().collect()
+        mine
     };
     let rows: Vec<i64> = rows.into_iter().collect();
     let mut gaps: Vec<i64> = rows.windows(2).map(|w| w[1] - w[0]).collect();

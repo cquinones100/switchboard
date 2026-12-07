@@ -890,11 +890,11 @@ impl Mission {
     /// item, or none (the Calendar's next day on an empty one); in the
     /// Reminders view with the chosen day too, which it may not be on.
     fn side_key(&self) -> Option<String> {
-        let item = self.chosen_item().map_or("", |i| i.id.as_str());
-        if self.current().is_some_and(|v| v.id == reminders::ID) {
-            return Some(format!("{item} {}", reminders::chosen_day(self)));
+        if let Some(v) = self.current().filter(|v| v.id == reminders::ID) {
+            let shown = reminders::chosen(self, v).map_or("", |i| v.data.items[i].id.as_str());
+            return Some(format!("{shown} {}", reminders::chosen_day(self)));
         }
-        Some(item.to_string())
+        Some(self.chosen_item().map_or("", |i| i.id.as_str()).to_string())
     }
 
     /// Where the pane beside a list starts before it is scrolled: the top,
