@@ -45,7 +45,7 @@ const clip = (s, n) => [...s].length > n ? [...s].slice(0, n - 1).join('').trimE
 const keys = (x, y, list) => { for (const [k, what] of list) { x += put(x, y, k, 'a'); x += put(x, y, ' ' + what + '  ', 'd'); } return x; };
 // A tab header's view keys (M-c Claude ...), the one shown lit.
 const view = (x, y, k, label, on) => { if (!k) return put(x, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0') + 1; let n = put(x, y, ' ' + k + ' ', on ? 'k' : 'a', 'b', on ? 'A' : '3'); n += put(x + n, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0'); return n + 1; };
-const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History'], ['M-\\', 'Beside']]) x += view(x, y, k, l, l === on); };
+const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['M-i', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History']]) x += view(x, y, k, l, l === on); };
 
 // KITTY GRAPHICS: what Ghostty draws as images over the cells, in cell units (fractions allowed, so pixels).
 // K(x, y, w, h, css, text) places one; css is any extra CSS (background, border-radius, opacity...).
@@ -79,7 +79,7 @@ const card = (x, y, w, h, o) => {
   n += put(n, y, ' ' + o.title + ' ', o.titleTone || 't', 'b');
   if (o.right) R(x + w - 3, y, ' ' + o.right + ' ', o.rightTone || 'd');
 };
-// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, × to close, a shadow under it.
+// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, a shadow under it.
 // Call backdrop(boxes) once, last, to dim what is behind every box.
 const BOXES = [];
 const box = (x, y, w, h, title, tone) => {
@@ -89,7 +89,7 @@ const box = (x, y, w, h, title, tone) => {
   put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c);
   vl(x, y + 1, h - 2, c); vl(x + w - 1, y + 1, h - 2, c);
   put(x, y + h - 1, '╰', c); hl(x + 1, y + h - 1, w - 2, c); put(x + w - 1, y + h - 1, '╯', c);
-  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E'); put(x + w - 4, y, ' × ', 'd', '', 'E');
+  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E');
   K(x, y, w, h, 'border-radius:7px;box-shadow:0 14px 34px 8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.45)');
 };
 const backdrop = () => { for (let i = imgs.length - 1; i >= 0; i--) { const [ix, iy, iw, ih] = imgs[i].r; const under = BOXES.filter((b) => i < b[4]); if (!under.length) continue; if (under.some(([bx, by, bw, bh]) => ix < bx + bw && ix + iw > bx && iy < by + bh && iy + ih > by)) imgs.splice(i, 1); else imgs[i].style += ';opacity:.35'; } for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (BOXES.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)) continue; const c = g[y][x]; c.fg = 'f'; if (/^(4|A|Y|B|M|G|R|3|5)$/.test(c.bg)) c.bg = '2'; if (c.c === '\uE0B6' || c.c === '\uE0B4') c.fg = '2'; } };
@@ -128,7 +128,12 @@ const input = (x, y, w, text, placeholder, hints) => { put(x, y, '\uE0B6', '2');
 // groups: [label, tone, [[state, number, name, what it is doing]...]]; sel: the tab under the cursor.
 const sidebar = (x0, y0, w, h, count, groups, sel) => {
   fill(x0, y0, w, h, '1');
-  T(x0 + 1, y0, [count, 'd', '', '1']); R(x0 + w - 2, y0, '/ filter', 'd', '', '1');
+  // The back, forward and mission control buttons first, mission control's with how many need you.
+  const needs = String((groups.find((g) => /^needs you$/i.test(g[0])) || [0, 0, []])[2].length || '');
+  const btn = (x, ch, faint) => { put(x, y0, '\uE0B6', '3'); put(x + 1, y0, ch, faint ? 'f' : 'a', 'b', '3'); put(x + 2, y0, '\uE0B4', '3'); return x + 4; };
+  let bx = btn(btn(x0 + 1, '←'), '→', true);
+  put(bx, y0, '\uE0B6', '3'); put(bx + 1, y0, '⊞', 'a', 'b', '3'); if (needs) put(bx + 2, y0, ' ' + needs, 'y', 'b', '3'); bx += 2 + (needs ? needs.length + 1 : 0); put(bx, y0, '\uE0B4', '3');
+  T(bx + 2, y0, [count, 'd', '', '1']); R(x0 + w - 2, y0, '/ filter', 'd', '', '1');
   let y = y0 + 2;
   for (const [name, tone, tabs] of groups) {
     label(x0 + 1, y, name, tone, tabs.length, x0 + w - 2); y++;

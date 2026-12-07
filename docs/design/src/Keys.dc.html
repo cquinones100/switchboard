@@ -45,7 +45,7 @@ const clip = (s, n) => [...s].length > n ? [...s].slice(0, n - 1).join('').trimE
 const keys = (x, y, list) => { for (const [k, what] of list) { x += put(x, y, k, 'a'); x += put(x, y, ' ' + what + '  ', 'd'); } return x; };
 // A tab header's view keys (M-c Claude ...), the one shown lit.
 const view = (x, y, k, label, on) => { if (!k) return put(x, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0') + 1; let n = put(x, y, ' ' + k + ' ', on ? 'k' : 'a', 'b', on ? 'A' : '3'); n += put(x + n, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0'); return n + 1; };
-const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History'], ['M-\\', 'Beside']]) x += view(x, y, k, l, l === on); };
+const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['M-i', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History']]) x += view(x, y, k, l, l === on); };
 
 // KITTY GRAPHICS: what Ghostty draws as images over the cells, in cell units (fractions allowed, so pixels).
 // K(x, y, w, h, css, text) places one; css is any extra CSS (background, border-radius, opacity...).
@@ -79,7 +79,7 @@ const card = (x, y, w, h, o) => {
   n += put(n, y, ' ' + o.title + ' ', o.titleTone || 't', 'b');
   if (o.right) R(x + w - 3, y, ' ' + o.right + ' ', o.rightTone || 'd');
 };
-// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, × to close, a shadow under it.
+// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, a shadow under it.
 // Call backdrop(boxes) once, last, to dim what is behind every box.
 const BOXES = [];
 const box = (x, y, w, h, title, tone) => {
@@ -89,7 +89,7 @@ const box = (x, y, w, h, title, tone) => {
   put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c);
   vl(x, y + 1, h - 2, c); vl(x + w - 1, y + 1, h - 2, c);
   put(x, y + h - 1, '╰', c); hl(x + 1, y + h - 1, w - 2, c); put(x + w - 1, y + h - 1, '╯', c);
-  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E'); put(x + w - 4, y, ' × ', 'd', '', 'E');
+  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E');
   K(x, y, w, h, 'border-radius:7px;box-shadow:0 14px 34px 8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.45)');
 };
 const backdrop = () => { for (let i = imgs.length - 1; i >= 0; i--) { const [ix, iy, iw, ih] = imgs[i].r; const under = BOXES.filter((b) => i < b[4]); if (!under.length) continue; if (under.some(([bx, by, bw, bh]) => ix < bx + bw && ix + iw > bx && iy < by + bh && iy + ih > by)) imgs.splice(i, 1); else imgs[i].style += ';opacity:.35'; } for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (BOXES.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)) continue; const c = g[y][x]; c.fg = 'f'; if (/^(4|A|Y|B|M|G|R|3|5)$/.test(c.bg)) c.bg = '2'; if (c.c === '\uE0B6' || c.c === '\uE0B4') c.fg = '2'; } };
@@ -124,7 +124,9 @@ const input = (x, y, w, text, placeholder, hints) => { put(x, y, '\uE0B6', '2');
 const sidebar = (sel, opts) => {
   opts = opts || {};
   fill(0, 0, 34, 45, '1');
-  T(1, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
+  const navBtn = (x, ch, state) => { const bg = state === 'hover' ? '4' : '3'; put(x, 0, '\uE0B6', bg); put(x + 1, 0, ch, state === 'none' ? 'f' : 'a', 'b', bg); put(x + 2, 0, '\uE0B4', bg); };
+  const mcBtn = (x, state, count) => { const bg = state === 'hover' ? '4' : state === 'open' ? 'A' : '3'; let n = put(x, 0, '\uE0B6', bg); n += put(x + n, 0, '⊞', state === 'open' ? 'k' : 'a', 'b', bg); if (count) n += put(x + n, 0, ' ' + count, state === 'open' ? 'k' : 'y', 'b', bg); put(x + n, 0, '\uE0B4', bg); return n + 1; };
+  navBtn(1, '←'); navBtn(5, '→', 'none'); mcBtn(9, '', 3); T(15, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
   T(1, 2, ['NOTIFICATIONS', 'a', 'b']); R(32, 2, '5', 'a');
   const note = (y, glyph, gc, text, when) => { T(2, y, [glyph, gc], ' ', text); R(32, y, when, 'd'); };
   note(3, '✓', 'g', 'Landed 8e1f2a7', '1m');
@@ -197,8 +199,9 @@ label(37, 4, 'Workspace');
 const G = [['tabs', 13], ['panes', 14], ['claude', 8], ['notes', 6], ['pr', 6], ['tickets', 5], ['views', 5], ['git', 4], ['help', 4]];
 G.forEach(([g, n], i) => { const y = 5 + i, sel = g === 'tabs', bg = sel ? row(35, y, 28, 1, true) : '2'; T(37, y, ['#' + g, 't', sel ? 'b' : '', bg]); R(61, y, String(n), 'd', '', bg); });
 label(37, 15, 'Each app\'s own');
-[['Sidebar', 18], ['Mission control', 24], ['Diff (M-d)', 31], ['Notes', 140]].forEach(([g, n], i) => { T(37, 16 + i, [g, 't', '', '2']); R(61, 16 + i, String(n), 'd', '', '2'); });
-label(37, 22, 'Through M-p only', 'd', 37, 61);
+[['Sidebar', 18], ['Mission control', 24], ['Boxes', 11], ['M-d\'s diff', 22], ['M-d: the story view', 9], ['M-d: the cover while the story is told', 2], ['Notes: a note', 34], ['Notes: the sidebar', 17]].forEach(([g, n], i) => { T(37, 16 + i, [clip(g, 22), 't', '', '2']); R(61, 16 + i, String(n), 'd', '', '2'); });
+label(37, 25, 'Through M-p only');
+T(37, 26, ['Through M-p', 't', '', '2']); R(61, 26, '37', 'd', '', '2');
 
 // NEW ATOM: KEYBOARD: keys drawn where they sit on a keyboard, shaded by how often you press each (a heatmap); no list or chart shows "which key, where".
 const USE = { J: 212, A: 188, T: 64, C: 140, D: 96, V: 41, E: 30, H: 11, P: 120, S: 18, F: 9, 1: 30, 2: 44, 3: 38, 4: 12, 5: 9 };
@@ -212,35 +215,31 @@ KB.forEach((r, ri) => [...r].forEach((ch, i) => {
 }));
 T(67, 11, ['Alt keys by how often you pressed them this week; the outlined ones are #tabs', 'd']);
 
-// The key under the cursor, as a pane: its keycap lit, what it does, how often
-keycap(118, 3, 'M-j', 'Go to a tab', true);
-T(118, 5, ['A box of the open tabs by state, and the', 'd']);
-T(118, 6, ['worktrees with no tab: type a name, a', 'd']);
-T(118, 7, ['ticket or a PR number, Enter goes there.', 'd']);
-T(118, 9, ['212', 't', 'b'], [' this week · your most used', 'd']);
+// The key under the cursor, as a pane: its keycap lit, what it does, whose binding it is, how often
+keycap(118, 3, 'M-j', 'Search and jump to a tab', true);
+T(118, 5, ['The Work map with the open tabs alone,', 'd']);
+T(118, 6, ['found by name or what their panes show;', 'd']);
+T(118, 7, ['Enter opens the tab\'s menu, twice goes.', 'd']);
+T(118, 9, ['default  ', 'd'], ['212 this week · your most used', 't']);
 
 // The tab group's keys, as a table: column heads as labels, a dashed rule under them
 rule(64, 13, 96);
 label(66, 14, 'Key'); label(80, 14, 'What it does'); label(130, 14, 'Tags'); R(158, 14, 'FROM', 'd', 'b');
 headRule(64, 15, 96);
 const ROWS = [
-  ['M-t', 'New tab, running Claude, in a directory you pick', '#tabs #claude #new', 'default'],
+  ['M-{', 'Back to the tab or view before', '#tabs #navigate', 'default'],
+  ['M-f', 'Flag or unflag this tab, filing it under Flagged', '#tabs #pin', 'default'],
+  ['M-}', 'Forward to the tab or view after', '#tabs #navigate', 'default'],
+  ['M-Tab', 'Go back to the previous tab or view', '#tabs #navigate', 'default'],
+  ['M-1', 'Go to a tab by number (M-1 to M-9, then more digits for a tab past 9)', '#tabs #navigate', 'default'],
   ['M-g', 'New tab', '#tabs #new', 'yours'],
-  ['M-1 … M-9', 'Go to tab 1 to 9', '#tabs #navigate', 'default'],
-  ['M-j', 'Go to a tab', '#tabs #find', 'default'],
-  ['M-a', 'Go to the next tab that needs you', '#claude #tabs', 'default'],
-  ['M-{  M-}', 'Back, forward, through where you have been', '#tabs #navigate', 'default'],
-  ['M-\\', 'Show a tab beside this one', '#tabs #panes', 'default'],
-  ['M-f', 'Pin or unpin this tab, keeping it at the top of Needs you', '#tabs #pin', 'default'],
-  ['M-T', 'Reopen the last tab you closed', '#tabs #reopen', 'default'],
-  ['M-c', 'Jump to the pane running Claude in this tab', '#claude', 'default'],
-  ['M-s', 'Jump into the sidebar, or back out of it', '#sidebar #tabs', 'default'],
-  ['M-Space', 'Open or close mission control', '#overview #tabs', 'default'],
-  ['M-[  M-]', 'Mission control\'s previous group, next group', '#overview', 'default'],
+  ['M-t, M-n', 'New tab, running Claude, in a directory you pick', '#tabs #claude #new', 'default'],
+  ['M-S-T', 'Reopen the most recently closed tab', '#tabs #reopen #closed', 'default'],
+  ['M-j', 'Search and jump to a tab', '#tabs #navigate #find', 'default'],
 ];
 ROWS.forEach(([k, what, tags, from], i) => {
   const y = 16 + i, sel = k === 'M-j', bg = row(64, y, 96, 1, sel);
-  T(66, y, [k, 'a', 'b', bg]); T(80, y, [clip(what, 48), 't', sel ? 'b' : '', bg]); T(130, y, [tags, 'd', '', bg]);
+  T(66, y, [k, 'a', 'b', bg]); T(80, y, [clip(what, 48), 't', sel ? 'b' : '', bg]); T(130, y, [clip(tags, 21), 'd', '', bg]);
   // A binding of yours, over the default, gets the same chip a changed setting does.
   if (from === 'yours') { const w = [...' yours '].length; chip(159 - w, y, 'yours', 'y'); } else R(158, y, from, 'd', '', bg);
 });

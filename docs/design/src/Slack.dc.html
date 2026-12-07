@@ -45,7 +45,7 @@ const clip = (s, n) => [...s].length > n ? [...s].slice(0, n - 1).join('').trimE
 const keys = (x, y, list) => { for (const [k, what] of list) { x += put(x, y, k, 'a'); x += put(x, y, ' ' + what + '  ', 'd'); } return x; };
 // A tab header's view keys (M-c Claude ...), the one shown lit.
 const view = (x, y, k, label, on) => { if (!k) return put(x, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0') + 1; let n = put(x, y, ' ' + k + ' ', on ? 'k' : 'a', 'b', on ? 'A' : '3'); n += put(x + n, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0'); return n + 1; };
-const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History'], ['M-\\', 'Beside']]) x += view(x, y, k, l, l === on); };
+const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['M-i', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History']]) x += view(x, y, k, l, l === on); };
 
 // KITTY GRAPHICS: what Ghostty draws as images over the cells, in cell units (fractions allowed, so pixels).
 // K(x, y, w, h, css, text) places one; css is any extra CSS (background, border-radius, opacity...).
@@ -79,7 +79,7 @@ const card = (x, y, w, h, o) => {
   n += put(n, y, ' ' + o.title + ' ', o.titleTone || 't', 'b');
   if (o.right) R(x + w - 3, y, ' ' + o.right + ' ', o.rightTone || 'd');
 };
-// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, × to close, a shadow under it.
+// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, a shadow under it.
 // Call backdrop(boxes) once, last, to dim what is behind every box.
 const BOXES = [];
 const box = (x, y, w, h, title, tone) => {
@@ -89,7 +89,7 @@ const box = (x, y, w, h, title, tone) => {
   put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c);
   vl(x, y + 1, h - 2, c); vl(x + w - 1, y + 1, h - 2, c);
   put(x, y + h - 1, '╰', c); hl(x + 1, y + h - 1, w - 2, c); put(x + w - 1, y + h - 1, '╯', c);
-  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E'); put(x + w - 4, y, ' × ', 'd', '', 'E');
+  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E');
   K(x, y, w, h, 'border-radius:7px;box-shadow:0 14px 34px 8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.45)');
 };
 const backdrop = () => { for (let i = imgs.length - 1; i >= 0; i--) { const [ix, iy, iw, ih] = imgs[i].r; const under = BOXES.filter((b) => i < b[4]); if (!under.length) continue; if (under.some(([bx, by, bw, bh]) => ix < bx + bw && ix + iw > bx && iy < by + bh && iy + ih > by)) imgs.splice(i, 1); else imgs[i].style += ';opacity:.35'; } for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (BOXES.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)) continue; const c = g[y][x]; c.fg = 'f'; if (/^(4|A|Y|B|M|G|R|3|5)$/.test(c.bg)) c.bg = '2'; if (c.c === '\uE0B6' || c.c === '\uE0B4') c.fg = '2'; } };
@@ -124,7 +124,9 @@ const input = (x, y, w, text, placeholder, hints) => { put(x, y, '\uE0B6', '2');
 const sidebar = (sel, opts) => {
   opts = opts || {};
   fill(0, 0, 34, 45, '1');
-  T(1, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
+  const navBtn = (x, ch, state) => { const bg = state === 'hover' ? '4' : '3'; put(x, 0, '\uE0B6', bg); put(x + 1, 0, ch, state === 'none' ? 'f' : 'a', 'b', bg); put(x + 2, 0, '\uE0B4', bg); };
+  const mcBtn = (x, state, count) => { const bg = state === 'hover' ? '4' : state === 'open' ? 'A' : '3'; let n = put(x, 0, '\uE0B6', bg); n += put(x + n, 0, '⊞', state === 'open' ? 'k' : 'a', 'b', bg); if (count) n += put(x + n, 0, ' ' + count, state === 'open' ? 'k' : 'y', 'b', bg); put(x + n, 0, '\uE0B4', bg); return n + 1; };
+  navBtn(1, '←'); navBtn(5, '→', 'none'); mcBtn(9, 'open', 3); T(15, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
   T(1, 2, ['NOTIFICATIONS', 'a', 'b']); R(32, 2, '5', 'a');
   const note = (y, glyph, gc, text, when) => { T(2, y, [glyph, gc], ' ', text); R(32, y, when, 'd'); };
   note(3, '✓', 'g', 'Landed 8e1f2a7', '1m');
@@ -192,10 +194,10 @@ sidebar(0);
 
 navBar('Day', 'Slack', 'looked 2m ago');
 // MISSION CONTROL'S SLACK VIEW: what is new for you, by section as Slack's own sidebar lists them; the chosen section's
-// messages beside it, newest first, new and seen together; the chosen message's thread at the right. It only reads.
+// messages beside it, oldest first as a conversation reads, new and seen together; the chosen message's thread at the right.
 
 // THE SECTIONS: a fixed column, as the workspace's sidebar is; a count bold in the accent while the section holds something
-// new; the chosen one on the kit's chosen row. Channels quiet today fold into one line.
+// new; the chosen one on the kit's chosen row. A section counts every message its rows hold, in the accent while any is new; a channel with nothing in the look has no section.
 const SX = 36, SW = 21;
 const sec = (y, glyph, gtone, name, count, isNew, sel) => {
   const bg = row(35, y, SW + 2, 1, sel);
@@ -207,23 +209,25 @@ sec(3, '@', 'b', 'Mentions', 1, true);
 sec(4, '◇', 'b', 'Threads', 1, true);
 label(SX + 1, 6, 'Direct messages');
 dm(7, 'Ben', 'Ben', 1, true);
-dm(8, 'Priya', 'Priya, Sam', 0, false);
+dm(8, 'Priya', 'Priya, Sam', 2, false);
 label(SX + 1, 10, 'Channels');
-sec(11, '#', 'd', 'web-app', 5, true, true);
+sec(11, '#', 'd', 'web-app', 18, true, true);
 sec(12, '#', 'd', 'design', 1, true);
 sec(13, '#', 'd', 'landing', 1, false);
-sec(14, '#', 'd', 'deploys', 0, false);
-sec(15, '#', 'd', 'oncall', 0, false);
-T(SX + 1, 17, ['▸ ', 'd'], ['6 quiet today', 'f']);
+sec(14, '#', 'd', 'deploys', 2, false);
+sec(15, '#', 'd', 'oncall', 1, false);
 ruleV(SX + SW + 2, 3, 40);
 
 // THE CHOSEN SECTION, ONE ROW PER THREAD: a thread is one row however many of its replies are new, so nothing shows twice
-// beside the thread pane; a message with no replies is a row of its own. Newest activity first.
+// beside the thread pane; a message with no replies is a row of its own. Oldest first, as a conversation reads, the newest at
+// the bottom; what is older than the rows is said above them, where Slack keeps it.
 // A row: who started it (Large avatar) and its first message, what it is about; then who is in it (Small avatars),
 // its replies and how many are new, and when it last moved at the right. A thread started before the window is
 // headed by its first message all the same, fetched with the thread, and says when it started.
 const MX = 61, MW = 49;
-let my = pane(MX, 3, MW, '#web-app', '2 threads with new replies · 5 new · newest first');
+let my = pane(MX, 3, MW, '#web-app', '2 threads with new replies · 5 new · oldest first');
+put(MX, my - 1, 'Older messages stay in Slack.', 'f');
+my += 1;
 const thread = (y, who, first, people, replies, fresh, when, opts) => {
   opts = opts || {};
   const bg = row(MX - 1, y, MW + 1, replies ? 3 : 2, opts.sel);
@@ -240,12 +244,11 @@ const thread = (y, who, first, people, replies, fresh, when, opts) => {
   }
   return y + (replies ? 4 : 3);
 };
-my = thread(my, 'Ana', '@you can you look at the RSVP menu before the 3:00 review? It closes when the calendar refreshes.', ['Ana', 'Ben', 'Priya'], 3, 3, '1m', { sel: true });
-my = thread(my, 'Lee', 'Retry banner copy: "Try again" or "Retry"? Leaning "Try again" for the inline one.', ['Lee', 'Maya', 'Alex', 'You'], 7, 2, '12m', { started: 'Tue' });
-my = thread(my, 'Sam', 'web-app PR 2031 is on test; release notes are pinned in #deploys.', [], 0, 0, '40m');
-my = thread(my, 'Alex', 'checkout e2e is flaky again on the slow runner, retried twice.', ['Alex', 'Ben'], 4, 0, '2h');
 my = thread(my, 'Maya', 'Lunch and learn moved to Thursday, same room.', [], 0, 0, 'yesterday');
-put(MX, my, 'Older messages stay in Slack.', 'f');
+my = thread(my, 'Alex', 'checkout e2e is flaky again on the slow runner, retried twice.', ['Alex', 'Ben'], 4, 0, '2h');
+my = thread(my, 'Sam', 'web-app PR 2031 is on test; release notes are pinned in #deploys.', [], 0, 0, '40m');
+my = thread(my, 'Lee', 'Retry banner copy: "Try again" or "Retry"? Leaning "Try again" for the inline one.', ['Lee', 'Maya', 'Alex', 'You'], 7, 2, '12m', { started: 'Tue' });
+my = thread(my, 'Ana', '@you can you look at the RSVP menu before the 3:00 review? It closes when the calendar refreshes.', ['Ana', 'Ben', 'Priya'], 3, 3, '1m', { sel: true });
 ruleV(MX + MW + 2, 3, 40);
 
 // THE CHOSEN MESSAGE'S THREAD, from 160 columns; narrower, i shows it in the messages' place.

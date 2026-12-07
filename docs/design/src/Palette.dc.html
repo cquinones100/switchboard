@@ -45,7 +45,7 @@ const clip = (s, n) => [...s].length > n ? [...s].slice(0, n - 1).join('').trimE
 const keys = (x, y, list) => { for (const [k, what] of list) { x += put(x, y, k, 'a'); x += put(x, y, ' ' + what + '  ', 'd'); } return x; };
 // A tab header's view keys (M-c Claude ...), the one shown lit.
 const view = (x, y, k, label, on) => { if (!k) return put(x, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0') + 1; let n = put(x, y, ' ' + k + ' ', on ? 'k' : 'a', 'b', on ? 'A' : '3'); n += put(x + n, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0'); return n + 1; };
-const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History'], ['M-\\', 'Beside']]) x += view(x, y, k, l, l === on); };
+const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['M-i', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History']]) x += view(x, y, k, l, l === on); };
 
 // KITTY GRAPHICS: what Ghostty draws as images over the cells, in cell units (fractions allowed, so pixels).
 // K(x, y, w, h, css, text) places one; css is any extra CSS (background, border-radius, opacity...).
@@ -79,7 +79,7 @@ const card = (x, y, w, h, o) => {
   n += put(n, y, ' ' + o.title + ' ', o.titleTone || 't', 'b');
   if (o.right) R(x + w - 3, y, ' ' + o.right + ' ', o.rightTone || 'd');
 };
-// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, × to close, a shadow under it.
+// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, a shadow under it.
 // Call backdrop(boxes) once, last, to dim what is behind every box.
 const BOXES = [];
 const box = (x, y, w, h, title, tone) => {
@@ -89,7 +89,7 @@ const box = (x, y, w, h, title, tone) => {
   put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c);
   vl(x, y + 1, h - 2, c); vl(x + w - 1, y + 1, h - 2, c);
   put(x, y + h - 1, '╰', c); hl(x + 1, y + h - 1, w - 2, c); put(x + w - 1, y + h - 1, '╯', c);
-  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E'); put(x + w - 4, y, ' × ', 'd', '', 'E');
+  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E');
   K(x, y, w, h, 'border-radius:7px;box-shadow:0 14px 34px 8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.45)');
 };
 const backdrop = () => { for (let i = imgs.length - 1; i >= 0; i--) { const [ix, iy, iw, ih] = imgs[i].r; const under = BOXES.filter((b) => i < b[4]); if (!under.length) continue; if (under.some(([bx, by, bw, bh]) => ix < bx + bw && ix + iw > bx && iy < by + bh && iy + ih > by)) imgs.splice(i, 1); else imgs[i].style += ';opacity:.35'; } for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (BOXES.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)) continue; const c = g[y][x]; c.fg = 'f'; if (/^(4|A|Y|B|M|G|R|3|5)$/.test(c.bg)) c.bg = '2'; if (c.c === '\uE0B6' || c.c === '\uE0B4') c.fg = '2'; } };
@@ -124,7 +124,9 @@ const input = (x, y, w, text, placeholder, hints) => { put(x, y, '\uE0B6', '2');
 const sidebar = (sel, opts) => {
   opts = opts || {};
   fill(0, 0, 34, 45, '1');
-  T(1, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
+  const navBtn = (x, ch, state) => { const bg = state === 'hover' ? '4' : '3'; put(x, 0, '\uE0B6', bg); put(x + 1, 0, ch, state === 'none' ? 'f' : 'a', 'b', bg); put(x + 2, 0, '\uE0B4', bg); };
+  const mcBtn = (x, state, count) => { const bg = state === 'hover' ? '4' : state === 'open' ? 'A' : '3'; let n = put(x, 0, '\uE0B6', bg); n += put(x + n, 0, '⊞', state === 'open' ? 'k' : 'a', 'b', bg); if (count) n += put(x + n, 0, ' ' + count, state === 'open' ? 'k' : 'y', 'b', bg); put(x + n, 0, '\uE0B4', bg); return n + 1; };
+  navBtn(1, '←'); navBtn(5, '→', 'none'); mcBtn(9, '', 3); T(15, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
   T(1, 2, ['NOTIFICATIONS', 'a', 'b']); R(32, 2, '5', 'a');
   const note = (y, glyph, gc, text, when) => { T(2, y, [glyph, gc], ' ', text); R(32, y, when, 'd'); };
   note(3, '✓', 'g', 'Landed 8e1f2a7', '1m');
@@ -187,32 +189,46 @@ dim(16, '> monitor the fork and let me know when it reaches parity');
 dim(18, '⏺ Monitor(Rust port fork reaching feature parity)');
 dim(19, '  ⎿  Monitor started (task bwil573qd, expires in 30m)');
 
-// THE PALETTE: every command by what it does, its tags dim, its key in a column of its own (the kit's box and option)
-const PX = 44, PW = 104;
-// An option's tags, dim after its words: the palette's one addition to the option atom.
-const tags = (y, text, t, chosen) => put(PX + 5 + [...text].length, y, t, 'd', '', chosen ? '4' : 'E');
-const cmdOpt = (y, text, t, key, chosen) => { option(PX, y, PW, text, key, chosen); tags(y, text, t, chosen); };
-box(PX, 4, PW, 22, 'Commands');
-input(PX + 1, 6, PW - 2, 're', '', null); R(PX + PW - 3, 6, '6 match', 'd', '', '2');
-rule(PX + 1, 7, PW - 2);
-label(PX + 2, 8, 'Picked last');
-cmdOpt(9, 'Restart Switchboard on the new build, keeping every pane', '#switchboard #restart', '', true);
-cmdOpt(10, 'Reopen a worktree with no tab and resume its Claude', '#worktree', '');
-label(PX + 2, 12, 'The rest');
-cmdOpt(13, 'Remind me about this tab later, as Slack does', '#tabs #reminder', '');
-cmdOpt(14, 'Read a link in a pane beside this one, typed or one this pane shows', '#links', '');
-cmdOpt(15, 'Open the repository in the browser', '#github', '');
-cmdOpt(16, 'Go back to where you were', '#tabs #navigate', 'M-{');
-T(PX + 2, 18, ['Restart Switchboard on the new build, keeping every pane', 't', 'b', 'E']);
-T(PX + 2, 19, ['The server runs the build at the path it started from in its own process, handing it every', 'd', '', 'E']);
-T(PX + 2, 20, ['pane, so nothing in a pane ends. A build that can\'t take over is refused.', 'd', '', 'E']);
-T(PX + 2, 21, ['No key: bind one in keys.json', 'd', '', 'E']);
-keys(PX + 2, 24, [['↑↓', 'move'], ['↵', 'choose'], ['tab', 'next box'], ['esc', 'close']]);
+// THE PALETTE (M-p): a picker titled Actions, 60% of the screen each way, in the middle. What is typed and the
+// count matched (n/total) on the input; every command by what it does, its tags in a column of their own and its key
+// at the right; the chosen command whole under the list: what it does, more on it (ending on its setting, when it has one) and its key.
+const PX = 32, PY = 9, PW = 96, PH = 27;
+const TAGX = PX + 59, KEYX = PX + 84;
+const cut = (s, n) => [...s].length > n ? [...s].slice(0, n - 1).join('') + '…' : s;
+const cmdRow = (y, text, t, key, chosen) => {
+  option(PX, y, PW, cut(text, 54), '', chosen);
+  const bg = chosen ? '4' : 'E';
+  put(TAGX, y, cut(t, 24), 'd', '', bg);
+  if (key) put(KEYX, y, key, chosen ? 'a' : 'd', '', bg);
+};
+box(PX, PY, PW, PH, 'Actions');
+input(PX + 1, PY + 1, PW - 2, '', '', null); R(PX + PW - 4, PY + 1, '154/154', 'd', '', '2');
+rule(PX + 1, PY + 2, PW - 2);
+cmdRow(PY + 3, 'Show another of this tab\'s PRs', '#pr #github #tabs', '', true);
+cmdRow(PY + 4, 'Restart Switchboard on the latest main', '#switchboard #update #restart #upgrade #build #disk', '');
+cmdRow(PY + 5, 'Reopen a closed tab or resume a past Claude session', '#tabs #claude #reopen', 'M-o');
+cmdRow(PY + 6, 'Remind me about this tab later, as Slack does: it waits under Reminders with the time left', '#tabs #remind #todo', '');
+cmdRow(PY + 7, 'Read a link in a pane beside this one, typed or one this pane shows', '#links #read #browser', 'M-u');
+cmdRow(PY + 8, 'Open the repository in the browser', '#github #repo #browser', '');
+cmdRow(PY + 9, 'Attach the note in Notes to a tab, asking before it replaces a tab\'s note', '#notes #tabs', '');
+cmdRow(PY + 10, 'Autopilot: work a note: keep tabs working through a note\'s checklist with wt, the next opened as each lands', '#notes #worktree #autopilot', '');
+cmdRow(PY + 11, 'Back and forward: every tab and view you visited, to go straight to one', '#tabs #navigate #history', '');
+cmdRow(PY + 12, 'Back to the tab or view before', '#tabs #navigate', 'M-{');
+cmdRow(PY + 13, 'Check Switchboard\'s setup: say what isn\'t in place, changing nothing', '#switchboard #setup', '');
+cmdRow(PY + 14, 'Choose a picture shown beside the pane', '#pictures #look #tabs', '');
+// The scroll bar, on the box's right edge.
+put(PX + PW - 1, PY + 3, '┃', 'a', '', 'E'); put(PX + PW - 1, PY + 4, '┃', 'a', '', 'E');
+// The chosen command whole: its words, more on it, wrapped to the box, and its key.
+T(PX + 2, PY + 16, ['Show another of this tab\'s PRs', 't', 'b', 'E']);
+T(PX + 2, PY + 17, ['Every PR the tab\'s Claude opened or looked at, and its branch\'s, each with its repository,', 't', '', 'E']);
+T(PX + 2, PY + 18, ['title and where it stands; Enter makes the one chosen current, which its label leads with', 't', '', 'E']);
+T(PX + 2, PY + 19, ['and M-v and M-d open.', 't', '', 'E']);
+T(PX + 2, PY + 20, ['Settings\' "Follow every PR a tab\'s session opens" (tab_prs).', 't', '', 'E']);
+T(PX + 2, PY + 21, ['No key: bind one in keys.json', 't', '', 'E']);
+keys(PX + 2, PY + PH - 2, [['type', 'to filter'], ['↑↓', 'move'], ['↵', 'choose'], ['esc', 'close']]);
 
 // Behind every box, everything dims, the sidebar too.
 backdrop();
-
-keys(36, 44, [['M-p', 'palette'], ['type', 'to narrow'], ['↵', 'run in the pane you were in'], ['esc', 'close']]);
 // ─────────────────────────────────────────────────────────────────────────────
 
 

@@ -71,7 +71,7 @@ const card = (x, y, w, h, o) => {
   n += put(n, y, ' ' + o.title + ' ', o.titleTone || 't', 'b');
   if (o.right) R(x + w - 3, y, ' ' + o.right + ' ', o.rightTone || 'd');
 };
-// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, × to close, a shadow under it.
+// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, a shadow under it.
 // Call backdrop(boxes) once, last, to dim what is behind every box.
 const BOXES = [];
 const box = (x, y, w, h, title, tone) => {
@@ -81,7 +81,7 @@ const box = (x, y, w, h, title, tone) => {
   put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c);
   vl(x, y + 1, h - 2, c); vl(x + w - 1, y + 1, h - 2, c);
   put(x, y + h - 1, '╰', c); hl(x + 1, y + h - 1, w - 2, c); put(x + w - 1, y + h - 1, '╯', c);
-  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E'); put(x + w - 4, y, ' × ', 'd', '', 'E');
+  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E');
   K(x, y, w, h, 'border-radius:7px;box-shadow:0 14px 34px 8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.45)');
 };
 const backdrop = () => { for (let i = imgs.length - 1; i >= 0; i--) { const [ix, iy, iw, ih] = imgs[i].r; const under = BOXES.filter((b) => i < b[4]); if (!under.length) continue; if (under.some(([bx, by, bw, bh]) => ix < bx + bw && ix + iw > bx && iy < by + bh && iy + ih > by)) imgs.splice(i, 1); else imgs[i].style += ';opacity:.35'; } for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (BOXES.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)) continue; const c = g[y][x]; c.fg = 'f'; if (/^(4|A|Y|B|M|G|R|3|5)$/.test(c.bg)) c.bg = '2'; if (c.c === '\uE0B6' || c.c === '\uE0B4') c.fg = '2'; } };
@@ -112,92 +112,47 @@ const series = (x, y, w, h, values, color, max, over) => { const bw = w / values
 const input = (x, y, w, text, placeholder, hints) => { put(x, y, '\uE0B6', '2'); fill(x + 1, y, w - 2, 1, '2'); put(x + w - 1, y, '\uE0B4', '2'); put(x + 1, y, '›', 'a', 'b', '2'); if (text) { const n = put(x + 3, y, text, 't', '', '2'); put(x + 3 + n, y, '▏', 'a', '', '2'); } else { put(x + 3, y, '▏', 'a', '', '2'); put(x + 4, y, placeholder || '', 'f', '', '2'); } if (hints) { const len = hints.reduce((m, [k, wd]) => m + [...k].length + [...wd].length + 3, 0); keys(x + w - len, y, hints); } };
 // ─────────────────────────────────────────────────────────────────────────────
 
-// THE SIDEBAR: notifications first, gone when there are none, then every tab by state
-fill(0, 0, 34, 45, '1');
-T(1, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
-label(1, 2, 'NOTIFICATIONS', 'a', 5, 32);
-const note = (y, glyph, gc, text, when) => { T(2, y, [glyph, gc], ' ', text); R(32, y, when, 'd'); };
-note(3, '✓', 'g', 'Landed 8e1f2a7', '1m');
-note(4, '◷', 'y', 'Design review → 3:00', '12m');
-note(5, '✓', 'g', 'PR 212 merged', '40m');
-note(6, '@', 'b', 'Ana mentioned you', '1h');
-note(7, '✎', 'm', 'Standup note written', '9h');
-const tab = (y, glyph, gc, num, name, sub, sel) => { const bg = row(0, y, 34, 2, sel); T(2, y, [glyph, gc, '', bg], ' ', [String(num), 'n' + num], ' ', [name, 't', sel ? 'b' : '']); put(6, y + 1, sub, 'd'); };
-label(1, 9, 'NEEDS YOU', 'y', 3, 32);
-tab(10, '●', 'y', 2, 'stable note IDs', 'Bash: git push origin main');
-tab(12, '●', 'y', 6, 'review PR 41', 'asks: which fixture?');
-tab(14, '●', 'y', 4, 'full titles', 'tests failed: 2 of 401');
-label(1, 17, 'WORKING', 'b', 3, 32);
-tab(18, '⠹', 'b', 1, 'planning', 'Monitor: fork parity', true);
-tab(20, '⠹', 'b', 3, 'M-d uncommitted', 'Edit diffview.lua');
-tab(22, '⠼', 'b', 7, 'Rust port notes', 'Read upgrade.rs');
-label(1, 25, 'LANDING', 'm', 1, 32);
-tab(26, '▲', 'm', 5, 'benchmark harness', '2nd in the landing queue');
-label(1, 29, 'IDLE', 'd', 2, 32);
-tab(30, '○', 'd', 8, 'handoff', 'idle 58m');
-tab(32, '○', 'd', 9, 'oncall watch', 'idle 14m');
-keys(1, 44, [['M-t', 'new'], ['M-j', 'jump'], ['M-a', 'next']]);
-vl(34, 0, 45);
-
-// THE TAB IN FOCUS: what it shows in Claude's place, by the keys you already use
-fill(35, 0, 125, 1, '3');
-T(36, 0, ['⠹', 'b', '', '3'], [' 1 planning', 't', 'b', '3'], ['   ~/switchboard · main · working 2m', 'd', '', '3']);
-let x = 36; x += keycap(x, 2, 'M-c', 'Claude', true); x += keycap(x, 2, 'M-d', 'Diff'); x += keycap(x, 2, 'M-v', 'PR'); x += keycap(x, 2, '', 'Ticket'); x += keycap(x, 2, 'M-e', 'Note'); x += keycap(x, 2, 'M-h', 'History'); keycap(x, 2, 'M-\\', 'Beside');
-hl(35, 3, 125);
-fill(36, 5, 52, 1, '4'); put(36, 5, '> how many commits are left for the fork to port?', 't', '', '4');
-T(36, 7, '⏺ About five commits are still unported. GitHub counts our main as 27 commits ahead, but the');
-T(36, 8, '  fork rebuilt most of them its own way.');
-T(36, 10, '  1. Land without asking, with bin/leak-check');
-T(36, 11, '  2. Uncommitted changes in M-d');
-T(36, 12, '  3. Sealed review of community PRs');
-T(36, 13, '  4. Stable note IDs');
-T(36, 14, '  5. The plan-item project skill');
-fill(36, 16, 58, 1, '4'); put(36, 16, '> monitor the fork and let me know when it reaches parity', 't', '', '4');
-T(36, 18, ['⏺', 'g'], ' ', ['Monitor', 't', 'b'], '(Rust port fork reaching feature parity)');
-T(36, 19, ['  ⎿  Monitor started (task bwil573qd, expires in 30m)', 'd']);
-T(36, 21, ['✻ Brewing…', 'o'], [' (2m 14s · ↓ 3.1k tokens · esc to interrupt)', 'd']);
-hl(35, 40, 125);
-T(36, 41, '> ', ['█', 't']);
-hl(35, 42, 125);
-T(37, 43, ['Opus 5.5', 'd']); R(158, 43, '-- INSERT --  ⏵⏵ auto mode on', 'd');
-
-// ⌘ Commands at the right end of the header's keys row: a click opens the palette (M-p), and closes it while open; the palette_button setting takes it away.
-const cmd = (xr, on) => keycap(xr - 13, 2, '⌘', 'Commands', on);
-cmd(158);
-// The tab header's first line in the tab's own color (the color its number has in the sidebar), its words dark on it.
-const tint = (x0, x1, n, bg) => { for (let x = x0; x <= x1; x++) { const c = g[0][x]; g[0][x] = { c: c.c, fg: bg ? 't' : 'k', bg: bg || ('H' + n), f: c.f }; } };
-R(158, 0, 'M-a next: 2 stable note IDs', 'd');
-tint(35, 159, 1);
-
-{
-// M-j's TAB PICKER: every open tab, and the Work map's worktrees with no tab, found by name, ticket or PR as you type.
-// M-\ opens the same picker, titled "Show beside 1 planning", and puts the one picked beside this tab.
-const X = 52, W = 80;
-box(X, 5, W, 24, 'Go to a tab');
-input(X + 1, 7, W - 2, 're', '', null); R(X + W - 3, 7, '5 match', 'd', '', '2');
-rule(X + 1, 8, W - 2);
-const tabRow = (y, state, num, name, right, chosen, hit) => {
-  option(X, y, W, '', '', chosen); const bg = chosen ? '4' : 'E';
-  mark(X + 4, y, state, bg); put(X + 6, y, String(num), 'n' + num, 'b', bg);
-  const n = put(X + 8, y, name, 't', chosen ? 'b' : '', bg);
-  if (hit) put(X + 8 + hit[0], y, name.slice(hit[0], hit[0] + hit[1]), 'a', 'bu', bg);
-  R(X + W - 3, y, right, 'd', '', bg);
-};
-label(X + 2, 9, 'Needs you', 'y');
-tabRow(10, 'needs', 6, 'review PR 41', '#41 · web-app · asks: which fixture?', true, [0, 2]);
-label(X + 2, 12, 'Working', 'b');
-tabRow(13, 'working', 7, 'Rust port notes', 'rust-notes · Read upgrade.rs', false, [12, 2]);
-tabRow(14, 'working', 3, 'M-d uncommitted', 'md-uncommitted · Edit diffview.lua');
-label(X + 2, 16, 'Idle', 'd');
-tabRow(17, 'idle', 9, 'oncall watch', 'routine · next 2:30');
-label(X + 2, 19, 'Worktrees with no tab', 'd');
-option(X, 20, W, '', '', false); T(X + 4, 20, ['○', 'f', '', 'E'], [' web-138-queue-waiter', 't', '', 'E'], ['  WEB-138', 'a', '', 'E']); R(X + W - 3, 20, 'Changes asked by Ben · 3d', 'd', '', 'E');
-T(X + 2, 22, ['Matches a tab\'s name, its ticket, its PR\'s number or title, its branch.', 'd', '', 'E']);
-T(X + 2, 23, ['A worktree with no tab opens one there, its Claude resumed.', 'd', '', 'E']);
-T(X + 2, 25, ['M-\\ ', 'a', 'b', 'E'], ['opens it as "Show beside 1 planning": the pick goes beside this tab.', 'd', '', 'E']);
-keys(X + 2, 27, [['↑↓', 'move'], ['↵', 'choose'], ['/', 'search'], ['M-\\', 'beside instead'], ['esc', 'close']]);
-backdrop();
+// M-j: MISSION CONTROL OPENED AS A PICKER ON THE WORK MAP. Every open tab, one row each, by its ticket, its name, its tab's number
+// and where its PR stands, a filter already typing in the header; the chosen row's worktree and what its Claude is on at the right.
+// Enter opens the chosen tab's menu, its first option going to it, so Enter twice goes there. While it is open the sidebar
+// lists mission control's groups and views, Map lit.
+const GROUPS = [['Work', ['Tabs', 'Landing', 'Autopilot', 'Routines', 'Map', 'Reopen']], ['Code', ['PRs', 'Tickets', 'CI']], ['Day', ['Calendar', 'Reminders', 'Slack', 'Inbox', 'Notifications']], ['System', ['Usage', 'Resources', 'Settings', 'Keys']]];
+const FACTS = { Landing: ['1', 'm'], Autopilot: ['2 working', 'b'], Routines: ['next 9:00', 'd'], Map: ['9', 'd'], Reopen: ['5', 'd'], PRs: ['5 open', 'd'], Tickets: ['3', 'd'], CI: ['1 failing', 'r'], Calendar: ['next 3:00', 'd'], Reminders: ['1', 'y'], Slack: ['2 new', 'a'], Inbox: ['4 unread', 'a'], Notifications: ['5', 'a'], Usage: ['$8.41', 'd'] };
+fill(0, 0, 34, H, '1'); vl(34, 0, H);
+T(1, 0, ['‹ ', 'a'], ['Tabs', 'd'], ['  ·  ', 'f'], ['3 need you', 'y']); R(32, 0, '/ filter', 'd');
+T(1, 2, ['MISSION CONTROL', 'a', 'b']);
+let sy = 4;
+for (const [gr, vs] of GROUPS) {
+  T(1, sy, [gr.toUpperCase(), 'd', 'b']); sy++;
+  for (const v of vs) { const sel = v === 'Map'; const bg = sel ? row(0, sy, 34, 1, true) : '1'; put(3, sy, v, 't', sel ? 'b' : '', bg); const f = v === 'Tabs' ? ['3 need you', 'y'] : FACTS[v]; if (f) R(32, sy, f[0], f[1], '', bg); sy++; }
+  sy++;
 }
+keys(1, 44, [['j/k', 'view'], ['Enter', 'open'], ['Esc', 'tabs']]);
+
+// The header: the view's name, its group, and the filter, typing as it opens.
+T(36, 0, ['Map', 't', 'b'], ['   Work', 'd'], ['  /', 'y', 'b'], ['▏', 'a']);
+hl(35, 1, 125);
+const mapRow = (y, state, ticket, name, num, pr, prTone, right, chosen) => {
+  const bg = chosen ? '4' : '0';
+  if (chosen) fill(35, y, 125, 1, '4');
+  mark(36, y, state, bg);
+  put(38, y, ticket, 't', '', bg);
+  put(46, y, name, 't', chosen ? 'b' : '', bg);
+  put(79, y, 'tab ' + num, 'd', '', bg);
+  if (pr) T(87, y, [pr[0], 'd', '', bg], [pr[1] ? ' ' + pr[1] : '', prTone || 'd', '', bg]);
+  if (right) R(158, y, right, 'd', '', bg);
+};
+mapRow(3, 'needs', 'SWB-41', 'review PR 41', 6, ['#41', 'open'], 'd', '~/code/worktrees/sb-41-review · asks: which fixture?', true);
+mapRow(4, 'needs', 'SWB-38', 'stable note IDs', 2, ['#2012', '✕ 1 failing'], 'r');
+mapRow(5, 'needs', 'SWB-44', 'full titles', 4, ['#2016', 'checks running'], 'd');
+mapRow(6, 'working', 'SWB-29', 'planning', 1, ['no PR', '']);
+mapRow(7, 'working', 'SWB-40', 'M-d uncommitted', 3, ['#2019', 'open'], 'd');
+mapRow(8, 'working', 'SWB-33', 'Rust port notes', 7, ['#2009', 'open'], 'd');
+mapRow(9, 'landing', 'SWB-36', 'benchmark harness', 5, ['#2021', 'in merge queue at 2'], 'm');
+mapRow(10, 'idle', '', 'handoff', 8, null);
+mapRow(11, 'idle', '', 'oncall watch', 9, null);
+
+keys(36, 44, [['/▏', ''], ['↑↓', 'move'], ['Enter', 'actions'], ['esc', 'close']]);
 
 // Lines and blocks are drawn to fill the cell, as Ghostty draws them, not taken from the font.
 const LINE = { '\uE0B6': ['cap', 'l'], '\uE0B4': ['cap', 'r'], '─': ['h', 1], '━': ['h', 2], '┄': ['hd'], '│': ['v'], '┆': ['vd'], '╭': ['arc', 'rb'], '┌': ['c', 'rb'], '╮': ['arc', 'lb'], '┐': ['c', 'lb'], '╰': ['arc', 'rt'], '└': ['c', 'rt'], '╯': ['arc', 'lt'], '┘': ['c', 'lt'], '█': ['f'], '▌': ['lh'], '▁': ['lo'], '┬': ['t', 'b'], '┴': ['t', 't'], '┼': ['x'] };
