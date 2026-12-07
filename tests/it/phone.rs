@@ -4598,7 +4598,8 @@ fn tab_views_of(stream: &mut UnixStream, pane: &str, want: Value) {
 /// ask (boards 189 and 190): from what the workspace holds and the copy
 /// each view last read, never a lookup; the note without its ID, refused
 /// while `phone_tab_note` is off (and left out of the tab's rows); every
-/// view refused for a pane not running Claude.
+/// view refused for a pane not running Claude and while `phone_tab_views`
+/// is off, when the stream lists none.
 #[test]
 fn the_phone_reads_a_tabs_pr_ticket_and_note() {
     let server = TestServer::start();
@@ -4679,6 +4680,16 @@ fn the_phone_reads_a_tabs_pr_ticket_and_note() {
     let (code, _, err) = server.run(&["phone-tab", "-t", &pane, "note"]);
     assert_eq!(code, 1);
     assert!(err.contains("note on the phone is off"), "{err}");
+
+    // With phone_tab_views off the stream lists none and nothing is read.
+    common::write_settings(
+        &server.home,
+        json!({ "phone": true, "phone_tab_views": false }),
+    );
+    tab_views_of(&mut stream, &pane, Value::Null);
+    let (code, _, err) = server.run(&["phone-tab", "-t", &pane, "pr"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("views on the phone are off"), "{err}");
 }
 
 /// A tab's own views in the panel (assets/phone/app.js, boards 189 and

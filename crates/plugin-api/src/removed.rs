@@ -120,10 +120,6 @@ pub const REMOVED: &[(&str, &str)] = &[
         "notifications are grouped by where they come from",
     ),
     (
-        "new_notes",
-        "a note written for you shows in the sidebar's notifications until read",
-    ),
-    (
         "pr_notices",
         "the sidebar tells you when your PRs merge, are approved or start failing",
     ),
@@ -286,10 +282,6 @@ pub const REMOVED: &[(&str, &str)] = &[
     ),
     ("phone_close_tabs", "the phone app can close tabs"),
     ("phone_new_tab", "the phone app can open tabs"),
-    (
-        "phone_tab_views",
-        "the phone app shows a tab's PR and ticket, and its note while \"A tab's note on the phone\" is on",
-    ),
     ("phone_haptics", "the phone app buzzes"),
     ("phone_mermaid", "the phone app draws Mermaid diagrams"),
     (

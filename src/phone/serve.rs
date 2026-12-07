@@ -168,6 +168,12 @@ pub(crate) fn pair_ask(ctx: &mut dyn Ctx, device: &str) -> Result<Reply, String>
     Ok(Reply::ok(""))
 }
 
+/// Whether the phone shows a tab's views: within mission control's on
+/// the phone, while both settings are on.
+fn tab_views_on() -> bool {
+    settings::is_on(Key::PHONE_VIEWS) && settings::is_on(Key::PHONE_TAB_VIEWS)
+}
+
 impl Part for Phone {
     fn name(&self) -> &'static str {
         "phone"
@@ -526,7 +532,7 @@ impl Phone {
     /// panel's list in that order, from what the server holds. The note
     /// only while `phone_tab_note` is on.
     fn tab_rows(ctx: &dyn Ctx, tab: TabId) -> Value {
-        if !settings::is_on(Key::PHONE_VIEWS) {
+        if !tab_views_on() {
             return Value::Null;
         }
         let mut rows = Vec::new();
@@ -601,8 +607,8 @@ impl Phone {
         if !settings::is_on(Key::PHONE) {
             return Err("The phone app is off.".into());
         }
-        if !settings::is_on(Key::PHONE_VIEWS) {
-            return Err("Mission control on the phone is off.".into());
+        if !tab_views_on() {
+            return Err("A tab's views on the phone are off.".into());
         }
         let kind = tab_views::Kind::of(kind)
             .ok_or_else(|| format!("phone-tab takes pr, ticket or note, not {kind}"))?;

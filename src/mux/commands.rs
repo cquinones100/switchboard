@@ -293,7 +293,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "phone-tab",
-        "phone-tab [-t pane] <pr|ticket|note>: from switchboard phone, the PR, ticket or note of the tab of a pane running Claude as JSON, read only, from what the workspace holds and the copy its view last read; refused for a pane not running Claude, for one the tab hasn't, while phone_views is off, and for the note while phone_tab_note is off",
+        "phone-tab [-t pane] <pr|ticket|note>: from switchboard phone, the PR, ticket or note of the tab of a pane running Claude as JSON, read only, from what the workspace holds and the copy its view last read; refused for a pane not running Claude, for one the tab hasn't, while phone_views or phone_tab_views is off, and for the note while phone_tab_note is off",
     ),
     (
         "claude-tab",

@@ -113,6 +113,13 @@
     "default": true
   },
   {
+    "key": "new_notes",
+    "category": "Sidebar",
+    "label": "New notes",
+    "description": "In the sidebar's notifications, a note written for you (a meeting's from Fathom, the standup) until you read it, Enter offering to open it in Notes",
+    "default": true
+  },
+  {
     "key": "next_meeting",
     "category": "Sidebar",
     "label": "Next meeting",
@@ -1153,6 +1160,13 @@
     "category": "Phone app",
     "label": "Mission control on the phone",
     "description": "A panel swiped in from the phone app's right edge, or opened from a channel's ⋯ menu, lists mission control's Landing, Autopilot, PRs, CI, Notifications and Usage views as mission control shows them, each with what needs you counted, and runs their menus' options that don't need the computer's screen, asking first on the phone for one that asks in mission control or starts work in a tab; in a tab's channel it lists the tab's PR, ticket and note above them. Off, the panel and its ⋯ option are gone and the server sends the phone no views",
+    "default": true
+  },
+  {
+    "key": "phone_tab_views",
+    "category": "Phone app",
+    "label": "A tab's PR and ticket on the phone",
+    "description": "In a tab's channel, the swipe from the phone app's right edge opens a full-screen list with the tab's PR, its ticket and its note above mission control's views, each opening on a tap read only, as the PR view (M-v) and the ticket view (M-i) draw them from what the workspace last read, with ‹ back to the list. Needs Mission control on the phone. Off, the swipe opens mission control's list and the server sends the phone none of them",
     "default": true
   },
   {

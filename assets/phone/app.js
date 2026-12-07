@@ -3031,7 +3031,7 @@ function render(stick) {
 // stream carries no views and none of it shows.
 //
 // A tab's own views (boards 189 and 190): on a channel whose tab the stream
-// gives `tab_views` (null while Settings' phone_views is off), the
+// gives `tab_views` (Settings' phone_tab_views, null while it or phone_views is off), the
 // panel is full screen, with no strip, and the swipe opens it on its list,
 // the tab's section (its PR, its ticket and its note, only those it has)
 // above mission control's views, a tab with none saying so. A tap on a row

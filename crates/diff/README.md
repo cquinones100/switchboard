@@ -73,7 +73,7 @@ switchboard-diff update --force    # install it in place of a build from a clone
 
 ## What it sends
 
-With Claude Code installed, the diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to order the files and tell the story. To keep the diff on your computer, turn off "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository, with `diff_update_check` to ask GitHub for no releases either (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
+With Claude Code installed, the committed diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to tell the story, the uncommitted changes going too only in a diff opened on them alone with `--working`; when no story could be told, ordering the files sends their paths and line counts alone. To keep the diff on your computer, turn off "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository, with `diff_update_check` to ask GitHub for no releases either (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
 
 ```json
 { "diff_story": false, "diff_update_check": false }
