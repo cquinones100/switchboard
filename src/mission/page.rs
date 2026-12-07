@@ -207,11 +207,19 @@ fn row_of(m: &Mission, panel: bool) -> Option<i64> {
 /// from its hit boxes.
 fn height(m: &Mission, panel: bool) -> usize {
     let said = m.hits.iter().find_map(|h| match h.spot {
-        Spot::Paged(Paged::Rows { panel: p, rows }) if p == panel => Some(usize::from(rows)),
+        Spot::Paged(Paged::Rows { panel: p, rows }) if p == panel => Some((h.y, rows)),
         _ => None,
     });
-    if let Some(rows) = said {
-        return rows;
+    if let Some((y, rows)) = said {
+        // A pane beside starts at or above the list's first row; one that
+        // starts under it is stacked there (a board's chosen card's
+        // description), and takes the rows from it on.
+        let side = m.hits.iter().filter(|h| matches!(h.spot, Spot::Side(_)));
+        return match side.map(|h| h.y).min() {
+            Some(under) if under > y => rows.min(under - y),
+            _ => rows,
+        }
+        .into();
     }
     if panel {
         return height(m, false);
