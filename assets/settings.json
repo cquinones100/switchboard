@@ -825,7 +825,7 @@
     "key": "behavior_map",
     "category": "Appearance",
     "label": "Behavior map",
-    "description": "M-p's \"Show this tab's behavior map\" and switchboard behavior-map show open the map Claude records with /switchboard:behavior-map (.behaviour-map/history.jsonl in the task's folder) beside the pane, drawn as a picture where the terminal takes them; nothing leaves the computer. Off, the palette command is gone, behavior-map show says the setting is off and the skill opens nothing, while Claude may still record the map's history",
+    "description": "Claude in the panes keeps a behavior map of every change to code, following /switchboard:behavior-map (its history in .behaviour-map/ in the task's folder), and opens it beside the pane, as M-p's \"Show this tab's behavior map\" and switchboard behavior-map show do, drawn as a picture where the terminal takes them; nothing leaves the computer. Off, Claude isn't told to keep one, the palette command is gone and behavior-map show says the setting is off, while a map asked for with the skill is still recorded",
     "default": true
   },
   {

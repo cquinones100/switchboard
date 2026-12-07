@@ -64,6 +64,10 @@ When I name one of these, I mean what Switchboard shows me:
 
 To show me an image for feedback (a screenshot, a rendering, a chart), run `switchboard look <file>...` (`switchboard look --before-after <before> <after>` for a before and after, and the files alone for any others) rather than `open`: it shows them in this tab's side panel, beside its pane, where there is room, without taking me out of the workspace, and in the desktop's viewer otherwise, as it does a video or a PDF. When it prints "Opening in the desktop's viewer: <why>", tell me so, with the why, since nothing shows beside the pane.
 
+# Behavior map
+
+When your work changes what code does (a feature, a fix, a migration), keep a behavior map of it without being asked: read the file `switchboard skill-path behavior-map` prints and follow it, recording each meaningful moment with `switchboard behavior-map event` and opening the map beside the pane with `switchboard behavior-map show`. Not for questions, reviews, landing work, or a change to docs alone.
+
 # Skills
 
 - When a skill exists both in the repository (`.claude/skills/<name>/`, in the worktree or its main clone) and as my personal one or Switchboard's (`/switchboard:<name>`), use the repository's: read its SKILL.md and follow it instead. `switchboard skill-path <name>` prints which copy to follow (the repository's, else Switchboard's own: my personal copy of it, else the plugin's, never a skill of mine that only shares its name), and a skill handing off to another reads the file it prints.

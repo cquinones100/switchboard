@@ -1,6 +1,6 @@
 ---
 name: behavior-map
-description: Keep a behavior map of the work as it goes - the outcome, the behaviors found, how they relate, which one is current and how each stands under TDD - recorded with switchboard behavior-map event and drawn beside the tab's pane, with its history to step back through. Use when the user asks for a behavior map, for visual supervision of TDD progress and discoveries, or to see where implementation, migration or branching feature work is heading at a glance.
+description: Keep a behavior map of the work as it goes - the outcome, the behaviors found, how they relate, which one is current and how each stands under TDD - recorded with switchboard behavior-map event and drawn beside the tab's pane, with its history to step back through. Switchboard's instructions have Claude follow it for every change to what code does (a feature, a fix, a migration); use it too when the user asks for a behavior map or for visual supervision of TDD progress and discoveries.
 allowed-tools:
   - Bash(switchboard skill-path *)
   - Bash(switchboard behavior-map *)

@@ -1,7 +1,8 @@
 //! `switchboard claude-context`: Switchboard's part of Claude's instructions
 //! (`assets/switchboard.md`: the notes app and the tab's own note,
-//! `switchboard tabs`, talking to another tab and naming one, a
-//! repository's own skills), printed as a SessionStart hook's
+//! `switchboard tabs`, talking to another tab and naming one, the
+//! behavior map kept of every change to code, left out while Settings'
+//! `behavior_map` is off, a repository's own skills), printed as a SessionStart hook's
 //! `additionalContext`, which Claude Code adds to the conversation as a
 //! session starts, resumes, clears or compacts. The plugin's hooks run it
 //! (src/setup/plugin.rs), so the text reaches the Claude sessions in
@@ -73,6 +74,9 @@ const INPUT_MAX: u64 = 1 << 20;
 /// tab's note pointed at when it has one.
 pub fn answer(tab: Option<(&str, &str)>, note: Option<&Path>) -> String {
     let mut part = part().into_owned();
+    if !settings::is_on(Key::BEHAVIOR_MAP) {
+        part = without_behavior_map(&part);
+    }
     if let Some((number, label)) = tab {
         part.push_str(&format!(
             "\n# This tab\n\nThis session is in tab {number}, {label}. Say so by that number when you write to another tab.\n"
@@ -113,6 +117,17 @@ fn tab_note() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// The part without its "# Behavior map" section, for Settings'
+/// `behavior_map` off, so no session keeps a map nobody shows.
+fn without_behavior_map(part: &str) -> String {
+    let Some(start) = part.find("\n# Behavior map\n") else {
+        return part.to_string();
+    };
+    let rest = &part[start + 1..];
+    let end = rest.find("\n# ").map_or(part.len(), |e| start + 1 + e);
+    format!("{}{}", &part[..start], &part[end..])
 }
 
 /// The number and label of the tab this pane is in: the tab the server says
@@ -264,6 +279,15 @@ mod tests {
         assert!(PART.contains("`uds:<socket>`"));
         assert!(!PART.contains("row's directory"));
         assert!(!PART.contains("tmux"));
+    }
+
+    #[test]
+    fn the_behavior_map_section_goes_with_its_setting_off() {
+        assert!(PART.contains("# Behavior map\n"));
+        let without = without_behavior_map(PART);
+        assert!(!without.contains("behavior-map"), "{without}");
+        assert!(without.contains("\n# Showing me an image\n"));
+        assert!(without.contains("\n# Skills\n"));
     }
 
     #[test]
