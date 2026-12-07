@@ -239,14 +239,18 @@ impl Views {
         Some((pane, slot.tab, dir))
     }
 
-    /// The directory a tab's work is in, for its ticket: the narrow lone
-    /// pane's with views beside it (`beside`), else `dir`, the focused
-    /// pane's, unless that pane is Notes beside the work, which runs in your
-    /// home; then another pane's of the tab.
+    /// The directory a view key reads: the narrow lone pane's with views
+    /// beside it (`beside`), whichever pane has the focus, else `work_dir`.
+    pub(crate) fn side_dir(ctx: &dyn Ctx, tab: TabId, pane: PaneId, dir: PathBuf) -> PathBuf {
+        ctx.beside(tab)
+            .and_then(|b| ctx.pane_dir(b.lone))
+            .unwrap_or_else(|| Self::work_dir(ctx, tab, pane, dir))
+    }
+
+    /// The directory a tab's work is in, for its ticket: `dir`, the
+    /// focused pane's, unless that pane is Notes beside the work, which runs
+    /// in your home; then another pane's of the tab.
     pub(crate) fn work_dir(ctx: &dyn Ctx, tab: TabId, pane: PaneId, dir: PathBuf) -> PathBuf {
-        if let Some(lone) = ctx.beside(tab).and_then(|b| ctx.pane_dir(b.lone)) {
-            return lone;
-        }
         let notes = |p: &PaneId| {
             ctx.panes()
                 .get(p)
@@ -481,7 +485,7 @@ impl Views {
             return;
         }
         // The work's, never Notes' beside it, which runs in your home.
-        let dir = Self::work_dir(ctx, tab, pane, dir);
+        let dir = Self::side_dir(ctx, tab, pane, dir);
         let pane = Self::work_pane(ctx, tab, pane);
         self.open_pr_view(ctx, tab, pane, &dir);
     }
@@ -640,7 +644,7 @@ impl Views {
         let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = Self::work_dir(ctx, tab, pane, dir);
+        let dir = Self::side_dir(ctx, tab, pane, dir);
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
         if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
@@ -1283,8 +1287,15 @@ impl Views {
     /// The PR view's "See the failing checks": the branch's failing checks
     /// in a pane beside the view, as pr-ready.sh opened them.
     fn failing_checks(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        let Some((pane, _, dir)) = Self::here(ctx, client) else {
+        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
+        };
+        // The PR view's own checkout, asked from it; else the work's.
+        let from_view = ctx.pane_marked(pane, PR_VIEW);
+        let dir = if from_view {
+            dir
+        } else {
+            Self::side_dir(ctx, tab, pane, dir)
         };
         let dir = dir.to_string_lossy().into_owned();
         self.open_beside(

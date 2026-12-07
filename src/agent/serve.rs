@@ -825,11 +825,13 @@ impl Server {
             None => {
                 // M-c is the header's Claude key, so with the diff,
                 // the PR or the ticket in Claude's place it closes that,
-                // which gives Claude its place back (src/diff/in_place.rs).
+                // which gives Claude its place back (src/diff/in_place.rs);
+                // a view beside the pane covers nothing, and stays.
                 let in_place = self.tabs.get(&tab).map(|t| t.active).filter(|p| {
                     self.panes
                         .get(p)
                         .is_some_and(|s| s.opts.contains_key("@in_place"))
+                        && self.parked_of(*p).is_some_and(|parked| self.parked(parked))
                 });
                 match in_place {
                     Some(tool) => self.kill_pane(tool),

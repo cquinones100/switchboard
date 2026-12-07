@@ -304,6 +304,13 @@ impl Server {
         let marked = VIEW_MARKS
             .iter()
             .any(|m| slot.opts.get(*m).is_some_and(|v| v == "1"));
+        // The one Notes, found by its lock where it was started from a
+        // shell, keeps its mark when it quits back to that shell.
+        let notes_quit = slot.opts.get("@notes_pane").is_some_and(|v| v == "1")
+            && slot.pane.foreground_command().is_some_and(|command| {
+                crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
+            });
+        let marked = marked && !notes_quit;
         let tool = slot.opts.contains_key(IN_PLACE)
             && slot
                 .opts
