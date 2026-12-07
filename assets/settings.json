@@ -1152,7 +1152,7 @@
     "key": "phone_tab_note",
     "category": "Phone app",
     "label": "A tab's note on the phone",
-    "description": "The tab's views on the phone include its note as M-e finds it (its plan first), its Markdown rendered as the channel renders Claude's replies, so its words reach your phone over your tailnet. Off, the phone shows no tab's note and the server refuses one",
+    "description": "The tab's views on the phone include its note as M-e finds it (its plan first), its Markdown rendered as the channel renders Claude's replies, so its words reach your phone over your tailnet. Off, the phone shows no tab's note, the server refuses one, and the Notifications view it is sent leaves out a new note's notification, which names the note's first line",
     "default": false
   },
   {

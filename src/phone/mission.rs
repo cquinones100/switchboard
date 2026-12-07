@@ -86,9 +86,18 @@ impl Server {
         });
         let look = NoticeLook::every(views::SCREENFUL);
         let all = self.mission_views(false, &[crate::autopilot::mission_view::ID], &look);
+        // A new note's notification carries its first line and its path,
+        // which reach the phone only with the tab's note allowed there.
+        let notes_allowed = crate::settings::is_on(crate::settings::Key::PHONE_TAB_NOTE);
         views::SHOWN
             .iter()
             .filter_map(|id| all.iter().find(|v| v.id == *id).cloned())
+            .map(|mut view| {
+                if !notes_allowed {
+                    view.data.items.retain(|item| !is_note_notice(item));
+                }
+                view
+            })
             .collect()
     }
 
@@ -479,6 +488,11 @@ fn phone_refusal(offered: &[choices::Choice], label: &str) -> String {
     }
 }
 
+/// A new note's notification (`day::new_notes::note_notices`).
+fn is_note_notice(item: &Item) -> bool {
+    item.data.get("kind").and_then(Value::as_str) == Some("note") || item.id.starts_with("note:")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,5 +509,18 @@ mod tests {
             "The phone leaves that one to the computer's screen."
         );
         assert_eq!(phone_refusal(&offered, "Something else"), GONE);
+    }
+
+    #[test]
+    fn a_new_note_notification_is_known_by_its_kind() {
+        let notes = [crate::day::new_notes::NewNote {
+            path: "Plans.md".into(),
+            title: "Plans".into(),
+            source: "Claude".into(),
+            at: 0,
+        }];
+        let notice = &crate::day::new_notes::note_notices(&notes)[0];
+        assert!(is_note_notice(notice));
+        assert!(!is_note_notice(&Item::new("pr:1", "A PR")));
     }
 }

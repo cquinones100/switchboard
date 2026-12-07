@@ -79,7 +79,7 @@ With Claude Code installed, the diff and the commits' messages go to Claude (Hai
 { "diff_story": false, "diff_update_check": false }
 ```
 
-A `switchboard-diff` built from a clone before it had settings of its own read them from Switchboard's `~/.config/switchboard/settings.json`; it reads only its own file now, so write any of these you had set there into `~/.config/switchboard-diff/settings.json` before running it again.
+A `switchboard-diff` built from a clone before it had settings of its own read them from Switchboard's `~/.config/switchboard/settings.json`; it reads only its own file now, so write any of these you had set there into `~/.config/switchboard-diff/settings.json` before running it again, and `"diff_story": false` if you had `"diff_order": false` there, which kept it from asking Claude for an order.
  The look for a newer release sends GitHub a request for the list of releases and nothing else ([Updates](#updates)).
 
 ## Alone and in Switchboard
