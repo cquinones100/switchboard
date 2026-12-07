@@ -74,7 +74,7 @@ fn event_refuses_a_line_that_is_no_event_and_leaves_the_history() {
 
 #[test]
 fn the_view_beside_the_pane_follows_the_history_as_events_arrive() {
-    let server = TestServer::start();
+    let server = TestServer::start_with_settings(r#"{"behavior_map": true}"#);
     let task = server.dir.path().join("task");
     std::fs::create_dir_all(&task).unwrap();
     assert_eq!(record(&server, &task, &event(&[("B1", "red")])).0, 0);
