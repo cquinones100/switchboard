@@ -52,15 +52,29 @@ pub fn write(binary: Option<&Path>) {
     let bin = binary
         .map(|b| format!("{}\n", b.display()))
         .unwrap_or_default();
-    let files = [
-        (plugin, PLUGIN.to_string()),
-        (dir.join("bin"), bin),
-        (neovim_data().join(PLUGIN_FILE), LOADER.to_string()),
-    ];
+    let loader = neovim_data().join(PLUGIN_FILE);
+    let mut files = vec![(plugin, PLUGIN.to_string()), (dir.join("bin"), bin)];
+    if loader_is_ours_or_missing(&loader) {
+        files.push((loader, LOADER.to_string()));
+    } else {
+        eprintln!(
+            "switchboard server: {} isn't Switchboard's, so it is left as it is",
+            loader.display()
+        );
+    }
     for (file, contents) in files {
         if let Err(e) = crate::util::write_atomic(&file, contents) {
             eprintln!("switchboard server: {}: {e}", file.display());
         }
+    }
+}
+
+/// Whether the loader's place holds no file, or one a server wrote, which
+/// it may write again; a file of the same name that is yours stays.
+fn loader_is_ours_or_missing(file: &Path) -> bool {
+    match std::fs::read_to_string(file) {
+        Ok(text) => text.starts_with(LOADER.lines().next().unwrap_or_default()),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -146,5 +160,18 @@ mod tests {
             Some(DEFAULT_DATA_DIRS)
         );
         assert_eq!(data_dirs(None, None, None), None);
+    }
+
+    #[test]
+    fn a_file_of_yours_where_the_loader_goes_stays() {
+        let dir = std::env::temp_dir().join(format!("sb-nvim-loader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("switchboard.lua");
+        assert!(loader_is_ours_or_missing(&file));
+        std::fs::write(&file, LOADER).unwrap();
+        assert!(loader_is_ours_or_missing(&file));
+        std::fs::write(&file, "-- my own plugin\n").unwrap();
+        assert!(!loader_is_ours_or_missing(&file));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
