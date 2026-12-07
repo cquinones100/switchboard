@@ -2191,15 +2191,26 @@ fn c_d_and_c_u_scroll_the_slack_thread_beside_the_list_half_its_height() {
     let down = client.wait_for("the thread scrolled", |s| {
         replies_shown(s).first() > Some(&1)
     });
+    // A reply on screen both times moved up half the thread's rows: at
+    // least half the rows its replies took, at most half the screen's.
+    let row_of = |s: &[String], n: usize| {
+        s.iter()
+            .position(|l| l.contains(&format!("reply {n} ")) || l.ends_with(&format!("reply {n}")))
+    };
     let shown = replies_shown(&down);
+    let kept = *shown.first().unwrap();
+    let (was, now) = (row_of(&top, kept).unwrap(), row_of(&down, kept).unwrap());
+    let span = row_of(&top, *first.last().unwrap()).unwrap() - row_of(&top, 1).unwrap() + 1;
+    let moved = was - now;
     assert!(
-        shown.first() > first.first() && shown.first() <= first.last(),
-        "half its height, not a page: {first:?} then {shown:?}"
+        moved * 2 + 2 >= span && moved * 2 <= 40,
+        "half its height: moved {moved} of {span} rows, {first:?} then {shown:?}"
     );
     client.type_text("\x15");
-    client.wait_for("the thread back at its top", |s| {
+    let back = client.wait_for("the thread back at its top", |s| {
         replies_shown(s).first() == Some(&1)
     });
+    assert_eq!(replies_shown(&back), first, "C-u undid C-d");
 }
 
 // On a narrow screen the thread `i` puts in the list's place scrolls with

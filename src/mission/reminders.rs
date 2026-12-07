@@ -853,13 +853,21 @@ pub fn month(
     } else {
         out.extend(grid);
         out.push((vec![kit::rule(cols, theme)], Vec::new()));
-        for p in pane {
+        // Under the month, the detail scrolls in the rows left, as a pane
+        // stacked under a board does, its bar at the right edge.
+        let room = body.saturating_sub(out.len());
+        let last = pane.len().saturating_sub(room);
+        let top_line = m.side_top().min(last);
+        let bar_at = (cols.saturating_sub(1), top + out.len());
+        let bar = super::render::pane_bar((pane.len(), top_line, room), bar_at, hits, m);
+        for (r, p) in pane.into_iter().skip(top_line).take(room).enumerate() {
             let mut spans = vec![Span::raw(" ")];
             spans.extend(p.spans);
-            out.push((
-                spans,
-                p.hits.iter().map(|(a, b, s)| (a + 1, b + 1, *s)).collect(),
-            ));
+            spans = kit::fit(spans, cols.saturating_sub(1), Style::new());
+            spans.extend(bar.get(r).cloned());
+            let mut row_hits: Vec<_> = p.hits.iter().map(|(a, b, s)| (a + 1, b + 1, *s)).collect();
+            row_hits.push((1, cols.saturating_sub(1), Spot::Side(last)));
+            out.push((spans, row_hits));
         }
     }
     for (r, (spans, row_hits)) in out.into_iter().take(body).enumerate() {

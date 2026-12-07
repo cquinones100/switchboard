@@ -227,13 +227,23 @@ fn row_of(m: &Mission, panel: bool) -> Option<i64> {
     drawn_rows(m, |s| *s == spot).first().map(|&y| i64::from(y))
 }
 
-/// The rows the list or panel was drawn with, as its board said, else
-/// from its hit boxes.
+/// The rows the list or panel was drawn with, as its board said (the
+/// part holding the chosen stop, where it said several, as Resources'
+/// queue over its tabs), else from its hit boxes.
 fn height(m: &Mission, panel: bool) -> usize {
-    let said = m.hits.iter().find_map(|h| match h.spot {
-        Spot::Paged(Paged::Rows { panel: p, rows }) if p == panel => Some((h.y, rows)),
-        _ => None,
-    });
+    let parts: Vec<(u16, u16)> = m
+        .hits
+        .iter()
+        .filter_map(|h| match h.spot {
+            Spot::Paged(Paged::Rows { panel: p, rows }) if p == panel => Some((h.y, rows)),
+            _ => None,
+        })
+        .collect();
+    let at = row_of(m, panel);
+    let holds = |(y, rows): &(u16, u16)| {
+        at.is_some_and(|r| (i64::from(*y)..i64::from(*y) + i64::from(*rows)).contains(&r))
+    };
+    let said = parts.iter().find(|p| holds(p)).or(parts.first()).copied();
     if let Some((y, rows)) = said {
         // A pane beside starts at or above the list's first row; one that
         // starts under it is stacked there (a board's chosen card's
