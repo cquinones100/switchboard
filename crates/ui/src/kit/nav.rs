@@ -1,6 +1,7 @@
 //! One list navigation, the same keys in every list: `j` `k`, the arrows and
-//! C-n C-p a row, `h` `l` a column, `g` `G` Home End the ends; the list
-//! decides what a step is (a row, a week, a section).
+//! C-n C-p a row, `h` `l` a column, `g` `G` Home End the ends, C-d C-u
+//! half a page; the list decides what a step is (a row, a week, a section)
+//! and what half a page is.
 
 use crate::input::{Key, KeyCode, Mods};
 
@@ -13,6 +14,10 @@ pub enum Move {
     Right,
     Top,
     Bottom,
+    /// Half a page down (C-d), which each list measures itself.
+    HalfDown,
+    /// Half a page up (C-u).
+    HalfUp,
 }
 
 impl Move {
@@ -32,6 +37,16 @@ impl Move {
             Move::Top => Some(isize::MIN / 2),
             Move::Bottom => Some(isize::MAX / 2),
             _ => self.rows().map(|by| by * count),
+        }
+    }
+
+    /// The way half a page goes, 1 down and -1 up; None for the others,
+    /// which give no rows, columns or distance for half a page.
+    pub fn half(self) -> Option<isize> {
+        match self {
+            Move::HalfDown => Some(1),
+            Move::HalfUp => Some(-1),
+            _ => None,
         }
     }
 
@@ -59,6 +74,8 @@ pub fn step(key: Key) -> Option<Move> {
         KeyCode::Char('l') | KeyCode::Right if plain => Move::Right,
         KeyCode::Char('g') | KeyCode::Home if plain => Move::Top,
         KeyCode::Char('G') | KeyCode::End if plain => Move::Bottom,
+        KeyCode::Char('d') if ctrl => Move::HalfDown,
+        KeyCode::Char('u') if ctrl => Move::HalfUp,
         _ => return None,
     })
 }
@@ -83,5 +100,23 @@ mod tests {
         assert_eq!(step(key('j', Mods::ALT)), None);
         assert_eq!(typing_rows(key('j', Mods::NONE)), None);
         assert_eq!(typing_rows(key('p', Mods::CTRL)), Some(-1));
+    }
+
+    #[test]
+    fn c_d_and_c_u_are_half_a_page_with_no_row_or_distance() {
+        let key = |c| Key::new(KeyCode::Char(c), Mods::CTRL);
+        assert_eq!(step(key('d')), Some(Move::HalfDown));
+        assert_eq!(step(key('u')), Some(Move::HalfUp));
+        for half in [Move::HalfDown, Move::HalfUp] {
+            assert_eq!(
+                (half.rows(), half.cols(), half.along(3)),
+                (None, None, None)
+            );
+        }
+        assert_eq!(Move::HalfUp.half(), Some(-1));
+        assert_eq!(Move::Down.half(), None);
+        // A search typed into keeps C-u for itself.
+        assert_eq!(typing_rows(key('u')), None);
+        assert_eq!(typing_rows(key('d')), None);
     }
 }

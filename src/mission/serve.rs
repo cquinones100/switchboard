@@ -77,6 +77,10 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ),
     ("g G", "first, last"),
     (
+        "C-d C-u",
+        "half a page down, up: the chosen row by its own steps in a list, the pane beside with the focus (or a detail in the list's place) scrolled",
+    ),
+    (
         "J K",
         "scroll the pane beside a board or list (a PR's or a ticket's description, the Autopilot plan, a CI check's failing step) down, up; the wheel over it too",
     ),
@@ -1683,6 +1687,10 @@ impl Server {
         // The focused pane's own keys, typed or pressed from the footer;
         // a control Tab's focus is on (a view's name, the filter) took
         // Enter above.
+        if let Some(dir) = nav::step(k).and_then(Move::half) {
+            half_page(m, dir, |m, k| self.own_key(client, m, k));
+            return;
+        }
         let on_items = matches!(m.focus, None | Some(Focus::Item | Focus::Key(_)));
         if on_items && pane_key(m, k) {
             return;
@@ -1743,6 +1751,8 @@ impl Server {
                 Move::Down | Move::Up => row_step(m, step.rows().unwrap_or(0)),
                 Move::Top => 0,
                 Move::Bottom => count - 1,
+                // Taken before the view's own keys (`half_page`).
+                Move::HalfDown | Move::HalfUp => return,
             };
             return move_to(m, to, count);
         }
@@ -5096,6 +5106,96 @@ fn section_step(m: &mut Mission, by: isize) -> bool {
     true
 }
 
+/// C-d (`dir` 1) and C-u (-1), half a page where the keys are. A detail
+/// drawn in the list's place, whatever pane has the focus, or the pane
+/// beside with the focus scrolls half the rows the last draw gave it; a
+/// panel takes its own step half the list's drawn rows; a list takes
+/// its own step (`j` or `k`, through the view's own keys, `own`) until the
+/// steps have crossed half the rows the last draw gave it, each counted
+/// by the rows it crosses as drawn, one at least, stopping at its ends.
+pub(super) fn half_page(
+    m: &mut Mission,
+    dir: isize,
+    mut own: impl FnMut(&mut Mission, Key) -> bool,
+) {
+    let in_place = m.hits.iter().any(|h| h.spot == Spot::InPlace);
+    if in_place || m.pane_now() == Pane::Beside {
+        if let Some(last) = m.side_last() {
+            let rows = drawn_rows(m, |s| matches!(s, Spot::Side(_))).len();
+            m.scroll_side(dir * (rows / 2).max(1) as isize, last);
+        }
+        return;
+    }
+    let half = (list_height(m) / 2).max(1);
+    if m.pane_now() == Pane::Panel {
+        if let Some(view) = m.current()
+            && let Some(own) = mission_view::of(view.id)
+        {
+            let to = (0..half).fold(m.cursor, |at, _| own.panel_step(view, at, dir));
+            m.cursor = to;
+        }
+        return;
+    }
+    let step = Key::new(KeyCode::Char(if dir > 0 { 'j' } else { 'k' }), Mods::NONE);
+    let mut crossed = 0;
+    while crossed < half {
+        let was = (m.cursor, m.chosen_check());
+        let from = chosen_rows(m);
+        if !own(m, step) {
+            let count = match m.current() {
+                Some(v) => v.data.items.len(),
+                None => m.order().len(),
+            } as isize;
+            let to = row_step(m, dir);
+            // A list that comes round past its end (the Notifications
+            // view's) stops there instead.
+            if (to - m.cursor) * dir <= 0 {
+                break;
+            }
+            move_to(m, to, count);
+        }
+        let now = (m.cursor, m.chosen_check());
+        if now == was || (now.0 - was.0) * dir < 0 {
+            break;
+        }
+        crossed += match (from, chosen_rows(m)) {
+            (Some((y0, _)), Some((y1, _))) => y1.abs_diff(y0) as usize,
+            (Some((_, rows)), None) => rows,
+            _ => 1,
+        }
+        .max(1);
+    }
+}
+
+/// The rows of the last draw holding a hit box `is` picks, top first.
+fn drawn_rows(m: &Mission, is: impl Fn(&Spot) -> bool) -> Vec<u16> {
+    let mut rows: Vec<u16> = m.hits.iter().filter(|h| is(&h.spot)).map(|h| h.y).collect();
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
+/// The rows the last draw gave the list, from its first item drawn to its
+/// last.
+fn list_height(m: &Mission) -> usize {
+    let rows = drawn_rows(m, |s| matches!(s, Spot::Index(_) | Spot::Check(..)));
+    match (rows.first(), rows.last()) {
+        (Some(top), Some(end)) => usize::from(end - top) + 1,
+        _ => 0,
+    }
+}
+
+/// Where the chosen row or failed check was drawn: its first row and how
+/// many it takes; None when the last draw didn't show it.
+fn chosen_rows(m: &Mission) -> Option<(u16, usize)> {
+    let at = m.cursor;
+    let rows = match m.chosen_check() {
+        Some(n) => drawn_rows(m, |s| *s == Spot::Check(at, n)),
+        None => drawn_rows(m, |s| *s == Spot::Index(at)),
+    };
+    Some((*rows.first()?, rows.len()))
+}
+
 /// The focused pane's own keys, where it isn't the list: in the Settings
 /// board's categories `j` and `k` walk the categories, the options
 /// following, and Enter goes back into the options (in the Slack board's
@@ -5283,6 +5383,8 @@ fn nav_key_in(m: &mut Mission, k: Key) -> bool {
     }
     let by: isize = match k.code {
         _ if let Some(by) = nav::step(k).and_then(Move::rows) => by,
+        // Half a page means nothing in the list of views.
+        _ if nav::step(k).and_then(Move::half).is_some() => return true,
         KeyCode::Char('/') => {
             m.nav_filter.get_or_insert_default().open();
             return true;
@@ -6835,6 +6937,59 @@ mod tests {
         // The list of views has them: the whole view is.
         m.focus = Some(Focus::View(1));
         assert_eq!(m.without_keys(area), vec![area]);
+    }
+
+    /// The pane beside's rows as a board draws them, `last` the most its
+    /// first line shown can be.
+    fn side_rows(m: &mut Mission, rows: std::ops::Range<u16>, last: usize) {
+        m.hits.extend(rows.map(|y| HitBox {
+            y,
+            x0: 80,
+            x1: 120,
+            spot: Spot::Side(last),
+        }));
+    }
+
+    #[test]
+    fn c_d_and_c_u_scroll_the_focused_pane_beside_half_its_drawn_height_to_its_ends() {
+        let key = |k: &str| Key::parse(k).unwrap();
+        let mut m = ci_mission();
+        side_rows(&mut m, 2..10, 10);
+        window_key(&mut m, key("l"));
+        assert_eq!(m.pane_now(), Pane::Beside);
+        let (cursor, none) = (m.cursor, |_: &mut Mission, _| false);
+        half_page(&mut m, 1, none);
+        assert_eq!((m.cursor, m.side_top()), (cursor, 4), "half its 8 rows");
+        half_page(&mut m, 1, none);
+        half_page(&mut m, 1, none);
+        assert_eq!(m.side_top(), 10, "stopping at its end");
+        half_page(&mut m, -1, none);
+        assert_eq!(m.side_top(), 6);
+        for _ in 0..3 {
+            half_page(&mut m, -1, none);
+        }
+        assert_eq!((m.cursor, m.side_top()), (cursor, 0), "and at its top");
+    }
+
+    #[test]
+    fn c_d_scrolls_a_detail_in_the_lists_place_whatever_pane_has_the_focus() {
+        let mut m = ci_mission();
+        m.hits.push(HitBox::in_place(2));
+        side_rows(&mut m, 2..12, 30);
+        assert_eq!(m.pane_now(), Pane::List);
+        let cursor = m.cursor;
+        half_page(&mut m, 1, |_, _| panic!("the hidden list never moves"));
+        assert_eq!((m.cursor, m.side_top()), (cursor, 5));
+    }
+
+    #[test]
+    fn c_d_and_c_u_do_nothing_in_the_list_of_views() {
+        let key = |k: &str| Key::parse(k).unwrap();
+        let mut m = ci_mission();
+        m.focus = Some(Focus::View(1));
+        assert!(nav_key(&mut m, key("C-d")));
+        assert!(nav_key(&mut m, key("C-u")));
+        assert_eq!(m.focus, Some(Focus::View(1)));
     }
 
     #[test]

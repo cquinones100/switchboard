@@ -844,6 +844,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn c_d_and_c_u_move_half_the_lists_drawn_rows_among_failed_checks() {
+        use crate::mission::{HitBox, Spot};
+        let mut m = ci_mission();
+        let at = |m: &Mission| (m.cursor, m.chosen_check());
+        // As drawn: the Failing heading, #12 with its two checks under it,
+        // the Passing heading and #13, six rows.
+        let spots = [
+            Spot::Index(0),
+            Spot::Index(1),
+            Spot::Check(1, 0),
+            Spot::Check(1, 1),
+            Spot::Index(2),
+            Spot::Index(3),
+        ];
+        m.hits
+            .extend(spots.into_iter().zip(1..).map(|(spot, y)| HitBox {
+                y,
+                x0: 2,
+                x1: 60,
+                spot,
+            }));
+        let half = super::super::serve::half_page;
+        half(&mut m, 1, ci_key);
+        assert_eq!(at(&m), (3, None), "past both checks, three rows at least");
+        half(&mut m, 1, ci_key);
+        assert_eq!(at(&m), (3, None), "the last row stays");
+        half(&mut m, -1, ci_key);
+        assert_eq!(at(&m), (1, Some(0)), "up three rows, to the first check");
+        half(&mut m, -1, ci_key);
+        assert_eq!(at(&m), (1, None), "stopping at the list's top");
+    }
+
+    #[test]
     fn in_the_ci_view_j_and_k_go_through_a_pr_s_failed_checks() {
         let key = |k: &str| Key::parse(k).unwrap();
         let mut m = ci_mission();
