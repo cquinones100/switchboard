@@ -67,6 +67,14 @@ pub enum Do {
     Remind(TabId),
     /// Its status set by hand, from a menu of the sidebar's groups.
     TabStatus(TabId),
+    /// The picker of the other tabs, the one chosen one this tab waits on
+    /// (src/sidebar/serve/waits.rs).
+    WaitOn(TabId),
+    /// The tab numbered `on` taken off what `tab` waits on.
+    StopWaiting {
+        tab: TabId,
+        on: usize,
+    },
     /// The tab, and M-p's palette in it.
     Palette(TabId),
     /// A PR moved in Switchboard's merge queue (src/merge_queue), in the
@@ -542,6 +550,16 @@ pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool) -> Vec<Cho
         ));
     }
     out.push(choice('s', "Set its status…", Do::TabStatus(tab.id)));
+    if crate::settings::is_on(Key::TAB_WAITS_ON) {
+        out.push(choice('W', "Wait on another tab…", Do::WaitOn(tab.id)));
+        for &on in &tab.waits_on {
+            out.push(choice(
+                '-',
+                format!("Stop waiting on tab {on}"),
+                Do::StopWaiting { tab: tab.id, on },
+            ));
+        }
+    }
     // Not `w`, which "Use the default width" takes in the same menu.
     out.push(choice(
         'o',
@@ -557,9 +575,9 @@ pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool) -> Vec<Cho
     let merged: Vec<TabId> = all
         .iter()
         .filter(|t| {
-            // The tabs under Merged: one at work again, pinned or waiting on
-            // you is in another group.
-            crate::sidebar::model::own_stage(t, &rules) == crate::sidebar::model::Stage::Merged
+            // The tabs under Merged: one at work again, pinned, waiting on
+            // you or on another tab is in another group.
+            crate::sidebar::model::closes_as_merged(t, &rules)
         })
         .map(|t| t.id)
         .collect();
@@ -1283,7 +1301,16 @@ mod tests {
     fn a_tabs_menu_goes_there_first_then_answers_peeks_renames_pins_and_reminds() {
         let mut t = tab(3, "fix");
         let choices = tab_choices(&t, std::slice::from_ref(&t), true);
-        assert_eq!(keys(&choices), "gavidLprkfesox");
+        assert_eq!(keys(&choices), "gavidLprkfesWox");
+        assert_eq!(choices[12].act, Do::WaitOn(TabId(3)));
+        let mut waiting = t.clone();
+        waiting.waits_on = vec![12, 15];
+        let stops: Vec<String> = tab_choices(&waiting, std::slice::from_ref(&waiting), true)
+            .into_iter()
+            .filter(|c| matches!(c.act, Do::StopWaiting { .. }))
+            .map(|c| c.label)
+            .collect();
+        assert_eq!(stops, ["Stop waiting on tab 12", "Stop waiting on tab 15"]);
         assert_eq!(choices[3].label, "Show its full title");
         assert_eq!(choices[3].act, Do::TabTitle(TabId(3)));
         assert_eq!(choices[0].label, "Go to tab 3");
@@ -1295,7 +1322,7 @@ mod tests {
         let choices = tab_choices(&t, std::slice::from_ref(&t), false);
         assert_eq!(
             keys(&choices),
-            "gvidLprkfsox",
+            "gvidLprkfsWox",
             "no answer without a Claude, no reminder when off"
         );
         assert_eq!(choices[1].label, "Peek at its screen");
@@ -1304,8 +1331,9 @@ mod tests {
         assert_eq!(choices[8].label, "Unpin it");
         assert_eq!(choices[9].label, "Set its status…");
         assert_eq!(choices[9].act, Do::TabStatus(TabId(3)));
-        assert_eq!(choices[10].label, "Ask before landing it");
-        assert_eq!(choices[10].act, Do::LandAlone(TabId(3)));
+        assert_eq!(choices[10].act, Do::WaitOn(TabId(3)));
+        assert_eq!(choices[11].label, "Ask before landing it");
+        assert_eq!(choices[11].act, Do::LandAlone(TabId(3)));
     }
 
     #[test]

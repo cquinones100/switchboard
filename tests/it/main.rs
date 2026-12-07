@@ -55,6 +55,7 @@ mod stand_ins;
 mod tab_beside;
 mod tab_digits;
 mod tab_prs;
+mod tab_waits;
 mod tabs;
 mod try_;
 mod ui;

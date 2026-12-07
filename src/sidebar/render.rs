@@ -915,6 +915,10 @@ pub fn sidebar_lines(
             if let Some(c) = tab.checks.filter(|c| c.fail > 0) {
                 doing.insert(0, format!("✕ {} failing", c.fail));
             }
+            // A tab waiting on another names it first (board 205).
+            if model::waiting(tab, r) {
+                doing.insert(0, model::after_words(tab));
+            }
             if let Some(n) = tab
                 .pr
                 .filter(|n| tab.prs.is_empty() && !tab.name.contains(&format!("#{n}")))
@@ -931,9 +935,15 @@ pub fn sidebar_lines(
                 // Each PR's mark by where it stands, the current one
                 // first, before what it is doing.
                 let mut used = 4;
+                // What a waiting tab waits on keeps its room ahead of them.
+                let kept = if model::waiting(tab, r) {
+                    width(&model::after_words(tab))
+                } else {
+                    0
+                };
                 for pr in &tab.prs {
                     let words = format!(" #{}  ", pr.number);
-                    if used + 1 + width(&words) > cols.saturating_sub(2) {
+                    if used + 1 + width(&words) + kept > cols.saturating_sub(2) {
                         break;
                     }
                     second.spans.push(kit::mark(pr.mark, 0, theme));

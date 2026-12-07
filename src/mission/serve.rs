@@ -501,11 +501,22 @@ impl Server {
         if note.trim().is_empty() {
             return;
         }
+        // Mission control's room right of the sidebar: a note wider than
+        // its footer's line shows in a box that wraps too, so nothing it
+        // says is cut (a close naming the tabs it let go on).
+        let room = self.clients.get(&client).map_or(0, |c| {
+            let side = self.session(&c.session).map_or(0, |s| s.sidebar);
+            usize::from(c.cols.saturating_sub(side))
+        });
+        let cut = crate::ui::draw::width(&note) + 2 > room;
         match self.mission_mut(client) {
             Some(m) => {
-                m.note = Some(note);
+                m.note = Some(note.clone());
                 if let Some(c) = self.clients.get_mut(&client) {
                     c.dirty = true;
+                }
+                if cut {
+                    self.say(Some(client), &note);
                 }
             }
             None => self.say(Some(client), &note),
@@ -2527,7 +2538,7 @@ impl Server {
         let merged = self
             .sidebar_all_marked(&session)
             .iter()
-            .filter(|t| !t.elsewhere && model::own_stage(t, &rules) == model::Stage::Merged)
+            .filter(|t| !t.elsewhere && model::closes_as_merged(t, &rules))
             .map(|t| t.id)
             .collect();
         let dir = self
@@ -3006,6 +3017,8 @@ impl Server {
             Do::LandAlone(tab) => self.toggle_land(client, tab),
             Do::Remind(tab) => self.remind_tab(client, tab),
             Do::TabStatus(tab) => self.tab_status_menu(client, tab),
+            Do::WaitOn(tab) => self.tab_waits_menu(client, tab),
+            Do::StopWaiting { tab, on } => self.tab_stop_waiting(client, tab, on),
             Do::Palette(tab) => {
                 self.mission_go(client, tab);
                 self.open_palette(client);
@@ -3039,8 +3052,8 @@ impl Server {
                     Confirm::new(format!("Close tab {name}?")),
                     move |server, client, yes| {
                         if yes {
-                            server.kill_tab(tab);
-                            server.mission_note(client, format!("Closed tab {name}."));
+                            let (_, let_go) = server.kill_tabs_saying(&[tab]);
+                            server.mission_note(client, format!("Closed tab {name}.{let_go}"));
                         }
                     },
                 );
@@ -4176,9 +4189,7 @@ impl Server {
                     .sidebar_all_tabs()
                     .iter()
                     .filter(|t| {
-                        list.contains(&t.id)
-                            && crate::sidebar::model::own_stage(t, &rules)
-                                == crate::sidebar::model::Stage::Merged
+                        list.contains(&t.id) && crate::sidebar::model::closes_as_merged(t, &rules)
                     })
                     .map(|t| t.id)
                     .collect();
@@ -4195,9 +4206,7 @@ impl Server {
                     .iter()
                     .filter_map(|t| server.tab_path(*t).map(Path::to_path_buf))
                     .collect();
-                for t in &list {
-                    server.kill_tab(*t);
-                }
+                let (_, let_go) = server.kill_tabs_saying(&list);
                 // What the tabs left open use (a second tab M-t opened in the
                 // same worktree, still at work), which stays.
                 let open = crate::worktree_sweep::serve::Sweep::open(server);
@@ -4236,14 +4245,26 @@ impl Server {
                         .unwrap_or_default();
                         let mut said =
                             format!("Closed {n} merged tab{}", if n == 1 { "" } else { "s" });
+                        // The tabs it let go on before the worktrees kept,
+                        // so a narrow line cuts those first.
+                        if !let_go.is_empty() {
+                            said.push_str(&format!(".{let_go}"));
+                            if !kept.is_empty() {
+                                said.push_str(" Kept");
+                            }
+                        } else if !kept.is_empty() {
+                            said.push_str("; kept");
+                        }
                         if !kept.is_empty() {
                             said.push_str(&format!(
-                                "; kept the worktree{} with uncommitted changes: {}",
+                                " the worktree{} with uncommitted changes: {}",
                                 if kept.len() == 1 { "" } else { "s" },
                                 kept.join(", ")
                             ));
                         }
-                        said.push('.');
+                        if let_go.is_empty() || !kept.is_empty() {
+                            said.push('.');
+                        }
                         Some(said)
                     },
                 );

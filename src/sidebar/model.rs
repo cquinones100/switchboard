@@ -216,6 +216,9 @@ pub struct TabModel {
     /// you chose, and the one Switchboard read as you chose it, which holds
     /// only while Switchboard's own reading stays that (`by_hand`).
     pub by_hand: Option<(Stage, Stage)>,
+    /// The numbers of the open tabs it waits on (`@tab_waits_on`) that
+    /// aren't done yet, lowest first; empty when it waits on none.
+    pub waits_on: Vec<usize>,
     /// Marked to land without asking (`@land`).
     pub land: bool,
     /// When it opened, in seconds (`@tab_opened`); none for a tab from a
@@ -338,6 +341,7 @@ impl TabModel {
             state: TabState::Idle,
             pinned: false,
             by_hand: None,
+            waits_on: Vec::new(),
             land: false,
             opened: None,
             remind_at: None,
@@ -393,6 +397,9 @@ pub struct Rules {
     pub now_ms: i64,
     pub reminders: bool,
     pub build_failing: bool,
+    /// Settings' `tab_waits_on`: a tab waiting on another is filed under
+    /// Waiting on a tab.
+    pub waits: bool,
 }
 
 impl Rules {
@@ -402,6 +409,7 @@ impl Rules {
             now_ms: crate::util::now_ms(),
             reminders: crate::settings::is_on(Key::REMINDERS),
             build_failing: crate::settings::is_on(Key::BUILD_FAILING),
+            waits: crate::settings::is_on(Key::TAB_WAITS_ON),
         }
     }
 
@@ -517,6 +525,9 @@ fn landing_order(a: &TabModel, b: &TabModel) -> Ordering {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Stage {
     Needs,
+    /// The tabs waiting on another tab (`@tab_waits_on`) not yet done:
+    /// its PR merged or it closed.
+    Waiting,
     /// The tabs you flagged (M-f) to come back to, whatever Claude does.
     Flagged,
     Failing,
@@ -542,8 +553,9 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const ALL: [Stage; 18] = [
+    pub const ALL: [Stage; 19] = [
         Stage::Needs,
+        Stage::Waiting,
         Stage::Flagged,
         Stage::Failing,
         Stage::Working,
@@ -566,6 +578,7 @@ impl Stage {
     pub fn key(self) -> &'static str {
         match self {
             Stage::Needs => "needs",
+            Stage::Waiting => "waiting",
             Stage::Flagged => "flagged",
             Stage::Failing => "failing",
             Stage::Working => "working",
@@ -594,6 +607,7 @@ impl Stage {
     pub fn title(self) -> &'static str {
         match self {
             Stage::Needs => "Needs you",
+            Stage::Waiting => "Waiting on a tab",
             Stage::Flagged => "Flagged",
             Stage::Failing => "Build failing",
             Stage::Working => "Working",
@@ -618,6 +632,7 @@ impl Stage {
     pub fn color(self) -> Badge {
         match self {
             Stage::Needs => Badge::Waiting,
+            Stage::Waiting => Badge::Queue,
             Stage::Flagged => Badge::Pinned,
             Stage::Failing => Badge::Failing,
             Stage::Working => Badge::Working,
@@ -685,7 +700,50 @@ pub fn stage_of(tab: &TabModel, r: &Rules) -> Stage {
     if tab.elsewhere {
         return Stage::OtherRepos;
     }
+    // Waiting, or needing you while it waits: ahead of a flag and a status
+    // set by hand either way.
+    if waits_on_any(tab, r) {
+        return if needs_tab(tab, r) {
+            Stage::Needs
+        } else {
+            Stage::Waiting
+        };
+    }
     by_hand(tab, r).unwrap_or_else(|| own_stage(tab, r))
+}
+
+/// Whether a tab is filed under Waiting on a tab: it waits on a tab not
+/// yet done, ahead of a status you set, a flag and its own reading, unless
+/// it needs you (its Claude waiting on you or finished, what it loaded
+/// ready, a reminder come due), which keeps it under Needs you.
+pub fn waiting(tab: &TabModel, r: &Rules) -> bool {
+    waits_on_any(tab, r) && !needs_tab(tab, r)
+}
+
+/// Whether a tab waits on a tab not yet done, with Settings'
+/// `tab_waits_on` on, whether or not it needs you.
+fn waits_on_any(tab: &TabModel, r: &Rules) -> bool {
+    r.waits && !tab.waits_on.is_empty()
+}
+
+/// Whether a sidebar that leaves its Reminders group out (Settings'
+/// `sidebar_reminders` off) leaves the tab out: one waiting on a reminder
+/// still to come, but not one under Waiting on a tab, which shows there.
+pub fn hidden_reminder(tab: &TabModel, r: &Rules) -> bool {
+    own_stage(tab, r) == Stage::Later && !waiting(tab, r)
+}
+
+/// Whether "Close every Merged tab" closes a tab: its own reading is
+/// Merged (one at work again, pinned or waiting on you is elsewhere), and
+/// it waits on no other tab, which may still need its worktree.
+pub fn closes_as_merged(tab: &TabModel, r: &Rules) -> bool {
+    own_stage(tab, r) == Stage::Merged && !waiting(tab, r)
+}
+
+/// What a waiting tab's rows say it waits on: `after 12`, `after 12, 15`.
+pub fn after_words(tab: &TabModel) -> String {
+    let numbers: Vec<String> = tab.waits_on.iter().map(ToString::to_string).collect();
+    format!("after {}", numbers.join(", "))
 }
 
 /// The words of the kit's chip a tab wears while a status you set holds.
@@ -717,6 +775,10 @@ pub const SETTABLE: [Stage; 15] = [
 /// whatever you set.
 pub fn by_hand(tab: &TabModel, r: &Rules) -> Option<Stage> {
     let (chosen, read) = tab.by_hand?;
+    // Kept while the tab waits on another, and holding again once it stops.
+    if waiting(tab, r) {
+        return None;
+    }
     let reminded = reminder_due(tab, r) || reminder_later(tab, r);
     (!tab.pinned && !reminded && own_stage(tab, r) == read).then_some(chosen)
 }
@@ -817,7 +879,8 @@ pub struct Staged<'a> {
 /// and place it had then, whatever its state since, so tabs hold still
 /// while you browse them (going to a tab marks it seen, and states change
 /// on their own); a tab opened since goes where its state puts it, after
-/// them.
+/// them. A tab waiting on another, or held under Waiting on a tab, is held
+/// only while that is still where it goes.
 pub fn grouped<'a>(tabs: &'a [TabModel], frozen: Option<&Frozen>, r: &Rules) -> Vec<Staged<'a>> {
     // A tab held under Other repos that the filter no longer sends there (a
     // reminder come due while browsing) leaves it, since that group folds;
@@ -831,6 +894,12 @@ pub fn grouped<'a>(tabs: &'a [TabModel], frozen: Option<&Frozen>, r: &Rules) -> 
                 Stage::OtherRepos => t.elsewhere,
                 Stage::RemindersElsewhere => t.elsewhere || t.outside_filter,
                 _ => true,
+            })
+            // A tab waiting on another, or held under Waiting on a tab, moves
+            // as it starts or stops waiting or comes to need you.
+            .filter(|(s, _)| {
+                let waits = *s == Stage::Waiting || !t.waits_on.is_empty();
+                !waits || *s == stage_of(t, r)
             })
     };
     Stage::ALL
@@ -1287,6 +1356,7 @@ pub(crate) mod tests {
             now_ms: NOW_MS,
             reminders: true,
             build_failing: true,
+            waits: true,
         }
     }
 
@@ -2394,6 +2464,85 @@ pub(crate) mod tests {
         assert_eq!(choose(&t, Some(Stage::Idle), &r), None);
         let value = by_hand_value(Stage::Review, Stage::Idle);
         assert_eq!(by_hand_of(&value), Some((Stage::Review, Stage::Idle)));
+    }
+
+    #[test]
+    fn a_tab_waiting_on_another_is_filed_there_over_a_failing_build_a_flag_and_a_status() {
+        let r = rules();
+        let mut t = tab(14, "retry banner", TabState::Idle);
+        t.pr_state = Some(PrState::Open);
+        t.checks = Some(Checks {
+            pass: 3,
+            fail: 1,
+            pending: 0,
+        });
+        t.by_hand = choose(&t, Some(Stage::Review), &r);
+        assert_eq!(t.by_hand, Some((Stage::Review, Stage::Failing)));
+        t.waits_on = vec![12];
+        assert_eq!(stage_of(&t, &r), Stage::Waiting);
+        assert_eq!(after_words(&t), "after 12");
+        assert_eq!(by_hand(&t, &r), None, "no set by you chip while it waits");
+        assert!(!state_words(&t, &r).contains("Switchboard reads"));
+        t.pinned = true;
+        assert_eq!(stage_of(&t, &r), Stage::Waiting);
+        t.pinned = false;
+        // Tab 12 done: the status set by hand holds again, its reading kept.
+        t.waits_on.clear();
+        assert_eq!(stage_of(&t, &r), Stage::Review);
+        // With the setting off it is where it would be.
+        t.waits_on = vec![12, 15];
+        let off = Rules { waits: false, ..r };
+        assert_eq!(stage_of(&t, &off), Stage::Review);
+        assert_eq!(after_words(&t), "after 12, 15");
+    }
+
+    #[test]
+    fn a_waiting_tab_whose_claude_needs_you_is_under_needs_you() {
+        let r = rules();
+        for state in [TabState::Waiting, TabState::Done] {
+            let mut t = tab(14, "retry banner", state);
+            t.waits_on = vec![12];
+            assert_eq!(stage_of(&t, &r), Stage::Needs);
+            assert!(!waiting(&t, &r));
+            // Ahead of a flag and a status set by hand too, so M-a stops.
+            t.pinned = true;
+            assert_eq!(stage_of(&t, &r), Stage::Needs);
+            t.pinned = false;
+            t.by_hand = Some((Stage::Idle, Stage::Needs));
+            assert_eq!(stage_of(&t, &r), Stage::Needs);
+        }
+    }
+
+    #[test]
+    fn a_waiting_tab_with_a_reminder_to_come_is_listed_with_reminders_hidden() {
+        let r = rules();
+        let mut t = tab(16, "retry docs", TabState::Idle);
+        t.remind_at = Some(r.now_secs() + 3600);
+        assert!(hidden_reminder(&t, &r));
+        t.waits_on = vec![12];
+        assert_eq!(stage_of(&t, &r), Stage::Waiting);
+        assert!(!hidden_reminder(&t, &r));
+    }
+
+    #[test]
+    fn a_held_layout_lets_a_tab_go_as_it_starts_or_stops_waiting() {
+        let r = rules();
+        let mut t = tab(14, "retry banner", TabState::Idle);
+        let frozen = frozen_from(std::slice::from_ref(&t), &r);
+        t.waits_on = vec![12];
+        let stages = |t: &TabModel| -> Vec<Stage> {
+            grouped(std::slice::from_ref(t), Some(&frozen), &r)
+                .iter()
+                .map(|g| g.stage)
+                .collect()
+        };
+        assert_eq!(stages(&t), vec![Stage::Waiting]);
+        let frozen = frozen_from(std::slice::from_ref(&t), &r);
+        t.waits_on.clear();
+        assert_eq!(
+            grouped(std::slice::from_ref(&t), Some(&frozen), &r)[0].stage,
+            Stage::Idle
+        );
     }
 
     #[test]

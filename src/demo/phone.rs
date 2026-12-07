@@ -887,6 +887,7 @@ pub fn restage(tabs: &mut Vec<Value>, now_ms: i64) {
         now_ms,
         reminders: true,
         build_failing: true,
+        waits: true,
     };
     let models: Vec<TabModel> = tabs.iter().map(|t| model_of(t, now_ms)).collect();
     let placed: Vec<Value> = crate::phone::drawer::staged(&models, &r)

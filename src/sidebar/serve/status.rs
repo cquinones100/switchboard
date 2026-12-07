@@ -44,7 +44,12 @@ impl Server {
             );
             return;
         }
-        let held = model::by_hand(&t, &r);
+        // A status kept while the tab waits on another can be cleared too.
+        let held = model::by_hand(&t, &r).or_else(|| {
+            t.by_hand
+                .filter(|_| model::waiting(&t, &r))
+                .map(|(chosen, _)| chosen)
+        });
         let own = model::own_stage(&t, &r);
         let mut options = Vec::new();
         let mut stages: Vec<Option<Stage>> = Vec::new();

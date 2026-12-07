@@ -338,6 +338,7 @@ impl Default for Snapshot {
                 now_ms: 0,
                 reminders: true,
                 build_failing: true,
+                waits: true,
             },
             theme: Theme::DARK,
             side_keys: String::new(),

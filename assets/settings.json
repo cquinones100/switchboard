@@ -77,6 +77,13 @@
     "default": true
   },
   {
+    "key": "tab_waits_on",
+    "category": "Sessions",
+    "label": "Let a tab wait on another",
+    "description": "Wait on another tab… in a tab's menu, and M-p's Make this tab wait on another…, file the tab under Waiting on a tab in the sidebar and mission control, its row naming the tabs it waits on (after 12), until each has its PR merged or has closed, when a message says it can go on; a tab whose Claude waits on you or has finished stays under Needs you. Off, the choices are gone, no tab is filed there and no PR is looked up for it; what a tab waits on is kept, a closed tab still taken off it, and checked again once it is on",
+    "default": true
+  },
+  {
     "key": "sweep_landed_worktrees",
     "category": "Sessions",
     "label": "Remove landed worktrees",

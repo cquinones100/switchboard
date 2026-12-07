@@ -164,6 +164,7 @@ impl Server {
         }
         // A tab's PR not asked about yet is asked about now, and so is a
         // worktree's no tab is in.
+        let bound = self.tab_waits_bound();
         if !away
             && budget != Budget::Scarce
             && settings::is_on(Key::GITHUB)
@@ -171,6 +172,7 @@ impl Server {
                 .iter()
                 .flat_map(|t| t.keys.iter().chain(&t.listed))
                 .chain(self.sources.untabbed.values().flatten())
+                .chain(&bound)
                 .any(|k| !self.sources.asked.contains(k))
             && self.sources.schedule.ask("merges", now)
         {
@@ -202,6 +204,8 @@ impl Server {
                     Ok(found) => {
                         self.sources.known.extend(found);
                         self.drop_finished_prs();
+                        // Every PR a tab waits on, followed or not.
+                        self.tab_waits_settle();
                     }
                     Err(e) => eprintln!("merge states: {e}"),
                 }
@@ -728,12 +732,15 @@ impl Server {
                 if !settings::is_on(Key::GITHUB) {
                     return false;
                 }
-                // The tabs' PRs, and those of the worktrees no tab is in.
+                // The tabs' PRs, those of the worktrees no tab is in, and
+                // those a tab waiting on another waits to merge.
+                let bound = self.tab_waits_bound();
                 let mut keys: Vec<PrKey> = Vec::new();
                 for key in tabs
                     .iter()
                     .flat_map(|t| t.keys.iter().chain(&t.listed))
                     .chain(self.sources.untabbed.values().flatten())
+                    .chain(&bound)
                 {
                     if !keys.contains(key) {
                         keys.push(key.clone());
@@ -905,10 +912,12 @@ impl Server {
             self.facts = facts;
             self.redraw_everywhere();
         }
+        let bound = self.tab_waits_bound();
         let keys: HashSet<&PrKey> = tabs
             .iter()
             .flat_map(|t| t.keys.iter().chain(&t.listed))
             .chain(self.sources.untabbed.values().flatten())
+            .chain(&bound)
             .collect();
         if self.sources.known.len() > 4 * keys.len() + 64 {
             self.sources.known.retain(|k, _| keys.contains(k));

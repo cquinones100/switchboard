@@ -17,6 +17,8 @@
 //! - `names`: what is kept per directory and per lookup, and the lookups.
 //! - `prs`: every PR a tab follows, its session's and its branch's, and
 //!   which is current.
+//! - `waits`: the tabs a tab waits on (`@tab_waits_on`), and a loop among
+//!   them.
 //! - `beside`: what a new tab opens beside its pane, and when it gives way.
 //! - `serve`: the server's side: naming the tabs, and what later parts read
 //!   (`Server::tab_label`, `tab_color`, `tab_path`, `tab_pr`).
@@ -29,6 +31,7 @@ pub mod names;
 pub mod prs;
 pub mod serve;
 pub mod title;
+pub mod waits;
 
 use std::collections::HashMap;
 

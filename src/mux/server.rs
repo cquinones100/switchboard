@@ -2236,6 +2236,8 @@ impl Server {
     }
 
     fn take_tab_out(&mut self, tab: TabId) {
+        // Read while it still has its number.
+        self.sidebar_tab_closing(tab);
         self.notify(move |p: &mut crate::usage::Usage, ctx| p.tab_closing(ctx, tab));
         // Its options as it closes, since autopilot may be told once the
         // tab is gone (a tab it closes itself).
@@ -2245,12 +2247,6 @@ impl Server {
         self.tabs.remove(&tab);
         if self.notices.contains_key(crate::agent::READY_SOURCE) {
             self.ready_notices();
-        }
-        // A tab closed drops out of the sidebar's select mode.
-        for side in self.sidebar.sides.values_mut() {
-            if let Some(picked) = side.select.as_mut() {
-                picked.remove(&tab);
-            }
         }
         let Some(si) = self.sessions.iter().position(|s| s.tabs.contains(&tab)) else {
             return;
@@ -3799,6 +3795,7 @@ impl Server {
             Action::Settings => self.open_mission(id, crate::mission::Opening::Settings),
             Action::RemindTab => self.remind_tab(id, current_tab),
             Action::TabStatus => self.tab_status_menu(id, current_tab),
+            Action::TabWaitOn => self.tab_waits_menu(id, current_tab),
             Action::TabTitle => self.show_tab_title(id, current_tab),
             Action::TabPrs => self.pick_from_tab_prs(id, current_tab),
             Action::ReopenLastTab => {

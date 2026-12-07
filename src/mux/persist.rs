@@ -1096,8 +1096,8 @@ fn renumber(server: &Server, saved: &mut Saved, fresh: bool) {
     };
     let mut used_tabs: HashSet<TabId> = server.tabs.keys().copied().collect();
     let mut used_panes: HashSet<PaneId> = server.panes.keys().copied().collect();
+    let mut moved: HashMap<TabId, TabId> = HashMap::new();
     for ss in &mut saved.sessions {
-        let mut moved: HashMap<TabId, TabId> = HashMap::new();
         for st in &mut ss.tabs {
             if fresh || !used_tabs.insert(st.id) {
                 let new = TabId(next_tab);
@@ -1116,8 +1116,7 @@ fn renumber(server: &Server, saved: &mut Saved, fresh: bool) {
                 used_panes.insert(new);
                 map.insert(old, new);
             }
-            // All at once, so a new id that is also an old one isn't taken
-            // for it.
+            // All at once, so a new id that is also an old one isn't taken for it.
             relabel(&mut st.layout, &map);
             for pane in &mut st.panes {
                 pane.id = map.get(&pane.id).copied().unwrap_or(pane.id);
@@ -1131,6 +1130,7 @@ fn renumber(server: &Server, saved: &mut Saved, fresh: bool) {
             *t = moved.get(t).copied().unwrap_or(*t);
         }
     }
+    crate::tabs::waits::remap_saved(saved, &moved);
 }
 
 /// A layout's panes given the ids `map` gives them.

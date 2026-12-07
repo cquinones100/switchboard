@@ -142,11 +142,13 @@ pub fn on_shelf_tab(tab: &TabModel, r: &Rules) -> bool {
     card_group_of(tab, model::stage_of(tab, r)).is_none()
 }
 
-/// The shelf's stages in the board's order: where a tab's PR or landing
+/// The shelf's stages in the board's order (boards 3 and 206): the tabs
+/// waiting on another first, then where a tab's PR or landing
 /// stands, then the loops and reminders, then the idle tabs and those with
 /// no Claude, then other repositories'. A stage not listed here follows
 /// them (`tab_groups`), so no tab is left out of the view.
-pub(crate) const SHELF: [model::Stage; 11] = [
+pub(crate) const SHELF: [model::Stage; 12] = [
+    model::Stage::Waiting,
     model::Stage::Failing,
     model::Stage::Landing,
     model::Stage::Queued,
@@ -313,6 +315,18 @@ pub fn grid(tabs: &[TabModel], r: &Rules, cols: usize, open: bool, repos_folded:
 /// A shelf line: its mark, its number in its color, its name, how long (or
 /// its place in line to land) at a fixed column, and what its last turn
 /// did, which is the first to go on a narrow screen.
+/// A shelf line's column after the name: the tabs a waiting tab waits on
+/// (`after 12`), a landing tab's place, else how long it has been as it is.
+fn shelf_when(tab: &TabModel, r: &Rules) -> String {
+    if model::waiting(tab, r) {
+        model::after_words(tab)
+    } else if tab.landing.is_some() {
+        model::landing_words(tab)
+    } else {
+        when::ago(tab.since, r.now_secs(), Said::Short)
+    }
+}
+
 pub(crate) fn shelf_line(
     tab: &TabModel,
     widths: (usize, usize),
@@ -322,11 +336,7 @@ pub(crate) fn shelf_line(
 ) -> Line {
     let (r, theme) = (&m.snap.rules, &m.snap.theme);
     let (name_w, when_w) = widths;
-    let when = if tab.landing.is_some() {
-        model::landing_words(tab)
-    } else {
-        when::ago(tab.since, r.now_secs(), Said::Short)
-    };
+    let when = shelf_when(tab, r);
     // A landing tab's state is its place in line, said already.
     // A tab with no Claude is where it is.
     let what = turn_words(tab)
@@ -392,6 +402,11 @@ pub(crate) fn shelf_line(
     } else {
         Tone::Text.style(theme)
     };
+    // What a waiting tab waits on, in its group's tone (board 206).
+    let when_style = match model::Stage::Waiting.color().color() {
+        Some(c) if model::waiting(tab, r) => fg(c),
+        _ => Tone::Dim.style(theme),
+    };
     let right_aligned =
         |text: String, w: usize| format!("{}{text}", " ".repeat(w.saturating_sub(width(&text))));
     let parts = [
@@ -407,7 +422,7 @@ pub(crate) fn shelf_line(
         vec![Span::styled(tab.name.clone(), name_style)],
         vec![Span::styled(
             right_aligned(when, at[3].map_or(0, |(_, w)| w)),
-            Tone::Dim.style(theme),
+            when_style,
         )],
         // A landing tab's line leads with the way it lands by (board 193).
         tab.way
@@ -475,13 +490,7 @@ pub(crate) fn cards(
     let name_w = kit::natural(shelf.iter().map(|t| t.name.as_str()));
     let when_w = shelf
         .iter()
-        .map(|t| {
-            width(&if t.landing.is_some() {
-                model::landing_words(t)
-            } else {
-                when::ago(t.since, r.now_secs(), Said::Short)
-            })
-        })
+        .map(|t| width(&shelf_when(t, r)))
         .max()
         .unwrap_or(0);
     // Each card's or line's place: its first and last line, its columns,
