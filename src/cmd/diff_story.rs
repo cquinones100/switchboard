@@ -7,11 +7,10 @@
 //! against its PR's base, `git::read_change`), takes its key as M-d and the
 //! story told ahead do (`story::key_of`) and prints the story kept under it
 //! in the cache's `diff-story/`, as `yS` in the diff copies it
-//! (`story::markdown`), placed against the diff M-d shows, the changes not
-//! yet committed included, as M-d
-//! places it (`place::place`), so it tells the same story; `--html` draws
-//! the committed change alone, a page made to leave the computer. It only
-//! reads: the base is the one M-d kept for the
+//! (`story::markdown`), placed against that committed change
+//! (`place::place`), and `--html` draws it as M-d's Story view: what isn't
+//! committed yet is in neither, so nothing of it leaves the computer
+//! through them. It only reads: the base is the one M-d kept for the
 //! branch's commit (`git::cached_base`), never fetched or asked of GitHub,
 //! and no story is ever asked of Claude, so with no base kept or no story
 //! told it says so and exits 0. `--path` prints the story's file instead,
@@ -147,8 +146,7 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
     let Some(base) = git::cached_base(dir) else {
         return Ok(Found::NoBase);
     };
-    let whole = git::read_to_work_tree(&facts.top, &base).map_err(|e| e.to_string())?;
-    let change = whole.told_part();
+    let change = &git::read_change(&facts.top, &base).map_err(|e| e.to_string())?;
     let (key, paths) = story::key_of(change);
     let file = tell::story_dir().join(format!("{key}.txt"));
     let (_, files, hunks) = story::told_of(change);
@@ -158,14 +156,12 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
         Some(told)
     });
     let text = match html {
-        // The Story view as a page, drawn by the diff's own code, of the
-        // committed change the story was told of: what isn't committed
-        // stays out of a page made to leave the computer.
+        // The Story view as a page, drawn by the diff's own code.
         Some(cols) => told.and_then(|told| {
             let title = told.case.title.clone();
             app::story_page(page_options(), cols, change.clone(), told, &title)
         }),
-        None => told.map(|told| story::markdown(&place::place(&told, &whole))),
+        None => told.map(|told| story::markdown(&place::place(&told, change))),
     };
     Ok(Found::Change { file, story: text })
 }

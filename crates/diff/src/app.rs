@@ -1580,8 +1580,9 @@ impl App {
         let Some(change) = &self.change else {
             return;
         };
-        // A file still in conflict asks nothing, as its story doesn't.
-        if change.entries.iter().any(|e| e.status == 'U') {
+        // A file in conflict, now or as the change was read, asks nothing,
+        // as its story doesn't.
+        if change.unmerged || change.entries.iter().any(|e| e.status == 'U') {
             return;
         }
         // The working tree's own changes (--working) are no committed part

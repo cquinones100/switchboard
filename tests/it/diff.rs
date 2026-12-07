@@ -684,14 +684,11 @@ fn diff_story_prints_the_story_kept_for_the_branch_and_says_when_there_is_none()
     );
     assert!(story.contains("## 2. Follow it"), "{story}");
 
-    // A file changed since the last commit: under Also changed, as M-d
-    // places it.
+    // A file changed since the last commit stays out: the story is
+    // placed against the committed change it was told of.
     std::fs::write(work.join("src/c.js"), "export const c = 1;\n").unwrap();
     let with_new = text(&run(&["diff-story"]));
-    assert!(
-        with_new.contains("## 3. Also changed") && with_new.contains("`src/c.js:1`"),
-        "{with_new}"
-    );
+    assert_eq!(with_new, story, "{with_new}");
 
     let file = run(&["diff-story", "--path"]);
     assert!(file.status.success(), "{file:?}");

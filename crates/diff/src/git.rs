@@ -1000,12 +1000,21 @@ pub fn read_to_work_tree(top: &Path, base: &str) -> Result<Change> {
 /// its two letters as git's status documents them (DD, AU, UD, UA, DU, AA,
 /// UU).
 pub fn status_unmerged(status: &str) -> bool {
-    status.split('\0').any(|field| {
-        matches!(
-            field.get(..2),
-            Some("DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU")
-        )
-    })
+    let mut fields = status.split('\0');
+    while let Some(field) = fields.next() {
+        let Some(xy) = field.get(..2) else {
+            continue;
+        };
+        if matches!(xy, "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU") {
+            return true;
+        }
+        // A rename or copy names the path it came from next, which is no
+        // record of its own.
+        if xy.contains(['R', 'C']) {
+            fields.next();
+        }
+    }
+    false
 }
 
 /// The files `git status --porcelain=v1 -z` names: each whose index or
@@ -1083,6 +1092,8 @@ mod tests {
         assert!(status_unmerged(" M a.txt\0UU b.txt\0"));
         assert!(status_unmerged("AA c.txt\0"));
         assert!(!status_unmerged(" M a.txt\0?? d.txt\0R  e.txt\0f.txt\0"));
+        // A rename from a file whose name starts like a conflict's letters.
+        assert!(!status_unmerged("R  ids.ts\0UUID.ts\0"));
     }
 
     #[test]
