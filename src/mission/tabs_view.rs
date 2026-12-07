@@ -688,6 +688,11 @@ pub(crate) fn draw(
     }
     let body = rows.saturating_sub(1 + lines.len());
     let top = lines.len();
+    if m.snap.pilot.is_some() {
+        // The line of the note worked continuously, the row above the cards.
+        let (stop, row) = (Stop::Row(-1), -1);
+        hits.push(page::mark(top, Paged::Stop { stop, row }));
+    }
     cards(m, cols, body, top, lines, hits);
 }
 

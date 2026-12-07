@@ -692,7 +692,11 @@ fn timeline(
         },
     ));
     for &(i, _, start, _) in &timed {
-        let (stop, row) = (Stop::Row(i as isize), slot(start).round() as i32);
+        // A block shown from the timeline's top, begun before it, counts
+        // from where it is drawn.
+        let drawn = placed.iter().find(|b| b.item == i).map(|b| b.top as i32);
+        let row = drawn.unwrap_or(slot(start).round() as i32);
+        let stop = Stop::Row(i as isize);
         hits.push(page::mark(top_row, Paged::Stop { stop, row }));
     }
     // The all-day chips, on their row two above the hours.

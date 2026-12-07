@@ -1325,6 +1325,11 @@ pub struct Placed {
 pub struct Board {
     pub lines: Vec<Vec<Span<'static>>>,
     pub placed: Vec<Placed>,
+    /// Every card's column, place in it and first row, from its column's
+    /// first card shown, past either end for those not shown, and the rows
+    /// the cards are given: what a half page measures.
+    pub laid: Vec<(usize, usize, i32)>,
+    pub card_rows: usize,
     pub more_left: Option<(usize, usize)>,
     pub more_right: Option<(usize, usize)>,
 }
@@ -1444,6 +1449,11 @@ pub fn board(
                 first += 1;
             }
         }
+        let mut row = -((heights[..first].iter().sum::<usize>() + first) as i32);
+        for (i, h) in heights.iter().enumerate() {
+            out.laid.push((start + ci, i, row));
+            row += *h as i32 + 1;
+        }
         let mut y = 0;
         for (i, card) in column.cards.iter().enumerate().skip(first) {
             let h = heights[i];
@@ -1495,6 +1505,7 @@ pub fn board(
         lines.push(fit(row, cols, Style::new()));
     }
     out.lines = lines;
+    out.card_rows = card_rows;
     out
 }
 

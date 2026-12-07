@@ -104,7 +104,14 @@ pub fn half_page(m: &mut Mission, dir: isize, mut own: impl FnMut(&mut Mission, 
     let pitch = pitch(m, panel);
     let step = Key::new(KeyCode::Char(if dir > 0 { 'j' } else { 'k' }), Mods::NONE);
     let mut crossed = 0;
-    while crossed < half {
+    // Steps between stops laid on one row (the Calendar's all-day chips)
+    // cross none, so the stops a list holds bound the walk too.
+    let rows = m.current().map_or(m.order().len(), |v| v.data.items.len());
+    let stops = rows + laid(m).len() + half;
+    for _ in 0..=stops {
+        if crossed >= half {
+            break;
+        }
         let was = place(m);
         let from = row_of(m, panel);
         if panel {
@@ -132,7 +139,7 @@ pub fn half_page(m: &mut Mission, dir: isize, mut own: impl FnMut(&mut Mission, 
             break;
         }
         crossed += match (from, row_of(m, panel)) {
-            (Some(a), Some(b)) => (a.abs_diff(b) as usize).max(1),
+            (Some(a), Some(b)) => a.abs_diff(b) as usize,
             _ => pitch,
         };
     }

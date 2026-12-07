@@ -16,6 +16,7 @@
 //! it does; and what the views' boards share: the pane beside a board
 //! (`side_width`, `About`), the images placed over the lines (`Image`).
 
+use crate::mission::page::{self, Paged, Stop};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
@@ -254,6 +255,14 @@ pub(crate) fn board_hits(
     hits: &mut Vec<HitBox>,
     index: impl Fn(usize, usize) -> usize,
 ) {
+    // C-d and C-u page each column by where its cards were laid out.
+    let first = drawn.placed.first().map_or(top_row, |p| top_row + p.y);
+    let rows = drawn.card_rows as u16;
+    hits.push(page::mark(first, Paged::Rows { panel: false, rows }));
+    for &(column, card, row) in &drawn.laid {
+        let stop = Stop::Row(index(column, card) as isize);
+        hits.push(page::mark(first, Paged::Stop { stop, row }));
+    }
     for p in &drawn.placed {
         for dy in 0..p.h {
             hits.push(HitBox {
@@ -701,6 +710,22 @@ pub(crate) fn list(
         .skip(first)
         .take(count)
         .collect();
+    // C-d and C-u page by the rows the list has and where each row was
+    // laid out, a match's lines under its row included.
+    let y = top_row + lines.len();
+    hits.push(page::mark(
+        y,
+        Paged::Rows {
+            panel: false,
+            rows: room as u16,
+        },
+    ));
+    let mut row = -(heights[..first].iter().sum::<usize>() as i32);
+    for (i, h) in heights.iter().enumerate() {
+        let stop = Stop::Row(i as isize);
+        hits.push(page::mark(y, Paged::Stop { stop, row }));
+        row += *h as i32;
+    }
     // The scroll bar counts rows, so it shows what the matching lines push
     // out of sight.
     let total_rows: usize = heights.iter().sum();
