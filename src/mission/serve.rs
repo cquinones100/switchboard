@@ -5126,8 +5126,8 @@ pub(super) fn half_page(
         }
         return;
     }
-    let half = (list_height(m) / 2).max(1);
     if m.pane_now() == Pane::Panel {
+        let half = (panel_height(m) / 2).max(1);
         if let Some(view) = m.current()
             && let Some(own) = mission_view::of(view.id)
         {
@@ -5136,8 +5136,13 @@ pub(super) fn half_page(
         }
         return;
     }
+    let half = (list_height(m) / 2).max(1);
     let step = Key::new(KeyCode::Char(if dir > 0 { 'j' } else { 'k' }), Mods::NONE);
     let mut crossed = 0;
+    // A step to or from a row the last draw didn't show (past the list's
+    // edge) counts as the last one measured, at first the rows an item
+    // took as drawn on average, a Slack message's lines and spacer, say.
+    let mut measured = item_pitch(m);
     while crossed < half {
         let was = (m.cursor, m.chosen_check());
         let from = chosen_rows(m);
@@ -5158,12 +5163,10 @@ pub(super) fn half_page(
         if now == was || (now.0 - was.0) * dir < 0 {
             break;
         }
-        crossed += match (from, chosen_rows(m)) {
-            (Some((y0, _)), Some((y1, _))) => y1.abs_diff(y0) as usize,
-            (Some((_, rows)), None) => rows,
-            _ => 1,
+        if let (Some((y0, _)), Some((y1, _))) = (from, chosen_rows(m)) {
+            measured = usize::from(y1.abs_diff(y0)).max(1);
         }
-        .max(1);
+        crossed += measured;
     }
 }
 
@@ -5183,6 +5186,39 @@ fn list_height(m: &Mission) -> usize {
         (Some(top), Some(end)) => usize::from(end - top) + 1,
         _ => 0,
     }
+}
+
+/// The rows from one item's first row to the next's, on average, as the
+/// last draw laid the list out; one at least.
+fn item_pitch(m: &Mission) -> usize {
+    let mut firsts = std::collections::BTreeMap::new();
+    for h in &m.hits {
+        if let Spot::Index(i) = h.spot {
+            let y = firsts.entry(i).or_insert(h.y);
+            *y = (*y).min(h.y);
+        }
+    }
+    let ys: std::collections::BTreeSet<u16> = firsts.into_values().collect();
+    match (ys.first(), ys.last()) {
+        (Some(top), Some(end)) if ys.len() > 1 => (usize::from(end - top) / (ys.len() - 1)).max(1),
+        _ => 1,
+    }
+}
+
+/// The rows the last draw gave the panel at the list's left (Settings'
+/// categories, the Slack board's sections), the list's when it drew none.
+fn panel_height(m: &Mission) -> usize {
+    let sections = super::slack_board::SECTIONS_W;
+    let rows = drawn_rows(m, |s| matches!(s, Spot::Category(_))).len().max(
+        m.hits
+            .iter()
+            .filter(|h| matches!(h.spot, Spot::Choose(_)))
+            .filter(|h| usize::from(h.x1 - h.x0) + 1 == sections)
+            .map(|h| h.y)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+    );
+    if rows == 0 { list_height(m) } else { rows }
 }
 
 /// Where the chosen row or failed check was drawn: its first row and how
@@ -5322,6 +5358,15 @@ fn open_group(m: &mut Mission, g: views::Group) {
 /// as the focus lands on it), and `/` types a filter that narrows them by
 /// name. Whether the key was the list's.
 fn nav_key(m: &mut Mission, k: Key) -> bool {
+    // Half a page means nothing in the list of views, which stays where
+    // the wheel scrolled it; its filter being typed takes C-u.
+    let typing = m.nav_filter.as_ref().is_some_and(|f| f.is_open());
+    if !typing
+        && matches!(m.focus, Some(Focus::View(_)))
+        && nav::step(k).and_then(Move::half).is_some()
+    {
+        return true;
+    }
     let taken = nav_key_in(m, k);
     if taken {
         m.nav_scrolled = false;
@@ -5383,8 +5428,6 @@ fn nav_key_in(m: &mut Mission, k: Key) -> bool {
     }
     let by: isize = match k.code {
         _ if let Some(by) = nav::step(k).and_then(Move::rows) => by,
-        // Half a page means nothing in the list of views.
-        _ if nav::step(k).and_then(Move::half).is_some() => return true,
         KeyCode::Char('/') => {
             m.nav_filter.get_or_insert_default().open();
             return true;
@@ -6987,9 +7030,11 @@ mod tests {
         let key = |k: &str| Key::parse(k).unwrap();
         let mut m = ci_mission();
         m.focus = Some(Focus::View(1));
+        m.nav_scrolled = true;
         assert!(nav_key(&mut m, key("C-d")));
         assert!(nav_key(&mut m, key("C-u")));
         assert_eq!(m.focus, Some(Focus::View(1)));
+        assert!(m.nav_scrolled, "the list stays where the wheel left it");
     }
 
     #[test]
