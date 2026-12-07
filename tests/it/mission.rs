@@ -2191,21 +2191,28 @@ fn c_d_and_c_u_scroll_the_slack_thread_beside_the_list_half_its_height() {
     let down = client.wait_for("the thread scrolled", |s| {
         replies_shown(s).first() > Some(&1)
     });
-    // A reply on screen both times moved up half the thread's rows: at
-    // least half the rows its replies took, at most half the screen's.
+    // A reply on screen both times moved up half the thread's rows, the
+    // rows the rule between the list and the thread runs down.
     let row_of = |s: &[String], n: usize| {
         s.iter()
-            .position(|l| l.contains(&format!("reply {n} ")) || l.ends_with(&format!("reply {n}")))
+            .position(|l| replies_shown(std::slice::from_ref(l)) == [n])
+            .unwrap()
     };
+    let at = top[row_of(&top, 1)].find("reply 1").unwrap();
+    let rule = top[row_of(&top, 1)][..at]
+        .chars()
+        .collect::<Vec<_>>()
+        .iter()
+        .rposition(|c| *c == '│')
+        .unwrap();
+    let rows = top
+        .iter()
+        .filter(|l| l.chars().nth(rule) == Some('│'))
+        .count();
     let shown = replies_shown(&down);
     let kept = *shown.first().unwrap();
-    let (was, now) = (row_of(&top, kept).unwrap(), row_of(&down, kept).unwrap());
-    let span = row_of(&top, *first.last().unwrap()).unwrap() - row_of(&top, 1).unwrap() + 1;
-    let moved = was - now;
-    assert!(
-        moved * 2 + 2 >= span && moved * 2 <= 40,
-        "half its height: moved {moved} of {span} rows, {first:?} then {shown:?}"
-    );
+    let moved = row_of(&top, kept) - row_of(&down, kept);
+    assert_eq!(moved, rows / 2, "{first:?} then {shown:?}");
     client.type_text("\x15");
     let back = client.wait_for("the thread back at its top", |s| {
         replies_shown(s).first() == Some(&1)

@@ -877,13 +877,22 @@ impl Mission {
     }
 
     /// The first line the pane beside a board shows: where it was scrolled
-    /// while the view and the chosen item are the ones it was scrolled on,
+    /// while the view and what it shows are the ones it was scrolled on,
     /// else the top.
     pub fn side_top(&self) -> usize {
-        match (&self.side, self.chosen_item()) {
-            (Some((view, id, top)), Some(item)) if *view == self.view && *id == item.id => *top,
+        match (&self.side, self.side_key()) {
+            (Some((view, id, top)), Some(key)) if *view == self.view && *id == key => *top,
             _ => self.side_start(),
         }
+    }
+
+    /// What the pane beside shows, which its scroll is kept for: the chosen
+    /// item, but the Reminders view's chosen day, reminder or none.
+    fn side_key(&self) -> Option<String> {
+        if self.current().is_some_and(|v| v.id == reminders::ID) {
+            return Some(format!("day {}", reminders::chosen_day(self)));
+        }
+        self.chosen_item().map(|i| i.id.clone())
     }
 
     /// Where the pane beside a list starts before it is scrolled: the top,
@@ -942,7 +951,7 @@ impl Mission {
     }
 
     pub fn scroll_side(&mut self, lines: isize, last: usize) -> bool {
-        let Some(id) = self.chosen_item().map(|i| i.id.clone()) else {
+        let Some(id) = self.side_key() else {
             return false;
         };
         let was = self.side_top().min(last);
@@ -1001,7 +1010,7 @@ impl Mission {
             self.ci_check = None;
             self.side = None;
         }
-        let chosen = self.chosen_item().map(|i| i.id.clone());
+        let chosen = self.side_key();
         if self
             .side
             .as_ref()

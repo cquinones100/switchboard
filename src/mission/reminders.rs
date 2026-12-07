@@ -132,10 +132,6 @@ impl MissionView for RemindersView {
     /// its own, so what acts on the chosen day's reminder acts on it.
     fn chosen_moved(&self, m: &mut Mission) {
         if let Some(day) = m.chosen_item().map(|i| day_of(i, &m.snap.tz)) {
-            // The detail shows another day, from its top.
-            if day != chosen_day(m) {
-                m.side = None;
-            }
             m.reminders_day = (day != today(m)).then_some(day);
         }
     }
@@ -290,10 +286,6 @@ fn day_words(day: Date) -> String {
 /// The view's chosen day moved to `day` (today's kept as none, so the
 /// view follows the clock past midnight), and its first reminder chosen.
 pub fn choose_day(m: &mut Mission, day: Date) {
-    // The detail shows another day, from its top.
-    if day != chosen_day(m) {
-        m.side = None;
-    }
     m.reminders_day = (day != today(m)).then_some(day);
     let Some(view) = m.current() else {
         return;

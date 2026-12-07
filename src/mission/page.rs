@@ -239,11 +239,20 @@ fn height(m: &Mission, panel: bool) -> usize {
             _ => None,
         })
         .collect();
+    // The part the chosen stop was marked with, else the one its row is in.
+    let stop = chosen(m, panel);
+    let anchor = m.hits.iter().find_map(|h| match h.spot {
+        Spot::Paged(Paged::Stop { stop: s, .. }) if s == stop => Some(h.y),
+        _ => None,
+    });
     let at = row_of(m, panel);
     let holds = |(y, rows): &(u16, u16)| {
         at.is_some_and(|r| (i64::from(*y)..i64::from(*y) + i64::from(*rows)).contains(&r))
     };
-    let said = parts.iter().find(|p| holds(p)).or(parts.first()).copied();
+    let said = (parts.iter().find(|(y, _)| Some(*y) == anchor))
+        .or(parts.iter().find(|p| holds(p)))
+        .or(parts.first())
+        .copied();
     if let Some((y, rows)) = said {
         // A pane beside starts at or above the list's first row; one that
         // starts under it is stacked there (a board's chosen card's
