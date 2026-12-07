@@ -109,6 +109,7 @@ sh install.sh --notes)
 | `M-t` | New tab, in a directory you pick |
 | `M-T` | Reopen the tab you closed last |
 | `M-s` | Into the sidebar and back out |
+| `M-S` | Turn the sidebar off in every tab, or back on |
 | `M-c` | Into the pane running the tab's agent |
 | `M-C` | Talk to the coordinator, a Claude of its own outside the tabs (Settings' Coordinator) |
 | `M-Left` `M-Down` `M-Up` `M-Right` | To the pane on that side |

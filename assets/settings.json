@@ -52,7 +52,7 @@
     "key": "sidebar",
     "category": "Sidebar",
     "label": "Sidebar",
-    "description": "The sidebar on the left of every window; M-p's \"Turn the sidebar on or off\" hides or shows it",
+    "description": "The sidebar on the left of every window; M-S in a tab, or M-p's \"Turn the sidebar on or off\", hides or shows it in every tab",
     "default": true
   },
   {
