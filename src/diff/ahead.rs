@@ -12,8 +12,7 @@
 //! branch's commit is read from git's files, not by starting git, since the
 //! server looks every minute. The default branch counts too, since commits
 //! not pushed yet are its diff; one with none is told in a moment, its diff
-//! being empty. Only with the diff_story and diff_story_ahead settings on
-//! (diff_order too, which the story needs), and github, which finds the
+//! being empty. Only with the diff_story and diff_story_ahead settings on, and github, which finds the
 //! PR's base.
 
 use crate::settings::Key;
@@ -135,14 +134,9 @@ pub fn due() -> bool {
 /// Whether stories are told ahead now: the settings it needs on, and Claude
 /// there to tell them (else every commit would be fetched for nothing).
 pub fn wanted() -> bool {
-    [
-        Key::DIFF_ORDER,
-        Key::DIFF_STORY,
-        Key::DIFF_STORY_AHEAD,
-        Key::GITHUB,
-    ]
-    .into_iter()
-    .all(settings::is_on)
+    [Key::DIFF_STORY, Key::DIFF_STORY_AHEAD, Key::GITHUB]
+        .into_iter()
+        .all(settings::is_on)
         && super::tell::claude_command().is_some()
 }
 

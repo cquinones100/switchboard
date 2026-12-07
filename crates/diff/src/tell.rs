@@ -196,11 +196,17 @@ pub enum Heard {
     Untold(String),
 }
 
+/// Why a story isn't told while a merge is left unresolved.
+pub const CONFLICT: &str = "a merge conflict is unresolved";
+
 /// A story to tell: its key, what the model reads, what its answer is read
 /// against (the diff's paths, its files' lines and hunks, its generated files left out), and the model asked, by its
 /// alias (story.rs's `model`).
 #[derive(Clone, Debug)]
 pub struct Asked {
+    /// The checkout the diff is of, looked at for a merge left unresolved
+    /// before anything is sent.
+    pub top: PathBuf,
     pub key: String,
     pub input: String,
     pub paths: Vec<String>,
@@ -212,6 +218,9 @@ pub struct Asked {
     /// Asked anew (Tell it again): never taken from another program's
     /// telling under way, which was asked with the settings before.
     pub fresh: bool,
+    /// Whether the change as read holds a file still in conflict, its
+    /// markers no one's change to tell, however the index stands now.
+    pub conflicted: bool,
 }
 
 impl Asked {
@@ -340,6 +349,17 @@ impl Teller {
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
+            // The one it followed stopped with no story: asked here only
+            // while the story is still on, read afresh.
+            crate::host::reread_settings();
+            if !crate::host::settings::is_on("diff_story") {
+                return heard(Heard::Untold("it is off in Settings".into()));
+            }
+        }
+        // A merge left unresolved sends nothing, however the story came to
+        // be asked here (a follower whose teller stopped among them).
+        if asked.conflicted || super::git::unmerged(&asked.top) {
+            return heard(Heard::Untold(CONFLICT.into()));
         }
         self.ask(asked, &file, &partial, heard);
     }
@@ -581,6 +601,85 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unresolved_merge_asks_nothing_and_a_kept_story_is_still_told() {
+        // The teller reads git as the program would, so nothing may point
+        // its git at another repository or index.
+        for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"] {
+            assert!(
+                std::env::var_os(var).is_none(),
+                "run the tests without {var} set"
+            );
+        }
+        let top = std::env::temp_dir().join(format!("diff-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        let git = |args: &[&str]| {
+            let ok = switchboard_plugin_api::sdk::git_isolated(&top)
+                .args(args)
+                .output()
+                .unwrap();
+            ok.status.success()
+        };
+        assert!(git(&["init", "-q", "-b", "main"]));
+        std::fs::write(top.join("a.txt"), "one\n").unwrap();
+        assert!(git(&["add", "."]) && git(&["commit", "-qm", "one"]));
+        assert!(git(&["checkout", "-qb", "other"]));
+        std::fs::write(top.join("a.txt"), "two\n").unwrap();
+        assert!(git(&["commit", "-qam", "two"]));
+        assert!(git(&["checkout", "-q", "main"]));
+        std::fs::write(top.join("a.txt"), "three\n").unwrap();
+        assert!(git(&["commit", "-qam", "three"]));
+        assert!(
+            !git(&["merge", "-q", "other"]),
+            "the merge stops on its conflict"
+        );
+        let key = format!("conflict-test-{}", std::process::id());
+        let (files, hunks) = story::split(&[
+            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+three\n",
+        ]);
+        let asked = Asked {
+            top: top.clone(),
+            key: key.clone(),
+            input: String::new(),
+            paths: files.keys().cloned().collect(),
+            files,
+            hunks,
+            model: "haiku".into(),
+            plan: false,
+            fresh: false,
+            conflicted: false,
+        };
+        let heard = Mutex::new(Vec::new());
+        let tell = || {
+            heard.lock().unwrap().clear();
+            Teller::default().tell(&asked, &|h| heard.lock().unwrap().push(h));
+            heard.lock().unwrap().drain(..).collect::<Vec<_>>()
+        };
+        // The conflict seen where the teller looks, before anything could ask.
+        let unmerged = switchboard_plugin_api::sdk::git_as_is(&top, &["ls-files", "--unmerged"]);
+        assert!(
+            unmerged.as_deref().is_ok_and(|out| out.contains("a.txt")),
+            "the conflict in the index the teller reads: {unmerged:?}"
+        );
+        let untold = tell();
+        assert!(
+            matches!(untold.as_slice(), [Heard::Untold(why)] if why == CONFLICT),
+            "nothing asked"
+        );
+        let _ = std::fs::create_dir_all(story_dir());
+        let file = story_dir().join(format!("{key}.txt"));
+        let story = r#"{"title": "T", "before": "B.", "after": "A.", "chapters": [{"id": "c1", "title": "T", "claim": "C.", "hunks": ["a.txt#1"]}]}"#;
+        util::write_atomic(&file, story).unwrap();
+        let kept = tell();
+        forget(&key);
+        let _ = std::fs::remove_dir_all(&top);
+        assert!(
+            matches!(kept.as_slice(), [Heard::Told(_)]),
+            "the kept story"
+        );
+    }
+
+    #[test]
     fn a_story_kept_has_the_model_that_told_it_and_tell_it_again_forgets_both() {
         let key = format!("model-test-{}", std::process::id());
         let file = story_dir().join(format!("{key}.txt"));
@@ -591,6 +690,7 @@ mod tests {
         assert_eq!(model_file(&file), story_dir().join(format!("{key}.model")));
         assert_eq!(kept_with(&file), ("sonnet".into(), None));
         let asked = Asked {
+            top: PathBuf::new(),
             key: key.clone(),
             input: String::new(),
             paths: Vec::new(),
@@ -599,6 +699,7 @@ mod tests {
             model: "haiku".into(),
             plan: true,
             fresh: false,
+            conflicted: false,
         };
         util::write_atomic(model_file(&file), kept_text(&asked)).unwrap();
         assert_eq!(kept_with(&file), ("haiku".into(), Some(true)));

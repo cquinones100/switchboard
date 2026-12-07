@@ -98,10 +98,6 @@ impl App {
         let area = buf.area;
         self.cols = area.width.max(20);
         self.rows = area.height.max(5);
-        if let Some(pid) = self.locked_by {
-            self.draw_locked(buf, pid);
-            return None;
-        }
         let bottom = 1 + u16::from(self.opts.easy && self.opts.key_help) + u16::from(self.adds());
         let body_h = area.height.saturating_sub(bottom);
         // UX 2.0's plan beside the note puts the list away while it shows.
@@ -132,9 +128,8 @@ impl App {
             b.took_keys |= !b.focused;
             b.focused = true;
         }
-        // The edge a drag moves (notes_resize): the line right of the list.
-        self.geo.list_edge =
-            (self.opts.resize && list_w > 0).then(|| Rect::new(list_w, 0, 1, body_h));
+        // The edge a drag moves: the line right of the list.
+        self.geo.list_edge = (list_w > 0).then(|| Rect::new(list_w, 0, 1, body_h));
         let plan_cursor = match split {
             Some((note, Some((x, w)))) => {
                 self.draw_plan(buf, Rect::new(x, 0, w, body_h), note.is_some())
@@ -149,7 +144,7 @@ impl App {
         let mut cursor = None;
         self.geo.search = None;
         self.geo.commands = None;
-        self.geo.corner = head == 0 && self.commands_shown();
+        self.geo.corner = head == 0;
         if head > 0 {
             self.draw_top_line(buf, list_w);
         }
@@ -230,25 +225,6 @@ impl App {
         cursor
     }
 
-    /// Another app has the notes open: this one says so, and q closes it,
-    /// rather than start and write over that one's notes.
-    fn draw_locked(&self, buf: &mut Buffer, pid: i64) {
-        let lines = [
-            String::new(),
-            format!("  Notes is open already, in another window (process {pid})."),
-            String::new(),
-            "  Two of them would write over each other's notes as you type, so this".into(),
-            "  one hasn't opened them. Use that one, or quit it and open Notes again.".into(),
-            String::new(),
-            "  Press q to close this.".into(),
-        ];
-        for (i, l) in lines.iter().enumerate() {
-            if (i as u16) < buf.area.height {
-                buf.set_stringn(0, i as u16, l, buf.area.width as usize, Style::new());
-            }
-        }
-    }
-
     fn list_style(&self, look: RowLook) -> Style {
         let light = self.opts.light;
         let c = |dark: u8, lite: u8| Color::Indexed(if light { lite } else { dark });
@@ -266,7 +242,7 @@ impl App {
 
     /// The list's top line, as board 7 draws it: "Notes", and at its
     /// right "/ search", which a click starts as `/` does; before it, where
-    /// there is room and Settings' palette_button is on, "⌘ Commands",
+    /// there is room, "⌘ Commands",
     /// which a click opens the palette with as M-p does, since Notes' own
     /// tab has no header to hold it. Each lit under the mouse.
     fn draw_top_line(&mut self, buf: &mut Buffer, w: u16) {
@@ -283,25 +259,18 @@ impl App {
         self.geo.search = Some(r);
         let cw = width(COMMANDS) as u16;
         // "Notes", two spaces, the button, two spaces, then the search.
-        if self.commands_shown() && r.x >= 1 + 5 + 2 + cw + 2 {
+        if r.x >= 1 + 5 + 2 + cw + 2 {
             let c = Rect::new(r.x - 2 - cw, 0, cw, 1);
             self.top_label(buf, c, COMMANDS);
             self.geo.commands = Some(c);
         }
     }
 
-    /// Whether "⌘ Commands" is drawn: Settings' palette_button
-    /// on, and a palette to open (the workspace's, or the app's own).
-    fn commands_shown(&self) -> bool {
-        self.opts.commands && (self.opts.server || self.opts.palette)
-    }
-
     /// A label of the list's top line at `r`, dim, lit under the mouse.
     fn top_label(&self, buf: &mut Buffer, r: Rect, label: &str) {
-        let lit = self.opts.hover
-            && self
-                .mouse_at
-                .is_some_and(|(x, y)| y == r.y && x >= r.x && x < r.right());
+        let lit = self
+            .mouse_at
+            .is_some_and(|(x, y)| y == r.y && x >= r.x && x < r.right());
         let style = if lit {
             Style::new().fg(Color::Indexed(16)).bg(Color::Indexed(81))
         } else {
@@ -648,7 +617,7 @@ impl App {
         }
         let mut top_y = note.y;
         // "⌘ Commands" at the right end of the note's top row: the toolbar
-        // leaves it room, and with none the note starts a row down.
+        // leaves it room.
         let room = width(COMMANDS) as u16 + 2;
         let corner = self.geo.corner && note.width > room + 8;
         if corner {
@@ -656,20 +625,16 @@ impl App {
             self.top_label(buf, r, COMMANDS);
             self.geo.commands = Some(r);
         }
-        if self.opts.toolbar {
-            let cols = if corner {
-                note.width.saturating_sub(room)
-            } else {
-                note.width
-            };
-            self.geo.toolbar = easy::toolbar(note.x, note.y, cols);
-            for (i, r) in &self.geo.toolbar {
-                self.draw_button(buf, *i, *r);
-            }
-            top_y += 1;
-        } else if corner {
-            top_y += 1;
+        let cols = if corner {
+            note.width.saturating_sub(room)
+        } else {
+            note.width
+        };
+        self.geo.toolbar = easy::toolbar(note.x, note.y, cols);
+        for (i, r) in &self.geo.toolbar {
+            self.draw_button(buf, *i, *r);
         }
+        top_y += 1;
         let lines = self.editor.doc.text.lines();
         let kinds = render::kinds(&lines);
         let titles = &self.titles;
@@ -747,24 +712,19 @@ impl App {
                 }
             }
         }
-        let mut chips = if self.opts.item_chips {
-            let mut chips = render::chips(&lines, &kinds, &self.note_tabs());
-            for (row, hash) in render::landed(&lines, &kinds).into_iter().enumerate() {
-                if let Some(hash) = hash {
-                    chips[row].push(render::Chip::Landed(hash));
-                }
+        let mut chips = render::chips(&lines, &kinds, &self.note_tabs());
+        for (row, hash) in render::landed(&lines, &kinds).into_iter().enumerate() {
+            if let Some(hash) = hash {
+                chips[row].push(render::Chip::Landed(hash));
             }
-            for (row, kind) in kinds.iter().enumerate() {
-                if matches!(kind, Kind::Check { done: false, .. })
-                    && self.is_next(render::item_text(&lines[row], *kind))
-                {
-                    chips[row].push(render::Chip::Next);
-                }
+        }
+        for (row, kind) in kinds.iter().enumerate() {
+            if matches!(kind, Kind::Check { done: false, .. })
+                && self.is_next(render::item_text(&lines[row], *kind))
+            {
+                chips[row].push(render::Chip::Next);
             }
-            chips
-        } else {
-            Vec::new()
-        };
+        }
         // An item with a plan line shows its chips in that line's place,
         // under it, as board 7 draws them; the cursor on the line shows its
         // text to edit, the chips back beside the item meanwhile.
@@ -907,7 +867,7 @@ impl App {
         // end whole, found by the lines' heights on the screen, so the
         // thumb at the bottom is the note's end however its lines wrap.
         self.geo.note_bar = None;
-        if self.opts.scroll_bars && !rows.is_empty() {
+        if !rows.is_empty() {
             let last = {
                 let mut fit = Fit {
                     rows: &rows,

@@ -379,14 +379,14 @@ impl Server {
     }
 
     /// Every PR the tab follows, in the order opened (`tabs::prs::joined`):
-    /// its branch's alone with Settings' `tab_prs` or `github` off.
+    /// its branch's alone with Settings' `github` off.
     pub fn tab_prs(&self, tab: TabId) -> Vec<TabPr> {
         let branch = self.tab_branch_pr(tab);
         let opened = self
             .tabs
             .get(&tab)
             .and_then(|t| t.opts.get(prs::LIST))
-            .filter(|_| crate::settings::is_on(prs::SETTING) && crate::settings::is_on(Key::GITHUB))
+            .filter(|_| crate::settings::is_on(Key::GITHUB))
             .map(|v| prs::read(v))
             .unwrap_or_default();
         prs::joined(branch.as_ref(), &opened)
@@ -548,12 +548,9 @@ impl Server {
     }
 
     /// Adds the PRs a tab's session opened to the ones it follows
-    /// (`@tab_prs`), with Settings' `tab_prs` and `github` on.
+    /// (`@tab_prs`), with Settings' `github` on.
     pub fn follow_tab_prs(&mut self, tab: TabId, opened: Vec<crate::agent::prs::Opened>) {
-        if opened.is_empty()
-            || !crate::settings::is_on(prs::SETTING)
-            || !crate::settings::is_on(Key::GITHUB)
-        {
+        if opened.is_empty() || !crate::settings::is_on(Key::GITHUB) {
             return;
         }
         let Some(t) = self.tabs.get_mut(&tab) else {
@@ -795,17 +792,9 @@ impl Server {
             .cloned()
     }
 
-    /// M-T's box for a tab (src/tabs/title.rs): its whole title, and its
-    /// branch, directory, PR and ticket, with Copy the title and Close; with
-    /// the tab_title setting off, it says so.
+    /// The full title's box for a tab (src/tabs/title.rs): its whole title, and its
+    /// branch, directory, PR and ticket, with Copy the title and Close.
     pub fn show_tab_title(&mut self, client: ClientId, tab: TabId) {
-        if !crate::settings::is_on(Key::TAB_TITLE) {
-            self.say(
-                Some(client),
-                "Showing a tab's full title is off in Settings (Show a tab's full title)",
-            );
-            return;
-        }
         if self.session_of_tab(tab).is_none() {
             return;
         }

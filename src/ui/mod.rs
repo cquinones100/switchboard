@@ -55,8 +55,7 @@
 //! nowhere to go back to.
 //!
 //! The look follows the settings as they are when an overlay opens
-//! (`Look`): clicks with menu_mouse, the mouse lighting what a click would
-//! press with hover_highlight, easy mode's × with easy_keys and menu_mouse,
+//! (`Look`): easy mode's × with easy_keys,
 //! and the theme's shades of grey.
 
 use std::collections::BTreeSet;

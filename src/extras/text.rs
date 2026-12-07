@@ -144,7 +144,7 @@ impl Overlay for TextBox {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         // Its scroll bar: a press pages toward it, a drag moves the text.
         let bar = self
             .drawn
@@ -153,7 +153,7 @@ impl Overlay for TextBox {
                 Some(_) => draw::edge_bar_drag_row(d, 0, mouse.row),
                 None => draw::edge_bar_row(d, (0, self.room), mouse.col, mouse.row),
             })
-            .filter(|_| look.mouse && look.scroll_bars && self.wrapped > self.room);
+            .filter(|_| self.wrapped > self.room);
         let (total, room) = (self.wrapped, self.room);
         match (mouse.kind, mouse.button, bar) {
             (MouseKind::Press, MouseButton::Left, Some(row)) => {
@@ -175,7 +175,7 @@ impl Overlay for TextBox {
         match draw::gesture(&mouse) {
             Gesture::WheelDown => self.scroll_to(self.scroll + 1),
             Gesture::WheelUp => self.scroll_to(self.scroll.saturating_sub(1)),
-            Gesture::Click if look.mouse => {
+            Gesture::Click => {
                 let hit = self.drawn.as_ref().map(|d| d.hit(mouse.col, mouse.row));
                 match hit {
                     Some(Hit::Outside | Hit::Close) => Step::Close(Outcome::Dismissed),

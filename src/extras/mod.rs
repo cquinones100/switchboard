@@ -13,7 +13,7 @@
 //! What each does is said by its `Command`, as the other parts' are, so the
 //! palette lists them with tmux.conf's descriptions and tags; `serve` puts
 //! them on the server, with the keys that change what a key does there
-//! (Alt-arrows with pane_arrows off or the diff or Notes in front, the
+//! (Alt-arrows with the diff or Notes in front, the
 //! characters Option types where it isn't Alt).
 //!
 //! - `text`: a box of lines to read, scrolled with j and k, for what a
@@ -91,7 +91,7 @@ pub fn manifest() -> Manifest {
         .palette(
             PANE_NAV,
             "Then h, j, k or l: move to the pane on that side, as C-w does in Vim",
-            "C-w twice sends one C-w to the pane. In Vim, the diff and Notes, C-w is theirs; Settings' \"C-w then h, j, k or l moves between panes\" (ctrl_w_panes) off leaves it to every pane.",
+            "C-w twice sends one C-w to the pane. In Vim, the diff and Notes, C-w is theirs.",
             &["panes", "navigate"],
             Some("C-w"),
         )
@@ -120,8 +120,8 @@ pub fn manifest() -> Manifest {
         .in_mission(When::Always)
         .palette(
             NOTIFICATIONS,
-            "Go to the notifications, in the sidebar or the Notifications view",
-            "The Notifications window, each one whole, Enter opening its actions. With Settings' \"Notifications window\" (notice_list) off, the sidebar's cursor goes to the first one instead.",
+            "Go to the notifications, in the Notifications window",
+            "The Notifications window, each one whole, Enter opening its actions.",
             &["sidebar", "notifications"],
             Some("M-O"),
         )
@@ -193,11 +193,10 @@ pub fn manifest() -> Manifest {
         .palette(
             SIDEBAR_REPO,
             "Filter the sidebar to a repository",
-            "Picks one of the repositories your tabs are in, a worktree counting as its main clone. Every other repository's tabs go under Other repos at the bottom, folded to one line of their marks until Enter or a click opens it, and M-a and M-A pass them by. Kept across restarts. Settings' \"Sidebar repository filter\" (sidebar_repo_filter).",
+            "Picks one of the repositories your tabs are in, a worktree counting as its main clone. Every other repository's tabs go under Other repos at the bottom, folded to one line of their marks until Enter or a click opens it, and M-a and M-A pass them by. Kept across restarts.",
             &["sidebar", "tabs"],
             Some("M-R"),
         )
-        .listed(When::on(&["sidebar_repo_filter"]))
         .palette(
             SIDEBAR_ALL,
             "Show every repository's tabs in the sidebar",
@@ -205,23 +204,20 @@ pub fn manifest() -> Manifest {
             &["sidebar", "tabs"],
             None,
         )
-        .listed(When::on(&["sidebar_repo_filter"]))
         .palette(
             SIDEBAR_SELECT,
             "Select several tabs in the sidebar",
-            "v in the sidebar; Space or a click selects each, Enter opens what to do with them. The focus goes into the sidebar with the tab in front selected, and Close these tabs asks once before closing them all. Settings' \"Select several tabs\" (sidebar_select).",
+            "v in the sidebar; Space or a click selects each, Enter opens what to do with them. The focus goes into the sidebar with the tab in front selected, and Close these tabs asks once before closing them all.",
             &["sidebar", "tabs"],
             None,
         )
-        .listed(When::on(&["sidebar_select"]))
         .palette(
             TAB_TRAIL,
             "Back and forward: every tab and view you visited, to go straight to one",
-            "The menu a right click on the sidebar's ← or → opens: the tabs forward, the one you are on, then the tabs back, each with its steps away; a choice goes there as that many M-{ or M-} would. Settings' \"M-{ and M-} go back and forward\" (tab_back_forward).",
+            "The menu a right click on the sidebar's ← or → opens: the tabs forward, the one you are on, then the tabs back, each with its steps away; a choice goes there as that many M-{ or M-} would.",
             &["tabs", "navigate", "history"],
             None,
         )
-        .listed(When::on(&["tab_back_forward"]))
         .in_mission(When::Always)
         .palette(
             MISSION_VIEWS,
@@ -241,7 +237,7 @@ pub fn manifest() -> Manifest {
         .palette(
             SIDEBAR_DEFAULT_WIDTH,
             "Use the sidebar's default width",
-            "A drag of the sidebar's edge, or the pane resize keys while it has them, gives the sidebar a width of its own, kept through restarts, which mission control's list of views in its place shares; this clears it, the sidebar taking sidebar.json's width again, as its own menu's \"Use the default width\" does. Settings' \"Resize the sidebar by dragging or the pane resize keys\" (sidebar_resize).",
+            "A drag of the sidebar's edge, or the pane resize keys while it has them, gives the sidebar a width of its own, kept through restarts, which mission control's list of views in its place shares; this clears it, the sidebar taking sidebar.json's width again, as its own menu's \"Use the default width\" does.",
             &["sidebar", "width"],
             None,
         )
@@ -281,9 +277,7 @@ pub fn is_vim(command: &str) -> bool {
 pub fn takes_pane_keys(args: &[String]) -> bool {
     let name = |a: &String| a.rsplit('/').next().unwrap_or(a).to_string();
     match args {
-        [program, app, rest @ ..] if name(program) == "switchboard" => {
-            app == "diff" || (app == "notes" && rest.first().is_none_or(|a| a != "away"))
-        }
+        [program, app, ..] if name(program) == "switchboard" => app == "diff" || app == "notes",
         _ => false,
     }
 }
@@ -450,11 +444,9 @@ mod tests {
             "/r"
         ])));
         assert!(takes_pane_keys(&args(&["switchboard", "notes"])));
-        // Notes' placeholder in its own tab, the views, a shell, and Vim
-        // (which takes C-w alone) don't.
+        // The views, a shell, and Vim (which takes C-w alone) don't.
         for other in [
-            &["switchboard", "notes", "away"][..],
-            &["switchboard", "pr-view"],
+            &["switchboard", "pr-view"][..],
             &["zsh"],
             &["diff", "a", "b"],
             &["nvim", "x"],

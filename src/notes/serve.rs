@@ -1,30 +1,23 @@
 //! The notes app in the workspace, on the server: what tmux/notes-open.sh,
-//! tmux/notes-away.sh, tmux/note-tab.sh, tmux/note-pick.sh and the Notes
+//! tmux/note-tab.sh, tmux/note-pick.sh and the Notes
 //! parts of tmux/new-tab.zsh did, and the bindings tmux.conf gave them. There
-//! is only ever one Notes, since two apps saving the same notes as you type
-//! would write over each other.
+//! is an app of Notes in each tab, beside its pane, and one in Notes' own
+//! tab: M-e starts the tab's beside the pane, on the tab's note
+//! (`NOTES_OPEN`), and pressed again in that tab ends it; every other tab's
+//! app stays where it is. Each app listens on its pane's socket
+//! (`socket::path_for_pane`) and keeps the note it shows in its pane's
+//! `@notes_note`, which `shown_in` reads; M-N goes to the app in Notes' own
+//! tab, or opens one there. A note open in one app is locked to it
+//! (`Store::lock_note`), so another shows it read-only, since two apps
+//! saving the same note as you type would write over each other. Left alone
+//! in a tab not its own when that tab's last other pane closes, it ends with
+//! the tab's pane.
 //!
-//! M-N goes to Notes wherever it is open, or opens it in a tab of its own,
-//! named Notes. M-e moves that same pane beside the pane you are in, its own
-//! tab closing behind it, or, pressed beside it in that tab, back to a tab
-//! of its own; with none open, it starts one there. Leaving its own tab, it
-//! leaves a pane in its place (`switchboard notes away`, `away`) saying which
-//! tab has it, so the tab stays in the sidebar and says where Notes went;
-//! going home, it takes that pane's place. Beside another tab's pane the
-//! app's own list is put away, where the note wants the room, and shown again
-//! at home (the notes_hide_sidebar setting). M-w on Notes beside a pane sends
-//! it home too, rather than closing it. Left alone in a tab not its own when
-//! that tab's last other pane closes, it goes home and the tab closes, only
-//! in a tab M-e marked `@notes_beside`.
-//!
-//! The notes pane is found by its `@notes_pane` mark, which the server sets
-//! on the panes it starts Notes in, so it is found wherever it has been
-//! moved; one started by hand is found from the pid in the notes' lock
-//! (`.notes.lock`) among the panes' programs, and marked then. A tab of its
-//! own carries `@notes`.
+//! A notes pane is found by its `@notes_pane` mark, which the server sets on
+//! the panes it starts Notes in. A tab of its own carries `@notes`.
 //!
 //! Each tab shows its own note, the first whose file is there
-//! (`by_precedence`, with the note_by_precedence setting on): the one you
+//! (`by_precedence`): the one you
 //! linked (`@tab_note_by_you`, set with `@tab_note` by the picker and a
 //! note's tab), an autopilot tab's item's plan (`@tab_plan_note`, found
 //! once off the server's task, `find_tab_plan`), the note autopilot is
@@ -36,10 +29,9 @@
 //! showing the last tab's note, would otherwise take that note as its own;
 //! the app records a note opened there as soon as it is, dropping the
 //! arrival marker `@tab_note_arrived`). Both are paths in the notes
-//! directory. M-e opens it in the running app through the socket it listens
-//! on (crates/notes/src/socket.rs), or, for an app not yet running, by making it
-//! the note the app opens with (`.notes.json`'s last). A tab with neither is
-//! asked which note is its (`pick`), with the ask_tab_note setting on, until
+//! directory. M-e opens it in the tab's app through the socket it listens on
+//! (crates/notes/src/socket.rs). A tab with neither is
+//! asked which note is its (`pick`), until
 //! it is told to keep what is open (`@tab_note_asked`).
 //!
 //! A note's own tab (`tab`): Notes' `t` and M-p's "Open the tab for the note
@@ -54,29 +46,19 @@
 //!
 //! Requests to the app go through one thread of their own, in order, so a
 //! key never waits on the app answering.
-//!
-//! With Settings' notes_per_tab on (`per_tab`), all of the above about one
-//! Notes moving gives way to an app in each tab: M-e starts one beside the
-//! pane, on the tab's note (`NOTES_OPEN`), and pressed again in that tab
-//! ends it; every other tab's app stays where it is. Each app listens on its
-//! pane's socket (`socket::path_for_pane`) and keeps the note it shows in
-//! its pane's `@notes_note`, which `shown_in` reads; M-N goes to the app in
-//! Notes' own tab, or opens one there. A note open in one app is locked to
-//! it (`Store::lock_note`), so another shows it read-only.
 
 use crate::settings::Key;
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
-use super::store::{self, Store};
+use super::store::{self};
 
 use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::ClientId;
 use crate::mux::{Direction, PaneId, TabId};
 use crate::{paths, settings, util};
 
-pub mod away;
 mod pick;
 mod tab;
 
@@ -100,22 +82,22 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
     switchboard_plugin_api::Manifest::new("notes", "")
         .palette(
             OPEN,
-            "Go to Notes, wherever it is open, or open it in its own tab",
-            "Goes to the Notes in a tab of its own, or opens one at the end of the tabs, named Notes. With Settings' \"A Notes app in each tab\" off there is only one Notes, found wherever it has moved.",
+            "Go to the Notes in Notes' own tab, or open one there",
+            "Goes to the Notes in a tab of its own, or opens one at the end of the tabs, named Notes.",
             &["notes", "navigate"],
             Some("M-N"),
         )
         .palette(
             BESIDE,
             "Open this tab's Notes in a pane to the right, or close it",
-            "Each tab has a Notes of its own, showing the tab's note, which M-e pressed again closes; a note open in another tab shows read-only. With Settings' \"A Notes app in each tab\" off, the one Notes moves there and back to its own tab instead. Its sidebar is put away beside another tab (Settings' \"Hide the sidebar beside a tab\").",
+            "Each tab has a Notes of its own, showing the tab's note, which M-e pressed again closes; a note open in another tab shows read-only. Its sidebar is put away beside another tab.",
             &["notes", "panes"],
             Some("M-e"),
         )
         .palette(
             NOTE_TAB,
             "Open the tab for the note in Notes: the one linked to it, or a new one",
-            "With no tab linked, it asks which open tab is the note's, or opens a new one in a directory you pick. Notes then opens beside that tab's Claude (Settings' \"Notes beside a note's tab\").",
+            "With no tab linked, it asks which open tab is the note's, or opens a new one in a directory you pick. Notes then opens beside that tab's Claude.",
             &["notes", "tabs", "new"],
             None,
         )
@@ -142,12 +124,6 @@ pub use switchboard_notes::{BY_YOU, LEFT, PLAN_NOTE, SHAPE_ITEM, WORK_ON_ITEM};
 /// A pane option or tab option that is set: not empty and not "0".
 fn is_on(value: Option<&String>) -> bool {
     value.is_some_and(|v| !v.is_empty() && v != "0")
-}
-
-/// An app in each tab, rather than one Notes moving between them
-/// (Settings' notes_per_tab).
-pub fn per_tab() -> bool {
-    settings::is_on(Key::NOTES_PER_TAB)
 }
 
 /// The note Notes shows, as it records it: `.notes.json`'s last.
@@ -228,27 +204,23 @@ impl Why {
 
 /// A tab's note, from its options (`opt`), the note autopilot is working
 /// through (`working`, while it is on) and whether a note's file is
-/// there: with `precedence` (Settings' note_by_precedence), the note you
-/// linked, else an autopilot tab's plan, else, on an autopilot tab,
-/// autopilot's note, else the tab's note or the one shown beside it last;
-/// without it, those last two alone. The first whose file is there, so a
+/// there: the note you linked, else an autopilot tab's plan, else, on an
+/// autopilot tab, autopilot's note, else the tab's note or the one shown
+/// beside it last. The first whose file is there, so a
 /// tab with none of its own gets none, and M-e asks which is its note.
 pub fn by_precedence(
     opt: impl Fn(&str) -> Option<String>,
     working: Option<&str>,
-    precedence: bool,
     there: impl Fn(&str) -> bool,
 ) -> Option<(String, Why)> {
     // An issue's tab works no note of autopilot's.
     let autopilot_tab = opt(crate::autopilot::OPENED).is_some_and(|v| v != "0")
         && opt(crate::autopilot::ISSUE).is_none_or(|i| i.is_empty());
     let mut order: Vec<(Option<String>, Why)> = Vec::new();
-    if precedence {
-        order.push((opt(BY_YOU), Why::Linked));
-        if autopilot_tab {
-            order.push((opt(PLAN_NOTE), Why::Plan));
-            order.push((working.map(str::to_string), Why::Autopilot));
-        }
+    order.push((opt(BY_YOU), Why::Linked));
+    if autopilot_tab {
+        order.push((opt(PLAN_NOTE), Why::Plan));
+        order.push((working.map(str::to_string), Why::Autopilot));
     }
     order.push((opt("@tab_note"), Why::Tab));
     order.push((opt("@tab_note_last"), Why::Tab));
@@ -364,14 +336,8 @@ impl Notes {
     /// The Notes pane in a tab: the one marked there, else, with the one
     /// Notes, that one found by its lock while it is there.
     pub(crate) fn in_tab(&mut self, ctx: &mut dyn Ctx, tab: TabId) -> Option<PaneId> {
-        // Marked in the tab, whatever the setting says since it started.
-        if let Some(pane) = self.tab_notes_pane(ctx, tab) {
-            return Some(pane);
-        }
-        if per_tab() {
-            return None;
-        }
-        self.pane(ctx).filter(|p| ctx.pane_tab(*p) == Some(tab))
+        // Marked in the tab.
+        self.tab_notes_pane(ctx, tab)
     }
 
     /// The app in Notes' own tab, with an app in each tab.
@@ -399,49 +365,19 @@ impl Notes {
     /// The notes pane: the one marked, else the pane whose program holds the
     /// notes' lock (an app started by hand), marked then.
     pub fn pane(&mut self, ctx: &mut dyn Ctx) -> Option<PaneId> {
-        if let Some(p) = self.marked_notes_pane(ctx) {
-            return Some(p);
-        }
-        if per_tab() {
-            return None;
-        }
-        let lock = store::notes_dir().join(store::LOCK);
-        let pid = util::read_text(&lock)
-            .and_then(|t| t.trim().parse::<u32>().ok())
-            .filter(|pid| util::is_alive(i64::from(*pid)))?;
-        let found = ctx
-            .panes()
-            .iter()
-            .find(|(_, s)| s.pane.pid() == Some(pid) || s.pane.foreground_pids().contains(&pid))
-            .map(|(p, _)| *p)?;
-        ctx.set_pane_opt(found, "@notes_pane", Some("1"));
-        Some(found)
-    }
-
-    /// The pane standing in for Notes in its own tab while it is away.
-    fn placeholder(&self, ctx: &dyn Ctx) -> Option<PaneId> {
-        ctx.panes()
-            .iter()
-            .filter(|(_, s)| is_on(s.opts.get("@notes_placeholder")))
-            .map(|(p, _)| *p)
-            .min()
+        self.marked_notes_pane(ctx)
     }
 
     // ── M-N ──────────────────────────────────────────────────────────────────
 
-    /// M-N: to Notes, wherever it is open; else Notes in a tab of its own.
+    /// M-N: to the Notes in Notes' own tab, else one opened there.
     fn open_notes(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         self.open_notes_on(ctx, client, None);
     }
 
     /// M-N, the app started on `note` when there is none to go to.
     fn open_notes_on(&mut self, ctx: &mut dyn Ctx, client: ClientId, note: Option<&str>) {
-        let found = if per_tab() {
-            self.home_notes_pane(ctx)
-        } else {
-            self.pane(ctx)
-        };
-        if let Some(pane) = found {
+        if let Some(pane) = self.home_notes_pane(ctx) {
             ctx.go_to_pane(client, pane);
             return;
         }
@@ -479,25 +415,9 @@ impl Notes {
             ctx.say(Some(client), &format!("There is no note {rel} any more."));
             return;
         }
-        if per_tab() {
-            match self.home_notes_pane(ctx) {
-                Some(home) => tell_at(socket_of(home), format!("open {rel}")),
-                None => return self.open_notes_on(ctx, client, Some(rel)),
-            }
-            return self.open_notes(ctx, client);
-        }
-        if let Some(notes) = self.pane(ctx) {
-            let beside = ctx.pane_tab(notes).filter(|tab| {
-                ctx.tab_opt(*tab, "@notes").as_deref() != Some("1") && ctx.pane_count(*tab) > 1
-            });
-            if let Some(tab) = beside {
-                // Before the app is told: what it shows now is that tab's.
-                self.remember_note(ctx, tab);
-                self.put_notes_away(ctx, notes, false);
-            }
-            tell_at(socket_of(notes), format!("open {rel}"));
-        } else {
-            Store::at(store::notes_dir()).set_last(Some(rel));
+        match self.home_notes_pane(ctx) {
+            Some(home) => tell_at(socket_of(home), format!("open {rel}")),
+            None => return self.open_notes_on(ctx, client, Some(rel)),
         }
         self.open_notes(ctx, client);
     }
@@ -514,98 +434,13 @@ impl Notes {
 
     // ── M-e ──────────────────────────────────────────────────────────────────
 
-    /// M-e pressed in `here`: Notes brought beside it, or, beside it
-    /// already, back to its own tab; with none open, started beside it.
+    /// M-e pressed in `here`: the tab's Notes opened beside it, or, open
+    /// already, closed; in Notes' own tab, the key passed to the app.
     pub fn beside(&mut self, ctx: &mut dyn Ctx, client: Option<ClientId>, here: PaneId) {
         let Some(here_tab) = ctx.pane_tab(here) else {
             return;
         };
-        if per_tab() {
-            return self.beside_per_tab(ctx, client, here, here_tab);
-        }
-        let Some(notes) = self.pane(ctx) else {
-            self.ask_note_if_none(ctx, here_tab, client);
-            self.open_with_note(ctx, here_tab);
-            self.note_arrived(ctx, here_tab);
-            let list = !settings::is_on(Key::NOTES_HIDE_SIDEBAR);
-            match ctx.split(
-                here,
-                Direction::Right,
-                Some(paths::home()),
-                Some(notes_command(Some(list), None, None)),
-                Some(40),
-                false,
-            ) {
-                Ok(pane) => {
-                    ctx.set_tab_opt(here_tab, "@notes_beside", Some("1"));
-                    ctx.set_pane_opt(pane, "@notes_pane", Some("1"));
-                }
-                Err(e) => ctx.say(client, &format!("Couldn't open Notes: {e}")),
-            }
-            return;
-        };
-        let Some(old) = ctx.pane_tab(notes) else {
-            return;
-        };
-        if old == here_tab
-            && here == notes
-            && ctx.tab_opt(here_tab, "@notes").as_deref() == Some("1")
-        {
-            // In Notes' own tab, M-e is the app's: the plan of
-            // the item under its cursor beside the note, or put away.
-            if let Some(slot) = ctx.pane_mut(notes)
-                && let Some(key) = crate::mux::input::Key::parse("M-e")
-            {
-                let bytes = crate::mux::input::encode_key(&key, &slot.pane.modes());
-                let _ = slot.pane.write(&bytes);
-            }
-            return;
-        }
-        if old == here_tab {
-            // Beside the pane already: home again. Alone in its own tab, it
-            // is home.
-            self.remember_note(ctx, here_tab);
-            self.put_notes_away(ctx, notes, false);
-            return;
-        }
-        self.remember_note(ctx, old);
-        // Leaving its own tab (marked, or holding nothing else, as a Notes
-        // tab started by hand does), it leaves a pane there saying where it
-        // went; leaving another tab, nothing.
-        let own = ctx.tab_opt(old, "@notes").as_deref() == Some("1");
-        if (own || ctx.pane_count(old) == 1) && self.placeholder(ctx).is_none() {
-            let away = vec![exe(), "notes".into(), "away".into()];
-            if let Ok(stand_in) = ctx.split(
-                notes,
-                Direction::Right,
-                Some(paths::home()),
-                Some(away),
-                None,
-                true,
-            ) {
-                ctx.set_pane_opt(stand_in, "@notes_placeholder", Some("1"));
-                self.make_notes_tab(ctx, old);
-            }
-        }
-        self.ask_note_if_none(ctx, here_tab, client);
-        self.join_pane(ctx, notes, here, Direction::Right, Some(40), true);
-        // Brought into its own tab, it takes the stand-in's place there.
-        match self
-            .placeholder(ctx)
-            .filter(|s| ctx.pane_tab(*s) == Some(here_tab))
-        {
-            Some(stand_in) => {
-                ctx.kill_pane(stand_in);
-                ctx.focus_pane(notes);
-                self.list(ctx, true);
-            }
-            None => {
-                ctx.set_tab_opt(here_tab, "@notes_beside", Some("1"));
-                self.list(ctx, false);
-            }
-        }
-        self.show_note(ctx, here_tab);
-        self.note_arrived(ctx, here_tab);
+        self.beside_per_tab(ctx, client, here, here_tab);
     }
 
     /// M-e with an app in each tab: the tab's own Notes ended when it has
@@ -652,7 +487,7 @@ impl Notes {
         let picked = self.note_and_why(ctx, tab);
         let note = picked.as_ref().map(|(n, _)| n.as_str());
         let said = picked.as_ref().and_then(|(_, why)| why.said());
-        let list = own_tab || !settings::is_on(Key::NOTES_HIDE_SIDEBAR);
+        let list = own_tab;
         match ctx.split(
             here,
             Direction::Right,
@@ -676,111 +511,9 @@ impl Notes {
         }
     }
 
-    /// Moves `pane` from its tab into `target`'s, on its `side`, taking
-    /// `percent` of its room, as tmux's `join-pane`; the focus goes with it
-    /// when `focus`. Its old tab goes when it was its last pane.
-    fn join_pane(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        pane: PaneId,
-        target: PaneId,
-        side: Direction,
-        percent: Option<u16>,
-        focus: bool,
-    ) -> bool {
-        let Some(to) = ctx.pane_tab(target) else {
-            return false;
-        };
-        if ctx.pane_tab(pane) == Some(to) || ctx.take_out(pane).is_none() {
-            return false;
-        }
-        let Some(tab) = ctx.tab_mut(to) else {
-            return false;
-        };
-        tab.zoomed = false;
-        tab.layout.split(target, pane, side, percent);
-        if let Some(slot) = ctx.pane_mut(pane) {
-            slot.tab = to;
-        }
-        // Notes brought in by hand: the tab is as you set it.
-        ctx.beside_done(to);
-        ctx.relayout(to);
-        ctx.name_tab(to);
-        ctx.dirty_everywhere(to);
-        if focus {
-            ctx.focus_pane(pane);
-        }
-        true
-    }
-
-    /// Puts `pane` where `stand_in` is, the stand-in ended: Notes coming home
-    /// to the tab it left. Its old tab goes when it was its last pane.
-    fn take_place_of(&mut self, ctx: &mut dyn Ctx, pane: PaneId, stand_in: PaneId) -> bool {
-        let Some(to) = ctx.pane_tab(stand_in) else {
-            return false;
-        };
-        if ctx.pane_tab(pane) == Some(to) {
-            ctx.kill_pane(stand_in);
-            return true;
-        }
-        if ctx.take_out(pane).is_none() {
-            return false;
-        }
-        let Some(tab) = ctx.tab_mut(to) else {
-            return false;
-        };
-        tab.layout.replace(stand_in, pane);
-        if tab.active == stand_in {
-            tab.active = pane;
-        }
-        if tab.last_pane == Some(stand_in) {
-            tab.last_pane = None;
-        }
-        if let Some(slot) = ctx.pane_mut(pane) {
-            slot.tab = to;
-        }
-        if let Some(mut slot) = ctx.take_pane(stand_in) {
-            slot.pane.kill();
-        }
-        ctx.relayout(to);
-        ctx.name_tab(to);
-        ctx.dirty_everywhere(to);
-        true
-    }
-
-    /// Notes back in its own tab, where the pane standing in for it is, else
-    /// in a new one, the focus left where it is. Alone in its tab already it
-    /// stays, unless `left` there (the orphan rule), when that tab becomes
-    /// its own. Gives whether it went.
-    fn put_notes_away(&mut self, ctx: &mut dyn Ctx, pane: PaneId, left: bool) -> bool {
-        let Some(tab) = ctx.pane_tab(pane) else {
-            return false;
-        };
-        let alone = ctx.pane_count(tab) <= 1;
-        if alone && !left {
-            return false;
-        }
-        match self.placeholder(ctx) {
-            Some(stand_in) => {
-                if !self.take_place_of(ctx, pane, stand_in) {
-                    return false;
-                }
-            }
-            None if alone => self.make_notes_tab(ctx, tab),
-            None => match ctx.break_pane_to(pane, false) {
-                Ok(home) => {
-                    ctx.tab_to_end(home);
-                    self.make_notes_tab(ctx, home);
-                }
-                Err(_) => return false,
-            },
-        }
-        self.list(ctx, true);
-        true
-    }
-
-    /// M-w on Notes beside a pane: home, rather than closed; gives whether
-    /// it was that. Alone in its own tab, it is closed as any pane is.
+    /// M-w on a tab's Notes: its note remembered, then closed by the
+    /// caller as any pane is; gives whether it was Notes' and kept it open
+    /// (never, now).
     pub fn close(&mut self, ctx: &mut dyn Ctx, pane: PaneId) -> bool {
         if !ctx.pane_marked(pane, "@notes_pane") {
             return false;
@@ -789,23 +522,15 @@ impl Notes {
             return false;
         };
         self.remember_note(ctx, tab);
-        if per_tab() {
-            // Its own, the tab's app closes as any pane does.
-            return false;
-        }
-        self.put_notes_away(ctx, pane, false)
+        // Its own, the tab's app closes as any pane does.
+        false
     }
 
-    /// A pane of `tab` closed: Notes left alone in it, a tab M-e brought it
-    /// beside and not its own, goes home and the tab closes, so it never
-    /// holds a tab but Notes'.
+    /// A pane of `tab` closed: the tab's Notes left alone in a work tab is
+    /// closed with it, its note remembered, so it never holds a tab but
+    /// Notes' own.
     pub fn orphan(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
-        let notes = if per_tab() {
-            self.tab_notes_pane(ctx, tab)
-        } else {
-            self.marked_notes_pane(ctx)
-        };
-        let Some(notes) = notes else {
+        let Some(notes) = self.tab_notes_pane(ctx, tab) else {
             return;
         };
         if ctx.pane_tab(notes) != Some(tab)
@@ -816,12 +541,8 @@ impl Notes {
             return;
         }
         self.remember_note(ctx, tab);
-        if per_tab() {
-            // The tab's own app, left alone, ends with it.
-            ctx.kill_pane(notes);
-            return;
-        }
-        self.put_notes_away(ctx, notes, true);
+        // The tab's own app, left alone, ends with it.
+        ctx.kill_pane(notes);
     }
 
     // ── Each tab's note ──────────────────────────────────────────────────────
@@ -842,7 +563,6 @@ impl Notes {
         by_precedence(
             |name| ctx.tab_opt(tab, name),
             working,
-            settings::is_on(Key::NOTE_BY_PRECEDENCE),
             |rel| dir.join(rel).is_file(),
         )
     }
@@ -851,15 +571,12 @@ impl Notes {
     /// server's task: the plan the item it works on links in its note
     /// (`@tab_note`, else the note autopilot works through). Empty while it
     /// is looked for and when there is none, so it is looked for only once.
-    /// Wanted by M-e's order (note_by_precedence) and by the diff story's
-    /// context (diff_story_plan), either on without the other.
+    /// Wanted by M-e's order and by the diff story's context.
     pub(crate) fn find_tab_plan(&mut self, ctx: &mut dyn Ctx, tab: TabId, autopilot_note: &str) {
         let Some(t) = ctx.tab(tab) else {
             return;
         };
-        let wanted =
-            settings::is_on(Key::NOTE_BY_PRECEDENCE) || settings::is_on(Key::DIFF_STORY_PLAN);
-        if t.opts.contains_key(PLAN_NOTE) || !wanted {
+        if t.opts.contains_key(PLAN_NOTE) {
             return;
         }
         let Some(item) = ctx.tab_opt(tab, crate::autopilot::ITEM) else {
@@ -907,12 +624,9 @@ impl Notes {
         let arrived = ctx.tab_opt(tab, "@tab_note_arrived");
         ctx.set_tab_opt(tab, "@tab_note_arrived", None);
         let left = ctx.tab_opt(tab, LEFT);
-        let note = if per_tab() {
-            self.tab_notes_pane(ctx, tab)
-                .and_then(|p| self.shown_in(ctx, p))
-        } else {
-            shown()
-        };
+        let note = self
+            .tab_notes_pane(ctx, tab)
+            .and_then(|p| self.shown_in(ctx, p));
         let Some(note) = note.filter(|n| Some(n) != left.as_ref()) else {
             return;
         };
@@ -936,12 +650,7 @@ impl Notes {
         let Some((want, why)) = self.note_and_why(ctx, tab) else {
             return;
         };
-        let pane = if per_tab() {
-            self.tab_notes_pane(ctx, tab)
-        } else {
-            self.marked_notes_pane(ctx)
-        };
-        let Some(pane) = pane else {
+        let Some(pane) = self.tab_notes_pane(ctx, tab) else {
             return;
         };
         let socket = socket_of(pane);
@@ -961,63 +670,16 @@ impl Notes {
         }
     }
 
-    /// The tab's note made the one the app opens with, for an app about to
-    /// start.
-    fn open_with_note(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
-        if let Some(want) = self.note_for(ctx, tab) {
-            Store::at(store::notes_dir()).set_last(Some(&want));
-        }
-    }
-
-    /// The app's list shown, or put away; with notes_hide_sidebar off,
-    /// always shown.
-    fn list(&mut self, ctx: &mut dyn Ctx, show: bool) {
-        let show = show || !settings::is_on(Key::NOTES_HIDE_SIDEBAR);
-        let socket = self
-            .marked_notes_pane(ctx)
-            .map_or_else(super::socket::path, socket_of);
-        tell_at(
-            socket,
-            format!("sidebar {}", if show { "on" } else { "off" }),
-        );
-    }
-
     /// A tab with no note yet, neither one chosen nor one shown beside it
-    /// before, is asked which is its, until told to keep what is open, with
-    /// the ask_tab_note setting on.
+    /// before, is asked which is its, until told to keep what is open.
     fn ask_note_if_none(&mut self, ctx: &mut dyn Ctx, tab: TabId, client: Option<ClientId>) {
-        if !settings::is_on(Key::ASK_TAB_NOTE)
-            || self.note_for(ctx, tab).is_some()
+        if self.note_for(ctx, tab).is_some()
             || ctx.tab_opt(tab, "@tab_note_asked").is_some()
             || ctx.tab_opt(tab, "@notes").as_deref() == Some("1")
         {
             return;
         }
         self.ask_tab_note(ctx, tab, client);
-    }
-
-    // ── For the sidebar ──────────────────────────────────────────────────────
-
-    /// Which tab of a session has Notes beside its work, for the Notes tab's
-    /// line while it is away: its number and its label, PR left out.
-    pub fn owner(&self, ctx: &dyn Ctx, session: &str) -> Option<(usize, String)> {
-        if per_tab() {
-            return None;
-        }
-        let notes = self.marked_notes_pane(ctx)?;
-        let tab = ctx.pane_tab(notes)?;
-        if ctx.pane_count(tab) < 2 {
-            return None;
-        }
-        ctx.session(session)?.tabs.contains(&tab).then_some(())?;
-        let index = ctx.tab_number(tab);
-        let label = ctx.tab_label(tab);
-        let name = label
-            .strip_prefix('#')
-            .and_then(|rest| rest.split_once(' '))
-            .filter(|(n, _)| n.parse::<u64>().is_ok())
-            .map_or(label.clone(), |(_, name)| name.to_string());
-        Some((index, name))
     }
 }
 
@@ -1027,12 +689,7 @@ mod tests {
 
     /// `by_precedence` over the options given, every note there but those
     /// in `gone`.
-    fn pick(
-        opts: &[(&str, &str)],
-        working: Option<&str>,
-        precedence: bool,
-        gone: &[&str],
-    ) -> Option<(String, Why)> {
+    fn pick(opts: &[(&str, &str)], working: Option<&str>, gone: &[&str]) -> Option<(String, Why)> {
         let opts: std::collections::HashMap<String, String> = opts
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1040,7 +697,6 @@ mod tests {
         by_precedence(
             |name| opts.get(name).filter(|v| !v.is_empty()).cloned(),
             working,
-            precedence,
             |rel| !gone.contains(&rel),
         )
     }
@@ -1060,60 +716,50 @@ mod tests {
         let mut linked = autopilot_tab.to_vec();
         linked.push((BY_YOU, "Mine.md"));
         assert_eq!(
-            pick(&linked, Some("Work.md"), true, &[]),
+            pick(&linked, Some("Work.md"), &[]),
             picked("Mine.md", Why::Linked),
             "a note you linked wins over the plan"
         );
         assert_eq!(
-            pick(&autopilot_tab, Some("Work.md"), true, &[]),
+            pick(&autopilot_tab, Some("Work.md"), &[]),
             picked("Plans/Plan - X.md", Why::Plan),
         );
         let plain = [("@tab_note", "Other.md"), ("@tab_note_last", "Last.md")];
         assert_eq!(
-            pick(&plain, Some("Work.md"), true, &[]),
+            pick(&plain, Some("Work.md"), &[]),
             picked("Other.md", Why::Tab),
             "a plain tab keeps its own note while autopilot works one"
         );
         assert_eq!(
-            pick(&[], Some("Work.md"), true, &[]),
+            pick(&[], Some("Work.md"), &[]),
             None,
             "a new tab has no note while autopilot works one, so M-e asks"
         );
         assert_eq!(
-            pick(&[("@autopilot", "1700000000")], Some("Work.md"), true, &[]),
+            pick(&[("@autopilot", "1700000000")], Some("Work.md"), &[]),
             picked("Work.md", Why::Autopilot),
             "an autopilot tab with no plan gets autopilot's note"
         );
         assert_eq!(
-            pick(&plain, None, true, &[]),
+            pick(&plain, None, &[]),
             picked("Other.md", Why::Tab),
             "autopilot off"
         );
         assert_eq!(
-            pick(&[("@tab_note_last", "Last.md")], None, true, &[]),
+            pick(&[("@tab_note_last", "Last.md")], None, &[]),
             picked("Last.md", Why::Tab),
         );
         assert_eq!(
-            pick(
-                &linked,
-                Some("Work.md"),
-                true,
-                &["Mine.md", "Plans/Plan - X.md"]
-            ),
+            pick(&linked, Some("Work.md"), &["Mine.md", "Plans/Plan - X.md"]),
             picked("Work.md", Why::Autopilot),
             "a note that isn't there falls through"
         );
         assert_eq!(
-            pick(&[("@tab_plan_note", "Plans/Plan - X.md")], None, true, &[]),
+            pick(&[("@tab_plan_note", "Plans/Plan - X.md")], None, &[]),
             None,
             "a plan counts only on autopilot's tab"
         );
-        assert_eq!(
-            pick(&linked, Some("Work.md"), false, &[]),
-            picked("Work.md", Why::Tab),
-            "with the setting off, the tab's note, as before"
-        );
-        assert_eq!(pick(&[], None, true, &[]), None);
+        assert_eq!(pick(&[], None, &[]), None);
     }
 
     #[test]

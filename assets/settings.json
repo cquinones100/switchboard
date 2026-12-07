@@ -18,13 +18,6 @@
     "scope": "computer"
   },
   {
-    "key": "ticket_picker",
-    "category": "Integrations",
-    "label": "Choose a ticket when none is found",
-    "description": "M-i, in a tab with no ticket found, lists your Linear tickets and projects to choose its ticket from; off, M-i says the tab has no ticket, and M-p's \"Choose this tab's ticket or project…\" still lists them",
-    "default": true
-  },
-  {
     "key": "image_cache",
     "category": "Integrations",
     "label": "Cache PR and ticket images",
@@ -59,70 +52,7 @@
     "key": "sidebar",
     "category": "Sidebar",
     "label": "Sidebar",
-    "description": "The sidebar on the left of every window; M-s still hides or shows it for now",
-    "default": true
-  },
-  {
-    "key": "diff_ready_needs_you",
-    "category": "Sidebar",
-    "label": "A tab whose diff finishes loading needs you",
-    "description": "A tab you left while its diff (M-d) was telling its story goes under Needs you, saying Diff ready, with a notification, once the story is told or has failed, until you go back to it; a tab in front is left alone. Off, nothing marks the tab",
-    "default": true
-  },
-  {
-    "key": "sidebar_panel",
-    "category": "Sidebar",
-    "label": "Shade the sidebar",
-    "description": "The sidebar is drawn on a shade of its own, a step darker than the panes, as UX 2.0's canvas draws it; off, it is drawn on the terminal's background as before. The chosen row keeps its shade and accent bar either way",
-    "default": true
-  },
-  {
-    "key": "sidebar_half_page",
-    "category": "Sidebar",
-    "label": "Half-page scrolling",
-    "description": "C-d and C-u in the sidebar, and the wheel over it, scroll its list half a screen down or up, the cursor moving with it, as in Vim, one flick of the wheel moving once; off, C-d and C-u run in the chosen tab as other Ctrl keys do and the wheel moves a tab at a time",
-    "default": true
-  },
-  {
-    "key": "sidebar_wrap",
-    "category": "Sidebar",
-    "label": "Up and down wrap around",
-    "description": "In the sidebar, j, k, the arrows, C-n and C-p go round from the last row to the first and from the first to the last, the notifications included; off, they stop at the list's ends. g, G and the wheel go to an end and stay either way",
-    "default": true
-  },
-  {
-    "key": "tab_status_by_hand",
-    "category": "Sidebar",
-    "label": "Set a tab's status by hand",
-    "description": "Set its status… in a tab's menu, and M-p's Set this tab's status…, file the tab under the group you choose in the sidebar and mission control, marked set by you, until Switchboard's own reading of the tab changes, which takes it back; a flag and a reminder still win. Off, the choices are gone and any status you set is dropped",
-    "default": true
-  },
-  {
-    "key": "sidebar_repo_filter",
-    "category": "Sidebar",
-    "label": "Sidebar repository filter",
-    "description": "M-p's Filter the sidebar to a repository moves every other repository's tabs to an Other repos group at the bottom of the sidebar and mission control's Tabs view, whatever they are doing, until Show every repository's tabs clears it; the filter is kept across restarts. Off, the commands are gone and every tab is in its own group",
-    "default": true
-  },
-  {
-    "key": "sidebar_enter_menu",
-    "category": "Sidebar",
-    "label": "Enter opens the row's menu",
-    "description": "Enter or Space on a row of the sidebar opens the menu m opens for it, as Enter does in mission control: a tab's with Go to tab chosen for Enter and Peek chosen for Space, so a second press does what the key did alone; a notification's its own menu. l and the right arrow still go to the tab. Off, Enter goes to the tab or into the notification, and Space peeks at the tab, as before",
-    "default": true
-  },
-  {
-    "key": "sidebar_select",
-    "category": "Sidebar",
-    "label": "Select several tabs",
-    "description": "v in the sidebar, or a Shift-click on a tab, selects several tabs to close at once from one menu. Off, v does nothing, a Shift-click on a tab goes there as a click does, and the sidebar acts on one tab at a time",
-    "default": true
-  },
-  {
-    "key": "sidebar_resize",
-    "category": "Sidebar",
-    "label": "Resize the sidebar by dragging or the pane resize keys",
-    "description": "A drag of the sidebar's right edge, or the pane resize keys (C-M-S-h and C-M-S-l) while it has the keys, gives it a width of its own, from 24 columns to half the window, kept through restarts; mission control's list of views in its place takes the same width and the same edge. \"Use the default width\" in the sidebar's own menu, and M-p's \"Use the sidebar's default width\", go back to sidebar.json's width. Off, the sidebar keeps its fixed width, its edge takes no drag and the pane resize keys move the pane's divider as they did before, a width kept left for when it is on again",
+    "description": "The sidebar on the left of every window; M-p's \"Turn the sidebar on or off\" hides or shows it",
     "default": true
   },
   {
@@ -179,42 +109,7 @@
     "key": "sidebar_notifications",
     "category": "Sidebar",
     "label": "Notifications",
-    "description": "The Notifications block at the bottom of the sidebar: new Slack messages and your Linear inbox, which a click opens in mission control",
-    "default": true
-  },
-  {
-    "key": "pr_notices",
-    "category": "Sidebar",
-    "label": "PR notifications",
-    "description": "The sidebar tells you when one of your PRs merges, is approved or its checks start failing, from the PRs board's lookups; off, it doesn't",
-    "default": true
-  },
-  {
-    "key": "needs_notices",
-    "category": "Sidebar",
-    "label": "M-a goes to notifications",
-    "description": "M-a's walk of what needs you ends at the notifications while there are any, after the tabs, opening them as the sidebar's n does",
-    "default": true
-  },
-  {
-    "key": "walk_build_failing",
-    "category": "Sidebar",
-    "label": "M-a visits Build failing tabs",
-    "description": "M-a's walk of what needs you goes on to the tabs under Build failing after those under Needs you and Flagged, before the notifications; off, it passes them by",
-    "default": true
-  },
-  {
-    "key": "notice_list",
-    "category": "Sidebar",
-    "label": "Notifications window",
-    "description": "Moving the sidebar's cursor onto a notification, or clicking one, brings the Notifications window to the front as moving onto a tab does: a tab of its own listing every one with its whole message, Enter opening its menu and Esc going back, which M-p's \"Go to the notifications\" brings to the front too; off, Enter or a click on one in the sidebar does what it leads to",
-    "default": true
-  },
-  {
-    "key": "new_notes",
-    "category": "Sidebar",
-    "label": "New notes",
-    "description": "In the sidebar's notifications, a note written for you (a meeting's from Fathom, the standup) until you read it, Enter offering to open it in Notes",
+    "description": "The Notifications block at the bottom of the sidebar: new Slack messages and your Linear inbox, which a click opens in the Notifications window",
     "default": true
   },
   {
@@ -307,20 +202,6 @@
     "default": true
   },
   {
-    "key": "search_arrows",
-    "category": "Integrations",
-    "label": "Arrow keys reach the search chips",
-    "description": "In M-S-f's box, Down goes from the field to the chips and on to the results, Up back the same way, and Left and Right move along the chips; off, Up and Down move through the results alone and Tab reaches the chips",
-    "default": true
-  },
-  {
-    "key": "search_preview",
-    "category": "Integrations",
-    "label": "Preview the chosen search result",
-    "description": "M-S-f's box is wider and shows the chosen result beside the results (under them in a narrow box): where it was found and the lines around the match, the match's line lit; J and K scroll it with the results focused; off, the box lists the results alone",
-    "default": true
-  },
-  {
     "key": "search_slack",
     "category": "Integrations",
     "label": "Slack in search everything",
@@ -328,73 +209,10 @@
     "default": true
   },
   {
-    "key": "diff_order",
-    "category": "Diff",
-    "label": "Files in reading order",
-    "description": "M-d lists the changed files flat, documentation first and tests last, with Haiku ordering the code from most abstract to most concrete while no story is told; off, flat, A to Z",
-    "default": true
-  },
-  {
     "key": "diff_story",
     "category": "Diff",
     "label": "Diff told as a story",
-    "description": "M-d tells the diff as a story Claude writes from the whole diff and the commits' messages (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and shows it in the Story view, the view M-d opens in unless Diff was the one used last: the case (the problem, Before and After, the plan as one figure, why, what instead and what to watch) beside an outline of its chapters, then each chapter down one column with its claim and its changes. Every change is in one chapter, those no chapter explains under Also changed and the tests under Tests, generated files left out; the plain Diff is a view of its own (m), and yS copies the story as Markdown. Off, M-d shows the Diff alone. Sends the diff's text and the commit messages, not only the paths, to Claude",
-    "default": true
-  },
-  {
-    "key": "menu_mouse",
-    "category": "Mission control",
-    "label": "Click in menus",
-    "description": "A click takes an option of mission control's menus, Yes or No of a question or a numbered answer, and a click outside the box closes it; a right click on an item in mission control, the Notifications window or the sidebar opens its menu, and where no item is the view's (the sidebar's own in the sidebar); and a click picks an option of the PR view's, the update box's and M-w's menus; off, they take keys alone",
-    "default": true
-  },
-  {
-    "key": "notice_to_tab",
-    "category": "Mission control",
-    "label": "Notifications hand off to a tab",
-    "description": "Every notification's menu, and the Slack, Inbox, Calendar and Autopilot views', offers Send it to a tab, which pastes its words and link into the Claude of a tab you pick and sends them (Paste it into a tab, beside it, without sending), and Open a tab for it, which starts a tab with Claude told about it. Off, the menus keep their own choices only",
-    "default": true
-  },
-  {
-    "key": "send_to_tab_submits",
-    "category": "Mission control",
-    "label": "Send it to a tab submits it",
-    "description": "An item's Send it to a tab pastes its words and link into the Claude of the tab you pick and presses Enter, so that Claude starts on it; Paste it into a tab, beside it, pastes them without sending, to add to first. Off, Send it to a tab pastes without sending and Paste it into a tab isn't offered",
-    "default": true
-  },
-  {
-    "key": "notice_shows_in_view",
-    "category": "Mission control",
-    "label": "Notifications show in their view",
-    "description": "A notification whose kind a view lists (Slack, Inbox, Calendar, PRs, CI, Routines) leads its menu with Show it in the <view> view, which a click or Enter takes: mission control opens on that view with the cursor on its item. Off, its menu starts with its view's own first choice, such as Open it in Slack",
-    "default": true
-  },
-  {
-    "key": "boxes_near_click",
-    "category": "Mission control",
-    "label": "Open boxes by the click",
-    "description": "A menu or question a click opens appears beside the place clicked, so its options are a short move away; one opened by a key stays in the middle. Off, every box opens in the middle of the screen",
-    "default": true
-  },
-  {
-    "key": "tab_focus",
-    "category": "Mission control",
-    "label": "Tab moves focus",
-    "description": "Tab and Shift-Tab move a highlight through what can be clicked, as on a webpage, and Enter presses it (Space too, but in the sidebar, where Space peeks): in mission control the views' names, the filter, each section of the view (its rows reached with j and k) and the panes beside it, wrapping round, with [ ] switching views; in the sidebar each of its rows, M-Space opening mission control; and the options of every box and menu; off, Tab switches views in mission control and opens it from the sidebar",
-    "default": true
-  },
-  {
-    "key": "mission_nav_follow",
-    "category": "Mission control",
-    "label": "Show views as the list moves",
-    "description": "Moving the cursor through mission control's list of views with j, k or the arrows brings each view to the front as it lands on it, the list keeping the keys; Enter then moves into the view, a view joins back and forward's trail once the cursor rests on it a second, and the list is one Tab stop, Tab going into the view in front and Shift-Tab back. Off, j and k only move the cursor, Enter opens the view, and Tab stops on each view's row",
-    "default": true
-  },
-  {
-    "key": "hover_highlight",
-    "category": "Mission control",
-    "label": "Highlight on hover",
-    "description": "What a click would press lights under the mouse: in mission control the views' names, the filter, the cards and rows, a menu's options, Yes and No, an answer's options and easy mode's ×; the sidebar's tabs and notifications; the options of the PR view's, the update box's and M-w's menus; and the buttons of Notes' toolbar, its boxes' × and M-d's diff. In Ghostty and kitty the mouse pointer also turns into a hand over what a click presses (the workspace's sidebar, header, mission control and boxes, and in M-d's diff its buttons, its list's rows, the story map's chapters, a fold and a path:line in an answer) and a resizing arrow over a line between panes. Off, nothing follows the mouse and the pointer is never changed. Takes effect at once in mission control and the sidebar, and when a menu, Notes or the diff next opens",
+    "description": "M-d tells the diff as a story Claude writes from the committed diff and the commits' messages (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and shows it in the Story view, the view M-d opens in unless Diff was the one used last: the case (the problem, Before and After, the plan as one figure, why, what instead and what to watch) beside an outline of its chapters, then each chapter down one column with its claim and its changes. Every change is in one chapter, those no chapter explains under Also changed and the tests under Tests, generated files left out; the plain Diff is a view of its own (m), and yS copies the story as Markdown. Off, M-d shows the Diff alone. Sends the committed diff's text (with switchboard-diff --working, the uncommitted changes too) and the commit messages to Claude, or its paths and line counts when it asks only for a reading order",
     "default": true
   },
   {
@@ -423,13 +241,6 @@
     "category": "Mission control: Notifications",
     "label": "Notifications' history",
     "description": "Mission control's Notifications view keeps every notification of the last two weeks, with what each led to and whether the sidebar still shows it, in ~/.local/state/switchboard/notifications on this computer; off, the view shows only the sidebar's notifications, as they are now, and nothing is kept",
-    "default": true
-  },
-  {
-    "key": "notices_grouped",
-    "category": "Mission control: Notifications",
-    "label": "Group notifications by source",
-    "description": "Mission control's Notifications view lists the notifications under a heading for where each comes from, its view's name (Slack, Inbox, Calendar, PRs, CI, Routines) or else its app's (Notes, Autopilot, Tabs, Switchboard), with its count, the sources in the order of their newest notification; a source of more than five whose notifications name two or more channels, repositories or routines is split by them, and Enter on a heading folds it or dismisses every one of its notifications the sidebar still shows. The sidebar's notifications are one line a source, with its count and its newest one's words, which, with the Notifications window off, leads to that heading, or to its only notification, and with it on brings the window to the front on it. Off, the view lists them by day with a keycap for each kind (with its history on), and the sidebar one row a kind",
     "default": true
   },
   {
@@ -727,13 +538,6 @@
     "default": true
   },
   {
-    "key": "diff_story_progress",
-    "category": "Diff",
-    "label": "Diff story progress",
-    "description": "While M-d's story is told, its cover shows which model is telling it and what it is reading, each chapter as it names it and the time taken, t showing its answer itself as it comes; off, a spinner alone",
-    "default": true
-  },
-  {
     "key": "diff_story_ahead",
     "category": "Diff",
     "label": "Diff story told ahead",
@@ -741,31 +545,10 @@
     "default": true
   },
   {
-    "key": "diff_uncommitted",
-    "category": "Diff",
-    "label": "Uncommitted changes in M-d",
-    "description": "M-d's diff runs from the PR's base to the working tree, marking files with changes not yet committed, the Diff view listing those only the working tree changes last under Not committed yet (one the commits change too stays among theirs) and the Story view places in its chapters; off, it shows the branch's commits only",
-    "default": true
-  },
-  {
     "key": "diff_side_by_side",
     "category": "Diff",
     "label": "Diff side by side",
     "description": "M-d's Story view draws a change side by side, the old lines at the left and the new beside them, wherever its column is at least 121 columns wide; off, removed over added. Narrower, a change is always removed over added; the Diff view shows the old side and the new either way",
-    "default": true
-  },
-  {
-    "key": "diff_list_wide",
-    "category": "Diff",
-    "label": "Diff file list wide",
-    "description": "M-d's file list opens wide enough for its longest path (at most half the screen), E narrowing it; off, it opens narrow and E widens it",
-    "default": true
-  },
-  {
-    "key": "diff_list_resize",
-    "category": "Diff",
-    "label": "Resize the diff's file list",
-    "description": "A drag of M-d's file list's right edge, lit under the mouse, or the pane resize keys (C-M-S-h and C-M-S-l) while the list has the keys, gives the list a width of its own, from 24 columns to half the diff's width, which every diff opens at after, E going between it and the longest path; the diff's menu (m, or a right click) has \"Use the file list's default width\". Off, the list takes the width it had before (30 columns, or its longest path with diff_list_wide and E), its edge takes no drag and the pane resize keys move the pane's divider",
     "default": true
   },
   {
@@ -797,31 +580,10 @@
     "default": "size"
   },
   {
-    "key": "diff_story_notes",
-    "category": "Diff",
-    "label": "Diff story notes on changes",
-    "description": "M-d's Story view shows the story's note over each change worth one, why it is needed; off, the changes alone",
-    "default": true
-  },
-  {
-    "key": "idle_walk",
-    "category": "Tabs and header",
-    "label": "M-A cycles idle tabs",
-    "description": "M-A goes to the next idle tab, in the sidebar's Idle order, wrapping at the end, as M-a walks the tabs that need you; off, M-A reaches the pane",
-    "default": true
-  },
-  {
     "key": "tab_history",
     "category": "Tabs and header",
     "label": "Tab history",
     "description": "M-h shows a tab's history: its Claude session on a timeline (its state, your turns, commits, review rounds and context) under its screen as it was at the moment you move to, the screens kept in the server's memory only, never on disk, and the rest read from the session's transcript; off, nothing is kept, M-h says it is off and the header has no History key",
-    "default": true
-  },
-  {
-    "key": "tab_age",
-    "category": "Tabs and header",
-    "label": "Tab age and stage times",
-    "description": "Shows how long each tab has been open, as 'opened 1h12m' in the tab header and on mission control's cards, and how long each stage of an autopilot tab took (or has taken so far) on its board; off, none of them is shown, while a landed item's Done line still says how long it took, since the landing writes it",
     "default": true
   },
   {
@@ -905,27 +667,6 @@
     "default": "off"
   },
   {
-    "key": "spare_hints",
-    "category": "Tabs and header",
-    "label": "Hints in the side panel",
-    "description": "The side panel, the columns right of a lone pane narrowed by Widest a lone pane gets, lists, centered in it, what the pane can open, each its key and a click that does what the key does: the tab's note, a split to the right, the PR and the ticket when the tab has one (in Claude's place), and a link read beside the pane, with how to widen the pane under them; nothing shows where they don't fit. Off, the side panel is the plain sunken surface",
-    "default": true
-  },
-  {
-    "key": "views_beside_narrow_pane",
-    "category": "Tabs and header",
-    "label": "Open views in the side panel",
-    "description": "With a tab's one pane narrowed by Widest a lone pane gets and at least 80 columns spare at its right, M-d's diff, lazygit, the PR and ticket views that open in Claude's place, and a code file opened from the pane open in the side panel instead, the pane keeping its width beside it (the diff and lazygit take Diff's share in the side panel, narrowing the pane while one is open); the same key, q or M-w closes the view and the tab is one narrow pane again. With something already in the side panel, they open in its place, but for the PR view (M-v), a code file opened from the pane and lazygit, which close what is there and take its columns, the pane keeping the width it had, or its cap when they replace the diff or lazygit, which had narrowed it (lazygit only when one view is there, at least Diff's share). With fewer columns spare, they open in its place. Off, they always open in the pane's place",
-    "default": true
-  },
-  {
-    "key": "tab_opens_beside",
-    "category": "Tabs and status bar",
-    "label": "Open a tab's ticket, PR or note beside it",
-    "description": "A new tab whose one pane leaves room in the side panel (Widest a lone pane gets, with Open views in the side panel on) opens the first it has of its PR (the PR view, as M-v opens it), its ticket (the ticket view, as M-i opens it) and its plan or note (Notes, as M-e opens it, with Notes in each tab on), the keys staying in its pane. A PR or ticket found a moment later takes the place of what comes after it in that order; once you close the view or open another pane in the tab, it is left as you set it. Off, a tab opens with the side panel empty",
-    "default": true
-  },
-  {
     "key": "diff_beside_share",
     "category": "Tabs and header",
     "label": "Diff's share in the side panel",
@@ -951,34 +692,6 @@
     "default": "75"
   },
   {
-    "key": "boxes_beside_narrow_pane",
-    "category": "Tabs and header",
-    "label": "Open boxes in the side panel",
-    "description": "With a tab's one pane narrowed by Widest a lone pane gets, a box about the tab (its links, pictures and the tabs it mentions, answering its Claude, which note is its, naming or renaming it, its menu and its full title, sending its Claude's last reply on, Work on this item) opens as a pane in the side panel, the empty columns at the pane's right, as tall as they are, the hints there hidden while it is open; every other box, a message and a notification among them, goes in the middle of the screen. With too few columns spare it goes in the middle of the screen too. Off, every box goes in the middle of the screen",
-    "default": true
-  },
-  {
-    "key": "images_beside_pane",
-    "category": "Tabs and header",
-    "label": "Show images in the side panel",
-    "description": "With a tab's one pane narrowed by Widest a lone pane gets, a picture Claude or a skill shows you (switchboard look) is drawn as a pane in the side panel, the empty columns at the pane's right, two or more stacked top to bottom with their names, the hints there hidden while they show; M-Esc or the × closes them (a click on them too, with Choose a picture beside a pane and act on it off; on, a click chooses one), and with more than fit the wheel over them and M-PgDn and M-PgUp page through them. Asked for from a tab not in front, they wait for its side panel until the tab is. With too few columns spare, a split, more than six pictures or a terminal that draws no images, they open in the desktop's viewer, as a video or a PDF always does. Off, they always open in the desktop's viewer",
-    "default": true
-  },
-  {
-    "key": "pictures_menu",
-    "category": "Tabs and header",
-    "label": "Choose a picture beside a pane and act on it",
-    "description": "With pictures shown in the side panel (switchboard look), each is drawn in a card, the one under the mouse lit, and a click on one (or M-p's Choose a picture shown beside the pane, for the first) chooses it and gives the pictures the keys, the tab's pane greyed: j and k, the arrows and Tab move the choice, paging to keep it in view, Enter, Space or a right click open its menu (Open in Finder, Open in Preview, Copy its path, Close the pictures), Esc gives the keys back to the tab with the pictures still up, and M-Esc or the × closes them. Off, the pictures take no keys and a click on them closes them",
-    "default": true
-  },
-  {
-    "key": "tab_back_forward",
-    "category": "Tabs and header",
-    "label": "M-{ and M-} go back and forward",
-    "description": "M-{ and M-} go back and forward through the tabs and mission control views you visited, as a browser's back and forward do, and do nothing with nowhere further to go, the ← and → buttons before mission control's ⊞ do the same, and M-Tab goes to the tab or view before; off, they go to the tab on the left and right, as the prefix's p and n always do, the buttons are left out, and M-Tab goes to the tab before",
-    "default": true
-  },
-  {
     "key": "tab_digit_delay",
     "category": "Tabs and header",
     "label": "How long to wait for the next digit of a tab's number",
@@ -1000,94 +713,10 @@
     "default": "500"
   },
   {
-    "key": "history_skips_passing",
-    "category": "Tabs and header",
-    "label": "Leave tabs you pass through out of the history",
-    "description": "A tab or mission control view in front under a second, passed through on the way somewhere (stepping through the tabs, the sidebar's cursor, M-a through several), isn't a step for M-{ and M-}, and M-Tab goes to the place before it; off, every tab and view left is a step",
-    "default": true
-  },
-  {
-    "key": "one_claude_per_tab",
-    "category": "Tabs and header",
-    "label": "One Claude to a tab",
-    "description": "A Claude session started in a tab already running one moves to a tab of its own, since the sidebar, M-c and the PR view's /resolve-conflicts each take a tab's Claude to be one pane",
-    "default": true
-  },
-  {
-    "key": "name_new_tabs",
-    "category": "Tabs and header",
-    "label": "Name new tabs",
-    "description": "M-t and M-n ask what to call the tab they open: a name typed in, its ticket and the ticket's title, or shaping a ticket, each optional; off, the tab is named after its directory",
-    "default": true
-  },
-  {
-    "key": "link_opening_message",
-    "category": "Tabs and header",
-    "label": "Opening-link message",
-    "description": "Opening a link says where it is going (the site, Chrome and its profile) in a box until the browser comes to the front, since a profile's Chrome can take seconds to start. Off, links open with nothing said",
-    "default": true
-  },
-  {
     "key": "calendar_changes",
     "category": "Sidebar",
     "label": "Calendar changes",
     "description": "In the sidebar's notifications, what changed on today's calendar since you last looked at it: an event added, moved, renamed or gone; looking at the Calendar view clears them",
-    "default": true
-  },
-  {
-    "key": "notes_resize",
-    "category": "Notes",
-    "label": "Resize Notes' list and plan by dragging or the pane resize keys",
-    "description": "A drag of the line right of Notes' list of notes, or the pane resize keys (C-M-S-h and C-M-S-l) while the list has the keys, gives the list a width of its own, from 30 columns to half of Notes, kept through restarts; \"Use the default width\" in Notes' palette, or a double click on the edge, goes back to the width the screen gives it. The plan beside a note resizes the same way by the line at its left, while the plan has the keys, keeping the note at least 24 columns. Off, the list and the plan keep the widths the screen gives them, their edges take no drag and the pane resize keys move the pane's divider as they did before",
-    "default": true
-  },
-  {
-    "key": "notes_per_tab",
-    "category": "Notes",
-    "label": "A Notes app in each tab",
-    "description": "M-e opens a Notes app beside the pane in the tab you're in, on that tab's note, and every other tab keeps its own open; a note open in one tab shows read-only in another, naming the tab that has it, until that tab's app lets it go. Off, there is one Notes, which M-e moves between the tabs",
-    "default": true
-  },
-  {
-    "key": "notes_hide_sidebar",
-    "category": "Notes",
-    "label": "Hide the sidebar beside a tab",
-    "description": "When M-e brings Notes beside another tab's pane, put the notes app's sidebar away so the note has the room, and show it again in Notes' own tab",
-    "default": true
-  },
-  {
-    "key": "notes_palette",
-    "category": "Notes",
-    "label": "Notes command palette",
-    "description": "M-p with Notes in front lists every command Notes has, each with its key, ahead of the workspace's, as Ctrl-Shift-P does in Notes run alone; off, M-p leaves them out and Ctrl-Shift-P in Notes run alone says the palette is off",
-    "default": true
-  },
-  {
-    "key": "notes_ctrl_v_image",
-    "category": "Notes",
-    "label": "Ctrl-V pastes an image",
-    "description": "Ctrl-V while typing in a note pastes the clipboard's image under the line, as in Claude Code, when the clipboard holds one; off, or with no image there, Ctrl-V types the next key as it is, as in Vim",
-    "default": true
-  },
-  {
-    "key": "notes_images",
-    "category": "Notes",
-    "label": "Images drawn in a note",
-    "description": "An image pasted into a note (Format menu, Paste image) drawn under the line that names it, in a terminal that speaks the kitty graphics protocol (Ghostty and kitty do), or one that gets sixel by Image protocol (Windows Terminal, by default); off, it is its name, which Enter opens as \"Enter shows a picture full size\" says",
-    "default": true
-  },
-  {
-    "key": "notes_mermaid",
-    "category": "Notes",
-    "label": "Draw Mermaid diagrams",
-    "description": "A ```mermaid block in a note (a flowchart, its subgraphs among it, or a sequence diagram) drawn as its diagram while the cursor is outside it, and as its code while the cursor is in it; the Format menu's Show diagram code shows a note's blocks as code until Show diagrams. Off, every block shows as its code",
-    "default": true
-  },
-  {
-    "key": "notes_recent",
-    "category": "Notes",
-    "label": "Recent notes in the sidebar",
-    "description": "Notes' sidebar shows the notes you opened last under Recent, above the folders. Off, the sidebar shows only the folders.",
     "default": true
   },
   {
@@ -1098,66 +727,10 @@
     "default": false
   },
   {
-    "key": "notes_item_chips",
-    "category": "Notes",
-    "label": "Chips on checklist items",
-    "description": "Each checklist item shows chips: the tab working on it (its number in the tab's color, a click going there), \"landed <hash>\" once ticked with its commit named under it, \"plan\" where it links its plan (a click opening it), \"needs a choice\" while one waits and \"chose\" once made; with a Plan: line under the item they are drawn in that line's place, its text shown while the cursor is on it, else at the item's right, its text cut with … before them except on the cursor's line; off, items are their text alone",
-    "default": true
-  },
-  {
-    "key": "picture_full_size",
-    "category": "Notes",
-    "label": "Enter shows a picture full size",
-    "description": "Enter or a click on a note's picture shows it full size over the notes pane, as it does a picture or diagram under the cursor in the PR, ticket, link and file views, drawn by the workspace in a terminal that speaks the kitty graphics protocol (Ghostty, kitty), or as sixel where Image protocol gives a terminal sixel (Windows Terminal, by default), with \"Images in the workspace\" on, Esc going back; off, or where the terminal can't, it opens in Quick Look or the desktop's image viewer",
-    "default": true
-  },
-  {
-    "key": "notes_toolbar",
-    "category": "Notes",
-    "label": "Toolbar",
-    "description": "A row of buttons over each note, one for each of the Format menu's styles (bold, italic, headings, lists, checklist, table, link, image) and ⋯ for the whole menu, each acting on the line or the selection; off, the Format menu is Ctrl-P alone",
-    "default": true
-  },
-  {
     "key": "note_tab_prompt",
     "category": "Notes",
     "label": "Tell a note's new tab its note",
     "description": "A new tab opened for a note from Notes starts Claude knowing the note's title and file (added to its system prompt, no turn spent), to read when you ask, or first while Point Claude at the tab's note is on; off, it starts as any other tab",
-    "default": true
-  },
-  {
-    "key": "wtpr_prompt",
-    "category": "Sessions",
-    "label": "wtpr asks where the PR stands",
-    "description": "Claude, started in a PR's worktree by wtpr (or mission control's \"work on it in a new tab\"), first reads the PR, its review threads, failing checks and ticket and says where it stands and what it would do next, changing nothing until you say; off, it starts with no prompt",
-    "default": true
-  },
-  {
-    "key": "note_tab_beside",
-    "category": "Notes",
-    "label": "Notes beside a note's tab",
-    "description": "Opening a note's tab from Notes (t, or M-p's Open the tab for the note) moves Notes beside the tab's Claude showing the note, as M-e does; off, it only goes to the tab",
-    "default": true
-  },
-  {
-    "key": "wt_item_preview",
-    "category": "Notes",
-    "label": "Show a note's item whole in wt's list",
-    "description": "M-p's \"Start work on a note's checklist items\" (M-I) and wt's own list of a note's items show the item under the cursor whole in the lower half of its list, its full text and what is indented under it, since each list cuts an item to one line; off, the list has the whole box",
-    "default": true
-  },
-  {
-    "key": "ask_tab_note",
-    "category": "Notes",
-    "label": "Ask for a tab's note",
-    "description": "When M-e brings Notes beside a tab with no note of its own yet, ask which note is the tab's, a few likely ones and then every note newest first, and show that note beside it from then on",
-    "default": true
-  },
-  {
-    "key": "note_by_precedence",
-    "category": "Notes",
-    "label": "M-e opens the tab's plan or autopilot's note",
-    "description": "M-e shows the note you linked to the tab, else the plan of an autopilot tab's item, else, on an autopilot tab, the note autopilot is working through, else the note shown there last. Off, M-e shows the tab's note or the one shown there last, as before.",
     "default": true
   },
   {
@@ -1172,13 +745,6 @@
     "category": "Tabs and header",
     "label": "PRs and tickets in tab names",
     "description": "Look up each tab's PR number on GitHub and its ticket's title on Linear, or its GitHub issue's title, in the background",
-    "default": true
-  },
-  {
-    "key": "tab_prs",
-    "category": "Tabs and header",
-    "label": "Follow every PR a tab's session opens",
-    "description": "A tab follows each pull request its Claude opens or looks at (gh pr create or view), from any branch or repository, as well as its branch's: its label leads with the current one, the sidebar and its Tabs card list each with where it stands, and \"Show another of this tab's PRs\" makes another current for M-v and M-d. A merged or closed one leaves the list once you have looked at the tab, but a merged one it made stays current while the tab is in that PR's repository, on its branch or on the default branch with no other PR it made open. Off, a tab has only its branch's PR",
     "default": true
   },
   {
@@ -1235,13 +801,6 @@
     "default": true
   },
   {
-    "key": "scroll_bars",
-    "category": "Appearance",
-    "label": "Scroll bars",
-    "description": "A scroll bar at the right of every list, view and pane with more than fits, showing where you are: a click on its track pages toward the click, and dragging its thumb scrolls with it. Off, nothing is drawn there",
-    "default": true
-  },
-  {
     "key": "photos",
     "category": "Appearance",
     "label": "People's photos",
@@ -1253,20 +812,6 @@
     "category": "Appearance",
     "label": "Pictures and diagrams in the views",
     "description": "Draws the pictures on lines of their own and the Mermaid diagrams in the PR, ticket, link and file views as images where the terminal can show them (Ghostty, kitty, or as sixel where Image protocol gives a terminal sixel, Windows Terminal by default), fetching the pictures and drawing the diagrams with Mermaid in Chrome, and draws the diagrams of the description beside mission control's PR and ticket boards the same way (with \"Images in the workspace\" on too). Off, a picture is its name and a diagram is drawn with characters",
-    "default": true
-  },
-  {
-    "key": "view_cursor",
-    "category": "Appearance",
-    "label": "A cursor in the views",
-    "description": "Gives the PR, ticket, link and project views, and a Markdown file paged with switchboard view, a cursor on a character, with a yellow › on its line, moved by Vim's keys, read-only, as the code viewer's are: every motion and text object, counts, / and ? with n and N, marks (set with m only in a view with no menu, such as the link view, since m opens the PR's and ticket's), gg and G, Ctrl-D and Ctrl-U, and Visual mode (v, V, Ctrl-V), whose y copies the selection as the text shows; a picture or diagram is one line, and Enter or a click on one shows it full size over the view, as a note's does, Esc going back. q, m, o, r and Space keep the view's own meaning. Off, the views scroll as less does, and a click on a picture opens its link",
-    "default": true
-  },
-  {
-    "key": "view_box_keys",
-    "category": "Appearance",
-    "label": "Act on a comment's box in the PR and ticket views",
-    "description": "In the PR and ticket views, where the description and each comment are drawn in a box, folds a comment longer than 12 lines to its first 8, Tab and Shift-Tab choose a box, and Enter (on the chosen box, the one the cursor is in, or a folded one on the screen), a click on its header bar or a right click in it opens its menu: Show all of it or Fold it again, open it on GitHub or in Linear, copy its text. Off, every comment shows whole, and Tab, Enter and clicks do what they did before the boxes",
     "default": true
   },
   {
@@ -1319,13 +864,6 @@
     "default": "auto"
   },
   {
-    "key": "copy_reply",
-    "category": "Sessions",
-    "label": "Copy Claude's reply",
-    "description": "M-y copies the latest reply of the tab's Claude to the clipboard, read from its session transcript; off, the key reaches the pane",
-    "default": true
-  },
-  {
     "key": "pane_clipboard",
     "category": "Sessions",
     "label": "Programs in panes copy",
@@ -1340,20 +878,6 @@
     "default": false
   },
   {
-    "key": "tab_title",
-    "category": "Tabs and header",
-    "label": "Show a tab's full title",
-    "description": "M-p's \"Show this tab's full title\", the sidebar's i and a tab's menu in mission control (and M-T, with \"M-T reopens the last closed tab\" off) show the tab's whole title in a box, with its branch, directory, PR and ticket, which the sidebar and the header cut; off, M-T reaches the pane",
-    "default": true
-  },
-  {
-    "key": "reopen_tab_key",
-    "category": "Tabs and header",
-    "label": "M-T reopens the last closed tab",
-    "description": "M-T reopens the tab closed most recently, in its directory with its Claude resumed; pressed again, the one before. Off, M-T shows the tab's full title as before",
-    "default": true
-  },
-  {
     "key": "save_contents",
     "category": "Sessions",
     "label": "Save what panes show",
@@ -1361,24 +885,10 @@
     "default": true
   },
   {
-    "key": "apply_after_landing",
-    "category": "Sessions",
-    "label": "Offer to apply a landed change",
-    "description": "After queue-and-clean lands work, it lists what the change needs to take effect (Switchboard built and put in place, an install, a migration) and offers to do it",
-    "default": true
-  },
-  {
     "key": "auto_restore",
     "category": "Sessions",
     "label": "Restore on start",
     "description": "Bring back the last saved tabs and panes, each Claude resumed, when the server starts with none open",
-    "default": true
-  },
-  {
-    "key": "statusline_context",
-    "category": "Sessions",
-    "label": "Context in Claude's status line",
-    "description": "Claude Code's status line under its prompt says how full the context is, beside the model, inside the workspace as outside it. Off, with mission control's Usage view on, the status line inside the workspace shows the model alone and the Usage view's Sessions show the context; without it, it shows the context anyway",
     "default": true
   },
   {
@@ -1539,48 +1049,6 @@
     "default": false
   },
   {
-    "key": "palette_learn",
-    "category": "Palette",
-    "label": "Learn from what you pick",
-    "description": "M-p remembers what you typed before each pick, and puts that command first when you type the same again",
-    "default": true
-  },
-  {
-    "key": "prompt_links",
-    "category": "Palette",
-    "label": "Links you gave Claude",
-    "description": "M-p's link commands also list the links in what you sent the pane's Claude, pasted text included, which Claude Code doesn't show. Off, they list only what the pane shows",
-    "default": true
-  },
-  {
-    "key": "conversation_media",
-    "category": "Palette",
-    "label": "Pictures and videos Claude named",
-    "description": "M-p's \"Open an image or video from this pane\" also lists the files the last turns of the tab's Claude named that the screen doesn't show, read from its transcript. Off, it lists only what the pane and the tab's note show",
-    "default": true
-  },
-  {
-    "key": "code_view",
-    "category": "Palette",
-    "label": "Open code files from a pane in the side panel",
-    "description": "M-p's \"Open a file from this pane in the side panel\" lists the files the pane names, newest first, typing searching the repository's too, and opens the one picked read-only in the side panel beside a narrow lone pane (else in the pane's place), at the line named, with Vim's keys and the diff's colors, following its changes on disk. Off, the command isn't in M-p",
-    "default": true
-  },
-  {
-    "key": "pane_commands_read_note",
-    "category": "Palette",
-    "label": "Pane commands read the tab's note",
-    "description": "M-p's link, picture and mentioned-tab commands also read the note open in the tab (M-e): from Claude's pane its links, files and tabs after the pane's, and from the notes pane the tab's other panes' after the note's. Off, each reads only the pane it runs from",
-    "default": true
-  },
-  {
-    "key": "palette_button",
-    "category": "Palette",
-    "label": "Commands button",
-    "description": "A ⌘ Commands button that opens M-p when clicked: at the right end of the tab header's keys, where a click while the palette is open closes it, and on the notes list's top line in Notes' own tab, which has no header",
-    "default": true
-  },
-  {
     "key": "review_security",
     "category": "Safety",
     "label": "Security review in the review loop",
@@ -1595,24 +1063,10 @@
     "default": true
   },
   {
-    "key": "review_parallel",
-    "category": "Safety",
-    "label": "Review from three angles at once",
-    "description": "Each round of codex-review on a branch runs three reviewers at once, one looking hardest at failure paths, one at the skills, docs, settings and callers the change touches, one at the change against its claims, their findings merged into the round's one answer, which is clean only when all three find nothing; off, a round runs one reviewer with no focus",
-    "default": true
-  },
-  {
     "key": "confirm_close",
     "category": "Safety",
     "label": "Ask before closing a pane",
     "description": "M-w asks first when a program runs in the pane it closes (a shell at its prompt closes at once), and before closing a tab from its Claude pane, its one pane or its sidebar row; off, it closes the pane or tab at once whatever runs in it",
-    "default": true
-  },
-  {
-    "key": "close_tab_from_claude",
-    "category": "Safety",
-    "label": "M-w closes the tab from Claude or a lone pane",
-    "description": "M-w in a tab's Claude pane, in a tab's one pane, or on its sidebar row, asks to close the tab, and anywhere else closes only the pane; off, M-w closes the pane it is pressed in and the last pane closes its tab",
     "default": true
   },
   {
@@ -1633,7 +1087,7 @@
     "key": "easy_keys",
     "category": "Help",
     "label": "Easy mode",
-    "description": "Keys for people who don't know Vim's, in Notes and M-d's diff: Shift-arrows and the mouse select, typing replaces a selection, Cmd-S saves, Cmd-Z undoes, Cmd-Shift-Z redoes and Cmd-X cuts in a note (where the terminal sends them as the guide says), and the diff gets a row of buttons for its keys; mission control's boxes, the update box's and M-w's menus, messages, tips, and Notes' Format menu, palette and finder get a × in their top-right corner that a click or Tab and Enter closes, with Click in menus on (lists to pick from, such as M-p's, keep Esc alone); Vim's keys keep working. Takes effect when Notes or the diff next opens",
+    "description": "Keys for people who don't know Vim's, in Notes and M-d's diff: Shift-arrows and the mouse select, typing replaces a selection, Cmd-S saves, Cmd-Z undoes, Cmd-Shift-Z redoes and Cmd-X cuts in a note (where the terminal sends them as the guide says), and the diff gets a row of buttons for its keys; mission control's boxes, the update box's and M-w's menus, messages, tips, and Notes' Format menu, palette and finder get a × in their top-right corner that a click or Tab and Enter closes (lists to pick from, such as M-p's, keep Esc alone); Vim's keys keep working. Takes effect when Notes or the diff next opens",
     "default": false
   },
   {
@@ -1644,31 +1098,10 @@
     "default": true
   },
   {
-    "key": "pane_arrows",
-    "category": "Help",
-    "label": "Alt-arrows move between panes",
-    "description": "M-Left, M-Right, M-Up and M-Down move to the pane on that side, as C-w h, l, k and j do in Vim; off, they reach the pane",
-    "default": true
-  },
-  {
-    "key": "resize_side_panes",
-    "category": "Help",
-    "label": "Resize the pane beside a board",
-    "description": "In mission control, the pane resize keys (C-M-S-h and C-M-S-l) and a drag of its left edge widen or narrow the pane beside the PRs, Tickets and Autopilot boards, each board keeping its width. Off, the pane keeps its share of the screen and the keys and its edge do nothing there",
-    "default": true
-  },
-  {
-    "key": "ctrl_w_panes",
-    "category": "Help",
-    "label": "C-w then h, j, k or l moves between panes",
-    "description": "C-w followed by h, j, k or l moves to the pane on that side, as in Vim, which itself still gets C-w; C-w twice sends one to the pane. In mission control, C-w and h or l move between a view's left panel, list and the pane beside it, and C-w and j or k to the next or last section a view stacks in its list. Off, C-w reaches the pane as it is, deleting a word in a shell or Claude's prompt, and a mission control view's list keeps the keys",
-    "default": true
-  },
-  {
     "key": "nvim_pane_edges",
     "category": "Help",
     "label": "Neovim's C-w moves past its edge windows",
-    "description": "In Neovim started in a pane, C-w then h, j, k or l from a window at Neovim's edge moves to the Switchboard pane on that side, unless your own config maps those keys; needs \"C-w then h, j, k or l moves between panes\" on. Takes effect in panes opened after it changes, and a Neovim already running keeps what it loaded until it restarts",
+    "description": "In Neovim started in a pane, C-w then h, j, k or l from a window at Neovim's edge moves to the Switchboard pane on that side, unless your own config maps those keys. Takes effect in panes opened after it changes, and a Neovim already running keeps what it loaded until it restarts",
     "default": true
   },
   {
@@ -1700,13 +1133,6 @@
     "default": "hourly"
   },
   {
-    "key": "upgrade_after_update",
-    "category": "Updates",
-    "label": "Offer to restart after an update",
-    "description": "Once switchboard update has put a new release in place, ask whether to restart the workspace on it now, keeping every tab and what runs in it; off, it only says how (switchboard upgrade)",
-    "default": true
-  },
-  {
     "key": "files_from_repo",
     "category": "Updates",
     "label": "Your files from a git repository",
@@ -1718,37 +1144,9 @@
     "key": "phone",
     "category": "Phone app",
     "label": "Phone app",
-    "description": "switchboard phone (M-p's \"Open the phone app in its own tab\") serves a web app on your tailnet alone, for answering, messaging, reminding you of, pinning, stopping, closing and opening your Claude tabs (stopping, closing and opening asked first, closing off with Close tabs from the phone, opening with Open tabs from the phone) from the phones phone.json lists: their prompts, their recent turns, the notices you or a skill send yourself with no Slack app to take them, and a Web Push naming the tab when one starts waiting on you or its reminder comes due, each passing through your phone's push service. Needs Tailscale. Off, it refuses to start, and one running stops answering",
+    "description": "switchboard phone (M-p's \"Open the phone app in its own tab\") serves a web app on your tailnet alone, for answering, messaging, reminding you of, pinning, stopping, closing and opening your Claude tabs (stopping, closing and opening asked first), with mission control's views and a tab's PR and ticket (and its note, with \"A tab's note on the phone\" on) read there, from the phones phone.json lists: their prompts, their recent turns, the notices you or a skill send yourself with no Slack app to take them, and a Web Push naming the tab when one starts waiting on you or its reminder comes due, each passing through your phone's push service. Needs Tailscale. Off, it refuses to start, and one running stops answering",
     "default": false,
     "scope": "computer"
-  },
-  {
-    "key": "phone_close_tabs",
-    "category": "Phone app",
-    "label": "Close tabs from the phone",
-    "description": "A long press on a tab in the phone app's drawer offers Close tab, which asks first and then closes the tab, its Claude and its other panes, written in the server's log. Off, the menu offers no Close tab and the server refuses a close from the phone",
-    "default": true
-  },
-  {
-    "key": "phone_new_tab",
-    "category": "Phone app",
-    "label": "Open tabs from the phone",
-    "description": "A New tab button in the phone app's drawer, and New tab in a channel's ⋯ menu, open a sheet listing the places (every repository checkout and directory a Claude session ran in or an open tab is in, grouped by repository, most recently used first), with an optional first prompt; Start asks first, then opens a tab in the background on the computer running Claude there and opens its channel. Off, the button and the menu's New tab are gone and the server refuses a tab opened from the phone",
-    "default": true
-  },
-  {
-    "key": "phone_views",
-    "category": "Phone app",
-    "label": "Mission control on the phone",
-    "description": "A panel swiped in from the phone app's right edge, or opened from a channel's ⋯ menu, lists mission control's Landing, Autopilot, PRs, CI, Notifications and Usage views as mission control shows them, each with what needs you counted, and runs their menus' options that don't need the computer's screen, asking first on the phone for one that asks in mission control or starts work in a tab. Off, the panel and its ⋯ option are gone and the server sends the phone no views",
-    "default": true
-  },
-  {
-    "key": "phone_tab_views",
-    "category": "Phone app",
-    "label": "A tab's PR and ticket on the phone",
-    "description": "In a tab's channel, the swipe from the phone app's right edge opens a full-screen list with the tab's PR, its ticket and its note above mission control's views, each opening on a tap read only, as the PR view (M-v) and the ticket view (M-i) draw them from what the workspace last read, with ‹ back to the list. Needs Mission control on the phone. Off, the swipe opens mission control's list and the server sends the phone none of them",
-    "default": true
   },
   {
     "key": "phone_tab_note",
@@ -1756,20 +1154,6 @@
     "label": "A tab's note on the phone",
     "description": "The tab's views on the phone include its note as M-e finds it (its plan first), its Markdown rendered as the channel renders Claude's replies, so its words reach your phone over your tailnet. Off, the phone shows no tab's note and the server refuses one",
     "default": false
-  },
-  {
-    "key": "phone_haptics",
-    "category": "Phone app",
-    "label": "Buzz the phone",
-    "description": "The phone app gives a short buzz as you answer a prompt, send a message, open a tab's sheet with a long press and swipe far enough to open the drawer, a vibration on Android and a haptic tick on an iPhone with iOS 18 or later. Off, the app never buzzes",
-    "default": true
-  },
-  {
-    "key": "phone_mermaid",
-    "category": "Phone app",
-    "label": "Draw Mermaid diagrams on the phone",
-    "description": "In the phone app, each mermaid code block in a tab's PR, ticket and note views and in Claude's replies is drawn as a diagram the width of the view, opening full screen at a tap, where it pinches to zoom; Mermaid's script loads only once a page first holds such a block, and a block Mermaid can't read stays code with a line saying so. Off, every mermaid block stays code and the script is never loaded",
-    "default": true
   },
   {
     "key": "coordinator",
@@ -1849,20 +1233,6 @@
     "category": "Developing Switchboard",
     "label": "Review before pushing",
     "description": "In Switchboard's own repository, a push to main needs a clean /review-loop first (.githooks/pre-push); off, it pushes without one",
-    "default": true
-  },
-  {
-    "key": "assets_from_checkout",
-    "category": "Developing Switchboard",
-    "label": "Skills and instructions from the clone",
-    "description": "A build made from a clone reads its skills, Claude settings, instructions and settings list from that clone's assets/ folder, so a change there is live once it lands: the plugin and the parts you set up are brought up to date within seconds, with no rebuild or restart. A release build has no clone and keeps what it carries. Off, every build uses what it carries",
-    "default": true
-  },
-  {
-    "key": "build_before_restart",
-    "category": "Developing Switchboard",
-    "label": "Build before restarting",
-    "description": "M-p's \"Restart Switchboard on the latest main\" first brings the main clone of the checkout a build from a clone came from up to date with origin, on its default branch with nothing uncommitted, and builds it (cargo build --release --locked; a try builds its worktree) and puts it in place of the binary the server runs, restarting only when that is new (from a cargo target directory, which other worktrees write over, the build goes to ~/.local/bin/switchboard, else a copy in ~/.cache/switchboard/build, and the restart runs from there); off, it restarts on the binary on disk as it is, when that is new",
     "default": true
   },
   {

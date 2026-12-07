@@ -24,7 +24,7 @@
 //! (M-c Claude, M-d its diff, M-v its PR, M-i its ticket, M-e its note), the
 //! one it shows now highlighted, then M-h for the tab's history (src/history),
 //! lit while it is up, and at the row's right end the ⌘ Commands
-//! button (the palette_button setting), lit while the palette is open, which
+//! button, lit while the palette is open, which
 //! gives way where the header is too narrow for both; and a rule under them. What it shows is read
 //! from the tab's focused pane: a tool in Claude's place (`@in_place`), a
 //! view marked as the PR's or the ticket's, or the notes pane.
@@ -193,15 +193,12 @@ pub struct Header {
     pub state: Option<State>,
     /// How long it has been in that state (`4m`), empty when not known.
     pub age: String,
-    /// How long the tab has been open (`1h12m`), empty when not known or
-    /// with the tab_age setting off.
+    /// How long the tab has been open (`1h12m`), empty when not known.
     pub opened: String,
     pub color: Option<Color>,
     pub shown: Shown,
     /// The tab M-a goes to next, its number and name.
     pub next: Option<(usize, String)>,
-    /// The ⌘ Commands button is shown (the palette_button setting).
-    pub commands: bool,
     /// M-h's key is shown (the tab_history setting), and lit while this
     /// client shows the tab's history.
     pub history: bool,
@@ -226,9 +223,9 @@ pub struct Header {
 /// well), at the first row's right end.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Nav {
-    /// Back and forward step through the tabs visited (tab_back_forward):
-    /// whether each has a tab that way.
-    pub trail: Option<(bool, bool)>,
+    /// Back and forward step through the tabs visited: whether each has a
+    /// tab that way.
+    pub trail: (bool, bool),
     pub needs: usize,
     pub health: Option<String>,
 }
@@ -254,7 +251,7 @@ const HISTORY: (&str, &str) = ("M-h", "History");
 
 /// Draws the header into `area` (its full width, `ROWS` high), and gives
 /// where each key and the button went.
-/// What is under the mouse, with hover_highlight on, is lit. `caps`: the
+/// What is under the mouse, is lit. `caps`: the
 /// kit's half circles are written (src/mux/graphics.rs's `round_ends`).
 /// `palette`: the
 /// palette is open, which lights the button.
@@ -308,10 +305,9 @@ pub fn draw(
             }
         };
         let mut list = Vec::new();
-        if let Some((back, forward)) = nav.trail {
-            list.push((Button::Back, "←", None, press(Button::Back, !back)));
-            list.push((Button::Forward, "→", None, press(Button::Forward, !forward)));
-        }
+        let (back, forward) = nav.trail;
+        list.push((Button::Back, "←", None, press(Button::Back, !back)));
+        list.push((Button::Forward, "→", None, press(Button::Forward, !forward)));
         let count = (nav.needs > 0).then(|| (nav.needs.to_string(), kit::Tone::Needs));
         list.push((Button::Mission, "⊞", count, press(Button::Mission, false)));
         for (button, glyph, count, press) in list {
@@ -556,20 +552,18 @@ pub fn draw(
         }
         x += 1;
     }
-    if h.commands {
-        let mut cap = kit::keycap(COMMANDS.0, COMMANDS.1, palette, caps, &theme);
-        if hover == Some(Button::Commands) {
-            cap[1].style = cap[1].style.add_modifier(Modifier::REVERSED);
-        }
-        let line = Line::from(cap);
-        let width = line.width() as u16;
-        // At the row's right end, a column in from the edge, and only
-        // with a column between it and the last key.
-        let at = area.right().saturating_sub(width + 1);
-        if at >= x && at > area.x {
-            let end = crate::ui::draw::put_line(buf, at, row.y, width, &line);
-            keys.push((Rect::new(at, row.y, end - at, 1), Button::Commands));
-        }
+    let mut cap = kit::keycap(COMMANDS.0, COMMANDS.1, palette, caps, &theme);
+    if hover == Some(Button::Commands) {
+        cap[1].style = cap[1].style.add_modifier(Modifier::REVERSED);
+    }
+    let line = Line::from(cap);
+    let width = line.width() as u16;
+    // At the row's right end, a column in from the edge, and only
+    // with a column between it and the last key.
+    let at = area.right().saturating_sub(width + 1);
+    if at >= x && at > area.x {
+        let end = crate::ui::draw::put_line(buf, at, row.y, width, &line);
+        keys.push((Rect::new(at, row.y, end - at, 1), Button::Commands));
     }
     if area.height >= 4 {
         let rule = Rect::new(area.x, area.y + 3, area.width, 1);
@@ -606,7 +600,6 @@ mod tests {
             color: None,
             shown,
             next: None,
-            commands: false,
             history: false,
             history_open: false,
             viewing: None,
@@ -622,7 +615,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let h = Header {
             nav: Some(Nav {
-                trail: None,
+                trail: (false, false),
                 needs: 0,
                 health: Some("saves 7m old, Linear not connected".into()),
             }),
@@ -645,7 +638,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let h = Header {
             nav: Some(Nav {
-                trail: None,
+                trail: (false, false),
                 needs: 0,
                 health: Some(
                     "saves 7m old, Linear not connected, GitHub: 12% of the hour left".into(),
@@ -665,7 +658,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let h = Header {
             nav: Some(Nav {
-                trail: None,
+                trail: (false, false),
                 needs: 0,
                 health: Some("saves 7m old".into()),
             }),
@@ -688,7 +681,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let h = Header {
             nav: Some(Nav {
-                trail: Some((true, false)),
+                trail: (true, false),
                 needs: 3,
                 health: None,
             }),
@@ -704,22 +697,6 @@ mod tests {
         assert_eq!(Button::Mission.action(), Action::MissionControl);
         // → has no tab that way: faint.
         assert_eq!(buf[(6, 0)].fg, Theme::DARK.faint);
-        // With back and forward off, ⊞ alone.
-        let h = Header {
-            nav: Some(Nav {
-                trail: None,
-                needs: 0,
-                health: None,
-            }),
-            ..header(Shown::Claude)
-        };
-        let mut buf = Buffer::empty(area);
-        draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
-        assert!(
-            text(&buf, 0).starts_with("  ⊞   ⠹ planning"),
-            "{:?}",
-            text(&buf, 0)
-        );
     }
 
     #[test]
@@ -739,11 +716,13 @@ mod tests {
         assert_eq!(text(&buf, 1), "");
         assert_eq!(
             text(&buf, 2),
-            "  M-c Claude    M-d  Diff   M-v  PR   M-i  Ticket   M-e  Note"
+            "  M-c Claude    M-d  Diff   M-v  PR   M-i  Ticket   M-e  Note                ⌘  Commands"
         );
         assert!(text(&buf, 3).starts_with("───"));
         let shown: Vec<Button> = keys.iter().map(|(_, s)| *s).collect();
-        assert_eq!(shown, Shown::ALL.map(Button::Show).to_vec());
+        let mut want = Shown::ALL.map(Button::Show).to_vec();
+        want.push(Button::Commands);
+        assert_eq!(shown, want);
     }
 
     #[test]
@@ -1063,7 +1042,6 @@ mod tests {
     fn the_commands_button_ends_the_keys_row_and_lights_while_the_palette_is_open() {
         let area = Rect::new(0, 0, 90, ROWS);
         let h = Header {
-            commands: true,
             ..header(Shown::Claude)
         };
         let mut buf = Buffer::empty(area);
@@ -1077,27 +1055,11 @@ mod tests {
         let mut open = Buffer::empty(area);
         draw(&mut open, area, &h, None, &Palette::DARK, false, true);
         assert_eq!(open[(button.x + 1, 2)].bg, compose::colors::ACCENT);
-        let mut off = Buffer::empty(area);
-        let keys = draw(
-            &mut off,
-            area,
-            &Header {
-                commands: false,
-                ..h
-            },
-            None,
-            &Palette::DARK,
-            false,
-            false,
-        );
-        assert!(!text(&off, 2).contains("Commands"));
-        assert!(!keys.iter().any(|(_, b)| *b == Button::Commands));
     }
 
     #[test]
     fn the_commands_button_gives_way_where_the_header_is_too_narrow() {
         let h = Header {
-            commands: true,
             ..header(Shown::Claude)
         };
         let area = Rect::new(0, 0, 66, ROWS);
@@ -1144,7 +1106,6 @@ mod history_tests {
             color: None,
             shown: Shown::Claude,
             next: Some((3, "billing".into())),
-            commands: false,
             history: true,
             history_open: true,
             viewing: Some("viewing 1:41 PM, 51m ago".into()),
@@ -1155,7 +1116,7 @@ mod history_tests {
         let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
         let row: String = (0..120).map(|x| buf[(x, 2)].symbol().to_string()).collect();
         assert!(row.contains("M-e  Note   M-h History"), "{row}");
-        assert_eq!(keys.last().unwrap().1, Button::History);
+        assert!(keys.iter().any(|(_, b)| *b == Button::History));
         assert_eq!(Button::History.action(), Action::History);
         let first: String = (0..120).map(|x| buf[(x, 0)].symbol().to_string()).collect();
         assert!(first.contains("viewing 1:41 PM, 51m ago"), "{first}");
@@ -1182,7 +1143,6 @@ mod viewing_tests {
             color: None,
             shown: Shown::Claude,
             next: None,
-            commands: false,
             history: true,
             history_open: true,
             viewing: Some("viewing 1:41 PM, 51m ago".into()),

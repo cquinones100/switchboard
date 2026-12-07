@@ -8,7 +8,7 @@
 //! story told ahead do (`story::key_of`) and prints the story kept under it
 //! in the cache's `diff-story/`, as `yS` in the diff copies it
 //! (`story::markdown`), placed against the diff M-d shows, the changes not
-//! yet committed included while the diff_uncommitted setting is on, as M-d
+//! yet committed included, as M-d
 //! places it (`place::place`), so it tells the same story. It only reads: the base is the one M-d kept for the
 //! branch's commit (`git::cached_base`), never fetched or asked of GitHub,
 //! and no story is ever asked of Claude, so with no base kept or no story
@@ -30,39 +30,28 @@ use crate::{settings, util};
 /// column wide enough for its changes side by side.
 const PAGE_COLS: u16 = 170;
 
-/// The diff's options as M-d reads them from the settings, for --html.
+/// The diff's options as M-d runs with them, for --html.
 fn page_options() -> app::Options {
-    let on = settings::is_on;
     app::Options {
-        order: true,
         story: true,
-        progress: false,
-        notes: on(settings::Key::DIFF_STORY_NOTES),
-        list_wide: on(settings::Key::DIFF_LIST_WIDE),
-        uncommitted: on(settings::Key::DIFF_UNCOMMITTED),
         easy: false,
         key_help: false,
-        hover: false,
         light: false,
-        pane_arrows: false,
         haiku: false,
         server: false,
         clipboard: false,
-        scroll_bars: false,
         alone: true,
         keep: false,
-        menu_mouse: false,
         pointer: false,
-        resize: false,
-        side_by_side: on(settings::Key::DIFF_SIDE_BY_SIDE),
+        side_by_side: settings::is_on(settings::Key::DIFF_SIDE_BY_SIDE),
     }
 }
 
 /// What is said when the change has no story kept.
 pub const UNTOLD: &str = "No story told for this change yet: open M-d and press its story key.";
-/// What is said while M-d tells no story (Settings' diff_story or
-/// diff_order off).
-pub const STORY_OFF: &str = "M-d tells no story while Settings' \"Diff told as a story\" (diff_story) or \"Files in reading order\" (diff_order) is off.";
+/// What is said while M-d tells no story (Settings' diff_story off).
+pub const STORY_OFF: &str =
+    "M-d tells no story while Settings' \"Diff told as a story\" (diff_story) is off.";
 
 /// `switchboard diff-story [--path] [dir]`.
 pub fn main(args: Vec<String>) -> ExitCode {
@@ -92,7 +81,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
         }
     }
     let dir = dir.unwrap_or_else(pane_dir);
-    if !path_only && !(settings::is_on(Key::DIFF_ORDER) && settings::is_on(Key::DIFF_STORY)) {
+    if !path_only && !settings::is_on(Key::DIFF_STORY) {
         println!("{STORY_OFF}");
         return ExitCode::SUCCESS;
     }
@@ -156,12 +145,7 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
     let Some(base) = git::cached_base(dir) else {
         return Ok(Found::NoBase);
     };
-    let whole = if settings::is_on(Key::DIFF_UNCOMMITTED) {
-        git::read_to_work_tree(&facts.top, &base)
-    } else {
-        git::read_change(&facts.top, &base)
-    }
-    .map_err(|e| e.to_string())?;
+    let whole = git::read_to_work_tree(&facts.top, &base).map_err(|e| e.to_string())?;
     let change = whole.told_part();
     let (key, paths) = story::key_of(change);
     let file = tell::story_dir().join(format!("{key}.txt"));

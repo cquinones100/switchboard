@@ -22,8 +22,8 @@
 //! whole.
 //!
 //! A lone pane narrower than its spread (Settings' `lone_pane_width`, or the
-//! tab's own width) has spare columns at its right: with Settings'
-//! `views_beside_narrow_pane` on and at least `BESIDE_LEAST` of them, the
+//! tab's own width) has spare columns at its right: with
+//! at least `BESIDE_LEAST` of them, the
 //! tool opens there instead, as "side" leaves it, the pane keeping its
 //! width and never parked, so the same key, `q` or M-w closes the tool and
 //! the tab is one capped pane again. The diff, with its file list and two
@@ -202,14 +202,10 @@ impl Server {
     }
 
     /// The tab's spread and the spare columns in it, when a tool opens
-    /// there rather than in the pane's place: Settings'
-    /// `views_beside_narrow_pane` on, the tab one pane (nothing beside it,
+    /// there rather than in the pane's place: the tab one pane (nothing beside it,
     /// not zoomed) capped narrower than its spread, with at least
     /// `BESIDE_LEAST` columns right of its rule.
     pub(crate) fn spare_beside(&self, tab_id: TabId) -> Option<(Rect, Rect)> {
-        if !crate::settings::is_on(Key::VIEWS_BESIDE_NARROW_PANE) {
-            return None;
-        }
         let tab = self.tabs.get(&tab_id)?;
         if tab.zoomed || !matches!(tab.layout, Layout::Pane(_)) {
             return None;
@@ -248,9 +244,6 @@ impl Server {
 
     /// What `clear_beside` would keep and close, changing nothing.
     pub fn beside(&self, tab_id: TabId) -> Option<Beside> {
-        if !crate::settings::is_on(Key::VIEWS_BESIDE_NARROW_PANE) {
-            return None;
-        }
         let tab = self.tabs.get(&tab_id)?;
         if tab.zoomed || matches!(tab.layout, Layout::Pane(_)) {
             return None;

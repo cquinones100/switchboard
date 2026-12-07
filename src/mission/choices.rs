@@ -39,7 +39,7 @@ pub enum Do {
     Answer(TabId),
     /// A look at it without going there.
     Peek(TabId),
-    /// Its whole title in a box, as M-T shows it.
+    /// Its whole title in a box.
     TabTitle(TabId),
     /// The picker of the PRs it follows, the one chosen made current.
     TabPrs(TabId),
@@ -115,8 +115,7 @@ pub enum Do {
     /// submitted, that tab brought to the front.
     ToTab(Handoff),
     /// The same pasted without Enter, to add to before sending: "Paste it
-    /// into a tab", or "Send it to a tab" with Settings'
-    /// `send_to_tab_submits` off.
+    /// into a tab".
     PasteToTab(Handoff),
     /// A new tab whose Claude is told what an item is about.
     TabFor(Handoff),
@@ -380,12 +379,9 @@ fn free_key(out: &[Choice], keys: &[char]) -> char {
 }
 
 /// "Open a tab for it", "Send it to a tab" and "Paste it into a tab",
-/// added to an item's menu while the `notice_to_tab` setting is on
-/// (`ctx.to_tab`), each where the menu hasn't it yet; with
-/// `send_to_tab_submits` off (`ctx.to_tab_submits`), "Send it to a tab"
-/// pastes without sending and stands alone.
-pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx: &Ctx<'_>) {
-    let Some(h) = handoff.filter(|_| ctx.to_tab) else {
+/// added to an item's menu, each where the menu hasn't it yet.
+pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>) {
+    let Some(h) = handoff else {
         return;
     };
     if !out.iter().any(|c| matches!(c.act, Do::TabFor(_))) {
@@ -399,10 +395,6 @@ pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx
         return;
     }
     let key = free_key(out, &['s', 'S', 'e', 'E']);
-    if !ctx.to_tab_submits {
-        out.push(choice(key, "Send it to a tab", Do::PasteToTab(h)));
-        return;
-    }
     out.push(choice(key, "Send it to a tab", Do::ToTab(h.clone())));
     let key = free_key(out, &['p', 'P', 'a', 'A']);
     out.push(choice(key, "Paste it into a tab", Do::PasteToTab(h)));
@@ -485,9 +477,8 @@ pub fn every_choice(option: &crate::settings::Setting) -> Vec<Choice> {
 }
 
 /// A tab's menu. `waiter` is its place in the landing queue when it waits
-/// there; `all` every tab, for closing the merged ones together; `title`
-/// the tab_title setting, for showing its whole title.
-pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool, title: bool) -> Vec<Choice> {
+/// there; `all` every tab, for closing the merged ones together.
+pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool) -> Vec<Choice> {
     let mut out = vec![choice(
         'g',
         format!("Go to tab {}", tab.index),
@@ -509,10 +500,8 @@ pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool, title: boo
         },
         Do::Peek(tab.id),
     ));
-    // Its whole title, as M-T shows it, which the cards cut to a line.
-    if title {
-        out.push(choice('i', "Show its full title", Do::TabTitle(tab.id)));
-    }
+    // Its whole title, which the cards cut to a line.
+    out.push(choice('i', "Show its full title", Do::TabTitle(tab.id)));
     // A tab following several PRs: which one M-v and M-d show (board 129).
     if tab.prs.len() > 1 {
         out.push(choice(
@@ -552,9 +541,7 @@ pub fn tab_choices(tab: &TabModel, all: &[TabModel], reminders: bool, title: boo
             Do::Remind(tab.id),
         ));
     }
-    if crate::settings::is_on(Key::TAB_STATUS_BY_HAND) {
-        out.push(choice('s', "Set its status…", Do::TabStatus(tab.id)));
-    }
+    out.push(choice('s', "Set its status…", Do::TabStatus(tab.id)));
     // Not `w`, which "Use the default width" takes in the same menu.
     out.push(choice(
         'o',
@@ -595,16 +582,8 @@ pub struct Ctx<'a> {
     pub repos_of: &'a dyn Fn(&Path) -> Vec<String>,
     pub home: PathBuf,
     pub habit: &'a dyn Fn(&str) -> Vec<habits::Choice>,
-    /// The `notice_to_tab` setting: items' menus hand them to a tab.
-    pub to_tab: bool,
-    /// The `send_to_tab_submits` setting: "Send it to a tab" presses Enter
-    /// after the paste, and "Paste it into a tab" is beside it.
-    pub to_tab_submits: bool,
     /// The `slack_reply` setting: a Slack message's menu offers replies.
     pub slack_reply: bool,
-    /// Whether a notification offers to be shown in a view: Settings'
-    /// `notice_shows_in_view` on and the view there (`ViewId::shows`).
-    pub shows: &'a dyn Fn(&ViewId) -> bool,
 }
 
 /// Whether a tab's name has a ticket (or a pattern), and not one whose
@@ -801,7 +780,7 @@ pub fn notice_choices(item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice>
     let mut out = match notices::view_of(&source) {
         Some(view) => {
             let listed = notices::as_its_view_has_it(&source, &own);
-            let show_it = (ctx.shows)(&view).then(|| {
+            let show_it = view.shows().then(|| {
                 choice(
                     'i',
                     format!("Show it in the {} view", view.title()),
@@ -820,7 +799,7 @@ pub fn notice_choices(item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice>
     };
     // Every kind whose view's menu hands it to no tab, as its view lists it.
     let listed = notices::as_its_view_has_it(&source, &own);
-    add_hand_offs(&mut out, handoff(&source, &listed), ctx);
+    add_hand_offs(&mut out, handoff(&source, &listed));
     let has_its_views_dismissing = out.iter().any(|c| puts_away(&c.act));
     if !has_its_views_dismissing {
         out.push(choice(
@@ -1007,10 +986,7 @@ mod tests {
             repos_of: repo,
             home: "/home/me".into(),
             habit: &|_| Vec::new(),
-            to_tab: false,
-            to_tab_submits: true,
             slack_reply: false,
-            shows: &|_| true,
         }
     }
 
@@ -1040,8 +1016,7 @@ mod tests {
             Some("/r8") => vec!["acme/widgets".to_string()],
             _ => Vec::new(),
         };
-        let mut c = ctx(&tabs, &repo);
-        c.to_tab = true;
+        let c = ctx(&tabs, &repo);
         let both = |t: char, s: char| {
             vec![
                 (t, "Open a tab for it".to_string()),
@@ -1134,8 +1109,7 @@ mod tests {
     fn the_views_menus_hand_off_to_a_tab_and_none_do_with_the_setting_off() {
         let tabs: Vec<TabModel> = Vec::new();
         let repo = |_: &Path| Vec::new();
-        let mut c = ctx(&tabs, &repo);
-        c.to_tab = true;
+        let c = ctx(&tabs, &repo);
         let message = Item::new("D1:1.5", "DM Ada")
             .target(Target::Url("https://slack.example/m".into()))
             .data(json!({ "message": { "channel": "D1", "ts": "1.5" } }));
@@ -1157,37 +1131,6 @@ mod tests {
                 "{view:?}"
             );
         }
-        // With `send_to_tab_submits` off, "Send it to a tab" pastes alone.
-        c.to_tab_submits = false;
-        for (view, item) in shown {
-            let sends: Vec<Do> = item_choices(&view, item, &[], &c)
-                .into_iter()
-                .filter(|c| matches!(c.act, Do::ToTab(_) | Do::PasteToTab(_)))
-                .map(|c| {
-                    assert_eq!(c.label, "Send it to a tab", "{view:?}");
-                    c.act
-                })
-                .collect();
-            assert!(
-                matches!(sends.as_slice(), [Do::PasteToTab(_)]),
-                "{view:?}: {sends:?}"
-            );
-        }
-        c.to_tab_submits = true;
-        c.to_tab = false;
-        for (view, item) in shown {
-            let choices = item_choices(&view, item, &[], &c);
-            let left: Vec<(char, String)> = handed(&choices);
-            // The Slack view's own tab for a thread stays, and its link.
-            if view == crate::day::slack_view::ID {
-                assert_eq!(left, [('t', "Open a tab for it".to_string())]);
-                assert!(choices.iter().any(|c| c.label == "Copy its link"));
-            } else {
-                assert!(left.is_empty(), "{view:?}");
-            }
-        }
-        let note = Item::new("new-notes\tnote:/n/A.md", "A").data(json!({ "path": "/n/A.md" }));
-        assert!(handed(&notice_choices(&note, &[], &c)).is_empty());
     }
 
     #[test]
@@ -1339,7 +1282,7 @@ mod tests {
     #[test]
     fn a_tabs_menu_goes_there_first_then_answers_peeks_renames_pins_and_reminds() {
         let mut t = tab(3, "fix");
-        let choices = tab_choices(&t, std::slice::from_ref(&t), true, true);
+        let choices = tab_choices(&t, std::slice::from_ref(&t), true);
         assert_eq!(keys(&choices), "gavidLprkfesox");
         assert_eq!(choices[3].label, "Show its full title");
         assert_eq!(choices[3].act, Do::TabTitle(TabId(3)));
@@ -1349,20 +1292,20 @@ mod tests {
         t.claude = None;
         t.pinned = true;
         t.land = true;
-        let choices = tab_choices(&t, std::slice::from_ref(&t), false, false);
+        let choices = tab_choices(&t, std::slice::from_ref(&t), false);
         assert_eq!(
             keys(&choices),
-            "gvdLprkfsox",
-            "no answer without a Claude, no reminder or full title when off"
+            "gvidLprkfsox",
+            "no answer without a Claude, no reminder when off"
         );
         assert_eq!(choices[1].label, "Peek at its screen");
-        assert_eq!(choices[2].act, Do::Diff(TabId(3)));
-        assert_eq!(choices[3].act, Do::Lazygit(TabId(3)));
-        assert_eq!(choices[7].label, "Unpin it");
-        assert_eq!(choices[8].label, "Set its status…");
-        assert_eq!(choices[8].act, Do::TabStatus(TabId(3)));
-        assert_eq!(choices[9].label, "Ask before landing it");
-        assert_eq!(choices[9].act, Do::LandAlone(TabId(3)));
+        assert_eq!(choices[3].act, Do::Diff(TabId(3)));
+        assert_eq!(choices[4].act, Do::Lazygit(TabId(3)));
+        assert_eq!(choices[8].label, "Unpin it");
+        assert_eq!(choices[9].label, "Set its status…");
+        assert_eq!(choices[9].act, Do::TabStatus(TabId(3)));
+        assert_eq!(choices[10].label, "Ask before landing it");
+        assert_eq!(choices[10].act, Do::LandAlone(TabId(3)));
     }
 
     #[test]
@@ -1378,7 +1321,7 @@ mod tests {
         pinned.merge = Some(MergeState::Merged);
         pinned.pinned = true;
         let all = vec![merged.clone(), also, at_work, pinned];
-        let choices = tab_choices(&merged, &all, true, true);
+        let choices = tab_choices(&merged, &all, true);
         let last = choices.last().unwrap();
         assert_eq!(last.label, "Close every Merged tab and its worktree (2)");
         assert_eq!(last.act, Do::CloseMerged(vec![TabId(5), TabId(6)]));
@@ -1708,9 +1651,9 @@ mod tests {
             &[],
             &ctx(&tabs, &repo),
         );
-        assert_eq!(keys(&choices), "twsDvoyr");
+        assert_eq!(keys(&choices), "twsDvoyrnSp");
         assert_eq!(choices[0].act, Do::GoTo(TabId(8)), "AB-3, not AB-30");
-        assert_eq!(choices.last().unwrap().act, Do::MarkRead("n1".into()));
+        assert_eq!(choices[7].act, Do::MarkRead("n1".into()));
     }
 
     #[test]
@@ -1729,10 +1672,7 @@ mod tests {
             repos_of: &repo,
             home: "/h".into(),
             habit: &habit,
-            to_tab: false,
-            to_tab_submits: true,
             slack_reply: false,
-            shows: &|_| true,
         };
         let suggestion = Item::new("habits\tkey:M-d", "Press M-d");
         let choices = notice_choices(&suggestion, &[], &c);
@@ -1745,7 +1685,7 @@ mod tests {
                 "title": "Standup", "join": "https://meet.example/x",
                 "link": "https://calendar.example/e" } }));
         let choices = notice_choices(&meeting, &[], &c);
-        assert_eq!(keys(&choices), "iogcx");
+        assert_eq!(keys(&choices), "iogctspx");
         assert_eq!(
             choices[0].act,
             Do::ShowIn {
@@ -1754,7 +1694,7 @@ mod tests {
             }
         );
         assert_eq!(choices[1].act, Do::Open("https://meet.example/x".into()));
-        assert!(matches!(&choices[4].act, Do::Dismiss { source, .. } if source == "meeting"));
+        assert!(matches!(&choices[7].act, Do::Dismiss { source, .. } if source == "meeting"));
         let (source, own) = dismisses(&meeting).expect("dismissed after");
         assert_eq!((source.as_str(), own.id.as_str()), ("meeting", "m1"));
         assert_eq!(dismisses(&suggestion), None, "a suggestion's choices say");
@@ -1763,8 +1703,8 @@ mod tests {
             .target(Target::Url("https://linear.app/x/issue/AB-3".into()))
             .data(json!({ "ticket": "AB-3", "notification": "n1" }));
         let choices = notice_choices(&inbox, &[], &c);
-        assert_eq!(keys(&choices), "iwsDvoyrx");
-        assert!(matches!(&choices[8].act, Do::Dismiss { source, .. } if source == "inbox"));
+        assert_eq!(keys(&choices), "iwsDvoyrtSpx");
+        assert!(matches!(&choices[11].act, Do::Dismiss { source, .. } if source == "inbox"));
         // A Slack message offers the Slack view's menu, its dismissing
         // worded as there.
         let message = Item::new("slack\tD1:1.5", "DM Ada · Slack")
@@ -1778,6 +1718,8 @@ mod tests {
                 "Show it in the Slack view",
                 "Open it in Slack",
                 "Open a tab for it",
+                "Send it to a tab",
+                "Paste it into a tab",
                 "Copy its link",
                 "Dismiss it, until its thread gets a reply"
             ]
@@ -1791,19 +1733,10 @@ mod tests {
         );
         let mut own = message.clone();
         own.id = "D1:1.5".into();
-        assert_eq!(choices[4].act, Do::SlackDismiss(vec![own]));
+        assert_eq!(choices[6].act, Do::SlackDismiss(vec![own]));
         // One with no message to dismiss by keeps the plain way.
         let bare = Item::new("slack\tD1:1.6", "DM Ada · Slack");
-        assert_eq!(keys(&notice_choices(&bare, &[], &c)), "ix");
-        // With the Slack view off, nothing offers to show it there.
-        let no_slack = Ctx {
-            shows: &|v| *v != crate::day::slack_view::ID,
-            ..ctx(&tabs, &repo)
-        };
-        assert_eq!(
-            notice_choices(&message, &[], &no_slack)[0].label,
-            "Open it in Slack"
-        );
+        assert_eq!(keys(&notice_choices(&bare, &[], &c)), "itspx");
         // Every one shown goes at once from the view's own menu and from
         // each notification's, last, suggestions left to their own choices.
         let shown = [message.clone(), inbox.clone(), suggestion.clone()];
@@ -1911,17 +1844,23 @@ mod tests {
                     },
                 ));
             }
-            assert_eq!(notice_choices(&notice, &[], &c), in_its_view, "{source}");
+            // Handing it to a tab, which every notification offers, aside.
+            let handed =
+                |c: &Choice| matches!(c.act, Do::TabFor(_) | Do::ToTab(_) | Do::PasteToTab(_));
+            let mut as_notice = notice_choices(&notice, &[], &c);
+            as_notice.retain(|c| !handed(c));
+            in_its_view.retain(|c| !handed(c));
+            assert_eq!(as_notice, in_its_view, "{source}");
             assert!(dismisses(&notice).is_some(), "{source} is put away after");
         }
         assert_eq!(with_a_view, if cfg!(feature = "routines") { 5 } else { 4 });
         // A kind no view lists leads somewhere of its own and can be put away.
         let said = Item::new("autopilot\tsaid", "Nothing left to open");
         let choices = notice_choices(&said, &[], &c);
-        assert_eq!(keys(&choices), "ox");
-        assert!(matches!(&choices[1].act, Do::Dismiss { source, .. } if source == "autopilot"));
+        assert_eq!(keys(&choices), "otspx");
+        assert!(matches!(&choices[4].act, Do::Dismiss { source, .. } if source == "autopilot"));
         let closed = Item::new("landed\tabc", "Landed: Make the thing");
-        assert_eq!(keys(&notice_choices(&closed, &[], &c)), "x");
+        assert_eq!(keys(&notice_choices(&closed, &[], &c)), "tspx");
     }
 
     // The menu's body is the view's rule for the item, wherever it is opened.
@@ -1977,10 +1916,13 @@ mod tests {
             [
                 "Join the Meet",
                 "Open in Google Calendar",
-                "Copy the Meet link"
+                "Copy the Meet link",
+                "Open a tab for it",
+                "Send it to a tab",
+                "Paste it into a tab"
             ]
         );
-        assert_eq!(keys(&choices), "ogc");
+        assert_eq!(keys(&choices), "ogctsp");
         assert_eq!(
             choices[2].act,
             Do::Copy("https://meet.google.com/abc".into())
@@ -2105,13 +2047,13 @@ mod tests {
         let note = Item::new("new-notes\tnote:Meetings/Standup.md", "Standup")
             .data(json!({ "kind": "note", "path": "Meetings/Standup.md" }));
         let choices = notice_choices(&note, &[], &c);
-        assert_eq!(keys(&choices), "ox");
+        assert_eq!(keys(&choices), "otspx");
         assert_eq!(choices[0].label, "Open it in Notes");
         assert_eq!(choices[0].act, Do::OpenNote("Meetings/Standup.md".into()));
         let change = Item::new("calendar\tcalendar:k1", "Standup moved to 3pm")
             .data(json!({ "kind": "calendar-change", "key": "k1" }));
         let choices = notice_choices(&change, &[], &c);
-        assert_eq!(keys(&choices), "ox");
+        assert_eq!(keys(&choices), "otspx");
         assert_eq!(choices[0].act, Do::OpenView("calendar".into()));
         assert_eq!(notice_opens("slack", &change), None);
     }

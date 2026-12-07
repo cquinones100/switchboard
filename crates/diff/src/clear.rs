@@ -3,7 +3,7 @@
 //! tmux/diff-cache-clear.sh and diffview.lua's `clear`). That is Haiku's
 //! order of its files (`order::order_file`), both of its commits and of the
 //! diff from the same merge base to the working tree as it is now, which
-//! M-d opens with the diff_uncommitted setting on, its story's answer
+//! M-d opens, its story's answer
 //! (`diff-story/<key>.txt`, by `story::key_of`, with the places read and the
 //! model that told it beside it) and the PR base kept for
 //! the worktree (`git::forget_base`), each found from the same change M-d
@@ -55,9 +55,8 @@ pub fn clear(dir: &Path) -> Result<Cleared, String> {
         None => done.missed = Some("its PR base couldn't be worked out".into()),
         Some(Err(e)) => done.missed = Some(format!("its diff couldn't be read ({e})")),
         Some(Ok(whole)) => {
-            // The order of the branch's commits, and of the diff M-d opens
-            // with the diff_uncommitted setting, from the same merge base
-            // to the working tree as it is now.
+            // The order of the branch's commits, and of the diff M-d opens,
+            // from the same merge base to the working tree as it is now.
             let change = whole.told_part();
             for each in [change, &whole] {
                 let files = order::ordered(each);

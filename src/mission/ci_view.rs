@@ -922,10 +922,7 @@ pub(crate) mod tests {
             repos_of: &repos_of,
             home: PathBuf::from("/home"),
             habit: &habit,
-            to_tab: false,
-            to_tab_submits: true,
             slack_reply: false,
-            shows: &|_| true,
         };
         let item = m.snap.views[0].data.items[1].clone();
         let acts = |item: Item| -> Vec<Do> {

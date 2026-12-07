@@ -167,7 +167,7 @@ impl MissionView for AutopilotView {
 
     fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
         let mut out = pilot_choices(item, ctx);
-        add_hand_offs(&mut out, handoff("autopilot", item), ctx);
+        add_hand_offs(&mut out, handoff("autopilot", item));
         out
     }
 
@@ -451,14 +451,7 @@ fn pilot_board(
                 .collect(),
         })
         .collect();
-    let drawn = kit::board(
-        &board_columns,
-        board_w,
-        body,
-        more_lit(m),
-        m.snap.rules.scroll_bars,
-        theme,
-    );
+    let drawn = kit::board(&board_columns, board_w, body, more_lit(m), theme);
     // A blocked card's after lines, each a click of its own that goes to
     // the item it names, ahead of the card's own click.
     for p in &drawn.placed {

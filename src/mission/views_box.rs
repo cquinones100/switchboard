@@ -470,14 +470,14 @@ impl Overlay for ViewsBox {
         Step::Redraw
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         if self.form.drawn.is_none() {
             return Step::Same;
         }
         let (hit, target) = self.form.hit(mouse.col, mouse.row);
         match draw::gesture(&mouse) {
-            Gesture::Move if look.hover && look.mouse => self.form.hover_on(target),
-            Gesture::Click if look.mouse => match hit {
+            Gesture::Move => self.form.hover_on(target),
+            Gesture::Click => match hit {
                 Hit::Close => Step::Close(Outcome::Dismissed),
                 Hit::Outside => Step::Close(Outcome::Dismissed),
                 _ => {

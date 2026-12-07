@@ -24,9 +24,9 @@ use crate::items::Item;
 use crate::mux::input::{Key, KeyCode, Mods, Mouse, MouseButton, MouseKind};
 use crate::mux::server::{ClientId, Server};
 use crate::mux::{PaneId, TabId};
+use crate::paths;
 use crate::ui::kit::nav::Move;
 use crate::ui::menu::wrap_step;
-use crate::{paths, settings};
 
 /// The pane option that marks the pane the list is drawn over.
 const PANE: &str = "@notices_pane";
@@ -92,27 +92,25 @@ impl Server {
         // By source, each source's newest first, so the one its line in
         // the sidebar names is its first here and Tab from the line goes
         // through them all.
-        if settings::is_on(settings::Key::NOTICES_GROUPED) {
-            let mut sources: Vec<&'static str> = Vec::new();
-            let mut keyed: Vec<(usize, i64, (Owner, Item))> = entries
-                .into_iter()
-                .map(|entry| {
-                    let source = match &entry.0 {
-                        Owner::Notice { source, .. } => source.as_str(),
-                        _ => "",
-                    };
-                    let group = super::super::notices::group_name(source);
-                    let place = sources.iter().position(|g| *g == group).unwrap_or_else(|| {
-                        sources.push(group);
-                        sources.len() - 1
-                    });
-                    let at = self.notice_time(source, &entry.1).unwrap_or(0);
-                    (place, at, entry)
-                })
-                .collect();
-            keyed.sort_by_key(|(place, at, _)| (*place, std::cmp::Reverse(*at)));
-            entries = keyed.into_iter().map(|(_, _, entry)| entry).collect();
-        }
+        let mut sources: Vec<&'static str> = Vec::new();
+        let mut keyed: Vec<(usize, i64, (Owner, Item))> = entries
+            .into_iter()
+            .map(|entry| {
+                let source = match &entry.0 {
+                    Owner::Notice { source, .. } => source.as_str(),
+                    _ => "",
+                };
+                let group = super::super::notices::group_name(source);
+                let place = sources.iter().position(|g| *g == group).unwrap_or_else(|| {
+                    sources.push(group);
+                    sources.len() - 1
+                });
+                let at = self.notice_time(source, &entry.1).unwrap_or(0);
+                (place, at, entry)
+            })
+            .collect();
+        keyed.sort_by_key(|(place, at, _)| (*place, std::cmp::Reverse(*at)));
+        entries = keyed.into_iter().map(|(_, _, entry)| entry).collect();
         entries
     }
 
@@ -136,13 +134,12 @@ impl Server {
             .and_then(|o| {
                 // One no longer listed (dismissed) gives way to the first
                 // still on its line, before the list's first.
-                entries.iter().position(|(e, _)| e == o).or_else(|| {
-                    // (By source, where the sidebar's cursor is put
-                    // on the same one, `notice_line_now`.)
-                    settings::is_on(settings::Key::NOTICES_GROUPED)
-                        .then(|| entries.iter().position(|(e, _)| e.same_row(o)))
-                        .flatten()
-                })
+                // (Where the sidebar's cursor is put on the same one,
+                // `notice_line_now`.)
+                entries
+                    .iter()
+                    .position(|(e, _)| e == o)
+                    .or_else(|| entries.iter().position(|(e, _)| e.same_row(o)))
             })
             .unwrap_or(0)
     }
@@ -354,7 +351,7 @@ impl Server {
         match k.code {
             // Tab and Shift-Tab go round "‹ tabs", each notification, then
             // the footer's "m view actions", as on a webpage.
-            KeyCode::Tab | KeyCode::BackTab if settings::is_on(settings::Key::TAB_FOCUS) => {
+            KeyCode::Tab | KeyCode::BackTab => {
                 // Where the focus is: "‹ tabs" (-1), a notification by its
                 // place, or the footer (past the last).
                 let n = entries.len() as isize;
@@ -481,7 +478,6 @@ impl Server {
             hover: None,
             theme: &super::theme(),
             now: &crate::util::local_now(),
-            bars: crate::ui::kit::scroll_bars(),
         };
         let items = self.notice_items(&entries);
         let (_, spots) = notices::list_lines(&items, &look, cols as usize, rows as usize);
@@ -507,7 +503,7 @@ impl Server {
         let spot = self.notice_spot(&session, pane, col, row);
         match (m.kind, m.button) {
             (MouseKind::Move, _) => {
-                let lit = spot.filter(|_| settings::is_on(settings::Key::HOVER_HIGHLIGHT));
+                let lit = spot;
                 let had = self.sidebar.windows.hover.get(&client).copied();
                 if had != lit {
                     match lit {
@@ -536,11 +532,8 @@ impl Server {
                 }
             }
             // A notification's menu on it, the window's on its empty part;
-            // nothing on "‹ tabs" or the footer. It follows Settings' "Click
-            // in menus", since it opens one.
-            (MouseKind::Press, MouseButton::Right)
-                if settings::is_on(settings::Key::MENU_MOUSE) =>
-            {
+            // nothing on "‹ tabs" or the footer.
+            (MouseKind::Press, MouseButton::Right) => {
                 if self.current_pane(client) != Some(pane) {
                     self.focus_pane(pane);
                 }
@@ -572,7 +565,6 @@ impl Server {
             hover: self.sidebar.windows.hover.get(&client).copied(),
             theme: &super::theme(),
             now: &crate::util::local_now(),
-            bars: crate::ui::kit::scroll_bars(),
         };
         let items = self.notice_items(&entries);
         let (lines, spots) =

@@ -398,13 +398,13 @@ impl Overlay for RemindBox {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         if self.form.drawn.is_none() {
             return Step::Same;
         }
         let (hit, part) = self.form.hit(mouse.col, mouse.row);
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse => match part {
+            Gesture::Click => match part {
                 Some(p @ (Part::When | Part::WhatFor)) => {
                     let had_focus = self.form.focus == p;
                     self.form.focus = p;
@@ -424,7 +424,7 @@ impl Overlay for RemindBox {
                 None if hit == Hit::Outside => Step::Close(Outcome::Dismissed),
                 None => Step::Same,
             },
-            Gesture::Move if look.hover => self.form.hover_on(part),
+            Gesture::Move => self.form.hover_on(part),
             _ => Step::Same,
         }
     }

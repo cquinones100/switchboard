@@ -118,6 +118,12 @@ fn saved() -> Map<String, Value> {
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|v| v.as_object().cloned())
+        .map(|mut mine| {
+            // A removed setting's meaning kept until `migrate` rewrites the
+            // file (diff_order off read as diff_story off).
+            switchboard_plugin_api::removed::drop_removed(&mut mine);
+            mine
+        })
         .unwrap_or_default()
 }
 
@@ -134,6 +140,54 @@ fn saved_value(key: &str) -> Option<Value> {
 /// started shows there.
 pub fn reread_settings() {
     *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Takes the settings Switchboard removed (`switchboard_plugin_api::removed`)
+/// out of the diff alone's settings file, as `settings::migrate` does
+/// Switchboard's: rewritten once, and only when it holds one, the version
+/// before kept as its `.bak`. A file that doesn't read as a JSON object is
+/// left alone.
+pub fn migrate() {
+    let named = settings_file();
+    // A file kept elsewhere through a link is rewritten there, the link
+    // left as it is; its backup beside the name, as a setting's write
+    // keeps one.
+    let file = std::fs::canonicalize(&named).unwrap_or_else(|_| named.clone());
+    // A link to its own backup is left alone, which the backup would
+    // write over.
+    let backup = bak_file(&named);
+    // Nor a backup or a file half written of any name.
+    let excluded = file
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .is_some_and(|n| n.ends_with(".bak") || n.ends_with(".tmp"));
+    if file == sdk::real_entry(&backup) || excluded {
+        return;
+    }
+    let Some(Value::Object(mut mine)) = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return;
+    };
+    if !switchboard_plugin_api::removed::drop_removed(&mut mine) {
+        return;
+    }
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(&file).map_or(0o600, |m| m.permissions().mode() & 0o7777)
+    };
+    // The backup written anew, never through a link at its name.
+    let backed = std::fs::read(&file)
+        .and_then(|old| sdk::write_atomic_with_mode(bak_file(&named), old, 0o600));
+    if backed.is_ok() {
+        // Its permissions kept, a private file staying private.
+        let _ = sdk::write_atomic_with_mode(
+            &file,
+            format!("{}\n", sdk::json_pretty(&Value::Object(mine))),
+            mode,
+        );
+    }
 }
 
 /// What a setting of the diff's own is while you haven't set it.
@@ -169,7 +223,12 @@ pub fn write_setting_at(file: &std::path::Path, key: &str, value: Value) -> Resu
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         {
-            Some(Value::Object(map)) => mine = map,
+            Some(Value::Object(mut map)) => {
+                // Written as it is read: a removed setting dropped, its
+                // meaning kept.
+                switchboard_plugin_api::removed::drop_removed(&mut map);
+                mine = map;
+            }
             _ => {
                 return Err(format!(
                     "{} can't be read as JSON; fix it by hand, then change the setting again",

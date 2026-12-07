@@ -101,20 +101,16 @@ pub fn here() -> bool {
 /// The pointer over a box drawn (`draw::Drawn`, which `switchboard-ui`
 /// holds, so its method is a trait's here).
 pub trait BoxPointer {
-    fn pointer(&self, col: u16, row: u16, clicks: bool) -> Option<Pointer>;
+    fn pointer(&self, col: u16, row: u16) -> Option<Pointer>;
 }
 
 impl BoxPointer for Drawn {
     /// The shape over a cell of a box: a hand on its close button and on a
-    /// line a click means something on (while clicks are on), the arrow
+    /// line a click means something on, the arrow
     /// elsewhere inside it, and nothing outside it.
-    fn pointer(&self, col: u16, row: u16, clicks: bool) -> Option<Pointer> {
+    fn pointer(&self, col: u16, row: u16) -> Option<Pointer> {
         let hand = |on: bool| {
-            if on && clicks {
-                Pointer::Hand
-            } else {
-                Pointer::Arrow
-            }
+            if on { Pointer::Hand } else { Pointer::Arrow }
         };
         match self.hit(col, row) {
             Hit::Outside => None,
@@ -166,12 +162,10 @@ mod tests {
             close: Some(Rect::new(26, 5, 3, 1)),
             header_end: None,
         };
-        assert_eq!(drawn.pointer(12, 7, true), Some(Pointer::Hand));
-        assert_eq!(drawn.pointer(12, 6, true), Some(Pointer::Arrow));
-        assert_eq!(drawn.pointer(27, 5, true), Some(Pointer::Hand));
-        assert_eq!(drawn.pointer(12, 9, true), Some(Pointer::Arrow));
-        assert_eq!(drawn.pointer(2, 2, true), None);
-        // With clicks off in menus, nothing in a box is pressed.
-        assert_eq!(drawn.pointer(12, 7, false), Some(Pointer::Arrow));
+        assert_eq!(drawn.pointer(12, 7), Some(Pointer::Hand));
+        assert_eq!(drawn.pointer(12, 6), Some(Pointer::Arrow));
+        assert_eq!(drawn.pointer(27, 5), Some(Pointer::Hand));
+        assert_eq!(drawn.pointer(12, 9), Some(Pointer::Arrow));
+        assert_eq!(drawn.pointer(2, 2), None);
     }
 }

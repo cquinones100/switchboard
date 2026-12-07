@@ -5,10 +5,7 @@
 //! Claude statusline and the tab agree on a project's color), then, outside
 //! the workspace, the directory and branch, which inside it the tab already
 //! shows, and the context used, colored by how full it is, inside the
-//! workspace as outside it. Settings' `statusline_context` off leaves the
-//! context out inside the workspace while mission control's Usage view
-//! (`usage`) is on, where its Sessions show it;
-//! a plain terminal has no Usage view, so there it stays.
+//! workspace as outside it.
 //!
 //! In a pane it tells the server it drew and the context used (`context`,
 //! over the socket as a hook does, waiting at most a second), which the
@@ -82,8 +79,6 @@ pub fn main(_args: Vec<String>) -> ExitCode {
     if in_workspace {
         tell_server(&payload);
     }
-    let hide_context =
-        !crate::settings::is_on(Key::STATUSLINE_CONTEXT) && crate::settings::is_on(Key::USAGE);
     let light = crate::settings::setting(Key::THEME)
         .as_ref()
         .and_then(Value::as_str)
@@ -92,7 +87,6 @@ pub fn main(_args: Vec<String>) -> ExitCode {
     let line = line(
         &payload,
         in_workspace,
-        hide_context,
         tabs::color::TabColors::read().shade,
         light,
         tint,
@@ -170,7 +164,6 @@ fn or_empty(v: &Value) -> Option<String> {
 pub fn line(
     payload: &Value,
     in_workspace: bool,
-    hide_context: bool,
     shade: Shade,
     light: bool,
     tint: Option<tabs::color::Tint>,
@@ -194,17 +187,12 @@ pub fn line(
 
     let mut output = format!("{accent}{model}{RESET}");
     // Inside the workspace the tab already names the directory and branch,
-    // so only the model and context are shown there (the model alone when
-    // the context is hidden for the Usage view's Sessions to show); in a plain
-    // terminal this is the only place they appear.
+    // so only the model and context are shown there; in a plain terminal this is the only place they appear.
     if !in_workspace {
         output.push_str(&format!(" | {accent}{}{RESET}", paths::tilde(&raw_cwd)));
         if let Some(p) = &place {
             output.push_str(&format!(" | {accent}{}{RESET}", p.branch));
         }
-    }
-    if in_workspace && hide_context {
-        return output;
     }
     match used(payload) {
         Some(used) => format!(
@@ -576,43 +564,38 @@ mod tests {
         let color = tabs::statusline_color("at-all", Shade::Soft);
         let accent = format!("\x1b[38;2;{};{};{}m", color.r, color.g, color.b);
         assert_eq!(
-            line(&payload, true, true, Shade::Soft, false, None),
-            format!("{accent}Opus{RESET}")
-        );
-        assert_eq!(
-            line(&payload, true, false, Shade::Soft, false, None),
+            line(&payload, true, Shade::Soft, false, None),
             format!("{accent}Opus{RESET} | Context: \x1b[38;5;178m42.3% used{RESET}")
         );
-        for hide_context in [true, false] {
-            assert_eq!(
-                line(&payload, false, hide_context, Shade::Soft, false, None),
-                format!(
-                    "{accent}Opus{RESET} | {accent}/nowhere/at-all{RESET} | Context: \x1b[38;5;178m42.3% used{RESET}"
-                )
-            );
-        }
+        assert_eq!(
+            line(&payload, false, Shade::Soft, false, None),
+            format!(
+                "{accent}Opus{RESET} | {accent}/nowhere/at-all{RESET} | Context: \x1b[38;5;178m42.3% used{RESET}"
+            )
+        );
         // With the light theme, the same hue darker.
         let dark = color.darker();
         assert_eq!(
-            line(&payload, true, true, Shade::Soft, true, None),
-            format!("\x1b[38;2;{};{};{}mOpus{RESET}", dark.r, dark.g, dark.b)
+            line(&payload, true, Shade::Soft, true, None),
+            format!(
+                "\x1b[38;2;{};{};{}mOpus{RESET} | Context: \x1b[38;5;178m42.3% used{RESET}",
+                dark.r, dark.g, dark.b
+            )
         );
         // The tab's own tint, in place of the directory's.
         let tint = tabs::color::Tint::new(87, tabs::color::Step::Deep);
         let own = tabs::color::line_color(tint, Shade::Soft);
         assert_eq!(
-            line(&payload, true, true, Shade::Soft, false, Some(tint)),
-            format!("\x1b[38;2;{};{};{}mOpus{RESET}", own.r, own.g, own.b)
+            line(&payload, true, Shade::Soft, false, Some(tint)),
+            format!(
+                "\x1b[38;2;{};{};{}mOpus{RESET} | Context: \x1b[38;5;178m42.3% used{RESET}",
+                own.r, own.g, own.b
+            )
         );
         let bare =
             json!({ "model": { "display_name": "Haiku" }, "workspace": { "current_dir": "/x" } });
-        for (in_workspace, hide_context) in
-            [(true, true), (true, false), (false, true), (false, false)]
-        {
-            assert!(
-                !line(&bare, in_workspace, hide_context, Shade::Vivid, false, None)
-                    .contains("Context")
-            );
+        for in_workspace in [true, false] {
+            assert!(!line(&bare, in_workspace, Shade::Vivid, false, None).contains("Context"));
         }
     }
 

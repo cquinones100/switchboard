@@ -4,8 +4,7 @@
 //! instruction landed on main is live without a rebuild, an install and a
 //! restart. A release build has no clone (build.rs records none), and a
 //! binary whose clone is gone, or one whose clone holds someone else's PR
-//! (src/trust.rs), keeps what it carries; so does every build with Settings'
-//! `assets_from_checkout` off.
+//! (src/trust.rs), keeps what it carries.
 //!
 //! The clone is the checkout the build ran in, else the main clone it
 //! belongs to (a worktree is removed once its work lands), as build.rs
@@ -26,16 +25,10 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use crate::{settings, skill_files, util};
-
-/// The setting that turns it off.
-pub const SETTING: crate::settings::Key = crate::settings::Key::ASSETS_FROM_CHECKOUT;
+use crate::skill_files;
 
 /// The clone's `assets/` folder, as the module's comment says, or `None`.
 pub fn dir() -> Option<PathBuf> {
-    if !enabled() {
-        return None;
-    }
     let given = std::env::var("SWITCHBOARD_CHECKOUT").ok();
     let given_main = std::env::var("SWITCHBOARD_MAIN_CLONE").ok();
     clone_assets(
@@ -44,13 +37,6 @@ pub fn dir() -> Option<PathBuf> {
         env!("SWITCHBOARD_CHECKOUT"),
         env!("SWITCHBOARD_MAIN_CLONE"),
     )
-}
-
-/// Whether the setting is on, read from your file itself: the settings list
-/// this decides may be the clone's, so `settings::is_on` can't be asked.
-fn enabled() -> bool {
-    util::read_json_object(settings::settings_file()).get(SETTING.as_str())
-        != Some(&Value::Bool(false))
 }
 
 /// `dir`'s choice: the environment's checkout when it gives one (empty for

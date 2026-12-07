@@ -308,11 +308,10 @@ impl Server {
             return false;
         }
         let k = key.normalized();
-        let tab_focus = settings::is_on(SettingKey::TAB_FOCUS);
         match k.code {
             KeyCode::Enter => self.health_box(client),
             KeyCode::Char(' ') if k.mods.is_empty() => self.health_box(client),
-            KeyCode::Tab if tab_focus => self.sidebar_move(session, 0),
+            KeyCode::Tab => self.sidebar_move(session, 0),
             _ => return false,
         }
         true

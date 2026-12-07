@@ -12,8 +12,8 @@
 //! staged (a file git doesn't know yet among them) and those staged. `c`
 //! in the diff goes through the branch's commits one at a time. M-p's
 //! "Clear this tab's diff cache" removes the story, order and PR base kept
-//! for the tab's branch after a yes, keeping a story being told. With the
-//! diff_uncommitted setting on, M-d runs to the working tree: what isn't
+//! for the tab's branch after a yes, keeping a story being told. M-d
+//! runs to the working tree: what isn't
 //! committed is marked ● and listed last in the Diff view, placed in the
 //! story's chapters (Also changed where none explains it), edits made while the diff is open come in on R, and a branch with
 //! nothing to show gets a box saying so in place of the diff. On the default
@@ -471,17 +471,6 @@ fn m_d_says_when_there_is_nothing_to_show_and_shows_uncommitted_changes_alone() 
     );
     client.type_text("q");
     back(&server);
-
-    // With the setting off, the commits alone, which have nothing to show.
-    let all = json!({"notifications": false, "tips": false, "github": false, "linear": false, "diff_uncommitted": false});
-    common::write_settings(&server.home, all);
-    client.send(b"\x1bd");
-    let screen = client.wait_text("Nothing to show: no commits past origin/main");
-    assert!(
-        !screen.iter().any(|l| l.contains("no uncommitted changes")),
-        "{screen:?}"
-    );
-    back(&server);
 }
 
 #[test]
@@ -809,7 +798,7 @@ fn lazygit_and_the_diff_take_the_panes_place_from_the_palette_and_a_tabs_menu() 
 #[test]
 fn the_working_trees_changes_show_staged_and_not_in_their_own_lists() {
     let server = TestServer::start();
-    let all = json!({"notifications": false, "tips": false, "github": false, "linear": false, "diff_order": false});
+    let all = json!({"notifications": false, "tips": false, "github": false, "linear": false});
     common::write_settings(&server.home, all);
     let work = repository(server.dir.path());
     std::fs::write(work.join("src/a.js"), "export const a = 3;\n").unwrap();
@@ -856,7 +845,7 @@ fn the_working_trees_changes_show_staged_and_not_in_their_own_lists() {
 #[test]
 fn c_in_the_diff_goes_through_the_branchs_commits_one_at_a_time() {
     let server = TestServer::start();
-    let all = json!({"notifications": false, "tips": false, "github": false, "linear": false, "diff_order": false});
+    let all = json!({"notifications": false, "tips": false, "github": false, "linear": false});
     common::write_settings(&server.home, all);
     let work = repository(server.dir.path());
     std::fs::write(work.join("src/b.js"), "export const b = 3;\n").unwrap();
@@ -949,8 +938,7 @@ fn clearing_the_tabs_diff_cache_removes_its_story_order_and_base_after_a_yes() {
     let order = cache.join("diff-order").join(order.file_name().unwrap());
     std::fs::create_dir_all(order.parent().unwrap()).unwrap();
     std::fs::write(&order, r#"["src/a.js", "src/b.js"]"#).unwrap();
-    // And of the diff M-d opens with the diff_uncommitted setting, from the
-    // same merge base to the working tree.
+    // And of the diff M-d opens, from the same merge base to the working tree.
     let whole = switchboard::diff::git::read_to_work_tree(&work, "origin/main").unwrap();
     let (left, right) = whole.order_sides();
     let working_order = switchboard::diff::order::order_file(
@@ -1091,19 +1079,9 @@ fn m_d_opens_beside_a_narrow_lone_pane_and_in_its_place_without_the_room() {
         panes(&server)[0]["id"] == first.as_str()
     });
 
-    // With the setting off: in the pane's place.
-    with(json!({"lone_pane_width": "80", "views_beside_narrow_pane": false}));
-    wait_until("capped again", || panes(&server)[0]["cols"] == 80);
-    client.send(b"\x1bd");
-    client.wait_text(" 1 Change the core");
-    assert_eq!(panes(&server).len(), 1);
-    client.send(b"\x1bd");
-    wait_until("the pane back", || {
-        panes(&server)[0]["id"] == first.as_str()
-    });
-
     // Something beside the pane already: in its place.
     with(json!({"lone_pane_width": "80"}));
+    wait_until("capped again", || panes(&server)[0]["cols"] == 80);
     client.send(format!("{}L", "\x1b").as_bytes());
     wait_until("a split", || panes(&server).len() == 2);
     server.ok(&["select-pane", "-t", &first]);
@@ -1317,33 +1295,6 @@ fn a_diff_that_finishes_loading_in_front_or_with_the_setting_off_marks_nothing()
     client.wait_text(" 1 Change the core");
     std::thread::sleep(Duration::from_millis(500) * common::patience());
     assert_eq!(ready_of(&server, &first), "");
-    drop(server);
-
-    // Elsewhere, with the setting off.
-    let (server, mut client, release) =
-        diff_under_its_cover(json!({"diff_ready_needs_you": false}));
-    let first = tab_ids(&server)[0].clone();
-    server.ok(&["new-tab"]);
-    client.wait_for("tab 2 in front", |s| {
-        !s.iter().any(|l| l.contains("telling the change"))
-    });
-    std::fs::write(&release, "").unwrap();
-    let kept = server.home.join(".cache/switchboard/diff-story");
-    wait_until("the story kept", || {
-        std::fs::read_dir(&kept)
-            .map(|d| {
-                d.flatten()
-                    .any(|e| e.path().extension().is_some_and(|x| x == "txt"))
-            })
-            .unwrap_or(false)
-    });
-    std::thread::sleep(Duration::from_millis(500) * common::patience());
-    assert_eq!(ready_of(&server, &first), "");
-    let screen = client.screen();
-    assert!(
-        !screen.iter().any(|l| l.contains("Diff ready")),
-        "{screen:#?}"
-    );
 }
 
 #[test]
@@ -1402,19 +1353,6 @@ fn lazygit_opens_beside_a_narrow_lone_pane_at_the_diffs_share() {
     let shown = panes(&server);
     assert_eq!(shown.len(), 1, "in the pane's place: {shown:?}");
     assert_eq!(shown[0]["options"]["@parked_pane"], first.as_str());
-    server.ok(&["press", "lazygit"]);
-    wait_until("the pane back", || {
-        panes(&server)[0]["id"] == first.as_str()
-    });
-
-    // With the setting off: in the pane's place.
-    with(json!({"lone_pane_width": "80", "views_beside_narrow_pane": false}));
-    wait_until("capped again", || panes(&server)[0]["cols"] == 80);
-    server.ok(&["press", "lazygit"]);
-    client.wait_text("stand-in lazygit in");
-    let shown = panes(&server);
-    assert_eq!(shown.len(), 1, "in the pane's place: {shown:?}");
-    assert_eq!(shown[0]["options"]["@in_place"], "lazygit");
     server.ok(&["press", "lazygit"]);
     wait_until("the pane back", || {
         panes(&server)[0]["id"] == first.as_str()

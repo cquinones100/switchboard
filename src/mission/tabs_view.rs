@@ -626,7 +626,7 @@ pub(crate) fn cards(
     let mut laid = lay(CARD_X);
     // With more than the screen holds, a scroll bar has the last column,
     // so the cards end before it.
-    if r.scroll_bars && laid.0.len() > body {
+    if laid.0.len() > body {
         laid = lay(0);
     }
     let (drawn, at, cursor_top, cursor_bottom) = laid;
@@ -1381,8 +1381,7 @@ mod tests {
                 t
             })
             .collect();
-        let mut m = mission(tabs, Vec::new());
-        m.snap.rules.scroll_bars = true;
+        let m = mission(tabs, Vec::new());
         // Three rows of cards on a screen with room for two.
         let text = texts(&screen(&m, 125, 20).0);
         let tops: Vec<&String> = text.iter().filter(|l| l.contains('╭')).collect();

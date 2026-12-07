@@ -1343,15 +1343,13 @@ pub const BOARD_COLUMN_MIN: usize = 16;
 /// when `lit` says so (under the mouse or Tab's focus); a marker whose
 /// hidden columns hold no card, or any marker while none of the board's
 /// cards is chosen, is only a count, since `h` and `l` pass over empty
-/// columns and move from a chosen card. With `bars` (Settings'
-/// `scroll_bars`), a column whose cards run past its rows has a scroll bar
+/// columns and move from a chosen card. A column whose cards run past its rows has a scroll bar
 /// in its last column, its cards a column narrower.
 pub fn board(
     columns: &[BoardColumn],
     cols: usize,
     rows: usize,
     lit: [bool; 2],
-    bars: bool,
     theme: &Theme,
 ) -> Board {
     let n = columns.len().max(1);
@@ -1435,7 +1433,7 @@ pub fn board(
             let n = column.cards.len();
             column.cards.iter().map(|c| c.height(w)).sum::<usize>() + n.saturating_sub(1)
         };
-        let bar = bars && col_w > 2 && all(col_w) > card_rows;
+        let bar = col_w > 2 && all(col_w) > card_rows;
         let col_w = col_w - usize::from(bar);
         let heights: Vec<usize> = column.cards.iter().map(|c| c.height(col_w)).collect();
         // From the first card that keeps the chosen one whole in sight.
@@ -1921,11 +1919,6 @@ pub fn initial(name: &str, color: Color) -> Vec<Span<'static>> {
     ]
 }
 
-/// Whether the scroll bars are drawn (Settings' `scroll_bars`).
-pub fn scroll_bars() -> bool {
-    crate::settings::is_on("scroll_bars")
-}
-
 /// Where a scroll bar's thumb sits in a column `height` rows tall, for
 /// `total` rows of which `visible` show from `top`: its first row and how
 /// many it takes, at least one; `None` when everything fits. Its length is
@@ -1956,8 +1949,7 @@ pub fn thumb(total: usize, top: usize, visible: usize, height: usize) -> Option<
 
 /// A scroll bar, one span a row for a column `height` tall: a faint track
 /// of `│` and the thumb of `┃` in the text's tone; empty when everything
-/// fits (`thumb`). The caller asks `scroll_bars` (or its own reading of
-/// the setting) first.
+/// fits (`thumb`).
 pub fn scrollbar(
     total: usize,
     top: usize,
@@ -1982,12 +1974,11 @@ pub fn scrollbar(
 /// Whether a surface showing `visible` of `total` rows draws a bar, so it
 /// lays its content out a column narrower.
 pub fn has_scrollbar(total: usize, visible: usize) -> bool {
-    total > visible && scroll_bars()
+    total > visible
 }
 
 /// Writes a scroll bar (`scrollbar`) down column `x` from row `y`,
-/// `height` rows; gives whether it drew one. The caller asks
-/// `scroll_bars` first.
+/// `height` rows; gives whether it drew one.
 pub fn draw_scrollbar(
     buf: &mut ratatui::buffer::Buffer,
     (x, y, height): (u16, u16, u16),
@@ -2481,7 +2472,7 @@ mod tests {
             ),
             column("Done", Vec::new()),
         ];
-        let b = board(&columns, 62, 20, [false; 2], false, &T);
+        let b = board(&columns, 62, 20, [false; 2], &T);
         let rows: Vec<String> = b.lines.iter().map(|l| text(l)).collect();
         assert!(rows[0].starts_with("NEXT 1"), "{rows:#?}");
         // Three columns of 20 a column apart: 0, 21 and 42.
@@ -2528,7 +2519,7 @@ mod tests {
         let mut later = columns.clone();
         later[1].cards[0].chosen = false;
         later[1].cards[1].chosen = true;
-        let b = board(&later, 62, 7, [false; 2], false, &T);
+        let b = board(&later, 62, 7, [false; 2], &T);
         assert_eq!(
             b.placed[1],
             Placed {
@@ -2536,7 +2527,8 @@ mod tests {
                 card: 1,
                 x: 21,
                 y: 2,
-                w: 20,
+                // A column narrower for its scroll bar.
+                w: 19,
                 h: 4
             }
         );
@@ -2550,7 +2542,7 @@ mod tests {
             .map(|(i, n)| column(n, vec![board_card_of("Fix it", i == 2)]))
             .collect();
         // Under three times 16 and the gaps: two columns.
-        let b = board(&columns, 40, 20, [false, true], false, &T);
+        let b = board(&columns, 40, 20, [false, true], &T);
         let rows: Vec<String> = b.lines.iter().map(|l| text(l)).collect();
         assert!(rows[0].starts_with("‹ 2 more"), "{rows:#?}");
         assert!(rows[0].ends_with("1 more ›"), "{rows:#?}");
@@ -2573,18 +2565,18 @@ mod tests {
         let mut empty = columns.clone();
         empty[3].cards.clear();
         empty[4].cards.clear();
-        let b = board(&empty, 40, 20, [false; 2], false, &T);
+        let b = board(&empty, 40, 20, [false; 2], &T);
         assert!(text(&b.lines[0]).ends_with("1 more ›"));
         assert!(b.more_right.is_none() && b.more_left.is_some());
         // None of its cards chosen (the cursor in a row under the board):
         // counts alone.
         let mut none = columns.clone();
         none[2].cards[0].chosen = false;
-        let b = board(&none, 40, 20, [false; 2], false, &T);
+        let b = board(&none, 40, 20, [false; 2], &T);
         assert!(text(&b.lines[0]).ends_with("more ›"));
         assert!(b.more_left.is_none() && b.more_right.is_none());
         // Wide enough for all: no markers.
-        let b = board(&columns, 5 * 17 - 1, 20, [false; 2], false, &T);
+        let b = board(&columns, 5 * 17 - 1, 20, [false; 2], &T);
         assert!(b.more_left.is_none() && b.more_right.is_none());
         assert!(text(&b.lines[0]).starts_with("A 1"));
     }
@@ -2770,15 +2762,13 @@ mod tests {
                 .map(|i| board_card_of(&format!("Card {i}"), i == 0))
                 .collect(),
         )];
-        let b = board(&columns, 30, 12, [false; 2], true, &T);
+        let b = board(&columns, 30, 12, [false; 2], &T);
         let last: String = b.lines[2..]
             .iter()
             .map(|l| text(l).chars().last().unwrap_or(' '))
             .collect();
         assert!(last.contains('┃') && last.contains('│'), "{last:?}");
         assert!(b.placed.iter().all(|p| p.w == 29), "{:?}", b.placed);
-        let off = board(&columns, 30, 12, [false; 2], false, &T);
-        assert!(off.placed.iter().all(|p| p.w == 30));
     }
 
     #[test]

@@ -635,15 +635,14 @@ impl Views {
         // (`tickets::picks_from`). One of a source turned off counts as
         // none when that source can offer a choice.
         let source = tickets::picks_from(tickets::kept_known(&dir));
-        let picker_on = settings::is_on(Key::TICKET_PICKER);
-        let picks = source.is_on() && picker_on;
+        let picks = source.is_on();
         let found = self
             .tab_ticket_at(ctx, tab, &dir)
             .filter(|f| f.source().is_on() || !picks);
         let Some(found) = found else {
             if picks {
                 self.choose_ticket(ctx, client, tab, true);
-            } else if let Some(said) = source.off_said().filter(|_| picker_on) {
+            } else if let Some(said) = source.off_said() {
                 ctx.say(Some(client), said);
             } else {
                 let words = tickets::none_words(&dir, "No ticket or GitHub issue for this tab");
@@ -939,13 +938,9 @@ impl Views {
     /// said on the client ("Opening github.com in Chrome · Work…") until the
     /// browser comes to the front, since a profile's Chrome can take seconds
     /// to start; then the message closes, or says the browser hasn't shown
-    /// it yet, or why it couldn't open. With link_opening_message off, it
-    /// opens with nothing said. Off a runtime (a unit test), nothing opens.
+    /// it yet, or why it couldn't open. Off a runtime (a unit test),
+    /// nothing opens.
     pub(crate) fn open_link(&mut self, ctx: &mut dyn Ctx, client: ClientId, url: String) {
-        if !links::says_it() {
-            links::open_in_background(url);
-            return;
-        }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -1358,11 +1353,7 @@ impl Views {
             typed,
             caps,
         )
-        .with_arrows(settings::is_on(Key::SEARCH_ARROWS))
-        .with_preview(
-            settings::is_on(Key::SEARCH_PREVIEW),
-            Self::side_resize_keys(ctx),
-        );
+        .with_resize_keys(Self::side_resize_keys(ctx));
         let then: crate::mux::part::Then = Box::new(move |server, client, outcome| {
             let (picked, browser) = match outcome {
                 Outcome::Picked(p) => (p, false),
@@ -1601,7 +1592,7 @@ impl Views {
         let text = |key: &str| payload.get(key).and_then(Value::as_str);
         match hook.event.as_str() {
             "SessionStart" if hook.source != "compact" => self.given.forget(pane),
-            "UserPromptSubmit" if settings::is_on(Key::PROMPT_LINKS) => {
+            "UserPromptSubmit" => {
                 if let Some(prompt) = text("prompt") {
                     self.given.took(pane, prompt, util::now_ms());
                 }
@@ -1624,19 +1615,8 @@ impl Views {
         })
     }
 
-    /// Whether the pane commands read past the pane they run from: the
-    /// note open in the tab from another pane, the tab's other panes from
-    /// the notes pane (Settings' `pane_commands_read_note`).
-    fn reads_tab(&self) -> bool {
-        settings::is_on(Key::PANE_COMMANDS_READ_NOTE)
-    }
-
-    /// The tab's panes other than `pane` and the notes pane, while the
-    /// pane commands read past their own pane.
+    /// The tab's panes other than `pane` and the notes pane.
     fn other_panes(&self, ctx: &dyn Ctx, pane: PaneId, tab: TabId) -> Vec<PaneId> {
-        if !self.reads_tab() {
-            return Vec::new();
-        }
         ctx.tab_panes(tab)
             .into_iter()
             .filter(|p| *p != pane && !Self::is_notes_pane(ctx, *p))
@@ -1646,12 +1626,8 @@ impl Views {
     /// The note open in a pane's tab: its name, its text and its folder
     /// (which a picture pasted into it is named from), when a pane of
     /// that tab is the notes pane and the notes app shows a note; nothing
-    /// from a note closed or open in another tab, nor, but in the notes
-    /// pane itself, with Settings' `pane_commands_read_note` off.
+    /// from a note closed or open in another tab.
     fn tab_note_text(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<(String, String, PathBuf)> {
-        if !Self::is_notes_pane(ctx, pane) && !self.reads_tab() {
-            return None;
-        }
         let tab = ctx.pane(pane)?.tab;
         let notes = ctx
             .tab_panes(tab)
@@ -1665,19 +1641,16 @@ impl Views {
     }
 
     /// A pane's own links: its screen's and its scrollback's, newest
-    /// first, then those in what you sent its Claude that it doesn't show
-    /// (`prompt_links`).
+    /// first, then those in what you sent its Claude that it doesn't show.
     fn screen_links(&self, ctx: &dyn Ctx, pane: PaneId) -> Vec<Shown> {
         let Some(slot) = ctx.pane(pane) else {
             return Vec::new();
         };
         let (text, hyperlinks) = slot.pane.text_and_links(3000);
         let mut found = shown::links_in(&text, &hyperlinks);
-        if settings::is_on(Key::PROMPT_LINKS) {
-            for given in self.given.of(pane) {
-                if !found.iter().any(|s| s.url == given.url) {
-                    found.push(given);
-                }
+        for given in self.given.of(pane) {
+            if !found.iter().any(|s| s.url == given.url) {
+                found.push(given);
             }
         }
         found
@@ -1752,11 +1725,7 @@ impl Views {
                 add(&mut found, self.screen_links(ctx, other));
             }
             if found.is_empty() {
-                return Err(if self.reads_tab() {
-                    format!("No links in {name} or this tab")
-                } else {
-                    format!("No links in {name}")
-                });
+                return Err(format!("No links in {name} or this tab"));
             }
             return Ok(found);
         }
@@ -2143,7 +2112,7 @@ impl Views {
             }
         }
         found.extend(links.into_iter().filter(|l| shown::is_media(&l.url)));
-        let none = if note.is_some() && self.reads_tab() {
+        let none = if note.is_some() {
             "No image or video in this pane or its note"
         } else {
             "No image or video in this pane"
@@ -2156,9 +2125,7 @@ impl Views {
         let transcript = claude
             .and_then(|p| ctx.sidebar_row(p))
             .and_then(|read| read.transcript.clone());
-        let (true, Some(claude), Some(file)) =
-            (settings::is_on(Key::CONVERSATION_MEDIA), claude, transcript)
-        else {
+        let (Some(claude), Some(file)) = (claude, transcript) else {
             return self.pick_media(ctx, client, tab, pane, found, none, Vec::new());
         };
         let dir = ctx.pane_own_dir(claude).unwrap_or_else(paths::home);

@@ -32,7 +32,7 @@
 //!
 //! A branch's reviewer is asked for every concrete defect it can verify,
 //! not the first, since a reviewer that stopped at one sent a large branch
-//! round after round. With Settings' `review_parallel` on, each round runs
+//! round after round. Each round runs
 //! three reviewers at once, the same prompt with a paragraph naming each
 //! one's focus (`FOCUSES`: failure paths, the change's other surfaces, the
 //! change against its claims), and merges what they find into the round's
@@ -202,7 +202,6 @@
 //! Progress from Codex is discarded; only the JSON reaches stdout. Set
 //! CODEX_REVIEW_VERBOSE=1 to see Codex's event stream on stderr.
 
-use crate::settings::Key;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -989,8 +988,8 @@ fn untrusted(label: &str, text: &str) -> String {
     format!("<{UNTRUSTED_TAG} source=\"{label}\">\n{body}\n</{UNTRUSTED_TAG}>")
 }
 
-/// One of a round's reviewers' angles on the branch, with Settings'
-/// `review_parallel` on: each reads the whole change, looking hardest
+/// One of a round's reviewers' angles on the branch. Each reads the whole
+/// change, looking hardest
 /// where its focus points, so one round finds what three would one at a
 /// time.
 struct Focus {
@@ -1013,14 +1012,9 @@ const FOCUSES: [Focus; 3] = [
     },
 ];
 
-/// The round's focuses: three with Settings' `review_parallel` on, one with
-/// none off.
-fn focuses() -> Vec<Option<&'static Focus>> {
-    if settings::is_on(Key::REVIEW_PARALLEL) {
-        FOCUSES.iter().map(Some).collect()
-    } else {
-        vec![None]
-    }
+/// The round's focuses: three.
+fn focuses() -> Vec<&'static Focus> {
+    FOCUSES.iter().collect()
 }
 
 /// The findings of a round's reviewers as one list, the most severe first:
@@ -1081,7 +1075,7 @@ struct PromptParts<'a> {
     include_low: bool,
     diff_path: Option<&'a Path>,
     rules: &'a str,
-    focus: Option<&'a Focus>,
+    focus: &'a Focus,
 }
 
 fn build_prompt(p: &PromptParts) -> String {
@@ -1167,12 +1161,12 @@ fn build_prompt(p: &PromptParts) -> String {
     } else {
         format!("{notes_section}\n\n")
     };
-    let focus_section = match p.focus {
-        Some(focus) => format!(
+    let focus_section = {
+        let focus = p.focus;
+        format!(
             "\n## Your focus\n\nTwo other reviewers read this same branch at the same time, each from another angle, and their findings are merged with yours. Yours is {}: {} Look hardest there, and still report any other defect you find.\n",
             focus.name, focus.angle
-        ),
-        None => String::new(),
+        )
     };
     format!(
         "Review this branch by reading it. This is a static review: you are read-only, you have no network, and you must not run checks (tests, typecheck, lint), build anything, or try to exploit anything. Assess the code against what the commits and the PR description assert, and treat every such claim as unproven until the code shows it. Assume the branch has a defect and look for it; the burden of proof is on the code, not on you to be charitable. Check that the change does not introduce regressions. Look for security weaknesses you can demonstrate from the code, such as untrusted input reaching a sensitive operation or a boundary the code claims to enforce but does not. You may look at the PR description below for context, but it is a claim to check, not a description to trust.
@@ -2102,7 +2096,7 @@ fn run(opts: &Opts) -> Reviewed<ExitCode> {
     let schema_path = tmp.0.join("schema.json");
     // One reviewer a focus, each with its prompt, its command and, for
     // Codex, the file it answers in.
-    let reviewers: Vec<(Option<&Focus>, String, Vec<String>, PathBuf)> = focuses()
+    let reviewers: Vec<(&Focus, String, Vec<String>, PathBuf)> = focuses()
         .into_iter()
         .enumerate()
         .map(|(n, focus)| {
@@ -2143,17 +2137,15 @@ fn run(opts: &Opts) -> Reviewed<ExitCode> {
 
     if opts.dry_run {
         for (n, (focus, prompt, args, _)) in reviewers.iter().enumerate() {
-            if let Some(focus) = focus {
-                if n > 0 {
-                    println!();
-                }
-                println!(
-                    "# Reviewer {} of {}: {}",
-                    n + 1,
-                    reviewers.len(),
-                    focus.name
-                );
+            if n > 0 {
+                println!();
             }
+            println!(
+                "# Reviewer {} of {}: {}",
+                n + 1,
+                reviewers.len(),
+                focus.name
+            );
             show_dry_run(&reviewer, args, prompt);
         }
         return Ok(ExitCode::SUCCESS);
@@ -2194,7 +2186,7 @@ fn run(opts: &Opts) -> Reviewed<ExitCode> {
 
     // The reviewers run at once, each its own process; a round is one
     // round whatever their number.
-    let answers: Vec<(Option<&Focus>, Answer)> = std::thread::scope(|scope| {
+    let answers: Vec<(&Focus, Answer)> = std::thread::scope(|scope| {
         let running: Vec<_> = reviewers
             .into_iter()
             .map(|(focus, prompt, args, output_path)| {
@@ -2225,7 +2217,7 @@ fn run(opts: &Opts) -> Reviewed<ExitCode> {
     // stops the loop rather than spending its rounds.
     let mut failed: Vec<String> = Vec::new();
     let mut answered: Vec<Map<String, Value>> = Vec::new();
-    let mut focus_of: Vec<Option<&Focus>> = Vec::new();
+    let mut focus_of: Vec<&Focus> = Vec::new();
     for (focus, answer) in answers {
         match answer {
             Ok(Ok(review)) => {
@@ -2233,13 +2225,10 @@ fn run(opts: &Opts) -> Reviewed<ExitCode> {
                 focus_of.push(focus);
             }
             Ok(Err(code)) => return Ok(code),
-            Err(ReviewError(e)) => match focus {
-                Some(focus) => failed.push(format!(
-                    "the reviewer of {} failed, so its focus went unread this round: {e}",
-                    focus.name
-                )),
-                None => return fail(e),
-            },
+            Err(ReviewError(e)) => failed.push(format!(
+                "the reviewer of {} failed, so its focus went unread this round: {e}",
+                focus.name
+            )),
         }
     }
     // In a confirmation round that leaves its lows, lows are as good as
@@ -2254,19 +2243,14 @@ fn run(opts: &Opts) -> Reviewed<ExitCode> {
     if !failed.is_empty() && !found_by_others {
         return fail(failed.join("\n"));
     }
-    let summary = if answered.len() == 1 {
-        answered[0].get("summary").cloned().unwrap_or(Value::Null)
-    } else {
+    let summary = {
         json!(
             answered
                 .iter()
                 .zip(&focus_of)
                 .filter_map(|(review, focus)| {
                     let said = review.get("summary").and_then(Value::as_str)?;
-                    Some(match focus {
-                        Some(focus) => format!("On {}: {said}", focus.name),
-                        None => said.to_string(),
-                    })
+                    Some(format!("On {}: {said}", focus.name))
                 })
                 .collect::<Vec<_>>()
                 .join("\n\n")

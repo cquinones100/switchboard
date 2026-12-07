@@ -295,10 +295,10 @@ impl Overlay for Ask {
         };
         let hit = drawn.hit(mouse.col, mouse.row);
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse && matches!(hit, Hit::Close | Hit::Outside) => {
+            Gesture::Click if matches!(hit, Hit::Close | Hit::Outside) => {
                 Step::Close(Outcome::Dismissed)
             }
-            Gesture::Click if look.mouse => match hit {
+            Gesture::Click => match hit {
                 Hit::Line(i, col) if i >= self.field_line => {
                     self.form.focus = Part::Line;
                     self.field
@@ -307,7 +307,7 @@ impl Overlay for Ask {
                 }
                 _ => Step::Same,
             },
-            Gesture::Move if look.hover => self
+            Gesture::Move => self
                 .form
                 .hover_on((hit == Hit::Close).then_some(Part::Close)),
             _ => Step::Same,

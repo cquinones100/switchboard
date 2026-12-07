@@ -11,7 +11,7 @@
 //!
 //! Within the implementation, Haiku orders the files from the most abstract
 //! to the most concrete, from the paths and their changed line counts alone
-//! (`ask_order`), when no story is told; until it answers, and if it can't,
+//! (`ask_order`), when no story is told while Settings' diff_story is on; until it answers, and if it can't,
 //! they stay A to Z. Its answer is kept per repository, commits and paths in
 //! the cache (`diff-order/`), so the same diff opens in its order at once.
 //!
@@ -227,11 +227,6 @@ pub fn reading_order(
         (None, Some(_)) => return Ordering::Greater,
         _ => {}
     }
-    a.to_lowercase().cmp(&b.to_lowercase())
-}
-
-/// A to Z, the order with the diff_order setting off.
-pub fn alphabetical(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase())
 }
 

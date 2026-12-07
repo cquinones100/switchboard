@@ -99,8 +99,6 @@ fn draw(
         clipboard: false,
         pointer: false,
         easy: false,
-        hover: false,
-        scroll_bars: false,
         ..*opts
     };
     let (tx, _rx) = channel();

@@ -5,7 +5,7 @@
 //! moving onto a tab does, with every notification whole (a Slack message
 //! as Slack draws it, an Inbox item's comment), the one the cursor is on
 //! chosen; Enter there opens its menu, and Esc goes back to the tab it was
-//! brought in front of (the notice_list setting).
+//! brought in front of.
 //!
 //! The window is a tab marked `@notices_window`, which the tab bar shows
 //! only while it is in front and the sidebar, mission control and the tab
@@ -17,7 +17,6 @@
 //! This module is the list's lines, a plain function of what is shown, and
 //! the program the pane runs.
 
-use crate::settings::Key;
 use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
 
@@ -109,8 +108,7 @@ pub const NO_VIEW: [&str; 8] = [
 ];
 
 /// Where a kind of notification comes from, the heading it is listed under
-/// with Settings' "Group notifications by source" on (`notices_grouped`,
-/// board 115): its view's name where a view lists it (`view_of`), else its
+/// (board 115): its view's name where a view lists it (`view_of`), else its
 /// app's: Calendar for what changed on the calendar, Notes for a note
 /// written for you, Autopilot for what it said and the tabs it closed,
 /// Tabs for a tab whose diff finished loading, Switchboard for a suggestion and main ahead of the running build. A new
@@ -259,14 +257,9 @@ pub fn without_join_hint(title: &str) -> String {
     title.trim_end_matches(" · ↵ joins").to_string()
 }
 
-/// The row of the sidebar a kind of notification is on: its group's with
-/// `notices_grouped` on, else its own.
+/// The row of the sidebar a kind of notification is on: its group's.
 pub fn row_of(source: &str) -> &str {
-    if crate::settings::is_on(Key::NOTICES_GROUPED) {
-        group_name(source)
-    } else {
-        source
-    }
+    group_name(source)
 }
 
 /// The id a notification's item has in its view, from the notification's
@@ -416,9 +409,6 @@ pub struct Look<'a> {
     pub theme: &'a Theme,
     /// Now, in the time zone each notification's time is read in.
     pub now: &'a jiff::Zoned,
-    /// A scroll bar at the right while the list runs past the window
-    /// (scroll_bars), every line laid out a column narrower for it.
-    pub bars: bool,
 }
 
 /// A window's rows as last drawn: the size drawn at (columns, rows), and
@@ -505,7 +495,7 @@ pub fn list_lines(
 ) -> (Vec<Line>, Vec<Option<Spot>>) {
     // A column kept at the right for the scroll bar.
     let full = cols;
-    let cols = cols - usize::from(look.bars && cols > 1);
+    let cols = cols - usize::from(cols > 1);
     let theme = look.theme;
     let fg = |c: Color| Style::new().fg(c);
     let back_style = if look.back || look.hover == Some(Spot::Back) {
@@ -598,7 +588,7 @@ pub fn list_lines(
     spots.extend(owners.into_iter().skip(top).take(room));
     // The list follows the chosen notification, so its bar only shows where
     // that is.
-    if look.bars && cols < full {
+    if cols < full {
         let bar = crate::ui::kit::scrollbar(total, top, room, room, theme);
         for (l, mark) in lines.iter_mut().skip(2).zip(bar) {
             l.spans.push(mark);
@@ -678,7 +668,6 @@ mod tests {
             hover: None,
             theme: &Theme::DARK,
             now: &NOW,
-            bars: false,
         }
     }
 
@@ -704,7 +693,7 @@ mod tests {
         let text = texts(&lines);
         assert_eq!(
             text[2],
-            format!("▌ 3 new on Slack{}9:10 AM", " ".repeat(16))
+            format!("▌ 3 new on Slack{}9:10 AM", " ".repeat(15))
         );
         assert_eq!(text[3], "   Ada · #general");
         assert!(text[5].ends_with("  Sat 2:10 PM"), "{}", text[5]);
@@ -723,7 +712,7 @@ mod tests {
         let (lines, spots) = list_lines(&items, &look(1), 40, 12);
         let text = texts(&lines);
         assert_eq!(text[0], " ‹ tabs  NOTIFICATIONS 2");
-        assert_eq!(text[1], format!(" {}", "═".repeat(38)));
+        assert_eq!(text[1], format!(" {}", "═".repeat(37)));
         assert_eq!(
             text[2..9],
             [
@@ -877,19 +866,13 @@ mod tests {
         let items: Vec<Item> = (0..20)
             .map(|i| Item::new(format!("{i}"), format!("notice {i}")).detail("more"))
             .collect();
-        let bars = Look {
-            bars: true,
-            ..look(15)
-        };
-        let (lines, _) = list_lines(&items, &bars, 30, 10);
+        let (lines, _) = list_lines(&items, &look(15), 30, 10);
         let last: String = lines
             .iter()
             .map(|l| l.text().chars().last().unwrap_or(' '))
             .collect();
         assert!(last.contains('┃') && last.contains('│'), "{last:?}");
         assert!(lines.iter().all(|l| width(&l.text()) == 30));
-        let (lines, _) = list_lines(&items, &look(15), 30, 10);
-        assert!(!lines.iter().any(|l| l.text().contains('┃')));
     }
 
     #[test]
@@ -899,7 +882,10 @@ mod tests {
             .collect();
         let (lines, _) = list_lines(&items, &look(15), 30, 10);
         let text = texts(&lines);
-        assert!(text.iter().any(|l| l == "▌ notice 15"), "{text:?}");
+        assert!(
+            text.iter().any(|l| l.starts_with("▌ notice 15 ")),
+            "{text:?}"
+        );
         assert_eq!(text[0], " ‹ tabs  NOTIFICATIONS 20", "the heading stays");
         let (lines, _) = list_lines(&[], &look(0), 30, 10);
         assert_eq!(texts(&lines)[2], "   Nothing new.");

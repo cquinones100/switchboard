@@ -1,12 +1,6 @@
-//! The Notifications view as a history by day (`sidebar::history`): every
-//! kept notification, newest first, under its day ("Today", "Yesterday",
-//! then the weekday), narrowed to one kind by 2-7 (1 all), each carrying
-//! what it led to and whether the sidebar still shows it. The days before
-//! yesterday past the first screenful fold into one row each ("▸ WEDNESDAY
-//! 7 more, folded") until "Show them" in its Enter menu unfolds one.
-//!
-//! With Settings' "Group notifications by source" on (`notices_grouped`,
-//! board 115) it lists them by where they come from instead (`grouped`):
+//! The Notifications view as a history (`sidebar::history`): every kept
+//! notification, each carrying what it led to and whether the sidebar
+//! still shows it, listed by where they come from (`grouped`, board 115):
 //! a heading for each source (`sidebar::notices::group_of`) the cursor rests
 //! on, the sources ordered by their newest notification and each one's
 //! newest first, one of more than five split by its channel, repository or
@@ -24,22 +18,12 @@ use super::views;
 use crate::items::Item;
 use crate::sidebar::history::{Entry, Kind, Sidebar, kind_of};
 
-/// What the keycaps and the bar count: each key's notifications of the
-/// last seven days (1 all, then each kind), how many that is, and how many
-/// the sidebar still shows.
+/// What the bar counts: the notifications of the last seven days, and how
+/// many the sidebar still shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
-    pub keys: [usize; 7],
     pub week: usize,
     pub shown: usize,
-}
-
-/// The prefix of a folded day's id.
-pub const FOLD: &str = "fold:";
-
-/// The folded day a row is, by its date.
-pub fn fold_of(item: &Item) -> Option<&str> {
-    item.id.strip_prefix(FOLD)
 }
 
 /// The part of the notifications naming none, apart from any named Other.
@@ -233,10 +217,6 @@ pub fn counts(entries: &[&Entry], today: jiff::civil::Date, tz: &jiff::tz::TimeZ
             continue;
         }
         c.week += 1;
-        c.keys[0] += 1;
-        if let Some(k) = kind_of(&e.source) {
-            c.keys[k.key() - 1] += 1;
-        }
     }
     c
 }
@@ -245,18 +225,6 @@ fn date_of(ms: i64, tz: &jiff::tz::TimeZone) -> Option<jiff::civil::Date> {
     jiff::Timestamp::from_millisecond(ms)
         .ok()
         .map(|t| t.to_zoned(tz.clone()).date())
-}
-
-/// A day's name as its heading says it: "Today", "Yesterday", the weekday
-/// within the week, else the weekday and the date.
-pub fn day_name(day: jiff::civil::Date, today: jiff::civil::Date) -> String {
-    let back = (today - day).get_days();
-    match back {
-        0 => "Today".into(),
-        1 => "Yesterday".into(),
-        2..=6 => day.strftime("%A").to_string(),
-        _ => day.strftime("%A %-d %b").to_string(),
-    }
 }
 
 /// A notification as a folded source's heading counts it, by its id and
@@ -294,46 +262,6 @@ pub fn row_of(e: &Entry) -> Item {
     item
 }
 
-/// The view's rows: the entries (newest first) of `kind` (all when `None`)
-/// under their days; a day before yesterday that starts past `screenful`
-/// rows, not in `unfolded`, one fold row.
-pub fn rows(
-    entries: &[&Entry],
-    kind: Option<Kind>,
-    unfolded: &HashSet<String>,
-    today: jiff::civil::Date,
-    tz: &jiff::tz::TimeZone,
-    screenful: usize,
-) -> Vec<Item> {
-    let mut days: Vec<(jiff::civil::Date, Vec<&Entry>)> = Vec::new();
-    for e in entries
-        .iter()
-        .filter(|e| kind.is_none() || kind_of(&e.source) == kind)
-    {
-        let Some(d) = date_of(e.at, tz) else { continue };
-        match days.last_mut() {
-            Some((day, list)) if *day == d => list.push(e),
-            _ => days.push((d, vec![e])),
-        }
-    }
-    let mut out = Vec::new();
-    for (day, list) in days {
-        let date = day.to_string();
-        let name = day_name(day, today);
-        let before_yesterday = (today - day).get_days() >= 2;
-        if before_yesterday && out.len() >= screenful && !unfolded.contains(&date) {
-            let mut fold = Item::new(format!("{FOLD}{date}"), name);
-            fold.detail = format!("{} more, folded", list.len());
-            fold.data = json!({ "fold": date });
-            out.push(fold);
-            continue;
-        }
-        out.push(views::header(&date, &name, list.len()));
-        out.extend(list.into_iter().map(row_of));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,23 +285,6 @@ mod tests {
             led_to: None,
             replaced: false,
         }
-    }
-
-    #[test]
-    fn rows_sit_under_their_days_newest_first_with_their_state() {
-        let a = entry("slack", "a", NOW, Sidebar::Shown);
-        let mut b = entry("prs", "b", NOW - DAY, Sidebar::Dismissed);
-        b.led_to = Some(("you went to tab 5".into(), NOW));
-        let all = [&a, &b];
-        let rows = rows(&all, None, &HashSet::new(), today(), &UTC, 50);
-        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
-        assert_eq!(titles, ["Today", "slack a", "Yesterday", "prs b"]);
-        assert_eq!(rows[1].id, "slack\ta");
-        assert!(shown(&rows[1]));
-        assert_eq!(
-            notice_of(&rows[3]),
-            Some(("dismissed", "you went to tab 5"))
-        );
     }
 
     fn titles(rows: &[Item]) -> Vec<&str> {
@@ -519,34 +430,8 @@ mod tests {
         gone.item.data = json!({ "tab": "@3", "plan": "" });
         let mut shown = entry("landed", "def", NOW - 1, Sidebar::Shown);
         shown.item.data = json!({ "tab": "@4" });
-        let rows = rows(&[&gone, &shown], None, &HashSet::new(), today(), &UTC, 50);
-        assert!(rows[1].data.get("tab").is_none());
-        assert_eq!(rows[2].data["tab"], "@4");
-    }
-
-    #[test]
-    fn a_kind_leaves_only_its_own() {
-        let a = entry("slack", "a", NOW, Sidebar::Shown);
-        let b = entry("prs", "b", NOW, Sidebar::Shown);
-        let all = [&a, &b];
-        let rows = rows(&all, Some(Kind::Prs), &HashSet::new(), today(), &UTC, 50);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].id, "prs\tb");
-    }
-
-    #[test]
-    fn days_before_yesterday_past_a_screenful_fold_until_unfolded() {
-        let a = entry("slack", "a", NOW, Sidebar::Shown);
-        let b = entry("slack", "b", NOW - 3 * DAY, Sidebar::Older);
-        let c = entry("slack", "c", NOW - 3 * DAY - 1, Sidebar::Older);
-        let all = [&a, &b, &c];
-        let folded = rows(&all, None, &HashSet::new(), today(), &UTC, 2);
-        assert_eq!(folded.len(), 3);
-        assert_eq!(fold_of(&folded[2]), Some("2026-11-08"));
-        assert_eq!(folded[2].title, "Sunday");
-        assert_eq!(folded[2].detail, "2 more, folded");
-        let open: HashSet<String> = ["2026-11-08".to_string()].into();
-        assert_eq!(rows(&all, None, &open, today(), &UTC, 2).len(), 5);
+        assert!(row_of(&gone).data.get("tab").is_none());
+        assert_eq!(row_of(&shown).data["tab"], "@4");
     }
 
     #[test]
@@ -555,21 +440,6 @@ mod tests {
         let b = entry("landed", "b", NOW - 2 * DAY, Sidebar::Older);
         let old = entry("slack", "c", NOW - 9 * DAY, Sidebar::Older);
         let c = counts(&[&a, &b, &old], today(), &UTC);
-        assert_eq!(c.keys, [2, 1, 0, 1, 0, 0, 0]);
         assert_eq!((c.week, c.shown), (2, 1));
-    }
-
-    #[test]
-    fn day_names() {
-        assert_eq!(day_name(today(), today()), "Today");
-        assert_eq!(
-            day_name(jiff::civil::date(2026, 11, 10), today()),
-            "Yesterday"
-        );
-        assert_eq!(day_name(jiff::civil::date(2026, 11, 9), today()), "Monday");
-        assert_eq!(
-            day_name(jiff::civil::date(2026, 11, 1), today()),
-            "Sunday 1 Nov"
-        );
     }
 }

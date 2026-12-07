@@ -188,8 +188,8 @@ pub trait Overlay: AsAny + Send {
     /// what is under it decides, for one that hands a click there on (only
     /// mission control, over the sidebar). A box's own from where it drew;
     /// the arrow outside it, since a click there only closes it.
-    fn pointer(&self, col: u16, row: u16, look: &Look) -> Option<pointer::Pointer> {
-        let shape = self.drawn().and_then(|d| d.pointer(col, row, look.mouse));
+    fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<pointer::Pointer> {
+        let shape = self.drawn().and_then(|d| d.pointer(col, row));
         Some(shape.unwrap_or(pointer::Pointer::Arrow))
     }
 }

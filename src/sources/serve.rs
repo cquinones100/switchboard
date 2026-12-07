@@ -371,15 +371,14 @@ impl Server {
         }
     }
 
-    /// Your PRs' news as notifications (the `prs` kind), while
-    /// `pr_notices` and `github` are on.
+    /// Your PRs' news as notifications (the `prs` kind), while `github` is
+    /// on.
     pub(crate) fn pr_notices(&mut self) {
-        let items =
-            if crate::settings::is_on(Key::PR_NOTICES) && crate::settings::is_on(Key::GITHUB) {
-                self.sources.pr_notices.clone()
-            } else {
-                Vec::new()
-            };
+        let items = if crate::settings::is_on(Key::GITHUB) {
+            self.sources.pr_notices.clone()
+        } else {
+            Vec::new()
+        };
         self.set_notices("prs", items);
     }
 

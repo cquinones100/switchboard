@@ -496,10 +496,9 @@ pub struct Client {
 impl Client {
     /// Whether the mouse pointer's shape follows what is under it in this
     /// client's terminal (crates/ui/src/pointer.rs): one that takes the shapes
-    /// (src/mux/graphics.rs), with the `hover_highlight` setting on.
+    /// (src/mux/graphics.rs).
     pub fn takes_pointer(&self) -> bool {
         super::graphics::pointer_shapes(&self.term)
-            && crate::settings::is_on(settings::Key::HOVER_HIGHLIGHT)
     }
 
     /// Whether its terminal draws truecolor, so the dark theme is drawn in
@@ -732,7 +731,8 @@ async fn run(handover: Option<PathBuf>) -> Result<()> {
     // pushed by a task of its own.
     tokio::spawn(crate::files::follow(tx.clone()));
     // A setting saved under its old name is read as its new one once,
-    // before anything reads them.
+    // before anything reads them (the synced file after its first pull,
+    // src/files).
     if let Err(e) = crate::settings::migrate() {
         eprintln!("switchboard server: settings: {e:#}");
     }
@@ -1518,9 +1518,6 @@ impl Server {
         let first = self.settings_seen == (None, None, None) && seen != (None, None, None);
         self.settings_seen = seen;
         crate::settings::reload_settings();
-        // The phone's drawer offers Close tab as phone_close_tabs says, and
-        // the app buzzes as phone_haptics does and draws Mermaid as
-        // phone_mermaid does.
         self.parts_changed(None);
         // The tabs opened for work follow "Land without asking" as it
         // changes, a tab's own menu deciding for it meanwhile.
@@ -3231,8 +3228,7 @@ impl Server {
 
     /// Sets the mouse pointer to what a click where it is would do, when
     /// that differs from what its terminal was last sent: only for a
-    /// terminal that takes `OSC 22` with hover_highlight on, and with it
-    /// turned off the text beam put back once.
+    /// terminal that takes `OSC 22`.
     fn sync_pointer(&mut self, id: ClientId, col: u16, row: u16) {
         let shape = if self.clients.get(&id).is_some_and(Client::takes_pointer) {
             Some(self.pointer_at(id, col, row))
@@ -3459,7 +3455,7 @@ impl Server {
             }
             return;
         }
-        // C-w's next key, Alt-arrows with pane_arrows off, and Option's
+        // C-w's next key, and Option's
         // characters where it isn't Alt (src/extras).
         let fate = self.with(|p: &mut crate::extras::Extras, ctx| p.key(ctx, id, key));
         if fate == crate::extras::KeyFate::Taken {
@@ -3499,10 +3495,7 @@ impl Server {
                 self.select_tab_key(id, n);
                 return;
             }
-            self.act(
-                id,
-                action.pressed(crate::settings::is_on(settings::Key::REOPEN_TAB_KEY)),
-            );
+            self.act(id, action);
             return;
         }
         // While a box holds the keys (a picture chosen beside the pane,
@@ -3550,16 +3543,6 @@ impl Server {
     }
 
     pub fn act(&mut self, id: ClientId, action: Action) {
-        // Off in Settings, M-{ and M-} go to the tab on either side.
-        let action = match action {
-            Action::TabBack if !crate::settings::is_on(settings::Key::TAB_BACK_FORWARD) => {
-                Action::PrevTab
-            }
-            Action::TabForward if !crate::settings::is_on(settings::Key::TAB_BACK_FORWARD) => {
-                Action::NextTab
-            }
-            other => other,
-        };
         let Some(session) = self.clients.get(&id).map(|c| c.session.clone()) else {
             return;
         };
@@ -3606,7 +3589,7 @@ impl Server {
                     self.select_tab(&session, *t);
                 }
             }
-            Action::LastTab if crate::settings::is_on(settings::Key::TAB_BACK_FORWARD) => {
+            Action::LastTab => {
                 self.trail_settle(id);
                 // The place before, tab or view, as a visit, so pressed
                 // again it comes back; the tab before when that view is
@@ -3638,11 +3621,6 @@ impl Server {
                     if let Some(s) = self.session_mut(&session) {
                         s.trail.last = Some(here);
                     }
-                }
-            }
-            Action::LastTab => {
-                if let Some(last) = self.session(&session).and_then(|s| s.last) {
-                    self.select_tab(&session, last);
                 }
             }
             Action::TabBack | Action::TabForward => {
@@ -4051,7 +4029,7 @@ impl Server {
             return;
         };
         // The header: a click on a key or the ⌘ Commands button does
-        // what it does, and the one under the mouse is lit (hover_highlight).
+        // what it does, and the one under the mouse is lit.
         let dragging = c.drag.is_some();
         let header_hit = c
             .header_keys
@@ -4059,7 +4037,7 @@ impl Server {
             .find(|(r, _)| m.row == r.y && m.col >= r.x && m.col < r.right())
             .copied();
         if m.kind == MouseKind::Move {
-            let lit = header_hit.filter(|_| crate::settings::is_on(settings::Key::HOVER_HIGHLIGHT));
+            let lit = header_hit;
             if c.header_hover != lit
                 && let Some(c) = self.clients.get_mut(&id)
             {
@@ -4074,10 +4052,7 @@ impl Server {
             }
             // A right click on ← or → opens the trail, on ⊞ mission
             // control's views, as on the sidebar's, and on ● its box.
-            if m.kind == MouseKind::Press
-                && m.button == MouseButton::Right
-                && crate::settings::is_on(settings::Key::MENU_MOUSE)
-            {
+            if m.kind == MouseKind::Press && m.button == MouseButton::Right {
                 let session = self.clients.get(&id).map(|c| c.session.clone());
                 match button {
                     super::header::Button::Back | super::header::Button::Forward => {
@@ -4316,12 +4291,9 @@ impl Server {
     /// scroll bar it shows while scrolled back: its last column, under
     /// the `[n]` label.
     fn on_pane_scrollbar(&self, pane: PaneId, col: u16, row: u16) -> bool {
-        self.panes.get(&pane).is_some_and(|s| {
-            s.pane.scrolled() > 0
-                && row >= 1
-                && col + 1 == s.pane.size().0
-                && crate::ui::kit::scroll_bars()
-        })
+        self.panes
+            .get(&pane)
+            .is_some_and(|s| s.pane.scrolled() > 0 && row >= 1 && col + 1 == s.pane.size().0)
     }
 
     /// Whether nothing is over a client's sidebar's edge: no box is up, or
@@ -4687,12 +4659,8 @@ impl Server {
     }
 
     /// The empty columns beside the narrow lone pane of a session's tab in
-    /// front, where a box about the tab goes as a pane (Settings'
-    /// `boxes_beside_narrow_pane`).
+    /// front, where a box about the tab goes as a pane.
     fn boxes_beside(&self, session: &str) -> Option<Rect> {
-        if !crate::settings::is_on(settings::Key::BOXES_BESIDE_NARROW_PANE) {
-            return None;
-        }
         let s = self.session(session)?;
         let tab = self.tabs.get(&s.current)?;
         super::beside::spare_of(s.spread_for(tab), s.area_for(tab))
@@ -4790,7 +4758,7 @@ impl Server {
                 }
                 // Under the label, where in the scrollback the view is,
                 // gone again at the bottom.
-                if slot.pane.scrolled() > 0 && crate::ui::kit::scroll_bars() {
+                if slot.pane.scrolled() > 0 {
                     let (total, top, visible) = slot.pane.scroll_extent();
                     let x = rect.right().saturating_sub(1);
                     let height = rect.height.saturating_sub(1);
@@ -4824,8 +4792,7 @@ impl Server {
                 compose::draw_spare(&mut frame.buf, spread, area, &theme);
                 // A box about the tab hides them, since it opens in these
                 // columns as a pane.
-                let boxed = c.overlays.layers.iter().any(|l| l.about.is_some())
-                    && crate::settings::is_on(settings::Key::BOXES_BESIDE_NARROW_PANE);
+                let boxed = c.overlays.layers.iter().any(|l| l.about.is_some());
                 // So do pictures shown there (`switchboard look`).
                 let boxed = boxed
                     || c.overlays.layers.iter().any(|l| {
@@ -4834,10 +4801,7 @@ impl Server {
                             .downcast_ref::<crate::ui::pictures::Pictures>()
                             .is_some_and(|p| p.area.is_some())
                     });
-                if crate::settings::is_on(settings::Key::SPARE_HINTS)
-                    && !boxed
-                    && let Some(spare) = super::beside::spare_of(spread, area)
-                {
+                if !boxed && let Some(spare) = super::beside::spare_of(spread, area) {
                     let pr = crate::settings::is_on(settings::Key::GITHUB)
                         && self.tab_pr(s.current).is_some();
                     let ticket = self
@@ -4985,13 +4949,11 @@ impl Server {
             opened: self
                 .tabs
                 .get(&tab)
-                .filter(|_| crate::settings::is_on(settings::Key::TAB_AGE))
                 .and_then(|t| crate::tabs::age(&t.opts, crate::util::now_secs()))
                 .unwrap_or_default(),
             color: self.tab_color(tab).map(Into::into),
             shown,
             next: self.sidebar_needs_next(tab),
-            commands: crate::settings::is_on(settings::Key::PALETTE_BUTTON),
             history: crate::settings::is_on(settings::Key::TAB_HISTORY),
             history_open: false,
             viewing: None,

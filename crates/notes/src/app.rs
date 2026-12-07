@@ -145,26 +145,12 @@ pub enum Focus {
 /// options (init.lua's `M.options`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
-    /// A row of buttons over the note (notes_toolbar).
-    pub toolbar: bool,
     /// Easy mode (easy_keys), with the keys named at the bottom
     /// (key_help_line).
     pub easy: bool,
     pub key_help: bool,
-    /// What a click would press lit under the mouse (hover_highlight).
-    pub hover: bool,
-    /// Ctrl-Shift-P's palette (notes_palette).
-    pub palette: bool,
-    /// UX 2.0's "⌘ Commands" on the list's top line (palette_button),
-    /// which Notes' own tab has in place of its header's.
-    pub commands: bool,
-    /// Ctrl-V pastes the clipboard's image while typing (notes_ctrl_v_image).
-    pub ctrl_v_image: bool,
-    /// Pictures drawn under their lines (notes_images).
+    /// Pictures drawn under their lines.
     pub images: bool,
-    /// A mermaid block drawn as its diagram while the cursor is outside
-    /// it (notes_mermaid).
-    pub mermaid: bool,
     pub light: bool,
     /// The list shown as the app starts (`NOTES_SIDEBAR=off` starts it
     /// put away, beside a tab).
@@ -181,43 +167,20 @@ pub struct Options {
     /// Ticked items move under the rest, a blank line between.
     pub move_checked_to_bottom: bool,
     pub gap_before_checked: bool,
-    /// The M-arrows move between the list, the note and the panes beside
-    /// (pane_arrows).
-    pub pane_arrows: bool,
     /// Through the system clipboard; off in the tests.
     pub clipboard: bool,
     /// The workspace's server is told of notes moving (a pane of it).
     pub server: bool,
-    /// Chips at the right of a checklist item saying what is
-    /// happening with it (notes_item_chips).
-    pub item_chips: bool,
     /// The terminal draws the kit's half-circle ends itself (Ghostty).
     pub caps: bool,
-    /// A scroll bar at the list's right edge and the note's while they run
-    /// past the screen (scroll_bars).
-    pub scroll_bars: bool,
-    /// The notes opened lately under Recent in the list (notes_recent).
-    pub recent: bool,
-    /// An app in each tab (notes_per_tab): a lock a note rather than one
-    /// on the whole directory, and a socket of its pane's own.
-    pub per_note: bool,
-    /// The list's edge takes a drag and the pane resize keys, and the
-    /// width kept is followed (notes_resize).
-    pub resize: bool,
 }
 
 impl Default for Options {
     fn default() -> Options {
         Options {
-            toolbar: true,
             easy: false,
             key_help: true,
-            hover: true,
-            palette: true,
-            commands: true,
-            ctrl_v_image: true,
             images: true,
-            mermaid: true,
             light: false,
             list: true,
             follow_links_on_click: true,
@@ -226,15 +189,9 @@ impl Default for Options {
             strike_checked: true,
             move_checked_to_bottom: true,
             gap_before_checked: true,
-            pane_arrows: true,
             clipboard: false,
             server: false,
-            item_chips: true,
             caps: false,
-            scroll_bars: true,
-            recent: true,
-            per_note: false,
-            resize: true,
         }
     }
 }
@@ -242,57 +199,28 @@ impl Default for Options {
 impl Options {
     pub fn read() -> Options {
         let all = settings::Read::of(&[
-            "notes_toolbar",
             "easy_keys",
             "key_help_line",
-            "hover_highlight",
-            "notes_palette",
-            "palette_button",
-            "notes_ctrl_v_image",
-            "notes_images",
-            "notes_mermaid",
             "theme",
-            "pane_arrows",
-            "notes_item_chips",
-            "scroll_bars",
-            "notes_recent",
             "notes_relative_numbers",
-            "notes_per_tab",
-            "notes_resize",
         ]);
         let on = |key: &str| all.on(key);
         Options {
-            toolbar: on("notes_toolbar"),
             easy: all.set_on("easy_keys"),
             key_help: on("key_help_line"),
-            hover: on("hover_highlight"),
-            palette: on("notes_palette"),
-            commands: on("palette_button"),
-            ctrl_v_image: on("notes_ctrl_v_image"),
-            images: on("notes_images") && crate::host::graphics::apps_draw(),
-            mermaid: on("notes_mermaid"),
+            images: crate::host::graphics::apps_draw(),
             light: all
                 .value("theme")
                 .is_some_and(switchboard_ui::theme::light_for),
             list: std::env::var("NOTES_SIDEBAR").map_or(true, |v| v != "off"),
-            pane_arrows: on("pane_arrows"),
             clipboard: true,
             server: crate::host::socket::in_pane(),
-            item_chips: on("notes_item_chips"),
-            scroll_bars: on("scroll_bars"),
-            recent: on("notes_recent"),
             relative_numbers: all.set_on("notes_relative_numbers"),
-            per_note: on("notes_per_tab"),
-            resize: on("notes_resize"),
             caps: crate::host::graphics::apps_round_ends(),
             ..Options::default()
         }
     }
 }
-
-/// How often the palette_button and notes_resize settings are read
-/// again, which Settings changes while the app runs on.
-const SETTINGS_EVERY: Duration = Duration::from_secs(2);
 
 /// The open note's lock held by another app (`Store::lock_note`): the
 /// note is shown read-only, saying which tab has it, until that app lets
@@ -485,10 +413,9 @@ struct Geo {
     /// the wheel.
     diagrams: Vec<(usize, usize)>,
     /// The line right of the list, where it was drawn, while a drag moves
-    /// it (notes_resize).
+    /// it.
     list_edge: Option<Rect>,
-    /// The rule left of the plan beside its note, while a drag moves it
-    /// (notes_resize).
+    /// The rule left of the plan beside its note, while a drag moves it.
     plan_edge: Option<Rect>,
 }
 
@@ -720,10 +647,6 @@ pub struct App {
     replaying: bool,
     save_due: Option<Instant>,
     watch_due: Option<Instant>,
-    /// When the settings file was last looked at, and its modified time
-    /// then, so a palette_button changed in Settings reaches "⌘ Commands"
-    /// without the focus coming back.
-    settings_seen: Instant,
     squash_pid: Option<u32>,
     squash_paths: Vec<PathBuf>,
     /// The squashed notes' locks this app took for the squash, held until
@@ -763,8 +686,7 @@ pub struct App {
     /// tab not opened, the last of a note's is back in the input the next
     /// time it opens there.
     planning: Vec<Planning>,
-    pub locked_by: Option<i64>,
-    /// The open note's lock key while this app holds it (notes_per_tab).
+    /// The open note's lock key while this app holds it.
     note_lock: Option<String>,
     /// The open note held by another app, shown read-only.
     pub held: Option<Held>,
@@ -787,8 +709,7 @@ pub struct App {
     bar_drag: Option<(BarDrag, switchboard_ui::kit::Grab, usize)>,
     /// The list's own width, from a drag of its edge or the pane resize
     /// keys while it has the keys; none to take the screen's
-    /// (`list_width`). Kept in the state folder (`notes-list-width`), followed only while
-    /// Settings' notes_resize is on.
+    /// (`list_width`). Kept in the state folder (`notes-list-width`).
     list_width: Option<u16>,
     /// Whether the mouse has moved since the press that began a drag of
     /// an edge, off the column it landed on (`edge_from`), so a press let
@@ -817,8 +738,7 @@ pub struct App {
     edge_start: (Option<u16>, u16),
     /// The plan's own width beside its note, from a drag of its edge or the
     /// pane resize keys while it has the keys; none for board 8's share.
-    /// Kept in the state folder (`notes-plan-width`), followed only while
-    /// Settings' notes_resize is on.
+    /// Kept in the state folder (`notes-plan-width`).
     plan_width: Option<u16>,
     /// The edge pressed last is the plan's, else the list's.
     edge_plan: bool,
@@ -852,14 +772,12 @@ impl App {
         editor.doc.note.opts.gap_before_checked = opts.gap_before_checked;
         // The boxes' look, from the settings read as the app started.
         let look = Look {
-            hover: opts.hover,
             close: opts.easy,
             theme: if opts.light {
                 switchboard_ui::Theme::LIGHT
             } else {
                 switchboard_ui::Theme::DARK
             },
-            scroll_bars: opts.scroll_bars,
             ..Look::default()
         };
         App {
@@ -869,10 +787,7 @@ impl App {
             cols: cols.max(20),
             rows: rows.max(5),
             focus: Focus::Note,
-            list: sidebar::State {
-                recent: opts.recent,
-                ..sidebar::State::default()
-            },
+            list: sidebar::State::default(),
             list_rows: Vec::new(),
             list_at: 0,
             list_top: 0,
@@ -898,7 +813,6 @@ impl App {
             replaying: false,
             save_due: None,
             watch_due: None,
-            settings_seen: Instant::now(),
             item_tabs: HashMap::new(),
             next_items: HashSet::new(),
             ids_checked: Default::default(),
@@ -920,7 +834,6 @@ impl App {
             quit: false,
             adding: None,
             planning: Vec::new(),
-            locked_by: None,
             note_lock: None,
             held: None,
             grab: grab_clipboard,
@@ -960,8 +873,7 @@ impl App {
     }
 
     /// Opens a link in the browser, in its site's Chrome profile, off the
-    /// screen's thread, saying where it is going on the message line
-    /// (link_opening_message), since a profile's Chrome can take seconds.
+    /// screen's thread, saying where it is going on the message line, since a profile's Chrome can take seconds.
     fn open_link(&mut self, url: String) {
         let words = crate::host::links::opening_words(&url);
         if let Some(words) = &words {
@@ -1011,12 +923,6 @@ impl App {
     /// welcome note when there are none. Another app holding the lock leaves
     /// this one saying so, its notes untouched.
     pub fn start(&mut self) {
-        if !self.opts.per_note
-            && let Err(pid) = self.store.lock()
-        {
-            self.locked_by = Some(pid);
-            return;
-        }
         self.list_width = self.kept_width();
         self.plan_width = self.kept_plan_width();
         let mut meta = self.store.meta();
@@ -1054,9 +960,6 @@ impl App {
 
     /// Everything saved, the lock let go, the pictures taken back.
     pub fn stop(&mut self) {
-        if self.locked_by.is_some() {
-            return;
-        }
         self.keep_keyed();
         self.put_title_back();
         self.save();
@@ -1071,7 +974,6 @@ impl App {
             });
         }
         self.keep_jumps();
-        self.store.unlock();
         if let Some(key) = self.note_lock.take() {
             self.store.unlock_note(&key);
         }
@@ -1086,12 +988,10 @@ impl App {
     }
 
     /// Whether the open note's mermaid blocks are drawn as their diagrams:
-    /// notes_mermaid on, and the note not switched to their code.
+    /// the note not switched to their code.
     pub(crate) fn shows_diagrams(&self) -> bool {
-        self.opts.mermaid
-            && self
-                .current_path()
-                .is_none_or(|p| !self.diagram_code.contains(p))
+        self.current_path()
+            .is_none_or(|p| !self.diagram_code.contains(p))
     }
 
     /// The Format menu's "Show diagram code", or "Show diagrams" once it
@@ -1108,7 +1008,7 @@ impl App {
     /// What the Format menu and the palette call "Show diagram code" for
     /// the open note: "Show diagrams" while it shows their code.
     fn diagram_label(&self) -> &'static str {
-        if self.opts.mermaid && !self.shows_diagrams() {
+        if !self.shows_diagrams() {
             menu::SHOW_DIAGRAMS
         } else {
             menu::SHOW_DIAGRAM_CODE
@@ -1158,7 +1058,7 @@ impl App {
 
     /// Names `title` on the pane when it isn't the one named there last.
     fn tell_title(&mut self, title: Option<String>) {
-        if self.opts.server && self.locked_by.is_none() && self.told != title {
+        if self.opts.server && self.told != title {
             name_open_note(title.as_deref());
             self.told = title;
         }
@@ -1208,10 +1108,8 @@ impl App {
             let kept = self.editor.put_away();
             self.kept.insert(left, kept);
         }
-        if self.opts.per_note {
-            let key = note_id.clone().unwrap_or_else(|| self.store.relative(path));
-            self.take_note_lock(key);
-        }
+        let key = note_id.clone().unwrap_or_else(|| self.store.relative(path));
+        self.take_note_lock(key);
         let shown = Text::from_file(&id::body_of(&text));
         match self.kept.remove(path) {
             Some(kept) => self.editor.take_back(shown, kept),
@@ -1276,7 +1174,7 @@ impl App {
     /// The note this app's pane showed before (`@notes_note`), with an app
     /// in each tab: a pane a restart brought back keeps its options.
     fn pane_shown_before(&self) -> Option<String> {
-        if !self.opts.per_note || !self.opts.server {
+        if !self.opts.server {
             return None;
         }
         let pane = crate::host::pane()?;
@@ -1289,17 +1187,17 @@ impl App {
     /// The note open, kept in this app's pane's `@notes_note` for the
     /// workspace's link, picture and tab commands, with an app in each tab.
     fn publish_shown(&self) {
-        if self.opts.per_note && self.opts.server {
+        if self.opts.server {
             let rel = self.current_path().map(|p| self.store.relative(p));
             set_pane_option("@notes_note", rel.as_deref());
         }
     }
 
-    /// Whether another app has `path` open (notes_per_tab), said when it
+    /// Whether another app has `path` open, said when it
     /// has: a note is changed (renamed, moved, deleted, squashed) only by
     /// the app that holds it.
     fn held_elsewhere(&mut self, path: &Path) -> bool {
-        if !self.opts.per_note || self.current_path() == Some(path) && self.held.is_none() {
+        if self.current_path() == Some(path) && self.held.is_none() {
             return false;
         }
         let key = self.lock_key(path);
@@ -1321,12 +1219,9 @@ impl App {
             .unwrap_or_else(|| self.store.relative(path))
     }
 
-    /// The squashed notes' locks taken for the squash (notes_per_tab), or,
+    /// The squashed notes' locks taken for the squash, or,
     /// another app holding one, none and said so.
     fn lock_for_squash(&mut self, paths: &[PathBuf]) -> bool {
-        if !self.opts.per_note {
-            return true;
-        }
         for path in paths {
             // Given its ID first, as opening it would, so the key is the
             // one another app opening it takes.
@@ -1626,7 +1521,19 @@ impl App {
     /// keeps what it has. Gives the file's text as it is now, and the ID.
     fn give_id(&mut self, path: &Path, text: String) -> (String, Option<String>) {
         let held = id::in_text(&text);
-        if self.store.in_trash(path) {
+        // An older build's app holding the whole directory may save the
+        // note at any moment: nothing written over it, the note shown
+        // read-only as it is.
+        // Nor while another app has the note open by its path, which an ID
+        // would take it from.
+        if self.store.in_trash(path)
+            || self.store.shared_holder().is_some()
+            || (held.is_none()
+                && self
+                    .store
+                    .held_by_other(&self.store.relative(path))
+                    .is_some())
+        {
             return (text, held);
         }
         let files = id::note_files(self.store.root());
@@ -1746,7 +1653,7 @@ impl App {
             o.id = Some(given.clone());
         }
         let key = o.id.clone();
-        // The note's lock follows its ID (notes_per_tab): an ID given
+        // The note's lock follows its ID: an ID given
         // outside is locked as the note's own, and one an outside rewrite
         // dropped is written back at once, so another app opening the note
         // finds it held by this one rather than giving it another.
@@ -1754,8 +1661,7 @@ impl App {
         if let (Some(held), Some(given)) = (&mut self.held, &disk_id) {
             held.key = given.clone();
         }
-        if self.opts.per_note
-            && self.held.is_none()
+        if self.held.is_none()
             && let Some(key) = key
         {
             if disk_id.is_none() {
@@ -1858,7 +1764,7 @@ impl App {
         let note_id = open.id.clone()?;
         let file = open.file?;
         let holding = id::holding(&note_id, self.store.root());
-        // Held by the app that has it open (notes_per_tab), the one file
+        // Held by the app that has it open, the one file
         // holding its ID is the note that app saved and renamed, written
         // whole into a new file, never a copy.
         let owner_moved_it = self.held.is_some() && holding.len() == 1;
@@ -3444,9 +3350,7 @@ impl App {
             self.keep_keyed();
         }
         let width = self.list_cols(self.cols);
-        // With notes_resize off the list is as on main: nothing done for a
-        // width alone.
-        if self.list_width_seen.0 != width && self.opts.resize {
+        if self.list_width_seen.0 != width {
             self.list_width_seen = (width, Some(now));
             // A change of the list's width ends its d of dd, as any resize
             // of it does.
@@ -3462,29 +3366,12 @@ impl App {
             // Drawn only with no plan beside the note, as draw lays it out.
             self.list_shown
                 && self.beside.is_none()
-                && self.locked_by.is_none()
                 && self.list_built_for != width
-                && self.opts.resize
                 && settled;
         // Laid out again from what was read, no note read for a width.
         if list_moved && !self.edge_drag {
             self.lay_out_list();
             changed = true;
-        }
-        if now.duration_since(self.settings_seen) >= SETTINGS_EVERY {
-            let was = (self.opts.commands, self.opts.resize);
-            self.opts.commands = settings::is_on("palette_button");
-            self.opts.resize = settings::is_on("notes_resize");
-            if was.1 != self.opts.resize {
-                // The list's rows laid out for its width as it now is.
-                self.edge_drag = false;
-                if self.list_pending != Some('w') {
-                    self.list_pending = None;
-                }
-                self.lay_out_list();
-            }
-            changed |= was != (self.opts.commands, self.opts.resize);
-            self.settings_seen = now;
         }
         if self.save_due.is_some_and(|due| now >= due) {
             self.save();
@@ -3535,22 +3422,15 @@ impl App {
                 self.follow_lines();
             }
             Input::FocusIn => {
-                // The notes_images, notes_relative_numbers, notes_mermaid and
-                // palette_button settings read again, as changing them in
-                // Settings takes the focus away.
-                let all = settings::Read::of(&[
-                    "notes_relative_numbers",
-                    "notes_images",
-                    "notes_mermaid",
-                    "palette_button",
-                ]);
+                // The notes_relative_numbers setting read again, as changing
+                // it in Settings takes the focus away.
+                let all = settings::Read::of(&["notes_relative_numbers"]);
                 self.opts.relative_numbers = all.set_on("notes_relative_numbers");
+                // Pictures drawn once a terminal that draws them has the
+                // focus, though the one Notes opened in didn't.
                 if crate::host::graphics::apps_draw() {
-                    self.images.on = all.on("notes_images");
+                    self.images.on = true;
                 }
-                self.opts.mermaid = all.on("notes_mermaid");
-                // And palette_button, whose "⌘ Commands" Notes draws.
-                self.opts.commands = all.on("palette_button");
                 self.images.forget_sent();
                 self.check();
                 self.rebuild();
@@ -3583,23 +3463,13 @@ impl App {
         // A pane resize key, which the workspace passes on to Notes: its
         // own while the list has the keys, and handed back
         // from anywhere else, a box or a prompt included.
-        // With notes_resize off the workspace keeps the key, so one that
-        // reaches Notes is an ordinary key of its own.
-        if let Some(by) = resize_key(&key).filter(|_| self.opts.resize) {
+        if let Some(by) = resize_key(&key) {
             // What is half typed elsewhere (the note's d of dd, the plan's
             // Ctrl-W) it leaves alone, as the workspace's key did before it
             // reached Notes; a resize of the list ends the list's own.
-            let elsewhere = self.locked_by.is_some()
-                || !self.layers.is_empty()
-                || self.prompt.is_some()
-                || self.adding.is_some();
+            let elsewhere =
+                !self.layers.is_empty() || self.prompt.is_some() || self.adding.is_some();
             return self.resize_by_key(by, elsewhere);
-        }
-        if self.locked_by.is_some() {
-            if matches!(key.code, KeyCode::Char('q' | 'Q') | KeyCode::Esc) {
-                self.quit = true;
-            }
-            return;
         }
         if let Some(layer) = self.layers.last_mut() {
             let step = layer.overlay.key(key, &self.look);
@@ -3618,11 +3488,7 @@ impl App {
             return self.toggle_beside();
         }
         if let Some(dir) = alt_arrow(&key) {
-            // With pane_arrows off the workspace passes them on unasked,
-            // and they do nothing here, as Neovim's mapping fed them back.
-            if self.opts.pane_arrows {
-                self.window_move(dir);
-            }
+            self.window_move(dir);
             return;
         }
         let palette_key = key.mods.ctrl
@@ -3818,10 +3684,6 @@ impl App {
             self.press(&["palette"]);
             return;
         }
-        if !self.opts.palette {
-            self.say("notes: the palette is off (Settings, Notes command palette)");
-            return;
-        }
         let (commands, from) = self.palette_here();
         let items = palette::items(&commands, &palette::recent(&self.recent_file));
         let picker = Picker::new("Notes", items)
@@ -3853,7 +3715,7 @@ impl App {
         } else {
             self.list_width.is_some() || self.kept_width().is_some()
         };
-        if self.opts.resize && kept {
+        if kept {
             commands.push(palette::default_width());
         }
         // With no workspace to ask, what only it does is left out.
@@ -3979,12 +3841,8 @@ impl App {
         };
         match act {
             PaletteAct::ToggleList => self.toggle_list(),
-            // A palette open as notes_resize was turned off keeps the widths.
-            PaletteAct::DefaultWidth if self.opts.resize && self.plan_cols() > 0 => {
-                self.default_plan_width()
-            }
-            PaletteAct::DefaultWidth if self.opts.resize => self.default_width(),
-            PaletteAct::DefaultWidth => {}
+            PaletteAct::DefaultWidth if self.plan_cols() > 0 => self.default_plan_width(),
+            PaletteAct::DefaultWidth => self.default_width(),
             PaletteAct::Find => self.finder(),
             PaletteAct::Recent => self.recent_finder(),
             PaletteAct::Search => {
@@ -4322,7 +4180,7 @@ impl App {
                 }
                 KeyCode::Char('b') if ctrl => return self.toggle_list(),
                 KeyCode::Char('v') if ctrl => {
-                    if !(self.opts.ctrl_v_image && self.try_paste_image()) {
+                    if !self.try_paste_image() {
                         self.literal = true;
                     }
                     return;
@@ -4715,9 +4573,6 @@ impl App {
     // ── The mouse ─────────────────────────────────────────────────────────
 
     pub fn mouse(&mut self, m: Mouse) {
-        if self.locked_by.is_some() {
-            return;
-        }
         if let Some(layer) = self.layers.last_mut() {
             let step = layer.overlay.mouse(m, &self.look);
             return self.step(step);
@@ -4744,11 +4599,9 @@ impl App {
             .map(|(_, at, c)| (*at, c.clone()));
         match (m.kind, m.button) {
             (MouseKind::Move, _) => {
-                if self.opts.hover {
-                    self.hover_button = button;
-                    self.mouse_at = Some((x, y));
-                    self.plan_hover(x, y);
-                }
+                self.hover_button = button;
+                self.mouse_at = Some((x, y));
+                self.plan_hover(x, y);
             }
             (MouseKind::Press, MouseButton::WheelDown | MouseButton::WheelUp) => {
                 let down = m.button == MouseButton::WheelDown;
@@ -5024,8 +4877,7 @@ impl App {
 
     /// The list's width in an app `cols` wide: its own (a drag of its edge,
     /// the pane resize keys) between 30 columns and half the app's, else
-    /// the screen's. With Settings' notes_resize off, its own is left
-    /// where it is kept and not followed.
+    /// the screen's.
     pub(crate) fn list_cols(&self, cols: u16) -> u16 {
         // A Notes with no room for a width of its own (under twice the
         // least) keeps the screen's, a width kept waiting for a wider one.
@@ -5035,28 +4887,24 @@ impl App {
         }
     }
 
-    /// The list's own width while it is followed: Settings' notes_resize
-    /// on and room for one in an app `cols` wide.
+    /// The list's own width while it is followed: room for one in an app
+    /// `cols` wide.
     fn own_width(&self, cols: u16) -> Option<u16> {
-        self.list_width
-            .filter(|_| self.opts.resize && cols / 2 > LIST_LEAST)
+        self.list_width.filter(|_| cols / 2 > LIST_LEAST)
     }
 
     /// Whether screen cell (`x`, `y`) is on the list's edge, while it
     /// takes a drag.
     fn on_edge(&self, x: u16, y: u16) -> bool {
-        self.opts.resize
-            && self
-                .geo
-                .list_edge
-                .is_some_and(|r| x == r.x && y >= r.y && y < r.bottom())
+        self.geo
+            .list_edge
+            .is_some_and(|r| x == r.x && y >= r.y && y < r.bottom())
     }
 
     /// How the list's edge is drawn while it is dragged, or under the
-    /// mouse with Settings' hover_highlight on; none to draw it as the line
-    /// it is.
+    /// mouse; none to draw it as the line it is.
     pub(crate) fn edge_lit(&self) -> Option<Style> {
-        let under = self.opts.hover && self.mouse_at.is_some_and(|(x, y)| self.on_edge(x, y));
+        let under = self.mouse_at.is_some_and(|(x, y)| self.on_edge(x, y));
         (self.edge_drag || under).then(|| Style::new().fg(Color::Indexed(81)))
     }
 
@@ -5115,7 +4963,7 @@ impl App {
             return;
         }
         // The plan with the keys beside its note moves its own edge.
-        if !elsewhere && self.opts.resize && self.plan_resize_key(by) {
+        if !elsewhere && self.plan_resize_key(by) {
             self.keys_moved_on(true);
             return;
         }
@@ -5145,7 +4993,6 @@ impl App {
         // In a Notes too narrow to follow it, a width kept is cleared by a
         // narrowing key with the list's keys, as the double click does.
         let kept_unshown = !elsewhere
-            && self.opts.resize
             && by < 0
             && self.beside.is_none()
             && self.focus == Focus::List
@@ -5155,8 +5002,7 @@ impl App {
         if kept_unshown {
             return self.default_width();
         }
-        // With notes_resize off the key is the workspace's everywhere.
-        if !elsewhere && self.opts.resize && list && moves {
+        if !elsewhere && list && moves {
             self.set_list_width(to);
             self.keys_moved_on(false);
         } else if self.opts.server {
@@ -5226,7 +5072,7 @@ impl App {
 
     /// Whether the list's rows run past it, so it has a scroll bar.
     fn list_overflows(&self) -> bool {
-        self.opts.scroll_bars && self.list_rows.len() > self.geo.list.height as usize
+        self.list_rows.len() > self.geo.list.height as usize
     }
 
     /// The scroll bar at screen cell (`x`, `y`), when one is drawn there.
@@ -5416,15 +5262,12 @@ fn alt_arrow(key: &Key) -> Option<char> {
 struct Term;
 
 impl Term {
-    fn enter(motion: bool) -> std::io::Result<Term> {
+    fn enter() -> std::io::Result<Term> {
         crossterm::terminal::enable_raw_mode()?;
         let mut out = std::io::stdout();
         out.write_all(
-            b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[>4;2m\x1b[>1u",
+            b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[>4;2m\x1b[>1u\x1b[?1003h",
         )?;
-        if motion {
-            out.write_all(b"\x1b[?1003h")?;
-        }
         out.flush()?;
         Ok(Term)
     }
@@ -5629,7 +5472,7 @@ pub fn run(program: &str, store: Store) -> ExitCode {
             libc::signal(signal, on_signal as *const () as libc::sighandler_t);
         }
     }
-    let term = match Term::enter(opts.hover) {
+    let term = match Term::enter() {
         Ok(t) => t,
         Err(e) => {
             eprintln!("{program}: can't take the terminal: {e}");
@@ -5651,23 +5494,16 @@ pub fn run(program: &str, store: Store) -> ExitCode {
         let _ = tx.send(Msg::Input(typed));
     }
     app.start();
-    let _watch = if app.locked_by.is_none() {
+    let _watch = {
         let tx = tx.clone();
         sync::watch(app.store.root(), move || {
             let _ = tx.send(Msg::Watched);
         })
-    } else {
-        None
     };
-    let socket_path = socket::own_path(opts.per_note);
-    let listener = if app.locked_by.is_none() {
-        socket::listen(&socket_path, tx.clone())
-    } else {
-        None
-    };
-    // With an app in each tab there is no lock on the directory to find
-    // an app started by hand by, so each marks its own pane as Notes'.
-    if opts.per_note && opts.server {
+    let socket_path = socket::own_path();
+    let listener = socket::listen(&socket_path, tx.clone());
+    // Each app marks its own pane as Notes'.
+    if opts.server {
         mark_pane("@notes_pane", true);
     }
     // The workspace passes the pane resize keys on only to a pane marked
@@ -5685,7 +5521,7 @@ pub fn run(program: &str, store: Store) -> ExitCode {
             "keys:C-M-S-h=-5 C-M-S-l=5",
         ]);
     }
-    if app.locked_by.is_none() && opts.server {
+    if opts.server {
         mark_pane("@allow_passthrough", true);
         if opts.easy {
             mark_pane("@notes_cmd_keys", true);
@@ -5755,7 +5591,7 @@ pub fn run(program: &str, store: Store) -> ExitCode {
         }
     }
     app.stop();
-    if opts.per_note && opts.server {
+    if opts.server {
         set_pane_option("@notes_note", None);
         mark_pane("@notes_pane", false);
     }
@@ -5769,7 +5605,7 @@ pub fn run(program: &str, store: Store) -> ExitCode {
     if opts.server {
         mark_pane("@resize_keys", false);
     }
-    if app.locked_by.is_none() && opts.server {
+    if opts.server {
         mark_pane("@allow_passthrough", false);
         name_open_note(None);
         if opts.easy {

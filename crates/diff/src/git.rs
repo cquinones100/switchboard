@@ -17,13 +17,9 @@
 //! commit, so neither the lookup nor the fetch is needed again until it
 //! moves (`~/.cache/switchboard/diff-base/`).
 //!
-//! The change is GitHub's "Files changed": the branch's commits since it
-//! left its base, `git diff <merge base> HEAD`, committed changes only.
-//!
-//! With the diff_uncommitted setting on (diffview.lua's `uncommitted_mode`
-//! and `look_uncommitted`, and pane-in-place.sh, as upstream's 7b85aa7
-//! changed them), M-d's change runs from the merge base to the working tree
-//! instead, clean or not, so edits made while the diff is open come in when
+//! M-d's change runs from the merge base to the working tree, clean or not
+//! (diffview.lua's `uncommitted_mode` and `look_uncommitted`, and
+//! pane-in-place.sh, as upstream's 7b85aa7 changed them), so edits made while the diff is open come in when
 //! it is read again: the branch's commits and its changes not yet committed
 //! together, files git doesn't know yet among them as added, with which
 //! files have changes not yet committed (staged, unstaged or untracked) and
@@ -481,7 +477,7 @@ impl Change {
     }
 
     /// Whether it runs from the merge base to the working tree (M-d with
-    /// the diff_uncommitted setting on).
+    /// what is uncommitted).
     pub fn to_work_tree(&self) -> bool {
         self.uncommitted.is_some()
     }
@@ -1046,6 +1042,13 @@ pub fn text_at(top: &Path, commit: &str, path: &str) -> Option<String> {
 }
 
 /// The GitHub repository `origin` names, as `owner/name`.
+/// Whether a merge left a file unresolved in the index, whatever a diff
+/// against the work tree calls it; true when git can't say, so nothing
+/// is sent on a guess.
+pub fn unmerged(top: &Path) -> bool {
+    !git_as_is(top, &["ls-files", "--unmerged"]).is_ok_and(|out| out.trim().is_empty())
+}
+
 pub fn github_repo(top: &Path) -> Option<String> {
     let url = git_as_is(top, &["remote", "get-url", "origin"]).ok()?;
     util::github_remote(url.trim()).map(|(owner, name)| format!("{owner}/{name}"))

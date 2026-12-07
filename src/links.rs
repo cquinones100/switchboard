@@ -207,13 +207,6 @@ pub fn opening_words(url: &str) -> String {
     words_for(url, &destination(url))
 }
 
-/// Whether what opens a link says so (the link_opening_message setting),
-/// read from the file each time, since the notes app and the pager run on
-/// while it changes.
-pub fn says_it() -> bool {
-    settings::setting(Key::LINK_OPENING_MESSAGE) != Some(Value::Bool(false))
-}
-
 /// How long opening a link waits for the browser to come to the front, and,
 /// where the app in front can't be told (Linux), how long it holds anyway.
 pub const OPEN_WAIT: Duration = Duration::from_secs(8);
@@ -287,18 +280,6 @@ pub fn open_url_as(url: &str, as_site: Option<&str>) -> Result<()> {
     }
 }
 
-/// `open_url` off the server's task, on the async runtime's blocking pool,
-/// for the server and what it runs. Off a runtime (a unit test driving the
-/// server's state) it opens nothing, so no test opens a browser. What went
-/// wrong is dropped, for callers with nowhere to say it.
-pub(crate) fn open_in_background(url: String) {
-    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        runtime.spawn_blocking(move || {
-            let _ = open_url(&url);
-        });
-    }
-}
-
 #[cfg(target_os = "macos")]
 fn open_in_chrome(url: &str, profile: &str) -> Result<()> {
     // No profile: the one Chrome picks itself.
@@ -361,7 +342,7 @@ pub fn main(args: Vec<String>) -> std::process::ExitCode {
     };
     // In a pane of the workspace, the server says where it is going (gh's
     // --web, the AWS login's page), as every link Switchboard opens does.
-    if says_it() && crate::mux::socket::in_pane() {
+    if crate::mux::socket::in_pane() {
         let chosen_by = as_site.map(|site| format!("https://{site}/"));
         let mut to = destination(chosen_by.as_deref().unwrap_or(url));
         // As open_url_as opens it: the AWS login with no profile named for

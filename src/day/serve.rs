@@ -1663,7 +1663,7 @@ impl Day {
             _ => Vec::new(),
         };
         ctx.set_notices("calendar", changed);
-        let notes = if on && settings::is_on(Key::NEW_NOTES) {
+        let notes = if on {
             new_notes::note_notices(&new_notes::new_notes(&dirs.state, &dirs.notes))
         } else {
             Vec::new()

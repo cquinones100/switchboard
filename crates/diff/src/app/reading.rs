@@ -1609,7 +1609,7 @@ impl App {
                     old,
                 };
                 let mut over: Vec<Span<'static>> = Vec::new();
-                if self.opts.notes && !note.note.is_empty() {
+                if !note.note.is_empty() {
                     over.push(Span::styled(
                         format!(" ‣ {}", note.note),
                         Tone::Dim.style(theme),
@@ -2292,7 +2292,7 @@ impl App {
             }
             self.spot(Pane::Wide, line, x0, i as i64, false);
         }
-        if kit::scroll_bars() && kit::has_scrollbar(total, h) {
+        if kit::has_scrollbar(total, h) {
             kit::draw_scrollbar(
                 buf,
                 (rect.right().saturating_sub(1), rect.y, rect.height),

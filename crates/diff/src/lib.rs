@@ -91,25 +91,10 @@ pub fn manifest() -> Manifest {
             "Open the branch's diff against its PR's base in place of this pane, or close it",
         )
         .settings(vec![
-            Setting::new("diff_order", true)
-                .said(
-                    "Files in reading order",
-                    "M-d lists the changed files flat, documentation first and tests last, with Haiku ordering the code from most abstract to most concrete while no story is told; off, flat, A to Z",
-                ),
             Setting::new("diff_story", true)
                 .said(
                     "Diff told as a story",
-                    "M-d tells the diff as a story Claude writes from the whole diff and the commits' messages (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and shows it in the Story view, the view M-d opens in unless Diff was the one used last: the case (the problem, Before and After, the plan as one figure, why, what instead and what to watch) beside an outline of its chapters, then each chapter down one column with its claim and its changes. Every change is in one chapter, those no chapter explains under Also changed and the tests under Tests, generated files left out; the plain Diff is a view of its own (m), and yS copies the story as Markdown. Off, M-d shows the Diff alone. Sends the diff's text and the commit messages, not only the paths, to Claude",
-                ),
-            Setting::new("diff_story_progress", true)
-                .said(
-                    "Diff story progress",
-                    "While M-d's story is told, its cover shows which model is telling it and what it is reading, each chapter as it names it and the time taken, t showing its answer itself as it comes; off, a spinner alone",
-                ),
-            Setting::new("diff_story_notes", true)
-                .said(
-                    "Diff story notes on changes",
-                    "M-d's Story view shows the story's note over each change worth one, why it is needed; off, the changes alone",
+                    "M-d tells the diff as a story Claude writes from the committed diff and the commits' messages (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and shows it in the Story view, the view M-d opens in unless Diff was the one used last: the case (the problem, Before and After, the plan as one figure, why, what instead and what to watch) beside an outline of its chapters, then each chapter down one column with its claim and its changes. Every change is in one chapter, those no chapter explains under Also changed and the tests under Tests, generated files left out; the plain Diff is a view of its own (m), and yS copies the story as Markdown. Off, M-d shows the Diff alone. Sends the committed diff's text (with switchboard-diff --working, the uncommitted changes too) and the commit messages to Claude, or its paths and line counts when it asks only for a reading order",
                 ),
             // A choice of three, which the diff's own settings view, of
             // on/off rows, can't take: set in the workspace's Settings,
@@ -132,21 +117,6 @@ pub fn manifest() -> Manifest {
                     "M-d's story, told ahead or on opening, is given the tab's plan note (an autopilot item's plan) as well as the commits, so its case and chapters can say what problem each solves and what was passed over; off, it reads the commits and the diff alone. Sends the plan note's words to Claude (Haiku, which tells every story that reads the plan)",
                 )
                 .only(Scope::Workspace),
-            Setting::new("diff_uncommitted", true)
-                .said(
-                    "Uncommitted changes in M-d",
-                    "M-d's diff runs from the PR's base to the working tree, marking files with changes not yet committed, the Diff view listing those only the working tree changes last under Not committed yet (one the commits change too stays among theirs) and the Story view places in its chapters; off, it shows the branch's commits only",
-                ),
-            Setting::new("diff_list_wide", true)
-                .said(
-                    "Diff file list wide",
-                    "M-d's file list opens wide enough for its longest path (at most half the screen), E narrowing it; off, it opens narrow and E widens it",
-                ),
-            Setting::new("diff_list_resize", true)
-                .said(
-                    "Resize the diff's file list",
-                    "A drag of M-d's file list's right edge, lit under the mouse, or the pane resize keys (C-M-S-h and C-M-S-l) while the list has the keys, gives the list a width of its own, from 24 columns to half the diff's width, which every diff opens at after, E going between it and the longest path; the diff's menu (m, or a right click) has \"Use the file list's default width\". Off, the list takes the width it had before (30 columns, or its longest path with diff_list_wide and E), its edge takes no drag and the pane resize keys move the pane's divider",
-                ),
             Setting::new("diff_side_by_side", true)
                 .said(
                     "Diff side by side",
@@ -174,8 +144,7 @@ impl Plugin for Diff {
 
     /// `<program> [--base <ref> | --working] [--resize-key <key> <columns>]... [dir]`: the change in `dir` (where it runs, else) against
     /// `<ref>`, or, without one, its PR's base as the workspace says it
-    /// (alone, the default branch, or the branch it was cut from when it tracks one), to the working tree with the
-    /// diff_uncommitted setting on; with `--working`, the working tree's
+    /// (alone, the default branch, or the branch it was cut from when it tracks one), to the working tree; with `--working`, the working tree's
     /// changes, staged and not; each `--resize-key` names a key
     /// bound to moving a pane's divider and the columns it moves it by (to
     /// the left when negative), which set the file list's width while the
@@ -226,6 +195,8 @@ impl Plugin for Diff {
                     return ExitCode::SUCCESS;
                 }
                 _ if arg.starts_with('-') => return usage(),
+                // One directory at most.
+                _ if dir.is_some() => return usage(),
                 _ => dir = Some(PathBuf::from(arg)),
             }
         }
@@ -234,6 +205,12 @@ impl Plugin for Diff {
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| paths::home()));
         if working && base.is_some() {
             return usage();
+        }
+        // The settings Switchboard removed taken out of the diff alone's
+        // own file, once the arguments are known to open it, so a usage
+        // line or `update --check` writes nothing.
+        if host::is_alone() {
+            host::migrate();
         }
         app::run(dir, base, working, resize_keys, several)
     }
