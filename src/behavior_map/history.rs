@@ -309,10 +309,19 @@ pub fn read(file: &Path) -> Vec<Recorded> {
 }
 
 /// `event` appended to the history at `file`, numbered after the last one
-/// and stamped `at`; the folder is made when it isn't there.
+/// and stamped `at`; the folder is made when it isn't there, the map's top
+/// folder ignoring itself, so git sees no untracked file and a check for a
+/// clean tree (a review, a squash) passes, the repository's own ignore rules
+/// left alone.
 pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        if let Some(root) = parent.ancestors().find(|a| a.ends_with(ROOT)) {
+            let ignore = root.join(".gitignore");
+            if !ignore.exists() {
+                fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
+            }
+        }
     }
     let mut f = OpenOptions::new()
         .read(true)
@@ -407,6 +416,25 @@ pub(crate) mod tests {
             }
         })
         .to_string()
+    }
+
+    #[test]
+    fn the_map_s_folder_ignores_itself() {
+        let dir = scratch("ignore");
+        for pr in [None, Some(7)] {
+            let file = folder(&dir, pr).join(HISTORY);
+            append(
+                &file,
+                parse(&event("added", &[("B1", "untested")], None)).unwrap(),
+                1,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join(ROOT).join(".gitignore")).unwrap(),
+            "*\n"
+        );
+        assert!(!dir.join(ROOT).join("prd-7/.gitignore").exists());
     }
 
     #[test]
