@@ -947,7 +947,10 @@ mod tests {
             crossterm::event::KeyModifiers::NONE,
         ));
         let frame = v.frame();
-        assert!(frame.contains("one[2Jtwo"), "the example, its escape left out");
+        assert!(
+            frame.contains("one[2Jtwo"),
+            "the example, its escape left out"
+        );
         assert!(!frame.contains("\u{1b}]52"), "{frame:?}");
         assert!(!frame.contains("\u{1b}[2J"), "{frame:?}");
     }

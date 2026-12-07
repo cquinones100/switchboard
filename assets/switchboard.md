@@ -68,6 +68,8 @@ To show me an image for feedback (a screenshot, a rendering, a chart), run `swit
 
 When your work changes what code does (a feature, a fix, a migration), keep a behavior map of it without being asked: read the file `switchboard skill-path behavior-map` prints and follow it, recording each meaningful moment with `switchboard behavior-map event` and opening the map beside the pane with `switchboard behavior-map show`. Not for questions, reviews, landing work, or a change to docs alone.
 
+Work test first: for each behavior, follow the skill's "TDD" steps, as Settings' "Test first with the behavior map" asks.
+
 # Skills
 
 - When a skill exists both in the repository (`.claude/skills/<name>/`, in the worktree or its main clone) and as my personal one or Switchboard's (`/switchboard:<name>`), use the repository's: read its SKILL.md and follow it instead. `switchboard skill-path <name>` prints which copy to follow (the repository's, else Switchboard's own: my personal copy of it, else the plugin's, never a skill of mine that only shares its name), and a skill handing off to another reads the file it prints.

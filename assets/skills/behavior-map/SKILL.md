@@ -1,6 +1,6 @@
 ---
 name: behavior-map
-description: Keep a behavior map of the work as it goes - the outcome, the behaviors found, how they relate, which one is current and how each stands - recorded with switchboard behavior-map event and drawn beside the tab's pane, with its history to step back through. Switchboard's instructions have Claude follow it for every change to what code does (a feature, a fix, a migration); use it too when the user asks for a behavior map or for visual supervision of the work and its discoveries. TDD is opt in: only when the user or the repository asks for it.
+description: Keep a behavior map of the work as it goes - the outcome, the behaviors found, how they relate, which one is current and how each stands - recorded with switchboard behavior-map event and drawn beside the tab's pane, with its history to step back through. Switchboard's instructions have Claude follow it for every change to what code does (a feature, a fix, a migration); use it too when the user asks for a behavior map or for visual supervision of the work and its discoveries. TDD is opt in: only when Settings' "Test first with the behavior map" is on or the user asks for it.
 allowed-tools:
   - Bash(switchboard skill-path *)
   - Bash(switchboard behavior-map *)
@@ -105,7 +105,7 @@ A passing check supports a behavior; it doesn't prove general correctness or val
 
 ## TDD, when asked for
 
-TDD is opt in: follow these steps only when the user asks for TDD (or test-first work), or the repository's own rules do, and from then on in the conversation until told otherwise.
+TDD is opt in: follow these steps only when Switchboard's instructions say to work test first (Settings' "Test first with the behavior map", `behavior_map_tdd`) or the user asks for TDD (or test-first work), and from then on in the conversation until told otherwise.
 
 1. Choose one behavior and express a concrete situation and its expected outcome (`current`).
 2. Write one meaningful test, favoring the project's integration or end-to-end approach.

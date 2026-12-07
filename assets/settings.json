@@ -829,6 +829,13 @@
     "default": true
   },
   {
+    "key": "behavior_map_tdd",
+    "category": "Appearance",
+    "label": "Test first with the behavior map",
+    "description": "With \"Behavior map\" on, Claude in the panes works test first: for each behavior it writes a failing test, sees it fail, then makes it pass, recording the red and the green on the map. Off, it tests the way the work calls for and works test first only when you ask for it, which takes fewer steps",
+    "default": false
+  },
+  {
     "key": "view_images",
     "category": "Appearance",
     "label": "Pictures and diagrams in the views",

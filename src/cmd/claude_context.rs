@@ -73,10 +73,7 @@ const INPUT_MAX: u64 = 1 << 20;
 /// tab's number and label after it when the session is in a tab, and the
 /// tab's note pointed at when it has one.
 pub fn answer(tab: Option<(&str, &str)>, note: Option<&Path>) -> String {
-    let mut part = part().into_owned();
-    if !settings::is_on(Key::BEHAVIOR_MAP) {
-        part = without_behavior_map(&part);
-    }
+    let mut part = as_set();
     if let Some((number, label)) = tab {
         part.push_str(&format!(
             "\n# This tab\n\nThis session is in tab {number}, {label}. Say so by that number when you write to another tab.\n"
@@ -97,6 +94,20 @@ pub fn answer(tab: Option<(&str, &str)>, note: Option<&Path>) -> String {
         }
     })
     .to_string()
+}
+
+/// The part as Settings have it: without the behavior map's section with
+/// `behavior_map` off, and without its test-first line with
+/// `behavior_map_tdd` off.
+fn as_set() -> String {
+    let part = part();
+    if !settings::is_on(Key::BEHAVIOR_MAP) {
+        without_behavior_map(&part)
+    } else if !settings::is_on(Key::BEHAVIOR_MAP_TDD) {
+        without_test_first(&part)
+    } else {
+        part.into_owned()
+    }
 }
 
 /// The note of the tab this pane is in, by its file: `@tab_note`, else
@@ -129,6 +140,22 @@ fn without_behavior_map(part: &str) -> String {
     let end = rest.find("\n# ").map_or(part.len(), |e| start + 1 + e);
     format!("{}{}", &part[..start], &part[end..])
 }
+
+/// The line asking for test-first work, the paragraph starting
+/// `TEST_FIRST`, for Settings' `behavior_map_tdd` off, so TDD runs only when
+/// asked for.
+fn without_test_first(part: &str) -> String {
+    let Some(start) = part.find(&format!("\n\n{TEST_FIRST}")) else {
+        return part.to_string();
+    };
+    let end = part[start + 2..]
+        .find('\n')
+        .map_or(part.len(), |e| start + 2 + e);
+    format!("{}{}", &part[..start], &part[end..])
+}
+
+/// How the behavior map section's test-first paragraph starts.
+const TEST_FIRST: &str = "Work test first:";
 
 /// The number and label of the tab this pane is in: the tab the server says
 /// owns the pane (`display tab`, which finds a pane parked behind the diff
@@ -268,7 +295,7 @@ mod tests {
             answer["hookSpecificOutput"]["hookEventName"],
             "SessionStart"
         );
-        assert_eq!(answer["hookSpecificOutput"]["additionalContext"], PART);
+        assert_eq!(answer["hookSpecificOutput"]["additionalContext"], as_set());
         assert_eq!(answer.as_object().unwrap().len(), 1, "nothing else");
         // Claude Code writes a context over 10,000 characters to a file
         // rather than adding it.
@@ -291,13 +318,21 @@ mod tests {
     }
 
     #[test]
+    fn the_test_first_line_goes_with_its_setting_off() {
+        assert!(PART.contains(&format!("\n\n{TEST_FIRST}")));
+        let without = without_test_first(PART);
+        assert!(!without.contains(TEST_FIRST), "{without}");
+        assert!(without.contains("docs alone.\n\n# Skills\n"), "{without}");
+    }
+
+    #[test]
     fn a_tab_with_a_note_has_it_pointed_at_after_the_part() {
         let answer: Value =
             serde_json::from_str(&answer(None, Some(Path::new("/n/Plans/A b.md")))).expect("JSON");
         let context = answer["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap();
-        let added = context.strip_prefix(PART).expect("the part first");
+        let added = context.strip_prefix(&as_set()).expect("the part first");
         assert!(
             added.contains("This tab's note is `/n/Plans/A b.md`"),
             "{added}"
@@ -313,7 +348,7 @@ mod tests {
         let context = answer["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap();
-        let added = context.strip_prefix(PART).expect("the part first");
+        let added = context.strip_prefix(&as_set()).expect("the part first");
         assert!(
             added.contains("This session is in tab 6, Design."),
             "{added}"
