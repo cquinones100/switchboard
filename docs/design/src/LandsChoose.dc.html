@@ -45,7 +45,7 @@ const clip = (s, n) => [...s].length > n ? [...s].slice(0, n - 1).join('').trimE
 const keys = (x, y, list) => { for (const [k, what] of list) { x += put(x, y, k, 'a'); x += put(x, y, ' ' + what + '  ', 'd'); } return x; };
 // A tab header's view keys (M-c Claude ...), the one shown lit.
 const view = (x, y, k, label, on) => { if (!k) return put(x, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0') + 1; let n = put(x, y, ' ' + k + ' ', on ? 'k' : 'a', 'b', on ? 'A' : '3'); n += put(x + n, y, ' ' + label + ' ', on ? 't' : 'd', on ? 'b' : '', on ? '4' : '0'); return n + 1; };
-const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History'], ['M-\\', 'Beside']]) x += view(x, y, k, l, l === on); };
+const views = (x, y, on) => { for (const [k, l] of [['M-c', 'Claude'], ['M-d', 'Diff'], ['M-v', 'PR'], ['M-i', 'Ticket'], ['M-e', 'Note'], ['M-h', 'History']]) x += view(x, y, k, l, l === on); };
 
 // KITTY GRAPHICS: what Ghostty draws as images over the cells, in cell units (fractions allowed, so pixels).
 // K(x, y, w, h, css, text) places one; css is any extra CSS (background, border-radius, opacity...).
@@ -79,7 +79,7 @@ const card = (x, y, w, h, o) => {
   n += put(n, y, ' ' + o.title + ' ', o.titleTone || 't', 'b');
   if (o.right) R(x + w - 3, y, ' ' + o.right + ' ', o.rightTone || 'd');
 };
-// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, × to close, a shadow under it.
+// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, a shadow under it.
 // Call backdrop(boxes) once, last, to dim what is behind every box.
 const BOXES = [];
 const box = (x, y, w, h, title, tone) => {
@@ -89,7 +89,7 @@ const box = (x, y, w, h, title, tone) => {
   put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c);
   vl(x, y + 1, h - 2, c); vl(x + w - 1, y + 1, h - 2, c);
   put(x, y + h - 1, '╰', c); hl(x + 1, y + h - 1, w - 2, c); put(x + w - 1, y + h - 1, '╯', c);
-  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E'); put(x + w - 4, y, ' × ', 'd', '', 'E');
+  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E');
   K(x, y, w, h, 'border-radius:7px;box-shadow:0 14px 34px 8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.45)');
 };
 const backdrop = () => { for (let i = imgs.length - 1; i >= 0; i--) { const [ix, iy, iw, ih] = imgs[i].r; const under = BOXES.filter((b) => i < b[4]); if (!under.length) continue; if (under.some(([bx, by, bw, bh]) => ix < bx + bw && ix + iw > bx && iy < by + bh && iy + ih > by)) imgs.splice(i, 1); else imgs[i].style += ';opacity:.35'; } for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (BOXES.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)) continue; const c = g[y][x]; c.fg = 'f'; if (/^(4|A|Y|B|M|G|R|3|5)$/.test(c.bg)) c.bg = '2'; if (c.c === '\uE0B6' || c.c === '\uE0B4') c.fg = '2'; } };
@@ -124,7 +124,9 @@ const input = (x, y, w, text, placeholder, hints) => { put(x, y, '\uE0B6', '2');
 const sidebar = (sel, opts) => {
   opts = opts || {};
   fill(0, 0, 34, 45, '1');
-  T(1, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
+  const navBtn = (x, ch, state) => { const bg = state === 'hover' ? '4' : '3'; put(x, 0, '\uE0B6', bg); put(x + 1, 0, ch, state === 'none' ? 'f' : 'a', 'b', bg); put(x + 2, 0, '\uE0B4', bg); };
+  const mcBtn = (x, state, count) => { const bg = state === 'hover' ? '4' : state === 'open' ? 'A' : '3'; let n = put(x, 0, '\uE0B6', bg); n += put(x + n, 0, '⊞', state === 'open' ? 'k' : 'a', 'b', bg); if (count) n += put(x + n, 0, ' ' + count, state === 'open' ? 'k' : 'y', 'b', bg); put(x + n, 0, '\uE0B4', bg); return n + 1; };
+  navBtn(1, '←'); navBtn(5, '→', 'none'); mcBtn(9, '', 3); T(15, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
   T(1, 2, ['NOTIFICATIONS', 'a', 'b']); R(32, 2, '5', 'a');
   const note = (y, glyph, gc, text, when) => { T(2, y, [glyph, gc], ' ', text); R(32, y, when, 'd'); };
   note(3, '✓', 'g', 'Landed 8e1f2a7', '1m');
@@ -207,51 +209,48 @@ pane(66, 3, 94, "Repositories", "how each one's work lands, one way each · kept
 const REPOS = [
   ["switchboard", "Switchboard's merge queue", "g", "✓ CI runs on ci/train-* branches"],
   ["web-app", "GitHub's merge queue", "g", "✓ main has a merge queue on GitHub"],
-  ["notes-sync", "straight to main", "g", "✓ you can push to main; no rule asks for a PR"],
+  ["notes-sync", "GitHub's auto-merge", "g", "✓ GitHub allows auto-merge here"],
   ["oncall-tools", "a merge service · mergebot", "g", "✓ the merge-ready label and mergebot's check"],
-  ["scratch", "not set", "y", "● nothing lands until you choose; GitHub's rules suggest straight to main"],
+  ["scratch", "not set", "y", "● nothing lands until you choose; GitHub's rules suggest its merge queue"],
 ];
 const repoRows = (sel) => REPOS.forEach(([name, how, tone, check], i) => {
-  const s = i === sel, y = 7 + i * 2 + (i > sel ? 5 : 0), bg = row(64, y, 96, s ? 7 : 1, s);
+  const s = i === sel, y = 7 + i * 2 + (i > sel ? 2 : 0), bg = row(64, y, 96, s ? 4 : 1, s);
   T(66, y, [name, "t", "b", bg]);
   T(82, y, [how, tone === "y" ? "y" : "a", "", bg]);
   put(68, y + 1, check, tone === "y" ? "y" : "d", "", bg);
   if (s) {
     T(68, y + 2, ["Done when ", "d", "", bg], ["its PR merges on main with its train; then queue-and-clean removes the worktree", "t", "", bg]);
-    T(68, y + 3, ["Trains of ", "d", "", bg], ["4", "t", "", bg], ["  ·  merge by ", "d", "", bg], ["squash", "t", "", bg], ["  ·  a red train split once, then the PR dropped", "d", "", bg]);
-    T(68, y + 4, ["Tabs landing now ", "d", "", bg], ["2", "t", "", bg], ["  ·  a new way applies from the next landing", "d", "", bg]);
-    T(68, y + 5, ["Enter: how it lands, and its settings", "d", "", bg]);
+    T(68, y + 3, ["Enter: how it lands, and its settings", "d", "", bg]);
   }
 });
 repoRows(0);
 keys(36, 44, [["h/l", "category"], ["j/k", "repository"], ["Enter", "how it lands"], ["m", "view actions"], ["/", "search every category"]]);
-// HOW A REPOSITORY LANDS: the kit's menu of the five ways, the one set marked ●, so a repository has exactly one; under the
+// HOW A REPOSITORY LANDS: the kit's menu of the four ways, each through a PR, the one set marked ●, so a repository has exactly one; under the
 // options, what the chosen one does, when a tab is done and what it needs, so the choice is made knowing what follows.
-box(78, 8, 70, 27, "How switchboard lands");
+box(78, 8, 70, 26, "How switchboard lands");
 const WAYS = [
   ["Switchboard's merge queue", "PRs, trains tested together", true],
   ["GitHub's merge queue", "PRs, GitHub queues them"],
   ["GitHub's auto-merge", "PRs, each brought up to date"],
-  ["Straight to main", "no PR: the lock, tests, a push"],
   ["A merge service…", "PRs handed to a service"],
 ];
 WAYS.forEach(([w, what, set], i) => { option(78, 9 + i, 70, (set ? "● " : "○ ") + w, what, i === 1); if (set) put(82, 9 + i, "●", "a", "b", "E"); });
-hl(79, 15, 68, "L");
-put(81, 16, "GitHub's merge queue", "t", "b", "E");
+hl(79, 14, 68, "L");
+put(81, 15, "GitHub's merge queue", "t", "b", "E");
 const say = (y, k, v) => { put(81, y, k, "d", "", "E"); put(93, y, v, "t", "", "E"); };
-say(17, "a tab", "reviews, pushes and opens its PR, and adds it to");
-say(18, "", "the queue once its checks pass; GitHub merges it");
-say(19, "done when", "GitHub merges the PR and its worktree is gone");
-say(20, "it fixes", "a failing check or a drop, then queues it again");
-say(21, "never", "merges by itself or pushes to main");
-say(22, "it needs", "a merge queue on main: ✗ none here yet");
-hl(79, 24, 68, "L");
-put(81, 25, "Changing it", "d", "b", "E");
-put(81, 26, "2 tabs are landing by Switchboard's merge queue and finish", "t", "", "E");
-put(81, 27, "that way. Main needs a merge queue on GitHub first.", "t", "", "E");
-put(81, 29, "Landing, Autopilot, PRs, CI, the sidebar and each tab's", "d", "", "E");
-put(81, 30, "card name the way.", "d", "", "E");
-keys(80, 33, [["↑↓", "move"], ["↵", "choose"], ["/", "search"], ["Esc", "back"]]);
+say(16, "a tab", "reviews, pushes and opens its PR, and adds it to");
+say(17, "", "the queue once its checks pass; GitHub merges it");
+say(18, "done when", "GitHub merges the PR and its worktree is gone");
+say(19, "it fixes", "a failing check or a drop, then queues it again");
+say(20, "never", "merges by itself or pushes to main");
+say(21, "it needs", "a merge queue on main: ✗ none here yet");
+hl(79, 23, 68, "L");
+put(81, 24, "Changing it", "d", "b", "E");
+put(81, 25, "2 tabs are landing by Switchboard's merge queue and finish", "t", "", "E");
+put(81, 26, "that way. Main needs a merge queue on GitHub first.", "t", "", "E");
+put(81, 28, "Landing, Autopilot, PRs, CI, the sidebar and each tab's", "d", "", "E");
+put(81, 29, "card name the way.", "d", "", "E");
+keys(80, 32, [["↑↓", "move"], ["↵", "choose"], ["Esc", "back"]]);
 backdrop();
 
 // ─────────────────────────────────────────────────────────────────────────────

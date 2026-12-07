@@ -6,11 +6,11 @@
       "page": "design"
     },
     "AutopilotBoard.dc.html": {
-      "title": "16. Autopilot as a kanban board",
+      "title": "16. Autopilot as a kanban board, replaced by one naming how its repository lands (194)",
       "page": "design"
     },
     "Boards.dc.html": {
-      "title": "10. PRs as a board, the description beside it",
+      "title": "10. PRs as a board, the description beside it, replaced by Landing in the board (195)",
       "page": "design"
     },
     "Calendar.dc.html": {
@@ -18,7 +18,7 @@
       "page": "design"
     },
     "Ci.dc.html": {
-      "title": "20. CI: every run, failures first",
+      "title": "20. CI: every run, failures first, replaced by what each run means for landing (196)",
       "page": "design"
     },
     "Dashboard.dc.html": {
@@ -66,7 +66,7 @@
       "page": "design"
     },
     "NotificationsView.dc.html": {
-      "title": "23. Notifications: the sidebar's, whole",
+      "title": "23. Notifications: the sidebar's, whole, replaced by notifications by source (115)",
       "page": "design"
     },
     "Palette.dc.html": {
@@ -74,7 +74,7 @@
       "page": "design"
     },
     "PictureInPicture.dc.html": {
-      "title": "4. M-\\: two tabs side by side",
+      "title": "4. Two tabs side by side, as M-\\ drew them before the app took the binding out",
       "page": "design"
     },
     "PrInPlace.dc.html": {
@@ -130,7 +130,7 @@
       "page": "design"
     },
     "TabPicker.dc.html": {
-      "title": "31. M-j: the tab picker, and M-\\ picking the tab to show beside",
+      "title": "31. M-j: mission control opened as a picker on the Work map, a row per open tab",
       "page": "design"
     },
     "ViewPicker.dc.html": {
@@ -146,7 +146,7 @@
       "page": "design"
     },
     "AutopilotBox.dc.html": {
-      "title": "35. Autopilot's settings: one list moved with ↑↓, a pause button, what the chosen row does said once, changes applied as made",
+      "title": "35. Autopilot's settings: a form moved with Tab, what each row does said under or beside it, saved with M-↵ beside Pause, Stop and More…",
       "page": "design"
     },
     "StartItem.dc.html": {
@@ -342,7 +342,7 @@
       "page": "design"
     },
     "PinnedTab.dc.html": {
-      "title": "75. A pinned tab (M-f): first in Needs you, the flag ⚑ in place of its state's mark",
+      "title": "75. A flagged tab (M-f): under Flagged, after Needs you, the flag ⚑ in place of its state's mark",
       "page": "design"
     },
     "RoutineMenu.dc.html": {
@@ -598,15 +598,15 @@
       "page": "design"
     },
     "BuiltDiffStory.dc.html": {
-      "title": "146. As built (for review): the Story view, its row of buttons at the top with ← → (H L) for back and forward, the Story / Map / Files switch, What runs always over the column, side-by-side hunks; the outline not greyed while the column has the keys",
+      "title": "146. The Story view as it was, replaced by the diff in one view (204): its row of buttons at the top with ← → (H L) for back and forward, the Story / Map / Files switch, What runs always over the column, side-by-side hunks; the outline not greyed while the column has the keys",
       "page": "design"
     },
     "BuiltDiffMap.dc.html": {
-      "title": "147. As built: the Map back as a third view, switched to from the Story view on the same chapter and page",
+      "title": "147. The Map view as it was, replaced by the diff in one view (204): a third view, switched to from the Story view on the same chapter and page",
       "page": "design"
     },
     "BuiltDiffFiles.dc.html": {
-      "title": "148. As built: the Files view, its list at full strength while the diff has the keys",
+      "title": "148. The Files view as it was, replaced by the Diff view (204): its list at full strength while the diff has the keys",
       "page": "design"
     },
     "StoryHowWhy.dc.html": {
@@ -758,27 +758,27 @@
       "page": "design"
     },
     "LandsSettings.dc.html": {
-      "title": "191. After: how each repository lands, in Settings' Repositories: one way each, its check that the way is set up, when a tab there is done, and a repository with none set landing nothing until you choose (today: repos.json's landing, guessed when unset, and the global Land PRs through Switchboard's merge queue)",
+      "title": "191. How each repository lands, in Settings' Repositories: one way each, its check that the way is set up, when a tab there is done, and a repository with none set landing nothing until you choose",
       "page": "design"
     },
     "LandsChoose.dc.html": {
-      "title": "192. After: choosing how a repository lands: Switchboard's merge queue, GitHub's merge queue, GitHub's auto-merge, straight to main or a merge service, the one set marked; what the chosen way does, when a tab is done, what it never does and what it needs; what is landing finishes the old way",
+      "title": "192. Choosing how a repository lands: Switchboard's merge queue, GitHub's merge queue, GitHub's auto-merge or a merge service, each through a PR, the one set marked; what the chosen way does, when a tab is done, what it never does and what it needs; what is landing finishes the old way",
       "page": "design"
     },
     "LandsLanding.dc.html": {
-      "title": "193. After: Landing, a section per repository by its one way, the header naming the way and when a tab there is done, that way's steps as columns, every way ending in landed and cleaned up (today: board 5, straight on main or through a PR)",
+      "title": "193. Landing, a section per repository and landing way, a way set before staying while its PRs are still in its queue, the header naming the way and when a tab there is done, that way's steps as columns, every way ending in landed and cleaned up",
       "page": "design"
     },
     "LandsAutopilot.dc.html": {
-      "title": "194. After: Autopilot naming how its repository lands, a Landing card where it is in that way, Landed the PRs merged and cleaned up, the chosen card saying when it is done (today: board 16)",
+      "title": "194. Autopilot naming how its repository lands, a Landing card where it is in that way, Landed the PRs merged and cleaned up, the chosen card saying when it is done",
       "page": "design"
     },
     "LandsPrs.dc.html": {
-      "title": "195. After: PRs, Merge queue become Landing, each card saying where it is in its repository's way (a train, GitHub's queue, the service), the pane naming the way (today: board 10)",
+      "title": "195. PRs, Merge queue become Landing, each card saying where it is in its repository's queue (a train of Switchboard's, a place in GitHub's), the pane naming the way",
       "page": "design"
     },
     "LandsCi.dc.html": {
-      "title": "196. After: CI saying what each run means for landing in its repository's way, a train of Switchboard's merge queue listed by the PRs it tests (today: board 20)",
+      "title": "196. CI saying what each run means for landing in its repository's way, a train of Switchboard's merge queue listed by the PRs it tests",
       "page": "design"
     },
     "PhoneAutopilotFold.dc.html": {
@@ -806,7 +806,7 @@
       "page": "design"
     },
     "HealthBox.dc.html": {
-      "title": "203. Option A's Health box, from a click on the mark, the palette or its Tab stop: one row per problem, as the mark says it, and where to look; the row under the mouse lit, × and Esc to close",
+      "title": "203. Option A's Health box, from a click on the mark, the palette or its Tab stop: one row per problem, as the mark says it, and where to look; the row under the mouse lit, Esc to close",
       "page": "design"
     },
     "DiffOneView.dc.html": {

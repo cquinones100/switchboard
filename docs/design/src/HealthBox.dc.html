@@ -71,7 +71,7 @@ const card = (x, y, w, h, o) => {
   n += put(n, y, ' ' + o.title + ' ', o.titleTone || 't', 'b');
   if (o.right) R(x + w - 3, y, ' ' + o.right + ' ', o.rightTone || 'd');
 };
-// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, × to close, a shadow under it.
+// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, a shadow under it.
 // Call backdrop(boxes) once, last, to dim what is behind every box.
 const BOXES = [];
 const box = (x, y, w, h, title, tone) => {
@@ -81,7 +81,7 @@ const box = (x, y, w, h, title, tone) => {
   put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c);
   vl(x, y + 1, h - 2, c); vl(x + w - 1, y + 1, h - 2, c);
   put(x, y + h - 1, '╰', c); hl(x + 1, y + h - 1, w - 2, c); put(x + w - 1, y + h - 1, '╯', c);
-  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E'); put(x + w - 4, y, ' × ', 'd', '', 'E');
+  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E');
   K(x, y, w, h, 'border-radius:7px;box-shadow:0 14px 34px 8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.45)');
 };
 const backdrop = () => { for (let i = imgs.length - 1; i >= 0; i--) { const [ix, iy, iw, ih] = imgs[i].r; const under = BOXES.filter((b) => i < b[4]); if (!under.length) continue; if (under.some(([bx, by, bw, bh]) => ix < bx + bw && ix + iw > bx && iy < by + bh && iy + ih > by)) imgs.splice(i, 1); else imgs[i].style += ';opacity:.35'; } for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (BOXES.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)) continue; const c = g[y][x]; c.fg = 'f'; if (/^(4|A|Y|B|M|G|R|3|5)$/.test(c.bg)) c.bg = '2'; if (c.c === '\uE0B6' || c.c === '\uE0B4') c.fg = '2'; } };
@@ -156,7 +156,7 @@ vl(34, 0, 45);
 // THE TAB IN FOCUS
 const W0 = 160 - X0;
 fill(X0, 0, W0, 1, '3');
-let x = X0 + 1; x += keycap(x, 2, 'M-c', 'Claude', true); x += keycap(x, 2, 'M-d', 'Diff'); x += keycap(x, 2, 'M-v', 'PR'); x += keycap(x, 2, '', 'Ticket'); x += keycap(x, 2, 'M-e', 'Note'); x += keycap(x, 2, 'M-h', 'History'); keycap(x, 2, 'M-\\', 'Beside');
+let x = X0 + 1; x += keycap(x, 2, 'M-c', 'Claude', true); x += keycap(x, 2, 'M-d', 'Diff'); x += keycap(x, 2, 'M-v', 'PR'); x += keycap(x, 2, 'M-i', 'Ticket'); x += keycap(x, 2, 'M-e', 'Note'); x += keycap(x, 2, 'M-h', 'History');
 hl(X0, 3, W0);
 fill(X0 + 1, 5, 52, 1, '4'); put(X0 + 1, 5, '> how many commits are left for the fork to port?', 't', '', '4');
 T(X0 + 1, 7, '⏺ About five commits are still unported. GitHub counts our main as 27 commits ahead, but the');
@@ -183,7 +183,7 @@ tint(35, 159, 1);
 
 // THE HEALTH BOX: from a click on the mark, its palette action ("Health: what stopped") or Enter on its Tab stop.
 // One row per problem: its mark and words as the mark says them, then where to look, dim; the row under the mouse on the
-// chosen surface, as any menu's. Esc or × closes it; it updates while open, and closes itself once all is well.
+// chosen surface, as any menu's. Esc closes it; it updates while open, and closes itself once all is well.
 const bx = 40, by = 6, bw = 96;
 box(bx, by, bw, 15, 'Health');
 const prob = (y, what, where, hover) => { const bg = hover ? '4' : 'E'; if (hover) fill(bx + 1, y, bw - 2, 2, '4'); put(bx + 2, y, hover ? '›' : ' ', 'y', 'b', bg); put(bx + 4, y, '●', 'r', 'b', bg); put(bx + 6, y, what, 't', 'b', bg); put(bx + 6, y + 1, where, 'd', '', bg); };

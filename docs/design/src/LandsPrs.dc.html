@@ -18,7 +18,7 @@ body{margin:0}
 .kitty{position:absolute;left:0;top:0;width:0;height:0}
 </style>
 </helmet>
-<div class="scr" style="width:1280px;height:800px;box-sizing:border-box;padding:16px 0;background:#0b0c12;overflow:hidden;position:relative">
+<div class="scr" style="width:1680px;height:800px;box-sizing:border-box;padding:16px 0;background:#0b0c12;overflow:hidden;position:relative">
 <a href="Index.dc.html" style="position:absolute;top:0;right:16px;font-size:11px;line-height:16px;color:#8d93a8;text-decoration:none">index</a>
 <div style="position:relative;display:inline-block;background:#15161e">
 <sc-for list="{{rows}}" as="row" hint-placeholder-count="45"><div class="ln"><sc-for list="{{row.runs}}" as="r" hint-placeholder-count="6"><span style="{{r.style}}">{{r.text}}</span></sc-for></div></sc-for>
@@ -26,10 +26,10 @@ body{margin:0}
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1680,"height":800}}'>
 class Component extends DCLogic {
 renderVals() {
-const W = 160, H = 45;
+const W = 210, H = 45;
 const FG = { t: '#c9cdd9', d: '#8d93a8', a: '#5fd7ff', y: '#f2c56b', g: '#7fd18b', b: '#82aaff', r: '#ff8a94', m: '#c49bff', o: '#e0896b', k: '#11131a', L: '#3a3f52', f: '#565b6e', n1: '#8bd5ca', n2: '#f5bde6', n3: '#b7bdf8', n4: '#a6da95', n5: '#f5a97f', n6: '#91d7e3', n7: '#ee99a0', n8: '#c6a0f6', n9: '#e8d5a4' };
 const BG = { 0: '#15161e', 1: '#11121a', 2: '#1b1e29', 3: '#20243a', 4: '#262b40', 5: '#2a2e3d', A: '#5fd7ff', Y: '#3a3220', G: '#1d3a2a', B: '#20304f', R: '#3a1d24', M: '#2a2440', H1: '#8bd5ca', H2: '#f5bde6', H3: '#b7bdf8', H4: '#a6da95', H5: '#f5a97f', H6: '#91d7e3', H7: '#ee99a0', H8: '#c6a0f6', H9: '#e8d5a4', D1: '#33504c', E: '#1f2232' };
 const g = [];
@@ -71,7 +71,7 @@ const card = (x, y, w, h, o) => {
   n += put(n, y, ' ' + o.title + ' ', o.titleTone || 't', 'b');
   if (o.right) R(x + w - 3, y, ' ' + o.right + ' ', o.rightTone || 'd');
 };
-// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, × to close, a shadow under it.
+// BOX: what a menu, question or the palette is drawn in: raised, its title on the edge, a shadow under it.
 // Call backdrop(boxes) once, last, to dim what is behind every box.
 const BOXES = [];
 const box = (x, y, w, h, title, tone) => {
@@ -81,7 +81,7 @@ const box = (x, y, w, h, title, tone) => {
   put(x, y, '╭', c); hl(x + 1, y, w - 2, c); put(x + w - 1, y, '╮', c);
   vl(x, y + 1, h - 2, c); vl(x + w - 1, y + 1, h - 2, c);
   put(x, y + h - 1, '╰', c); hl(x + 1, y + h - 1, w - 2, c); put(x + w - 1, y + h - 1, '╯', c);
-  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E'); put(x + w - 4, y, ' × ', 'd', '', 'E');
+  put(x + 2, y, ' ' + title + ' ', 't', 'b', 'E');
   K(x, y, w, h, 'border-radius:7px;box-shadow:0 14px 34px 8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.45)');
 };
 const backdrop = () => { for (let i = imgs.length - 1; i >= 0; i--) { const [ix, iy, iw, ih] = imgs[i].r; const under = BOXES.filter((b) => i < b[4]); if (!under.length) continue; if (under.some(([bx, by, bw, bh]) => ix < bx + bw && ix + iw > bx && iy < by + bh && iy + ih > by)) imgs.splice(i, 1); else imgs[i].style += ';opacity:.35'; } for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { if (BOXES.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)) continue; const c = g[y][x]; c.fg = 'f'; if (/^(4|A|Y|B|M|G|R|3|5)$/.test(c.bg)) c.bg = '2'; if (c.c === '\uE0B6' || c.c === '\uE0B4') c.fg = '2'; } };
@@ -130,7 +130,9 @@ const mcBar = (group, current, right) => {
 
 // THE SIDEBAR: notifications first, gone when there are none, then every tab by state
 fill(0, 0, 34, 45, '1');
-T(1, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
+const navBtn = (x, ch, state) => { const bg = state === 'hover' ? '4' : '3'; put(x, 0, '\uE0B6', bg); put(x + 1, 0, ch, state === 'none' ? 'f' : 'a', 'b', bg); put(x + 2, 0, '\uE0B4', bg); };
+const mcBtn = (x, state, count) => { const bg = state === 'hover' ? '4' : state === 'open' ? 'A' : '3'; let n = put(x, 0, '\uE0B6', bg); n += put(x + n, 0, '⊞', state === 'open' ? 'k' : 'a', 'b', bg); if (count) n += put(x + n, 0, ' ' + count, state === 'open' ? 'k' : 'y', 'b', bg); put(x + n, 0, '\uE0B4', bg); return n + 1; };
+navBtn(1, '←'); navBtn(5, '→', 'none'); mcBtn(9, '', 3); T(15, 0, ['9 tabs', 'd']); R(32, 0, '/ filter', 'd');
 T(1, 2, ['NOTIFICATIONS', 'a', 'b']); R(32, 2, '5', 'a');
 const note = (y, glyph, gc, text, when) => { T(2, y, [glyph, gc], ' ', text); R(32, y, when, 'd'); };
 note(3, '✓', 'g', 'Landed 8e1f2a7', '1m');
@@ -155,11 +157,11 @@ tab(32, '○', 'd', 9, 'oncall watch', 'idle 14m');
 keys(1, 44, [['M-t', 'new'], ['M-j', 'jump'], ['M-a', 'next']]);
 vl(34, 0, 45);
 
-// MISSION CONTROL'S PRS VIEW: a board of columns, the selected PR's description beside it
+// MISSION CONTROL'S PRS VIEW: a board of columns, the selected PR's description beside it (under it while the view is under 140 wide)
 // MISSION CONTROL'S VIEWS IN THE SIDEBAR (board 64, the default; board 65 with "Keep the tabs sidebar in mission control" on):
 // while mission control is open the sidebar lists its groups and views, each saying what it would show; the view in front lit.
 // The view takes the whole height under one header line: its name, its group, and its facts at the right.
-const FACTS = { Tabs: ['3 need you', 'y'], Landing: ['1', 'm'], Autopilot: ['2 working', 'b'], Routines: ['next 9:00', 'd'], Reopen: ['5', 'd'], Map: ['14', 'd'], PRs: ['5 open', 'd'], Tickets: ['3', 'd'], CI: ['1 failing', 'r'], Calendar: ['next 3:00', 'd'], Reminders: ['1', 'y'], Slack: ['2 new', 'a'], 'Slack relay': ['on', 'g'], Inbox: ['4 unread', 'a'], Notifications: ['5', 'a'], Usage: ['$8.41', 'd'], Extras: ['1 of 7 on', 'd'] };
+const FACTS = { Tabs: ['3 need you', 'y'], Landing: ['6', 'd'], Autopilot: ['2 working', 'b'], Routines: ['next 9:00', 'd'], Reopen: ['5', 'd'], Map: ['14', 'd'], PRs: ['12', 'd'], Tickets: ['3', 'd'], CI: ['1 failing', 'r'], Calendar: ['next 3:00', 'd'], Reminders: ['1', 'y'], Slack: ['2 new', 'a'], 'Slack relay': ['on', 'g'], Inbox: ['4 unread', 'a'], Notifications: ['5', 'a'], Usage: ['$8.41', 'd'], Extras: ['1 of 7 on', 'd'] };
 const navBar = (group, current, right) => {
   const core = GROUPS.length < 4, need = core ? '1 needs you' : '3 need you';
   fill(0, 0, 34, H, '1'); vl(34, 0, H);
@@ -172,69 +174,79 @@ const navBar = (group, current, right) => {
     sy++;
   }
   keys(1, 44, [['j/k', 'view'], ['Enter', 'open'], ['Esc', 'tabs']]);
-  fill(35, 0, 125, 2, '0');
-  T(36, 0, [current, 't', 'b'], ['   ' + group, 'd']); if (right) R(158, 0, right, 'd');
-  hl(35, 1, 125);
+  fill(35, 0, W - 35, 2, '0');
+  T(36, 0, [current, 't', 'b'], ['   ' + group, 'd']); if (right) R(W - 2, 0, right, 'd');
+  hl(35, 1, W - 35);
 };
 
 // PRS BY THE WAY EACH LANDS: Merge queue becomes Landing, every PR on its way to merging whatever the way, each card saying
 // where it is in its repository's way; the chosen PR's pane names that way.
-navBar('Code', 'PRs', '7 open · 4 landing');
+navBar('Code', 'PRs');
 const clip = (s, n) => [...s].length > n ? [...s].slice(0, n - 1).join('').trimEnd() + '…' : s;
 const wrap2 = (s, n) => { const w = s.split(' '); let a = ''; let i = 0; while (i < w.length && (a + (a ? ' ' : '') + w[i]).length <= n) { a += (a ? ' ' : '') + w[i]; i++; } return [a, clip(w.slice(i).join(' '), n)]; };
 // A PR: the kit's card, its number on the edge and its checks' mark at the right; its title on two lines, then one line about it.
+const CW = 24;
 const pr = (x, y, num, check, title, meta, chosen) => {
-  const [l1, l2] = wrap2(title, 15);
-  card(x, y, 18, l2 ? 5 : 4, { title: '#' + num, titleTone: 'a', right: MARK[check][0], rightTone: MARK[check][1], chosen });
+  const [l1, l2] = wrap2(title, CW - 4);
+  card(x, y, CW, l2 ? 5 : 4, { title: '#' + num, titleTone: 'a', right: MARK[check][0], rightTone: MARK[check][1], chosen });
   put(x + 2, y + 1, l1, 't', chosen ? 'b' : ''); if (l2) put(x + 2, y + 2, l2, 't', chosen ? 'b' : '');
   T(x + 2, y + (l2 ? 3 : 2), ...meta);
+  return y + (l2 ? 5 : 4) + 1;
 };
-label(36, 3, 'In review', 'b', 1, 47); label(55, 3, 'Changes asked', 'r', 1, 70); label(74, 3, 'Approved', 'g', 1, 84); label(93, 3, 'Landing', 'm', 4, 102);
-pr(36, 5, 2031, 'passed', 'settings page layout', [['tab 3 · ', 'd'], [MARK.needs[0], MARK.needs[1]], [' waits', 'd']], true);
-pr(93, 10, 2040, 'working', 'calendar RSVP from the menu', [['train 3 · CI 6m', 'd']]);
-pr(55, 5, 2027, 'failed', 'sidebar header on short screens', [['Ben', 'd']]);
-pr(74, 5, 2019, 'passed', 'image cache', [['Ana, Sam', 'd']]);
-pr(93, 5, 2012, 'passed', 'alert routing', [['in mergebot', 'd']]);
-pr(93, 16, 219, 'working', 'tab colors', [['train 3 · CI 6m', 'd']]);
-pr(93, 21, 208, 'passed', 'billing page', [["GitHub's · 3rd", 'd']]);
-ruleV(112, 3, 40);
-// The chosen PR beside the board: the kit's pane.
-let py = pane(114, 3, 47, '#2031 Settings page layout', [["GitHub's merge queue · done once merged, cleaned up", 'd']]);
-label(114, py, 'Summary');
-T(114, py + 1, 'Lay the Settings view out in two columns, its');
-T(114, py + 2, 'categories on the left, options on the right,');
-T(114, py + 3, 'so a long list no longer scrolls off screen.');
-label(114, 12, 'How a change is saved');
+// The columns: Draft, In review, Changes asked, Approved, Landing; a column a card wide, with a gap.
+const colX = (i) => 35 + i * (CW + 1);
+const head = (i, name, tone, n) => label(colX(i), 3, name, tone, n, colX(i) + [...name].length + 1 + String(n).length);
+head(0, 'Draft', 'd', 1); head(1, 'In review', 'b', 1); head(2, 'Changes asked', 'r', 1); head(3, 'Approved', 'g', 1); head(4, 'Landing', 'm', 4);
+pr(colX(0), 5, 318, 'pending', 'undo in the notes sidebar', [['tab 8 · ', 'd'], [MARK.working[0], MARK.working[1]]]);
+pr(colX(1), 5, 2035, 'passed', 'help overlay keys', [['tab 3 · ', 'd'], [MARK.needs[0], MARK.needs[1]]]);
+pr(colX(2), 5, 2027, 'failed', 'sidebar header on short screens', [['Ben', 'd']]);
+pr(colX(3), 5, 2019, 'passed', 'image cache', [['Ana, Sam', 'd']]);
+let ly = 5;
+// Landing: Switchboard's queue's PRs by where they are in it (a train, next, a place in line), GitHub's queue's by its place.
+// Train 3 tests #2040 and #219, as Landing (193) and CI (196) show it; a card's fact line, its place and then its tab, is cut at the card's edge as the app cuts it.
+ly = pr(colX(4), ly, 2040, 'passed', 'calendar RSVP from the menu', [['train 3 · CI 6m · t…', 'd']]);
+ly = pr(colX(4), ly, 219, 'passed', 'tab colors', [['train 3 · CI 6m · t…', 'd']]);
+ly = pr(colX(4), ly, 2031, 'passed', 'settings page layout', [['next, train 4', 'd']], true);
+ly = pr(colX(4), ly, 208, 'passed', 'billing page', [["GitHub's · 3rd · ta…", 'd']]);
+// What left the board this week: the same cards, faint.
+headRule(35, 34, 125);
+label(35, 35, 'Merged this week', 'd', 4, 158);
+const gone = (x, id, title, when, who) => {
+  const [l1, l2] = wrap2(title, CW - 4);
+  card(x, 37, CW, l2 ? 5 : 4, { title: id, titleTone: 'f' });
+  put(x + 2, 38, l1, 'd'); if (l2) put(x + 2, 39, l2, 'd');
+  T(x + 2, l2 ? 40 : 39, [when + (who ? ' · ' + who : ''), 'f']);
+};
+gone(colX(0), '#2024', 'undo for a closed tab', '1d ago', 'Ana');
+gone(colX(1), '#2021', 'tips in the corner', '2d ago', 'you');
+gone(colX(2), '#2016', 'hover lights the row', '4d ago', 'Sam');
+gone(colX(3), '#2009', 'respawn keeps the PR', '6d ago', 'you');
+ruleV(160, 3, 40);
+// The chosen PR beside the board, the view being 140 wide or more: the kit's pane.
+// Its facts lead with the way it lands by and when it is done there, on one line cut to the pane.
+const py = pane(162, 3, 47, '#2031 Settings page layout', [["Switchboard's merge queue", 'm'], [' · done when its PR m…', 'd']]);
+label(162, py, 'Summary');
+T(162, py + 1, 'Lay the Settings view out in two columns, its');
+T(162, py + 2, 'categories on the left, options on the right,');
+T(162, py + 3, 'so a long list no longer scrolls off screen.');
+label(162, 12, 'How a change is saved');
 // The description's Mermaid block, drawn as the picture GitHub would render, not as box characters.
 const node = (x, w, text) => K(x, 14, w, 2, 'box-sizing:border-box;border:1.5px solid #5fd7ff;border-radius:7px;background:#1b1e29;color:#c9cdd9;display:flex;align-items:center;justify-content:center;font-size:12px', text);
 const arrow = (x, w) => { K(x, 14.95, w - 0.6, 0.1, 'background:#8d93a8'); K(x + w - 0.8, 14.7, 0.8, 0.6, 'width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:7px solid #8d93a8'); };
-node(114, 8, 'Enter'); arrow(122.5, 4); node(127, 15, 'settings.json'); arrow(142.5, 4); node(147, 11, 'apply');
-label(114, 18, 'Checks');
-T(114, 19, [MARK.passed[0], 'g'], ' Settings view fits a 30-row screen');
-T(114, 20, [MARK.passed[0], 'g'], ' Enter opens the option\'s choices');
-T(114, 21, [MARK.passed[0], 'g'], ' / filters by name and category');
-T(114, 22, [MARK.passed[0], 'g'], ' settings.json keeps only changed keys');
-label(114, 24, 'Screenshot');
+node(162, 8, 'Enter'); arrow(170.5, 4); node(175, 15, 'settings.json'); arrow(190.5, 4); node(195, 11, 'apply');
+label(162, 18, 'Checks');
+T(162, 19, [MARK.passed[0], 'g'], ' Settings view fits a 30-row screen');
+T(162, 20, [MARK.passed[0], 'g'], ' Enter opens the option\'s choices');
+T(162, 21, [MARK.passed[0], 'g'], ' / filters by name and category');
+T(162, 22, [MARK.passed[0], 'g'], ' settings.json keeps only changed keys');
+label(162, 24, 'Screenshot');
 // The PR's screenshot: the kit's picture, with what it shows drawn inside it.
-picture(114, 25, 45, 15.5, 'settings.png');
-K(115, 26.3, 13, 13.4, 'border-radius:3px;background:#1b1e29');
-[['Sidebar', 1], ['Mission control', 0], ['Notes', 0], ['Integrations', 0], ['Claude', 0]].forEach(([c, on], i) => K(115.6, 27 + i * 1.3, 11.8, 1, 'border-radius:2px;padding-left:4px;box-sizing:border-box;font-size:9.5px;line-height:17px;' + (on ? 'background:#262b40;color:#5fd7ff' : 'color:#8d93a8'), c));
-[['Condensed sidebar', 'off'], ['Notifications at the top', 'on'], ['Group headings in color', 'on'], ['Two-line tabs', 'on'], ['Key hints at the bottom', 'on'], ['Show the filter', 'on']].forEach(([o, v], i) => { K(129.5, 27 + i * 1.6, 22, 1, 'font-size:9.5px;line-height:17px;color:#c9cdd9', o); K(152.5, 27.15 + i * 1.6, 5, 0.7, 'border-radius:6px;font-size:8.5px;line-height:12px;text-align:center;' + (v === 'on' ? 'background:#1d3a2a;color:#7fd18b' : 'background:#2a2e3d;color:#8d93a8'), v); });
-// What left the board this week: the same cards, faint.
-headRule(36, 28, 74);
-label(36, 29, 'Merged this week', 'd', 4, 109);
-const gone = (x, id, title, when, who) => {
-  const [l1, l2] = wrap2(title, 15);
-  card(x, 31, 18, l2 ? 5 : 4, { title: id, titleTone: 'f' });
-  put(x + 2, 32, l1, 'd'); if (l2) put(x + 2, 33, l2, 'd');
-  T(x + 2, l2 ? 34 : 33, [when + (who ? ' · ' + who : ''), 'f']);
-};
-gone(36, '#2024', 'undo for a closed tab', '1d ago', 'Ana');
-gone(55, '#2021', 'tips in the corner', '2d ago', 'you');
-gone(74, '#2016', 'hover lights the row', '4d ago', 'Sam');
-gone(93, '#2009', 'respawn keeps the PR', '6d ago', 'you');
-rule(35, 43, 125);
-keys(36, 44, [['h/l', 'column'], ['j/k', 'card'], ['Enter', 'actions'], ['m', 'view actions'], ['/', 'filter']]);
+picture(162, 25, 45, 15.5, 'settings.png');
+K(163, 26.3, 13, 13.4, 'border-radius:3px;background:#1b1e29');
+[['Sidebar', 1], ['Mission control', 0], ['Notes', 0], ['Integrations', 0], ['Claude', 0]].forEach(([c, on], i) => K(163.6, 27 + i * 1.3, 11.8, 1, 'border-radius:2px;padding-left:4px;box-sizing:border-box;font-size:9.5px;line-height:17px;' + (on ? 'background:#262b40;color:#5fd7ff' : 'color:#8d93a8'), c));
+[['Condensed sidebar', 'off'], ['Notifications at the top', 'on'], ['Group headings in color', 'on'], ['Two-line tabs', 'on'], ['Key hints at the bottom', 'on'], ['Show the filter', 'on']].forEach(([o, v], i) => { K(177.5, 27 + i * 1.6, 22, 1, 'font-size:9.5px;line-height:17px;color:#c9cdd9', o); K(200.5, 27.15 + i * 1.6, 5, 0.7, 'border-radius:6px;font-size:8.5px;line-height:12px;text-align:center;' + (v === 'on' ? 'background:#1d3a2a;color:#7fd18b' : 'background:#2a2e3d;color:#8d93a8'), v); });
+rule(35, 43, W - 35);
+keys(36, 44, [['h/l', 'column'], ['j/k', 'move'], ['Enter', 'actions'], ['m', 'view actions'], ['J K', 'scroll'], ['C-w h l', 'panes'], ['C-M-S-h C-M-S-l', 'width'], ['tab', 'focus'], ['?', 'keys'], ['esc', 'close']]);
 
 // Lines and blocks are drawn to fill the cell, as Ghostty draws them, not taken from the font.
 const LINE = { '\uE0B6': ['cap', 'l'], '\uE0B4': ['cap', 'r'], '─': ['h', 1], '━': ['h', 2], '┄': ['hd'], '│': ['v'], '┆': ['vd'], '╭': ['arc', 'rb'], '┌': ['c', 'rb'], '╮': ['arc', 'lb'], '┐': ['c', 'lb'], '╰': ['arc', 'rt'], '└': ['c', 'rt'], '╯': ['arc', 'lt'], '┘': ['c', 'lt'], '█': ['f'], '▌': ['lh'], '▁': ['lo'], '┬': ['t', 'b'], '┴': ['t', 't'], '┼': ['x'] };

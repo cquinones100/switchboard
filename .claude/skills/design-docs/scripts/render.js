@@ -9,7 +9,7 @@
 // converters (gridshot.js for the terminal-grid boards, slack/preview.js for the static Slack phone boards, indexmeasure's for
 // the Index), since one expander covers the three shapes.
 //
-//   render.js <board.dc.html> <out.png> [width height]   draw one board (1280×800 unless given)
+//   render.js <board.dc.html> <out.png> [width height]   draw one board (its $preview's size, else 1280×800, unless given)
 //   render.js sync <sources dir> <docs/design dir>        check the boards' text, write every board's page and the README
 //   render.js made-up <range>                             run `switchboard leak-check <range>` and print what made-up.json
 //                                                         doesn't explain in docs/design (exit 2 when it couldn't look)
@@ -32,9 +32,28 @@ const CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' ht
 
 const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// The board's script element: its attributes by their exact names and its body, the opening tag read up to its own >
+// outside quotes, an HTML comment passed over, the body kept as written; the one whose type is text/x-dc or that has a
+// data-dc-script attribute. Read once a source: the preview size and the values both take it from here.
+const scripts = new Map();
+function boardScript(source) {
+  if (!scripts.has(source)) scripts.set(source, findScript(source));
+  return scripts.get(source);
+}
+function findScript(source) {
+  const attrsOf = (t) => { const out = {}; for (const m of t.matchAll(/\s([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) out[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? ''; return out; };
+  for (const m of source.matchAll(/<!--[\s\S]*?-->|<script(?=[\s>\/])((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>/gi)) {
+    if (m[0].startsWith('<!--')) continue;
+    const attrs = attrsOf(m[1]);
+    if (attrs.type === 'text/x-dc' || 'data-dc-script' in attrs) return { attrs, body: m[2] };
+  }
+  return null;
+}
+
 // The values a board's script gives its template: what `new Component().renderVals()` returns, or nothing for a static board.
 function renderValues(source) {
-  const script = source.match(/<script type="text\/x-dc"[^>]*>([\s\S]*?)<\/script>/);
+  const board = boardScript(source);
+  const script = board && [null, board.body];
   if (!script || !/renderVals\s*\(/.test(script[1])) return {};
   const context = vm.createContext(Object.create(null));
   vm.runInContext('class DCLogic { constructor() { this.props = {}; this.state = {}; } }', context);
@@ -467,7 +486,22 @@ if (require.main !== module) {
 else if (first === '--print-chrome-args') console.log(SWITCHES.join('\n'));
 else if (first === 'sync' && second && third) sync(second, third);
 else if (first === 'made-up' && second) madeUp(second);
-else if (first && second) draw(toHtml(fs.readFileSync(first, 'utf8')), second, Number(third) || 1280, Number(fourth) || 800);
+else if (first && second) {
+  const source = fs.readFileSync(first, 'utf8');
+  // The board's own size, as its $preview declares it, unless one is given: read from the data-props of the board's
+  // script element (boardScript), its numeric and common named entities decoded.
+  const board = boardScript(source);
+  const props = board && 'data-props' in board.attrs ? board.attrs['data-props'] : null;
+  // A reference past Unicode, or to a surrogate or nothing, is the replacement character, as HTML reads it.
+  const codePoint = (n) => (n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '\ufffd');
+  const named = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&', dollar: '$' };
+  const decode = (t) => t.replace(/&(#x[0-9a-f]+|#[0-9]+);?|&([a-z]+);/gi, (all, num, name) => num ? codePoint(/^#x/i.test(num) ? parseInt(num.slice(2), 16) : parseInt(num.slice(1), 10)) : (named[name.toLowerCase()] ?? all));
+  let own = {};
+  try { own = (props !== null && JSON.parse(decode(props)).$preview) || {}; } catch { own = {}; }
+  // A size is used only when it is a whole number of pixels.
+  const size = (v) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0);
+  draw(toHtml(source), second, Number(third) || size(own.width) || 1280, Number(fourth) || size(own.height) || 800);
+}
 else {
   console.error('usage: render.js <board.dc.html> <out.png> [width height] | render.js sync <project dir> <docs dir> | render.js made-up <range> | render.js --self-test | render.js --print-chrome-args');
   process.exit(64);

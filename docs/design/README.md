@@ -18,9 +18,9 @@ The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a scre
 A tab and what it shows in Claude's place.
 
 - [1. The workspace: the sidebar with notifications, the tab in focus and its views](https://cquinones100.github.io/switchboard/design/1.html)
-- [75. A pinned tab (M-f): first in Needs you, the flag ⚑ in place of its state's mark](https://cquinones100.github.io/switchboard/design/75.html)
+- [75. A flagged tab (M-f): under Flagged, after Needs you, the flag ⚑ in place of its state's mark](https://cquinones100.github.io/switchboard/design/75.html)
 - [2. M-a: straight to what needs you, answered in Claude's own dialog](https://cquinones100.github.io/switchboard/design/2.html)
-- [4. M-\\: two tabs side by side](https://cquinones100.github.io/switchboard/design/4.html)
+- [4. Two tabs side by side, as M-\\ drew them before the app took the binding out](https://cquinones100.github.io/switchboard/design/4.html)
 - [6. A tab's history](https://cquinones100.github.io/switchboard/design/6.html)
 - [12. M-d: the diff in Claude's place](https://cquinones100.github.io/switchboard/design/12.html)
 - [13. M-v: the PR in Claude's place](https://cquinones100.github.io/switchboard/design/13.html)
@@ -41,7 +41,7 @@ The tabs and where each piece of work stands.
 - [3. M-Space: mission control's Tabs: what each tab asks, is doing or did, rather than its screen; a finished tab, loops and reminders too](https://cquinones100.github.io/switchboard/design/3.html)
 - [79. A tab waiting for a slot of the queue for heavy work: ◌ in its sidebar row and its card, its place in line](https://cquinones100.github.io/switchboard/design/79.html)
 - [5. Landing as a pipeline](https://cquinones100.github.io/switchboard/design/5.html)
-- [16. Autopilot as a kanban board](https://cquinones100.github.io/switchboard/design/16.html)
+- [16. Autopilot as a kanban board, replaced by one naming how its repository lands (194)](https://cquinones100.github.io/switchboard/design/16.html)
 - [29. Routines: a prompt of yours on a schedule, run headless with the tools it allows, opening no tab; a run that needed another tool failed](https://cquinones100.github.io/switchboard/design/29.html)
 - [30. A new routine: its name, directory, schedule, allowed tools and prompt in one box](https://cquinones100.github.io/switchboard/design/30.html)
 - [76. Enter on a routine whose run failed for a tool: allow it and run again, open its session in a tab, or edit it](https://cquinones100.github.io/switchboard/design/76.html)
@@ -56,9 +56,9 @@ The tabs and where each piece of work stands.
 
 PRs, tickets and CI.
 
-- [10. PRs as a board, the description beside it](https://cquinones100.github.io/switchboard/design/10.html)
+- [10. PRs as a board, the description beside it, replaced by Landing in the board (195)](https://cquinones100.github.io/switchboard/design/10.html)
 - [19. Tickets as a board, the ticket beside it](https://cquinones100.github.io/switchboard/design/19.html)
-- [20. CI: every run, failures first](https://cquinones100.github.io/switchboard/design/20.html)
+- [20. CI: every run, failures first, replaced by what each run means for landing (196)](https://cquinones100.github.io/switchboard/design/20.html)
 
 ## Mission control · day
 
@@ -69,7 +69,7 @@ The calendar, reminders, Slack and what came in.
 - [21. Slack: what is new for you, by section as Slack's sidebar lists them; the section one row per thread, the chosen thread whole beside it](https://cquinones100.github.io/switchboard/design/21.html)
 - [53. Slack relay: which messages reach you, and where](https://cquinones100.github.io/switchboard/design/53.html)
 - [22. Inbox: Linear's notifications](https://cquinones100.github.io/switchboard/design/22.html)
-- [23. Notifications: the sidebar's, whole](https://cquinones100.github.io/switchboard/design/23.html)
+- [23. Notifications: the sidebar's, whole, replaced by notifications by source (115)](https://cquinones100.github.io/switchboard/design/23.html)
 - [11. Several views at once](https://cquinones100.github.io/switchboard/design/11.html)
 
 ## Mission control · system
@@ -116,11 +116,11 @@ Items, the tabs working them and their plans.
 
 The dialogs the views open, each over its view.
 
-- [31. M-j: the tab picker, and M-\\ picking the tab to show beside](https://cquinones100.github.io/switchboard/design/31.html)
+- [31. M-j: mission control opened as a picker on the Work map, a row per open tab](https://cquinones100.github.io/switchboard/design/31.html)
 - [32. Several views at once, from any view's m menu: which views, their order and layout](https://cquinones100.github.io/switchboard/design/32.html)
 - [33. Finding a key, from the Keys view's m menu: press it to find its binding](https://cquinones100.github.io/switchboard/design/33.html)
 - [34. Setting or changing a tab's reminder: when, typed or picked, and what for](https://cquinones100.github.io/switchboard/design/34.html)
-- [35. Autopilot's settings: one list moved with ↑↓, a pause button, what the chosen row does said once, changes applied as made](https://cquinones100.github.io/switchboard/design/35.html)
+- [35. Autopilot's settings: a form moved with Tab, what each row does said under or beside it, saved with M-↵ beside Pause, Stop and More…](https://cquinones100.github.io/switchboard/design/35.html)
 - [36. Working on a note's item: its repository, the branch it lands on, or autopilot's queue](https://cquinones100.github.io/switchboard/design/36.html)
 - [54. Enter in any mission control view: the chosen item's actions in a menu, here a calendar event's](https://cquinones100.github.io/switchboard/design/54.html)
 - [55. m in any mission control view: the view's own actions in a menu, here Calendar's](https://cquinones100.github.io/switchboard/design/55.html)
@@ -185,12 +185,12 @@ The relay's DM, threads and Home tab.
 - [111. Beside a lone pane, a box about the tab (here M-u's links picker) drawn as a pane: the spare columns' full height, a header line naming it and the tab, the rule at the pane's edge its only border, no shadow; M-p, M-F and the pickers stay in the middle](https://cquinones100.github.io/switchboard/design/111.html)
 - [112. A notification while the links picker is beside a lone pane: raised in the middle of the whole screen with its shadow, as every message, question and notification is; the pane beside dims and keeps its place](https://cquinones100.github.io/switchboard/design/112.html)
 
-## Proposal: autopilot's blocked column
+## Autopilot's blocked column
 
 - [113. Autopilot's Blocked column: an item held by an After: line on an open item stands between Next and Working, its card naming each item it waits on, the mark of where that one stands and its tab's number; drawn only while any is blocked](https://cquinones100.github.io/switchboard/design/113.html)
 - [114. Enter on a blocked card: a choice per item it waits on leads its menu, going to the tab working it or, with none, opening its plan](https://cquinones100.github.io/switchboard/design/114.html)
 
-## Proposal: notifications by source
+## Notifications by source
 
 - [115. Notifications by where they come from: a heading per source (its view, else its app) with its count, the sources ordered by their newest; a source of more than 5 split by channel, repository, tab or routine; a folded source its heading alone; the headings in the keycaps' place](https://cquinones100.github.io/switchboard/design/115.html)
 - [116. Enter on a source's heading: fold it, or dismiss every notification of it the sidebar shows, after asking](https://cquinones100.github.io/switchboard/design/116.html)
@@ -262,15 +262,15 @@ The relay's DM, threads and Home tab.
 
 ## The diff for understanding as built
 
-- [146. As built (for review): the Story view, its row of buttons at the top with ← → (H L) for back and forward, the Story / Map / Files switch, What runs always over the column, side-by-side hunks; the outline not greyed while the column has the keys](https://cquinones100.github.io/switchboard/design/146.html)
-- [147. As built: the Map back as a third view, switched to from the Story view on the same chapter and page](https://cquinones100.github.io/switchboard/design/147.html)
-- [148. As built: the Files view, its list at full strength while the diff has the keys](https://cquinones100.github.io/switchboard/design/148.html)
+- [146. The Story view as it was, replaced by the diff in one view (204): its row of buttons at the top with ← → (H L) for back and forward, the Story / Map / Files switch, What runs always over the column, side-by-side hunks; the outline not greyed while the column has the keys](https://cquinones100.github.io/switchboard/design/146.html)
+- [147. The Map view as it was, replaced by the diff in one view (204): a third view, switched to from the Story view on the same chapter and page](https://cquinones100.github.io/switchboard/design/147.html)
+- [148. The Files view as it was, replaced by the Diff view (204): its list at full strength while the diff has the keys](https://cquinones100.github.io/switchboard/design/148.html)
 
 ## Proposal: how it gets there, how and why
 
 - [149. How it gets there says how and why: under each step's title a How naming the code that does the work and in what order, and a Why of one clause on the problem it fixes; the pages that only test folded into one Tested line](https://cquinones100.github.io/switchboard/design/149.html)
 
-## Proposal: notes' toolbar from the kit
+## Notes' toolbar from the kit
 
 - [157. Notes' toolbar drawn with the kit's button, on the dark and light themes: at rest, under the mouse, lit while the cursor is in that style (bold, two styles, a heading) or while what it opens is in front (⋯), and faint while read-only](https://cquinones100.github.io/switchboard/design/157.html)
 
@@ -282,7 +282,7 @@ The relay's DM, threads and Home tab.
 - [162. Zoomed in to Code on step 2: its notes open (decided, instead of what, what to watch), every hunk of the step side by side with its margin notes on rows of their own, and the test the example comes from, edited: its case lit on both sides, the old line beside each lit new one and the deleted statement inside the case lit too, the cases outside it dim; an added test lights only its new side](https://cquinones100.github.io/switchboard/design/162.html)
 - [163. The opening slide when no test in the change gives an example: it says so rather than make one up, and the flow shows its steps without values](https://cquinones100.github.io/switchboard/design/163.html)
 
-## Proposal: the diff in one view
+## The diff in one view
 
 - [204. The diff in one view, opened: the case for the change (the problem today, before and after for the person using it, the plan as the change's one figure, a box a chapter, the example's values on its arrows, why, instead of what, what to watch) over its first chapter, the figure shrunk to a strip under its title with the chapter lit, every hunk counted in the totals and the outline, Also changed and Tests last, t jumping to a hunk's test, generated files named as left out; Story or Diff the only switch](https://cquinones100.github.io/switchboard/design/204.html)
 
@@ -373,14 +373,14 @@ The relay's DM, threads and Home tab.
 - [189. A tab's own views on the phone: a swipe left from a channel's right edge opens a full-screen panel on the first the tab has of its PR, its ticket and its note (the note only while phone_tab_note is on, off by default), each read only as the computer's view draws it; ‹ goes to the list of views, which gains the tab's section above mission control's](https://cquinones100.github.io/switchboard/design/189.html)
 - [190. The list of views with a tab's section: a tab with none of PR, ticket or note says so; from the drawer, with no tab in front, mission control's views alone; a tab's section lists only what it has](https://cquinones100.github.io/switchboard/design/190.html)
 
-## Proposal: one way to land per repository
+## One way to land per repository
 
-- [191. After: how each repository lands, in Settings' Repositories: one way each, its check that the way is set up, when a tab there is done, and a repository with none set landing nothing until you choose (today: repos.json's landing, guessed when unset, and the global Land PRs through Switchboard's merge queue)](https://cquinones100.github.io/switchboard/design/191.html)
-- [192. After: choosing how a repository lands: Switchboard's merge queue, GitHub's merge queue, GitHub's auto-merge, straight to main or a merge service, the one set marked; what the chosen way does, when a tab is done, what it never does and what it needs; what is landing finishes the old way](https://cquinones100.github.io/switchboard/design/192.html)
-- [193. After: Landing, a section per repository by its one way, the header naming the way and when a tab there is done, that way's steps as columns, every way ending in landed and cleaned up (today: board 5, straight on main or through a PR)](https://cquinones100.github.io/switchboard/design/193.html)
-- [194. After: Autopilot naming how its repository lands, a Landing card where it is in that way, Landed the PRs merged and cleaned up, the chosen card saying when it is done (today: board 16)](https://cquinones100.github.io/switchboard/design/194.html)
-- [195. After: PRs, Merge queue become Landing, each card saying where it is in its repository's way (a train, GitHub's queue, the service), the pane naming the way (today: board 10)](https://cquinones100.github.io/switchboard/design/195.html)
-- [196. After: CI saying what each run means for landing in its repository's way, a train of Switchboard's merge queue listed by the PRs it tests (today: board 20)](https://cquinones100.github.io/switchboard/design/196.html)
+- [191. How each repository lands, in Settings' Repositories: one way each, its check that the way is set up, when a tab there is done, and a repository with none set landing nothing until you choose](https://cquinones100.github.io/switchboard/design/191.html)
+- [192. Choosing how a repository lands: Switchboard's merge queue, GitHub's merge queue, GitHub's auto-merge or a merge service, each through a PR, the one set marked; what the chosen way does, when a tab is done, what it never does and what it needs; what is landing finishes the old way](https://cquinones100.github.io/switchboard/design/192.html)
+- [193. Landing, a section per repository and landing way, a way set before staying while its PRs are still in its queue, the header naming the way and when a tab there is done, that way's steps as columns, every way ending in landed and cleaned up](https://cquinones100.github.io/switchboard/design/193.html)
+- [194. Autopilot naming how its repository lands, a Landing card where it is in that way, Landed the PRs merged and cleaned up, the chosen card saying when it is done](https://cquinones100.github.io/switchboard/design/194.html)
+- [195. PRs, Merge queue become Landing, each card saying where it is in its repository's queue (a train of Switchboard's, a place in GitHub's), the pane naming the way](https://cquinones100.github.io/switchboard/design/195.html)
+- [196. CI saying what each run means for landing in its repository's way, a train of Switchboard's merge queue listed by the PRs it tests](https://cquinones100.github.io/switchboard/design/196.html)
 
 ## Proposal: autopilot on the phone
 
@@ -392,7 +392,7 @@ The relay's DM, threads and Home tab.
 
 - [201. Option A: what stopped, on the sidebar's top line: after the tab count and the ☕ a red ● and how many stopped, in place of / filter; drawn here under the mouse, the line after the buttons naming them joined by commas, cut to fit; a click opens board 203; nothing while all is well](https://cquinones100.github.io/switchboard/design/201.html)
 - [202. Option A with the sidebar hidden: the red ● and the problems at the right end of the tab header's first line, in place of the M-a hint, cut to fit](https://cquinones100.github.io/switchboard/design/202.html)
-- [203. Option A's Health box, from a click on the mark, the palette or its Tab stop: one row per problem, as the mark says it, and where to look; the row under the mouse lit, × and Esc to close](https://cquinones100.github.io/switchboard/design/203.html)
+- [203. Option A's Health box, from a click on the mark, the palette or its Tab stop: one row per problem, as the mark says it, and where to look; the row under the mouse lit, Esc to close](https://cquinones100.github.io/switchboard/design/203.html)
 
 ## Other boards
 
