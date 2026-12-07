@@ -947,7 +947,9 @@ impl Mission {
         };
         let was = self.side_top().min(last);
         let to = was.saturating_add_signed(lines).min(last);
-        if to == was {
+        let stale =
+            matches!(&self.side, Some((v, i, top)) if *v == self.view && *i == id && *top != to);
+        if to == was && !stale {
             return false;
         }
         self.side = Some((self.view, id, to));

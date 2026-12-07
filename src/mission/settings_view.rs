@@ -756,29 +756,38 @@ pub fn board(
         let (stop, row) = (Stop::Row(r as isize), at as i32 - skip as i32);
         hits.push(page::mark(y, Paged::Stop { stop, row }));
     }
-    // A step past the category's ends goes on to the next one's first
-    // option, laid after its last line, or the one before's last, before
-    // its first.
+    // A step past the category's ends goes on to the next category's
+    // options, laid after its last line at their own heights, or the one
+    // before's, laid above its first.
     if searching.is_none()
         && let Some(h) = front
     {
+        let height = |i: usize| option_lines(&items[i], i, false, w, m).len() as i32;
         let end = (h + 1..items.len()).find(|&i| views::is_header(&items[i]));
-        if let Some(next) = end.and_then(|n| first_row(items, n)) {
-            let row = body_lines_len as i32 - skip as i32;
+        let mut row = body_lines_len as i32 - skip as i32;
+        for i in end.map_or(0..0, |n| n + 1..items.len()) {
+            if views::is_header(&items[i]) {
+                break;
+            }
             hits.push(page::mark(
                 y,
                 Paged::Stop {
-                    stop: Stop::Row(next as isize),
+                    stop: Stop::Row(i as isize),
                     row,
                 },
             ));
+            row += height(i);
         }
-        if let Some(before) = h.checked_sub(1).filter(|b| !views::is_header(&items[*b])) {
-            let row = -(skip as i32) - 1;
+        let mut row = -(skip as i32);
+        for i in (0..h).rev() {
+            if views::is_header(&items[i]) {
+                break;
+            }
+            row -= height(i);
             hits.push(page::mark(
                 y,
                 Paged::Stop {
-                    stop: Stop::Row(before as isize),
+                    stop: Stop::Row(i as isize),
                     row,
                 },
             ));
