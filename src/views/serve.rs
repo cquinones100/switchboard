@@ -374,7 +374,8 @@ impl Views {
                 }
             }
         };
-        if let Some(tab) = ctx.pane_tab(pane)
+        if crate::diff::in_place::is_view_mark(mark)
+            && let Some(tab) = ctx.pane_tab(pane)
             && let Some(opened) = ctx.take_side_panel(tab, &tool, command.clone(), None)
         {
             return match opened {
@@ -1282,10 +1283,9 @@ impl Views {
     /// The PR view's "See the failing checks": the branch's failing checks
     /// in a pane beside the view, as pr-ready.sh opened them.
     fn failing_checks(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
+        let Some((pane, _, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = Self::work_dir(ctx, tab, pane, dir);
         let dir = dir.to_string_lossy().into_owned();
         self.open_beside(
             ctx,

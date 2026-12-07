@@ -57,6 +57,9 @@ pub const PARKED_PANE: &str = "@parked_pane";
 pub const IN_PLACE: &str = "@in_place";
 /// A pane waiting while a tool stands in for it.
 pub const PANE_PARKED: &str = "@pane_parked";
+/// The process a tool's pane was started with, so a program a respawn put
+/// in its place isn't taken for the tool.
+const IN_PLACE_PID: &str = "@in_place_pid";
 /// The fewest spare columns beside a narrow lone pane a tool opens in
 /// rather than in the pane's place, as a lone pane gets no fewer.
 pub const BESIDE_LEAST: u16 = crate::mux::layout::LONE_LEAST;
@@ -94,18 +97,6 @@ fn share_percent(value: &serde_json::Value) -> Option<u32> {
     u32::try_from(percent.min(100)).ok()
 }
 
-/// Whether a pane's own program is a shell running no script: what a
-/// respawn with no command starts. A script's interpreter (a Mac names a
-/// script after it) is given the script, so a view that is one still counts.
-fn bare_shell(pane: &crate::mux::pane::Pane) -> bool {
-    use crate::mux::procinfo::{args_of, command_of};
-    let Some(pid) = pane.pid() else {
-        return false;
-    };
-    command_of(pid).is_some_and(|command| crate::ui::serve::is_shell(&command))
-        && args_of(pid).is_none_or(|args| args.iter().skip(1).all(|a| a.starts_with('-')))
-}
-
 /// `pane` in `layout`, placed in `spread`, made `keep` columns wide by
 /// moving its right edge.
 fn widen_to(layout: &mut Layout, spread: Rect, pane: PaneId, keep: u16) {
@@ -118,6 +109,11 @@ fn widen_to(layout: &mut Layout, spread: Rect, pane: PaneId, keep: u16) {
         };
         layout.resize(spread, pane, dir, cells);
     }
+}
+
+/// Whether `mark` is a view's that takes the side panel (`take_side_panel`).
+pub fn is_view_mark(mark: &str) -> bool {
+    VIEW_MARKS.contains(&mark)
 }
 
 /// The marks of the views that open beside a narrow lone pane.
@@ -220,6 +216,9 @@ impl Server {
         if let Some(slot) = self.panes.get_mut(&made) {
             slot.opts.insert(PARKED_PANE.into(), pane.to_string());
             slot.opts.insert(IN_PLACE.into(), tool.into());
+            if let Some(pid) = slot.pane.pid() {
+                slot.opts.insert(IN_PLACE_PID.into(), pid.to_string());
+            }
         }
         if beside.is_none()
             && let Some(slot) = self.panes.get_mut(&pane)
@@ -294,18 +293,23 @@ impl Server {
         Some((lone, width))
     }
 
-    /// Whether a pane is a view: marked as one, or a tool standing in for a
-    /// pane, while the program it runs now is still that (not a shell a
-    /// respawn left in its place, nor Claude).
+    /// Whether a pane is a view: marked as one (a mark a respawn or a
+    /// restart takes off with the program, `respawn::PROGRAM_MARKS`), or a
+    /// tool standing in for a pane while it runs the program it was started
+    /// with (`@in_place_pid`), not one a respawn put in its place.
     pub fn runs_view(&self, pane: PaneId) -> bool {
         let Some(slot) = self.panes.get(&pane) else {
             return false;
         };
         let marked = VIEW_MARKS
             .iter()
-            .any(|m| slot.opts.get(*m).is_some_and(|v| v == "1"))
-            || slot.opts.contains_key(IN_PLACE);
-        marked && !bare_shell(&slot.pane) && !crate::agent::sessions::named_like_claude(&slot.pane)
+            .any(|m| slot.opts.get(*m).is_some_and(|v| v == "1"));
+        let tool = slot.opts.contains_key(IN_PLACE)
+            && slot
+                .opts
+                .get(IN_PLACE_PID)
+                .is_none_or(|pid| slot.pane.pid().is_some_and(|now| now.to_string() == *pid));
+        marked || tool
     }
 
     /// Whether a pane is a tab's work pane: one running Claude or a shell.
@@ -353,7 +357,7 @@ impl Server {
             for _ in 0..self.panes.len() {
                 match self.parked_of(behind) {
                     Some(p) if p == *lone || panes.contains(&p) => break,
-                    Some(p) if self.runs_view(p) => {
+                    Some(p) if self.runs_view(p) && self.panes[&p].tab == tab_id => {
                         views.push(p);
                         behind = p;
                     }
@@ -379,13 +383,15 @@ impl Server {
         let placed = tab.layout.place(spread).panes;
         let (_, at) = placed.iter().find(|(p, _)| p == lone)?;
         let at_left = at.x == spread.x && at.height == spread.height;
-        if !at_left || spread.width.saturating_sub(at.width + 1) < BESIDE_LEAST {
+        if !at_left {
             return None;
         }
         // The diff and lazygit narrow the pane to their share
         // (`beside_width`), so with one of them closed the pane goes back
-        // to its cap, as it would have been beside any other view.
-        let took_a_share = front.iter().any(|p| {
+        // to its cap, as it would have been beside any other view; so does
+        // a pane that would leave a view too few columns (beside a split).
+        let too_wide = spread.width.saturating_sub(at.width + 1) < BESIDE_LEAST;
+        let took_a_share = views.iter().any(|p| {
             self.panes.get(p).is_some_and(|s| {
                 s.opts.get(IN_PLACE).is_some_and(|tool| {
                     tool == crate::diff::serve::TOOL || tool == crate::diff::serve::LAZYGIT
@@ -394,7 +400,11 @@ impl Server {
         });
         Some(Beside {
             lone: *lone,
-            width: if took_a_share { alone.width } else { at.width },
+            width: if took_a_share || too_wide {
+                alone.width
+            } else {
+                at.width
+            },
             views,
         })
     }
