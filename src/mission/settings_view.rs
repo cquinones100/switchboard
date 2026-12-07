@@ -736,6 +736,7 @@ pub fn board(
         .rposition(|l| l.row.is_some() && l.row == cursor)
         .map_or(0, |e| e + 1);
     let skip = chosen_end.saturating_sub(room);
+    let body_lines_len = body_lines.len();
     // C-d and C-u page the options by the rows they have and where each
     // was laid out, those scrolled past included.
     let y = top + head_lines;
@@ -754,6 +755,34 @@ pub fn board(
     for (at, r) in starts.filter(|(_, r)| seen.insert(*r)) {
         let (stop, row) = (Stop::Row(r as isize), at as i32 - skip as i32);
         hits.push(page::mark(y, Paged::Stop { stop, row }));
+    }
+    // A step past the category's ends goes on to the next one's first
+    // option, laid after its last line, or the one before's last, before
+    // its first.
+    if searching.is_none()
+        && let Some(h) = front
+    {
+        let end = (h + 1..items.len()).find(|&i| views::is_header(&items[i]));
+        if let Some(next) = end.and_then(|n| first_row(items, n)) {
+            let row = body_lines_len as i32 - skip as i32;
+            hits.push(page::mark(
+                y,
+                Paged::Stop {
+                    stop: Stop::Row(next as isize),
+                    row,
+                },
+            ));
+        }
+        if let Some(before) = h.checked_sub(1).filter(|b| !views::is_header(&items[*b])) {
+            let row = -(skip as i32) - 1;
+            hits.push(page::mark(
+                y,
+                Paged::Stop {
+                    stop: Stop::Row(before as isize),
+                    row,
+                },
+            ));
+        }
     }
     pane.extend(body_lines.into_iter().skip(skip).take(room));
 

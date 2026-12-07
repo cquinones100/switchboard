@@ -85,6 +85,30 @@ pub fn mark_lines(
     }
 }
 
+/// The marks of a list drawn with `rows` from row `y`, its rows
+/// `heights` rows tall each, from row `first` shown.
+pub fn mark_heights(
+    hits: &mut Vec<HitBox>,
+    y: usize,
+    rows: usize,
+    heights: &[usize],
+    first: usize,
+) {
+    hits.push(mark(
+        y,
+        Paged::Rows {
+            panel: false,
+            rows: rows as u16,
+        },
+    ));
+    let mut row = -(heights[..first.min(heights.len())].iter().sum::<usize>() as i32);
+    for (i, h) in heights.iter().enumerate() {
+        let stop = Stop::Row(i as isize);
+        hits.push(mark(y, Paged::Stop { stop, row }));
+        row += *h as i32;
+    }
+}
+
 /// C-d (`dir` 1) and C-u (-1). A detail drawn in the list's place,
 /// whatever pane has the focus, or the pane beside with the focus scrolls
 /// half the rows the last draw gave it; a list or a panel takes its own
@@ -216,7 +240,8 @@ fn height(m: &Mission, panel: bool) -> usize {
         // description), and takes the rows from it on.
         let side = m.hits.iter().filter(|h| matches!(h.spot, Spot::Side(_)));
         return match side.map(|h| h.y).min() {
-            Some(under) if under > y => rows.min(under - y),
+            // Less the rule over it.
+            Some(under) if under > y => rows.min((under - y).saturating_sub(1)),
             _ => rows,
         }
         .into();

@@ -716,19 +716,7 @@ pub(crate) fn list(
     // C-d and C-u page by the rows the list has and where each row was
     // laid out, a match's lines under its row included.
     let y = top_row + lines.len();
-    hits.push(page::mark(
-        y,
-        Paged::Rows {
-            panel: false,
-            rows: room as u16,
-        },
-    ));
-    let mut row = -(heights[..first].iter().sum::<usize>() as i32);
-    for (i, h) in heights.iter().enumerate() {
-        let stop = Stop::Row(i as isize);
-        hits.push(page::mark(y, Paged::Stop { stop, row }));
-        row += *h as i32;
-    }
+    page::mark_heights(hits, y, room, &heights, first);
     // The scroll bar counts rows, so it shows what the matching lines push
     // out of sight.
     let total_rows: usize = heights.iter().sum();

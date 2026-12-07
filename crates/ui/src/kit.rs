@@ -1416,9 +1416,13 @@ pub fn board(
     // The columns past the sides, which a step can reach, from their top.
     let hidden = |c: &usize| *c < start || *c >= start + shown.len();
     for (c, column) in columns.iter().enumerate().filter(|(c, _)| hidden(c)) {
+        // As wide as it would be shown, less a scroll bar's column.
+        let n = column.cards.len();
+        let all = column.cards.iter().map(|c| c.height(col_w)).sum::<usize>() + n.saturating_sub(1);
+        let w = col_w - usize::from(bars && col_w > 2 && all > card_rows);
         let tops = column.cards.iter().scan(0, |y, card| {
             let at = *y;
-            *y += card.height(col_w) as i32 + 1;
+            *y += card.height(w) as i32 + 1;
             Some(at)
         });
         out.laid

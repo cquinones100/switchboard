@@ -1073,6 +1073,9 @@ pub fn board(
     while first < cursor && heights[first..=cursor].iter().sum::<usize>() > room {
         first += 1;
     }
+    // C-d and C-u page by where each row was laid out.
+    let y = lines.len();
+    crate::mission::page::mark_heights(hits, y, room, &heights, first);
     let full = cols;
     let mut used = 0;
     for (index, item) in items.iter().enumerate().skip(first) {
