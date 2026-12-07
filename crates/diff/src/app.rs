@@ -1627,8 +1627,10 @@ impl App {
         self.cover = None;
         self.ready();
         self.enter_story();
-        // Haiku's order is for a diff with no story told.
+        // Haiku's order is for a diff with no story told: not asked again
+        // on a refresh while this one is shown.
         self.smart = Default::default();
+        self.asked_order = false;
         self.sort();
         if !self.moved {
             self.pick_first();
