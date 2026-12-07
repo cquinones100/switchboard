@@ -578,7 +578,7 @@ impl Overlay for WorkItemBox {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         if self.form.drawn.is_none() {
             return Step::Same;
         }
@@ -592,12 +592,12 @@ impl Overlay for WorkItemBox {
                 self.repo_top = self.repo_top.saturating_sub(1);
                 Step::Redraw
             }
-            Gesture::Click if look.mouse => match part {
+            Gesture::Click => match part {
                 Some(p) => self.press(p),
                 None if hit == Hit::Outside => Step::Close(Outcome::Dismissed),
                 None => Step::Same,
             },
-            Gesture::Move if look.hover => self.form.hover_on(part),
+            Gesture::Move => self.form.hover_on(part),
             _ => Step::Same,
         }
     }

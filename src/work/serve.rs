@@ -703,12 +703,8 @@ impl StartWork {
         if let Some(tab) = self.tab_at_end(ctx, client, dir, command, Opened::Front) {
             self.front(ctx, client, &[tab]);
             // Then what to call it, as new-tab.zsh ended in tab-name.zsh.
-            if settings::is_on(Key::NAME_NEW_TABS) {
-                let dir = dir.to_path_buf();
-                ctx.with(|e: &mut crate::extras::Extras, ctx| {
-                    e.ask_tab_name(ctx, client, tab, dir)
-                });
-            }
+            let dir = dir.to_path_buf();
+            ctx.with(|e: &mut crate::extras::Extras, ctx| e.ask_tab_name(ctx, client, tab, dir));
         }
     }
 
@@ -1386,16 +1382,12 @@ impl StartWork {
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
                 let all = crate::tickets::notes::items(&text);
                 let items = crate::tickets::notes::unclaimed(&at, &name, &text);
-                // Each item whole, for the list's lower half, with the
-                // wt_item_preview setting (wtn-open.zsh's `item`).
-                let wholes: Vec<String> = if settings::is_on(Key::WT_ITEM_PREVIEW) {
-                    items
-                        .iter()
-                        .map(|i| crate::tickets::notes::item_text(&text, i.line))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                // Each item whole, for the list's lower half (wtn-open.zsh's
+                // `item`).
+                let wholes: Vec<String> = items
+                    .iter()
+                    .map(|i| crate::tickets::notes::item_text(&text, i.line))
+                    .collect();
                 (all.is_empty(), items, wholes, note_key(&text, &name))
             },
             move |server, client, (none, items, wholes, key)| {

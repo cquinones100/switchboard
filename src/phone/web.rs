@@ -1072,16 +1072,8 @@ async fn tab_view(
 
 /// The places a tab can be opened in, as the relay's New tab form lists
 /// them (`remote::places`): `{"groups": [{"name", "places": [{"label",
-/// "value"}]}]}`, refused while Settings' `phone_new_tab` is off.
+/// "value"}]}]}`.
 async fn places_list() -> Response {
-    // Read fresh, as this process keeps no settings it would be told of.
-    if settings::setting(Key::PHONE_NEW_TAB) == Some(Value::Bool(false)) {
-        return (
-            StatusCode::CONFLICT,
-            axum::Json(json!({"error": "opening tabs from the phone is off in Settings"})),
-        )
-            .into_response();
-    }
     let read = tokio::task::spawn_blocking(|| {
         let windows = Server::current().windows()?;
         let known = places::Known::of(&crate::paths::home(), &windows);

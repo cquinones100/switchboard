@@ -17,13 +17,9 @@
 //! commit, so neither the lookup nor the fetch is needed again until it
 //! moves (`~/.cache/switchboard/diff-base/`).
 //!
-//! The change is GitHub's "Files changed": the branch's commits since it
-//! left its base, `git diff <merge base> HEAD`, committed changes only.
-//!
-//! With the diff_uncommitted setting on (diffview.lua's `uncommitted_mode`
-//! and `look_uncommitted`, and pane-in-place.sh, as upstream's 7b85aa7
-//! changed them), M-d's change runs from the merge base to the working tree
-//! instead, clean or not, so edits made while the diff is open come in when
+//! M-d's change runs from the merge base to the working tree, clean or not
+//! (diffview.lua's `uncommitted_mode` and `look_uncommitted`, and
+//! pane-in-place.sh, as upstream's 7b85aa7 changed them), so edits made while the diff is open come in when
 //! it is read again: the branch's commits and its changes not yet committed
 //! together, files git doesn't know yet among them as added, with which
 //! files have changes not yet committed (staged, unstaged or untracked) and
@@ -461,6 +457,11 @@ pub struct Change {
     /// The files the checkout's `.gitattributes` marks
     /// `linguist-generated` (`marked_generated`), read with the change.
     pub marked: BTreeSet<String>,
+    /// Whether the index held a merge conflict as the change was read
+    /// (`unmerged`), so a story asked of this read later is refused even
+    /// once the conflict is resolved: what was read then may not be what
+    /// a read now would send.
+    pub unmerged: bool,
 }
 
 /// What a change running to the working tree knows of what isn't committed
@@ -481,7 +482,7 @@ impl Change {
     }
 
     /// Whether it runs from the merge base to the working tree (M-d with
-    /// the diff_uncommitted setting on).
+    /// what is uncommitted).
     pub fn to_work_tree(&self) -> bool {
         self.uncommitted.is_some()
     }
@@ -801,6 +802,9 @@ pub fn read_commit(top: &Path, commit: &str) -> Result<Change> {
 /// The change from `left` to `right`, what M-d and a commit of the history
 /// both show.
 fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Change> {
+    // Asked before anything is read as well as after, so a conflict
+    // resolved while the change is read still marks it.
+    let unmerged_before = unmerged(top);
     let range = |extra: &[&str]| -> Result<String> {
         let mut args: Vec<&str> = plain(top);
         args.extend_from_slice(extra);
@@ -833,6 +837,7 @@ fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Cha
         raw_commits,
         uncommitted: None,
         marked: BTreeSet::new(),
+        unmerged: unmerged_before || unmerged(top),
     }
     .marked_in(top))
 }
@@ -842,6 +847,7 @@ fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Cha
 /// its diff leaves out (diffview.lua's `read_diff` for plain
 /// `:DiffviewOpen`).
 pub fn read_working(top: &Path) -> Result<Change> {
+    let unmerged_before = unmerged(top);
     let head = git_as_is(top, &["rev-parse", "HEAD"])
         .map_err(|_| anyhow!("This repository has no commit yet"))?
         .trim()
@@ -881,6 +887,7 @@ pub fn read_working(top: &Path) -> Result<Change> {
         raw_commits: String::new(),
         uncommitted: None,
         marked: BTreeSet::new(),
+        unmerged: unmerged_before || unmerged(top),
     }
     .marked_in(top))
 }
@@ -983,6 +990,7 @@ pub fn read_to_work_tree(top: &Path, base: &str) -> Result<Change> {
         diff,
         staged: None,
         raw_commits: committed.raw_commits.clone(),
+        unmerged: committed.unmerged || status_unmerged(&status),
         uncommitted: Some(Uncommitted {
             dirty: parse_status(&status),
             committed: Box::new(committed),
@@ -990,6 +998,27 @@ pub fn read_to_work_tree(top: &Path, base: &str) -> Result<Change> {
         marked: BTreeSet::new(),
     }
     .marked_in(top))
+}
+
+/// Whether `git status --porcelain=v1 -z` names a file in conflict, by
+/// its two letters as git's status documents them (DD, AU, UD, UA, DU, AA,
+/// UU).
+pub fn status_unmerged(status: &str) -> bool {
+    let mut fields = status.split('\0');
+    while let Some(field) = fields.next() {
+        let Some(xy) = field.get(..2) else {
+            continue;
+        };
+        if matches!(xy, "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU") {
+            return true;
+        }
+        // A rename or copy names the path it came from next, which is no
+        // record of its own.
+        if xy.contains(['R', 'C']) {
+            fields.next();
+        }
+    }
+    false
 }
 
 /// The files `git status --porcelain=v1 -z` names: each whose index or
@@ -1046,6 +1075,13 @@ pub fn text_at(top: &Path, commit: &str, path: &str) -> Option<String> {
 }
 
 /// The GitHub repository `origin` names, as `owner/name`.
+/// Whether a merge left a file unresolved in the index, whatever a diff
+/// against the work tree calls it; true when git can't say, so nothing
+/// is sent on a guess.
+pub fn unmerged(top: &Path) -> bool {
+    !git_as_is(top, &["ls-files", "--unmerged"]).is_ok_and(|out| out.trim().is_empty())
+}
+
 pub fn github_repo(top: &Path) -> Option<String> {
     let url = git_as_is(top, &["remote", "get-url", "origin"]).ok()?;
     util::github_remote(url.trim()).map(|(owner, name)| format!("{owner}/{name}"))
@@ -1054,6 +1090,15 @@ pub fn github_repo(top: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_naming_a_file_in_conflict_is_unmerged() {
+        assert!(status_unmerged(" M a.txt\0UU b.txt\0"));
+        assert!(status_unmerged("AA c.txt\0"));
+        assert!(!status_unmerged(" M a.txt\0?? d.txt\0R  e.txt\0f.txt\0"));
+        // A rename from a file whose name starts like a conflict's letters.
+        assert!(!status_unmerged("R  ids.ts\0UUID.ts\0"));
+    }
 
     #[test]
     fn name_status_and_numstat_make_one_list_renames_and_binaries_included() {

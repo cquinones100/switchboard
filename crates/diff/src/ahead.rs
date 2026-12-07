@@ -43,6 +43,11 @@ impl Drop for Lock {
 /// tab's plan note `plan` ("" for none) as its context: any warning it was
 /// told with, or why it couldn't be told.
 pub fn commit(dir: &Path, plan: &str) -> Result<Option<String>, String> {
+    // Asked by `switchboard diff --ahead` itself, or by a server that
+    // checked an older schema, the story off still sends nothing.
+    if !crate::host::settings::is_on("diff_story") {
+        return Ok(None);
+    }
     let Ok(facts) = git::facts(dir) else {
         return Ok(None);
     };
@@ -93,6 +98,7 @@ pub fn tell_ahead(change: &git::Change, plan: &str) -> Result<Option<String>, St
     let context = story::plan_context(Some(plan));
     let model = story::model(entries.len(), lines, !context.is_empty()).to_string();
     let asked = Asked {
+        top: change.top.clone(),
         key,
         input: story::input(&entries, &diffs, &hunks, &commits, &context),
         paths,
@@ -101,7 +107,11 @@ pub fn tell_ahead(change: &git::Change, plan: &str) -> Result<Option<String>, St
         model,
         plan: !context.is_empty(),
         fresh: false,
+        conflicted: change.unmerged || change.entries.iter().any(|e| e.status == 'U'),
     };
+    // A story kept is told even while a merge is unresolved; with none, the
+    // teller sends nothing then and says so (tell::CONFLICT), tried again
+    // later.
     let teller = Teller::default();
     let (tx, rx) = std::sync::mpsc::channel::<Heard>();
     {

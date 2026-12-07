@@ -1,5 +1,4 @@
-//! What a new tab opens beside its narrow lone pane (Settings'
-//! `tab_opens_beside`): the first it has of its PR, its ticket and its
+//! What a new tab opens beside its narrow lone pane: the first it has of its PR, its ticket and its
 //! plan or note, the focus left in its pane, a PR found later taking the
 //! place of what comes after it, and nothing once you have closed it.
 
@@ -70,8 +69,7 @@ mod beside {
     /// columns, with `extra` settings over these.
     fn server(fake: &Fake, extra: Value) -> TestServer {
         let mut settings = json!({"notifications": false, "tips": false, "linear": false,
-            "sidebar": false, "photos": false, "lone_pane_width": "80",
-            "tab_opens_beside": true});
+            "sidebar": false, "photos": false, "lone_pane_width": "80"});
         for (k, v) in extra.as_object().unwrap() {
             settings[k] = v.clone();
         }
@@ -283,16 +281,7 @@ mod beside {
     }
 
     #[test]
-    fn nothing_opens_with_the_setting_off_or_no_room() {
-        let fake = github(true);
-        let server = server(&fake, json!({"tab_opens_beside": false}));
-        let work = widgets(&server);
-        let mut client = server.attach(240, 36);
-        client.wait_text("$");
-        new_tab(&server, &work);
-        wait_for_pr(&server);
-        stays_alone(&server);
-
+    fn nothing_opens_with_no_room() {
         let fake = github(true);
         let server = self::server(&fake, json!({"lone_pane_width": "off"}));
         let work = widgets(&server);

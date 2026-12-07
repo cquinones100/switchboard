@@ -50,7 +50,7 @@ impl Rig {
         std::fs::create_dir_all(notes.join("Work")).unwrap();
         std::fs::write(notes.join("Plan.md"), "# Plan\n\n- [ ] the first thing\n").unwrap();
         let settings = dir.path().join("settings.json");
-        let mut all = json!({ "tips": false, "notifications": false, "ask_tab_note": false, "notes_per_tab": false });
+        let mut all = json!({ "tips": false, "notifications": false });
         for (k, v) in extra.as_object().unwrap() {
             all[k] = v.clone();
         }
@@ -137,15 +137,6 @@ impl Rig {
     }
 }
 
-/// Enter on the sidebar's chosen notification, with the Notifications
-/// window off: mission control's Notifications view, its menu open over
-/// it, whose first choice opens it in Notes.
-fn open_from_the_view(client: &mut TestClient) {
-    client.type_text("\r");
-    client.wait_text("Open it in Notes");
-    client.type_text("\r");
-}
-
 fn tabs(list: &Value) -> Vec<Value> {
     list["sessions"][0]["tabs"].as_array().unwrap().clone()
 }
@@ -190,110 +181,6 @@ fn notes_open(rig: &Rig) -> (TestClient, String, String) {
 }
 
 #[test]
-fn m_e_brings_notes_beside_a_pane_and_home_again_with_a_pane_left_in_its_place() {
-    let rig = Rig::new();
-    let (mut client, first, notes) = notes_open(&rig);
-    let _ = &rig;
-    let first_tab = tabs(&rig.list())[0]["id"].as_str().unwrap().to_string();
-    rig.server
-        .ok(&["set", "-t", &first_tab, "@tab_note", "Plan.md"]);
-
-    // M-e: Notes beside the pane, a pane left in its own tab saying where
-    // it went.
-    client.type_text(&format!("{ALT}e"));
-    let list = rig.wait("Notes beside the first pane", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
-    });
-    assert_eq!(tabs(&list)[0]["options"]["@notes_beside"], "1");
-    let (at, stand_in) = marked(&list, "@notes_placeholder").expect("a pane left in its place");
-    assert_eq!(at, 1, "in Notes' own tab, which stays");
-    assert_eq!(pane_ids(&tabs(&list)[1]), std::slice::from_ref(&stand_in));
-    // The app is shown the tab's note, its list put away for the room.
-    rig.wait_heard("sidebar off");
-    rig.wait_heard("open Plan.md");
-    let order = rig.heard();
-    let pos = |r: &str| order.iter().position(|h| h == r).unwrap();
-    assert!(pos("sidebar off") < pos("open Plan.md"), "{order:?}");
-    // The pane left behind, and the sidebar, say where it went.
-    client.wait_for("where Notes went", |_| {
-        rig.server
-            .ok(&["capture-pane", "-t", &stand_in])
-            .contains("Notes is beside tab 1")
-    });
-    client.wait_text("Notes is beside tab 1");
-
-    // M-e again, in Notes: home, in the place of the pane left there.
-    client.type_text(&format!("{ALT}e"));
-    let list = rig.wait("Notes home again", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone()] && pane_ids(&tabs(l)[1]) == [notes.clone()]
-    });
-    assert!(marked(&list, "@notes_placeholder").is_none(), "{list:#}");
-    assert_eq!(tabs(&list)[1]["options"]["@notes"], "1");
-    rig.wait_heard("sidebar on");
-}
-
-#[test]
-fn m_e_with_notes_not_open_starts_it_beside_the_pane_on_the_tabs_note() {
-    let rig = Rig::new();
-    std::fs::write(rig.notes_dir().join("Work/Ideas.md"), "# Ideas\n").unwrap();
-    let mut client = rig.server.attach(140, 36);
-    client.wait_text("$");
-    let list = rig.list();
-    let first_tab = tabs(&list)[0]["id"].as_str().unwrap().to_string();
-    let first = pane_ids(&tabs(&list)[0])[0].clone();
-    rig.server
-        .ok(&["set", "-t", &first_tab, "@tab_note", "Work/Ideas.md"]);
-    client.type_text(&format!("{ALT}e"));
-    let list = rig.wait("Notes started beside the pane", |l| {
-        pane_ids(&tabs(l)[0]).len() == 2 && marked(l, "@notes_pane").is_some()
-    });
-    let (at, notes) = marked(&list, "@notes_pane").unwrap();
-    assert_eq!(at, 0, "in this tab, not one of its own");
-    assert_eq!(pane_ids(&tabs(&list)[0]), [first, notes]);
-    assert_eq!(tabs(&list)[0]["options"]["@notes_beside"], "1");
-    assert_eq!(
-        tabs(&list)[0]["options"]["@tab_note_arrived"],
-        "Work/Ideas.md"
-    );
-    client.wait_text("notes-stand-in");
-    // An app not yet running opens with the tab's note.
-    let meta = std::fs::read_to_string(rig.notes_dir().join(".notes.json")).unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&meta).unwrap()["last"],
-        "Work/Ideas.md"
-    );
-}
-
-#[test]
-fn notes_left_alone_in_a_tab_it_was_brought_beside_goes_home() {
-    let rig = Rig::new();
-    let (mut client, first, notes) = notes_open(&rig);
-    client.type_text(&format!("{ALT}e"));
-    rig.wait("Notes beside the first pane", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
-    });
-    // The tab's own pane closes: Notes goes home and the tab with it.
-    rig.server.ok(&["kill-pane", "-t", &first]);
-    let list = rig.wait("Notes home and the tab gone", |l| {
-        tabs(l).len() == 1 && pane_ids(&tabs(l)[0]) == [notes.clone()]
-    });
-    assert_eq!(tabs(&list)[0]["options"]["@notes"], "1");
-    assert!(marked(&list, "@notes_placeholder").is_none());
-
-    // In its own tab it stays when a pane beside it closes.
-    let other = rig
-        .server
-        .ok(&["split", "-d", "-t", &notes])
-        .trim()
-        .to_string();
-    rig.wait("a pane beside Notes", |l| pane_ids(&tabs(l)[0]).len() == 2);
-    rig.server.ok(&["kill-pane", "-t", &other]);
-    rig.wait("Notes where it was", |l| {
-        tabs(l).len() == 1 && pane_ids(&tabs(l)[0]) == [notes.clone()]
-    });
-}
-
-#[test]
 fn press_runs_an_action_by_name_and_opens_a_notes_tab() {
     let rig = Rig::new();
     // A stand-in Claude that keeps what it was started with, written aside
@@ -324,12 +211,11 @@ fn press_runs_an_action_by_name_and_opens_a_notes_tab() {
     });
     assert_eq!(tabs(&list)[1]["options"]["@tab_name"], "Plan");
     assert_eq!(marked(&list, "@notes_pane").map(|m| m.0), Some(1));
-    // Notes, just started, opens with the tab's note.
-    let meta = std::fs::read_to_string(rig.notes_dir().join(".notes.json")).unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&meta).unwrap()["last"],
-        "Plan.md"
-    );
+    // The tab's own Notes, just started, opens with the tab's note.
+    client.wait_for("Notes opened on the note", |s| {
+        s.iter()
+            .any(|l| l.contains("notes-stand-in") && l.contains("Plan.md"))
+    });
     // Its Claude is told the note, in its system prompt.
     let args = rig.server.home.join("claude-args");
     let deadline = common::deadline(std::time::Duration::from_secs(10));
@@ -489,38 +375,51 @@ fn a_note_attached_elsewhere_is_not_remembered_by_the_tab_it_left() {
     );
 }
 
+/// Now, in milliseconds since the epoch: a note written today, which the
+/// notifications' history keeps rather than pruning as a day long gone.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
 /// A note written for you, as the meeting notes and the standup record it.
 fn note_written(rig: &Rig, rel: &str, title: &str) {
     std::fs::create_dir_all(&rig.server.state).unwrap();
     std::fs::write(
         rig.server.state.join("new-notes.json"),
-        json!([{ "path": rel, "title": title, "source": "Fathom", "at": 1 }]).to_string(),
+        json!([{ "path": rel, "title": title, "source": "Fathom", "at": now_ms() }]).to_string(),
     )
     .unwrap();
 }
 
+/// The Notifications view's first notification opened in Notes: its menu's
+/// "Open it in Notes".
+fn open_from_notifications(client: &mut TestClient, title: &str) {
+    crate::mission::open(client);
+    client.type_text("vnotifications\r");
+    client.wait_text(title);
+    client.type_text("\r");
+    client.wait_text("Open it in Notes");
+    client.type_text("\r");
+}
+
 #[test]
-fn enter_on_a_new_notes_notification_opens_the_note_in_notes() {
-    // Enter in the sidebar opens the notification's menu, whose first
-    // choice opens it.
-    let rig = Rig::with(json!({ "notice_list": false }));
+fn a_new_notes_notification_opens_the_note_in_notes() {
+    let rig = Rig::new();
     note_written(&rig, "Plan.md", "Plan");
     let mut client = rig.server.attach(140, 36);
     client.wait_text("✎ Notes 1");
-    // M-s into the sidebar, n to the notifications, Enter on the first.
-    client.type_text(&format!("{ALT}s"));
-    client.type_text("n");
-    open_from_the_view(&mut client);
+    open_from_notifications(&mut client, "Plan");
     rig.wait("Notes in a tab of its own", |l| {
         marked(l, "@notes_pane").is_some()
     });
-    client.wait_text("notes-stand-in");
     // Notes wasn't running: the note is the one it opens with.
-    let meta = std::fs::read_to_string(rig.notes_dir().join(".notes.json")).unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&meta).unwrap()["last"],
-        "Plan.md"
-    );
+    client.wait_for("Notes opened on the note", |s| {
+        s.iter()
+            .any(|l| l.contains("notes-stand-in") && l.contains("Plan.md"))
+    });
     client.wait_for("the notification let go", |s| {
         !s.iter().any(|l| l.contains("✎ Notes 1"))
     });
@@ -529,62 +428,11 @@ fn enter_on_a_new_notes_notification_opens_the_note_in_notes() {
     note_written(&rig, "Work/Later.md", "Later");
     client.type_text(&format!("{ALT}1"));
     client.wait_text("✎ Notes 1");
-    // A choice from the sidebar's menu that opens Notes may leave the
-    // focus in the sidebar.
-    let list = rig.wait("the first tab in front", |l| tabs(l)[0]["current"] == true);
-    if list["sessions"][0]["sidebar"]["focused"] != true {
-        client.type_text(&format!("{ALT}s"));
-        rig.wait("the sidebar focused", |l| {
-            l["sessions"][0]["sidebar"]["focused"] == true
-        });
-    }
-    client.type_text("n");
-    open_from_the_view(&mut client);
+    open_from_notifications(&mut client, "Later");
     rig.wait_heard("open Work/Later.md");
     rig.wait("Notes in front", |l| {
         marked(l, "@notes_pane").is_some_and(|(i, _)| tabs(l)[i]["current"] == true)
     });
-}
-
-#[test]
-fn a_new_notes_notification_takes_notes_home_from_beside_a_tab_before_opening_it() {
-    let rig = Rig::with(json!({ "notice_list": false }));
-    std::fs::write(rig.notes_dir().join("Work/Later.md"), "# Later\n").unwrap();
-    let (mut client, first, notes) = notes_open(&rig);
-    let first_tab = tabs(&rig.list())[0]["id"].as_str().unwrap().to_string();
-    rig.server
-        .ok(&["set", "-t", &first_tab, "@tab_note", "Plan.md"]);
-    // Notes beside the first tab's pane, showing that tab's note.
-    client.type_text(&format!("{ALT}e"));
-    rig.wait("Notes beside the first pane", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
-    });
-    rig.wait_heard("open Plan.md");
-    std::fs::write(
-        rig.notes_dir().join(".notes.json"),
-        json!({ "last": "Plan.md" }).to_string(),
-    )
-    .unwrap();
-
-    note_written(&rig, "Work/Later.md", "Later");
-    client.wait_text("✎ Notes 1");
-    client.type_text(&format!("{ALT}s"));
-    client.type_text("n");
-    open_from_the_view(&mut client);
-    // Home, in the place of the pane left there, and gone to; the first tab
-    // has its pane alone again.
-    let list = rig.wait("Notes home and in front", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone()]
-            && pane_ids(&tabs(l)[1]) == [notes.clone()]
-            && tabs(l)[1]["current"] == true
-    });
-    assert!(marked(&list, "@notes_placeholder").is_none(), "{list:#}");
-    assert_eq!(tabs(&list)[1]["options"]["@notes"], "1");
-    // The tab it was beside keeps its own note as the one last shown there.
-    assert_eq!(tabs(&list)[0]["options"]["@tab_note"], "Plan.md");
-    assert_eq!(tabs(&list)[0]["options"]["@tab_note_last"], "Plan.md");
-    rig.wait_heard("open Work/Later.md");
-    rig.wait_heard("sidebar on");
 }
 
 #[test]
@@ -646,39 +494,6 @@ fn m_p_with_notes_in_front_lists_autopilot_on_its_note_and_its_own_commands() {
     client.wait_text("Autopilot · Plan");
 }
 
-/// With UX 2.0, M-e in Notes' own tab is the app's (the plan of the item
-/// under its cursor beside the note): passed to it, Notes staying where it
-/// is; beside another tab, M-e still sends Notes home.
-#[test]
-fn m_e_in_notes_own_tab_is_the_apps_and_beside_a_tab_sends_it_home() {
-    let rig = Rig::with(json!({}));
-    let (mut client, first, notes) = notes_open(&rig);
-    // Notes' own tab in front, M-e there: the stand-in app is sent it.
-    client.type_text(&format!("{ALT}2"));
-    rig.wait("Notes' tab in front", |l| tabs(l)[1]["current"] == true);
-    client.type_text(&format!("{ALT}e"));
-    client.wait_for("M-e passed to the app", |_| {
-        rig.server
-            .ok(&["capture-pane", "-t", &notes])
-            .contains("^[e")
-    });
-    let list = rig.list();
-    assert_eq!(pane_ids(&tabs(&list)[1]), std::slice::from_ref(&notes));
-    assert_eq!(pane_ids(&tabs(&list)[0]), std::slice::from_ref(&first));
-
-    // Beside the first tab's pane, M-e in Notes sends it home.
-    client.type_text(&format!("{ALT}1"));
-    rig.wait("the first tab in front", |l| tabs(l)[0]["current"] == true);
-    client.type_text(&format!("{ALT}e"));
-    rig.wait("Notes beside the first pane", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
-    });
-    client.type_text(&format!("{ALT}e"));
-    rig.wait("Notes home again", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone()] && pane_ids(&tabs(l)[1]) == [notes.clone()]
-    });
-}
-
 /// The panes marked as Notes' in each tab.
 fn notes_per_tab(list: &Value) -> Vec<usize> {
     tabs(list)
@@ -696,7 +511,7 @@ fn notes_per_tab(list: &Value) -> Vec<usize> {
 
 #[test]
 fn with_an_app_in_each_tab_m_e_opens_one_on_each_tabs_note_and_leaves_the_others() {
-    let rig = Rig::with(json!({ "notes_per_tab": true }));
+    let rig = Rig::with(json!({}));
     std::fs::write(rig.notes_dir().join("Work/Ideas.md"), "# Ideas\n").unwrap();
     let mut client = rig.server.attach(140, 36);
     client.wait_text("$");
@@ -767,7 +582,7 @@ fn notes_own_tab_has_no_header_and_its_pane_takes_the_rows() {
 #[test]
 fn a_held_note_taken_over_from_another_tab_is_this_tabs_to_edit() {
     let server = TestServer::start();
-    common::write_settings(&server.home, json!({ "notes_per_tab": true }));
+    common::write_settings(&server.home, json!({}));
     let notes = server.home.join("Notes");
     std::fs::create_dir_all(&notes).unwrap();
     std::fs::write(notes.join("Plan.md"), "# Plan\n\n- [ ] the first thing\n").unwrap();
@@ -827,51 +642,6 @@ fn a_held_note_taken_over_from_another_tab_is_this_tabs_to_edit() {
 }
 
 #[test]
-fn m_w_in_the_pane_notes_was_brought_beside_keeps_the_tab() {
-    let rig = Rig::new();
-    let (mut client, first, notes) = notes_open(&rig);
-    client.type_text(&format!("{ALT}e"));
-    rig.wait("Notes beside the first pane", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
-    });
-    rig.server.ok(&["select-pane", "-t", &first]);
-    rig.wait("the first pane focused", |l| {
-        tabs(l)[0]["panes"][0]["active"] == true
-    });
-    let before = tabs(&rig.list())[0]["panes"][0]["pid"].clone();
-    // Its shell gets a fresh one in its place: Notes isn't left alone to go
-    // home and take the tab with it.
-    client.type_text(&format!("{ALT}w"));
-    rig.wait("a fresh shell beside Notes, the tab kept", |l| {
-        tabs(l).len() == 2
-            && pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
-            && tabs(l)[0]["panes"][0]["pid"] != Value::Null
-            && tabs(l)[0]["panes"][0]["pid"] != before
-    });
-}
-
-#[test]
-fn m_w_on_the_pane_left_in_notes_tab_closes_that_tab() {
-    let rig = Rig::new();
-    let (mut client, first, notes) = notes_open(&rig);
-    client.type_text(&format!("{ALT}e"));
-    let list = rig.wait("Notes beside the first pane", |l| {
-        pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
-    });
-    let (_, stand_in) = marked(&list, "@notes_placeholder").expect("a pane left in its place");
-    client.type_text(&format!("{ALT}2"));
-    rig.wait("Notes' own tab in front", |l| tabs(l)[1]["current"] == true);
-    // Not a fresh shell left in a tab still marked Notes': it closes, as
-    // before, asked about since it runs a program.
-    client.type_text(&format!("{ALT}w"));
-    client.wait_text("Close pane?");
-    client.type_text("\r");
-    rig.wait("the tab it was left in closed", |l| {
-        tabs(l).len() == 1 && !pane_ids(&tabs(l)[0]).contains(&stand_in)
-    });
-}
-
-#[test]
 fn which_note_is_the_tabs_lists_the_newest_first_as_you_type() {
     let rig = Rig::new();
     let notes = rig.notes_dir();
@@ -901,4 +671,51 @@ fn which_note_is_the_tabs_lists_the_newest_first_as_you_type() {
     rig.wait("the newest taken as the tab's note", |l| {
         tabs(l)[0]["options"]["@tab_note"] == "Standup notes from the spring.md"
     });
+}
+
+/// M-w in the last work pane beside the tab's own Notes gives it a fresh
+/// shell in its place, the tab and its Notes kept.
+#[test]
+fn m_w_in_the_last_pane_beside_the_tabs_notes_keeps_the_tab() {
+    let rig = Rig::with(json!({}));
+    let mut client = rig.server.attach(140, 36);
+    client.wait_text("$");
+    let list = rig.list();
+    let tab = tabs(&list)[0]["id"].as_str().unwrap().to_string();
+    let first = pane_ids(&tabs(&list)[0])[0].clone();
+    rig.server.ok(&["set", "-t", &tab, "@tab_note", "Plan.md"]);
+    client.type_text(&format!("{ALT}e"));
+    let list = rig.wait("Notes beside the first pane", |l| notes_per_tab(l) == [1]);
+    let notes = pane_ids(&tabs(&list)[0])[1].clone();
+    rig.server.ok(&["select-pane", "-t", &first]);
+    rig.wait("the first pane focused", |l| {
+        tabs(l)[0]["panes"][0]["active"] == true
+    });
+    let before = tabs(&rig.list())[0]["panes"][0]["pid"].clone();
+    client.type_text(&format!("{ALT}w"));
+    rig.wait("a fresh shell beside Notes, the tab kept", |l| {
+        tabs(l).len() == 1
+            && pane_ids(&tabs(l)[0]) == [first.clone(), notes.clone()]
+            && tabs(l)[0]["panes"][0]["pid"] != Value::Null
+            && tabs(l)[0]["panes"][0]["pid"] != before
+    });
+}
+
+/// M-e in Notes' own tab is the app's: the server passes it on, and no
+/// pane moves.
+#[test]
+fn m_e_in_notes_own_tab_is_passed_to_the_app() {
+    let rig = Rig::with(json!({}));
+    let (mut client, first, notes) = notes_open(&rig);
+    client.type_text(&format!("{ALT}2"));
+    rig.wait("Notes' tab in front", |l| tabs(l)[1]["current"] == true);
+    client.type_text(&format!("{ALT}e"));
+    client.wait_for("M-e passed to the app", |_| {
+        rig.server
+            .ok(&["capture-pane", "-t", &notes])
+            .contains("^[e")
+    });
+    let list = rig.list();
+    assert_eq!(pane_ids(&tabs(&list)[1]), std::slice::from_ref(&notes));
+    assert_eq!(pane_ids(&tabs(&list)[0]), std::slice::from_ref(&first));
 }

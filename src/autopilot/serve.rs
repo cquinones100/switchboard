@@ -2363,9 +2363,9 @@ impl Autopilot {
         }
     }
 
-    /// A landed tab closed: with Notes moved beside it (M-e), only its own
-    /// panes, so Notes, left alone, goes back to its tab and the tab closes
-    /// (`Notes::orphan`); else the tab.
+    /// A landed tab closed: with Notes open beside it (M-e), its other
+    /// panes first, so the tab's Notes, left alone, remembers its note and
+    /// closes with the tab (`Notes::orphan`); else the tab.
     fn close_tab(&mut self, ctx: &mut dyn Ctx, tab: TabId) {
         let Some(t) = ctx.tab(tab) else {
             return;

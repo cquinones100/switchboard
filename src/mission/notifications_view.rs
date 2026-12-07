@@ -1,10 +1,8 @@
 //! The Notifications view (`MissionView`): the notifications the sidebar
-//! shows, or with the history on every one of the last two weeks, by day
-//! or by where each comes from (`history`); a notification's menu its
-//! item's menu in the view it came from, put away after what is picked; a
-//! source's heading folding it or dismissing its notifications; the
-//! history's kinds as keycaps, and the sidebar leading to a notification
-//! or a source in it.
+//! shows, or with the history on every one of the last two weeks, by where
+//! each comes from (`history`); a notification's menu its item's menu in
+//! the view it came from, put away after what is picked; a source's
+//! heading folding it or dismissing its notifications.
 
 use super::choices::{self, Choice, Ctx, Do};
 use super::history;
@@ -12,7 +10,7 @@ use super::mission_view::{Asking, Canvas, MissionView};
 use super::render::{Row, fg, rows_bar};
 use super::serve::Notice;
 use super::views::{self, Group, View, ViewId};
-use super::{Focus, HitBox, Mission, Opening, Spot};
+use super::{HitBox, Mission, Spot};
 use crate::items::State;
 use crate::items::{Item, ViewData};
 use crate::mux::server::{ClientId, Server};
@@ -28,12 +26,8 @@ use ratatui::text::Span;
 /// The sidebar's notifications, each one whole.
 pub const ID: ViewId = ViewId::new("notifications");
 
-/// Its `m` menu's options: every notification shown dismissed, and the
-/// history narrowed to a kind by its key (1 every kind).
+/// Its `m` menu's option: every notification shown dismissed.
 const DISMISS_SHOWN: &str = "dismiss-shown";
-const KINDS: [&str; 7] = [
-    "kind-1", "kind-2", "kind-3", "kind-4", "kind-5", "kind-6", "kind-7",
-];
 
 pub struct NotificationsView;
 
@@ -51,7 +45,7 @@ impl MissionView for NotificationsView {
     }
 
     fn detail(&self) -> &'static str {
-        "With Settings' \"Group notifications by source\" (notices_grouped) on, under a heading for where each comes from, the newest source first, Enter opening one's actions or a heading's (fold it, dismiss it); off, by day, or one by one without the history. With \"Notifications' history\" (notification_history) on, every one of the last two weeks, with what it led to. Settings' \"Notifications\" (sidebar_notifications)."
+        "Under a heading for where each comes from, the newest source first, Enter opening one's actions or a heading's (fold it, dismiss it). With \"Notifications' history\" (notification_history) on, every one of the last two weeks, with what it led to; off, the sidebar's alone. Settings' \"Notifications\" (sidebar_notifications)."
     }
 
     fn tags(&self) -> &'static [&'static str] {
@@ -87,13 +81,11 @@ impl MissionView for NotificationsView {
         true
     }
 
-    /// By source, a new notification reorders the sources: the cursor
-    /// stays on its heading or its notification (not while its filter is
-    /// typed, each letter of which starts the list again from the first
-    /// row it finds).
+    /// A new notification reorders the sources: the cursor stays on its
+    /// heading or its notification (not while its filter is typed, each
+    /// letter of which starts the list again from the first row it finds).
     fn follows_chosen(&self, m: &Mission) -> bool {
-        settings::is_on(settings::Key::NOTICES_GROUPED)
-            && !m.filter.as_ref().is_some_and(|f| f.is_open())
+        !m.filter.as_ref().is_some_and(|f| f.is_open())
     }
 
     /// The chosen notification is found by its source, its heading
@@ -112,20 +104,18 @@ impl MissionView for NotificationsView {
         true
     }
 
-    /// By source, from its top again, on its first notification, as a
-    /// filter's edit leaves it.
+    /// From its top again, on its first notification, as a filter's edit
+    /// leaves it.
     fn filter_cleared(&self, m: &mut Mission) {
-        if m.snap.notices_grouped {
-            m.cursor = 0;
-            m.at_top = true;
-        }
+        m.cursor = 0;
+        m.at_top = true;
     }
 
     fn draw(&self, v: &View, m: &Mission, c: Canvas<'_>) {
         super::render::list(v, c.cols, c.rows, m, 0, c.lines, c.hits);
     }
 
-    /// The history, by day or by source, with its keycaps.
+    /// The history, by source.
     #[allow(clippy::too_many_arguments)]
     fn rows_in_list(
         &self,
@@ -147,15 +137,6 @@ impl MissionView for NotificationsView {
     /// When each came, its day too once the list is wide enough.
     fn row_when(&self, item: &Item, now: &jiff::Zoned, cols: usize) -> Option<String> {
         Some(notice_when(item, now, cols >= DATED_FROM))
-    }
-
-    /// Its kinds' keycaps, over the history by day.
-    fn keycaps(&self, m: &Mission) -> usize {
-        if kinds_shown(m) { 7 } else { 0 }
-    }
-
-    fn press_keycap(&self, m: &mut Mission, key: usize) {
-        choose_kind(m, key);
     }
 
     /// A source's heading, open or folded, and a sub-heading under one.
@@ -191,8 +172,8 @@ impl MissionView for NotificationsView {
         true
     }
 
-    /// The history's Enter: a source's heading's menu, a day's fold
-    /// unfolded, a kept notification's menu; a source's heading's menu and
+    /// The history's Enter: a source's heading's menu, a kept
+    /// notification's menu; a source's heading's menu and
     /// nothing for a sub-heading without it.
     fn enter(&self, s: &mut Server, client: ClientId, m: &Mission, item: &Item) -> bool {
         if history_here(m) {
@@ -250,41 +231,17 @@ impl MissionView for NotificationsView {
         None
     }
 
-    /// Every notification shown dismissed; with the history by day, a kind
-    /// shown alone.
-    fn view_acts(&self, _s: &Server, m: &Mission) -> Vec<(String, &'static str)> {
-        use crate::sidebar::history::Kind;
-        let mut out = vec![(
+    /// Every notification shown dismissed.
+    fn view_acts(&self, _s: &Server, _m: &Mission) -> Vec<(String, &'static str)> {
+        vec![(
             "Dismiss every notification shown".to_string(),
             DISMISS_SHOWN,
-        )];
-        // The view lists only what the sidebar shows, or by source, whose
-        // headings take the kinds' place: no kinds.
-        if m.snap.notice_counts.is_some() && !m.snap.notices_grouped {
-            for (key, act) in (1..=7).zip(KINDS) {
-                let name = Kind::of_key(key).map_or("All", Kind::name);
-                let label = if key == 1 {
-                    "Show every kind".to_string()
-                } else {
-                    format!("Show only {name}")
-                };
-                if key != m.notice_kind {
-                    out.push((label, act));
-                }
-            }
-        }
-        out
+        )]
     }
 
     fn view_act(&self, s: &mut Server, client: ClientId, act: &str) {
         if act == DISMISS_SHOWN {
-            return dismiss_shown(s, client);
-        }
-        if let Some(key) = KINDS.iter().position(|k| *k == act)
-            && let Some(m) = s.mission_mut(client)
-        {
-            choose_kind(m, key + 1);
-            m.taken_at = None;
+            dismiss_shown(s, client);
         }
     }
 }
@@ -340,18 +297,6 @@ fn fold_group(s: &mut Server, client: ClientId, group: String, fold: bool) {
     }
     // Every client's view lists it so, each taking its rows again.
     s.mission_changed();
-    s.mission_prepare(client);
-    s.mission_redraw();
-}
-
-/// A day of the history unfolded, on its first notification, under its
-/// heading.
-fn unfold(s: &mut Server, client: ClientId, day: String) {
-    if let Some(m) = s.mission_mut(client) {
-        m.unfolded.insert(day);
-        m.cursor += 1;
-        m.taken_at = None;
-    }
     s.mission_prepare(client);
     s.mission_redraw();
 }
@@ -448,13 +393,8 @@ pub(crate) fn is_a_notice(item: &Item) -> bool {
     history::notice_of(item).is_some()
 }
 
-/// How a client looks at the Notifications view, for its rows: the kind
-/// its keycaps chose, the days it unfolded, and how many rows fit before a
-/// day folds.
+/// How a client looks at the Notifications view, for its rows.
 pub struct NoticeLook {
-    kind: usize,
-    unfolded: std::collections::HashSet<String>,
-    screenful: usize,
     /// A filter's text is on, which looks through every source, folded or
     /// not.
     whole: bool,
@@ -541,14 +481,6 @@ impl NoticeLook {
     pub(crate) fn of(m: &Mission, text: &str) -> NoticeLook {
         let here = m.current().is_some_and(|v| v.id == ID);
         NoticeLook {
-            kind: m.notice_kind,
-            unfolded: m.unfolded.clone(),
-            // A text filter looks through every day, folded or not.
-            screenful: if text.is_empty() {
-                (m.laid().1 as usize).saturating_sub(8).max(6)
-            } else {
-                usize::MAX
-            },
             // Only a filter that is this view's own: one typed in a view
             // shown beside it leaves its folds.
             whole: !text.is_empty() && (m.grid.is_none() || here),
@@ -566,13 +498,9 @@ impl NoticeLook {
         }
     }
 
-    /// Every kind, no day unfolded, and `screenful` rows before a day
-    /// folds: how a client with no keycaps of its own (the phone) looks.
+    /// The newest `screenful`, every source unfolded: how the phone looks.
     pub(crate) fn every(screenful: usize) -> NoticeLook {
         NoticeLook {
-            kind: 0,
-            unfolded: Default::default(),
-            screenful,
             whole: true,
             shown: true,
             text: String::new(),
@@ -616,78 +544,56 @@ pub(crate) fn to_newest_notice(m: &mut Mission) {
     }
 }
 
-/// Whether the Notifications view in front shows the history with its
-/// keycaps (UX 2.0).
-pub(crate) fn kinds_shown(m: &Mission) -> bool {
-    history_here(m) && !m.snap.notices_grouped
-}
-
-/// Whether the Notifications view in front shows the history, by day.
+/// Whether the Notifications view in front shows the history.
 pub(crate) fn history_here(m: &Mission) -> bool {
     m.snap.notice_counts.is_some() && m.current().is_some_and(|v| v.id == ID)
 }
 
-/// The Notifications view narrowed to a kind's notifications by its key
-/// (1 all), from the top.
-pub(crate) fn choose_kind(m: &mut Mission, key: usize) {
-    m.notice_kind = key;
-    m.cursor = 0;
-    // By source, on the newest of what the kind lists.
-    m.at_top = true;
-}
-
 impl Server {
     /// The view's rows: with the history on, every notification of the last
-    /// two weeks, by day or by source; else what the sidebar shows, one by
-    /// one, in the order of their kinds; none with the notifications off.
+    /// two weeks, by source; else what the sidebar shows, by source; none
+    /// with the notifications off.
     pub(crate) fn notifications_data(&mut self, look: &NoticeLook) -> Option<ViewData> {
         if Self::notice_history_on() {
             let entries = self.notice_history.newest_first();
-            let tz = jiff::tz::TimeZone::system();
-            let today = util::local_now().date();
-            let kind = crate::sidebar::history::Kind::of_key(look.kind);
-            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                history::grouped(
-                    look.matches(
-                        entries
-                            .iter()
-                            // Every kind: by source, the headings take the
-                            // kinds' place.
-                            .take(look.most)
-                            .map(|e| {
-                                // A folded source's rows only counted, so
-                                // not copied whole (a filter folds none).
-                                let group = crate::sidebar::notices::group_name(&e.source);
-                                let mut row = if !look.shown && look.text.trim().is_empty()
-                                    || !look.whole && self.mission.notice_folded.contains(group)
-                                {
-                                    history::folded_row_of(e)
-                                } else {
-                                    history::row_of(e)
-                                };
-                                // One still shown whose words changed since
-                                // it came ranks by the change, as the
-                                // sidebar has it.
-                                let changed = self
-                                    .notice_changed
-                                    .get(&(e.source.clone(), e.id.clone()))
-                                    .and_then(|(_, _, changed)| *changed);
-                                if let Some(changed) = changed
-                                    && e.sidebar == Sidebar::Shown
-                                    && changed > e.at
-                                {
-                                    row.time = Some(changed);
-                                }
-                                row
-                            })
-                            .collect(),
-                    ),
-                    &self.mission.notice_folded,
-                    look.whole,
-                )
-            } else {
-                history::rows(&entries, kind, &look.unfolded, today, &tz, look.screenful)
-            };
+            let items = history::grouped(
+                look.matches(
+                    entries
+                        .iter()
+                        // Every kind: by source, the headings take the
+                        // kinds' place.
+                        .take(look.most)
+                        .map(|e| {
+                            // A folded source's rows only counted, so
+                            // not copied whole (a filter folds none).
+                            let group = crate::sidebar::notices::group_name(&e.source);
+                            let mut row = if !look.shown && look.text.trim().is_empty()
+                                || !look.whole && self.mission.notice_folded.contains(group)
+                            {
+                                history::folded_row_of(e)
+                            } else {
+                                history::row_of(e)
+                            };
+                            // One still shown whose words changed since
+                            // it came ranks by the change, as the
+                            // sidebar has it.
+                            let changed = self
+                                .notice_changed
+                                .get(&(e.source.clone(), e.id.clone()))
+                                .and_then(|(_, _, changed)| *changed);
+                            if let Some(changed) = changed
+                                && e.sidebar == Sidebar::Shown
+                                && changed > e.at
+                            {
+                                row.time = Some(changed);
+                            }
+                            row
+                        })
+                        .collect(),
+                ),
+                &self.mission.notice_folded,
+                look.whole,
+            );
             let data = ViewData {
                 items,
                 empty: Some("No notifications in the last two weeks.".into()),
@@ -696,8 +602,8 @@ impl Server {
             };
             Some(data)
         } else if settings::is_on(settings::Key::SIDEBAR_NOTIFICATIONS) {
-            // One by one, in the order of their kinds, as the sidebar and
-            // the Notifications window have them.
+            // With no history kept, the sidebar's notifications as they are,
+            // by where they come from.
             let me = &*self;
             let items: Vec<Item> = me
                 .notice_lists()
@@ -710,13 +616,12 @@ impl Server {
                     })
                 })
                 .collect();
-            let items = if settings::is_on(settings::Key::NOTICES_GROUPED) {
-                history::grouped(look.matches(items), &self.mission.notice_folded, look.whole)
-            } else {
-                items
-            };
             let data = ViewData {
-                items,
+                items: history::grouped(
+                    look.matches(items),
+                    &self.mission.notice_folded,
+                    look.whole,
+                ),
                 empty: Some("No notifications.".into()),
                 at: Some(1),
                 ..ViewData::default()
@@ -727,87 +632,6 @@ impl Server {
         }
     }
 
-    /// Mission control on its Notifications view, the cursor on the
-    /// notification `id` of `source` where the view lists it, and its menu
-    /// open over it, as the sidebar leads to it with the Notifications
-    /// window off: nothing picked yet, and never a view that doesn't show it
-    /// (its history lists what the sidebar shows only once written).
-    pub(crate) fn mission_on_notice(&mut self, client: ClientId, source: &str, id: &str) {
-        // Its source unfolded, so the view lists it.
-        if settings::is_on(settings::Key::NOTICES_GROUPED)
-            && self
-                .mission
-                .notice_folded
-                .remove(crate::sidebar::notices::group_name(source))
-        {
-            self.mission_changed();
-        }
-        self.open_mission(client, Opening::View("notifications".into()));
-        let wanted = (source.to_string(), id.to_string());
-        if let Some(m) = self.mission_mut(client)
-            && let Some(at) = m.current().filter(|v| v.id == ID).and_then(|v| {
-                v.data
-                    .items
-                    .iter()
-                    .position(|i| choices::notice_of(i) == wanted)
-            })
-        {
-            m.cursor = at as isize;
-            m.at_top = false;
-        }
-        self.mission_redraw();
-        // A kind's row names its first notification.
-        let item = self
-            .notices
-            .get(source)
-            .and_then(|items| items.iter().find(|i| i.id == id).or(items.first()))
-            .cloned();
-        if let Some(mut item) = item {
-            item.id = format!("{source}\t{}", item.id);
-            self.notice_menu(client, item);
-        }
-    }
-
-    /// Mission control on its Notifications view, the cursor on a source's
-    /// heading where the view lists it, as the sidebar's line for that
-    /// source leads to it.
-    /// Whether the view lists that source: not one whose notifications the
-    /// history no longer keeps.
-    pub(crate) fn mission_on_notice_group(&mut self, client: ClientId, group: &str) -> bool {
-        self.open_mission(client, Opening::View("notifications".into()));
-        let mut found = false;
-        if let Some(m) = self.mission_mut(client)
-            && let Some(at) = m.current().filter(|v| v.id == ID).and_then(|v| {
-                v.data
-                    .items
-                    .iter()
-                    .position(|i| history::group_heading(i) == Some(group))
-            })
-        {
-            m.cursor = at as isize;
-            m.at_top = false;
-            found = true;
-        }
-        self.mission_redraw();
-        found
-    }
-
-    /// A source's heading's menu in the Notifications view, the view opened
-    /// on it, as a right click on its line in the sidebar opens it; whether
-    /// the view lists that source.
-    pub(crate) fn mission_notice_group_menu(&mut self, client: ClientId, group: &str) -> bool {
-        if !self.mission_on_notice_group(client, group) {
-            return false;
-        }
-        let heading = self
-            .mission_mut(client)
-            .and_then(|m| m.chosen_item().cloned());
-        if let Some(heading) = heading {
-            self.notice_group_menu(client, group, &heading);
-        }
-        true
-    }
-
     /// A notification's menu, over whatever is in front (the Notifications
     /// window's Enter), as its row in the Notifications view opens it.
     /// `item.id` is `<source>\t<id>`, as that view gives it.
@@ -815,22 +639,12 @@ impl Server {
         self.item_menu(client, &ID, item, &[]);
     }
 
-    /// Enter in the Notifications view's history: on a fold, its day
-    /// unfolded, the cursor on its first notification; on a notification,
-    /// its menu (`notice_menu_choices`), what Enter did before it first.
+    /// Enter in the Notifications view's history: on a source's heading,
+    /// its menu; on a notification, its menu (`notice_menu_choices`), what
+    /// Enter did before it first.
     pub(crate) fn notice_enter(&mut self, client: ClientId, item: Item) {
         if let Some(group) = history::group_heading(&item) {
             self.notice_group_menu(client, group, &item);
-            return;
-        }
-        if let Some(day) = history::fold_of(&item) {
-            let day = day.to_string();
-            let menu = Menu::new(item.title.clone(), vec![MenuOption::new("Show them")]);
-            self.choose(client, menu, move |server, client, chose| {
-                if chose == Some(0) {
-                    unfold(server, client, day);
-                }
-            });
             return;
         }
         if is_a_notice(&item) {
@@ -1017,15 +831,13 @@ impl Server {
     }
 }
 
-/// The Notifications view as a history by day (`history`):
-/// a keycap for each kind with its week's count, the one shown lit, and
+/// The Notifications view as a history (`history`):
 /// the week's count and the sidebar's at the right; the column heads over
-/// a dashed rule; then each day's label and its notifications, a row each:
+/// a dashed rule; then each source's notifications, a row each:
 /// its time, its kind's mark, its title (bright while the sidebar shows
 /// it), what it led to, and whether the sidebar still shows it.
 ///
-/// By where they come from (`notices_grouped`, board 115) the headings take
-/// the keycaps' and the days' place: each source's, ▾ open or ▸ folded with
+/// By where they come from (board 115): each source's heading, ▾ open or ▸ folded with
 /// its count, which the cursor rests on; a sub-heading dim under it where it
 /// is split; and each row's time with its day once it isn't today's.
 #[allow(clippy::too_many_arguments)]
@@ -1041,42 +853,8 @@ pub(crate) fn history_board(
 ) {
     use crate::sidebar::history::Kind;
     let theme = &m.snap.theme;
-    let caps = m.snap.caps;
-    let grouped = m.snap.notices_grouped;
-    // A chip for each kind, which a click shows alone (as `m`'s menu does).
     let mut spans = vec![Span::raw(" ")];
-    let mut x = 1;
-    for key in (1..=7).filter(|_| !grouped) {
-        let name = Kind::of_key(key).map_or("All", Kind::name);
-        let lit = m.notice_kind == key;
-        let under = m.hover == Some(Spot::Kind(key)) || m.focus == Some(Focus::Kind(key));
-        let tone = if lit { Tone::Accent } else { Tone::Dim };
-        let mut cap = kit::chip(
-            &format!("{name} {}", counts.keys[key - 1]),
-            tone,
-            caps,
-            theme,
-        );
-        cap.push(Span::raw(" "));
-        if under && !lit {
-            cap = cap
-                .into_iter()
-                .map(|s| {
-                    let style = s.style.bg(kit::Surface::Raised.color(theme));
-                    Span::styled(s.content, style)
-                })
-                .collect();
-        }
-        let w = text::spans_width(&cap);
-        hits.push(HitBox {
-            y: (top_row + lines.len()) as u16,
-            x0: x as u16,
-            x1: (x + w).saturating_sub(1) as u16,
-            spot: Spot::Kind(key),
-        });
-        x += w;
-        spans.extend(cap);
-    }
+    let x = 1;
     let total = format!(
         "{} this week · {} in the sidebar ",
         counts.week, counts.shown
@@ -1090,15 +868,12 @@ pub(crate) fn history_board(
         spans: kit::fit(spans, cols, Style::new()),
         fill: None,
     });
-    if !grouped {
-        lines.push(Row::default().line(cols, None));
-    }
     // The rows a column narrower while the scroll bar is beside them: the
     // heads and their rule take the two lines before them.
     let items = &view.data.items;
     let room = rows.saturating_sub(1 + lines.len() + 2).max(1);
     let full = cols;
-    let cols = if m.snap.rules.scroll_bars && items.len() > room && cols > 1 {
+    let cols = if items.len() > room && cols > 1 {
         cols - 1
     } else {
         cols
@@ -1107,7 +882,7 @@ pub(crate) fn history_board(
     // Wider where a row's time names its day too ("Nov 13 12:05 PM").
     // In a narrow cell (several views at once) the clock time alone, so
     // the title keeps its room.
-    let dated = grouped && cols >= DATED_FROM;
+    let dated = cols >= DATED_FROM;
     let when: usize = if dated {
         crate::ui::when::SHORT_WIDTH + 1
     } else {
@@ -1212,14 +987,6 @@ pub(crate) fn history_board(
                 cols.saturating_sub(1),
                 theme,
             )
-        } else if history::fold_of(item).is_some() {
-            vec![
-                Span::styled(
-                    format!(" ▸ {}", item.title.to_uppercase()),
-                    Tone::Dim.bold(theme),
-                ),
-                Span::styled(format!("   {}", item.detail), Tone::Faint.style(theme)),
-            ]
         } else {
             let (sidebar, led_to) = history::notice_of(item).unwrap_or_default();
             let shown = sidebar == crate::sidebar::history::Sidebar::Shown.word();
@@ -1234,10 +1001,8 @@ pub(crate) fn history_board(
                 .map(|t| {
                     if dated {
                         crate::ui::when::short(t, &now)
-                    } else if grouped {
-                        crate::ui::when::compact(t, &now)
                     } else {
-                        crate::ui::when::clock(t, &now)
+                        crate::ui::when::compact(t, &now)
                     }
                 })
                 .unwrap_or_default();

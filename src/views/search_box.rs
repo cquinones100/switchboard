@@ -19,8 +19,7 @@
 //! way, so a source off is sent nothing. The box shows no keys: board 78
 //! keeps its room for the results.
 //!
-//! With Settings' `search_preview` on (board 91) the box is wider and the
-//! chosen result is previewed beside the results, or under them in a box
+//! The box is wide (board 91), and the chosen result is previewed beside the results, or under them in a box
 //! narrower than `SIDE_MIN`: its place, what it is, its line number when
 //! it has one, and the lines around the match its source gave
 //! (`search::Context`), the match's line lit and the words searched for in
@@ -133,10 +132,6 @@ pub struct SearchBox {
     /// out.
     pane: Option<PaneId>,
     caps: bool,
-    /// Settings' `search_arrows`: Up and Down step through the field, the
-    /// chips and the results, Left and Right along the chips; off, Up and
-    /// Down move through the results alone.
-    arrows: bool,
     /// The sources Settings has on, a chip each.
     sources: Vec<Source>,
     /// The ones lit.
@@ -171,8 +166,6 @@ pub struct SearchBox {
     dragging: Option<kit::Grab>,
     /// The last click on a row, for a second one.
     last_click: Option<(Instant, usize)>,
-    /// Settings' `search_preview`.
-    preview: bool,
     /// Where the preview was drawn last.
     previewed: Preview,
     /// The result the preview's scroll is of (its search's number and its
@@ -237,8 +230,6 @@ impl SearchBox {
             drawn: None,
             dragging: None,
             last_click: None,
-            arrows: true,
-            preview: false,
             previewed: Preview::Off,
             peek: None,
             split: None,
@@ -249,17 +240,9 @@ impl SearchBox {
         b
     }
 
-    /// With Settings' `search_arrows` as `on`.
-    pub fn with_arrows(mut self, on: bool) -> SearchBox {
-        self.arrows = on;
-        self
-    }
-
-    /// With Settings' `search_preview` as `on`, and the pane resize keys
-    /// (each with its columns, right positive) moving the rule between the
-    /// results and the preview.
-    pub fn with_preview(mut self, on: bool, resize_keys: Vec<(Key, isize)>) -> SearchBox {
-        self.preview = on;
+    /// With the pane resize keys (each with its columns, right positive)
+    /// moving the rule between the results and the preview.
+    pub fn with_resize_keys(mut self, resize_keys: Vec<(Key, isize)>) -> SearchBox {
         self.resize_keys = resize_keys;
         self
     }
@@ -1132,10 +1115,9 @@ impl Overlay for SearchBox {
 
     fn draw(&mut self, buf: &mut Buffer, look: &Look) {
         let area = buf.area;
-        // Three fifths of the screen, as the pickers take (four fifths with
-        // the preview), but never too narrow for every chip with its count.
-        let share = if self.preview { 80 } else { 60 };
-        let outer_w = (area.width as usize * share / 100)
+        // Four fifths of the screen, for the results and the preview, but
+        // never too narrow for every chip with its count.
+        let outer_w = (area.width as usize * 80 / 100)
             .max(CHIPS_WIDTH + 2)
             .min(area.width as usize);
         let outer_h = (area.height as usize * 60 / 100)
@@ -1143,9 +1125,8 @@ impl Overlay for SearchBox {
             .min(area.height as usize);
         let inner = outer_w.saturating_sub(2);
         let body = outer_h.saturating_sub(2 + HEAD).max(1);
-        self.previewed = match self.preview {
-            false => Preview::Off,
-            true if inner >= SIDE_MIN => {
+        self.previewed = match () {
+            _ if inner >= SIDE_MIN => {
                 let natural = inner * 45 / 100;
                 let most = inner.saturating_sub(PREVIEW_MIN + 1).max(RESULTS_MIN);
                 Preview::Beside(self.split.unwrap_or(natural).clamp(RESULTS_MIN, most))
@@ -1153,11 +1134,11 @@ impl Overlay for SearchBox {
             // Under the results, with a rule above it: half the lines, at
             // least its head and one line of context, the results keeping
             // three.
-            true if body > PREVIEW_HEAD + 1 + 3 => {
+            _ if body > PREVIEW_HEAD + 1 + 3 => {
                 let n = PREVIEW_UNDER.min((body - 1) / 2).max(PREVIEW_HEAD + 1);
                 Preview::Under(HEAD + body - n, n)
             }
-            true => Preview::Off,
+            _ => Preview::Off,
         };
         self.room = match self.previewed {
             Preview::Under(_, n) => body - n - 1,
@@ -1268,9 +1249,7 @@ impl Overlay for SearchBox {
             KeyCode::Char('c' | 'g') if ctrl => return Step::Close(Outcome::Dismissed),
             KeyCode::Tab => return self.step_focus(1, look),
             KeyCode::BackTab => return self.step_focus(-1, look),
-            _ if let Some(by) =
-                crate::ui::kit::nav::typing_rows(key).filter(|_| !self.arrows || ctrl) =>
-            {
+            _ if let Some(by) = crate::ui::kit::nav::typing_rows(key).filter(|_| ctrl) => {
                 return self.step(by > 0);
             }
             KeyCode::Down => return self.down(),
@@ -1285,8 +1264,8 @@ impl Overlay for SearchBox {
             {
                 return self.scroll_peek(if c == 'J' { 1 } else { -1 });
             }
-            KeyCode::Left if self.arrows && is_chip(self.focus) => return self.step_chip(-1),
-            KeyCode::Right if self.arrows && is_chip(self.focus) => return self.step_chip(1),
+            KeyCode::Left if is_chip(self.focus) => return self.step_chip(-1),
+            KeyCode::Right if is_chip(self.focus) => return self.step_chip(1),
             _ => {}
         }
         let on_button = is_chip(self.focus) || self.focus == Part::Close;
@@ -1325,7 +1304,7 @@ impl Overlay for SearchBox {
         Step::Redraw
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let Some(drawn) = &self.drawn else {
             return Step::Same;
         };
@@ -1337,7 +1316,7 @@ impl Overlay for SearchBox {
             Some(_) => draw::edge_bar_drag_row(drawn, HEAD, mouse.row),
             None => draw::edge_bar_row(drawn, (HEAD, room), mouse.col, mouse.row),
         }
-        .filter(|_| look.mouse && look.scroll_bars && total > room);
+        .filter(|_| total > room);
         let to = match (mouse.kind, mouse.button, bar) {
             (MouseKind::Press, MouseButton::Left, Some(row)) => {
                 self.dragging = Some(kit::scroll_grab(total, self.top, room, room, row));
@@ -1377,9 +1356,7 @@ impl Overlay for SearchBox {
         let hit = drawn.hit(mouse.col, mouse.row);
         // The rule between the results and the preview: a press on it
         // starts a drag that moves it.
-        if let Preview::Beside(w) = self.previewed
-            && look.mouse
-        {
+        if let Preview::Beside(w) = self.previewed {
             let inner_x = drawn.inner.x;
             match (mouse.kind, mouse.button, hit) {
                 (MouseKind::Press, MouseButton::Left, Hit::Line(i, col))
@@ -1406,7 +1383,7 @@ impl Overlay for SearchBox {
             }
         }
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse => {
+            Gesture::Click => {
                 if hit == Hit::Outside {
                     return Step::Close(Outcome::Dismissed);
                 }
@@ -1442,7 +1419,7 @@ impl Overlay for SearchBox {
             }
             Gesture::WheelDown => self.move_to(self.cursor + 1),
             Gesture::WheelUp => self.move_to(self.cursor.saturating_sub(1)),
-            Gesture::Move if look.hover => {
+            Gesture::Move => {
                 let part = self.part_at(hit).filter(|p| *p != Part::Field);
                 let row = self.row_at(hit);
                 if (part, row) == (self.hover, self.hover_row) {
@@ -1763,25 +1740,6 @@ mod tests {
     }
 
     #[test]
-    fn with_the_arrows_setting_off_down_from_the_field_moves_through_the_results() {
-        let (b, _rx) = open(&[], "zebra");
-        let mut b = b.with_arrows(false);
-        let look = Look::default();
-        b.key(Key::plain(KeyCode::Enter), &look);
-        let id = b.asked.as_ref().unwrap().id;
-        b.answered(
-            id,
-            Source::Tabs,
-            vec![found(Source::Tabs, "t1"), found(Source::Tabs, "t2")],
-        );
-        b.key(Key::plain(KeyCode::Down), &look);
-        assert_eq!((b.focus, b.cursor), (Part::Results, 1));
-        b.key(Key::plain(KeyCode::Tab), &look);
-        b.key(Key::plain(KeyCode::Right), &look);
-        assert_eq!(b.focus, Part::All);
-    }
-
-    #[test]
     fn a_letter_typed_on_a_chip_goes_into_the_field() {
         let (mut b, _rx) = open(&[], "zeb");
         let look = Look::default();
@@ -1832,7 +1790,8 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 100, 30));
         b.draw(&mut buf, &look);
         let drawn = b.drawn.clone().unwrap();
-        let (last, _) = *drawn.rows.last().unwrap();
+        // The results' last row, the preview's below it.
+        let (last, _) = drawn.rows[HEAD + b.room - 1];
         let press = |col, row| Mouse {
             kind: MouseKind::Press,
             button: MouseButton::Left,
@@ -1930,20 +1889,17 @@ mod tests {
     /// A box with the preview on, `zebra` searched and two notes found.
     fn previewing() -> (SearchBox, tokio::sync::mpsc::UnboundedReceiver<Event>) {
         let (b, rx) = open(&[], "zebra");
-        let mut b = b.with_preview(
-            true,
-            vec![(
-                Key::new(
-                    KeyCode::Char('h'),
-                    Mods {
-                        shift: false,
-                        alt: true,
-                        ctrl: true,
-                    },
-                ),
-                -5,
-            )],
-        );
+        let mut b = b.with_resize_keys(vec![(
+            Key::new(
+                KeyCode::Char('h'),
+                Mods {
+                    shift: false,
+                    alt: true,
+                    ctrl: true,
+                },
+            ),
+            -5,
+        )]);
         b.key(Key::plain(KeyCode::Enter), &Look::default());
         let id = b.asked.as_ref().unwrap().id;
         b.answered(
@@ -2025,23 +1981,6 @@ mod tests {
     }
 
     #[test]
-    fn with_the_setting_off_no_preview_draws() {
-        let (mut b, _rx) = open(&[], "zebra");
-        let look = Look::default();
-        b.key(Key::plain(KeyCode::Enter), &look);
-        let id = b.asked.as_ref().unwrap().id;
-        b.answered(
-            id,
-            Source::Notes,
-            vec![with_context("n1", &["the zebra line"], 0, 3)],
-        );
-        let mut buf = Buffer::empty(Rect::new(0, 0, 160, 45));
-        b.draw(&mut buf, &look);
-        assert_eq!(b.previewed, Preview::Off);
-        assert!(!screen(&buf).join("\n").contains("Place of n1"));
-    }
-
-    #[test]
     fn an_80_column_terminal_s_preview_shows_the_match_s_line() {
         let (mut b, _rx) = previewing();
         let look = Look::default();
@@ -2084,7 +2023,7 @@ mod tests {
     /// A box with one result found, its context `lines`, the match at `at`.
     fn previewing_lines(lines: &[&str], at: usize) -> SearchBox {
         let (b, _rx) = open(&[], "zebra");
-        let mut b = b.with_preview(true, Vec::new());
+        let mut b = b;
         b.key(Key::plain(KeyCode::Enter), &Look::default());
         let id = b.asked.as_ref().unwrap().id;
         // Unnumbered, as a message's lines are, so the text has every

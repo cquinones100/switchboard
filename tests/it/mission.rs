@@ -31,21 +31,20 @@ fn settings(server: &TestServer, extra: Value) {
 /// The settings `settings` writes, `extra` over them.
 pub(crate) fn all_settings(extra: Value) -> Value {
     let mut all = json!({
-        "notifications": false,
-        "tips": false,
-        "sidebar": false,
-        "github": false,
-        "linear": false,
-        "view_calendar": false,
-        "view_slack": false,
-        "view_reopen": false,
-        "view_resources": false,
-        "usage": false,
-        "view_keys": false,
-        // The Reminders view too, which a test of reminders turns on.
-        "reminders": false,
-        "standup_note": false,
-        "new_notes": false,
+    "notifications": false,
+    "tips": false,
+    "sidebar": false,
+    "github": false,
+    "linear": false,
+    "view_calendar": false,
+    "view_slack": false,
+    "view_reopen": false,
+    "view_resources": false,
+    "usage": false,
+    "view_keys": false,
+    // The Reminders view too, which a test of reminders turns on.
+    "reminders": false,
+    "standup_note": false,
     });
     for (k, v) in extra.as_object().unwrap() {
         all[k] = v.clone();
@@ -1017,7 +1016,7 @@ fn tab_in_a_picker_goes_round_its_rows_and_stops_on_easy_modes_close_button() {
     });
     // With easy mode's close button, Tab past the last row stops on it,
     // and Enter there closes the picker.
-    settings(&server, json!({ "easy_keys": true, "menu_mouse": true }));
+    settings(&server, json!({ "easy_keys": true }));
     std::thread::sleep(Duration::from_millis(2000) * common::patience());
     client.type_text(&format!("{ALT}j"));
     client.wait_for("the Map view's filter", |s| {
@@ -1511,7 +1510,7 @@ fn the_notifications_views_menu_dismisses_every_notification_shown() {
         .to_string(),
     )
     .unwrap();
-    settings(&server, json!({ "view_slack": true, "new_notes": true }));
+    settings(&server, json!({ "view_slack": true }));
     let mut client = server.attach(140, 36);
     client.wait_text("$");
     open(&mut client);
@@ -1550,7 +1549,7 @@ fn three_new_notes() -> (TestServer, common::TempDir) {
         Value::from(written).to_string(),
     )
     .unwrap();
-    settings(&server, json!({ "new_notes": true }));
+    settings(&server, json!({}));
     (server, notes)
 }
 
@@ -1626,7 +1625,7 @@ fn the_only_notification_shown_has_no_dismissing_of_every_one_in_its_menu() {
         .to_string(),
     )
     .unwrap();
-    settings(&server, json!({ "new_notes": true }));
+    settings(&server, json!({}));
     let mut client = server.attach(140, 36);
     client.wait_text("$");
     open(&mut client);
@@ -1887,6 +1886,7 @@ fn m_tab_returns_to_the_view_a_notification_led_to_after_a_tab_opened_for_its_it
     );
     let mut client = server.attach(204, 40);
     client.wait_text("$");
+    common::stay();
     open(&mut client);
     client.type_text("vnotifications\r");
     let on = |view: &'static str| {
@@ -1895,26 +1895,34 @@ fn m_tab_returns_to_the_view_a_notification_led_to_after_a_tab_opened_for_its_it
         }
     };
     client.wait_for("the Notifications view in front", on("Notifications"));
+    common::stay();
     client.type_text("\r");
     pick(&mut client, "Show it in the Slack view");
     client.wait_for("the Slack view in front", on("Slack"));
+    common::stay();
     client.type_text("\r");
     pick(&mut client, "Open a tab for it");
     client.wait_text("A tab for it");
+    common::stay();
     client.type_text("\r");
     wait_list(&server, "the tab for it in front", |l| {
         tabs(l).len() == 2 && tabs(l)[1]["current"] == true
     });
+    common::stay();
     client.wait_for("mission control closed", closed);
+    common::stay();
     // Back from the new tab is the Slack view, over the tab it was opened
     // over, and back from that the Notifications view it was reached from.
     client.type_text(&format!("{ALT}{{"));
     client.wait_for("the Slack view again", on("Slack"));
+    common::stay();
     wait_list(&server, "the first tab under it", |l| {
         tabs(l)[0]["current"] == true
     });
+    common::stay();
     client.type_text(&format!("{ALT}{{"));
     client.wait_for("the Notifications view before it", on("Notifications"));
+    common::stay();
     let new_tab_in_front = |client: &mut TestClient| {
         client.wait_for("mission control closed", closed);
         wait_list(&server, "the new tab in front", |l| {
@@ -1923,11 +1931,13 @@ fn m_tab_returns_to_the_view_a_notification_led_to_after_a_tab_opened_for_its_it
     };
     client.type_text(&format!("{ALT}}}"));
     client.wait_for("the Slack view, forward", on("Slack"));
+    common::stay();
     client.type_text(&format!("{ALT}}}"));
     new_tab_in_front(&mut client);
     // M-Tab from the tab is the Slack view too, and again the tab.
     client.type_text(&format!("{ALT}\t"));
     client.wait_for("the Slack view by M-Tab", on("Slack"));
+    common::stay();
     client.type_text(&format!("{ALT}\t"));
     new_tab_in_front(&mut client);
 }
@@ -1951,32 +1961,42 @@ fn m_tab_returns_to_a_view_left_by_send_it_to_a_tab_with_no_tab_chosen() {
     settings(&server, json!({ "view_slack": true }));
     let mut client = server.attach(140, 36);
     client.wait_text("$");
+    common::stay();
     server.ok(&["new-tab", "-n", "second"]);
     client.wait_text("2 second");
+    common::stay();
     // The second tab's shell counts as its Claude, so the picker has a tab.
     let pid = tabs(&server.list())[1]["panes"][0]["pid"].as_u64().unwrap();
     session_file(&server.home, pid, "s-second");
     wait_list(&server, "the second tab's Claude", |l| {
         !tabs(l)[1]["panes"][0]["claude"].is_null()
     });
+    common::stay();
     open(&mut client);
     client.type_text("vslack\r");
     client.wait_text("a question");
+    common::stay();
     client.type_text("\r");
     pick(&mut client, "Send it to a tab");
     client.wait_text("Send to: Slack: Ada");
+    common::stay();
     client.type_text("\x1b");
     client.wait_for("the picker gone", |s| {
         closed(s) && !s.iter().any(|l| l.contains("Send to: Slack: Ada"))
     });
+    common::stay();
     client.type_text(&format!("{ALT}\t"));
     client.wait_text("MISSION CONTROL");
+    common::stay();
     client.wait_text("a question");
+    common::stay();
     client.type_text(&format!("{ALT}\t"));
     client.wait_for("mission control closed", closed);
+    common::stay();
     wait_list(&server, "still the second tab", |l| {
         tabs(l)[1]["current"] == true
     });
+    common::stay();
 }
 
 // "Open a tab for it" on a notification: a directory asked for, then a new
@@ -2000,7 +2020,7 @@ fn open_a_tab_for_it_starts_claude_told_about_the_notification() {
         .to_string(),
     )
     .unwrap();
-    settings(&server, json!({ "new_notes": true }));
+    settings(&server, json!({}));
     let mut client = server.attach(140, 36);
     client.wait_text("$");
     open(&mut client);
@@ -2380,69 +2400,9 @@ fn a_notification_no_view_lists_is_whole_above_its_choices() {
     client.wait_text("dismissed");
 }
 
-// The Notifications view keeps every notification of the last two weeks by
-// day: the days before yesterday past the first screenful fold until their
-// menu's "Show them", and the view's menu narrows it to a kind.
-#[test]
-fn the_notifications_history_folds_old_days_and_its_menu_narrows_it_to_a_kind() {
-    let mut server = TestServer::start();
-    settings(&server, json!({"notices_grouped": false}));
-    let now = switchboard::util::now_ms();
-    let entry = |source: &str, id: &str, title: &str, at: i64| {
-        json!({ "source": source, "id": id, "at": at, "sidebar": "older",
-            "item": { "id": id, "title": title } })
-    };
-    let dir = server.state.join("notifications");
-    std::fs::create_dir_all(&dir).unwrap();
-    let day_of = |ms: i64| switchboard::sidebar::history::day_of(ms, &jiff::tz::TimeZone::system());
-    let today: Vec<Value> = (0..30)
-        .map(|n| entry("slack", &format!("s{n}"), &format!("Slack {n}"), now - n))
-        .collect();
-    std::fs::write(
-        dir.join(format!("{}.json", day_of(now))),
-        Value::from(today).to_string(),
-    )
-    .unwrap();
-    let old = now - 4 * 86_400_000;
-    std::fs::write(
-        dir.join(format!("{}.json", day_of(old))),
-        json!([entry("inbox", "i1", "Old inbox one", old)]).to_string(),
-    )
-    .unwrap();
-    server.restart();
-    let mut client = server.attach(140, 36);
-    client.wait_text("$");
-    open(&mut client);
-    client.type_text("vnotifications\r");
-    client.wait_text("Slack 0");
-    client.type_text("G");
-    client.wait_text("1 more, folded");
-    assert!(!client.screen().join("\n").contains("Old inbox one"));
-    // A folded day is an item: its menu shows it.
-    client.type_text("\r");
-    pick(&mut client, "Show them");
-    client.wait_text("Old inbox one");
-    // The PRs, of which there are none, then the Inbox, from `m`'s menu;
-    // a number is no key of the view's.
-    client.type_text("3");
-    client.type_text("m");
-    client.wait_text("Dismiss every notification shown");
-    pick(&mut client, "Show only PRs");
-    client.wait_text("No notifications in the last two weeks.");
-    client.type_text("m");
-    pick(&mut client, "Show only Inbox");
-    let screen = client.wait_text("Old inbox one");
-    assert!(
-        !screen.join("\n").contains("Slack 0"),
-        "{}",
-        screen.join("\n")
-    );
-}
-
-// By default the notifications are listed by where they come from (board
-// 115): the sidebar a line a source, the view a heading a source, whose
-// menu folds it and dismisses every one of its notifications after a yes;
-// with Settings' "Group notifications by source" off, by day as before.
+// The notifications are listed by where they come from (board 115): the
+// sidebar a line a source, the view a heading a source, whose menu folds it
+// and dismisses every one of its notifications after a yes.
 #[test]
 fn notifications_are_grouped_by_source_a_heading_folding_and_dismissing_its_own() {
     let notes = common::TempDir::new("sbng");
@@ -2476,7 +2436,7 @@ fn notifications_are_grouped_by_source_a_heading_folding_and_dismissing_its_own(
         .to_string(),
     )
     .unwrap();
-    let on = json!({ "view_slack": true, "new_notes": true, "sidebar": true, "ux2": true });
+    let on = json!({ "view_slack": true, "sidebar": true, "ux2": true });
     settings(&server, on.clone());
     let mut client = server.attach(200, 40);
     client.wait_text("$");
@@ -2574,13 +2534,6 @@ fn notifications_are_grouped_by_source_a_heading_folding_and_dismissing_its_own(
         menu.join("\n")
     );
     client.type_text("\x1b");
-    // Off: by day, with a keycap for each kind.
-    let mut off = on;
-    off["notices_grouped"] = json!(false);
-    settings(&server, off);
-    let screen = client.wait_text("TODAY");
-    let all = screen.join("\n");
-    assert!(all.contains("Slack 2") && !all.contains("▾"), "{all}");
 }
 
 #[test]
@@ -3156,12 +3109,15 @@ fn header(s: &[String]) -> String {
 #[test]
 fn m_brackets_move_between_groups_braces_do_nothing_and_m_braces_close_it() {
     let (server, mut client) = two_tabs_with_reminders();
+    common::stay();
     let screen = open(&mut client);
     assert!(header(&screen).contains("   Work"), "{}", screen.join("\n"));
+    common::stay();
     // } moves nothing, so M-] after it goes from Work to Day, not to System.
     client.type_text("}");
     client.type_text(&format!("{ALT}]"));
     client.wait_for("Day's views", |s| header(s).contains("   Day"));
+    common::stay();
     assert_eq!(
         tabs(&server.list())[1]["current"],
         true,
@@ -3171,19 +3127,24 @@ fn m_brackets_move_between_groups_braces_do_nothing_and_m_braces_close_it() {
     client.type_text("{");
     client.type_text(&format!("{ALT}["));
     client.wait_for("Work's views", |s| header(s).contains("   Work"));
+    common::stay();
     // M-{ goes back through the views visited, Day's, then Work's, then
     // closes it on the tab it opened over, then goes to the first.
     client.type_text(&format!("{ALT}{{"));
     client.wait_for("Day's views", |s| header(s).contains("   Day"));
+    common::stay();
     client.type_text(&format!("{ALT}{{"));
     client.wait_for("Work's views", |s| header(s).contains("   Work"));
+    common::stay();
     client.type_text(&format!("{ALT}{{"));
     client.wait_for("mission control closed", closed);
+    common::stay();
     assert_eq!(tabs(&server.list())[1]["current"], true, "the second tab");
     client.type_text(&format!("{ALT}{{"));
     wait_list(&server, "the first tab in front", |l| {
         tabs(l)[0]["current"] == true
     });
+    common::stay();
 }
 
 /// Where a text first shows on the screen, from the top: its row and the
@@ -3252,17 +3213,6 @@ fn a_menu_a_click_opens_opens_beside_the_click_and_enters_in_the_middle() {
     assert!(in_the_middle(&screen, "2 second"), "{}", screen.join("\n"));
 }
 
-#[test]
-fn with_boxes_near_click_off_a_clicks_menu_opens_in_the_middle() {
-    let (_server, mut client) = two_tabs(json!({"boxes_near_click": false}));
-    let screen = open(&mut client);
-    let card = find_on(&screen, "second").unwrap();
-    click(&mut client, card);
-    click(&mut client, card);
-    let screen = client.wait_text("Go to tab 2");
-    assert!(in_the_middle(&screen, "2 second"), "{}", screen.join("\n"));
-}
-
 /// A right press at a cell of the screen, counted from 0.
 fn right_press(client: &mut TestClient, col: usize, row: usize) {
     client.send(
@@ -3299,7 +3249,7 @@ fn a_right_press_opens_an_items_menu_or_the_views() {
         .to_string(),
     )
     .unwrap();
-    settings(&server, json!({ "new_notes": true }));
+    settings(&server, json!({}));
     let mut client = server.attach(140, 36);
     client.wait_text("$");
     open(&mut client);
@@ -4247,90 +4197,90 @@ fn m_f_matches_tab_names_alone_with_the_panes_search_off() {
 #[test]
 fn back_forward_and_m_tab_step_through_mission_control_views_as_well_as_tabs() {
     let (server, mut client) = two_tabs(json!({}));
+    common::stay();
     let first = first_tab_id(&server);
     server.ok(&["select-tab", "-t", &first]);
     wait_list(&server, "the first tab in front", |l| {
         tabs(l)[0]["current"] == true
     });
+    common::stay();
     // From the first tab to the Routines view, then to the second tab.
     server.ok(&["press", "mission-routines"]);
     client.wait_text("No routines yet");
+    common::stay();
     client.type_text(&format!("{ALT}2"));
     client.wait_for("mission control closed", closed);
+    common::stay();
     wait_list(&server, "the second tab in front", |l| {
         tabs(l)[1]["current"] == true
     });
+    common::stay();
     // Back opens Routines over the first tab, back again closes it there.
     client.type_text(&format!("{ALT}{{"));
     client.wait_text("No routines yet");
+    common::stay();
     wait_list(&server, "the first tab under it", |l| {
         tabs(l)[0]["current"] == true
     });
+    common::stay();
     client.type_text(&format!("{ALT}{{"));
     client.wait_for("mission control closed", closed);
+    common::stay();
     // Forward twice reaches the second tab through Routines.
     client.type_text(&format!("{ALT}}}"));
     client.wait_text("No routines yet");
+    common::stay();
     client.type_text(&format!("{ALT}}}"));
     client.wait_for("mission control closed", closed);
+    common::stay();
     wait_list(&server, "the second tab in front", |l| {
         tabs(l)[1]["current"] == true
     });
+    common::stay();
     // M-Tab goes to the place before, Routines, and again back to the tab.
     client.type_text(&format!("{ALT}\t"));
     client.wait_text("No routines yet");
+    common::stay();
     client.type_text(&format!("{ALT}\t"));
     client.wait_for("mission control closed", closed);
+    common::stay();
     wait_list(&server, "the second tab in front", |l| {
         tabs(l)[1]["current"] == true
     });
+    common::stay();
 }
 
 /// A view left with Esc is the place before the tab it returns to.
 #[test]
 fn m_tab_returns_to_a_view_left_with_esc() {
     let (server, mut client) = two_tabs(json!({}));
+    common::stay();
     let first = first_tab_id(&server);
     server.ok(&["select-tab", "-t", &first]);
     wait_list(&server, "the first tab in front", |l| {
         tabs(l)[0]["current"] == true
     });
+    common::stay();
     server.ok(&["press", "mission-routines"]);
     client.wait_text("No routines yet");
+    common::stay();
     client.type_text("\x1b");
     client.wait_for("mission control closed", closed);
+    common::stay();
     client.type_text(&format!("{ALT}\t"));
     client.wait_text("No routines yet");
+    common::stay();
     wait_list(&server, "the first tab under it", |l| {
         tabs(l)[0]["current"] == true
     });
+    common::stay();
     client.type_text(&format!("{ALT}\t"));
     client.wait_for("mission control closed", closed);
+    common::stay();
     wait_list(&server, "still the first tab", |l| {
         tabs(l)[0]["current"] == true
     });
-}
-
-/// With back and forward off, M-Tab goes to the last tab, past a view
-/// left with Esc.
-#[test]
-fn m_tab_goes_to_the_last_tab_past_a_view_with_back_and_forward_off() {
-    let (server, mut client) = two_tabs(json!({ "tab_back_forward": false }));
-    let first = first_tab_id(&server);
-    server.ok(&["select-tab", "-t", &first]);
-    wait_list(&server, "the first tab in front", |l| {
-        tabs(l)[0]["current"] == true
-    });
-    server.ok(&["press", "mission-routines"]);
-    client.wait_text("No routines yet");
-    client.type_text("\x1b");
-    client.wait_for("mission control closed", closed);
-    client.type_text(&format!("{ALT}\t"));
-    wait_list(&server, "the second tab in front", |l| {
-        tabs(l)[1]["current"] == true
-    });
-    let screen = client.screen();
-    assert!(closed(&screen), "no view opened:\n{}", screen.join("\n"));
+    common::stay();
 }
 
 #[test]
@@ -4343,6 +4293,10 @@ fn back_passes_over_a_view_turned_off_since() {
     });
     server.ok(&["press", "mission-notifications"]);
     client.wait_text("No notifications");
+    // In front long enough to count as visited, so the trail holds it.
+    std::thread::sleep(
+        switchboard::agent::SEEN_DELAY * common::patience() + std::time::Duration::from_millis(500),
+    );
     client.type_text(&format!("{ALT}2"));
     client.wait_for("mission control closed", closed);
     wait_list(&server, "the second tab in front", |l| {

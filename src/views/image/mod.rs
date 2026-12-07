@@ -509,10 +509,9 @@ impl App {
             .is_some_and(|(from, to)| row == self.view.rows && (from..to).contains(&col))
     }
 
-    /// The mouse moved: the footer's "r: read again" lit under it, while
-    /// Settings' hover_highlight is on.
+    /// The mouse moved: the footer's "r: read again" lit under it.
     fn moved(&mut self, col: u16, row: u16) {
-        let hover = self.on_again(col, row) && settings::is_on(Key::HOVER_HIGHLIGHT);
+        let hover = self.on_again(col, row);
         if hover != self.hover {
             self.hover = hover;
             self.draw();

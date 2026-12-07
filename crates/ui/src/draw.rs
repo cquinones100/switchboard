@@ -422,7 +422,7 @@ impl Drawn {
 }
 
 /// A box's lines `first..first + room` show `total` rows from `top`: while
-/// they run past it (and Settings' `scroll_bars` is on), its right edge
+/// they run past it, its right edge
 /// beside them is their scroll bar, the edge's `│` the track and the
 /// thumb a heavier `┃` on it, so the box keeps its width.
 pub fn edge_bar(
@@ -430,11 +430,8 @@ pub fn edge_bar(
     drawn: &Drawn,
     (first, room): (usize, usize),
     (total, top): (usize, usize),
-    look: &Look,
+    _look: &Look,
 ) {
-    if !look.scroll_bars {
-        return;
-    }
     let Some((at, len)) = crate::kit::thumb(total, top, room, room) else {
         return;
     };

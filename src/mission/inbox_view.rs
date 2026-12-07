@@ -143,7 +143,7 @@ impl MissionView for InboxView {
             .filter(|id| !id.is_empty())
             .unwrap_or(&item.id);
         out.push(choice('r', "Mark it read", Do::MarkRead(id.to_string())));
-        add_hand_offs(&mut out, handoff("inbox", item), ctx);
+        add_hand_offs(&mut out, handoff("inbox", item));
         out
     }
 

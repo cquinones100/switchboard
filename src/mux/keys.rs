@@ -54,7 +54,7 @@ pub enum Action {
     /// Close the current pane (its tab, when it is the last).
     ClosePane,
     /// M-w: the current pane, or the tab from its Claude pane or its one
-    /// pane (Settings' close_tab_from_claude).
+    /// pane.
     CloseHere,
     /// Close the current tab, after asking (tmux's prefix `&`).
     CloseTab,
@@ -504,7 +504,7 @@ impl Action {
                 "Tabs go in their session's order, the one they opened in (a moved tab in its new place), coming round past either end.".into()
             }
             Action::TabBack | Action::TabForward => {
-                "Through the tabs you visited, as a browser's back and forward do; with nothing that way it does nothing. Off in Settings (tab_back_forward), they go to the tab on the left and right.".into()
+                "Through the tabs you visited, as a browser's back and forward do; with nothing that way it does nothing.".into()
             }
             Action::LastTab => {
                 "Pressed again, it goes back the other way, so two tabs can be swapped between with one key.".into()
@@ -522,7 +522,7 @@ impl Action {
                 "It asks first when a program other than a shell at its prompt runs in it (Settings' confirm_close). The last pane closes its tab.".into()
             }
             Action::CloseHere => {
-                "In the tab's Claude pane, in a tab's one pane, or on its sidebar row, it asks to close the tab; anywhere else it closes only the pane, asking first when a program runs in it (Settings' close_tab_from_claude and confirm_close).".into()
+                "In the tab's Claude pane, in a tab's one pane, or on its sidebar row, it asks to close the tab; anywhere else it closes only the pane, asking first when a program runs in it (Settings' confirm_close).".into()
             }
             Action::CloseTab => {
                 "The question names the programs running in its panes. Closing it ends them.".into()
@@ -552,7 +552,7 @@ impl Action {
                 "Every key bound now, yours from keys.json included, in a box j and k scroll. M-/ shows them with every part's keys in mission control.".into()
             }
             Action::NextNeedsYou => {
-                "Reminders come due go first, then the tabs waiting on you, then the finished, then the flagged ones, then the Build failing tabs (Settings' walk_build_failing), then a filtered sidebar's Reminders elsewhere, then the notifications. Pressed again, it walks on, coming round.".into()
+                "Reminders come due go first, then the tabs waiting on you, then the finished, then the flagged ones, then the Build failing tabs, then a filtered sidebar's Reminders elsewhere, then the notifications. Pressed again, it walks on, coming round.".into()
             }
             Action::NextIdle => {
                 "Pressed again, it walks on through the idle tabs of every session, coming round. A tab with no Claude isn't on the list.".into()
@@ -576,7 +576,7 @@ impl Action {
                 "Each tip comes back once more, in the top-right corner, the next time what it teaches would help.".into()
             }
             Action::ChoosePicture => {
-                "The first picture switchboard look shows beside the pane is chosen and the pictures take the keys, as a click on one does: j and k move the choice, Enter opens its menu, Esc gives the keys back. Off in Settings (pictures_menu), or with no pictures shown, it says so.".into()
+                "The first picture switchboard look shows beside the pane is chosen and the pictures take the keys, as a click on one does: j and k move the choice, Enter opens its menu, Esc gives the keys back. With no pictures shown, it says so.".into()
             }
             Action::ToggleTheme => {
                 "Sets the theme setting to the other one. The programs in your panes keep your terminal's own colors.".into()
@@ -649,16 +649,16 @@ impl Action {
                 "Asks when (20 minutes to next Monday, or a time typed like 45m or 3pm) and what for. Until then the tab waits under Reminders.".into()
             }
             Action::TabStatus => {
-                "Files the tab under the sidebar's group you choose, marked set by you, until Switchboard's own reading of it changes; Let Switchboard decide gives it back at once. A pin and a reminder still win. Settings' \"Set a tab's status by hand\" (tab_status_by_hand).".into()
+                "Files the tab under the sidebar's group you choose, marked set by you, until Switchboard's own reading of it changes; Let Switchboard decide gives it back at once. A pin and a reminder still win.".into()
             }
             Action::TabPrs => {
-                "Every PR the tab's Claude opened or looked at, and its branch's, each with its repository, title and where it stands; Enter makes the one chosen current, which its label leads with and M-v and M-d open. Settings' \"Follow every PR a tab's session opens\" (tab_prs).".into()
+                "Every PR the tab's Claude opened or looked at, and its branch's, each with its repository, title and where it stands; Enter makes the one chosen current, which its label leads with and M-v and M-d open.".into()
             }
             Action::TabTitle => {
                 "The title wrapped, its PR number in front, then its branch, directory, PR and ticket as far as the workspace knows them; y copies the title.".into()
             }
             Action::ReopenLastTab => {
-                "In its directory, with its name and its Claude resumed, as the Reopen view reopens one; pressed again, the one closed before. Off in Settings (reopen_tab_key), M-T shows the tab's full title.".into()
+                "In its directory, with its name and its Claude resumed, as the Reopen view reopens one; pressed again, the one closed before.".into()
             }
             Action::Part(name) => declared(name)
                 .map(|(c, rest)| c.detail.replace("{}", rest))
@@ -763,16 +763,6 @@ impl Action {
         tags.to_vec()
     }
 
-    /// What a key bound to it does when pressed: with Settings'
-    /// `reopen_tab_key` off, M-T's reopening shows the tab's full title
-    /// instead, as M-T did before.
-    pub fn pressed(self, reopen_tab_key: bool) -> Action {
-        match self {
-            Action::ReopenLastTab if !reopen_tab_key => Action::TabTitle,
-            other => other,
-        }
-    }
-
     /// Its description as tmux.conf wrote one: the words, then the tags
     /// (`Split pane to the left #panes #split`).
     pub fn note(&self) -> String {
@@ -793,11 +783,6 @@ impl Action {
                 "Go to a tab by number (M-1 to M-9, then more digits for a tab past 9)".to_string()
             }
             Action::SelectTab(_) => return None,
-            Action::TabStatus
-                if !crate::settings::is_on(crate::settings::Key::TAB_STATUS_BY_HAND) =>
-            {
-                return None;
-            }
             Action::Part(name) if !declared(name).is_some_and(|(c, _)| part::holds(&c.listed)) => {
                 return None;
             }
@@ -819,11 +804,8 @@ impl Action {
         match self {
             Action::Part(name) => declared(name).is_some_and(|(c, _)| part::holds(&c.in_mission)),
             // A view is a place on the trail: a step decides whether it
-            // closes (onto a tab), as M-{, M-} and M-Tab do over it. Off,
-            // they go to a tab beside, closing it first.
-            Action::TabBack | Action::TabForward | Action::LastTab => {
-                crate::settings::is_on(crate::settings::Key::TAB_BACK_FORWARD)
-            }
+            // closes (onto a tab), as M-{, M-} and M-Tab do over it.
+            Action::TabBack | Action::TabForward | Action::LastTab => true,
             _ => matches!(
                 self,
                 Action::MissionControl
@@ -1163,12 +1145,10 @@ mod tests {
     }
 
     #[test]
-    fn alt_shift_t_reopens_the_last_closed_tab_or_shows_the_title_when_off() {
+    fn alt_shift_t_reopens_the_last_closed_tab() {
         let b = Bindings::default();
         let pressed = b.root.get(&key("M-T")).cloned().unwrap();
         assert_eq!(pressed, Action::ReopenLastTab);
-        assert_eq!(pressed.clone().pressed(true), Action::ReopenLastTab);
-        assert_eq!(pressed.pressed(false), Action::TabTitle);
         assert!(Action::palette_only().contains(&Action::TabTitle));
         assert!(!b.root.values().any(|a| *a == Action::TabTitle));
     }

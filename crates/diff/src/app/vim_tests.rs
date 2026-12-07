@@ -48,6 +48,7 @@ fn rust_app() -> (App, Receiver<Msg>) {
         raw_commits: String::new(),
         uncommitted: None,
         marked: Default::default(),
+        unmerged: false,
     });
     (app, rx)
 }

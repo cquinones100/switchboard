@@ -126,7 +126,7 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ),
     (
         "tab ⇧tab",
-        "move focus through the groups' and views' names, the filter, each section of the view and the panes beside it, the footer's keys and easy mode's ×, round; ↵ presses it (with tab_focus off: next, last view)",
+        "move focus through the groups' and views' names, the filter, each section of the view and the panes beside it, the footer's keys and easy mode's ×, round; ↵ presses it",
     ),
     ("v", "go to a view by typing its name (↵ go, esc cancel)"),
     ("esc q", "close"),
@@ -287,12 +287,9 @@ impl Server {
                 && settings::is_on(settings::Key::TIPS)
                 && !self.tip_was_seen("mission")
             {
-                m.note = Some(if settings::is_on(settings::Key::TAB_FOCUS) {
-                    "Tip: [ ] switch views · Tab moves focus · Enter acts on it · m on the view · ? every key".into()
-                } else {
-                    "Tip: Tab and [ ] switch views · Enter acts on it · m on the view · ? every key"
-                        .into()
-                });
+                m.note = Some(
+                    "Tip: [ ] switch views · Tab moves focus · Enter acts on it · m on the view · ? every key".into(),
+                );
                 self.tip_seen("mission");
             }
             self.open(client, Box::new(m), None);
@@ -873,11 +870,8 @@ impl Server {
                     .get(&client)
                     .is_some_and(crate::mux::server::Client::truecolor),
             ),
-            tab_focus: settings::is_on(settings::Key::TAB_FOCUS),
-            nav_follow: settings::is_on(settings::Key::MISSION_NAV_FOLLOW),
             side_keys: super::side_keys(&self.bindings),
-            close: settings::is_on(settings::Key::EASY_KEYS)
-                && settings::is_on(settings::Key::MENU_MOUSE),
+            close: settings::is_on(settings::Key::EASY_KEYS),
             now_secs: now.div_euclid(1000),
             tz: jiff::tz::TimeZone::system(),
             frame,
@@ -899,7 +893,6 @@ impl Server {
                 .and_then(|c| self.graphics_of(c))
                 .map(|g| g.cell),
             diagrams: self.mission.diagrams.ready(crate::status::theme::light()),
-            notices_grouped: settings::is_on(settings::Key::NOTICES_GROUPED),
             notice_counts: Self::notice_history_on().then(|| {
                 super::history::counts(
                     &self.notice_history.newest_first(),
@@ -1526,20 +1519,13 @@ impl Server {
             }
             // Back, forward and M-Tab go from the view in front, once its
             // place is on the trail, after the key (mission control's state
-            // is out of its overlay until then). With the history off, M-{
-            // and M-} go to the tab on either side and M-Tab to the tab
-            // before, closing it first.
+            // is out of its overlay until then).
             Some(
                 a @ (crate::mux::keys::Action::TabBack
                 | crate::mux::keys::Action::TabForward
                 | crate::mux::keys::Action::LastTab),
             ) => {
                 let a = a.clone();
-                if !settings::is_on(settings::Key::TAB_BACK_FORWARD) {
-                    self.mission_close_from(client, m);
-                    self.act(client, a);
-                    return;
-                }
                 // The view the list's cursor rests on is a place to come
                 // back to, however briefly it rested there.
                 let walked = m.nav_held.take().is_some();
@@ -1639,10 +1625,7 @@ impl Server {
         if waited && window_key(m, k) {
             return;
         }
-        if k.code == KeyCode::Char('w')
-            && k.mods == Mods::CTRL
-            && settings::is_on(settings::Key::CTRL_W_PANES)
-        {
+        if k.code == KeyCode::Char('w') && k.mods == Mods::CTRL {
             m.window_key = Some(now);
             return;
         }
@@ -1669,12 +1652,6 @@ impl Server {
             }
             Some(Focus::View(v)) if press => {
                 show_view(m, v);
-                return;
-            }
-            Some(Focus::Kind(key)) if press && key <= own_keycaps(m) => {
-                if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
-                    own.press_keycap(m, key);
-                }
                 return;
             }
             Some(Focus::Filter) if press => k = Key::new(KeyCode::Char('/'), Mods::NONE),
@@ -1747,7 +1724,6 @@ impl Server {
             Some(v) => v.data.items.len(),
             None => m.order().len(),
         } as isize;
-        let tab_focus = m.snap.tab_focus;
         let ctrl = k.mods == Mods::CTRL;
         let none = plain(&k);
         if m.grid.is_some() {
@@ -1781,10 +1757,8 @@ impl Server {
                     m.scroll_side(-1, last);
                 }
             }
-            KeyCode::Tab if tab_focus => move_focus(m, 1),
-            KeyCode::BackTab if tab_focus => move_focus(m, -1),
-            KeyCode::Tab => switch_view(m, 1, false),
-            KeyCode::BackTab => switch_view(m, -1, false),
+            KeyCode::Tab => move_focus(m, 1),
+            KeyCode::BackTab => move_focus(m, -1),
             KeyCode::Char(']') if none => switch_view(m, 1, true),
             KeyCode::Char('[') if none => switch_view(m, -1, true),
             // M-] and M-[ move between the groups.
@@ -1858,7 +1832,7 @@ impl Server {
     /// row's menu, the filter typing on once it closes, and Esc closes.
     fn filter_key(&mut self, client: ClientId, m: &mut Mission, k: Key) {
         let moving = nav::typing_rows(k).is_some();
-        let tabbing = matches!(k.code, KeyCode::Tab | KeyCode::BackTab) && m.snap.tab_focus;
+        let tabbing = matches!(k.code, KeyCode::Tab | KeyCode::BackTab);
         // In a picker, Tab and Shift-Tab go round its rows, still typing,
         // and past either end to easy mode's × (when it has one), which
         // Enter or Space presses, then on round; typing takes the focus
@@ -1943,11 +1917,6 @@ impl Server {
     /// card or row chooses it and a second click on the chosen one does
     /// what Enter does; the mouse moving lights what a click would press.
     pub(crate) fn mission_mouse(&mut self, client: ClientId, mouse: Mouse) {
-        let look = self
-            .clients
-            .get(&client)
-            .map(|c| *c.overlays.look())
-            .unwrap_or_default();
         let Some(m) = self.mission_mut(client) else {
             return;
         };
@@ -1963,7 +1932,7 @@ impl Server {
                 && mouse.row < a.y + a.height
         });
         if on_nav && !dragging {
-            self.nav_mouse(client, mouse, look);
+            self.nav_mouse(client, mouse);
             return;
         }
         let beside = mouse.col >= m.left && m.col_in(mouse.col).is_none();
@@ -2025,15 +1994,6 @@ impl Server {
         let Some(m) = self.mission_mut(client) else {
             return;
         };
-        // The right button opens menus, so it follows Settings' "Click in
-        // menus" as every click on a menu does.
-        let menus_take_clicks = look.mouse;
-        if mouse.kind == MouseKind::Press
-            && mouse.button == MouseButton::Right
-            && !menus_take_clicks
-        {
-            return;
-        }
         // A press in the view ends the list's filter being typed, so the
         // keys it leads to (Enter, `m`) reach the view, and the wheel there
         // moves the view's items rather than the list's focus.
@@ -2046,7 +2006,7 @@ impl Server {
             }
         }
         let mouse = Mouse { col, ..mouse };
-        let then = mouse_in(m, mouse, look.hover);
+        let then = mouse_in(m, mouse);
         save_side(m);
         match then {
             Then::Nothing => {}
@@ -2111,7 +2071,7 @@ impl Server {
     /// tabs, closing mission control, and on the filter starts typing one;
     /// the mouse moving lights what a click would press. The rest of the
     /// list takes no click.
-    fn nav_mouse(&mut self, client: ClientId, mouse: Mouse, look: crate::ui::Look) {
+    fn nav_mouse(&mut self, client: ClientId, mouse: Mouse) {
         let Some(m) = self.mission_mut(client) else {
             return;
         };
@@ -2133,9 +2093,7 @@ impl Server {
         }
         let view = match (mouse.kind, mouse.button) {
             (MouseKind::Move, _) => {
-                let lit = hit
-                    .filter(|_| look.hover)
-                    .filter(|s| *s != Spot::View(m.view));
+                let lit = hit.filter(|s| *s != Spot::View(m.view));
                 if lit != m.nav_hover || m.hover.is_some() {
                     m.nav_hover = lit;
                     m.hover = None;
@@ -2167,7 +2125,7 @@ impl Server {
                 self.mission_dirty(client);
                 return;
             }
-            (MouseKind::Press, MouseButton::Right) if look.mouse => match hit {
+            (MouseKind::Press, MouseButton::Right) => match hit {
                 Some(Spot::View(v)) => {
                     if v != m.view {
                         show_view(m, v);
@@ -2213,12 +2171,7 @@ impl Server {
         from: TabMenuFrom,
     ) {
         let all = self.sidebar_all_tabs();
-        let mut list = choices::tab_choices(
-            tab,
-            &all,
-            settings::is_on(settings::Key::REMINDERS),
-            settings::is_on(settings::Key::TAB_TITLE),
-        );
+        let mut list = choices::tab_choices(tab, &all, settings::is_on(settings::Key::REMINDERS));
         let (cols, rows) = self
             .clients
             .get(&client)
@@ -2474,16 +2427,12 @@ impl Server {
                 .map(|(_, c)| c.clone())
                 .unwrap_or_default()
         };
-        let shows = |v: &ViewId| settings::is_on(settings::Key::NOTICE_SHOWS_IN_VIEW) && v.shows();
         let ctx = Ctx {
             tabs: &tabs,
             repos_of: &repos_of,
             home: paths::home(),
             habit: &habit,
-            to_tab: settings::is_on(settings::Key::NOTICE_TO_TAB),
-            to_tab_submits: settings::is_on(settings::Key::SEND_TO_TAB_SUBMITS),
             slack_reply: settings::is_on(settings::Key::SLACK_REPLY),
-            shows: &shows,
         };
 
         let among = mission_view::of(*view).and_then(|own| own.menu_among(self, shown));
@@ -4388,7 +4337,7 @@ fn resize_key(bindings: &crate::mux::keys::Bindings, m: &mut Mission, key: Key) 
     let Some(crate::mux::keys::Action::Resize(dir, cells)) = bindings.root.get(&key) else {
         return false;
     };
-    if m.side_shown().is_none() || !settings::is_on(settings::Key::RESIZE_SIDE_PANES) {
+    if m.side_shown().is_none() {
         return false;
     }
     let cells = *cells as isize;
@@ -4403,8 +4352,7 @@ fn resize_key(bindings: &crate::mux::keys::Bindings, m: &mut Mission, key: Key) 
 /// The columns a pane resize key left or right moves the sidebar's edge by
 /// while mission control's list of views is drawn in the sidebar's place
 /// and has the keys; none when `key` is no such key, the list is a column
-/// of its own or the keys are in the view, or Settings' `sidebar_resize`
-/// is off.
+/// of its own or the keys are in the view.
 fn nav_resize_key(bindings: &crate::mux::keys::Bindings, m: &Mission, key: Key) -> Option<i32> {
     use crate::mux::Direction;
     let Some(crate::mux::keys::Action::Resize(dir @ (Direction::Left | Direction::Right), cells)) =
@@ -4426,8 +4374,7 @@ fn nav_resize_key(bindings: &crate::mux::keys::Bindings, m: &Mission, key: Key) 
     }
     let typing = m.nav_filter.as_ref().is_some_and(|f| f.is_open());
     let list_has_the_keys = typing || matches!(m.focus, Some(Focus::View(_) | Focus::Group(_)));
-    if !m.nav_in_sidebar() || !list_has_the_keys || !settings::is_on(settings::Key::SIDEBAR_RESIZE)
-    {
+    if !m.nav_in_sidebar() || !list_has_the_keys {
         return None;
     }
     Some(i32::from(*cells) * if *dir == Direction::Right { 1 } else { -1 })
@@ -4452,7 +4399,7 @@ fn save_side(m: &mut Mission) {
 /// wheel moves card by card on the tabs, row by row elsewhere; a click on
 /// a view's name goes there, on a card or row chooses it, and on the
 /// chosen one does what Enter does.
-fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
+fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
     // A drag of the pane's bar ends at any press, so one let go over the
     // sidebar, which never reaches here, leaves no drag behind.
     if mouse.kind == MouseKind::Press {
@@ -4467,9 +4414,6 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
         .map(|h| h.spot);
     match (mouse.kind, mouse.button) {
         (MouseKind::Move, _) => {
-            if !hover {
-                return Then::Nothing;
-            }
             // The footer's keys are on the bottom edge, and light there.
             let edge = mouse.col == 0 || mouse.col + 1 >= cols || mouse.row + 1 >= rows;
             let footer_key = matches!(hit, Some(Spot::Key(_)));
@@ -4712,12 +4656,6 @@ fn mouse_in(m: &mut Mission, mouse: Mouse, hover: bool) -> Then {
                     } else {
                         Then::Nothing
                     }
-                }
-                Spot::Kind(key) => {
-                    if let Some(own) = m.current().and_then(|v| mission_view::of(v.id)) {
-                        own.press_keycap(m, key);
-                    }
-                    Then::Prepare
                 }
                 Spot::Category(i) => {
                     m.cursor = i;
@@ -4985,7 +4923,7 @@ fn fit_cursor(m: &mut Mission) {
 
 /// Whether a key only moves the cursor or Tab's focus (`mission_key_in`'s
 /// h j k l, the arrows, C-n and C-p, g and G, Home and End, a tab's number,
-/// Tab and Shift-Tab with tab_focus), which leaves the snapshot standing:
+/// Tab and Shift-Tab), which leaves the snapshot standing:
 /// not while a filter or a view's name is typed, and not Enter or Space,
 /// which press what the focus is on.
 fn only_moves(m: &Mission, key: Key) -> bool {
@@ -5008,7 +4946,7 @@ fn only_moves(m: &Mission, key: Key) -> bool {
     }
     let none = plain(&k);
     match k.code {
-        KeyCode::Tab | KeyCode::BackTab => m.snap.tab_focus,
+        KeyCode::Tab | KeyCode::BackTab => true,
         KeyCode::Char('1'..='9') => none && m.view == 0,
         _ => false,
     }
@@ -5289,7 +5227,7 @@ fn open_group(m: &mut Mission, g: views::Group) {
 /// Keys for the list of groups and views (src/mission/nav.rs): while its
 /// filter is typed, the filter's; while Tab's focus is on a view's row,
 /// `j` `k` and the arrows move it through the listed views, which Enter
-/// opens (with Settings' `mission_nav_follow` on, each comes to the front
+/// opens (each comes to the front
 /// as the focus lands on it), and `/` types a filter that narrows them by
 /// name. Whether the key was the list's.
 fn nav_key(m: &mut Mission, k: Key) -> bool {
@@ -5391,18 +5329,11 @@ fn row_clicked(m: &mut Mission) {
     }
 }
 
-/// How many keycaps of its own the view in front shows (`keycaps`).
-fn own_keycaps(m: &Mission) -> usize {
-    m.current()
-        .and_then(|v| mission_view::of(v.id))
-        .map_or(0, |own| own.keycaps(m))
-}
-
-/// Whether moving the list of views' cursor brings each view to the front
-/// (Settings' `mission_nav_follow`), the list one Tab stop: not while
+/// Whether moving the list of views' cursor brings each view to the front,
+/// the list one Tab stop: not while
 /// several views show at once, where a view is a cell to focus.
 fn follows(m: &Mission) -> bool {
-    m.snap.nav_follow && m.grid.is_none()
+    m.grid.is_none()
 }
 
 /// Enter on the list's row of the view in front: the keys go to the view,
@@ -5452,7 +5383,7 @@ fn show_view(m: &mut Mission, to: usize) {
     m.scope = None;
 }
 
-/// Tab and Shift-Tab with tab_focus: focus a section at a time, in reading
+/// Tab and Shift-Tab: focus a section at a time, in reading
 /// order, round: each view's row in the list of groups and
 /// views, else each view's name; the filter (not on a board), a side panel,
 /// each section of the list (`Mission::sections`, the whole list where it
@@ -5462,7 +5393,6 @@ pub(crate) fn move_focus(m: &mut Mission, by: isize) {
     #[derive(Clone, Copy, PartialEq)]
     enum Stop {
         View(usize),
-        Kind(usize),
         Filter,
         Section(isize),
         Pane(Pane),
@@ -5491,7 +5421,6 @@ pub(crate) fn move_focus(m: &mut Mission, by: isize) {
     } else {
         order.into_iter().map(Stop::View).collect()
     };
-    stops.extend((1..=own_keycaps(m)).map(Stop::Kind));
     if !board {
         stops.push(Stop::Filter);
     }
@@ -5572,7 +5501,6 @@ pub(crate) fn move_focus(m: &mut Mission, by: isize) {
         Some(Focus::Group(_)) => None,
         Some(Focus::View(_)) if follow => Some(0),
         Some(Focus::View(v)) => stops.iter().position(|s| *s == Stop::View(v)),
-        Some(Focus::Kind(k)) => stops.iter().position(|s| *s == Stop::Kind(k)),
         Some(Focus::Filter) => stops.iter().position(|s| *s == Stop::Filter),
         Some(Focus::Item) if pane_was != Pane::List => {
             stops.iter().position(|s| *s == Stop::Pane(pane_was))
@@ -5599,7 +5527,6 @@ pub(crate) fn move_focus(m: &mut Mission, by: isize) {
     }
     match stops[to as usize] {
         Stop::View(v) => m.focus = Some(Focus::View(v)),
-        Stop::Kind(k) => m.focus = Some(Focus::Kind(k)),
         Stop::Filter => m.focus = Some(Focus::Filter),
         Stop::Section(i) => {
             m.focus = Some(Focus::Item);
@@ -5667,10 +5594,8 @@ pub(crate) async fn open_under_busy(
     url: String,
 ) -> Option<String> {
     let opened = tokio::task::spawn_blocking(move || {
-        if crate::links::says_it() {
-            let text = crate::links::opening_words(&url);
-            let _ = tx.send(Event::Mission(MissionEvent::Relabel { client, text }));
-        }
+        let text = crate::links::opening_words(&url);
+        let _ = tx.send(Event::Mission(MissionEvent::Relabel { client, text }));
         crate::links::open_url_watched(&url)
     })
     .await;
@@ -5838,9 +5763,8 @@ mod tests {
         m.view = 0;
         move_focus(&mut m, 1);
         assert_eq!(m.focus, Some(Focus::View(0)));
-        for _ in 0..3 {
-            move_focus(&mut m, 1);
-        }
+        // The list of views is one stop, following the view in front.
+        move_focus(&mut m, 1);
         assert_eq!(m.focus, Some(Focus::Filter));
         move_focus(&mut m, 1);
         assert_eq!((m.focus, m.cursor), (Some(Focus::Item), 0));
@@ -5887,7 +5811,7 @@ mod tests {
         move_focus(&mut m, 1);
         assert_eq!((m.focus, m.cursor), (Some(Focus::Item), 7), "the sessions");
         move_focus(&mut m, 1);
-        assert_eq!(m.focus, Some(Focus::View(0)), "round to the first stop");
+        assert_eq!(m.focus, Some(Focus::View(1)), "round to the list's stop");
         move_focus(&mut m, -1);
         assert_eq!((m.focus, m.cursor), (Some(Focus::Item), 7));
         m.cursor = 5;
@@ -6202,14 +6126,12 @@ mod tests {
         assert_eq!(m.view, 6, "round to System's Settings");
         switch_view(&mut m, 1, false);
         assert_eq!(m.view, 0, "Tab goes on past the group, round");
-        // Tab goes through every listed view's row, in the list's order.
+        // Tab stops once on the list of views, at the view in front.
         m.focus = None;
         move_focus(&mut m, 1);
         assert_eq!(m.focus, Some(Focus::View(0)));
         move_focus(&mut m, 1);
-        assert_eq!(m.focus, Some(Focus::View(2)), "the Map, after the tabs");
-        move_focus(&mut m, 1);
-        assert_eq!(m.focus, Some(Focus::View(4)), "Code's PRs");
+        assert_eq!(m.focus, Some(Focus::Filter), "the list one stop");
         open_group(&mut m, views::Group::Day);
         assert_eq!(m.view, 3, "a group's name pressed: its first view");
         m.view = 1;
@@ -6269,7 +6191,6 @@ mod tests {
                 view(crate::mission::settings_view::ID, "Settings"),
             ],
         );
-        m.snap.nav_follow = true;
         let key = |c| Key::new(KeyCode::Char(c), Mods::NONE);
         let before = m.trail_view();
         m.focus = Some(Focus::View(0));
@@ -6303,14 +6224,6 @@ mod tests {
         m.focus = Some(Focus::Filter);
         move_focus(&mut m, -1);
         assert_eq!(m.focus, Some(Focus::View(3)));
-    }
-
-    #[test]
-    fn with_the_list_not_following_j_leaves_the_view_in_front() {
-        let mut m = mission(1, vec![view(crate::mission::board_view::PRS, "PRs")]);
-        m.focus = Some(Focus::View(0));
-        nav_key(&mut m, Key::new(KeyCode::Char('j'), Mods::NONE));
-        assert_eq!((m.view, m.focus), (0, Some(Focus::View(1))));
     }
 
     #[test]
@@ -6556,14 +6469,14 @@ mod tests {
         let footer = at(&m, Spot::Key(enter));
         assert_eq!(footer.1, 19, "on the footer");
         assert_eq!(
-            mouse_in(&mut m, click(footer), true),
+            mouse_in(&mut m, click(footer)),
             Then::Press(enter),
             "pressed as the key is, so a filter being typed keeps it"
         );
         let second = at(&m, Spot::Check(1, 1));
-        assert_eq!(mouse_in(&mut m, click(second), true), Then::Prepare);
+        assert_eq!(mouse_in(&mut m, click(second)), Then::Prepare);
         assert_eq!(m.chosen_check(), Some(1));
-        assert_eq!(mouse_in(&mut m, click(second), true), Then::Enter);
+        assert_eq!(mouse_in(&mut m, click(second)), Then::Enter);
     }
 
     #[test]
@@ -6584,7 +6497,7 @@ mod tests {
             row: 3,
             mods: Mods::NONE,
         };
-        assert_eq!(mouse_in(&mut m, click, true), Then::Enter);
+        assert_eq!(mouse_in(&mut m, click), Then::Enter);
         assert_eq!(m.cursor, 2);
         assert!(m.filter.as_ref().is_some_and(|f| !f.is_open()));
     }
@@ -6654,15 +6567,9 @@ mod tests {
             row: edge.y,
             mods: Mods::NONE,
         };
-        assert_eq!(
-            mouse_in(&mut m, mouse(MouseKind::Press, 110), true),
-            Then::Redraw
-        );
+        assert_eq!(mouse_in(&mut m, mouse(MouseKind::Press, 110)), Then::Redraw);
         assert_eq!(m.side_drag, Some(160));
-        assert_eq!(
-            mouse_in(&mut m, mouse(MouseKind::Drag, 95), true),
-            Then::Redraw
-        );
+        assert_eq!(mouse_in(&mut m, mouse(MouseKind::Drag, 95)), Then::Redraw);
         assert_eq!(m.side_widths.get("tickets"), Some(&65));
         save_side(&mut m);
         assert_eq!(
@@ -6671,7 +6578,7 @@ mod tests {
             "kept while dragged"
         );
         assert_eq!(
-            mouse_in(&mut m, mouse(MouseKind::Release, 95), true),
+            mouse_in(&mut m, mouse(MouseKind::Release, 95)),
             Then::Redraw
         );
         assert_eq!(m.side_drag, None);
@@ -6696,7 +6603,7 @@ mod tests {
             row: 5,
             mods: Mods::NONE,
         };
-        assert_eq!(mouse_in(&mut m, click, true), Then::Picture);
+        assert_eq!(mouse_in(&mut m, click), Then::Picture);
         assert_eq!(m.picture_clicked, Some(2));
         assert!(
             !m.filter.as_ref().unwrap().is_open(),
@@ -6733,7 +6640,7 @@ mod tests {
         // The mouse over the second row lights it; over the chosen one, not.
         let row = at(&m, Spot::Index(1));
         assert_eq!(
-            mouse_in(&mut m, mouse(MouseKind::Move, MouseButton::None, row), true),
+            mouse_in(&mut m, mouse(MouseKind::Move, MouseButton::None, row)),
             Then::Redraw
         );
         assert_eq!(m.hover, Some(Spot::Index(1)));
@@ -6747,28 +6654,16 @@ mod tests {
             .expect("a cell nothing is on");
         assert_eq!(m.pointer(bare.0, bare.1, &look), Some(Pointer::Arrow));
         let chosen = at(&m, Spot::Index(0));
-        mouse_in(
-            &mut m,
-            mouse(MouseKind::Move, MouseButton::None, chosen),
-            true,
-        );
+        mouse_in(&mut m, mouse(MouseKind::Move, MouseButton::None, chosen));
         assert_eq!(m.hover, None);
         // A click chooses it, a second takes it.
         assert_eq!(
-            mouse_in(
-                &mut m,
-                mouse(MouseKind::Press, MouseButton::Left, row),
-                true
-            ),
+            mouse_in(&mut m, mouse(MouseKind::Press, MouseButton::Left, row)),
             Then::Prepare
         );
         assert_eq!(m.cursor, 1);
         assert_eq!(
-            mouse_in(
-                &mut m,
-                mouse(MouseKind::Press, MouseButton::Left, row),
-                true
-            ),
+            mouse_in(&mut m, mouse(MouseKind::Press, MouseButton::Left, row)),
             Then::Enter
         );
     }
@@ -7004,7 +6899,7 @@ mod tests {
             mods: Mods::NONE,
         };
         assert_eq!(
-            mouse_in(&mut m, wheel, true),
+            mouse_in(&mut m, wheel),
             Then::Key(Key::new(KeyCode::Char('j'), Mods::NONE))
         );
         assert_eq!(m.pane_now(), Pane::List);

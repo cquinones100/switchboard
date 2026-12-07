@@ -486,14 +486,7 @@ fn board_cards(
                 .collect(),
         })
         .collect();
-    let drawn = kit::board(
-        &board_columns,
-        board_w,
-        body - week_h,
-        more_lit(m),
-        m.snap.rules.scroll_bars,
-        theme,
-    );
+    let drawn = kit::board(&board_columns, board_w, body - week_h, more_lit(m), theme);
     board_hits(&drawn, top_row, hits, |c, i| held[c][i].0);
     let mut rows = drawn.lines;
     let under = side_w == 0 && chosen_item.is_some();

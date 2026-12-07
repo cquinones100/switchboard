@@ -82,10 +82,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::paths;
 
-/// The setting that turns the build off, leaving the restart on what is on
-/// disk.
-pub const SETTING: crate::settings::Key = crate::settings::Key::BUILD_BEFORE_RESTART;
-
 /// Which file a path names, and as it was then.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamp {
@@ -841,8 +837,8 @@ fn make(checkout: &Checkout, report: &dyn Fn(Report)) -> Result<Made, String> {
     build(dir, checkout.target.as_deref(), report).map(|binary| Made { binary, at, origin })
 }
 
-/// Builds and installs as the module's comment says (unless `build` is
-/// off), and gives the binary to restart on, or `None` when there is
+/// Builds and installs as the module's comment says (nothing in a demo,
+/// `demo::running`), and gives the binary to restart on, or `None` when there is
 /// nothing new. The main clone is brought up to date first, so that a
 /// binary already put at the server's path since it started (a build of
 /// another checkout installed by hand) is restarted on as it is only when
@@ -852,10 +848,10 @@ fn make(checkout: &Checkout, report: &dyn Fn(Report)) -> Result<Made, String> {
 pub fn bring_up_to_date(
     home: &Path,
     binary: &Path,
-    build_first: bool,
     report: &dyn Fn(Report),
 ) -> Result<Brought, String> {
-    let to_build = checkout().filter(|_| build_first);
+    // A demo builds nothing before its restart.
+    let to_build = checkout().filter(|_| !crate::demo::running());
     let brought = |on: Option<PathBuf>, note: String| {
         Ok(Brought {
             on,

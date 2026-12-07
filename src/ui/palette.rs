@@ -15,8 +15,7 @@
 //! for its start, 1 inside it (`rank`, palette.sh's `--rank`). Ahead of them
 //! all comes a command picked after exactly what is typed now, by how often,
 //! so a word always used for one command finds it first: what was typed
-//! before each pick is kept (`queries`, the last 300) with the palette_learn
-//! setting on, and with it off recency alone orders the matches (`order`).
+//! before each pick is kept (`queries`, the last 300).
 //! Both files are under `~/.local/state/switchboard/palette/`, in a
 //! directory only you can read, since what you type names your work.
 
@@ -249,13 +248,8 @@ pub struct NotesEntry {
 /// The commands listed while Notes is in front, from what the app answered
 /// (`front`): "Autopilot: work “<note>”" with a note shown and the
 /// autopilot setting on, then the app's own commands, the checklist item's
-/// first, each "Notes: <words>" with its key in Notes, with the
-/// notes_palette setting on.
-pub fn notes_entries(
-    front: &crate::notes::socket::InFront,
-    autopilot: bool,
-    notes_palette: bool,
-) -> Vec<NotesEntry> {
+/// first, each "Notes: <words>" with its key in Notes.
+pub fn notes_entries(front: &crate::notes::socket::InFront, autopilot: bool) -> Vec<NotesEntry> {
     let mut list = Vec::new();
     let note = front
         .note
@@ -282,29 +276,25 @@ No key: Notes in front lists it"
             pick: NotesPick::WorkNote(note.clone()),
         });
     }
-    if notes_palette {
-        list.extend(front.commands.iter().map(|c| {
-            let words = format!("Notes: {}", c.name);
-            let key = if c.key.is_empty() {
-                "No key in Notes".to_string()
-            } else {
-                format!("Key in Notes: {}", c.key)
-            };
-            NotesEntry {
-                preview: format!(
-                    "{words}\nNotes' own command, run in Notes as its key would.\n{key}"
-                ),
-                item: PickItem {
-                    off: false,
-                    text: words,
-                    tags: format!("#notes #{}", c.tag),
-                    key: c.key.clone(),
-                    value: format!("notes:{}", c.name),
-                },
-                pick: NotesPick::Run(c.name.clone()),
-            }
-        }));
-    }
+    list.extend(front.commands.iter().map(|c| {
+        let words = format!("Notes: {}", c.name);
+        let key = if c.key.is_empty() {
+            "No key in Notes".to_string()
+        } else {
+            format!("Key in Notes: {}", c.key)
+        };
+        NotesEntry {
+            preview: format!("{words}\nNotes' own command, run in Notes as its key would.\n{key}"),
+            item: PickItem {
+                off: false,
+                text: words,
+                tags: format!("#notes #{}", c.tag),
+                key: c.key.clone(),
+                value: format!("notes:{}", c.name),
+            },
+            pick: NotesPick::Run(c.name.clone()),
+        }
+    }));
     list
 }
 
@@ -397,7 +387,7 @@ pub fn read_queries() -> Vec<(String, String)> {
 
 /// Keeps a pick: first among the recent ones, and, when `learn` and
 /// something was typed, after what was typed.
-pub fn remember(value: &str, query: &str, learn: bool) {
+pub fn remember(value: &str, query: &str) {
     let dir = dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;
@@ -409,7 +399,7 @@ pub fn remember(value: &str, query: &str, learn: bool) {
     let recent = picked_first(value, read_recent());
     let _ = util::write_atomic(recent_file(), format!("{}\n", recent.join("\n")));
     let typed = normalize(query);
-    if learn && !typed.is_empty() {
+    if !typed.is_empty() {
         let mut queries = read_queries();
         queries.push((typed, value.to_string()));
         let skip = queries.len().saturating_sub(QUERIES_MAX);
@@ -742,7 +732,7 @@ mod tests {
                 tag: "note".into(),
             }],
         };
-        let all = notes_entries(&front, true, true);
+        let all = notes_entries(&front, true);
         let words: Vec<&str> = all.iter().map(|n| n.item.text.as_str()).collect();
         assert_eq!(words, ["Autopilot: work “Plan”", "Notes: Add an item"]);
         assert_eq!(all[0].pick, NotesPick::WorkNote("Work/Plan.md".into()));
@@ -751,20 +741,15 @@ mod tests {
             (all[1].item.key.as_str(), all[1].item.tags.as_str()),
             ("ga", "#notes #note")
         );
-        assert_eq!(notes_entries(&front, false, true).len(), 1, "autopilot off");
-        assert_eq!(
-            notes_entries(&front, true, false).len(),
-            1,
-            "notes_palette off"
-        );
+        assert_eq!(notes_entries(&front, false).len(), 1, "autopilot off");
         let listless = InFront {
             note: None,
             ..front
         };
         assert_eq!(
-            notes_entries(&listless, true, false),
-            Vec::new(),
-            "no note shown"
+            notes_entries(&listless, true).len(),
+            1,
+            "no note shown: Notes' own commands alone"
         );
     }
 }

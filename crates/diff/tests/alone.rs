@@ -48,7 +48,7 @@ fn env(home: &Path) -> Vec<(&'static str, String)> {
     let settings = home.join("diff-settings.json");
     // Written once: a test that changes them keeps what it wrote.
     if !settings.exists() {
-        std::fs::write(&settings, r#"{"diff_order": false, "diff_story": false}"#).unwrap();
+        std::fs::write(&settings, r#"{"diff_story": false}"#).unwrap();
     }
     vec![
         ("HOME", home.to_string_lossy().into_owned()),
@@ -351,22 +351,31 @@ fn alone_m_m_opens_its_settings_and_a_change_is_kept_in_the_settings_file() {
     let tmp = Tmp::new("settings");
     let home = tmp.home();
     let repo = repository(&tmp);
+    // A setting Switchboard removed is taken out of the file as it starts.
+    std::fs::write(
+        home.join("diff-settings.json"),
+        r#"{"diff_story": false, "diff_list_wide": false}"#,
+    )
+    .unwrap();
     let mut diff = Running::start(&repo, &home, &[]);
     // Its own header, and the row of buttons with Settings in it.
     diff.wait_for("alpha.txt");
+    let kept = std::fs::read_to_string(home.join("diff-settings.json")).unwrap();
+    assert!(!kept.contains("diff_list_wide"), "{kept}");
+    assert!(kept.contains("diff_story"), "{kept}");
     // M-m: the settings view, its options by their names.
     diff.send(b"\x1bm");
-    diff.wait_for("Diff file list wide");
-    // The file list's width, turned off: written at once, beside what the
-    // file held, the version before kept.
+    diff.wait_for("Diff side by side");
+    // Side by side, turned off: written at once, beside what the file
+    // held, the version before kept.
     let settings = home.join("diff-settings.json");
-    diff.send(b"jjjjj\r");
+    diff.send(b"j\r");
     let read = || -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(&settings).unwrap_or_default())
             .unwrap_or_default()
     };
     wait_until("the setting was never written", || {
-        read()["diff_list_wide"] == false
+        read()["diff_side_by_side"] == false
     });
     assert_eq!(read()["diff_story"], false, "the file's other keys stay");
     assert!(home.join("diff-settings.json.bak").exists());
@@ -374,7 +383,7 @@ fn alone_m_m_opens_its_settings_and_a_change_is_kept_in_the_settings_file() {
     // Enter again: back to its default, the key left out.
     diff.send(b"\r");
     wait_until("the setting was never put back", || {
-        read().get("diff_list_wide").is_none()
+        read().get("diff_side_by_side").is_none()
     });
     // Esc goes back to the diff, and q ends it.
     diff.send(b"\x1b");
@@ -511,7 +520,7 @@ fn a_newer_release_is_said_in_the_header_and_asked_for_once_a_day() {
     std::fs::remove_file(&kept).unwrap();
     std::fs::write(
         home.join("diff-settings.json"),
-        r#"{"diff_order": false, "diff_story": false, "diff_update_check": false}"#,
+        r#"{"diff_story": false, "diff_update_check": false}"#,
     )
     .unwrap();
     let mut diff = Running::start(&repo, &home, &looks);

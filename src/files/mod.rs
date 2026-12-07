@@ -599,6 +599,8 @@ pub struct Synced {
     pub fetch_error: Option<String>,
     /// The remote and the clone both have commits the other lacks.
     pub diverged: bool,
+    /// The remote was fetched and taken: the clone is up to date with it.
+    pub pulled: bool,
     pub pushed: bool,
     pub push_error: Option<String>,
     /// leak-check's finds in what waits to be pushed, and its tip.
@@ -636,7 +638,7 @@ pub fn sync(
             synced.diverged = true;
             return synced;
         }
-        Ok(()) => {}
+        Ok(()) => synced.pulled = true,
         Err(why) => synced.fetch_error = Some(why),
     }
     // A fast-forward may have brought what was waiting.
@@ -761,6 +763,18 @@ fn look(state: &mut Following) -> Vec<FilesEvent> {
         return events;
     }
     state.diverged = false;
+    // Up to date with the remote: the removed settings taken out of the
+    // synced file now, the rewrite committed and pushed by the next look.
+    // Not while a push waits on your answer, was held or failed, which a
+    // new commit would ask about again.
+    if synced.pulled
+        && synced.commit_error.is_none()
+        && !synced.held
+        && synced.found.is_none()
+        && synced.push_error.is_none()
+    {
+        let _ = crate::settings::migrate_synced(&clone);
+    }
     if let Some((tip, hits)) = synced.found {
         if state.asked.as_ref() != Some(&tip) || by_hand {
             state.asked = Some(tip.clone());

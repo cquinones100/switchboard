@@ -210,7 +210,7 @@ impl TextBox {
         }
     }
 
-    pub fn mouse(&mut self, mouse: Mouse, drawn: Option<&Drawn>, look: &Look) -> Step {
+    pub fn mouse(&mut self, mouse: Mouse, drawn: Option<&Drawn>, _look: &Look) -> Step {
         let Some(drawn) = drawn else {
             return Step::Same;
         };
@@ -222,7 +222,7 @@ impl TextBox {
         };
         match draw::gesture(&mouse) {
             // A click outside keeps what was typed rather than losing it.
-            Gesture::Click if look.mouse => match (hit, part) {
+            Gesture::Click => match (hit, part) {
                 (Hit::Line(line, x), Some(Part::Text)) if self.field_lines.contains(&line) => {
                     self.form.focus = Part::Text;
                     self.field.click(
@@ -233,7 +233,7 @@ impl TextBox {
                 }
                 (_, part) => part.map_or(Step::Same, |p| self.press(p)),
             },
-            Gesture::Move if look.hover => self.form.hover_on(part),
+            Gesture::Move => self.form.hover_on(part),
             _ => Step::Same,
         }
     }

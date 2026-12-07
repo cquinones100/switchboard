@@ -127,7 +127,7 @@ fn go_through(server: &TestServer, tabs: &[u64], keep: bool) -> bool {
 
 #[test]
 fn tabs_passed_through_are_no_steps_back() {
-    let (server, mut client) = four_tabs(r#"{"history_skips_passing": true}"#);
+    let (server, mut client) = four_tabs("{}");
     // 2 and 3 passed through on the way to 4. A computer too busy to move
     // through them within the second shows nothing about passing through.
     if !go_through(&server, &[2, 3, 4], false) {
@@ -137,7 +137,7 @@ fn tabs_passed_through_are_no_steps_back() {
     client.type_text(&format!("{ALT}{{"));
     client.wait_for("tab 1 one step back", |_| current_tab(&server) == Some(1));
     // M-Tab from 4 goes to 1 too.
-    let (server, mut client) = four_tabs(r#"{"history_skips_passing": true}"#);
+    let (server, mut client) = four_tabs("{}");
     if !go_through(&server, &[2, 3, 4], false) {
         eprintln!("the moves took a second or more; nothing to check");
         return;
@@ -150,7 +150,7 @@ fn tabs_passed_through_are_no_steps_back() {
 }
 
 #[test]
-fn tabs_kept_in_front_or_with_the_setting_off_are_steps_back() {
+fn tabs_kept_in_front_are_steps_back() {
     let check = |server: &TestServer, client: &mut common::TestClient| {
         for want in [3, 2, 1] {
             client.type_text(&format!("{ALT}{{"));
@@ -159,12 +159,9 @@ fn tabs_kept_in_front_or_with_the_setting_off_are_steps_back() {
             });
         }
     };
-    let (server, mut client) = four_tabs(r#"{"history_skips_passing": true}"#);
+    let (server, mut client) = four_tabs("{}");
     go_through(&server, &[2, 3], true);
     go_through(&server, &[4], false);
-    check(&server, &mut client);
-    let (server, mut client) = four_tabs(r#"{"history_skips_passing": false}"#);
-    go_through(&server, &[2, 3, 4], false);
     check(&server, &mut client);
 }
 
@@ -1086,8 +1083,11 @@ fn three_tabs_visited(server: &TestServer) {
             .to_string()
     };
     let (second, third) = (id(1), id(2));
+    common::stay();
     server.ok(&["select-tab", "-t", &third]);
+    common::stay();
     server.ok(&["select-tab", "-t", &second]);
+    common::stay();
 }
 
 fn is_current(server: &TestServer, i: usize) -> bool {
@@ -1108,16 +1108,6 @@ fn alt_braces_go_back_and_forward_through_the_tabs_visited() {
         client.type_text(&format!("{ALT}{key}"));
         client.wait_for(what, |_| is_current(&server, i));
     }
-}
-
-#[test]
-fn with_tab_back_forward_off_alt_braces_go_to_the_tab_beside() {
-    let server = TestServer::start_with_settings(r#"{"tab_back_forward": false}"#);
-    let mut client = server.attach(100, 30);
-    client.wait_text("$");
-    three_tabs_visited(&server);
-    client.type_text(&format!("{ALT}{{"));
-    client.wait_for("the first tab, on the left", |_| is_current(&server, 0));
 }
 
 #[test]
@@ -1324,12 +1314,6 @@ fn the_spare_columns_beside_a_capped_pane_list_what_can_open_there() {
     client.wait_for("the rebound key", |s| {
         cell_of(s, "Open the tab's note").is_some_and(|(_, y)| s[y].contains("M-n"))
     });
-    // Off, the spare columns are plain.
-    common::write_settings(
-        &server.home,
-        serde_json::json!({"lone_pane_width": "165", "spare_hints": false}),
-    );
-    client.wait_for("no hints", |s| cell_of(s, "SIDE PANEL").is_none());
 }
 
 #[test]
@@ -1361,17 +1345,6 @@ fn a_box_about_the_tab_opens_beside_a_narrow_pane_as_a_pane() {
     client.wait_for("the hints back", |s| {
         cell_of(s, "Read a link beside this pane").is_none() && cell_of(s, "SIDE PANEL").is_some()
     });
-    // Off, it goes in the middle of the screen, over the pane.
-    drop(client);
-    let server = TestServer::start_with_settings(
-        r#"{"lone_pane_width": "165", "boxes_beside_narrow_pane": false}"#,
-    );
-    let mut client = server.attach(365, 40);
-    client.wait_text("SIDE PANEL");
-    server.ok(&["press", "read-link"]);
-    let screen = client.wait_text("Read a link beside this pane");
-    let (x, _) = cell_of(&screen, "Read a link beside this pane").unwrap();
-    assert!(x < rule, "at {x}:\n{}", screen.join("\n"));
 }
 
 #[test]
@@ -1701,25 +1674,6 @@ fn a_chosen_pictures_menu_copies_its_path() {
 }
 
 #[test]
-fn with_the_pictures_menu_off_a_click_closes_the_pictures() {
-    let server =
-        TestServer::start_with_settings(r#"{"lone_pane_width": "80", "pictures_menu": false}"#);
-    let mut client = server.attach_as("xterm-ghostty", 240, 40);
-    client.wait_text("SIDE PANEL");
-    let shot = picture_at(&server, "shot.png");
-    server.ok(&["look", &shot]);
-    let screen = client.wait_text("shot.png   tab 1 · ");
-    let (x, y) = cell_of(&screen, "shot.png   tab 1 · ").unwrap();
-    assert!(cell_of(&screen, "1 of 1").is_none(), "no cards");
-    let (col, row) = (x + 6, y + 8);
-    let click = format!("\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m");
-    client.send(click.as_bytes());
-    client.wait_for("the pictures gone", |s| {
-        cell_of(s, "M-Esc close").is_none() && cell_of(s, "SIDE PANEL").is_some()
-    });
-}
-
-#[test]
 fn pictures_beside_stacked_panes_come_back_once_zoomed_out() {
     let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
     let mut client = server.attach_as("xterm-ghostty", 240, 40);
@@ -1863,36 +1817,6 @@ fn look_opens_the_desktops_viewer_where_no_picture_shows_beside_the_pane() {
         wait_opened(&server, 3),
         [clip.clone(), shot.clone(), other.clone()]
     );
-    assert!(cell_of(&client.screen(), "M-Esc close").is_none());
-    drop(client);
-
-    // Off, a picture opens in the desktop's viewer beside a narrow pane too.
-    let server = TestServer::start_with_settings(
-        r#"{"lone_pane_width": "80", "images_beside_pane": false}"#,
-    );
-    let mut client = server.attach_as("xterm-ghostty", 240, 40);
-    client.wait_text("SIDE PANEL");
-    let shot = picture_at(&server, "shot.png");
-    let said = server.ok(&["look", &shot]);
-    assert!(
-        said.contains("\"Show images in the side panel\" is off"),
-        "{said}"
-    );
-    assert_eq!(wait_opened(&server, 1), [shot]);
-    assert!(cell_of(&client.screen(), "M-Esc close").is_none());
-    drop(client);
-
-    // And so does one for a terminal that draws none of the server's images.
-    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
-    let mut client = server.attach(240, 40);
-    client.wait_text("SIDE PANEL");
-    let shot = picture_at(&server, "shot.png");
-    let said = server.ok(&["look", &shot]);
-    assert!(
-        said.contains("doesn't draw the workspace's images"),
-        "{said}"
-    );
-    assert_eq!(wait_opened(&server, 1), [shot]);
     assert!(cell_of(&client.screen(), "M-Esc close").is_none());
 }
 
@@ -2098,4 +2022,21 @@ fn a_tab_switch_tells_a_pane_that_asked_of_the_focus() {
     });
     server.ok(&["kill-tab", "-t", &second]);
     client.wait_text("^[[O^[[I^[[O^[[I");
+}
+
+// A terminal that draws none of the server's images opens a picture in the
+// desktop's viewer beside a narrow pane too, and `look` says why.
+#[test]
+fn look_from_a_terminal_without_graphics_opens_the_desktops_viewer() {
+    let server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
+    let mut client = server.attach(240, 40);
+    client.wait_text("SIDE PANEL");
+    let shot = picture_at(&server, "shot.png");
+    let said = server.ok(&["look", &shot]);
+    assert!(
+        said.contains("doesn't draw the workspace's images"),
+        "{said}"
+    );
+    assert_eq!(wait_opened(&server, 1), [shot]);
+    assert!(cell_of(&client.screen(), "M-Esc close").is_none());
 }

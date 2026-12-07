@@ -188,7 +188,7 @@ impl MissionView for CalendarView {
     /// Board 54's order: joining first, so Enter twice joins, then the
     /// answers its invitation takes, then the event in Google Calendar and
     /// its call's link.
-    fn item_choices(&self, item: &Item, ctx: &Ctx<'_>) -> Vec<Choice> {
+    fn item_choices(&self, item: &Item, _ctx: &Ctx<'_>) -> Vec<Choice> {
         let mut out = Vec::new();
         let Ok(e) = serde_json::from_value::<CalEvent>(item.data.clone()) else {
             return out;
@@ -239,7 +239,7 @@ impl MissionView for CalendarView {
                 ));
             }
         }
-        add_hand_offs(&mut out, handoff("meeting", item), ctx);
+        add_hand_offs(&mut out, handoff("meeting", item));
         out
     }
 

@@ -904,7 +904,7 @@ impl Overlay for Menu {
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let Some(drawn) = &self.drawn else {
             return Step::Same;
         };
@@ -919,7 +919,7 @@ impl Overlay for Menu {
         };
         let n = self.shown.len();
         match draw::gesture(&mouse) {
-            Gesture::Click if look.mouse => match (hit, option) {
+            Gesture::Click => match (hit, option) {
                 (_, Some(o)) => match self.shown.get(o) {
                     Some(&i) => Step::Close(Outcome::Chose(i)),
                     None => Step::Same,
@@ -931,17 +931,16 @@ impl Overlay for Menu {
                 (Hit::Close | Hit::Outside, _) => Step::Close(Outcome::Dismissed),
                 _ => Step::Same,
             },
-            // The wheel too only with menu_mouse on, as the daemon left
-            // the mouse alone over a box with it off.
-            Gesture::WheelDown if n > 0 && look.mouse => {
+            // The wheel moves through the options.
+            Gesture::WheelDown if n > 0 => {
                 self.cursor = (self.cursor + 1).min(n - 1);
                 Step::Redraw
             }
-            Gesture::WheelUp if look.mouse => {
+            Gesture::WheelUp => {
                 self.cursor = self.cursor.min(n).saturating_sub(1);
                 Step::Redraw
             }
-            Gesture::Move if look.hover => {
+            Gesture::Move => {
                 let over_close = hit == Hit::Close;
                 let mut changed = over_close != self.close_lit;
                 self.close_lit = over_close;
@@ -1386,10 +1385,6 @@ mod tests {
             Step::Close(Outcome::Chose(0)),
             "a number is the option's place"
         );
-        let off = Look {
-            mouse: false,
-            ..Look::default()
-        };
         let mut m = menu();
         let wheel = Mouse {
             kind: MouseKind::Press,
@@ -1398,8 +1393,7 @@ mod tests {
             row: 0,
             mods: Mods::NONE,
         };
-        m.draw(&mut Buffer::empty(Rect::new(0, 0, 80, 20)), &off);
-        assert_eq!(m.mouse(wheel, &off), Step::Same);
+        m.draw(&mut Buffer::empty(Rect::new(0, 0, 80, 20)), &look);
         assert_eq!(m.mouse(wheel, &look), Step::Redraw);
     }
 

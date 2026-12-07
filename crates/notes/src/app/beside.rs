@@ -797,7 +797,7 @@ impl App {
         };
         let path = b.path.clone();
         // Neither the note nor its plan is this app's to change while
-        // another app has it open (notes_per_tab).
+        // another app has it open.
         if let Some(line) = self.held_line() {
             self.say(line);
             return;
@@ -1029,10 +1029,10 @@ impl App {
         rule: bool,
     ) -> Option<(u16, u16)> {
         let theme = self.look.theme;
-        // The rule a drag moves (notes_resize), lit under the mouse and
+        // The rule a drag moves, lit under the mouse and
         // while it is held, as the list's edge is.
-        self.geo.plan_edge = (self.opts.resize && rule && area.x > 0)
-            .then(|| Rect::new(area.x - 1, area.y, 1, area.height));
+        self.geo.plan_edge =
+            (rule && area.x > 0).then(|| Rect::new(area.x - 1, area.y, 1, area.height));
         if rule && area.x > 0 {
             let edge = self
                 .plan_edge_lit()
@@ -1202,7 +1202,7 @@ impl App {
         // (the keys resizing it) is the one lit, found before anything is
         // painted, so a click there chooses what is lit.
         let hover_was = b.hover;
-        if let Some((mx, my)) = self.mouse_at.filter(|_| self.opts.hover) {
+        if let Some((mx, my)) = self.mouse_at {
             let inside = |r: &Rect| mx >= r.x && mx < r.right() && my >= r.y && my < r.bottom();
             b.hover = self
                 .geo
@@ -1309,13 +1309,9 @@ impl App {
     // ── The plan's width ──────────────────────────────────────────────────
 
     /// Where the note and the plan go across an app `cols` wide, the plan
-    /// at its own width while Settings' notes_resize is on.
+    /// at its own width.
     pub(super) fn plan_split(&self, cols: u16, show_note: bool) -> (Option<Cols>, Option<Cols>) {
-        split(
-            cols,
-            show_note,
-            self.plan_width.filter(|_| self.opts.resize),
-        )
+        split(cols, show_note, self.plan_width)
     }
 
     /// The plan's width as it shows beside its note, 0 with none there.
@@ -1335,17 +1331,15 @@ impl App {
     /// Whether screen cell (`x`, `y`) is on the plan's edge, while it
     /// takes a drag.
     pub(super) fn on_plan_edge(&self, x: u16, y: u16) -> bool {
-        self.opts.resize
-            && self
-                .geo
-                .plan_edge
-                .is_some_and(|r| x == r.x && y >= r.y && y < r.bottom())
+        self.geo
+            .plan_edge
+            .is_some_and(|r| x == r.x && y >= r.y && y < r.bottom())
     }
 
-    /// How the plan's edge is drawn while it is dragged, or under the mouse
-    /// with Settings' hover_highlight on; none to draw it as the rule it is.
+    /// How the plan's edge is drawn while it is dragged, or while the mouse
+    /// is over it; none to draw it as the rule it is.
     fn plan_edge_lit(&self) -> Option<Style> {
-        let under = self.opts.hover && self.mouse_at.is_some_and(|(x, y)| self.on_plan_edge(x, y));
+        let under = self.mouse_at.is_some_and(|(x, y)| self.on_plan_edge(x, y));
         ((self.edge_drag && self.edge_plan) || under).then(|| Style::new().fg(Color::Indexed(81)))
     }
 

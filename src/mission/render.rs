@@ -24,7 +24,6 @@ use super::views::{self, View};
 use super::{Focus, HitBox, Mission, Spot};
 use crate::items::{Item, State};
 use crate::mux::input::{Key, KeyCode, Mods};
-use crate::settings;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{self, width};
 use crate::ui::Theme;
@@ -115,8 +114,7 @@ pub(crate) fn pane_beside(
         return Vec::new();
     };
     // Its edge, which a drag moves, lit under the mouse and while dragged.
-    let resizable = crate::settings::is_on(settings::Key::RESIZE_SIDE_PANES);
-    hits.extend((0..body).filter(|_| resizable).map(|i| HitBox {
+    hits.extend((0..body).map(|i| HitBox {
         y: (top_row + i) as u16,
         x0: board_w as u16,
         x1: board_w as u16,
@@ -214,7 +212,7 @@ pub(crate) fn pane_under(
 
 /// The scroll bar of a pane beside or under a board, for `total` lines of
 /// which `body` show from `top`, down column `x` from screen row `y`:
-/// a span a row, none while it fits or Settings' `scroll_bars` is off
+/// a span a row, none while it fits
 /// (the snapshot's rules);
 /// its rows' hits go before the pane's own, so a press there pages the
 /// pane and a drag moves it (`Spot::PaneBar`).
@@ -225,9 +223,6 @@ pub(crate) fn pane_bar(
     m: &Mission,
 ) -> Vec<Span<'static>> {
     let theme = &m.snap.theme;
-    if !m.snap.rules.scroll_bars {
-        return Vec::new();
-    }
     let bar = kit::scrollbar(total, top, body, body, theme);
     if !bar.is_empty() {
         let rows = (0..body).map(|row| HitBox {
@@ -334,7 +329,7 @@ pub(crate) const BOARD_MIN: usize = 90;
 /// under its columns (or has none), else the width it was resized to
 /// (`Mission::side_widths`, by the pane resize keys or a drag of its
 /// edge), kept between `SIDE_MIN` and what leaves the board its narrowest,
-/// else, and with Settings' `resize_side_panes` off, its share of the
+/// else, its share of the
 /// screen.
 pub fn side_width(m: &Mission, key: &str, cols: usize) -> usize {
     let own = super::mission_view::all()
@@ -349,9 +344,7 @@ pub fn side_width(m: &Mission, key: &str, cols: usize) -> usize {
         return 0;
     }
     match m.side_widths.get(key) {
-        Some(&w) if crate::settings::is_on(settings::Key::RESIZE_SIDE_PANES) => {
-            w.min(cols.saturating_sub(board_min)).max(SIDE_MIN)
-        }
+        Some(&w) => w.min(cols.saturating_sub(board_min)).max(SIDE_MIN),
         _ => beside_w(cols, at, share),
     }
 }
@@ -834,7 +827,7 @@ pub(crate) fn list(
     let own_rows = own.and_then(|own| own.list_rows(&items, cols));
     // The rows a column narrower while the scroll bar is beside them.
     let full = cols;
-    let cols = if snap.rules.scroll_bars && total_rows > room && cols > 1 {
+    let cols = if total_rows > room && cols > 1 {
         cols - 1
     } else {
         cols
@@ -1231,7 +1224,7 @@ pub(crate) fn hints(
             ("Enter", "actions"),
             ("m", "view actions"),
         ]);
-        if beside && crate::settings::is_on(settings::Key::CTRL_W_PANES) {
+        if beside {
             out.extend(pairs(&[("C-w h l", "panes")]));
         }
         if resizes && !m.snap.side_keys.is_empty() {
@@ -1265,11 +1258,7 @@ pub(crate) fn hints(
         return out;
     }
     // The bar names the keys through its groups and views.
-    let next: &[(&str, &str)] = if m.snap.tab_focus {
-        &[("tab", "focus")]
-    } else {
-        &[("tab", "next view")]
-    };
+    let next: &[(&str, &str)] = &[("tab", "focus")];
     let close: &[(&str, &str)] = &[("?", "keys"), ("esc", "close")];
     let panel = view
         .and_then(|v| super::mission_view::of(v.id))
@@ -1279,7 +1268,7 @@ pub(crate) fn hints(
         if beside {
             out.extend(pairs(&[("J K", "scroll")]));
         }
-        if (beside || panel) && crate::settings::is_on(settings::Key::CTRL_W_PANES) {
+        if beside || panel {
             out.extend(pairs(&[("C-w h l", "panes")]));
         }
         if resizes && !m.snap.side_keys.is_empty() {
@@ -1612,7 +1601,7 @@ pub(super) fn bar(m: &Mission, cols: usize, hits: &mut Vec<HitBox>) -> Vec<Line>
             s
         }
     };
-    let filter_stop = snap.tab_focus && m.jump.is_none() && !on_board;
+    let filter_stop = m.jump.is_none() && !on_board;
     let mut filter: Vec<Span<'static>> = Vec::new();
     if let Some(j) = &m.jump {
         filter.push(Span::raw("  "));
@@ -1643,7 +1632,7 @@ pub(super) fn bar(m: &Mission, cols: usize, hits: &mut Vec<HitBox>) -> Vec<Line>
         counts,
         own_counts,
         filter,
-        filter_hit: filter_stop || (m.filter.is_some() && snap.tab_focus),
+        filter_hit: filter_stop || m.filter.is_some(),
     };
     header(m, bar, cols, &mut lines, hits);
     lines
@@ -1755,7 +1744,7 @@ pub(super) fn finish(
 }
 
 /// A scroll bar in the last column of a view's rows, `cols` wide, while
-/// they run past the screen (Settings' `scroll_bars`): the Tabs view's
+/// they run past the screen: the Tabs view's
 /// cards, which end a column before it then, and a list's rows, laid out a
 /// column narrower for it. They
 /// scroll to keep the chosen card or row in view, so the bar shows where
@@ -1766,7 +1755,7 @@ pub(crate) fn rows_bar(
     cols: usize,
     m: &Mission,
 ) {
-    if !m.snap.rules.scroll_bars || cols < 2 {
+    if cols < 2 {
         return;
     }
     let bar = kit::scrollbar(total, top, body, body, &m.snap.theme);
@@ -1827,8 +1816,6 @@ pub(crate) mod tests {
             views,
             rules: rules(),
             theme: Theme::DARK,
-            tab_focus: true,
-            nav_follow: false,
             side_keys: String::new(),
             close: false,
             now_secs: rules().now_secs(),
@@ -1842,7 +1829,6 @@ pub(crate) mod tests {
             cell: None,
             diagrams: Default::default(),
             notice_counts: None,
-            notices_grouped: false,
             photos: Default::default(),
             calendar_next: None,
             calendar_notes: Vec::new(),
@@ -2370,7 +2356,6 @@ pub(crate) mod tests {
     #[test]
     fn tabs_focus_on_the_filter_is_on_the_header() {
         let mut m = mission(vec![tab(1, "api")], work_views());
-        m.snap.tab_focus = true;
         m.focus = Some(Focus::Filter);
         let (lines, hits) = screen(&m, 48, 12);
         let t = texts(&lines);
@@ -2747,88 +2732,6 @@ pub(crate) mod tests {
         assert!(row("Standup").ends_with(" Starts 3:00 PM"), "{text:?}");
     }
 
-    #[test]
-    fn notifications_are_a_history_by_day_with_their_kinds() {
-        use crate::sidebar::history::{Entry, Kind, Sidebar};
-        const DAY: i64 = 86_400_000;
-        let now = rules().now_ms;
-        let entry = |source: &str, id: &str, title: &str, at: i64, sidebar: Sidebar| Entry {
-            source: source.into(),
-            id: id.into(),
-            at,
-            item: Item::new(id, title),
-            sidebar,
-            led_to: None,
-            replaced: false,
-        };
-        let a = entry("slack", "a", "DM Ada", now, Sidebar::Shown);
-        let mut b = entry(
-            "prs",
-            "b",
-            "PR 12345 merged, widgets",
-            now - DAY,
-            Sidebar::Dismissed,
-        );
-        b.led_to = Some(("you went to tab 5".into(), now));
-        let c = entry(
-            "inbox",
-            "c",
-            "A ticket assigned to you",
-            now - 4 * DAY,
-            Sidebar::Older,
-        );
-        let all = [&a, &b, &c];
-        let tz = jiff::tz::TimeZone::UTC;
-        let today = crate::util::local_at_ms(now)
-            .with_time_zone(tz.clone())
-            .date();
-        let rows = |kind: Option<Kind>| {
-            crate::mission::history::rows(&all, kind, &Default::default(), today, &tz, 3)
-        };
-        let mut m = mission(
-            Vec::new(),
-            vec![list_view(
-                crate::mission::notifications_view::ID,
-                "Notifications",
-                rows(None),
-            )],
-        );
-        m.snap.notice_counts = Some(crate::mission::history::counts(&all, today, &tz));
-        m.view = 1;
-        let (lines, hits) = screen(&m, 140, 30);
-        let text = texts(&lines).join("\n");
-        for want in [
-            "All 3",
-            "PRs 1",
-            "Slack 1",
-            "Inbox 1",
-            "Landed 0",
-            "3 this week · 1 in the sidebar",
-            "WHEN",
-            "WHAT IT LED TO",
-            "SIDEBAR",
-            "TODAY",
-            "YESTERDAY",
-            "you went to tab 5",
-            "dismissed",
-            "shown",
-            "more, folded",
-        ] {
-            assert!(text.contains(want), "{want}: {text}");
-        }
-        assert!(
-            !text.contains("A ticket assigned to you"),
-            "its day is folded: {text}"
-        );
-        assert!(hits.iter().any(|h| h.spot == Spot::Kind(3)));
-        // 3 leaves only the PRs.
-        m.snap.views[0].data.items = rows(Some(Kind::Prs));
-        m.notice_kind = 3;
-        let text = texts(&screen(&m, 140, 30).0).join("\n");
-        assert!(text.contains("PR 12345 merged"), "{text}");
-        assert!(!text.contains("DM Ada"), "{text}");
-    }
-
     // Board 115: a heading per source in place of the keycaps and the days.
     #[test]
     fn notifications_grouped_are_under_their_sources_headings() {
@@ -2885,10 +2788,9 @@ pub(crate) mod tests {
                 rows(&["Inbox"]),
             )],
         );
-        m.snap.notices_grouped = true;
         m.snap.notice_counts = Some(crate::mission::history::counts(&refs, today, &tz));
         m.view = 1;
-        let (lines, hits) = screen(&m, 140, 30);
+        let (lines, _hits) = screen(&m, 140, 30);
         let text = texts(&lines);
         let all_text = text.join("\n");
         let at = |want: &str| {
@@ -2910,8 +2812,7 @@ pub(crate) mod tests {
         let places: Vec<usize> = order.iter().map(|w| at(w)).collect();
         assert!(places.windows(2).all(|w| w[0] < w[1]), "{all_text}");
         assert!(!all_text.contains("A ticket assigned to you"), "{all_text}");
-        // No keycaps and no days; the week's count stays.
-        assert!(!hits.iter().any(|h| matches!(h.spot, Spot::Kind(_))));
+        // No days; the week's count stays.
         for gone in ["All 8", "TODAY", "YESTERDAY"] {
             assert!(!all_text.contains(gone), "{gone}: {all_text}");
         }
@@ -2967,15 +2868,15 @@ pub(crate) mod tests {
         let last = m.side_last().expect("the pane is shown");
         assert!(last > 0, "longer than the pane");
         let first = pane(&m);
-        assert!(first.contains("Line 1\n"), "{first}");
+        assert!(first.contains("│ Line 1 "), "{first}");
         assert!(!first.contains("Line 30"), "{first}");
         assert!(first.contains("J K scroll"), "the footer: {first}");
 
         assert!(m.scroll_side(4, last));
         assert_eq!(m.side_top(), 4);
         let scrolled = pane(&m);
-        assert!(!scrolled.contains("Line 1\n"), "{scrolled}");
-        assert!(scrolled.contains("Line 3\n"), "{scrolled}");
+        assert!(!scrolled.contains("│ Line 1 "), "{scrolled}");
+        assert!(scrolled.contains("│ Line 3 "), "{scrolled}");
 
         // Past its end it stops with its last line at the bottom.
         m.scroll_side(1000, last);
@@ -3002,7 +2903,6 @@ pub(crate) mod tests {
                 vec![item],
             )],
         );
-        m.snap.rules.scroll_bars = true;
         m.view = 1;
         m.size = (160, 20);
         let (lines, hits, _, _) = drawn(&m, 160, 20);
@@ -3029,9 +2929,6 @@ pub(crate) mod tests {
         assert_eq!(m.side_top(), body);
         m.side_bar_to((0, body, total), Some((body - 1, body)));
         assert_eq!(m.side_top(), 0, "dragged to the top");
-        m.snap.rules.scroll_bars = false;
-        let (_, hits, _, _) = drawn(&m, 160, 20);
-        assert!(!hits.iter().any(|h| matches!(h.spot, Spot::PaneBar { .. })));
     }
 
     #[test]

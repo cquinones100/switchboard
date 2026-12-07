@@ -1,10 +1,8 @@
-//! What a new tab opens beside its pane (Settings' `tab_opens_beside`):
+//! What a new tab opens beside its pane:
 //! with its lone pane narrow enough to leave room beside it, as the views
 //! beside a narrow pane need (`Server::spare_beside`), the first it has of
 //! its PR (the PR view, as M-v opens it), its ticket (the ticket view, as
-//! M-i opens it) and what M-e opens for it (its plan or note, with an app
-//! of Notes in each tab, since a shared one would be taken from another
-//! tab), the focus left in its pane. New with the lone pane's cap, with no
+//! M-i opens it) and what M-e opens for it (its plan or note, in the tab's own Notes), the focus left in its pane. New with the lone pane's cap, with no
 //! tmux-version file behind it.
 //!
 //! A tab's PR and ticket are known a moment after it opens, once its name
@@ -93,9 +91,6 @@ impl Server {
     /// A tab just opened: marked to open a view beside its pane, the choice
     /// made once whoever opened it has set its options.
     pub(crate) fn beside_on_open(&mut self, tab: TabId) {
-        if !crate::settings::is_on(Key::TAB_OPENS_BESIDE) {
-            return;
-        }
         if let Some(t) = self.tabs.get_mut(&tab) {
             t.opts.insert(OPTION.into(), State::Nothing.value());
         }
@@ -147,10 +142,7 @@ impl Server {
         let in_place = pane
             .and_then(|p| self.panes.get(&p))
             .is_some_and(|s| s.opts.contains_key(crate::diff::in_place::IN_PLACE));
-        let choosing = left_as_set
-            && !opened_by_hand
-            && !in_place
-            && crate::settings::is_on(Key::TAB_OPENS_BESIDE);
+        let choosing = left_as_set && !opened_by_hand && !in_place;
         // A tab with no room as it opens is left as it is, not opened later.
         let room = matches!(state, Some(State::Opened(..))) || self.spare_beside(tab).is_some();
         let (Some(pane), true, true) = (pane, choosing, room) else {
@@ -182,7 +174,7 @@ impl Server {
         // An autopilot tab's plan still being looked for (`find_tab_plan`,
         // which checks again once it answers) comes before its other notes.
         let plan_pending = self.plans_looked_for.contains(&tab);
-        let note = (crate::notes::serve::per_tab() && !plan_pending)
+        let note = (!plan_pending)
             .then(|| {
                 self.part::<crate::notes::serve::Notes>()
                     .note_for(self, tab)

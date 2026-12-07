@@ -88,7 +88,7 @@ fn pr_of(dir: &Path) -> Option<Pr> {
 /// The settings the diff reads as it tells a story, which it asks again
 /// each time rather than once as it opens: Tell it again reads the
 /// model among them.
-const READ_FRESH: [&str; 3] = ["diff_story_model", "diff_story", "diff_order"];
+const READ_FRESH: [&str; 2] = ["diff_story_model", "diff_story"];
 
 impl Host for Core {
     fn ask(&self, action: Action) -> Answer {

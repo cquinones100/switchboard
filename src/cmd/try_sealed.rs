@@ -93,10 +93,8 @@ pub const SEALED_OFF: &[(crate::settings::Key, &str)] = &[
     (crate::settings::Key::STANDUP_SUMMARY, "false"),
     (crate::settings::Key::SEARCH_EVERYTHING, "false"),
     (crate::settings::Key::SEARCH_SLACK, "false"),
-    (crate::settings::Key::DIFF_ORDER, "false"),
     (crate::settings::Key::DIFF_STORY, "false"),
     (crate::settings::Key::DIFF_STORY_AHEAD, "false"),
-    (crate::settings::Key::DIFF_STORY_NOTES, "false"),
     (crate::settings::Key::SLACK_BACKGROUND, "false"),
     (crate::settings::Key::VIEW_SLACK, "false"),
     (crate::settings::Key::VIEW_CALENDAR, "false"),
@@ -881,6 +879,10 @@ impl Sealed {
                 serde_json::from_str(value).unwrap_or(json!(false)),
             );
         }
+        // A checkout from before some settings went still reads them.
+        for key in switchboard_plugin_api::removed::OFF_FOR_OLDER_BUILDS {
+            settings.insert(key.to_string(), json!(false));
+        }
         util::write_atomic(
             stage.join(".config/switchboard/settings.json"),
             format!("{}\n", util::json_pretty(&Value::Object(settings))),
@@ -1368,6 +1370,12 @@ mod tests {
                 .expect("a setting");
             let value: Value = serde_json::from_str(value).unwrap();
             assert!(option.valid(&value), "{key} takes {value}");
+        }
+        for key in switchboard_plugin_api::removed::OFF_FOR_OLDER_BUILDS {
+            assert!(
+                switchboard_plugin_api::removed::removed(key).is_some(),
+                "{key} is a removed setting"
+            );
         }
     }
 

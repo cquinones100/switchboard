@@ -110,13 +110,8 @@ fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s(
         let mut want = vec![entry(&on).display().to_string()];
         want.extend(defaults());
         check(&on, want);
-        for off in [
-            r#"{"nvim_pane_edges": false}"#,
-            r#"{"ctrl_w_panes": false}"#,
-        ] {
-            let off = TestServer::start_with_env_and_settings(&env, off);
-            check(&off, defaults().collect());
-        }
+        let off = TestServer::start_with_env_and_settings(&env, r#"{"nvim_pane_edges": false}"#);
+        check(&off, defaults().collect());
     }
 }
 

@@ -18,11 +18,9 @@
 //! the note leaving the tab it was attached to, since a note is one tab's.
 //!
 //! Whichever tab it goes to, Notes moves beside the tab's Claude showing the
-//! note, as M-e puts it there, the cursor left in Claude's pane (the
-//! note_tab_beside setting).
+//! note, as M-e puts it there, the cursor left in Claude's pane.
 
 use crate::notes::serve::Notes;
-use crate::settings::Key;
 use std::path::Path;
 
 use super::{in_notes, shown};
@@ -30,6 +28,7 @@ use crate::mux::part::{Ctx, CtxExt};
 use crate::mux::server::ClientId;
 use crate::mux::{PaneId, TabId};
 use crate::notes::store;
+use crate::settings::Key;
 use crate::ui::{Confirm, PickItem, Picker};
 use crate::{paths, settings, worktree};
 
@@ -391,9 +390,6 @@ impl Notes {
     /// pane, else to the tab's first that isn't Notes, as in a tab just
     /// opened, whose Claude is still starting.
     pub(super) fn note_tab_beside(&mut self, ctx: &mut dyn Ctx, tab: TabId, client: ClientId) {
-        if !settings::is_on(Key::NOTE_TAB_BESIDE) {
-            return;
-        }
         let notes = self.in_tab(ctx, tab);
         let panes: Vec<PaneId> = ctx
             .tab(tab)

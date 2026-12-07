@@ -53,13 +53,8 @@ The first line of the screen is its header: its name, the repository and what th
 
 | Option | Key | Default |
 |---|---|---|
-| Files in reading order | `diff_order` | on |
 | Diff told as a story | `diff_story` | on |
-| Diff story progress | `diff_story_progress` | on |
-| Diff story notes on changes | `diff_story_notes` | on |
-| Uncommitted changes in M-d | `diff_uncommitted` | on |
 | Diff side by side | `diff_side_by_side` | on |
-| Diff file list wide | `diff_list_wide` | on |
 | Check for a newer switchboard-diff | `diff_update_check` | on |
 
 A change is kept in `~/.config/switchboard-diff/settings.json`, the diff's own file, apart from Switchboard's (`SWITCHBOARD_DIFF_SETTINGS` names another): only what differs from its default is written, the version before is kept as `settings.json.bak`, and a file that doesn't read as JSON is never written over. The diff follows a change at once. You can edit the file by hand too. In Switchboard the same options are rows of its own Settings, kept in its own file.
@@ -78,13 +73,13 @@ switchboard-diff update --force    # install it in place of a build from a clone
 
 ## What it sends
 
-With Claude Code installed, the diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to order the files and tell the story. To keep the diff on your computer, turn off "Files in reading order" and "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository, with `diff_update_check` to ask GitHub for no releases either (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
+With Claude Code installed, the committed diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to tell the story, the uncommitted changes going too only in a diff opened on them alone with `--working`; when no story could be told, ordering the files sends their paths and line counts alone. To keep the diff on your computer, turn off "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository, with `diff_update_check` to ask GitHub for no releases either (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
 
 ```json
-{ "diff_order": false, "diff_story": false, "diff_update_check": false }
+{ "diff_story": false, "diff_update_check": false }
 ```
 
-A `switchboard-diff` built from a clone before it had settings of its own read them from Switchboard's `~/.config/switchboard/settings.json`; it reads only its own file now, so write any of these you had set there into `~/.config/switchboard-diff/settings.json` before running it again.
+A `switchboard-diff` built from a clone before it had settings of its own read them from Switchboard's `~/.config/switchboard/settings.json`; it reads only its own file now, so write any of these you had set there into `~/.config/switchboard-diff/settings.json` before running it again, and `"diff_story": false` if you had turned off "Files in reading order" there, which kept it from asking Claude for an order.
  The look for a newer release sends GitHub a request for the list of releases and nothing else ([Updates](#updates)).
 
 ## Alone and in Switchboard
@@ -100,7 +95,7 @@ It is the same program in both. Alone, it answers for the workspace itself:
 | Updates | Its own look once a day, and `switchboard-diff update` | `switchboard update`, which covers the diff built into Switchboard |
 | Its files | `~/.cache/switchboard-diff` and `~/.local/state/switchboard-diff` | Switchboard's own cache and state |
 | Copying | Through the terminal (OSC 52) | The desktop's clipboard too |
-| The mouse pointer (a hand over what a click presses, the text beam over text, with `hover_highlight`) | Set by the diff, in Ghostty and kitty | Shown by the workspace over the diff's pane |
+| The mouse pointer (a hand over what a click presses, the text beam over text, as the workspace does) | Set by the diff, in Ghostty and kitty | Shown by the workspace over the diff's pane |
 | The pane beside it, a file opened below, a message in a box | Not there | The workspace's |
 | Someone else's pull request | Read as your own code | A worktree opened untrusted is read as one: binary files as text, and no Claude started in it |
 

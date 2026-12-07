@@ -515,16 +515,12 @@ impl Phone {
                 Some(tab)
             })
             .collect();
-        // Whether Close tab, New tab and Remind me are offered, the app buzzes and draws Mermaid, sent again as
-        // Settings changes them, and the reminder box's times with the
-        // clock time each means now, as the box shows them.
+        // Whether Remind me is offered, sent again as Settings changes it,
+        // and the reminder box's times with the clock time each means now,
+        // as the box shows them.
         json!({
             "tabs": tabs,
             "views": views,
-            "close": crate::settings::is_on(Key::PHONE_CLOSE_TABS),
-            "new_tab": crate::settings::is_on(Key::PHONE_NEW_TAB),
-            "haptics": crate::settings::is_on(Key::PHONE_HAPTICS),
-            "mermaid": crate::settings::is_on(Key::PHONE_MERMAID),
             "reminders": r.reminders,
             "remind_times": remind_times(&util::local_now()),
         })
@@ -533,9 +529,8 @@ impl Phone {
     // ── A tab's own views (boards 189 and 190) ──────────────────────────────
 
     /// What of its PR, its ticket and its note a tab has, as rows of the
-    /// panel's list in that order, from what the server holds; `null`
-    /// while the tab's views are off, so the app tells off from none. The
-    /// note only while `phone_tab_note` is on.
+    /// panel's list in that order, from what the server holds. The note
+    /// only while `phone_tab_note` is on.
     fn tab_rows(ctx: &dyn Ctx, tab: TabId) -> Value {
         if !tab_views_on() {
             return Value::Null;

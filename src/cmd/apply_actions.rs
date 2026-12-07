@@ -11,7 +11,7 @@
 //! something only you can do, said rather than offered. Each action is
 //! listed once, however many files call for it, and nothing at all when
 //! the change needs nothing. queue-and-clean runs it after a landing and
-//! offers what it lists (the `apply_after_landing` setting).
+//! offers what it lists.
 //!
 //! In your own clone of Switchboard (`dev::is_switchboard_clone`, at
 //! `~/switchboard` by its real path), its own list: a

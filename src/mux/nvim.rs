@@ -90,8 +90,7 @@ fn neovim_data() -> PathBuf {
 /// A new pane's `XDG_DATA_DIRS`, unless it stays as inherited, and the
 /// entry this server added to it, empty for none.
 pub fn pane_env() -> Vec<(String, String)> {
-    let on = settings::is_on(settings::Key::NVIM_PANE_EDGES)
-        && settings::is_on(settings::Key::CTRL_W_PANES);
+    let on = settings::is_on(settings::Key::NVIM_PANE_EDGES);
     let ours = on.then(data_dir);
     let inherited = std::env::var("XDG_DATA_DIRS").ok();
     let added = std::env::var(ADDED).ok();

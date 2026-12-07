@@ -47,7 +47,6 @@
 //! PR's newest commit. Its title isn't printed: the author wrote it, and a
 //! terminal reads escape sequences in it.
 
-use crate::settings::Key;
 use std::collections::BTreeSet;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -58,7 +57,7 @@ use crate::integrations::github::{self, Repo};
 use crate::mux::socket;
 use crate::work::tab::say_facts;
 use crate::worktree::{self, Given, PrDetails, shell_quote};
-use crate::{paths, settings, trust, util};
+use crate::{paths, trust, util};
 
 const SOURCE: &str = "wtpr: the PR";
 const FETCH: &str = "wtpr: fetch the branch";
@@ -450,12 +449,7 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
         }
         checked_against = Some(against);
     }
-    let wanted = settings::setting(Key::WTPR_PROMPT) != Some(serde_json::Value::Bool(false));
-    let me = if wanted {
-        util::block_on(worktree::viewer_login(SOURCE))
-    } else {
-        None
-    };
+    let me = util::block_on(worktree::viewer_login(SOURCE));
 
     // A fork's branch is on the fork, not this repository's remote, and is
     // often its main, so it is checked out as <owner>-<branch>.
@@ -586,11 +580,7 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
             return Ok(code);
         }
     }
-    let prompt = if wanted {
-        start_prompt(&pr, me.as_deref())
-    } else {
-        String::new()
-    };
+    let prompt = start_prompt(&pr, me.as_deref());
     crate::work::tab::hand_over(given, &root, &finished, &prompt, None)
 }
 

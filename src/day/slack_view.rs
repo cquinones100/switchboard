@@ -440,7 +440,7 @@ impl MissionView for SlackView {
             if let Some(h) = thread.clone() {
                 out.push(choice('t', "Open a tab for it", Do::TabFor(h)));
             }
-            add_hand_offs(&mut out, thread, ctx);
+            add_hand_offs(&mut out, thread);
             out.push(choice('y', "Copy its link", Do::Copy(url.clone())));
         }
         if item.data.get("message").is_some() {
@@ -522,8 +522,7 @@ pub fn is_message(item: &Item) -> bool {
 
 /// The Slack board's own keys: `h` and `l` move the focus between the
 /// sections, the messages and the thread, as `C-w` and a direction do
-/// (with the sections folded into a line, or Settings' `ctrl_w_panes`
-/// off, they change the section);
+/// (with the sections folded into a line, they change the section);
 /// `j` and `k` in the messages stay within the section; `i` (or Esc)
 /// shows or hides the thread in the list's place on a screen too
 /// narrow for both. Enter opens the message's menu, as in every view,
@@ -536,7 +535,7 @@ fn board_key(m: &mut Mission, k: Key) -> bool {
         return false;
     }
     // With the sections folded into a line, or no panes to move
-    // between (Settings' `ctrl_w_panes` off), h and l change the
+    // between, h and l change the
     // section.
     let folded = !slack_board::column(m.laid().0 as usize) || !m.panes().contains(&Pane::Panel);
     if let Some(by) = step.and_then(Move::cols) {

@@ -102,7 +102,6 @@
 //! ```
 
 use crate::mux::part::Ctx;
-use crate::settings;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -250,7 +249,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "look",
-        "look [-t pane] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys (closing them with Settings' pictures_menu off); opened with the desktop's viewer where there is no room beside it, printing why, and a video or a PDF always",
+        "look [-t pane] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys; opened with the desktop's viewer where there is no room beside it, printing why, and a video or a PDF always",
     ),
     (
         "seen",
@@ -298,7 +297,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "claude-tab",
-        "claude-tab -s <from> -c <place> [-a] [--] [prompt]: from switchboard phone, a tab opened in the background running claude with [prompt] in <place>, answered <tab>, <pane> and where, tab-separated; <place> is one the list of places offers (the phone's New tab sheet), or with -a a repository's or worktree's name or any directory; refused for a place not listed, a worktree of someone else's PR checked out untrusted, and from the phone while phone_new_tab is off",
+        "claude-tab -s <from> -c <place> [-a] [--] [prompt]: from switchboard phone, a tab opened in the background running claude with [prompt] in <place>, answered <tab>, <pane> and where, tab-separated; <place> is one the list of places offers (the phone's New tab sheet), or with -a a repository's or worktree's name or any directory; refused for a place not listed, a worktree of someone else's PR checked out untrusted",
     ),
     (
         "phone-pair",
@@ -1026,11 +1025,6 @@ impl Server {
         cwd: &Path,
         caller: Option<PaneId>,
     ) -> Result<Reply, String> {
-        if !crate::settings::is_on(settings::Key::SIDEBAR_REPO_FILTER) {
-            return Err(
-                "the sidebar repository filter is off in Settings (sidebar_repo_filter)".into(),
-            );
-        }
         // --all is this command's own, which Args takes for a mistake.
         let all = rest.iter().any(|r| r == "--all");
         let rest: Vec<String> = rest.iter().filter(|r| *r != "--all").cloned().collect();

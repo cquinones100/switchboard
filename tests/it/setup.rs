@@ -1252,24 +1252,6 @@ fn the_statusline_shows_the_context_in_the_workspace_unless_its_setting_is_off()
         line.ends_with("Context: \x1b[97m12.5% used\x1b[0m"),
         "on by default, beside the Usage view's Sessions: {line:?}"
     );
-
-    h.settings(json!({ "usage": true, "statusline_context": false }));
-    let line = statusline(&h, &payload, true);
-    assert!(line.contains("Opus"), "{line:?}");
-    assert!(
-        !line.contains("Context:"),
-        "off, the Usage view's Sessions show it: {line:?}"
-    );
-    assert!(
-        statusline(&h, &payload, false).contains("Context:"),
-        "a plain terminal has no Usage view"
-    );
-
-    h.settings(json!({ "usage": false, "statusline_context": false }));
-    assert!(
-        statusline(&h, &payload, true).contains("Context:"),
-        "off with no Usage view, nothing else shows it"
-    );
 }
 
 // ── What the skills ask of the server ───────────────────────────────────────

@@ -271,8 +271,6 @@ impl Data {
             "tabs": self.tabs,
             "views": self.views,
             "live": self.live,
-            "close": true,
-            "new_tab": true,
             "reminders": true,
             "remind_times": super::serve::remind_times(&crate::util::local_now()),
         })
