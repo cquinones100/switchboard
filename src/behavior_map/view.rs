@@ -571,11 +571,12 @@ impl Viewer {
         let on = " l ▶";
         let place = format!("  {}/{}  ", if n == 0 { 0 } else { i + 1 }, n);
         let latest = if self.in_history() {
-            "G latest"
+            format!("G latest ({} newer)", n.saturating_sub(i + 1))
         } else {
-            "latest"
+            "latest".to_string()
         };
-        let fixed = 1 + back.chars().count() + on.chars().count() + place.len() + latest.len();
+        let fixed =
+            1 + back.chars().count() + on.chars().count() + place.len() + latest.chars().count();
         let w = self.cols.saturating_sub(fixed + 1).max(3);
         let knob = if n > 1 { i * (w - 1) / (n - 1) } else { w - 1 };
         let track: String = (0..w).map(|c| if c == knob { '●' } else { '━' }).collect();
@@ -588,7 +589,7 @@ impl Viewer {
             back: (b0, t0),
             track: (t0, o0),
             on: (o0, o0 + on.chars().count()),
-            latest: (l0, l0 + latest.len()),
+            latest: (l0, l0 + latest.chars().count()),
         }
     }
 
@@ -629,6 +630,16 @@ impl Viewer {
         section("Examples", &n.examples);
         section("Test result seen", std::slice::from_ref(&n.result));
         section("Why it changed", &n.reasons);
+        // Each event up to the one shown that changed it, oldest first.
+        let shown = self.shown().unwrap_or(0);
+        let changes: Vec<String> = (0..=shown)
+            .filter(|&i| history::changed_at(&self.history, i).0.contains(&n.id))
+            .map(|i| {
+                let e = &self.history[i];
+                format!("{} · {:?}: {}", i + 1, e.kind, e.summary)
+            })
+            .collect();
+        section("How it got here", &changes);
         out.push((String::new(), Style::default()));
         out.push(("Esc, q or Enter closes".into(), Style::fg(DIM)));
         out
@@ -667,7 +678,11 @@ impl Viewer {
         let edge = Style::fg(YELLOW).sgr();
         let mut out = format!("\x1b[{y};{x}H{edge}╭{}╮", "─".repeat(w - 2));
         for (k, (text, style)) in lines.iter().take(h - 2).enumerate() {
-            let text = crate::ui::draw::cut(text, w - 4);
+            // What a history says is anyone's words (a cloned repository's
+            // file): no control character of it reaches the terminal, as
+            // `Line::ansi` keeps them from the rest of the view.
+            let text: String = text.chars().filter(|c| !c.is_control()).collect();
+            let text = crate::ui::draw::cut(&text, w - 4);
             let pad = (w - 4).saturating_sub(crate::ui::draw::width(&text));
             out.push_str(&format!(
                 "\x1b[{};{x}H{edge}│\x1b[0m {}{text}{} {edge}│",
@@ -865,6 +880,76 @@ mod tests {
             "{:#?}",
             v.screen()
         );
+    }
+
+    #[test]
+    fn in_the_past_the_footer_counts_the_newer_events() {
+        let dir = scratch("view-newer");
+        for _ in 0..3 {
+            record(&dir, &event("added", &[("B1", "untested")], None));
+        }
+        let mut v = Viewer::new(dir.clone(), None, 100, 40);
+        assert!(!v.slider().text.contains("newer"));
+        v.key(key('h'));
+        v.key(key('h'));
+        assert!(v.slider().text.contains("2 newer"), "{}", v.slider().text);
+        std::thread::sleep(Duration::from_millis(20));
+        record(&dir, &event("added", &[("B1", "untested")], None));
+        v.follow();
+        assert!(v.slider().text.contains("3 newer"), "{}", v.slider().text);
+        v.key(key('G'));
+        assert!(!v.slider().text.contains("newer"));
+    }
+
+    #[test]
+    fn the_details_list_the_events_that_changed_the_behavior() {
+        let dir = scratch("view-changes");
+        record(&dir, &event("added", &[("B1", "untested")], Some("B1")));
+        record(&dir, &event("red", &[("B1", "red")], Some("B1")));
+        record(
+            &dir,
+            &event(
+                "discovery",
+                &[("B1", "red"), ("B2", "question")],
+                Some("B1"),
+            ),
+        );
+        record(
+            &dir,
+            &event("green", &[("B1", "green"), ("B2", "question")], Some("B1")),
+        );
+        let v = Viewer::new(dir.clone(), None, 100, 60);
+        let shown: Vec<String> = v.detail_lines().into_iter().map(|(t, _)| t).collect();
+        let at = |text: &str| shown.iter().position(|l| l.contains(text));
+        assert!(at("How it got here").is_some(), "{shown:#?}");
+        assert!(
+            at("1 · Added").unwrap() < at("2 · Red").unwrap(),
+            "{shown:#?}"
+        );
+        assert!(at("4 · Green").is_some(), "{shown:#?}");
+        assert!(
+            at("3 · Discovery").is_none(),
+            "B1 didn't change at 3: {shown:#?}"
+        );
+    }
+
+    #[test]
+    fn the_details_send_the_terminal_no_control_character() {
+        let dir = scratch("view-escapes");
+        let mut e: serde_json::Value =
+            serde_json::from_str(&event("red", &[("B1", "red")], Some("B1"))).unwrap();
+        e["map"]["nodes"][0]["label"] = serde_json::json!("Evil\u{1b}]52;c;aGk=\u{7} label");
+        e["map"]["nodes"][0]["examples"] = serde_json::json!(["one\u{1b}[2Jtwo"]);
+        record(&dir, &e.to_string());
+        let mut v = Viewer::new(dir.clone(), None, 100, 40);
+        v.key(KeyEvent::new(
+            KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let frame = v.frame();
+        assert!(frame.contains("one[2Jtwo"), "the example, its escape left out");
+        assert!(!frame.contains("\u{1b}]52"), "{frame:?}");
+        assert!(!frame.contains("\u{1b}[2J"), "{frame:?}");
     }
 
     #[test]
