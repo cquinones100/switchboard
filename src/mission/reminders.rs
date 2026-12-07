@@ -566,10 +566,7 @@ pub fn month(
         head.push(Span::raw(" ".repeat(gap)));
         head.extend(keys);
     }
-    // The month's own rows from its name down, which a click keeps on the
-    // chosen day and the focus greys as one pane.
-    let month_hit = || vec![(0, month_w.saturating_sub(1), Spot::Day(day))];
-    grid.push((kit::fit(head, month_w, Style::new()), month_hit()));
+    grid.push((kit::fit(head, month_w, Style::new()), Vec::new()));
 
     // The weekdays across, a column each.
     let day_cols: Vec<(usize, usize)> = kit::columns(
@@ -596,7 +593,7 @@ pub fn month(
             day_cols[i],
         );
     }
-    grid.push((kit::fit(weekdays, month_w, Style::new()), month_hit()));
+    grid.push((kit::fit(weekdays, month_w, Style::new()), Vec::new()));
 
     // Six weeks from the Monday on or before the first.
     let first = day.first_of_month();

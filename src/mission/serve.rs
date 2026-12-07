@@ -4053,8 +4053,13 @@ impl Server {
     pub(crate) fn set_reminder(&mut self, client: ClientId, tab: TabId, at: i64, note: &str) {
         let name = self.remind_name(tab).unwrap_or_default();
         self.write_reminder(tab, Some((at, note)));
-        // The reminder set again shows from its top.
-        if let Some(m) = self.mission_mut(client) {
+        // The reminder the detail shows, set again, shows from its top.
+        let shown = format!("remind:{} ", tab.0);
+        if let Some(m) = self.mission_mut(client)
+            && m.side
+                .as_ref()
+                .is_some_and(|(_, key, _)| key.starts_with(&shown))
+        {
             m.side = None;
         }
         self.mission_note(
