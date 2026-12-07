@@ -887,12 +887,14 @@ impl Mission {
     }
 
     /// What the pane beside shows, which its scroll is kept for: the chosen
-    /// item, but the Reminders view's chosen day, reminder or none.
+    /// item, or none (the Calendar's next day on an empty one); in the
+    /// Reminders view with the chosen day too, which it may not be on.
     fn side_key(&self) -> Option<String> {
+        let item = self.chosen_item().map_or("", |i| i.id.as_str());
         if self.current().is_some_and(|v| v.id == reminders::ID) {
-            return Some(format!("day {}", reminders::chosen_day(self)));
+            return Some(format!("{item} {}", reminders::chosen_day(self)));
         }
-        self.chosen_item().map(|i| i.id.clone())
+        Some(item.to_string())
     }
 
     /// Where the pane beside a list starts before it is scrolled: the top,

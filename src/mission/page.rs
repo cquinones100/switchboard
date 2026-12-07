@@ -124,20 +124,22 @@ pub fn half_page(m: &mut Mission, dir: isize, mut own: impl FnMut(&mut Mission, 
         return;
     }
     let panel = m.pane_now() == Pane::Panel;
-    let half = (height(m, panel) / 2).max(1);
+    // Built once a press: the walk below looks a stop up at each step.
+    let laid = laid(m);
+    let half = (height(m, panel, &laid) / 2).max(1);
     let pitch = pitch(m, panel);
     let step = Key::new(KeyCode::Char(if dir > 0 { 'j' } else { 'k' }), Mods::NONE);
     let mut crossed = 0;
     // Steps between stops laid on one row (the Calendar's all-day chips)
     // cross none, so the stops a list holds bound the walk too.
     let rows = m.current().map_or(m.order().len(), |v| v.data.items.len());
-    let stops = rows + laid(m).len() + half;
+    let stops = rows + laid.len() + half;
     for _ in 0..=stops {
         if crossed >= half {
             break;
         }
         let was = place(m);
-        let from = row_of(m, panel);
+        let from = row_of(m, panel, &laid);
         if panel {
             if let Some(view) = m.current()
                 && let Some(own) = mission_view::of(view.id)
@@ -162,7 +164,7 @@ pub fn half_page(m: &mut Mission, dir: isize, mut own: impl FnMut(&mut Mission, 
         if now == was || came_round {
             break;
         }
-        crossed += match (from, row_of(m, panel)) {
+        crossed += match (from, row_of(m, panel, &laid)) {
             (Some(a), Some(b)) => a.abs_diff(b) as usize,
             _ => pitch,
         };
@@ -214,9 +216,9 @@ fn laid(m: &Mission) -> BTreeMap<Stop, i64> {
 /// The screen row the chosen stop was laid out at, as the board said,
 /// else as its hit boxes were drawn (Usage's requests under its marked
 /// tabs); None when neither shows it.
-fn row_of(m: &Mission, panel: bool) -> Option<i64> {
+fn row_of(m: &Mission, panel: bool, laid: &BTreeMap<Stop, i64>) -> Option<i64> {
     let stop = chosen(m, panel);
-    if let Some(row) = laid(m).get(&stop) {
+    if let Some(row) = laid.get(&stop) {
         return Some(*row);
     }
     let spot = match stop {
@@ -230,7 +232,7 @@ fn row_of(m: &Mission, panel: bool) -> Option<i64> {
 /// The rows the list or panel was drawn with, as its board said (the
 /// part holding the chosen stop, where it said several, as Resources'
 /// queue over its tabs), else from its hit boxes.
-fn height(m: &Mission, panel: bool) -> usize {
+fn height(m: &Mission, panel: bool, laid: &BTreeMap<Stop, i64>) -> usize {
     let parts: Vec<(u16, u16)> = m
         .hits
         .iter()
@@ -245,7 +247,7 @@ fn height(m: &Mission, panel: bool) -> usize {
         Spot::Paged(Paged::Stop { stop: s, .. }) if s == stop => Some(h.y),
         _ => None,
     });
-    let at = row_of(m, panel);
+    let at = row_of(m, panel, laid);
     let holds = |(y, rows): &(u16, u16)| {
         at.is_some_and(|r| (i64::from(*y)..i64::from(*y) + i64::from(*rows)).contains(&r))
     };
@@ -266,7 +268,7 @@ fn height(m: &Mission, panel: bool) -> usize {
         .into();
     }
     if panel {
-        return height(m, false);
+        return height(m, false, laid);
     }
     pane_height(m, |h| matches!(h.spot, Spot::Index(_) | Spot::Check(..)))
 }

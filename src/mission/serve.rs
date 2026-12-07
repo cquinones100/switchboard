@@ -4448,7 +4448,12 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
                     Spot::Side(last) => Some(last),
                     _ => None,
                 });
-            if let Some(last) = side {
+            // The Reminders detail that fits leaves the wheel to the weeks,
+            // as before it scrolled.
+            let fits = |last: &usize| {
+                *last == 0 && m.current().is_some_and(|v| v.id == super::reminders::ID)
+            };
+            if let Some(last) = side.filter(|l| !fits(l)) {
                 let lines = if up { -SIDE_WHEEL } else { SIDE_WHEEL };
                 return if m.scroll_side(lines, last) {
                     Then::Redraw
@@ -4653,11 +4658,10 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
                 }
                 Spot::PaneBar { row, body, total } => {
                     m.pane_bar_drag = Some(m.side_bar_grab((row, body, total)));
-                    if m.side_bar_to((row, body, total), None) {
-                        Then::Redraw
-                    } else {
-                        Then::Nothing
-                    }
+                    // Drawn again whether it moved or not: the press gave
+                    // the pane the focus.
+                    m.side_bar_to((row, body, total), None);
+                    Then::Redraw
                 }
                 Spot::Category(i) => {
                     m.cursor = i;
