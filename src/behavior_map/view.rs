@@ -18,6 +18,7 @@
 //! never moves the view off an earlier one chosen, and the behavior chosen
 //! stays chosen by its id.
 
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -109,6 +110,13 @@ pub struct Viewer {
     /// The line each behavior's row is on, in the list's order.
     rows_of: Vec<(usize, String)>,
     markdown: Option<(String, Markdown)>,
+    /// The last diagram drawn as a picture, shown in place of a newer one
+    /// until its picture is had, so a new event never flickers through
+    /// characters first.
+    drawn: Option<(String, Markdown)>,
+    /// The diagrams Mermaid couldn't draw, by their key, which stay
+    /// characters.
+    failed: HashSet<String>,
     pictures: Option<Pictures>,
 }
 
@@ -131,6 +139,8 @@ impl Viewer {
             placed: Vec::new(),
             rows_of: Vec::new(),
             markdown: None,
+            drawn: None,
+            failed: HashSet::new(),
             pictures: None,
         };
         v.reload();
@@ -354,7 +364,11 @@ impl Viewer {
 
     /// A picture had: laid out again with it.
     pub fn picture(&mut self, got: Got) -> bool {
-        let changed = self.pictures.as_mut().is_some_and(|p| p.got(got));
+        if got.1.is_err() {
+            self.failed.insert(got.0.clone());
+        }
+        let failed = got.1.is_err();
+        let changed = self.pictures.as_mut().is_some_and(|p| p.got(got)) || failed;
         if changed {
             self.lay_out();
         }
@@ -458,11 +472,28 @@ impl Viewer {
             .pictures
             .as_mut()
             .map(|p| p.layout(body.saturating_sub(head + 4).max(6)));
-        let doc: Doc = self
-            .markdown
+        // With pictures, the new diagram shows once its picture is had (or
+        // Mermaid refused it): the last picture meanwhile, or a line saying
+        // it is being drawn.
+        let ready = |md: &Markdown| {
+            md.wanted().iter().all(|w| {
+                let key = w.key();
+                self.failed.contains(&key)
+                    || images.as_ref().is_some_and(|i| i.ready.contains_key(&key))
+            })
+        };
+        let drawing = images.is_some() && self.markdown.as_ref().is_some_and(|(_, md)| !ready(md));
+        if !drawing {
+            self.drawn = self.markdown.clone();
+        }
+        let laid = if drawing { &self.drawn } else { &self.markdown };
+        let doc: Doc = laid
             .as_ref()
             .map(|(_, md)| md.layout_with(self.cols, images.as_ref()))
             .unwrap_or_default();
+        if drawing {
+            lines.push(vec![Span::new("  Drawing the map…", Style::fg(DIM))]);
+        }
         let mut all = to_lines(lines);
         all.extend(doc.lines);
         self.links = doc.links;
