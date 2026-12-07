@@ -1197,6 +1197,46 @@ mod tests {
     }
 
     #[test]
+    fn c_d_and_c_u_walk_weeks_with_no_reminder_by_their_drawn_rows() {
+        use crate::items::ViewData;
+        use crate::mission::{HitBox, Spot};
+        let view = View {
+            id: ID,
+            title: "Reminders".into(),
+            data: ViewData::default(),
+            loaded: true,
+        };
+        let mut m = crate::mission::render::tests::mission(vec![], vec![view]);
+        m.view = 1;
+        // The month's six weeks, two rows each from row 1, over the footer
+        // on row 13: twelve rows, so half a page is three weeks.
+        m.size = (120, 14);
+        let first = Date::new(2026, 3, 2).unwrap();
+        let on = |n: i64| first.checked_add(jiff::Span::new().days(n)).unwrap();
+        for n in 0..42 {
+            let y = 1 + 2 * (n / 7) as u16;
+            m.hits.extend([y, y + 1].map(|y| HitBox {
+                y,
+                x0: 0,
+                x1: 10,
+                spot: Spot::Day(on(n)),
+            }));
+        }
+        choose_day(&mut m, on(1));
+        let week = |m: &mut Mission, k: Key| {
+            let Some(by) = nav::step(k).and_then(Move::rows) else {
+                return false;
+            };
+            choose_day(m, step(chosen_day(m), 7 * by as i64, 0));
+            true
+        };
+        crate::mission::serve::half_page(&mut m, 1, week);
+        assert_eq!(chosen_day(&m), on(22), "three weeks on");
+        crate::mission::serve::half_page(&mut m, -1, week);
+        assert_eq!(chosen_day(&m), on(1), "and back");
+    }
+
+    #[test]
     fn a_month_on_keeps_the_day_within_the_month() {
         let d = Date::new(2026, 1, 31).unwrap();
         assert_eq!(step(d, 0, 1), Date::new(2026, 2, 28).unwrap());

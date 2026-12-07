@@ -5126,27 +5126,29 @@ pub(super) fn half_page(
         }
         return;
     }
-    if m.pane_now() == Pane::Panel {
-        let half = (panel_height(m) / 2).max(1);
-        if let Some(view) = m.current()
-            && let Some(own) = mission_view::of(view.id)
-        {
-            let to = (0..half).fold(m.cursor, |at, _| own.panel_step(view, at, dir));
-            m.cursor = to;
-        }
-        return;
-    }
-    let half = (list_height(m) / 2).max(1);
+    let panel = m.pane_now() == Pane::Panel;
+    let height = if panel {
+        panel_height(m)
+    } else {
+        list_height(m)
+    };
+    let half = (height / 2).max(1);
     let step = Key::new(KeyCode::Char(if dir > 0 { 'j' } else { 'k' }), Mods::NONE);
-    let mut crossed = 0;
     // A step to or from a row the last draw didn't show (past the list's
-    // edge) counts as the last one measured, at first the rows an item
-    // took as drawn on average, a Slack message's lines and spacer, say.
-    let mut measured = item_pitch(m);
+    // edge) counts the middle distance between the stops drawn, a Slack
+    // message's lines and spacer, say.
+    let pitch = if panel { 1 } else { item_pitch(m) };
+    let mut crossed = 0;
     while crossed < half {
-        let was = (m.cursor, m.chosen_check());
-        let from = chosen_rows(m);
-        if !own(m, step) {
+        let was = place(m);
+        let from = chosen_row(m, panel);
+        if panel {
+            if let Some(view) = m.current()
+                && let Some(own) = mission_view::of(view.id)
+            {
+                m.cursor = own.panel_step(view, m.cursor, dir);
+            }
+        } else if !own(m, step) {
             let count = match m.current() {
                 Some(v) => v.data.items.len(),
                 None => m.order().len(),
@@ -5159,15 +5161,45 @@ pub(super) fn half_page(
             }
             move_to(m, to, count);
         }
-        let now = (m.cursor, m.chosen_check());
-        if now == was || (now.0 - was.0) * dir < 0 {
+        let now = place(m);
+        let came_round = now.2 == was.2 && (now.0 - was.0) * dir < 0;
+        if now == was || came_round {
             break;
         }
-        if let (Some((y0, _)), Some((y1, _))) = (from, chosen_rows(m)) {
-            measured = usize::from(y1.abs_diff(y0)).max(1);
-        }
-        crossed += measured;
+        crossed += match (from, chosen_row(m, panel)) {
+            (Some(y0), Some(y1)) => usize::from(y1.abs_diff(y0)).max(1),
+            _ => pitch,
+        };
     }
+}
+
+/// Where a step has left the keys: the cursor, the chosen failed check and
+/// the Reminders view's chosen day, any of which a view's own `j` moves.
+fn place(m: &Mission) -> (isize, Option<usize>, Option<jiff::civil::Date>) {
+    let day = m.current().filter(|v| v.id == super::reminders::ID);
+    (
+        m.cursor,
+        m.chosen_check(),
+        day.map(|_| super::reminders::chosen_day(m)),
+    )
+}
+
+/// The row the chosen stop was drawn at: in a panel its category's; in a
+/// list the failed check's, the Reminders view's day's (its last, under
+/// the month's chips) or the row's first; None when the last draw didn't
+/// show it.
+fn chosen_row(m: &Mission, panel: bool) -> Option<u16> {
+    let at = m.cursor;
+    if panel {
+        return drawn_rows(m, |s| *s == Spot::Category(at)).first().copied();
+    }
+    if let Some(n) = m.chosen_check() {
+        return drawn_rows(m, |s| *s == Spot::Check(at, n)).first().copied();
+    }
+    if let (_, _, Some(day)) = place(m) {
+        return drawn_rows(m, |s| *s == Spot::Day(day)).last().copied();
+    }
+    drawn_rows(m, |s| *s == Spot::Index(at)).first().copied()
 }
 
 /// The rows of the last draw holding a hit box `is` picks, top first.
@@ -5184,12 +5216,21 @@ fn drawn_rows(m: &Mission, is: impl Fn(&Spot) -> bool) -> Vec<u16> {
 /// footer, empty rows under a short list included; 0 when none is drawn.
 fn pane_height(m: &Mission, is: impl Fn(&super::HitBox) -> bool) -> usize {
     let mine: Vec<&super::HitBox> = m.hits.iter().filter(|h| is(h)).collect();
-    let (Some(top), Some(right)) = (
+    let (Some(first), Some(right)) = (
         mine.iter().map(|h| h.y).min(),
         mine.iter().map(|h| h.x1).max(),
     ) else {
         return 0;
     };
+    // The pane beside starts where the board's body does, above a
+    // timeline's first event (the Calendar's).
+    let top = m
+        .hits
+        .iter()
+        .filter(|h| matches!(h.spot, Spot::Side(_)) && h.x0 > right)
+        .map(|h| h.y)
+        .min()
+        .map_or(first, |side| side.min(first));
     let view_end = match (&m.grid, m.cell_front) {
         (Some(_), Some((_, y, _, rows))) => y + rows,
         _ => m.size.1.saturating_sub(1),
@@ -5205,7 +5246,9 @@ fn pane_height(m: &Mission, is: impl Fn(&super::HitBox) -> bool) -> usize {
 
 /// The rows the last draw gave the list.
 fn list_height(m: &Mission) -> usize {
-    pane_height(m, |h| matches!(h.spot, Spot::Index(_) | Spot::Check(..)))
+    pane_height(m, |h| {
+        matches!(h.spot, Spot::Index(_) | Spot::Check(..) | Spot::Day(_))
+    })
 }
 
 /// The rows the last draw gave the panel at the list's left (Settings'
@@ -5240,17 +5283,6 @@ fn item_pitch(m: &Mission) -> usize {
     gaps.sort_unstable();
     gaps.get(gaps.len() / 2)
         .map_or(1, |g| usize::from(*g).max(1))
-}
-
-/// Where the chosen row or failed check was drawn: its first row and how
-/// many it takes; None when the last draw didn't show it.
-fn chosen_rows(m: &Mission) -> Option<(u16, usize)> {
-    let at = m.cursor;
-    let rows = match m.chosen_check() {
-        Some(n) => drawn_rows(m, |s| *s == Spot::Check(at, n)),
-        None => drawn_rows(m, |s| *s == Spot::Index(at)),
-    };
-    Some((*rows.first()?, rows.len()))
 }
 
 /// The focused pane's own keys, where it isn't the list: in the Settings
