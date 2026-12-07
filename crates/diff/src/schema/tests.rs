@@ -53,10 +53,10 @@ fn answer() -> serde_json::Value {
             {"id": "c2", "title": "Check-ins are stored", "hunks": [{"id": m, "note": ""}], "schema": [
                 {"name": "check_ins", "change": "added", "hunks": [m], "columns": [
                     {"name": "event_id", "change": "added", "type": "bigint",
-                     "constraints": [{"says": "not null", "code": "NOT NULL"}], "why": "which event the guest came to"},
+                     "constraints": ["NOT NULL"], "why": "which event the guest came to"},
                     {"name": "person_id", "change": "added", "type": "bigint", "constraints": [], "why": "who arrived"},
                     {"name": "kiosk_code", "change": "added", "type": "uuid",
-                     "constraints": [{"says": "default random", "code": "DEFAULT gen_random_uuid()"}], "why": ""},
+                     "constraints": ["DEFAULT gen_random_uuid()"], "why": ""},
                     {"name": "checked_in_by", "change": "added", "type": "int", "why": "who checked them in"},
                     {"name": "badge_color", "change": "added", "type": "text", "why": "made up"}
                 ], "indexes": [
@@ -117,7 +117,7 @@ fn the_schema_block_keeps_only_what_its_hunks_hold() {
     assert_eq!(check_ins.columns[0].kind.as_deref(), Some("bigint"));
     assert_eq!(
         check_ins.columns[0].constraints,
-        Some(vec!["not null".to_string()])
+        Some(vec!["NOT NULL".to_string()])
     );
     let kiosk = &check_ins.columns[2];
     assert_eq!(kiosk.kind, None, "a type no hunk states is not shown");
@@ -412,4 +412,110 @@ fn the_markdown_keeps_angle_brackets_as_text() {
         md.contains("| ARRAY\\<STRING\\> |") && md.contains("a \\<b\\> tag"),
         "{md}"
     );
+}
+
+#[test]
+fn two_chains_side_by_side_stack_in_the_figure() {
+    let entities = vec![
+        entity("a", vec![reference(&["b_id"], "b")]),
+        entity("b", vec![reference(&["c_id"], "c")]),
+        entity("d", vec![reference(&["e_id"], "e")]),
+        entity("e", vec![reference(&["f_id"], "f")]),
+    ];
+    assert!(layout(&entities).is_some());
+}
+
+/// The schema `answer` gives for one hunk whose lines are `hunk`.
+fn read_one(hunk: &str, answer: serde_json::Value) -> Vec<Entity> {
+    read(Some(&answer), &|id| Some(id.to_string()), &|_| {
+        Some(hunk.to_string())
+    })
+}
+
+#[test]
+fn a_column_takes_only_the_facts_of_its_own_declaration() {
+    let hunk = "+CREATE TABLE orders (id bigint NOT NULL DEFAULT 'US', note text);";
+    let e = read_one(
+        hunk,
+        json!([{"name": "orders", "hunks": ["h"], "columns": [
+            {"name": "note", "type": "bigint", "constraints": ["NOT NULL"]},
+            {"name": "id", "type": "bigint", "constraints": ["NOT NULL", "DEFAULT 'us'", "DEFAULT 'US'"]}
+        ]}]),
+    );
+    let note = &e[0].columns[0];
+    assert_eq!((note.kind.as_deref(), &note.constraints), (None, &None));
+    assert_eq!(
+        e[0].columns[1].constraints,
+        Some(vec!["NOT NULL".to_string(), "DEFAULT 'US'".to_string()]),
+        "a literal keeps its case"
+    );
+}
+
+#[test]
+fn an_index_or_reference_shows_only_with_its_whole_key_and_own_rules() {
+    let hunk = "+CREATE TABLE orders (tenant_id bigint, order_id bigint, customer_id bigint,\n\
++  FOREIGN KEY (tenant_id, customer_id) REFERENCES customers (tenant_id, id) ON UPDATE CASCADE);\n\
++CREATE UNIQUE INDEX ON orders (tenant_id, order_id);\n\
++add_index :orders, [:customer_id, :order_id], unique: false";
+    let fk = "FOREIGN KEY (tenant_id, customer_id) REFERENCES customers (tenant_id, id) ON UPDATE CASCADE";
+    let e = read_one(
+        hunk,
+        json!([{"name": "orders", "hunks": ["h"], "indexes": [
+            {"columns": ["order_id"], "unique": true, "code": "CREATE UNIQUE INDEX ON orders (tenant_id, order_id)"},
+            {"columns": ["tenant_id", "order_id"], "unique": true, "code": "CREATE UNIQUE INDEX ON orders (tenant_id, order_id)"},
+            {"columns": ["customer_id", "order_id"], "unique": true, "code": "add_index :orders, [:customer_id, :order_id], unique: false"}
+        ], "references": [
+            {"columns": ["id"], "table": "customers", "on_delete": "cascade", "code": fk},
+            {"columns": ["tenant_id", "customer_id"], "table": "customers", "on_delete": "cascade", "code": fk}
+        ]}]),
+    );
+    let indexes: Vec<(Vec<String>, bool)> = e[0]
+        .indexes
+        .iter()
+        .map(|i| (i.columns.clone(), i.unique))
+        .collect();
+    assert_eq!(
+        indexes,
+        [
+            (vec!["tenant_id".into(), "order_id".into()], true),
+            (vec!["customer_id".into(), "order_id".into()], false)
+        ]
+    );
+    let refs = &e[0].references;
+    assert_eq!(
+        refs.len(),
+        1,
+        "a reference keyed on the other table's columns is dropped"
+    );
+    assert_eq!(
+        refs[0].on_delete, None,
+        "an ON UPDATE rule is no on-delete rule"
+    );
+}
+
+#[test]
+fn an_entity_whose_cited_hunk_names_another_table_is_dropped() {
+    let hunks = |id: &str| -> Option<String> {
+        Some(match id {
+            "a" => "+CREATE TABLE orders (id bigint);".into(),
+            _ => "+ALTER TABLE payments ADD COLUMN retry_limit integer;".into(),
+        })
+    };
+    let answer =
+        json!([{"name": "orders", "hunks": ["a", "b"], "columns": [{"name": "retry_limit"}]}]);
+    assert!(read(Some(&answer), &|id| Some(id.to_string()), &hunks).is_empty());
+}
+
+#[test]
+fn a_line_moved_to_another_table_drops_the_first() {
+    let e = Entity {
+        name: "orders".into(),
+        hunks: vec!["h".into()],
+        ..Default::default()
+    };
+    let shown = |id: &str| Some(id.to_string());
+    let moved = |_: &str| Some(" CREATE TABLE payments (\n+  attempts integer,".to_string());
+    let kept = |_: &str| Some(" CREATE TABLE orders (\n+  attempts integer,".to_string());
+    assert_eq!(super::place(&e, &shown, &moved), None);
+    assert!(super::place(&e, &shown, &kept).is_some());
 }

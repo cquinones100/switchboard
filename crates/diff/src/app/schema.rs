@@ -172,14 +172,19 @@ fn table_rows(e: &Entity, cols: usize, theme: &Theme) -> Vec<Vec<Span<'static>>>
     ];
     head.extend(kit::chip(e.state.word(), tone, false, theme));
     if !e.columns.is_empty() {
-        for (x, word) in [(x_type, "TYPE"), (x_cons, "CONSTRAINTS")] {
-            let x = x.max(kit::spans_width(&head) + 1);
+        // The heads over their columns: beside the name where it ends
+        // before them, else on a row of their own under it.
+        if kit::spans_width(&head) + 1 > x_type {
+            rows.push(kit::fit(head, cols, Style::new()));
+            head = Vec::new();
+        }
+        let mut heads = vec![(x_type, "TYPE"), (x_cons, "CONSTRAINTS")];
+        if beside {
+            heads.push((x_why, "WHY"));
+        }
+        for (x, word) in heads {
             at(&mut head, x);
             head.push(Span::styled(word, Tone::Faint.bold(theme)));
-        }
-        if beside {
-            at(&mut head, x_why);
-            head.push(Span::styled("WHY", Tone::Faint.bold(theme)));
         }
     }
     rows.push(kit::fit(head, cols, Style::new()));
@@ -543,6 +548,17 @@ mod tests {
                 references: vec![reference(&["check_in_id"], "check_ins", Some("cascade"))],
             },
         ]
+    }
+
+    #[test]
+    fn a_long_name_puts_the_heads_on_a_row_of_their_own_over_their_columns() {
+        let mut entities = check_ins();
+        entities[0].name = "customer_billing_preferences_for_events".into();
+        let added = schema::added([entities.as_slice()]);
+        let rows = text(&schema_rows(&entities, &added, 160, &Theme::DARK));
+        let heads = rows.iter().find(|r| r.contains("TYPE")).unwrap();
+        let event = rows.iter().find(|r| r.contains("+ event_id")).unwrap();
+        assert_eq!(heads.find("TYPE"), event.find("bigint"), "{heads}\n{event}");
     }
 
     #[test]

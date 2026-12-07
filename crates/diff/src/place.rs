@@ -214,6 +214,20 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
         }
         only(exact.get(id)).filter(|shown| only(matched_by.get(shown)).as_deref() == Some(id))
     };
+    // A shown hunk's lines, each with its mark.
+    let lines_of = |id: &str| -> Option<String> {
+        let (path, hunk) = hunks
+            .iter()
+            .find_map(|(path, list)| list.iter().find(|h| h.id == id).map(|h| (path, h)))?;
+        let text = files.get(path)?;
+        Some(
+            story::hunk_lines(text, hunk)
+                .into_iter()
+                .map(|(mark, line, ..)| format!("{mark}{line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    };
     let mut chapters: Vec<Chapter> = told
         .chapters
         .iter()
@@ -222,7 +236,7 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
             schema: c
                 .schema
                 .iter()
-                .filter_map(|e| schema::place(e, &shown_as))
+                .filter_map(|e| schema::place(e, &shown_as, &lines_of))
                 .collect(),
             ..c.clone()
         })
