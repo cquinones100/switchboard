@@ -2,7 +2,9 @@
 -- Switchboard pane beside it. The workspace's server writes this file into
 -- its own state directory and puts it on the runtimepath of Neovim started
 -- in its panes; Settings' nvim_pane_edges turns it off.
-if vim.g.loaded_switchboard_edges or (vim.env.SWITCHBOARD or '') == '' then
+-- vim.keymap needs Neovim 0.7 or later; an older one starts as it did.
+if vim.g.loaded_switchboard_edges or (vim.env.SWITCHBOARD or '') == ''
+  or vim.fn.has('nvim-0.7') == 0 then
   return
 end
 vim.g.loaded_switchboard_edges = true

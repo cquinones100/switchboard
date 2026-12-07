@@ -100,6 +100,9 @@ fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s(
 fn each_server_writes_its_own_plugin_naming_its_own_binary() {
     let first = TestServer::start();
     let (second, copy) = TestServer::start_from_copy();
+    // A command answered once the server has written them, after its socket.
+    first.list();
+    second.list();
     for (server, bin) in [(&first, PathBuf::from(common::BIN)), (&second, copy)] {
         let dir = entry(server);
         let plugin = std::fs::read_to_string(dir.join("nvim/site/plugin/switchboard.lua")).unwrap();

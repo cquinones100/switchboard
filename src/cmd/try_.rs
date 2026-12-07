@@ -554,7 +554,9 @@ impl Env {
     /// `SWITCHBOARD_*`, left out, but `SWITCHBOARD_CLAUDE_MANAGED_SETTINGS`,
     /// which names the computer's policy for Claude Code rather than a place
     /// of yours (the tests set it, so a try's setup never reads the real
-    /// one). `SWITCHBOARD_CHECKOUT` names the worktree `wt`, so M-p's
+    /// one), and `SWITCHBOARD_NVIM_DATA`, which names the outer server's
+    /// entry in the `XDG_DATA_DIRS` the try keeps, so the try's server takes
+    /// that entry out of its panes' (src/mux/nvim.rs). `SWITCHBOARD_CHECKOUT` names the worktree `wt`, so M-p's
     /// restart in the try builds the worktree under test, not its main
     /// clone (src/mux/latest.rs).
     pub fn new(
@@ -567,7 +569,7 @@ impl Env {
         let mut unset: Vec<String> = LEFT_OUT.iter().map(|v| v.to_string()).collect();
         let mut present: Vec<String> = vars
             .filter(|v| v.starts_with("CLAUDE") || v == "AI_AGENT" || v.starts_with("SWITCHBOARD"))
-            .filter(|v| v != "SWITCHBOARD_CLAUDE_MANAGED_SETTINGS")
+            .filter(|v| v != "SWITCHBOARD_CLAUDE_MANAGED_SETTINGS" && v != "SWITCHBOARD_NVIM_DATA")
             .filter(|v| v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
             .filter(|v| !unset.contains(v))
             .collect();
@@ -1427,6 +1429,7 @@ mod tests {
                 "AI_AGENT",
                 "SWITCHBOARD_GITHUB_API",
                 "SWITCHBOARD_CLAUDE_MANAGED_SETTINGS",
+                "SWITCHBOARD_NVIM_DATA",
                 "EDITOR",
             ]
             .into_iter()
@@ -1448,6 +1451,10 @@ mod tests {
                 .iter()
                 .any(|v| v == "SWITCHBOARD_CLAUDE_MANAGED_SETTINGS"),
             "the computer's policy, kept"
+        );
+        assert!(
+            !env.unset.iter().any(|v| v == "SWITCHBOARD_NVIM_DATA"),
+            "the outer server's Neovim entry, named so the try's takes it out"
         );
         // .cargo isn't in the try, so it stays yours; nor ~/go/bin.
         assert_eq!(
