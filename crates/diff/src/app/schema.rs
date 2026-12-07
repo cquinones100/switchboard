@@ -26,7 +26,8 @@ use switchboard_ui::kit::{self, Tone};
 
 /// The narrowest a why is laid out beside its row; narrower, it goes under.
 const WHY_BESIDE: usize = 28;
-/// The widest a column's name, type or constraints are laid out.
+/// The widest a column's name, type or constraints are laid out where
+/// whole they don't fit.
 const NAME_MOST: usize = 24;
 const TYPE_MOST: usize = 16;
 const CONSTRAINTS_MOST: usize = 34;
@@ -112,29 +113,46 @@ fn table_rows(e: &Entity, cols: usize, theme: &Theme) -> Vec<Vec<Span<'static>>>
         .iter()
         .map(|c| schema::constraints_of(e, c))
         .collect();
-    let name_w = e
-        .columns
-        .iter()
-        .map(|c| width(&c.name))
-        .max()
-        .unwrap_or(0)
-        .clamp(6, NAME_MOST);
-    let type_w = e
-        .columns
-        .iter()
-        .map(|c| width(c.kind.as_deref().unwrap_or(NOT_SHOWN)))
-        .max()
-        .unwrap_or(0)
-        .clamp(4, TYPE_MOST);
-    let cons_w = constraints
-        .iter()
-        .map(|c| width(c.as_deref().unwrap_or(NOT_SHOWN)))
-        .max()
-        .unwrap_or(0)
-        .clamp(11, CONSTRAINTS_MOST);
+    let whole = (
+        e.columns
+            .iter()
+            .map(|c| width(&c.name))
+            .max()
+            .unwrap_or(0)
+            .max(6),
+        e.columns
+            .iter()
+            .map(|c| width(c.kind.as_deref().unwrap_or(NOT_SHOWN)))
+            .max()
+            .unwrap_or(0)
+            .max(4),
+        constraints
+            .iter()
+            .map(|c| width(c.as_deref().unwrap_or(NOT_SHOWN)))
+            .max()
+            .unwrap_or(0)
+            .max(11),
+    );
+    let x_name = 3;
+    // Where the why starts with the three that wide.
+    let why_at = |(n, t, c): (usize, usize, usize)| x_name + n + 2 + t + 2 + c + 2;
+    let capped = (
+        whole.0.min(NAME_MOST),
+        whole.1.min(TYPE_MOST),
+        whole.2.min(CONSTRAINTS_MOST),
+    );
+    // Each whole, with the why beside them or under them; cut to the caps
+    // only where whole they are wider than the column.
+    let (name_w, type_w, cons_w) = if why_at(whole) + WHY_BESIDE <= cols
+        || why_at(whole) <= cols + 2
+        || why_at(capped) == why_at(whole)
+    {
+        whole
+    } else {
+        capped
+    };
     // Each part's column: the mark, the name, the type, the constraints,
     // the why where it fits beside them.
-    let x_name = 3;
     let x_type = x_name + name_w + 2;
     let x_cons = x_type + type_w + 2;
     let x_why = x_cons + cons_w + 2;
@@ -181,7 +199,7 @@ fn table_rows(e: &Entity, cols: usize, theme: &Theme) -> Vec<Vec<Span<'static>>>
         ]);
         return rows;
     }
-    let why_spans = |why: &str| -> Vec<Vec<Span<'static>>> {
+    let why_spans = |why: &str, beside: bool| -> Vec<Vec<Span<'static>>> {
         let w = if beside {
             cols.saturating_sub(x_why)
         } else {
@@ -195,8 +213,11 @@ fn table_rows(e: &Entity, cols: usize, theme: &Theme) -> Vec<Vec<Span<'static>>>
             .map(|l| vec![Span::styled(l, Tone::Text.style(theme))])
             .collect()
     };
-    let with_why = |rows: &mut Vec<Vec<Span<'static>>>, mut row: Vec<Span<'static>>, why: &str| {
-        let lines = why_spans(why);
+    let with_why = |rows: &mut Vec<Vec<Span<'static>>>,
+                    mut row: Vec<Span<'static>>,
+                    why: &str,
+                    beside: bool| {
+        let lines = why_spans(why, beside);
         if beside {
             for (i, line) in lines.into_iter().enumerate() {
                 if i > 0 {
@@ -242,22 +263,30 @@ fn table_rows(e: &Entity, cols: usize, theme: &Theme) -> Vec<Vec<Span<'static>>>
         if !beside {
             row = kit::fit(row, cols, Style::new());
         }
-        with_why(&mut rows, row, &c.why);
+        with_why(&mut rows, row, &c.why, beside);
     }
+    // An index's key whole, its why beside it only where the key ends
+    // before the why's column, else under it, and the key wrapped where
+    // it is wider than the column.
     for i in &e.indexes {
         let word = if i.unique { "UNIQUE " } else { "INDEX  " };
-        let room = if beside { x_why - 2 } else { cols }.saturating_sub(x_name + width(word));
-        let row = vec![
+        let key = format!("({})", i.columns.join(", "));
+        let lead = x_name + width(word);
+        let fits = beside && lead + width(&key) + 2 <= x_why;
+        let mut lines = wrap(&key, cols.saturating_sub(lead).max(10)).into_iter();
+        let mut row = vec![
             Span::raw(" ".repeat(x_name)),
             Span::styled(word, Tone::Faint.bold(theme)),
-            Span::styled(
-                padded(&format!("({})", i.columns.join(", ")), room)
-                    .trim_end()
-                    .to_string(),
-                Tone::Text.style(theme),
-            ),
+            Span::styled(lines.next().unwrap_or_default(), Tone::Text.style(theme)),
         ];
-        with_why(&mut rows, row, &i.why);
+        for more in lines {
+            rows.push(row);
+            row = vec![
+                Span::raw(" ".repeat(lead)),
+                Span::styled(more, Tone::Text.style(theme)),
+            ];
+        }
+        with_why(&mut rows, row, &i.why, fits);
     }
     rows
 }
@@ -474,6 +503,7 @@ mod tests {
             table: Some(table.into()),
             on_delete: on.map(str::to_string),
             removed: false,
+            name: None,
         };
         vec![
             Entity {
@@ -513,6 +543,15 @@ mod tests {
                 references: vec![reference(&["check_in_id"], "check_ins", Some("cascade"))],
             },
         ]
+    }
+
+    #[test]
+    fn a_long_type_shows_whole_where_it_fits() {
+        let mut entities = check_ins();
+        entities[0].columns[0].kind = Some("timestamp with time zone".into());
+        let added = schema::added([entities.as_slice()]);
+        let all = text(&schema_rows(&entities, &added, 160, &Theme::DARK)).join("\n");
+        assert!(all.contains("timestamp with time zone"), "{all}");
     }
 
     #[test]

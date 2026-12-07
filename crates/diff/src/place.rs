@@ -201,10 +201,17 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
 
     // Number Also changed and Tests after the chapters told, each only
     // when it holds something.
-    // A schema entity stays only while each hunk it cites matches exactly
-    // one shown, and that one only it, by their changed lines: its facts
-    // were checked against those lines.
+    // A schema entity stays only while each hunk it cites matches one
+    // shown by their changed lines, which its facts were checked against:
+    // the one of its own id, so two identical edits to two tables keep
+    // both, else the one that matches it alone.
     let shown_as = |id: &str| -> Option<String> {
+        let same = exact
+            .get(id)
+            .is_some_and(|shown| shown.iter().any(|s| s == id));
+        if same {
+            return Some(id.to_string());
+        }
         only(exact.get(id)).filter(|shown| only(matched_by.get(shown)).as_deref() == Some(id))
     };
     let mut chapters: Vec<Chapter> = told

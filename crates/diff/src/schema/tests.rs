@@ -57,21 +57,33 @@ fn answer() -> serde_json::Value {
                     {"name": "person_id", "change": "added", "type": "bigint", "constraints": [], "why": "who arrived"},
                     {"name": "kiosk_code", "change": "added", "type": "uuid",
                      "constraints": [{"says": "default random", "code": "DEFAULT gen_random_uuid()"}], "why": ""},
+                    {"name": "checked_in_by", "change": "added", "type": "int", "why": "who checked them in"},
                     {"name": "badge_color", "change": "added", "type": "text", "why": "made up"}
                 ], "indexes": [
-                    {"columns": ["event_id", "person_id"], "unique": true, "why": "once per event"},
-                    {"columns": ["badge_color"], "unique": false, "why": "made up"}
+                    {"columns": ["event_id", "person_id"], "unique": true, "why": "once per event",
+                     "code": "CREATE UNIQUE INDEX ON check_ins (event_id, person_id)"},
+                    {"columns": ["badge_color"], "unique": false, "why": "made up", "code": "CREATE INDEX ON check_ins (badge_color)"},
+                    {"columns": ["kiosk_code"], "unique": true, "why": "made up", "code": "kiosk_code text"},
+                    {"columns": ["event_id", "kiosk_code"], "unique": true, "why": "made up",
+                     "code": "CREATE UNIQUE INDEX ON check_ins (event_id, person_id)"}
                 ], "references": [
-                    {"columns": ["event_id"], "table": "events", "on_delete": "cascade", "change": "added"},
-                    {"columns": ["person_id"], "table": "people", "on_delete": "restrict", "change": "added"},
-                    {"columns": ["checked_in_by"], "table": "people", "on_delete": "", "change": "added"},
-                    {"columns": ["badge_id"], "table": "badges", "on_delete": "cascade", "change": "added"}
+                    {"columns": ["event_id"], "table": "events", "on_delete": "cascade", "change": "added",
+                     "code": "event_id bigint NOT NULL REFERENCES events ON DELETE CASCADE"},
+                    {"columns": ["person_id"], "table": "people", "on_delete": "restrict", "change": "added",
+                     "code": "person_id bigint NOT NULL REFERENCES people"},
+                    {"columns": ["checked_in_by"], "table": "people", "on_delete": "", "change": "added",
+                     "code": "checked_in_by bigint REFERENCES people"},
+                    {"columns": ["badge_id"], "table": "badges", "on_delete": "cascade", "change": "added",
+                     "code": "badge_id bigint REFERENCES badges"},
+                    {"columns": ["kiosk_code"], "table": "events", "on_delete": "", "change": "added", "code": "kiosk_code text"}
                 ]},
                 {"name": "signups", "change": "changed", "hunks": [m], "columns": [], "references": [
                     {"columns": ["rsvp_id"], "table": "legacy_rsvps", "on_delete": "", "change": "dropped",
-                     "name": "signups_rsvp_id_fkey"}
+                     "name": "signups_rsvp_id_fkey", "code": "ALTER TABLE signups DROP CONSTRAINT signups_rsvp_id_fkey"}
                 ]},
                 {"name": "legacy_rsvps", "change": "dropped", "hunks": [m]},
+                {"name": "payments", "change": "added", "hunks": [m]},
+                {"name": "events", "change": "changed", "hunks": [m, "src/desk.rs#1"]},
                 {"name": "desks", "change": "added", "hunks": ["src/desk.rs#1"], "columns": [{"name": "new"}]}
             ]}
         ],
@@ -93,13 +105,13 @@ fn the_schema_block_keeps_only_what_its_hunks_hold() {
     assert_eq!(
         names,
         ["check_ins", "signups", "legacy_rsvps"],
-        "an entity whose hunks are another chapter's is dropped"
+        "an entity citing another chapter's hunk, or one its hunks don't name, is dropped"
     );
     let check_ins = &schema[0];
     let columns: Vec<&str> = check_ins.columns.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(
         columns,
-        ["event_id", "person_id", "kiosk_code"],
+        ["event_id", "person_id", "kiosk_code", "checked_in_by"],
         "a column no hunk names is dropped"
     );
     assert_eq!(check_ins.columns[0].kind.as_deref(), Some("bigint"));
@@ -115,9 +127,13 @@ fn the_schema_block_keeps_only_what_its_hunks_hold() {
     );
     assert_eq!(kiosk.why, "", "no reason given");
     assert_eq!(
+        check_ins.columns[3].kind, None,
+        "int is no type of a column declared bigint"
+    );
+    assert_eq!(
         check_ins.indexes.len(),
         1,
-        "an index of invented columns is dropped"
+        "an index of invented columns, or one no declaration holds whole, is dropped"
     );
     assert!(check_ins.indexes[0].unique);
     let refs: Vec<(&str, Option<&str>)> = check_ins
@@ -137,9 +153,9 @@ fn the_schema_block_keeps_only_what_its_hunks_hold() {
     let removed = &schema[1].references[0];
     assert!(removed.removed && removed.columns.is_empty());
     assert_eq!(
-        removed.table.as_deref(),
-        Some("legacy_rsvps"),
-        "a dropped constraint the hunks name is kept, its columns not shown"
+        (removed.table.as_deref(), removed.name.as_deref()),
+        (None, Some("signups_rsvp_id_fkey")),
+        "a dropped constraint the hunks name is kept by its name, its columns and table not shown"
     );
     assert_eq!(schema[2].state, State::Dropped);
 }
@@ -180,10 +196,19 @@ fn the_markdown_shows_each_entity_as_a_table_and_the_references_as_a_list() {
         "{md}"
     );
     assert!(
-        md.contains("- removed: signups (not shown) → legacy_rsvps, on delete not shown"),
+        md.contains(
+            "- removed: signups (not shown) → not shown, on delete not shown, constraint signups_rsvp_id_fkey"
+        ),
         "{md}"
     );
-    assert!(md.contains("`legacy_rsvps` dropped"), "{md}");
+    let dropped = md
+        .split("`legacy_rsvps` dropped")
+        .nth(1)
+        .unwrap_or_default();
+    assert!(
+        dropped.contains("| Column | Type | Constraints | Why |"),
+        "a dropped table with no columns keeps its head: {md}"
+    );
 }
 
 #[test]
@@ -202,6 +227,7 @@ fn reference(columns: &[&str], table: &str) -> Reference {
         table: Some(table.into()),
         on_delete: None,
         removed: false,
+        name: None,
     }
 }
 
@@ -275,4 +301,115 @@ fn a_reference_that_loops_or_skips_a_column_is_listed_instead() {
         entity("b", vec![reference(&["c_id"], "c")]),
     ];
     assert_eq!(layout(&skips), None, "a to c passes b's column");
+}
+
+#[test]
+fn a_fact_the_change_removes_is_never_read_as_one_it_adds() {
+    let hunk = " CREATE TABLE orders (\n\
+-  customer_id bigint REFERENCES customers ON DELETE CASCADE\n\
++  customer_id bigint REFERENCES customers ON DELETE RESTRICT\n\
+\x20);";
+    let answer = |rule: &str| {
+        json!([{"name": "orders", "change": "changed", "hunks": ["h"], "references": [
+            {"columns": ["customer_id"], "table": "customers", "on_delete": rule, "change": "added",
+             "code": format!("customer_id bigint REFERENCES customers ON DELETE {rule}")}
+        ]}])
+    };
+    let lookup = |id: &str| Some(id.to_string());
+    let held = |_: &str| Some(hunk.to_string());
+    let rules = |rule: &str| -> Vec<Option<String>> {
+        read(Some(&answer(rule)), &lookup, &held)[0]
+            .references
+            .iter()
+            .map(|r| r.on_delete.clone())
+            .collect()
+    };
+    assert_eq!(rules("RESTRICT"), [Some("RESTRICT".to_string())]);
+    assert!(
+        rules("CASCADE").is_empty(),
+        "the removed line's rule is no reference the change adds"
+    );
+}
+
+const TWO_TABLES: &str = "diff --git a/db/schema.sql b/db/schema.sql\n\
+--- a/db/schema.sql\n\
++++ b/db/schema.sql\n\
+@@ -1,2 +1,3 @@\n\
+\x20CREATE TABLE orders (\n\
++  attempts integer,\n\
+\x20  id bigint\n\
+@@ -20,2 +21,3 @@\n\
+\x20CREATE TABLE payments (\n\
++  attempts integer,\n\
+\x20  id bigint\n";
+
+#[test]
+fn two_identical_edits_to_two_tables_keep_both_tables() {
+    let change = Diff {
+        diff: TWO_TABLES.into(),
+        entries: vec![entry("db/schema.sql", 2, 0, 'M')],
+        ..Default::default()
+    };
+    let column =
+        json!([{"name": "attempts", "change": "added", "type": "integer", "why": "retries"}]);
+    let answer = json!({
+        "title": "Count attempts",
+        "chapters": [{"id": "c1", "title": "Attempts are kept", "hunks": [
+            {"id": "db/schema.sql#1", "note": ""}, {"id": "db/schema.sql#2", "note": ""}
+        ], "schema": [
+            {"name": "orders", "change": "changed", "hunks": ["db/schema.sql#1"], "columns": column},
+            {"name": "payments", "change": "changed", "hunks": ["db/schema.sql#2"], "columns": column}
+        ]}],
+        "tests": []
+    });
+    let (entries, files, hunks) = story::told_of(&change);
+    let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+    let told = story::parse(&answer.to_string(), &paths, &files, &hunks).unwrap();
+    assert_eq!(told.chapter(1).unwrap().schema.len(), 2, "{told:?}");
+    let placed = place(&told, &change);
+    let names: Vec<&str> = placed
+        .chapter(1)
+        .unwrap()
+        .schema
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names, ["orders", "payments"]);
+}
+
+#[test]
+fn the_figure_tries_another_order_before_listing() {
+    let entities = vec![
+        entity(
+            "orders",
+            vec![
+                reference(&["customer_id"], "customers"),
+                reference(&["address_id"], "addresses"),
+            ],
+        ),
+        entity("invoices", vec![reference(&["customer_id"], "customers")]),
+    ];
+    assert!(
+        layout(&entities).is_some(),
+        "both arrows into customers beside each other"
+    );
+}
+
+#[test]
+fn the_markdown_keeps_angle_brackets_as_text() {
+    let e = Entity {
+        name: "events".into(),
+        columns: vec![Column {
+            name: "tags".into(),
+            kind: Some("ARRAY<STRING>".into()),
+            why: "a <b> tag".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let md = markdown(&[e], &HashSet::new()).join("\n");
+    assert!(
+        md.contains("| ARRAY\\<STRING\\> |") && md.contains("a \\<b\\> tag"),
+        "{md}"
+    );
 }

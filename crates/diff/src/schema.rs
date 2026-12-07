@@ -7,13 +7,17 @@
 //! over several files is where an AI-written change's unneeded columns
 //! hide, and a fact made up there would hide them better.
 //!
-//! So an entity is kept only when the hunks it cites are its chapter's; a
-//! column only when one of those hunks holds its name; an index or a
-//! reference only when they hold one of its columns, a removed reference
-//! also when they hold the name of the constraint it drops. A type, a
-//! constraint (by the code the model quotes for it), a referenced table and
-//! an on-delete rule are kept only when the hunks hold their text, and are
-//! `None` ("not shown") otherwise. Placed against a diff changed since the
+//! So an entity is kept only when every hunk it cites is its chapter's and
+//! they name it; a column only when they name it; an index or a reference
+//! only when they hold the declaration the model quotes for it, which holds
+//! its whole key (a reference's key is otherwise "not shown"), its table,
+//! its constraint's name and its on-delete rule, each kept only when the
+//! declaration holds it. A type, or a constraint by the code quoted for it,
+//! is kept only on a line naming its column, and is `None` ("not shown")
+//! otherwise. What a change adds or keeps is checked against what the hunks
+//! leave (their context and added lines), what it drops against either side,
+//! since a schema file drops with a removed line and a migration with an
+//! added one. Placed against a diff changed since the
 //! story was told (place.rs), an entity stays only while every hunk it
 //! cites matches one shown with the same changed lines, so a renamed
 //! column or a changed rule never shows under the old facts.
@@ -83,13 +87,16 @@ pub struct Index {
 /// A reference to another table: its columns in order (none where the
 /// hunks show none, for a dropped constraint they name), the table it
 /// points at and its on-delete rule (`None` where no hunk states them),
-/// and whether the change removes it.
+/// whether the change removes it, and its constraint's name where the
+/// hunks give one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reference {
     pub columns: Vec<String>,
     pub table: Option<String>,
     pub on_delete: Option<String>,
     pub removed: bool,
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// A table or entity of a chapter's schema block: its name, what the
@@ -108,16 +115,16 @@ pub struct Entity {
 /// What the story's prompt asks of a chapter that changes a schema.
 pub const PROMPT: &str = "When a chapter's hunks add, change or drop a schema, in any language or tool \
 (a migration, an ORM's schema file, DDL), give the chapter a schema: one entry per table or entity, \
-with its name, change (\"added\", \"changed\" or \"dropped\"), and hunks, the ids of the chapter's hunks it comes from. \
+with its name exactly as the hunks write it, change (\"added\", \"changed\" or \"dropped\"), and hunks, the ids of the chapter's hunks it comes from. \
 In columns, each column or property the hunks add, change or drop: its name exactly as the hunks write it, its change, \
 its type exactly as the hunks write it or \"\" when no hunk states it, \
 its constraints (key, unique, nullable, default), each with says, a few words such as \"not null\" or \"default now()\", \
 and code, the text of the hunk that states it, copied exactly, \
 and why, one clause on why the change needs that column, or \"\" when nothing in the change says why. \
-In indexes, each index and unique constraint: its columns, whether it is unique, and why. \
+In indexes, each index and unique constraint: its columns, whether it is unique, code, the text of the hunk that declares it, copied exactly, and why. \
 In references, each reference to another table, new or existing: its columns in order, the table it points at, \
 its on_delete rule as the hunks write it or \"\" when no hunk states it, its change (\"added\" or \"dropped\"), \
-and its name when the hunks name the constraint. \
+its name when the hunks name the constraint, and code, the text of the hunk that declares or drops it, copied exactly. \
 Give only what the hunks state: a type, constraint, table or rule no hunk shows is \"\", never guessed. \
 Give no schema (an empty list) for a chapter whose hunks change none, and leave out files that only repeat what a migration says, \
 such as a migration tool's snapshot.";
@@ -125,8 +132,8 @@ such as a migration tool's snapshot.";
 /// The shape of a chapter's schema in the answer, for the prompt's JSON.
 pub const SHAPE: &str = "\"schema\": [{\"name\": \"...\", \"change\": \"added\", \"hunks\": [\"path#1\"], \
 \"columns\": [{\"name\": \"...\", \"change\": \"added\", \"type\": \"...\", \"constraints\": [{\"says\": \"...\", \"code\": \"...\"}], \"why\": \"...\"}], \
-\"indexes\": [{\"columns\": [\"...\"], \"unique\": true, \"why\": \"...\"}], \
-\"references\": [{\"columns\": [\"...\"], \"table\": \"...\", \"on_delete\": \"...\", \"change\": \"added\", \"name\": \"...\"}]}]";
+\"indexes\": [{\"columns\": [\"...\"], \"unique\": true, \"code\": \"...\", \"why\": \"...\"}], \
+\"references\": [{\"columns\": [\"...\"], \"table\": \"...\", \"on_delete\": \"...\", \"change\": \"added\", \"name\": \"...\", \"code\": \"...\"}]}]";
 
 /// Text made comparable: lowercased, each run of whitespace one space.
 fn plain(text: &str) -> String {
@@ -136,10 +143,19 @@ fn plain(text: &str) -> String {
         .to_lowercase()
 }
 
+/// The answer's text, each run of whitespace one space and with no control
+/// character, so nothing the model writes reaches a terminal as a command.
 fn text(value: Option<&Value>) -> String {
     value
         .and_then(Value::as_str)
-        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|s| {
+            s.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -158,14 +174,82 @@ fn list(value: Option<&Value>) -> Vec<String> {
 /// Whether `text` holds `name` with no letter, digit or _ on either side.
 fn holds_name(text: &str, name: &str) -> bool {
     let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    text.match_indices(name).any(|(at, _)| {
-        !part(text[..at].chars().next_back()) && !part(text[at + name.len()..].chars().next())
-    })
+    !name.is_empty()
+        && text.match_indices(name).any(|(at, _)| {
+            !part(text[..at].chars().next_back()) && !part(text[at + name.len()..].chars().next())
+        })
 }
+
+/// One side of an entity's hunks, made comparable: each line, and all of
+/// them as one text.
+struct Side {
+    lines: Vec<String>,
+    whole: String,
+}
+
+impl Side {
+    /// The side of `hunks` (lines marked as a diff marks them) that keeps
+    /// the lines marked with one of `marks`.
+    fn of(hunks: &[String], marks: &[char]) -> Side {
+        let lines: Vec<String> = hunks
+            .iter()
+            .flat_map(|h| h.lines())
+            .filter_map(|l| {
+                let mut chars = l.chars();
+                marks
+                    .contains(&chars.next().unwrap_or(' '))
+                    .then(|| plain(chars.as_str()))
+            })
+            .collect();
+        let whole = lines.join(" ");
+        Side { lines, whole }
+    }
+
+    /// Whether it holds `s` (as written, whitespace and case aside).
+    fn holds(&self, s: &str) -> bool {
+        !s.trim().is_empty() && self.whole.contains(&plain(s))
+    }
+
+    /// Whether it holds `name` as a name of its own, not inside a longer
+    /// one (rsvp_id in signups_rsvp_id_fkey).
+    fn names(&self, name: &str) -> bool {
+        holds_name(&self.whole, &plain(name))
+    }
+
+    /// Whether it states `fact` (a type or a constraint's code) of the
+    /// column `column`: on a line naming the column, or as a quote that
+    /// names it.
+    fn states(&self, column: &str, fact: &str, whole_token: bool) -> bool {
+        let (column, fact) = (plain(column), plain(fact));
+        let has = |t: &str| {
+            if whole_token {
+                holds_name(t, &fact)
+            } else {
+                t.contains(&fact)
+            }
+        };
+        !fact.is_empty()
+            && (self.lines.iter().any(|l| has(l) && holds_name(l, &column))
+                || (has(&self.whole) && holds_name(&fact, &column)))
+    }
+}
+
+/// Words one of which a declaration of an index holds.
+const INDEX_WORDS: [&str; 3] = ["index", "unique", "key"];
+/// Text one piece of which a declaration of a reference holds.
+const REFERENCE_WORDS: [&str; 6] = [
+    "referenc",
+    "foreign",
+    "belongs_to",
+    "relation",
+    "constraint",
+    "fkey",
+];
 
 /// A chapter's schema from the answer's `value`, kept to what its hunks
 /// hold. `lookup` resolves a hunk id the answer gives to the diff's, and
-/// `held` gives a hunk's text when it is this chapter's, else `None`.
+/// `held` gives a hunk's lines, each with its diff mark (+, - or a space),
+/// when it is this chapter's, else `None`.
 pub fn read(
     value: Option<&Value>,
     lookup: &dyn Fn(&str) -> Option<String>,
@@ -182,71 +266,88 @@ pub fn read(
         let name = text(e.get("name"));
         let mut hunks: Vec<String> = Vec::new();
         let mut texts: Vec<String> = Vec::new();
-        for id in list(e.get("hunks")) {
-            let Some(id) = lookup(&id) else {
-                continue;
+        // Every hunk it cites must be its chapter's.
+        let cited = list(e.get("hunks"));
+        let all_held = cited.iter().all(|id| {
+            let Some(id) = lookup(id) else {
+                return false;
             };
-            if hunks.contains(&id) {
-                continue;
-            }
-            if let Some(t) = held(&id) {
+            if !hunks.contains(&id) {
+                let Some(t) = held(&id) else {
+                    return false;
+                };
                 hunks.push(id);
                 texts.push(t);
             }
-        }
-        if name.is_empty() || hunks.is_empty() {
+            true
+        });
+        // What the change leaves (its context and added lines), what it
+        // removes (context and removed lines), and both: an added or
+        // changed fact is checked against what it leaves, a dropped one
+        // against either, since a migration drops with a line it adds.
+        let new = Side::of(&texts, &[' ', '+']);
+        let both = Side::of(&texts, &[' ', '+', '-']);
+        if !all_held || hunks.is_empty() || !both.names(&name) {
             continue;
         }
-        let whole = plain(&texts.join("\n"));
-        let holds = |s: &str| !s.is_empty() && whole.contains(&plain(s));
-        // A name held as a name of its own, not inside a longer one
-        // (rsvp_id in signups_rsvp_id_fkey).
-        let names = |s: &str| !s.is_empty() && holds_name(&whole, &plain(s));
-        let shown = |s: String| holds(&s).then_some(s);
+        let state = State::read(e.get("change"));
+        let side = |s: State| if s == State::Dropped { &both } else { &new };
         let mut columns: Vec<Column> = Vec::new();
         if let Some(Value::Array(cols)) = e.get("columns") {
             for c in cols {
                 let name = text(c.get("name"));
-                if !names(&name) || columns.iter().any(|k| k.name == name) {
+                let cstate = State::read(c.get("change"));
+                let on = side(cstate);
+                if !on.names(&name) || columns.iter().any(|k| k.name == name) {
                     continue;
                 }
+                // A constraint shows its words where its code holds them,
+                // else its code: never words the hunk doesn't back.
                 let constraints: Vec<String> = match c.get("constraints") {
                     Some(Value::Array(cs)) => cs
                         .iter()
-                        .filter_map(|k| match k {
-                            Value::Object(_) => {
-                                let says = text(k.get("says"));
-                                let code = text(k.get("code"));
-                                (!says.is_empty() && holds(&code)).then_some(says)
+                        .filter_map(|k| {
+                            let (says, code) = match k {
+                                Value::Object(_) => (text(k.get("says")), text(k.get("code"))),
+                                Value::String(_) => (String::new(), text(Some(k))),
+                                _ => return None,
+                            };
+                            if !on.states(&name, &code, false) {
+                                return None;
                             }
-                            Value::String(s) => holds(s).then(|| text(Some(k))),
-                            _ => None,
+                            let backed = !says.is_empty() && plain(&code).contains(&plain(&says));
+                            Some(if backed { says } else { code })
                         })
                         .collect(),
                     _ => Vec::new(),
                 };
+                let kind = text(c.get("type"));
                 columns.push(Column {
-                    name,
-                    state: State::read(c.get("change")),
-                    kind: shown(text(c.get("type"))),
+                    state: cstate,
+                    kind: on.states(&name, &kind, true).then_some(kind),
                     constraints: (!constraints.is_empty()).then_some(constraints),
                     why: text(c.get("why")),
+                    name,
                 });
             }
         }
-        let held_columns = |v: Option<&Value>| -> Vec<String> {
-            list(v).into_iter().filter(|c| names(c)).collect()
-        };
         let mut indexes: Vec<Index> = Vec::new();
         if let Some(Value::Array(idx)) = e.get("indexes") {
             for i in idx {
-                let columns = held_columns(i.get("columns"));
-                if columns.is_empty() {
+                let code = plain(&text(i.get("code")));
+                let columns = list(i.get("columns"));
+                // Its declaration, holding an index's word and every column
+                // of its key.
+                let declared = new.holds(&code)
+                    && INDEX_WORDS.iter().any(|w| holds_name(&code, w))
+                    && !columns.is_empty()
+                    && columns.iter().all(|c| holds_name(&code, &plain(c)));
+                if !declared {
                     continue;
                 }
                 indexes.push(Index {
                     columns,
-                    unique: i.get("unique") == Some(&Value::Bool(true)),
+                    unique: holds_name(&code, "unique"),
                     why: text(i.get("why")),
                 });
             }
@@ -254,23 +355,43 @@ pub fn read(
         let mut references: Vec<Reference> = Vec::new();
         if let Some(Value::Array(refs)) = e.get("references") {
             for r in refs {
-                let columns = held_columns(r.get("columns"));
                 let removed = State::read(r.get("change")) == State::Dropped;
-                let named = names(&text(r.get("name")));
-                if columns.is_empty() && !(removed && named) {
+                let on = side(if removed {
+                    State::Dropped
+                } else {
+                    State::Added
+                });
+                let code = plain(&text(r.get("code")));
+                if !on.holds(&code) || !REFERENCE_WORDS.iter().any(|w| code.contains(w)) {
                     continue;
                 }
+                let in_code = |s: &str| holds_name(&code, &plain(s));
+                // Its key whole or not at all.
+                let columns = list(r.get("columns"));
+                let columns = if !columns.is_empty() && columns.iter().all(|c| in_code(c)) {
+                    columns
+                } else {
+                    Vec::new()
+                };
+                let table = Some(text(r.get("table"))).filter(|t| in_code(t));
+                let constraint = Some(text(r.get("name"))).filter(|n| in_code(n));
+                if columns.is_empty() && table.is_none() && constraint.is_none() {
+                    continue;
+                }
+                let on_delete = text(r.get("on_delete"));
                 references.push(Reference {
                     columns,
-                    table: Some(text(r.get("table"))).filter(|t| names(t)),
-                    on_delete: shown(text(r.get("on_delete"))),
+                    table,
+                    on_delete: (!on_delete.is_empty() && code.contains(&plain(&on_delete)))
+                        .then_some(on_delete),
                     removed,
+                    name: constraint,
                 });
             }
         }
         out.push(Entity {
             name,
-            state: State::read(e.get("change")),
+            state,
             hunks,
             columns,
             indexes,
@@ -346,16 +467,34 @@ pub fn reference_line(from: &str, r: &Reference, added: &HashSet<String>) -> Str
             format!("on delete {o}")
         });
     let removed = if r.removed { "removed: " } else { "" };
-    format!("{removed}{from} ({cols}) → {to}, {on}")
+    let named = r
+        .name
+        .as_ref()
+        .map_or(String::new(), |n| format!(", constraint {n}"));
+    format!("{removed}{from} ({cols}) → {to}, {on}{named}")
 }
 
-/// A Markdown table cell: its pipes and line breaks made safe.
-fn cell(text: &str) -> String {
-    text.replace('|', "\\|").replace('\n', " ")
+/// Text for Markdown as written: a backslash before what Markdown would
+/// read as markup (a pipe ending a cell, the angle brackets of a tag, as
+/// in ARRAY<STRING>), its line breaks spaces.
+fn literal(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\\' | '|' | '<' | '>' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// A chapter's schema block as Markdown: each entity a line naming it and
-/// what the change does to it, a table of its columns, its indexes under
+/// what the change does to it, a table of its columns (its head alone for
+/// one whose hunks show none), its indexes under
 /// it, then the references as a list.
 pub fn markdown(entities: &[Entity], added: &HashSet<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -367,27 +506,26 @@ pub fn markdown(entities: &[Entity], added: &HashSet<String>) -> Vec<String> {
     for e in entities {
         out.push(format!("`{}` {}", e.name, e.state.word()));
         out.push(String::new());
-        if !e.columns.is_empty() {
-            out.push("| Column | Type | Constraints | Why |".into());
-            out.push("| --- | --- | --- | --- |".into());
-            for c in &e.columns {
-                out.push(format!(
-                    "| {} `{}` | {} | {} | {} |",
-                    c.state.mark(),
-                    cell(&c.name),
-                    cell(c.kind.as_deref().unwrap_or(NOT_SHOWN)),
-                    cell(&constraints_of(e, c).unwrap_or_else(|| NOT_SHOWN.into())),
-                    cell(if c.why.is_empty() { NO_REASON } else { &c.why }),
-                ));
-            }
-            out.push(String::new());
+        out.push("| Column | Type | Constraints | Why |".into());
+        out.push("| --- | --- | --- | --- |".into());
+        for c in &e.columns {
+            out.push(format!(
+                "| {} `{}` | {} | {} | {} |",
+                c.state.mark(),
+                c.name.replace('|', "\\|"),
+                literal(c.kind.as_deref().unwrap_or(NOT_SHOWN)),
+                literal(&constraints_of(e, c).unwrap_or_else(|| NOT_SHOWN.into())),
+                literal(if c.why.is_empty() { NO_REASON } else { &c.why }),
+            ));
         }
+        out.push(String::new());
         for i in &e.indexes {
             let why = if i.why.is_empty() { NO_REASON } else { &i.why };
             out.push(format!(
-                "- {} ({}): {why}",
+                "- {} ({}): {}",
                 if i.unique { "Unique" } else { "Index" },
-                i.columns.join(", ")
+                literal(&i.columns.join(", ")),
+                literal(why)
             ));
         }
         if !e.indexes.is_empty() {
@@ -399,7 +537,7 @@ pub fn markdown(entities: &[Entity], added: &HashSet<String>) -> Vec<String> {
         .flat_map(|e| {
             e.references
                 .iter()
-                .map(|r| format!("- {}", reference_line(&e.name, r, added)))
+                .map(|r| format!("- {}", literal(&reference_line(&e.name, r, added))))
         })
         .collect();
     if !refs.is_empty() {
@@ -502,9 +640,80 @@ pub fn layout(entities: &[Entity]) -> Option<Layout> {
     if edges.iter().any(|&(f, t)| depth[f] != depth[t] + 1) {
         return None;
     }
-    // The arrows in order: by the source's first place, then the target's.
-    let mut order: Vec<usize> = (0..edges.len()).collect();
-    order.sort_by_key(|&i| (deepest - depth[edges[i].0], edges[i].0, edges[i].1));
+    // The arrows in order, column by column: a walk keeping each table's
+    // arrows together on both ends where it can, else each source's
+    // together, else each target's, whichever lays out first.
+    let gap = |i: usize| deepest - depth[edges[i].0];
+    let mut walked: Vec<usize> = Vec::new();
+    for g in 0..deepest {
+        walked.extend(walk(&edges, (0..edges.len()).filter(|&i| gap(i) == g)));
+    }
+    let mut by_source: Vec<usize> = (0..edges.len()).collect();
+    by_source.sort_by_key(|&i| (gap(i), edges[i].0, edges[i].1));
+    let mut by_target = by_source.clone();
+    by_target.sort_by_key(|&i| (gap(i), edges[i].1, edges[i].0));
+    [walked, by_source, by_target]
+        .iter()
+        .find_map(|order| lay(&tables, &edges, &depth, deepest, order, &refs))
+}
+
+/// The arrows `ids` (all between the same two columns) in an order that
+/// keeps each table's together: from a table with the fewest, each of the
+/// current table's in turn, the one to the table with the most left last,
+/// then on from that table.
+fn walk(edges: &[(usize, usize)], ids: impl Iterator<Item = usize>) -> Vec<usize> {
+    let ids: Vec<usize> = ids.collect();
+    let mut used = vec![false; edges.len()];
+    let mut out: Vec<usize> = Vec::new();
+    let touches = |i: usize, t: usize| edges[i].0 == t || edges[i].1 == t;
+    let other = |i: usize, t: usize| {
+        if edges[i].0 == t {
+            edges[i].1
+        } else {
+            edges[i].0
+        }
+    };
+    loop {
+        let left =
+            |t: usize, used: &[bool]| ids.iter().filter(|&&i| !used[i] && touches(i, t)).count();
+        let Some(mut at) = ids
+            .iter()
+            .filter(|&&i| !used[i])
+            .flat_map(|&i| [edges[i].0, edges[i].1])
+            .min_by_key(|&t| (left(t, &used), t))
+        else {
+            return out;
+        };
+        loop {
+            let mut mine: Vec<usize> = ids
+                .iter()
+                .copied()
+                .filter(|&i| !used[i] && touches(i, at))
+                .collect();
+            let Some(_) = mine.first() else {
+                break;
+            };
+            mine.sort_by_key(|&i| (left(other(i, at), &used), other(i, at)));
+            for &i in &mine {
+                used[i] = true;
+            }
+            let last = *mine.last().expect("one at least");
+            out.extend(mine);
+            at = other(last, at);
+        }
+    }
+}
+
+/// The figure with its arrows in `order`, `None` where two boxes of a
+/// column overlap or an arrow passes through a box.
+fn lay(
+    tables: &[String],
+    edges: &[(usize, usize)],
+    depth: &[usize],
+    deepest: usize,
+    order: &[usize],
+    refs: &[(&str, &Reference)],
+) -> Option<Layout> {
     // Rows: one an arrow, the next right under it when it joins the same
     // two tables, else two rows on, for the borders of a box that ends and
     // one that starts on either side.
@@ -576,13 +785,14 @@ pub fn layout(entities: &[Entity]) -> Option<Layout> {
     })
 }
 
-/// What an arrow says: its columns, "removed" when it is, and its
+/// What an arrow says: its columns (its constraint's name where it shows
+/// none), "removed" when it is, and its
 /// on-delete rule.
 pub fn arrow_label(r: &Reference) -> String {
-    let cols = if r.columns.is_empty() {
-        NOT_SHOWN.to_string()
-    } else {
-        r.columns.join(", ")
+    let cols = match (&r.columns[..], &r.name) {
+        ([], Some(name)) => name.clone(),
+        ([], None) => NOT_SHOWN.to_string(),
+        (columns, _) => columns.join(", "),
     };
     let on = r
         .on_delete

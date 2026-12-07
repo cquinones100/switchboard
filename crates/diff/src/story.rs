@@ -1164,7 +1164,8 @@ pub fn parse(
             )
         }));
     }
-    // Each chapter's schema, kept to what its own hunks hold.
+    // Each chapter's schema, kept to what its own hunks hold, each line
+    // with its mark, so a fact is checked against the side it is of.
     for (i, raw) in schemas.into_iter().enumerate() {
         let n = i + 1;
         let held = |id: &str| -> Option<String> {
@@ -1176,7 +1177,7 @@ pub fn parse(
             Some(
                 hunk_lines(text, hunk)
                     .into_iter()
-                    .map(|(_, line, ..)| line)
+                    .map(|(mark, line, ..)| format!("{mark}{line}"))
                     .collect::<Vec<_>>()
                     .join("\n"),
             )
