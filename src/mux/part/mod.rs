@@ -529,6 +529,9 @@ pub trait Ctx {
     /// Before M-v opens beside a narrow lone pane: what is beside the pane
     /// now (a tool standing in beside it, Notes, a view, a link read, a CI
     fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)>;
+    /// Whether a tool `open_in_place` opens goes in the empty side panel
+    /// beside the tab's narrow lone pane rather than in the pane's place.
+    fn side_panel_spare(&self, tab_id: TabId) -> bool;
     /// What `clear_beside` would keep and close, changing nothing.
     fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside>;
     /// What every view key does beside a narrow lone pane: what is beside

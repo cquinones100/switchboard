@@ -601,6 +601,9 @@ impl Ctx for Server {
     fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)> {
         Server::clear_beside(self, tab_id)
     }
+    fn side_panel_spare(&self, tab_id: TabId) -> bool {
+        Server::spare_beside(self, tab_id).is_some()
+    }
     fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside> {
         Server::beside(self, tab_id)
     }

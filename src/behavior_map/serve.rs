@@ -81,7 +81,7 @@ pub fn open(
     }
     let view = match ctx.take_side_panel(tab, "behavior-map", command.clone(), client) {
         Some(opened) => opened,
-        None if opening == Opening::ByYou => {
+        None if opening == Opening::ByYou || ctx.side_panel_spare(tab) => {
             ctx.open_in_place(pane, "behavior-map", command, client)
         }
         None => {
