@@ -755,9 +755,21 @@ impl TestClient {
             .unwrap_or_default()
     }
 
-    /// Waits until the screen satisfies `pred`, failing with the screen after `timeout`.
+    /// Waits until the screen satisfies `pred`, failing with the screen after
+    /// 10 seconds times `patience`.
     pub fn wait_for(&mut self, what: &str, pred: impl Fn(&[String]) -> bool) -> Vec<String> {
-        let deadline = deadline(Duration::from_secs(10));
+        self.wait_for_within(what, Duration::from_secs(10), pred)
+    }
+
+    /// `wait_for` with a base of its own, for what takes longer than 10
+    /// seconds even on an idle computer.
+    pub fn wait_for_within(
+        &mut self,
+        what: &str,
+        base: Duration,
+        pred: impl Fn(&[String]) -> bool,
+    ) -> Vec<String> {
+        let deadline = deadline(base);
         loop {
             let screen = self.screen();
             if pred(&screen) {
