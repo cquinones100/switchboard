@@ -1096,7 +1096,6 @@ fn renumber(server: &Server, saved: &mut Saved, fresh: bool) {
     };
     let mut used_tabs: HashSet<TabId> = server.tabs.keys().copied().collect();
     let mut used_panes: HashSet<PaneId> = server.panes.keys().copied().collect();
-    // Every session's, since a tab may wait on one in another (`tabs::waits`).
     let mut moved: HashMap<TabId, TabId> = HashMap::new();
     for ss in &mut saved.sessions {
         for st in &mut ss.tabs {
