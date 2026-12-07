@@ -60,7 +60,7 @@ fn data_dirs_in_a_pane(server: &TestServer) -> String {
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
     let found = |text: &str| {
         text.lines()
-            .find(|l| l.starts_with("dirs=["))
+            .find(|l| l.starts_with("dirs=[") && l.trim_end().ends_with(']'))
             .map(|l| l.trim_end().to_string())
     };
     let screen = wait_screen(server, &pane, "the echo", |s| found(s).is_some());
@@ -83,21 +83,24 @@ fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s(
         ];
         // A pane's entries: what its login shell may add after the
         // server's (a Linux profile script appends its own) is left out by
-        // comparing the start, entry by entry, and the outer server's entry
-        // is nowhere in it.
+        // comparing the start, entry by entry, and the only nvim-data entry
+        // anywhere is the server's own, once.
         let check = |server: &TestServer, want: Vec<String>| {
             let dirs = data_dirs_in_a_pane(server);
             let got: Vec<&str> = dirs
-                .trim_start_matches("dirs=[")
-                .trim_end_matches(']')
+                .strip_prefix("dirs=[")
+                .and_then(|d| d.strip_suffix(']'))
+                .unwrap_or_else(|| panic!("{dirs}"))
                 .split(':')
                 .collect();
             assert!(
                 got.len() >= want.len() && got[..want.len()] == want[..],
                 "{dirs} starts with {want:?}"
             );
-            assert!(!got.contains(&outer_entry), "{dirs}");
-            dirs
+            let nvim = |e: &&str| e.ends_with("nvim-data");
+            let got_nvim: Vec<&str> = got.iter().copied().filter(nvim).collect();
+            let want_nvim: Vec<&str> = want.iter().map(String::as_str).filter(nvim).collect();
+            assert_eq!(got_nvim, want_nvim, "{dirs}");
         };
         let defaults = || DEFAULT.split(':').map(String::from);
         let on = TestServer::start_with_env(&env);
@@ -109,8 +112,7 @@ fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s(
             r#"{"ctrl_w_panes": false}"#,
         ] {
             let off = TestServer::start_with_env_and_settings(&env, off);
-            let dirs = check(&off, defaults().collect());
-            assert!(!dirs.contains("nvim-data"), "{dirs}");
+            check(&off, defaults().collect());
         }
     }
 }
