@@ -15,9 +15,12 @@ use crate::settings;
 /// repository's Lua without a trust check.
 const PLUGIN: &str = include_str!("../../assets/nvim/switchboard.lua");
 
-/// The name of the directory each server adds to `XDG_DATA_DIRS`, by which
-/// an entry added by a server, this one's or an outer workspace's, is known.
+/// The name of the directory each server adds to `XDG_DATA_DIRS`.
 const DIR: &str = "nvim-data";
+
+/// The plugin's place in that directory, by which an entry a server added,
+/// this one's or an outer workspace's, is known from another `nvim-data`.
+const PLUGIN_FILE: &str = "nvim/site/plugin/switchboard.lua";
 
 /// `XDG_DATA_DIRS`' default where it isn't set, as the XDG spec gives it.
 const DEFAULT_DATA_DIRS: &str = "/usr/local/share:/usr/share";
@@ -31,7 +34,7 @@ pub fn data_dir() -> PathBuf {
 /// `nvim-data`, before a pane opens.
 pub fn write(binary: Option<&Path>) {
     let dir = data_dir();
-    let plugin = dir.join("nvim/site/plugin/switchboard.lua");
+    let plugin = dir.join(PLUGIN_FILE);
     let bin = binary
         .map(|b| format!("{}\n", b.display()))
         .unwrap_or_default();
@@ -54,7 +57,10 @@ pub fn pane_env() -> Option<(String, String)> {
 /// `inherited` without any server's `nvim-data` entry, with `ours` first
 /// when given; `None` when that leaves it as it was.
 fn data_dirs(inherited: Option<&str>, ours: Option<&Path>) -> Option<String> {
-    let is_ours = |entry: &&str| Path::new(entry).file_name().is_some_and(|n| n == DIR);
+    let is_ours = |entry: &&str| {
+        let entry = Path::new(entry);
+        entry.file_name().is_some_and(|n| n == DIR) && entry.join(PLUGIN_FILE).is_file()
+    };
     let kept: Vec<&str> = inherited
         .unwrap_or_default()
         .split(':')
@@ -81,24 +87,33 @@ mod tests {
 
     #[test]
     fn ours_goes_first_and_an_outer_server_s_is_taken_out() {
+        let top = std::env::temp_dir().join(format!("sb-nvim-{}", std::process::id()));
+        let outer = top.join("outer/nvim-data");
+        std::fs::create_dir_all(outer.join("nvim/site/plugin")).unwrap();
+        std::fs::write(outer.join(PLUGIN_FILE), "").unwrap();
+        // Another program's nvim-data, with no plugin of a server's, stays.
+        let other = top.join("other/nvim-data");
+        std::fs::create_dir_all(&other).unwrap();
+        let (outer, other) = (outer.display(), other.display());
         let ours = Path::new("/s/inner/nvim-data");
         assert_eq!(
             data_dirs(None, Some(ours)).as_deref(),
             Some("/s/inner/nvim-data:/usr/local/share:/usr/share")
         );
         assert_eq!(
-            data_dirs(Some("/s/outer/nvim-data:/opt/share"), Some(ours)).as_deref(),
-            Some("/s/inner/nvim-data:/opt/share")
+            data_dirs(Some(&format!("{outer}:/opt/share")), Some(ours)),
+            Some("/s/inner/nvim-data:/opt/share".to_string())
         );
         assert_eq!(
-            data_dirs(Some("/s/outer/nvim-data:/opt/share"), None).as_deref(),
-            Some("/opt/share")
+            data_dirs(Some(&format!("{outer}:{other}")), None),
+            Some(other.to_string())
         );
         assert_eq!(
-            data_dirs(Some("/s/outer/nvim-data"), None).as_deref(),
+            data_dirs(Some(&outer.to_string()), None).as_deref(),
             Some(DEFAULT_DATA_DIRS)
         );
-        assert_eq!(data_dirs(Some("/opt/share"), None), None);
+        assert_eq!(data_dirs(Some(&other.to_string()), None), None);
         assert_eq!(data_dirs(None, None), None);
+        std::fs::remove_dir_all(top).unwrap();
     }
 }

@@ -34,12 +34,18 @@ local function move(dir)
 end
 
 for dir, _ in pairs(flags) do
-  for _, lhs in ipairs({ '<C-w>' .. dir, '<C-w><C-' .. dir .. '>' }) do
-    -- Your own init is read before a plugin/ file: a mapping of yours stays.
-    if vim.fn.maparg(lhs, 'n') == '' then
-      vim.keymap.set('n', lhs, function()
-        move(dir)
-      end, { silent = true, desc = 'Switchboard: window or pane ' .. flags[dir] })
+  -- Normal and Visual mode, as Neovim's own C-w takes both. Your own init is
+  -- read before a plugin/ file: a mapping of yours, of these keys or of C-w
+  -- itself, stays.
+  for _, mode in ipairs({ 'n', 'x' }) do
+    if vim.fn.maparg('<C-w>', mode) == '' then
+      for _, lhs in ipairs({ '<C-w>' .. dir, '<C-w><C-' .. dir .. '>' }) do
+        if vim.fn.maparg(lhs, mode) == '' then
+          vim.keymap.set(mode, lhs, function()
+            move(dir)
+          end, { silent = true, desc = 'Switchboard: window or pane ' .. flags[dir] })
+        end
+      end
     end
   end
 end
