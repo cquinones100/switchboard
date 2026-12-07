@@ -24,6 +24,7 @@ use super::{Usage, ViewKind};
 use crate::items::{Item, Target, ViewData};
 use crate::mission::choices::{Choice, Ctx, target_choices};
 use crate::mission::mission_view::{Asking, Canvas, Hints, MissionView};
+use crate::mission::page::{self, Paged};
 use crate::mission::render::{Image, Shape};
 use crate::mission::views::{Group, View, ViewId};
 use crate::mission::{HitBox, Mission, Spot};
@@ -444,6 +445,10 @@ pub fn board(
             if h.y as usize >= top + by {
                 h.y -= by as u16;
                 kept.push(h);
+            } else if let Spot::Paged(Paged::Stop { stop, row }) = h.spot {
+                // Where C-d and C-u count a tab from, kept off the top.
+                let row = row - (top + by - h.y as usize) as i32;
+                kept.push(page::mark(top, Paged::Stop { stop, row }));
             }
         }
         hits.extend(kept);
@@ -699,12 +704,12 @@ fn chart_and_tabs(
     // under them (requests, sessions) by where they were drawn, over the
     // whole board's height.
     {
-        use crate::mission::page::{Paged, Stop, mark};
+        use crate::mission::page::Stop;
         let y = top + 1;
         for (at, (_, t)) in tabs.iter().enumerate() {
             if let Some(index) = index_of(items, &tab_item(&t.key)) {
                 let (stop, row) = (Stop::Row(index as isize), at as i32 - first as i32);
-                hits.push(mark(y, Paged::Stop { stop, row }));
+                hits.push(page::mark(y, Paged::Stop { stop, row }));
             }
         }
     }

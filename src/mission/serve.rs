@@ -4565,6 +4565,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
                 | Spot::Menu(_)
                 | Spot::Part(..)
                 | Spot::Check(..)
+                | Spot::Day(_)
                 | Spot::Choose(_) => Some(Pane::List),
                 _ => None,
             };

@@ -686,10 +686,10 @@ pub fn month(
         }
         let _ = row_y;
     }
-    // C-d and C-u page by the weeks' rows, a week's band apart, the weeks
-    // past the ones drawn included.
+    // C-d and C-u page by the weeks' rows the board shows, a week's band
+    // apart, the weeks past the ones drawn included.
     let first_week = top + 2;
-    let rows = (weeks * band) as u16;
+    let rows = (weeks * band).min(body.saturating_sub(2)) as u16;
     hits.push(page::mark(first_week, Paged::Rows { panel: false, rows }));
     for n in -42..(from + weeks + 6) as i64 * 7 {
         let date = step(start, n, 0);
@@ -805,15 +805,15 @@ pub fn month(
     // A detail taller than the board scrolls beside it, as a pane beside
     // any board does (J and K, the wheel, C-d and C-u, its scroll bar), a
     // column narrower for the bar.
+    if pane_w > 0 && m.snap.rules.scroll_bars && pane.len() > body {
+        pane = pane_lines(view, m, pane_w - 1, alone);
+    }
     let last = pane.len().saturating_sub(body);
     let mut bar = Vec::new();
     if pane_w > 0 {
         let top_line = m.side_top().min(last);
         let x = month_w + 3 + pane_w - 1;
         bar = super::render::pane_bar((pane.len(), top_line, body), (x, top), hits, m);
-        if !bar.is_empty() {
-            pane = pane_lines(view, m, pane_w - 1, alone);
-        }
         pane = pane.into_iter().skip(top_line).collect();
     }
     let pane_w = pane_w - usize::from(!bar.is_empty());
