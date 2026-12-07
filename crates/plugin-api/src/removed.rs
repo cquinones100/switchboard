@@ -286,7 +286,6 @@ pub const REMOVED: &[(&str, &str)] = &[
     ),
     ("phone_close_tabs", "the phone app can close tabs"),
     ("phone_new_tab", "the phone app can open tabs"),
-    ("phone_views", "the phone app shows mission control's views"),
     (
         "phone_tab_views",
         "the phone app shows a tab's PR and ticket, and its note while \"A tab's note on the phone\" is on",

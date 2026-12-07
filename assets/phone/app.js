@@ -42,7 +42,7 @@ const state = {
   menu: null, // { pane, asking, sheet, remind }: the tab whose menu or sheet shows, whether Close tab's question or the reminder's sheet does, and the sheet's { messages } (null until read)
   reminders: true, // whether Remind me is offered (Settings' reminders), from the stream
   remindTimes: [], // { label, clock }: the reminder box's times, with the clock time each means now, from the stream
-  views: null, // mission control's views for the panel, from the stream; null until it first answers
+  views: null, // mission control's views for the panel, from the stream; null while Settings' phone_views is off
   panel: null, // { view, shown }: the panel showing, on a view's items (its key, `tab:<kind>` for the tab's own) or the list (null), and the tab's view shown last
   tabView: null, // { key, data, error }: the tab's view read for the panel, its key the pane's number and its kind
   refreshed: {}, // when PRs and CI were last asked again from the panel, by view
@@ -3027,10 +3027,11 @@ function render(stick) {
 // the options the phone can do: going to a tab opens its channel, opening
 // or copying a link happens here, and the rest runs on the computer, asked
 // first where the option says so. A swipe right, or a tap on the dimmed
-// strip at its left, puts it away.
+// strip at its left, puts it away. Off with Settings' phone_views, the
+// stream carries no views and none of it shows.
 //
 // A tab's own views (boards 189 and 190): on a channel whose tab the stream
-// gives `tab_views`, the
+// gives `tab_views` (null while Settings' phone_views is off), the
 // panel is full screen, with no strip, and the swipe opens it on its list,
 // the tab's section (its PR, its ticket and its note, only those it has)
 // above mission control's views, a tab with none saying so. A tap on a row

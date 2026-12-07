@@ -1,5 +1,5 @@
 //! Mission control's views on the phone, on the server: the views the
-//! phone's stream carries, built from mission control's
+//! phone's stream carries (`phone_views`), built from mission control's
 //! own (`mission_views`, `item_choices`, `view_acts::of`) with no picker,
 //! neither view kept and a `NoticeLook` of the phone's own, and the two
 //! commands its taps send, `phone-item <view> <id> <label>` and
@@ -7,7 +7,8 @@
 //! option by its label and run it with no client (`mission_run`,
 //! `whole_run`), answering with what it says, which the phone shows as a
 //! toast. One the phone leaves out (`views::kind_of`), or no longer
-//! offered, is refused. The Usage view goes as its board's numbers
+//! offered, is refused. Settings' `phone_views` off sends no views and
+//! refuses both. The Usage view goes as its board's numbers
 //! (`views::usage_json`), worked out again at most once a minute for it, and
 //! refuses both commands: nothing on it acts. The Autopilot view goes
 //! with its run (`Autopilot::board`) for its card (board 200), and
@@ -75,30 +76,26 @@ enum ViewOption {
 
 impl Server {
     /// The views mission control shows that the phone lists, in the
-    /// phone's order. The
+    /// phone's order: `None` while Settings' `phone_views` is off. The
     /// Usage view is worked out off the task at most every `USAGE_EVERY`
     /// for the phone, which the phone app follows whether or not a phone
     /// has it open. Autopilot is kept while it is stopped, as mission
     /// control keeps it in front, so its card says it is off (board 200).
-    fn phone_shown_views(&mut self) -> Vec<View> {
+    fn phone_shown_views(&mut self) -> Option<Vec<View>> {
+        if !settings::is_on(settings::Key::PHONE_VIEWS) {
+            return None;
+        }
         self.with(|p: &mut crate::usage::Usage, ctx| {
             p.keep_within(ctx, ViewKind::Usage, USAGE_EVERY)
         });
         let look = NoticeLook::every(views::SCREENFUL);
         let all = self.mission_views(false, &[crate::autopilot::mission_view::ID], &look);
-        // A new note's notification carries its first line and its path,
-        // which reach the phone only with the tab's note allowed there.
-        let notes_allowed = crate::settings::is_on(crate::settings::Key::PHONE_TAB_NOTE);
-        views::SHOWN
-            .iter()
-            .filter_map(|id| all.iter().find(|v| v.id == *id).cloned())
-            .map(|mut view| {
-                if !notes_allowed {
-                    view.data.items.retain(|item| !is_note_notice(item));
-                }
-                view
-            })
-            .collect()
+        Some(
+            views::SHOWN
+                .iter()
+                .filter_map(|id| all.iter().find(|v| v.id == *id).cloned())
+                .collect(),
+        )
     }
 
     /// The tab's Claude pane, for going to its channel.
@@ -198,9 +195,10 @@ impl Server {
     /// The views the phone's stream carries, worked out again at most
     /// every `VIEWS_EVERY`: each with its line, what needs you counted and
     /// marked as its first, its groups of items with their options, its
-    /// own options, and its words for having none.
-    pub(crate) fn phone_views_now(&mut self) -> Value {
-        let shown = self.phone_shown_views();
+    /// own options, and its words for having none. `None` while Settings'
+    /// `phone_views` is off.
+    pub(crate) fn phone_views_now(&mut self) -> Option<Value> {
+        let shown = self.phone_shown_views()?;
         // The run the Autopilot view's card shows (board 200).
         let run = shown
             .iter()
@@ -234,7 +232,7 @@ impl Server {
                 }
             })
             .collect();
-        Value::Array(out)
+        Some(Value::Array(out))
     }
 
     /// The phone's commands over the socket, which aren't answered at
@@ -306,7 +304,9 @@ impl Server {
         if !settings::is_on(settings::Key::PHONE) {
             return answer(reply, Reply::fail("The phone app is off."));
         }
-        let shown = self.phone_shown_views();
+        let Some(shown) = self.phone_shown_views() else {
+            return answer(reply, Reply::fail("Mission control on the phone is off."));
+        };
         let Some(view) = shown.into_iter().find(|v| v.key() == *view_key) else {
             return answer(reply, Reply::fail(GONE));
         };
@@ -488,11 +488,6 @@ fn phone_refusal(offered: &[choices::Choice], label: &str) -> String {
     }
 }
 
-/// A new note's notification (`day::new_notes::note_notices`).
-fn is_note_notice(item: &Item) -> bool {
-    item.data.get("kind").and_then(Value::as_str) == Some("note") || item.id.starts_with("note:")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,18 +504,5 @@ mod tests {
             "The phone leaves that one to the computer's screen."
         );
         assert_eq!(phone_refusal(&offered, "Something else"), GONE);
-    }
-
-    #[test]
-    fn a_new_note_notification_is_known_by_its_kind() {
-        let notes = [crate::day::new_notes::NewNote {
-            path: "Plans.md".into(),
-            title: "Plans".into(),
-            source: "Claude".into(),
-            at: 0,
-        }];
-        let notice = &crate::day::new_notes::note_notices(&notes)[0];
-        assert!(is_note_notice(notice));
-        assert!(!is_note_notice(&Item::new("pr:1", "A PR")));
     }
 }

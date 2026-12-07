@@ -50,7 +50,8 @@ pub struct Phone {
     last: String,
     due: bool,
     pub looks: HashMap<PaneId, Vec<looks::Kept>>,
-    /// The views the stream last carried and when they were worked out.
+    /// The views the stream last carried and when they were worked out
+    /// (`phone_views`).
     views: Option<(std::time::Instant, Value)>,
 }
 
@@ -291,16 +292,18 @@ impl Phone {
     }
 
     /// The views the phone's stream carries, worked out again at most
-    /// every `VIEWS_EVERY` (src/phone/mission.rs).
-    fn views(&mut self, ctx: &mut dyn Ctx) -> Value {
+    /// every `VIEWS_EVERY` (src/phone/mission.rs); `None` while Settings'
+    /// `phone_views` is off.
+    fn views(&mut self, ctx: &mut dyn Ctx) -> Option<Value> {
         if let Some((at, kept)) = &self.views
             && at.elapsed() < super::mission::VIEWS_EVERY
+            && settings::is_on(Key::PHONE_VIEWS)
         {
-            return kept.clone();
+            return Some(kept.clone());
         }
-        let value = ctx.phone_views_now();
+        let value = ctx.phone_views_now()?;
         self.views = Some((std::time::Instant::now(), value.clone()));
-        value
+        Some(value)
     }
 
     /// After taking over from another build (`upgrade::adopt`): the phone
@@ -439,8 +442,9 @@ impl Phone {
     /// and words as the sidebar has them (`drawer::fields`), its repository
     /// and branch (for the drawer's search), what it waits on, the tool
     /// call it is on (`doing_json`), its last turn, and the prompt it shows while waiting; and mission control's
-    /// views the phone's panel lists.
-    fn snapshot(&self, ctx: &dyn Ctx, views: Value) -> Value {
+    /// views the phone's panel lists (`phone_views`), none while Settings'
+    /// `phone_views` is off.
+    fn snapshot(&self, ctx: &dyn Ctx, views: Option<Value>) -> Value {
         let r = Rules::now();
         let looks_on = settings::is_on(Key::PHONE_LOOK_PICTURES);
         let tabs: Vec<_> = ctx
@@ -522,6 +526,9 @@ impl Phone {
     /// panel's list in that order, from what the server holds. The note
     /// only while `phone_tab_note` is on.
     fn tab_rows(ctx: &dyn Ctx, tab: TabId) -> Value {
+        if !settings::is_on(Key::PHONE_VIEWS) {
+            return Value::Null;
+        }
         let mut rows = Vec::new();
         if let Some(pr) = ctx
             .tab_current_pr(tab)
@@ -593,6 +600,9 @@ impl Phone {
     ) -> Result<Box<dyn FnOnce() -> Result<Value, String> + Send>, String> {
         if !settings::is_on(Key::PHONE) {
             return Err("The phone app is off.".into());
+        }
+        if !settings::is_on(Key::PHONE_VIEWS) {
+            return Err("Mission control on the phone is off.".into());
         }
         let kind = tab_views::Kind::of(kind)
             .ok_or_else(|| format!("phone-tab takes pr, ticket or note, not {kind}"))?;

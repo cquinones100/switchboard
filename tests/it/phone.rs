@@ -4397,7 +4397,8 @@ fn ready_notice(server: &TestServer) -> (UnixStream, Value) {
 
 /// Mission control's views in the phone's stream (src/phone/mission.rs):
 /// the Notifications view's items, each with the options of its mission
-/// control menu the phone keeps; and the commands a tap sends, which run a kept
+/// control menu the phone keeps, while Settings' `phone_views` is on, and
+/// no views with it off; and the commands a tap sends, which run a kept
 /// option and refuse one the phone leaves out or never offered.
 #[test]
 fn the_stream_carries_mission_controls_views_and_their_options_run() {
@@ -4436,6 +4437,14 @@ fn the_stream_carries_mission_controls_views_and_their_options_run() {
     next_line(&mut stream, |v| {
         v["views"].as_array().is_some() && !v.to_string().contains(&id)
     });
+
+    // Off, no views, and a tap is refused.
+    common::write_settings(&server.home, json!({ "phone": true, "phone_views": false }));
+    let off = next_line(&mut stream, |v| v["views"].is_null());
+    assert!(off["tabs"].is_array());
+    let (code, _, err) = server.run(&["phone-view", "ci", "Read CI again now"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("off"), "{err}");
 }
 
 /// The Usage view in the phone's panel (src/phone/mission.rs): listed

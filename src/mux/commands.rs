@@ -285,7 +285,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "phone-item",
-        "phone-item <view> <id> <label>: from switchboard phone, the option of mission control's menu for the item <id> of <view> (landing, autopilot, prs, ci, notifications) labeled <label>, run with no client and answered with what it says once done; refused for one the phone leaves out (it needs the computer's screen) or no longer offered",
+        "phone-item <view> <id> <label>: from switchboard phone, the option of mission control's menu for the item <id> of <view> (landing, autopilot, prs, ci, notifications) labeled <label>, run with no client and answered with what it says once done; refused for one the phone leaves out (it needs the computer's screen) or no longer offered, and while phone_views is off",
     ),
     (
         "phone-view",
@@ -293,7 +293,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "phone-tab",
-        "phone-tab [-t pane] <pr|ticket|note>: from switchboard phone, the PR, ticket or note of the tab of a pane running Claude as JSON, read only, from what the workspace holds and the copy its view last read; refused for a pane not running Claude, for one the tab hasn't, and for the note while phone_tab_note is off",
+        "phone-tab [-t pane] <pr|ticket|note>: from switchboard phone, the PR, ticket or note of the tab of a pane running Claude as JSON, read only, from what the workspace holds and the copy its view last read; refused for a pane not running Claude, for one the tab hasn't, while phone_views is off, and for the note while phone_tab_note is off",
     ),
     (
         "claude-tab",

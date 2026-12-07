@@ -398,7 +398,7 @@ pub trait Ctx {
 
     /// Mission control's views as the phone shows them (src/phone/mission.rs).
     #[cfg(feature = "phone")]
-    fn phone_views_now(&mut self) -> serde_json::Value;
+    fn phone_views_now(&mut self) -> Option<serde_json::Value>;
     /// An option the phone ran, finished on the server and answered.
     #[cfg(feature = "phone")]
     fn phone_finished(&mut self, done: crate::phone::mission::Finished);

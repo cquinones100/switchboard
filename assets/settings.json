@@ -1149,10 +1149,17 @@
     "scope": "computer"
   },
   {
+    "key": "phone_views",
+    "category": "Phone app",
+    "label": "Mission control on the phone",
+    "description": "A panel swiped in from the phone app's right edge, or opened from a channel's ⋯ menu, lists mission control's Landing, Autopilot, PRs, CI, Notifications and Usage views as mission control shows them, each with what needs you counted, and runs their menus' options that don't need the computer's screen, asking first on the phone for one that asks in mission control or starts work in a tab; in a tab's channel it lists the tab's PR, ticket and note above them. Off, the panel and its ⋯ option are gone and the server sends the phone no views",
+    "default": true
+  },
+  {
     "key": "phone_tab_note",
     "category": "Phone app",
     "label": "A tab's note on the phone",
-    "description": "The tab's views on the phone include its note as M-e finds it (its plan first), its Markdown rendered as the channel renders Claude's replies, so its words reach your phone over your tailnet. Off, the phone shows no tab's note, the server refuses one, and the Notifications view it is sent leaves out a new note's notification, which names the note's first line",
+    "description": "The tab's views on the phone include its note as M-e finds it (its plan first), its Markdown rendered as the channel renders Claude's replies, so its words reach your phone over your tailnet. Off, the phone shows no tab's note and the server refuses one",
     "default": false
   },
   {
