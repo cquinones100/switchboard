@@ -239,6 +239,14 @@ impl Views {
         Some((pane, slot.tab, dir))
     }
 
+    /// The directory a view key reads: the narrow lone pane's with views
+    /// beside it (`beside`), whichever pane has the focus, else `work_dir`.
+    pub(crate) fn side_dir(ctx: &dyn Ctx, tab: TabId, pane: PaneId, dir: PathBuf) -> PathBuf {
+        ctx.beside(tab)
+            .and_then(|b| ctx.pane_dir(b.lone))
+            .unwrap_or_else(|| Self::work_dir(ctx, tab, pane, dir))
+    }
+
     /// The directory a tab's work is in, for its ticket: `dir`, the
     /// focused pane's, unless that pane is Notes beside the work, which runs
     /// in your home; then another pane's of the tab.
@@ -262,9 +270,13 @@ impl Views {
             .unwrap_or(dir)
     }
 
-    /// The pane a view about the tab's work opens beside: `pane`, unless
-    /// it is Notes beside the work, then the tab's first other pane.
+    /// The pane a view about the tab's work opens beside: the narrow lone
+    /// pane with views beside it (`beside`), else `pane`, unless it is
+    /// Notes beside the work, then the tab's first other pane.
     pub(crate) fn work_pane(ctx: &dyn Ctx, tab: TabId, pane: PaneId) -> PaneId {
+        if let Some(b) = ctx.beside(tab) {
+            return b.lone;
+        }
         let notes = |p: &PaneId| {
             ctx.panes()
                 .get(p)
@@ -335,6 +347,8 @@ impl Views {
     /// Runs `switchboard <args>` in a pane to the right of `pane`, taking
     /// `percent` of its width, focused and marked with `mark`, as the views'
     /// `split-window -h` did, the PR and the ticket in its place instead.
+    /// Beside a narrow lone pane with views beside it, whichever pane
+    /// `pane` is, it takes their place (`take_side_panel`), as M-v does.
     /// Gives the new pane, or says why there is none.
     pub fn open_beside(
         &mut self,
@@ -345,18 +359,47 @@ impl Views {
         percent: u16,
     ) -> Option<PaneId> {
         let mut command = vec![exe()];
-        let tool = args.first().cloned().unwrap_or_default();
+        // The tool it is in `@in_place` when it stands in beside a pane,
+        // by its mark where its program is another view's.
+        let tool = match mark {
+            CHECKS_VIEW => "checks".to_string(),
+            super::again::CI_LOG => "ci-log".to_string(),
+            _ => args.first().cloned().unwrap_or_default(),
+        };
         command.extend(args);
+        // The checks view and mission control's CI log follow, as the PR
+        // and the ticket do; a link reader does by its link (`read_beside`).
+        let follows = [PR_VIEW, TICKET_VIEW, CHECKS_VIEW, super::again::CI_LOG].contains(&mark);
+        let marked = |ctx: &mut dyn Ctx, view: PaneId| {
+            if let Some(slot) = ctx.pane_mut(view) {
+                slot.opts.insert(mark.to_string(), "1".into());
+                if follows {
+                    slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
+                }
+            }
+        };
+        if crate::diff::in_place::is_view_mark(mark)
+            && let Some(tab) = ctx.pane_tab(pane)
+            && let Some(opened) = ctx.take_side_panel(tab, &tool, command.clone(), None)
+        {
+            return match opened {
+                Ok(view) => {
+                    marked(ctx, view);
+                    Some(view)
+                }
+                Err(e) => {
+                    ctx.say(None, &format!("Couldn't open it in the side panel: {e}"));
+                    None
+                }
+            };
+        }
         // The PR and the ticket show in Claude's place, as M-d
         // shows the diff (src/diff/in_place.rs), the key closing it giving
         // the place back; the header names what is shown.
         if mark == PR_VIEW || mark == TICKET_VIEW {
             return match ctx.open_in_place(pane, &tool, command, None) {
                 Ok(view) => {
-                    if let Some(slot) = ctx.pane_mut(view) {
-                        slot.opts.insert(mark.to_string(), "1".into());
-                        slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
-                    }
+                    marked(ctx, view);
                     Some(view)
                 }
                 Err(e) => {
@@ -374,15 +417,7 @@ impl Views {
             false,
         ) {
             Ok(view) => {
-                // The checks view and mission control's CI log follow; a
-                // link reader does by its link (`read_beside`).
-                let follows = mark == CHECKS_VIEW || mark == super::again::CI_LOG;
-                if let Some(slot) = ctx.pane_mut(view) {
-                    slot.opts.insert(mark.to_string(), "1".into());
-                    if follows {
-                        slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
-                    }
-                }
+                marked(ctx, view);
                 Some(view)
             }
             Err(e) => {
@@ -393,13 +428,18 @@ impl Views {
     }
 
     /// Reads a link in the pane beside `pane`, in place of a link read
-    /// there before (link-view.sh's `open`).
+    /// there before (link-view.sh's `open`), or of what is beside a narrow
+    /// lone pane (`open_beside`), the width the pane keeps carrying over.
     pub fn read_beside(&mut self, ctx: &mut dyn Ctx, pane: PaneId, url: &str) {
         let Some(tab) = ctx.pane(pane).map(|s| s.tab) else {
             return;
         };
         let mut target = pane;
-        if let Some(old) = self.marked_in(ctx, tab, LINK_VIEW) {
+        if ctx.beside(tab).is_none()
+            && let Some(old) = self
+                .marked_in(ctx, tab, LINK_VIEW)
+                .filter(|old| ctx.runs_view(*old))
+        {
             ctx.kill_pane(old);
             if old == pane {
                 match ctx.tab(tab) {
@@ -434,9 +474,8 @@ impl Views {
 
     /// M-v: the PR view in Claude's place, or closed. Beside a narrow
     /// lone pane, it takes the place of whatever is beside the pane
-    /// (`clear_beside`), the pane keeping its width (its cap after the diff or
-    /// lazygit); closed, it leaves the
-    /// columns empty.
+    /// (`open_beside`), the pane keeping its width (its cap after the diff
+    /// or lazygit); closed, it leaves the columns empty.
     fn toggle_pr_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
         let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
@@ -446,7 +485,7 @@ impl Views {
             return;
         }
         // The work's, never Notes' beside it, which runs in your home.
-        let dir = Self::work_dir(ctx, tab, pane, dir);
+        let dir = Self::side_dir(ctx, tab, pane, dir);
         let pane = Self::work_pane(ctx, tab, pane);
         self.open_pr_view(ctx, tab, pane, &dir);
     }
@@ -471,26 +510,7 @@ impl Views {
             Some(pr) => command.extend(["--pr".into(), pr.key()]),
             None => command.push(dir),
         }
-        let replaced = ctx.clear_beside(tab);
-        let opened = if let Some((lone, width)) = replaced {
-            let mut full = vec![exe()];
-            full.extend(command);
-            match ctx.open_in_place_keeping(lone, "pr-view", full, None, Some(width)) {
-                Ok(view) => {
-                    if let Some(slot) = ctx.pane_mut(view) {
-                        slot.opts.insert(PR_VIEW.into(), "1".into());
-                        slot.opts.insert(VIEW_FOLLOWS.into(), "1".into());
-                    }
-                    Some(view)
-                }
-                Err(e) => {
-                    ctx.say(None, &format!("Couldn't open it in the side panel: {e}"));
-                    None
-                }
-            }
-        } else {
-            self.open_beside(ctx, pane, PR_VIEW, command, VIEW_PERCENT)
-        };
+        let opened = self.open_beside(ctx, pane, PR_VIEW, command, VIEW_PERCENT);
         // What the lookups know now is where the view starts following.
         ctx.views_follow(None);
         opened
@@ -624,7 +644,7 @@ impl Views {
         let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = Self::work_dir(ctx, tab, pane, dir);
+        let dir = Self::side_dir(ctx, tab, pane, dir);
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
         if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
@@ -1267,8 +1287,15 @@ impl Views {
     /// The PR view's "See the failing checks": the branch's failing checks
     /// in a pane beside the view, as pr-ready.sh opened them.
     fn failing_checks(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        let Some((pane, _, dir)) = Self::here(ctx, client) else {
+        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
             return;
+        };
+        // The PR view's own checkout, asked from it; else the work's.
+        let from_view = ctx.pane_marked(pane, PR_VIEW);
+        let dir = if from_view {
+            dir
+        } else {
+            Self::side_dir(ctx, tab, pane, dir)
         };
         let dir = dir.to_string_lossy().into_owned();
         self.open_beside(

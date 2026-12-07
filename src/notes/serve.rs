@@ -488,6 +488,10 @@ impl Notes {
         let note = picked.as_ref().map(|(n, _)| n.as_str());
         let said = picked.as_ref().and_then(|(_, why)| why.said());
         let list = own_tab;
+        // Beside a narrow lone pane, in place of the views there, at the
+        // width the pane keeps.
+        let kept = ctx.clear_beside(tab);
+        let here = kept.map_or(here, |(lone, _)| lone);
         match ctx.split(
             here,
             Direction::Right,
@@ -501,6 +505,9 @@ impl Notes {
                     ctx.set_tab_opt(tab, "@notes_beside", Some("1"));
                 }
                 ctx.set_pane_opt(pane, "@notes_pane", Some("1"));
+                if let Some((lone, width)) = kept {
+                    ctx.keep_width(lone, width);
+                }
                 self.note_arrived(ctx, tab);
                 Some(pane)
             }

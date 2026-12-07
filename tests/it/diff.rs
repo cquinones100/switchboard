@@ -1355,3 +1355,58 @@ fn lazygit_opens_beside_a_narrow_lone_pane_at_the_diffs_share() {
         panes(&server)[0]["id"] == first.as_str()
     });
 }
+
+#[test]
+fn m_d_and_m_e_take_the_side_panel_from_each_other_beside_a_narrow_lone_pane() {
+    let server = TestServer::start();
+    common::write_settings(
+        &server.home,
+        json!({"notifications": false, "tips": false, "github": false, "linear": false,
+            "lone_pane_width": "80"}),
+    );
+    stand_in_claude(&server.home);
+    let work = repository(server.dir.path());
+
+    let mut client = server.attach(240, 36);
+    client.wait_text("$");
+    let first = panes(&server)[0]["id"].as_str().unwrap().to_string();
+    client.type_text(&format!("cd {}\r", work.display()));
+    wait_until("the shell to cd and the pane capped", || {
+        let now = panes(&server);
+        now[0]["cwd"].as_str().is_some_and(|d| d.ends_with("work")) && now[0]["cols"] == 80
+    });
+
+    // M-e: Notes beside the pane, in your home, with nothing asked.
+    server.ok(&["set", "@tab_note_asked", "1"]);
+    client.send(b"\x1be");
+    wait_until("Notes beside", || {
+        let now = panes(&server);
+        now.len() == 2 && now[1]["options"]["@notes_pane"] == "1"
+    });
+    let notes = panes(&server)[1]["id"].as_str().unwrap().to_string();
+
+    // M-d pressed in Notes: the diff in Notes' place beside the pane, on
+    // the pane's directory, the pane keeping its place.
+    server.ok(&["select-pane", "-t", &notes]);
+    client.send(b"\x1bd");
+    client.wait_text(" 1 Change the core");
+    wait_until("the diff in Notes' place", || {
+        let now = panes(&server);
+        now.len() == 2
+            && now[0]["id"] == first.as_str()
+            && now[1]["options"]["@in_place"] == "diff"
+            && !now.iter().any(|p| p["id"] == notes.as_str())
+    });
+    assert!(panes(&server)[0]["options"].get("@pane_parked").is_none());
+
+    // M-e with the diff beside: Notes in its place, the pane given its cap
+    // back.
+    client.send(b"\x1be");
+    wait_until("Notes in the diff's place, the pane at its cap", || {
+        let now = panes(&server);
+        now.len() == 2
+            && now[0]["id"] == first.as_str()
+            && now[0]["cols"] == 80
+            && now[1]["options"]["@notes_pane"] == "1"
+    });
+}

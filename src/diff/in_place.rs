@@ -32,13 +32,17 @@
 //! them less, the pane narrowed while one is open and capped again once it closes. New with the lone pane's
 //! cap, with no tmux-version file behind it.
 //!
-//! The PR view (M-v) and the code viewer open there even when something
-//! else is beside the pane already (the ticket, the note, a link read, the
-//! diff, lazygit, another view): `clear_beside` closes that, and the view
-//! takes its columns, the pane keeping the width it had, or its cap when
-//! the diff or lazygit had narrowed it. lazygit does the same when exactly one view is there with
-//! nothing parked behind it, asking `beside` first, which changes nothing,
-//! so a refusal closes nothing.
+//! Every key that opens a view opens there even when views are beside the
+//! pane already (the ticket, the note, a link read, the diff, lazygit, the
+//! checks, a CI log, a code file, one parked behind another), whichever pane
+//! has the focus: `take_side_panel` closes them (`clear_beside`) and the
+//! view takes their columns, the pane keeping the width it had, or its cap
+//! when the diff or lazygit had narrowed it;
+//! Notes, a split rather than a tool, takes the same width (`keep_width`).
+//! `beside` decides first, changing nothing: only views count (a mark, or a
+//! tool's `@in_place` still running the process it started with), beside
+//! one work pane running Claude or a shell, and a view standing in for a
+//! split of yours leaves everything as it is, so a refusal closes nothing.
 
 use crate::settings::Key;
 use anyhow::{Result, anyhow};
@@ -53,6 +57,9 @@ pub const PARKED_PANE: &str = "@parked_pane";
 pub const IN_PLACE: &str = "@in_place";
 /// A pane waiting while a tool stands in for it.
 pub const PANE_PARKED: &str = "@pane_parked";
+/// The process a tool's pane was started with, so a program a respawn put
+/// in its place isn't taken for the tool.
+const IN_PLACE_PID: &str = "@in_place_pid";
 /// The fewest spare columns beside a narrow lone pane a tool opens in
 /// rather than in the pane's place, as a lone pane gets no fewer.
 pub const BESIDE_LEAST: u16 = crate::mux::layout::LONE_LEAST;
@@ -89,6 +96,37 @@ fn share_percent(value: &serde_json::Value) -> Option<u32> {
     let percent = value.as_u64().or_else(|| value.as_str()?.parse().ok())?;
     u32::try_from(percent.min(100)).ok()
 }
+
+/// `pane` in `layout`, placed in `spread`, made `keep` columns wide by
+/// moving its right edge.
+fn widen_to(layout: &mut Layout, spread: Rect, pane: PaneId, keep: u16) {
+    let now = layout.place(spread).panes;
+    if let Some((_, now)) = now.iter().find(|(p, _)| *p == pane) {
+        let (dir, cells) = if keep > now.width {
+            (Direction::Right, keep - now.width)
+        } else {
+            (Direction::Left, now.width - keep)
+        };
+        layout.resize(spread, pane, dir, cells);
+    }
+}
+
+/// Whether `mark` is a view's that takes the side panel (`take_side_panel`).
+pub fn is_view_mark(mark: &str) -> bool {
+    VIEW_MARKS.contains(&mark)
+}
+
+/// The marks of the views that open beside a narrow lone pane.
+const VIEW_MARKS: &[&str] = &[
+    "@notes_pane",
+    crate::views::PR_VIEW,
+    crate::views::TICKET_VIEW,
+    crate::views::LINK_VIEW,
+    crate::code::serve::CODE_VIEW,
+    crate::views::serve::CHECKS_VIEW,
+    // Mission control's logs read beside the pane.
+    crate::views::again::CI_LOG,
+];
 
 /// What is beside a narrow lone pane that `clear_beside` would close: the
 /// pane, the width it has, and the views beside it.
@@ -161,15 +199,7 @@ impl Server {
                 // so the pane keeps its width, or the diff's share), the
                 // rule at the pane's edge the line between.
                 let keep = spread.width.saturating_sub(width + 1);
-                let now = tab.layout.place(spread).panes;
-                if let Some((_, now)) = now.iter().find(|(p, _)| *p == pane) {
-                    let (dir, cells) = if keep > now.width {
-                        (Direction::Right, keep - now.width)
-                    } else {
-                        (Direction::Left, now.width - keep)
-                    };
-                    tab.layout.resize(spread, pane, dir, cells);
-                }
+                widen_to(&mut tab.layout, spread, pane, keep);
             }
             None => {
                 tab.layout.replace(pane, made);
@@ -185,6 +215,9 @@ impl Server {
         if let Some(slot) = self.panes.get_mut(&made) {
             slot.opts.insert(PARKED_PANE.into(), pane.to_string());
             slot.opts.insert(IN_PLACE.into(), tool.into());
+            if let Some(pid) = slot.pane.pid() {
+                slot.opts.insert(IN_PLACE_PID.into(), pid.to_string());
+            }
         }
         if beside.is_none()
             && let Some(slot) = self.panes.get_mut(&pane)
@@ -216,17 +249,34 @@ impl Server {
         (spare.width >= BESIDE_LEAST).then_some((spread, spare))
     }
 
-    /// Before M-v opens beside a narrow lone pane: what is beside the pane
-    /// now (a tool standing in beside it, Notes, a view, a link read, a CI
-    /// log or landing output from mission control; never a split of yours)
-    /// closed, as when the pane was alone, so the PR view takes its
-    /// columns. Gives the pane and the width it had (its cap when the diff or
-    /// lazygit, closed here, had narrowed it), when the tab is one
-    /// such pane at its left, full height, with only those beside it, and at
-    /// least `BESIDE_LEAST` columns would be spare beside it alone and are
-    /// right of it now; nothing is closed otherwise.
+    /// What every view key does beside a narrow lone pane, M-v's way: what
+    /// is beside the pane closed (`clear_beside`), and `command` run beside
+    /// it as tool `tool`, the pane keeping the width it had (its cap when the
+    /// diff or lazygit had narrowed it). None, changing nothing, when there
+    /// is nothing beside the pane to take the place of.
+    pub fn take_side_panel(
+        &mut self,
+        tab_id: TabId,
+        tool: &str,
+        command: Vec<String>,
+        client: Option<ClientId>,
+    ) -> Option<Result<PaneId>> {
+        let (lone, width) = self.clear_beside(tab_id)?;
+        Some(self.open_in_place_keeping(lone, tool, command, client, Some(width)))
+    }
+
+    /// Before a view opens beside a narrow lone pane: what is beside the
+    /// pane now (a tool standing in beside it, Notes, a view, a link read, a
+    /// CI log or landing output from mission control, and the views parked
+    /// behind them; never a split of yours) closed, as when the pane was
+    /// alone, so the new view takes its columns. Per-tab Notes is closed and
+    /// the one Notes sent home. Gives the pane and the width it had (its cap
+    /// when the diff or lazygit, closed here, had narrowed it), as `beside`
+    /// finds them; nothing is closed otherwise.
     pub fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)> {
         let Beside { lone, width, views } = self.beside(tab_id)?;
+        // In front first: a view closed gives its place back to the one
+        // parked behind it, which is closed next.
         for pane in views {
             let notes = self
                 .panes
@@ -242,40 +292,101 @@ impl Server {
         Some((lone, width))
     }
 
-    /// What `clear_beside` would keep and close, changing nothing.
+    /// Whether a pane is a view: marked as one (a mark a respawn or a
+    /// restart takes off with the program, `respawn::PROGRAM_MARKS`), or a
+    /// tool standing in for a pane while it runs the program it was started
+    /// with (`@in_place_pid`), not one a respawn put in its place.
+    pub fn runs_view(&self, pane: PaneId) -> bool {
+        let Some(slot) = self.panes.get(&pane) else {
+            return false;
+        };
+        let marked = VIEW_MARKS
+            .iter()
+            .any(|m| slot.opts.get(*m).is_some_and(|v| v == "1"));
+        // The one Notes, found by its lock where it was started from a
+        // shell, keeps its mark when it quits back to that shell, or to
+        // what was started there next.
+        let notes_quit = slot.opts.get("@notes_pane").is_some_and(|v| v == "1")
+            && (crate::agent::sessions::named_like_claude(&slot.pane)
+                || slot.pane.foreground_command().is_some_and(|command| {
+                    crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
+                }));
+        let marked = marked && !notes_quit;
+        let tool = slot.opts.contains_key(IN_PLACE)
+            && slot
+                .opts
+                .get(IN_PLACE_PID)
+                .is_some_and(|pid| slot.pane.pid().is_some_and(|now| now.to_string() == *pid));
+        marked || tool
+    }
+
+    /// Whether a pane still runs the tool `@in_place` names: the process it
+    /// was started with, or, for one an older build opened with none
+    /// recorded, whatever it runs, as the keys that close their own tool took it.
+    pub fn runs_tool(&self, pane: PaneId) -> bool {
+        self.panes.get(&pane).is_some_and(|slot| {
+            slot.opts.contains_key(IN_PLACE)
+                && slot
+                    .opts
+                    .get(IN_PLACE_PID)
+                    .is_none_or(|pid| slot.pane.pid().is_some_and(|now| now.to_string() == *pid))
+        })
+    }
+
+    /// Whether a pane is a tab's work pane: one running Claude or a shell.
+    fn runs_work(&self, pane: PaneId) -> bool {
+        let Some(slot) = self.panes.get(&pane) else {
+            return false;
+        };
+        let own = slot.pane.pid().and_then(crate::mux::procinfo::command_of);
+        self.runs_claude(pane)
+            || own.is_some_and(|command| {
+                crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
+                    || crate::agent::sessions::is_claude_name(&command, || {
+                        slot.pane.pid().and_then(crate::mux::procinfo::args_of)
+                    })
+            })
+    }
+
+    /// What `clear_beside` would keep and close, changing nothing: a tab of
+    /// one work pane
+    /// (`runs_work`) at its left, full height, and views beside it
+    /// (`runs_view`), each standing in for the pane, for nothing, or for
+    /// another view (parked behind it, closed too, after it); and at least
+    /// `BESIDE_LEAST` columns spare beside the pane alone and right of it now.
     pub fn beside(&self, tab_id: TabId) -> Option<Beside> {
         let tab = self.tabs.get(&tab_id)?;
         if tab.zoomed || matches!(tab.layout, Layout::Pane(_)) {
             return None;
         }
         let panes = tab.layout.panes();
-        let marked = |p: &PaneId| {
-            self.panes.get(p).is_some_and(|s| {
-                [
-                    "@notes_pane",
-                    crate::views::PR_VIEW,
-                    crate::views::TICKET_VIEW,
-                    crate::views::LINK_VIEW,
-                    crate::code::serve::CODE_VIEW,
-                    "@checks_view",
-                    // Mission control's logs read beside the pane.
-                    "@ci_log",
-                    "@landing_output",
-                ]
-                .iter()
-                .any(|m| s.opts.get(*m).is_some_and(|v| v == "1"))
-            })
-        };
-        let beside = |p: &PaneId| {
-            marked(p)
-                || self
-                    .parked_of(*p)
-                    .is_some_and(|parked| panes.contains(&parked))
-        };
-        let (views, lone): (Vec<PaneId>, Vec<PaneId>) = panes.iter().partition(|p| beside(p));
+        let (front, lone): (Vec<PaneId>, Vec<PaneId>) =
+            panes.iter().partition(|p| self.runs_view(**p));
         let [lone] = lone.as_slice() else {
             return None;
         };
+        if !self.runs_work(*lone) {
+            return None;
+        }
+        // Each view with the views parked behind it, which closing it would
+        // bring back; one standing in for a pane that isn't a view (a split
+        // of yours) leaves everything as it is.
+        let mut views = Vec::new();
+        for view in &front {
+            views.push(*view);
+            let mut behind = *view;
+            for _ in 0..self.panes.len() {
+                match self.parked_of(behind) {
+                    Some(p) if p == *lone || panes.contains(&p) => break,
+                    Some(p) if self.runs_view(p) && self.panes[&p].tab == tab_id => {
+                        views.push(p);
+                        behind = p;
+                    }
+                    Some(_) => return None,
+                    None => break,
+                }
+            }
+        }
         let session = self.session_of_tab(tab_id)?;
         let spread = session.spread_for(tab);
         let cap = crate::mux::layout::width_of(
@@ -293,12 +404,14 @@ impl Server {
         let placed = tab.layout.place(spread).panes;
         let (_, at) = placed.iter().find(|(p, _)| p == lone)?;
         let at_left = at.x == spread.x && at.height == spread.height;
-        if !at_left || spread.width.saturating_sub(at.width + 1) < BESIDE_LEAST {
+        if !at_left {
             return None;
         }
         // The diff and lazygit narrow the pane to their share
         // (`beside_width`), so with one of them closed the pane goes back
-        // to its cap, as it would have been beside any other view.
+        // to its cap, as it would have been beside any other view; so does
+        // a pane that would leave a view too few columns (beside a split).
+        let too_wide = spread.width.saturating_sub(at.width + 1) < BESIDE_LEAST;
         let took_a_share = views.iter().any(|p| {
             self.panes.get(p).is_some_and(|s| {
                 s.opts.get(IN_PLACE).is_some_and(|tool| {
@@ -308,9 +421,34 @@ impl Server {
         });
         Some(Beside {
             lone: *lone,
-            width: if took_a_share { alone.width } else { at.width },
+            width: if took_a_share || too_wide {
+                alone.width
+            } else {
+                at.width
+            },
             views,
         })
+    }
+
+    /// `pane`, left of what is beside it in its tab's spread, made `keep`
+    /// columns wide, as a view opening beside it leaves it.
+    pub fn keep_width(&mut self, pane: PaneId, keep: u16) {
+        let Some(tab_id) = self.panes.get(&pane).map(|s| s.tab) else {
+            return;
+        };
+        let Some(spread) = self
+            .session_of_tab(tab_id)
+            .zip(self.tabs.get(&tab_id))
+            .map(|(session, tab)| session.spread_for(tab))
+        else {
+            return;
+        };
+        let Some(tab) = self.tabs.get_mut(&tab_id) else {
+            return;
+        };
+        widen_to(&mut tab.layout, spread, pane, keep);
+        self.relayout(tab_id);
+        self.dirty_tab(tab_id);
     }
 
     /// The pane a tool's pane stands in for, while it is still there.

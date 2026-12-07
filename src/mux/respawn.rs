@@ -40,7 +40,8 @@ use super::server::Server;
 /// crates/ui/src/pointer.rs), and a ticket view's mark and the ticket it
 /// reads (`@ticket_view`, `@ticket_view_id`, which M-l opens), the PR
 /// view's (`@pr_view`), and a link
-/// view's mark and link (`@link_view`, `@link_url`), and a view's following
+/// view's mark and link (`@link_view`, `@link_url`), the checks view's and a
+/// CI log's marks (`@checks_view`, `@ci_log`), and a view's following
 /// (`@view_follows`, src/views/again.rs). They go
 /// when the program does: at a respawn, and when a restart brings the pane
 /// back as a shell.
@@ -58,6 +59,8 @@ pub const PROGRAM_MARKS: &[&str] = &[
     crate::views::LINK_URL,
     crate::views::VIEW_FOLLOWS,
     crate::code::serve::CODE_VIEW,
+    crate::views::serve::CHECKS_VIEW,
+    crate::views::again::CI_LOG,
 ];
 
 /// The tab options about the work a tab was doing, which go when it is

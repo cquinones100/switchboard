@@ -168,9 +168,12 @@ impl Code {
         // A file read before is replaced in its own pane, beside the pane or
         // in its place, so viewers never stack and the pane it stands in
         // for stays where it is.
-        if let Some(old) = ctx
-            .part::<crate::views::Views>()
-            .marked_in(ctx, tab, CODE_VIEW)
+        // Beside a narrow lone pane, the views there closed with it, the
+        // width it keeps carrying over (`take_side_panel`, below).
+        if ctx.beside(tab).is_none()
+            && let Some(old) = ctx
+                .part::<crate::views::Views>()
+                .marked_in(ctx, tab, CODE_VIEW)
         {
             match ctx.replace_program(old, Some(command)) {
                 Ok(()) => {
@@ -183,10 +186,8 @@ impl Code {
             }
             return;
         }
-        let opened = match ctx.clear_beside(tab) {
-            Some((lone, width)) => {
-                ctx.open_in_place_keeping(lone, "code", command, None, Some(width))
-            }
+        let opened = match ctx.take_side_panel(tab, "code", command.clone(), None) {
+            Some(opened) => opened,
             None => ctx.open_in_place(pane, "code", command, None),
         };
         match opened {

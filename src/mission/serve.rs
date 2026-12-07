@@ -3581,7 +3581,9 @@ impl Server {
     }
 
     /// `switchboard <args>` paging in a pane beside the one you're in,
-    /// marked `mark`, in place of one with that mark read there before.
+    /// marked `mark`, in place of one with that mark read there before, or
+    /// of what is beside a narrow lone pane (`open_beside`), the width the
+    /// pane keeps carrying over.
     pub(crate) fn page_beside(&mut self, client: ClientId, mark: &str, args: Vec<String>) {
         self.mission_close(client);
         let Some(pane) = self.current_pane(client) else {
@@ -3591,9 +3593,11 @@ impl Server {
             return;
         };
         let mut beside = pane;
-        if let Some(old) = self
-            .part::<crate::views::Views>()
-            .marked_in(self, tab, mark)
+        if self.beside(tab).is_none()
+            && let Some(old) = self
+                .part::<crate::views::Views>()
+                .marked_in(self, tab, mark)
+                .filter(|old| self.runs_view(*old))
         {
             self.kill_pane(old);
             if old == pane {

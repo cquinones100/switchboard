@@ -604,6 +604,24 @@ impl Ctx for Server {
     fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside> {
         Server::beside(self, tab_id)
     }
+    fn take_side_panel(
+        &mut self,
+        tab_id: TabId,
+        tool: &str,
+        command: Vec<String>,
+        client: Option<ClientId>,
+    ) -> Option<anyhow::Result<PaneId>> {
+        Server::take_side_panel(self, tab_id, tool, command, client)
+    }
+    fn keep_width(&mut self, pane: PaneId, keep: u16) {
+        Server::keep_width(self, pane, keep)
+    }
+    fn runs_view(&self, pane: PaneId) -> bool {
+        Server::runs_view(self, pane)
+    }
+    fn runs_tool(&self, pane: PaneId) -> bool {
+        Server::runs_tool(self, pane)
+    }
     fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool) {
         Server::close_only_pane(self, pane, keep_tab)
     }
@@ -630,16 +648,6 @@ impl Ctx for Server {
         client: Option<ClientId>,
     ) -> anyhow::Result<PaneId> {
         Server::open_in_place(self, pane, tool, command, client)
-    }
-    fn open_in_place_keeping(
-        &mut self,
-        pane: PaneId,
-        tool: &str,
-        command: Vec<String>,
-        client: Option<ClientId>,
-        keep: Option<u16>,
-    ) -> anyhow::Result<PaneId> {
-        Server::open_in_place_keeping(self, pane, tool, command, client, keep)
     }
     fn parked(&self, pane: PaneId) -> bool {
         Server::parked(self, pane)

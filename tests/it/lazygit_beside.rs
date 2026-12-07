@@ -1,7 +1,8 @@
-//! lazygit as a side-panel view: beside a narrow lone pane it takes the
-//! place of the one view there, as M-v does, and M-v takes its place; a
-//! view another is parked behind is left as it is, and a worktree of
-//! someone else's PR is refused before anything closes.
+//! The view keys beside a narrow lone pane: each takes the place of the
+//! views there, as M-v does, lazygit and M-i among them, a stack of two
+//! views included; a view standing in for a split of yours is left as it
+//! is, and lazygit refuses a worktree of someone else's PR before anything
+//! closes.
 
 #[cfg(feature = "net")]
 mod beside {
@@ -184,21 +185,83 @@ mod beside {
             "lazygit closed: {shown:?}"
         );
 
-        // M-i with the PR view focused: the ticket in its place, the PR
-        // view parked behind it, and lazygit opens as before, in the
-        // ticket's place, closing nothing.
+        // M-i with the PR view focused: the ticket in its place beside the
+        // pane, the pane keeping its place.
         client.send(b"\x1bi");
         client.wait_text("It is red.");
-        let ticket = wait_panes(&server, "the ticket in the PR view's place", |p| {
-            p.len() == 2 && p[1]["options"].get("@ticket_view").is_some()
+        let shown = wait_panes(&server, "the ticket in the PR view's place", |p| {
+            p.len() == 2
+                && p[1]["options"].get("@ticket_view").is_some()
+                && !p.iter().any(|p| p["options"].get("@pr_view").is_some())
+        });
+        assert_eq!(shown[0]["id"], first.as_str(), "{shown:?}");
+        assert_eq!(
+            shown[1]["options"]["@parked_pane"],
+            first.as_str(),
+            "{shown:?}"
+        );
+        let ticket = shown[1]["id"].as_str().unwrap().to_string();
+
+        // Two views stacked beside the pane, the PR view over the ticket,
+        // made with the ticket zoomed, which leaves the side panel alone.
+        server.ok(&["select-pane", "-t", &ticket]);
+        server.ok(&["press", "zoom"]);
+        client.send(b"\x1bv");
+        wait_panes(&server, "the PR view over the ticket", |p| {
+            p.len() == 2
+                && p[1]["options"]["@pr_view"] == "1"
+                && p[1]["options"]["@parked_pane"] == ticket.as_str()
+        });
+        if server.list()["sessions"][0]["tabs"][0]["zoomed"] == true {
+            server.ok(&["press", "zoom"]);
+        }
+        wait_panes(&server, "zoomed out", |_| {
+            server.list()["sessions"][0]["tabs"][0]["zoomed"] != true
+        });
+
+        // lazygit replaces both, the ticket not brought back.
+        server.ok(&["press", "lazygit"]);
+        client.wait_text("stand-in lazygit in");
+        let shown = wait_panes(&server, "lazygit in place of both", |p| {
+            p.len() == 2 && p[1]["options"]["@in_place"] == "lazygit"
+        });
+        assert_eq!(shown[0]["id"], first.as_str(), "{shown:?}");
+        assert_eq!(
+            shown[1]["options"]["@parked_pane"],
+            first.as_str(),
+            "{shown:?}"
+        );
+        std::thread::sleep(Duration::from_millis(300) * common::patience());
+        let all = server.list().to_string();
+        assert!(!all.contains("@ticket_view"), "the ticket closed: {all}");
+        assert!(!all.contains("@pr_view"), "the PR view closed: {all}");
+    }
+
+    #[test]
+    fn a_view_standing_in_for_a_split_of_yours_is_left_as_it_is() {
+        let github = github();
+        let (server, mut client, _work, first) = at_work(&github, |s| s.dir.path().join("widgets"));
+        // A shell split beside the pane, and the ticket in its place.
+        server.ok(&["split", "-t", &first, "-R", "-d"]);
+        let shell = wait_panes(&server, "a split", |p| p.len() == 2)[1]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        server.ok(&["select-pane", "-t", &shell]);
+        client.send(b"\x1bi");
+        client.wait_text("It is red.");
+        let ticket = wait_panes(&server, "the ticket in the shell's place", |p| {
+            p.len() == 2 && p[1]["options"]["@parked_pane"] == shell.as_str()
         })[1]["id"]
             .as_str()
             .unwrap()
             .to_string();
-        server.ok(&["press", "lazygit"]);
-        client.wait_text("stand-in lazygit in");
-        let shown = wait_panes(&server, "lazygit in the ticket's place", |p| {
-            p.len() == 2 && p[1]["options"]["@in_place"] == "lazygit"
+
+        // M-v: the ticket isn't closed, which would bring the shell back:
+        // the PR view opens in the ticket's place, as before.
+        client.send(b"\x1bv");
+        let shown = wait_panes(&server, "the PR view in the ticket's place", |p| {
+            p.len() == 2 && p[1]["options"]["@pr_view"] == "1"
         });
         assert_eq!(shown[0]["id"], first.as_str(), "{shown:?}");
         assert_eq!(

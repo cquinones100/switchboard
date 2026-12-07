@@ -132,7 +132,7 @@ impl Diff {
     fn tool_here(&self, ctx: &dyn Ctx, client: ClientId, name: &str) -> Option<PaneId> {
         let pane = ctx.current_pane(client)?;
         let tool = ctx.tool_for(pane)?;
-        (ctx.pane(tool)?.opts.get(IN_PLACE)? == name).then_some(tool)
+        (ctx.pane(tool)?.opts.get(IN_PLACE)? == name && ctx.runs_tool(tool)).then_some(tool)
     }
 
     /// The diff's pane for the pane a client is in.
@@ -166,14 +166,13 @@ impl Diff {
         let Some(focused) = ctx.current_pane(client) else {
             return;
         };
-        // Like M-v, lazygit takes the side panel from the one view beside a
-        // narrow lone pane; a stack there, two views, or a view another is
-        // parked behind (which closing it would bring back) leave it
-        // opening as before. Decided before anything closes.
-        let replacing = ctx.pane_tab(focused).and_then(|tab| ctx.beside(tab)).filter(|b| {
-            matches!(b.views.as_slice(), [view] if ctx.parked_of(*view).is_none_or(|p| p == b.lone))
-        });
-        let pane = replacing.as_ref().map_or(focused, |b| b.lone);
+        let Some(tab) = ctx.pane_tab(focused) else {
+            return;
+        };
+        // Like M-v, lazygit takes the side panel from the views beside a
+        // narrow lone pane, on the pane's directory whichever pane has the
+        // focus. Decided before anything closes.
+        let pane = Self::side_or(ctx, tab, focused);
         // lazygit runs the repository's own commands (its hooks, its
         // config's), so never on a worktree of someone else's PR: its own
         // directory or the tab's, in the review folder or marked so, read
@@ -197,10 +196,8 @@ impl Diff {
             return;
         }
         let command = crate::setup::lazygit::command();
-        let opened = match replacing.and_then(|b| ctx.clear_beside(ctx.pane_tab(b.lone)?)) {
-            Some((lone, width)) => {
-                ctx.open_in_place_keeping(lone, LAZYGIT, command, Some(client), Some(width))
-            }
+        let opened = match ctx.take_side_panel(tab, LAZYGIT, command.clone(), Some(client)) {
+            Some(opened) => opened,
             None => ctx.open_in_place(pane, LAZYGIT, command, Some(client)),
         };
         if let Err(e) = opened {
@@ -259,22 +256,33 @@ impl Diff {
         }
     }
 
+    /// The pane a tool opens for: the narrow lone pane with views beside
+    /// it (`beside`), whichever pane has the focus, else `focused`.
+    fn side_or(ctx: &dyn Ctx, tab: TabId, focused: PaneId) -> PaneId {
+        ctx.beside(tab).map_or(focused, |b| b.lone)
+    }
+
     /// M-d: the branch's diff in place of the pane, or closed; with
     /// `working`, the working tree's changes instead (M-p's command).
+    /// Beside a narrow lone pane, it takes the place of the views there,
+    /// as M-v does, on the pane's directory.
     fn toggle_diff(&mut self, ctx: &mut dyn Ctx, client: ClientId, working: bool) {
         if let Some(diff) = self.here(ctx, client) {
             ctx.kill_pane(diff);
             return;
         }
-        let Some(pane) = ctx.current_pane(client) else {
+        let Some(focused) = ctx.current_pane(client) else {
             return;
         };
+        let Some(tab) = ctx.pane_tab(focused) else {
+            return;
+        };
+        let pane = Self::side_or(ctx, tab, focused);
         let mut dir = ctx.pane_dir(pane).unwrap_or_else(paths::home);
         // A PR you picked among the tab's (src/tabs/prs.rs) opens where its
         // branch is checked out; where it isn't, the tab's own work opens,
         // and a box says why.
-        let tab = ctx.pane(pane).map(|slot| slot.tab);
-        if let Some(pr) = tab.and_then(|t| ctx.tab_picked_pr_elsewhere(t)) {
+        if let Some(pr) = ctx.tab_picked_pr_elsewhere(tab) {
             match ctx.checkout_of_pr(&pr) {
                 Ok(there) => dir = there,
                 Err(why) => ctx.say(Some(client), &format!("{why}; this tab's own diff instead")),
@@ -294,11 +302,15 @@ impl Diff {
         // The keys bound to moving a pane's divider left or right, which
         // set its file list's width while the list has the keys.
         command.extend(self.resize_flags(ctx));
-        if tab.is_some_and(|t| ctx.tab_prs(t).len() > 1) {
+        if ctx.tab_prs(tab).len() > 1 {
             command.push("--several".into());
         }
         command.push(dir.to_string_lossy().into_owned());
-        if let Err(e) = ctx.open_in_place(pane, TOOL, command, Some(client)) {
+        let opened = match ctx.take_side_panel(tab, TOOL, command.clone(), Some(client)) {
+            Some(opened) => opened,
+            None => ctx.open_in_place(pane, TOOL, command, Some(client)),
+        };
+        if let Err(e) = opened {
             ctx.say(Some(client), &format!("Couldn't open the diff: {e}"));
         }
     }

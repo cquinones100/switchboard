@@ -367,12 +367,12 @@ fn safe_id(id: &str) -> bool {
 
 /// A program's name from its first argument: `-zsh` (a login shell) and
 /// `/usr/bin/nvim` read as `zsh` and `nvim`.
-fn program_name(argv0: &str) -> &str {
+pub(crate) fn program_name(argv0: &str) -> &str {
     let base = argv0.rsplit('/').next().unwrap_or(argv0);
     base.strip_prefix('-').unwrap_or(base)
 }
 
-fn is_shell(name: &str) -> bool {
+pub(crate) fn is_shell(name: &str) -> bool {
     SHELLS.contains(&name)
         || std::env::var("SHELL")
             .ok()
@@ -1369,7 +1369,9 @@ fn restore_tab(
                     let kept = (view_again
                         && [crate::views::TICKET_VIEW, crate::views::TICKET_ID]
                             .contains(&name.as_str()))
-                        || (pr_again && name.as_str() == crate::views::PR_VIEW);
+                        || (pr_again
+                            && [crate::views::PR_VIEW, crate::views::serve::CHECKS_VIEW]
+                                .contains(&name.as_str()));
                     kept || (!super::respawn::PROGRAM_MARKS.contains(&name.as_str())
                         && !TOOL_MARKS.contains(&name.as_str()))
                 })
