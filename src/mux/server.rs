@@ -675,6 +675,7 @@ async fn run(handover: Option<PathBuf>) -> Result<()> {
             (listener, Some(handed))
         }
     };
+    super::nvim::write(super::upgrade::binary().as_deref());
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let (pane_tx, mut pane_rx) = mpsc::unbounded_channel::<PaneEvent>();
     let busy = Arc::new(AtomicUsize::new(0));
@@ -1873,6 +1874,7 @@ impl Server {
             None if inherited.is_some() => env.push((plugin.to_string(), String::new())),
             None => {}
         }
+        env.extend(super::nvim::pane_env());
         let spec = PaneSpawn {
             id: Some(id),
             command,

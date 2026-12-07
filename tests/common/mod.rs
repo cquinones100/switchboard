@@ -439,6 +439,8 @@ impl TestServer {
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             // A file opened in your editor opens in the test's `vi`.
+            // Neovim's loader (src/mux/nvim.rs) goes in the test's home.
+            .env_remove("XDG_DATA_HOME")
             .env_remove("VISUAL")
             .env_remove("EDITOR")
             // No token of the person running the tests reaches a stand-in

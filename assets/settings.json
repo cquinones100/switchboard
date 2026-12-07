@@ -1665,6 +1665,13 @@
     "default": true
   },
   {
+    "key": "nvim_pane_edges",
+    "category": "Help",
+    "label": "Neovim's C-w moves past its edge windows",
+    "description": "In Neovim started in a pane, C-w then h, j, k or l from a window at Neovim's edge moves to the Switchboard pane on that side, unless your own config maps those keys; needs \"C-w then h, j, k or l moves between panes\" on. Takes effect in panes opened after it changes, and a Neovim already running keeps what it loaded until it restarts",
+    "default": true
+  },
+  {
     "key": "extended_keys",
     "category": "Help",
     "label": "Extended keys",
