@@ -375,12 +375,21 @@ fn a_note_attached_elsewhere_is_not_remembered_by_the_tab_it_left() {
     );
 }
 
+/// Now, in milliseconds since the epoch: a note written today, which the
+/// notifications' history keeps rather than pruning as a day long gone.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
 /// A note written for you, as the meeting notes and the standup record it.
 fn note_written(rig: &Rig, rel: &str, title: &str) {
     std::fs::create_dir_all(&rig.server.state).unwrap();
     std::fs::write(
         rig.server.state.join("new-notes.json"),
-        json!([{ "path": rel, "title": title, "source": "Fathom", "at": 1 }]).to_string(),
+        json!([{ "path": rel, "title": title, "source": "Fathom", "at": now_ms() }]).to_string(),
     )
     .unwrap();
 }
