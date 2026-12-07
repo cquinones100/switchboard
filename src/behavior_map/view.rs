@@ -138,7 +138,11 @@ impl Viewer {
         v
     }
 
-    pub fn with_pictures(mut self, pictures: Pictures) -> Viewer {
+    pub fn with_pictures(mut self, mut pictures: Pictures) -> Viewer {
+        // The diagram laid out already, before there were pictures to ask.
+        if let Some((_, md)) = &self.markdown {
+            pictures.ask(md.wanted());
+        }
         self.pictures = Some(pictures);
         self.lay_out();
         self
