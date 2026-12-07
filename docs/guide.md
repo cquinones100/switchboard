@@ -2258,6 +2258,7 @@ What belongs to mission control as a whole, then a category for each view, its o
 
 | Setting | Default | What it does |
 |---|---|---|
+| Notifications' history (`notification_history`) | on | Mission control's Notifications view keeps every notification of the last two weeks, with what each led to and whether the sidebar still shows it, in ~/.local/state/switchboard/notifications on this computer; off, the view shows only the sidebar's notifications, as they are now, and nothing is kept |
 
 #### Mission control: Tabs
 
@@ -2285,7 +2286,6 @@ What belongs to mission control as a whole, then a category for each view, its o
 |---|---|---|
 | Slack (`view_slack`) | off | Mission control's Slack view: your mentions, DMs, thread replies and chosen channels from the last day, as /slack-updates saved them. This computer's own: off until Slack has answered here (its connector, or your own Slack sign-in stored with switchboard setup slack-user), which turns it on, and asked nothing before then |
 | Draw emoji in Slack messages (`slack_emoji`) | on | Slack's emoji show as emoji in the Slack view, its notifications and the reply box, and a workspace's own emoji as small pictures in the view's list and thread where the terminal draws images, which your own Slack sign-in (with the emoji:read scope) reads from Slack's emoji list and keeps on this computer for a week; off, emoji show as their codes, :thumbsup:, and no emoji is looked up |
-| Notifications' history (`notification_history`) | on | Mission control's Notifications view keeps every notification of the last two weeks, with what each led to and whether the sidebar still shows it, in ~/.local/state/switchboard/notifications on this computer; off, the view shows only the sidebar's notifications, as they are now, and nothing is kept |
 | Slack without a tab (`slack_background`) | on | While the Slack view is on, mission control looks at Slack itself, as often as "Check Slack for new messages every" says, through your own Slack sign-in while "Read Slack through your own token" is on, else through cheap headless Haiku calls, instead of the Slack routine following the slack-updates skill |
 | Check Slack for new messages every (`slack_look_every`) | 30 seconds | How often mission control looks at Slack for new messages while you're at the computer and "Slack without a tab" is on: 15 seconds, 30 seconds, 1, 2 or 5 minutes. A look through Claude's connector rather than your own token goes out at most once a minute, since each is a model call; when Slack answers that its rate limit is spent, the look waits as long as Slack asks and then looks half as often for its next ten looks |
 | Slack threads and pictures (`slack_threads`) | on | The Slack view shows the chosen message's whole thread beside it, with its pictures and videos, which each look reads through your own Slack sign-in while "Read Slack through your own token" is on, else through Claude's Slack connector (a few more headless Haiku calls a look), and keeps on this computer; off, the view lists the messages alone and reads no threads or files |

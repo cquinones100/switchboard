@@ -1287,6 +1287,8 @@ impl App {
                 self.teller = Teller::default();
                 self.telling = Telling::Untold("it is off in Settings".into());
                 self.cover = None;
+                // What the stopped teller already sent is no longer heard.
+                self.tells += 1;
             }
             let told = self.told.clone();
             self.show_story(told);
