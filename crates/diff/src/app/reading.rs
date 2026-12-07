@@ -9,7 +9,8 @@
 //! not. Then each chapter, outside in: its number and title with its
 //! count at the right, the strip of the chapters with this one lit (with
 //! the figure), its claim, How and Why, a block of what it Decided,
-//! Instead of what and what to Watch, then its hunks inline under their
+//! Instead of what and what to Watch, its schema block where its hunks
+//! change a schema (schema.rs), then its hunks inline under their
 //! files, each with its note. Also changed and Tests come last, and the
 //! outline names the generated files under Left out, which Enter shows in
 //! the Diff view.
@@ -1552,6 +1553,13 @@ impl App {
             }
         }
         rows.push(plain(Vec::new()));
+        // The schema block before the hunks, outside in (schema.rs).
+        if !chapter.schema.is_empty() {
+            let made = crate::schema::added(story.chapters.iter().map(|c| c.schema.as_slice()));
+            for spans in super::schema::schema_rows(&chapter.schema, &made, cols, theme) {
+                rows.push(plain(spans));
+            }
+        }
         let (removed, _, added, _) = self.palette();
         // Each file with its hunks, in the order hunks_of reads them; a
         // path listed twice (staged, and changed since) a file of each diff.

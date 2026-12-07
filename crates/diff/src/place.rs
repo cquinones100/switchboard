@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::git::Change;
 use super::order::{self, Kind as FileKind};
+use super::schema;
 use super::story::{
     self, ALSO, Chapter, Count, Files, Hunk, HunkNote, Hunks, Kind, LeftOut, Story, TESTS,
 };
@@ -200,11 +201,24 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
 
     // Number Also changed and Tests after the chapters told, each only
     // when it holds something.
+    // A schema entity stays only while each hunk it cites matches exactly
+    // one shown, and that one only it, by their changed lines: its facts
+    // were checked against those lines.
+    let shown_as = |id: &str| -> Option<String> {
+        only(exact.get(id)).filter(|shown| only(matched_by.get(shown)).as_deref() == Some(id))
+    };
     let mut chapters: Vec<Chapter> = told
         .chapters
         .iter()
         .filter(|c| c.kind == Kind::Told)
-        .cloned()
+        .map(|c| Chapter {
+            schema: c
+                .schema
+                .iter()
+                .filter_map(|e| schema::place(e, &shown_as))
+                .collect(),
+            ..c.clone()
+        })
         .collect();
     let holds =
         |g: Goes| goes.iter().any(|(_, x, _)| *x == g) || whole.iter().any(|(_, x)| *x == g);
