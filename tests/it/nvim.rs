@@ -55,15 +55,18 @@ fn data_dirs_in_a_pane(server: &TestServer) -> String {
         "-t",
         &pane,
         "-l",
-        "echo \"dirs=[${XDG_DATA_DIRS-unset}]\"",
+        "echo \"dirs=[${XDG_DATA_DIRS-unset}]\"; echo dirs-done",
     ]);
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
     let found = |text: &str| {
         text.lines()
-            .find(|l| l.starts_with("dirs=[") && l.trim_end().ends_with(']'))
+            .find(|l| l.starts_with("dirs=["))
             .map(|l| l.trim_end().to_string())
     };
-    let screen = wait_screen(server, &pane, "the echo", |s| found(s).is_some());
+    // A line of its own after the value, so the value is whole once it shows.
+    let screen = wait_screen(server, &pane, "the echo", |s| {
+        s.lines().any(|l| l.trim_end() == "dirs-done")
+    });
     found(&screen).unwrap()
 }
 
@@ -97,7 +100,7 @@ fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s(
                 got.len() >= want.len() && got[..want.len()] == want[..],
                 "{dirs} starts with {want:?}"
             );
-            let nvim = |e: &&str| e.ends_with("nvim-data");
+            let nvim = |e: &&str| Path::new(e).file_name().is_some_and(|n| n == "nvim-data");
             let got_nvim: Vec<&str> = got.iter().copied().filter(nvim).collect();
             let want_nvim: Vec<&str> = want.iter().map(String::as_str).filter(nvim).collect();
             assert_eq!(got_nvim, want_nvim, "{dirs}");
