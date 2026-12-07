@@ -802,6 +802,9 @@ pub fn read_commit(top: &Path, commit: &str) -> Result<Change> {
 /// The change from `left` to `right`, what M-d and a commit of the history
 /// both show.
 fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Change> {
+    // Asked before anything is read as well as after, so a conflict
+    // resolved while the change is read still marks it.
+    let unmerged_before = unmerged(top);
     let range = |extra: &[&str]| -> Result<String> {
         let mut args: Vec<&str> = plain(top);
         args.extend_from_slice(extra);
@@ -834,7 +837,7 @@ fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Cha
         raw_commits,
         uncommitted: None,
         marked: BTreeSet::new(),
-        unmerged: unmerged(top),
+        unmerged: unmerged_before || unmerged(top),
     }
     .marked_in(top))
 }
@@ -844,6 +847,7 @@ fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Cha
 /// its diff leaves out (diffview.lua's `read_diff` for plain
 /// `:DiffviewOpen`).
 pub fn read_working(top: &Path) -> Result<Change> {
+    let unmerged_before = unmerged(top);
     let head = git_as_is(top, &["rev-parse", "HEAD"])
         .map_err(|_| anyhow!("This repository has no commit yet"))?
         .trim()
@@ -883,7 +887,7 @@ pub fn read_working(top: &Path) -> Result<Change> {
         raw_commits: String::new(),
         uncommitted: None,
         marked: BTreeSet::new(),
-        unmerged: unmerged(top),
+        unmerged: unmerged_before || unmerged(top),
     }
     .marked_in(top))
 }
