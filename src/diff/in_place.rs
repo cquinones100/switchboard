@@ -305,11 +305,13 @@ impl Server {
             .iter()
             .any(|m| slot.opts.get(*m).is_some_and(|v| v == "1"));
         // The one Notes, found by its lock where it was started from a
-        // shell, keeps its mark when it quits back to that shell.
+        // shell, keeps its mark when it quits back to that shell, or to
+        // what was started there next.
         let notes_quit = slot.opts.get("@notes_pane").is_some_and(|v| v == "1")
-            && slot.pane.foreground_command().is_some_and(|command| {
-                crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
-            });
+            && (crate::agent::sessions::named_like_claude(&slot.pane)
+                || slot.pane.foreground_command().is_some_and(|command| {
+                    crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
+                }));
         let marked = marked && !notes_quit;
         let tool = slot.opts.contains_key(IN_PLACE)
             && slot
@@ -317,6 +319,19 @@ impl Server {
                 .get(IN_PLACE_PID)
                 .is_some_and(|pid| slot.pane.pid().is_some_and(|now| now.to_string() == *pid));
         marked || tool
+    }
+
+    /// Whether a pane still runs the tool `@in_place` names: the process it
+    /// was started with, or, for one an older build opened with none
+    /// recorded, whatever it runs, as the keys that close their own tool took it.
+    pub fn runs_tool(&self, pane: PaneId) -> bool {
+        self.panes.get(&pane).is_some_and(|slot| {
+            slot.opts.contains_key(IN_PLACE)
+                && slot
+                    .opts
+                    .get(IN_PLACE_PID)
+                    .is_none_or(|pid| slot.pane.pid().is_some_and(|now| now.to_string() == *pid))
+        })
     }
 
     /// Whether a pane is a tab's work pane: one running Claude or a shell.

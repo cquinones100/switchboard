@@ -619,6 +619,9 @@ impl Ctx for Server {
     fn runs_view(&self, pane: PaneId) -> bool {
         Server::runs_view(self, pane)
     }
+    fn runs_tool(&self, pane: PaneId) -> bool {
+        Server::runs_tool(self, pane)
+    }
     fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool) {
         Server::close_only_pane(self, pane, keep_tab)
     }

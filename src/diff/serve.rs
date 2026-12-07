@@ -132,7 +132,7 @@ impl Diff {
     fn tool_here(&self, ctx: &dyn Ctx, client: ClientId, name: &str) -> Option<PaneId> {
         let pane = ctx.current_pane(client)?;
         let tool = ctx.tool_for(pane)?;
-        (ctx.pane(tool)?.opts.get(IN_PLACE)? == name && ctx.runs_view(tool)).then_some(tool)
+        (ctx.pane(tool)?.opts.get(IN_PLACE)? == name && ctx.runs_tool(tool)).then_some(tool)
     }
 
     /// The diff's pane for the pane a client is in.

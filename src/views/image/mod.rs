@@ -951,7 +951,7 @@ impl Views {
                 .get(t)
                 .and_then(|s| s.opts.get(IN_PLACE))
                 .is_some_and(|v| v == tool)
-                && ctx.runs_view(*t)
+                && ctx.runs_tool(*t)
         }) {
             ctx.kill_pane(open);
             return;

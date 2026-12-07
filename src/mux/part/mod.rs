@@ -545,6 +545,8 @@ pub trait Ctx {
     fn keep_width(&mut self, pane: PaneId, keep: u16);
     /// Whether a pane is a view, by its mark and the program it runs now.
     fn runs_view(&self, pane: PaneId) -> bool;
+    /// Whether a pane still runs the tool its `@in_place` names.
+    fn runs_tool(&self, pane: PaneId) -> bool;
     /// Ends a pane M-w closed and takes it out, leaving its tab: the tab's
     /// last pane (beside Notes, or left last while M-w's question waited)
     fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool);
