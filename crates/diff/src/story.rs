@@ -523,6 +523,33 @@ pub fn split(texts: &[&str]) -> (Files, Hunks) {
 /// line on the old side and the new.
 pub type HunkLine = (char, String, Option<usize>, Option<usize>);
 
+/// A hunk's lines each with its mark (+, - or a space), led by what its
+/// header names of the code around it (Django's `class Widget(models.Model):`)
+/// as a line of context: what a schema fact is checked against.
+pub fn marked_lines(lines: &[String], hunk: &Hunk) -> String {
+    let header = hunk
+        .line
+        .checked_sub(1)
+        .and_then(|at| lines.get(at))
+        .filter(|l| l.starts_with("@@"))
+        .and_then(|l| {
+            let rest = l.trim_start_matches('@');
+            let at = rest.find("@@")?;
+            Some(rest[at..].trim_start_matches('@').trim().to_string())
+        })
+        .filter(|h| !h.is_empty());
+    header
+        .map(|h| format!(" {h}"))
+        .into_iter()
+        .chain(
+            hunk_lines(lines, hunk)
+                .into_iter()
+                .map(|(mark, line, ..)| format!("{mark}{line}")),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Each line of a hunk, from its header's next line to the next header:
 /// its text without its mark, its kind, and its line on the old side and
 /// the new.
@@ -1173,14 +1200,7 @@ pub fn parse(
                 return None;
             }
             let (path, hunk) = by_id.get(id)?;
-            let text = files.get(*path)?;
-            Some(
-                hunk_lines(text, hunk)
-                    .into_iter()
-                    .map(|(mark, line, ..)| format!("{mark}{line}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
+            Some(marked_lines(files.get(*path)?, hunk))
         };
         chapters[i].schema = crate::schema::read(raw, &lookup, &held);
     }

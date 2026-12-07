@@ -409,7 +409,7 @@ fn the_markdown_keeps_angle_brackets_as_text() {
     };
     let md = markdown(&[e], &HashSet::new()).join("\n");
     assert!(
-        md.contains("| ARRAY\\<STRING\\> |") && md.contains("a \\<b\\> tag"),
+        md.contains("| `ARRAY<STRING>` |") && md.contains("a \\<b\\> tag"),
         "{md}"
     );
 }
@@ -518,4 +518,81 @@ fn a_line_moved_to_another_table_drops_the_first() {
     let kept = |_: &str| Some(" CREATE TABLE orders (\n+  attempts integer,".to_string());
     assert_eq!(super::place(&e, &shown, &moved), None);
     assert!(super::place(&e, &shown, &kept).is_some());
+}
+
+#[test]
+fn a_type_or_constraint_counts_only_where_the_declaration_puts_it() {
+    let hunk = "+  note text NOT NULL DEFAULT 'uuid',\n\
++  customer_id bigint REFERENCES customers,\n\
++  t.bigint :event_id, null: false";
+    let e = read_one(
+        &format!(" CREATE TABLE orders (\n{hunk}"),
+        json!([{"name": "orders", "hunks": ["h"], "columns": [
+            {"name": "note", "type": "uuid", "constraints": ["NULL", "NOT NULL"]},
+            {"name": "customer_id", "type": "customers"},
+            {"name": "event_id", "type": "bigint", "constraints": ["null: false"]}
+        ]}]),
+    );
+    let facts: Vec<(Option<&str>, Option<Vec<String>>)> = e[0]
+        .columns
+        .iter()
+        .map(|c| (c.kind.as_deref(), c.constraints.clone()))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            (None, Some(vec!["NOT NULL".to_string()])),
+            (None, None),
+            (Some("bigint"), Some(vec!["null: false".to_string()]))
+        ]
+    );
+}
+
+#[test]
+fn a_foreign_key_binds_its_source_and_target_and_its_whole_action() {
+    let fk = "ALTER TABLE orders ADD FOREIGN KEY (buyer_id) REFERENCES customers (id) ON DELETE SET NULL";
+    let index = "add_index :orders, [:status], name: :non_unique_status_lookup";
+    let e = read_one(
+        &format!("+{fk};\n+{index}"),
+        json!([{"name": "orders", "hunks": ["h"], "references": [
+            {"columns": ["id"], "table": "customers", "code": fk},
+            {"columns": ["buyer_id"], "table": "orders", "on_delete": "NULL", "code": fk},
+            {"columns": ["buyer_id"], "table": "customers", "on_delete": "set null", "code": fk}
+        ], "indexes": [{"columns": ["status"], "unique": true, "code": index}]}]),
+    );
+    let refs: Vec<(Option<&str>, Option<&str>)> = e[0]
+        .references
+        .iter()
+        .map(|r| (r.table.as_deref(), r.on_delete.as_deref()))
+        .collect();
+    assert_eq!(refs, [(None, None), (Some("customers"), Some("set null"))]);
+    assert!(
+        !e[0].indexes[0].unique,
+        "an index's name says nothing of it"
+    );
+}
+
+#[test]
+fn a_hunk_header_names_the_entity_its_lines_change() {
+    let hunk = " class Widget(models.Model):\n+    size = models.IntegerField()";
+    let e = read_one(
+        hunk,
+        json!([{"name": "Widget", "hunks": ["h"], "columns": [{"name": "size"}]}]),
+    );
+    assert_eq!(e.len(), 1);
+}
+
+#[test]
+fn the_markdown_keeps_a_literal_as_written() {
+    let e = Entity {
+        name: "orders".into(),
+        columns: vec![Column {
+            name: "state".into(),
+            constraints: Some(vec!["DEFAULT '**pending**'".into()]),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let md = markdown(&[e], &HashSet::new()).join("\n");
+    assert!(md.contains("| `DEFAULT '**pending**'` |"), "{md}");
 }

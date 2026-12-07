@@ -282,6 +282,44 @@ impl Side {
     }
 }
 
+/// Whether a piece (`Side::pieces`) gives `column` the type `kind` where a
+/// type goes: right after its name (`note text`, Prisma's `note String`,
+/// `add_column :t, :note, :text`) or right before it (Rails' `t.text
+/// :note`), never in a default or a referenced table.
+fn typed(pieces: &[String], column: &str, kind: &str) -> bool {
+    let (column, kind) = (plain(column), plain(kind));
+    let marks: &[char] = &[' ', ':', ',', '='];
+    !kind.is_empty()
+        && pieces.iter().map(|p| plain(p)).any(|p| {
+            let Some(at) = name_at(&p, &column) else {
+                return false;
+            };
+            let after = p[at + column.len()..].trim_start_matches(marks);
+            let before = p[..at].trim_end_matches(marks);
+            let next = after.split_whitespace().next().unwrap_or_default();
+            let last = before.split_whitespace().last().unwrap_or_default();
+            name_at(after, &kind) == Some(0)
+                || holds_name(next, &kind)
+                || last.ends_with(&kind) && holds_name(last, &kind)
+        })
+}
+
+/// Whether `text` says `code` as written, as words of its own, and not
+/// as the end of its negation (NULL in NOT NULL).
+fn said(text: &str, code: &str) -> bool {
+    let edge = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let first = code.chars().next();
+    let last = code.chars().last();
+    !code.is_empty()
+        && text.match_indices(code).any(|(at, _)| {
+            let before = &text[..at];
+            let after = &text[at + code.len()..];
+            !(edge(first) && edge(before.chars().next_back()))
+                && !(edge(last) && edge(after.chars().next()))
+                && !(before.to_lowercase().ends_with("not ") && !plain(code).starts_with("not "))
+        })
+}
+
 /// Whether a piece (`Side::pieces`) naming `column` has a fact (`has`).
 fn states(pieces: &[String], column: &str, has: &dyn Fn(&str) -> bool) -> bool {
     let column = plain(column);
@@ -340,18 +378,26 @@ fn keyed(code: &str, columns: &[String]) -> bool {
 }
 
 /// The on-delete rule `rule` as the declaration `code` (made plain) gives
-/// it, after its own clause (`ON DELETE`, `on_delete:`, `onDelete:`),
-/// never an `ON UPDATE`'s.
+/// it, the whole action after its own clause (`ON DELETE`, `on_delete:`,
+/// `onDelete:`), never an `ON UPDATE`'s.
 fn deletes(code: &str, rule: &str) -> bool {
-    let rule = plain(rule);
+    let rule = plain(rule).trim_start_matches(':').to_string();
     !rule.is_empty()
         && ["on delete", "on_delete", "ondelete"].iter().any(|clause| {
             code.match_indices(clause).any(|(at, _)| {
-                let after: String = code[at + clause.len()..]
-                    .chars()
-                    .take(rule.len() + 6)
+                // The whole action: its words up to a comma, a bracket or
+                // the next clause (SET NULL, not NULL).
+                let rest = code[at + clause.len()..].trim_start_matches([' ', ':', '=', '>']);
+                let rest = rest
+                    .split([',', ')', ']', '}', ';'])
+                    .next()
+                    .unwrap_or_default();
+                let action: Vec<&str> = rest
+                    .split_whitespace()
+                    .take_while(|w| *w != "on")
+                    .map(|w| w.trim_matches([':', '"', '\'']))
                     .collect();
-                holds_name(&after, &rule)
+                action.join(" ") == rule
             })
         })
 }
@@ -444,17 +490,16 @@ pub fn read(
                                 Value::String(_) => text(Some(k)),
                                 _ => return None,
                             };
-                            let has = |p: &str| !code.is_empty() && spaced(p).contains(&code);
+                            let has = |p: &str| said(&spaced(p), &code);
                             states(pieces, &name, &has).then_some(code)
                         })
                         .collect(),
                     _ => Vec::new(),
                 };
                 let kind = text(c.get("type"));
-                let typed = |p: &str| holds_name(&plain(p), &plain(&kind));
                 columns.push(Column {
                     state: cstate,
-                    kind: (!kind.is_empty() && states(pieces, &name, &typed)).then_some(kind),
+                    kind: typed(pieces, &name, &kind).then_some(kind),
                     constraints: (!constraints.is_empty()).then_some(constraints),
                     why: text(c.get("why")),
                     name,
@@ -480,7 +525,7 @@ pub fn read(
                     .any(|w| code.contains(w));
                 indexes.push(Index {
                     columns,
-                    unique: code.contains("unique") && !not_unique,
+                    unique: holds_name(&code, "unique") && !not_unique,
                     why: text(i.get("why")),
                 });
             }
@@ -500,11 +545,21 @@ pub fn read(
                     continue;
                 }
                 let in_code = |s: &str| holds_name(&code, &plain(s));
+                // The source's clause before REFERENCES, the target's after
+                // it (Prisma's @relation names its table before).
+                let (source, target) = match code.find("referenc") {
+                    Some(at) if !code.contains("@relation") => code.split_at(at),
+                    _ => (code.as_str(), code.as_str()),
+                };
+                let keyed = |columns: &[String]| {
+                    keyed(source, columns)
+                        || (!source.contains(['(', '[']) && keyed(&code, columns))
+                };
                 let constraint = Some(text(r.get("name"))).filter(|n| in_code(n));
                 // Its key whole and in order; a dropped one the hunks name
                 // only by its constraint shows none.
                 let mut columns = list(r.get("columns"));
-                if !keyed(&code, &columns) {
+                if !keyed(&columns) {
                     if removed && constraint.is_some() {
                         columns = Vec::new();
                     } else {
@@ -514,7 +569,7 @@ pub fn read(
                 let on_delete = text(r.get("on_delete"));
                 references.push(Reference {
                     columns,
-                    table: Some(text(r.get("table"))).filter(|t| in_code(t)),
+                    table: Some(text(r.get("table"))).filter(|t| holds_name(target, &plain(t))),
                     on_delete: deletes(&code, &on_delete).then_some(on_delete),
                     removed,
                     name: constraint,
@@ -620,6 +675,17 @@ pub fn reference_line(from: &str, r: &Reference, added: &HashSet<String>) -> Str
     format!("{removed}{from} ({cols}) → {to}, {on}{named}")
 }
 
+/// A type or constraints as a Markdown code span, so their literals stay
+/// as written (`DEFAULT '**pending**'`), its pipes escaped for the table.
+fn code_span(text: &str) -> String {
+    let ticks = if text.contains('`') { "`` " } else { "`" };
+    let close: String = ticks.chars().rev().collect();
+    format!(
+        "{ticks}{}{close}",
+        text.replace('|', "\\|").replace('\n', " ")
+    )
+}
+
 /// Text for Markdown as written: a backslash before what Markdown would
 /// read as markup (a pipe ending a cell, the angle brackets of a tag, as
 /// in ARRAY<STRING>), its line breaks spaces.
@@ -659,8 +725,8 @@ pub fn markdown(entities: &[Entity], added: &HashSet<String>) -> Vec<String> {
                 "| {} `{}` | {} | {} | {} |",
                 c.state.mark(),
                 c.name.replace('|', "\\|"),
-                literal(c.kind.as_deref().unwrap_or(NOT_SHOWN)),
-                literal(&constraints_of(e, c).unwrap_or_else(|| NOT_SHOWN.into())),
+                c.kind.as_deref().map_or(NOT_SHOWN.into(), code_span),
+                constraints_of(e, c).map_or(NOT_SHOWN.into(), |k| code_span(&k)),
                 literal(if c.why.is_empty() { NO_REASON } else { &c.why }),
             ));
         }
@@ -725,6 +791,65 @@ pub struct Layout {
     pub boxes: Vec<Box_>,
     pub arrows: Vec<Arrow>,
     pub rows: usize,
+}
+
+/// `entities`' references whose table is known, in groups of tables joined
+/// by them, each group its entities with only its references, so each is
+/// drawn, or listed, on its own.
+pub fn groups(entities: &[Entity]) -> Vec<Vec<Entity>> {
+    let mut tables: Vec<String> = Vec::new();
+    let mut at = |name: &str| match tables.iter().position(|x| x == name) {
+        Some(i) => i,
+        None => {
+            tables.push(name.to_string());
+            tables.len() - 1
+        }
+    };
+    let joins: Vec<(usize, usize)> = entities
+        .iter()
+        .flat_map(|e| e.references.iter().map(move |r| (e, r)))
+        .filter_map(|(e, r)| Some((at(&e.name), at(r.table.as_deref()?))))
+        .collect();
+    let mut group: Vec<usize> = (0..tables.len()).collect();
+    fn root(group: &mut [usize], t: usize) -> usize {
+        if group[t] != t {
+            group[t] = root(group, group[t]);
+        }
+        group[t]
+    }
+    for &(f, t) in &joins {
+        let (rf, rt) = (root(&mut group, f), root(&mut group, t));
+        group[rf.max(rt)] = rf.min(rt);
+    }
+    let of: Vec<usize> = (0..tables.len()).map(|t| root(&mut group, t)).collect();
+    let mut firsts: Vec<usize> = Vec::new();
+    for &g in &of {
+        if !firsts.contains(&g) {
+            firsts.push(g);
+        }
+    }
+    let group_of = |name: &str| tables.iter().position(|x| x == name).map(|i| of[i]);
+    firsts
+        .iter()
+        .map(|&g| {
+            entities
+                .iter()
+                .filter(|e| group_of(&e.name) == Some(g))
+                .filter_map(|e| {
+                    let references: Vec<Reference> = e
+                        .references
+                        .iter()
+                        .filter(|r| r.table.is_some())
+                        .cloned()
+                        .collect();
+                    (!references.is_empty()).then(|| Entity {
+                        references,
+                        ..e.clone()
+                    })
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// The figure of `entities`' references whose table is known; `None` when

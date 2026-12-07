@@ -214,19 +214,12 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
         }
         only(exact.get(id)).filter(|shown| only(matched_by.get(shown)).as_deref() == Some(id))
     };
-    // A shown hunk's lines, each with its mark.
+    // A shown hunk's lines, each with its mark, led by its header's.
     let lines_of = |id: &str| -> Option<String> {
         let (path, hunk) = hunks
             .iter()
             .find_map(|(path, list)| list.iter().find(|h| h.id == id).map(|h| (path, h)))?;
-        let text = files.get(path)?;
-        Some(
-            story::hunk_lines(text, hunk)
-                .into_iter()
-                .map(|(mark, line, ..)| format!("{mark}{line}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
+        Some(story::marked_lines(files.get(path)?, hunk))
     };
     let mut chapters: Vec<Chapter> = told
         .chapters

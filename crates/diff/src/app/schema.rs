@@ -11,8 +11,9 @@
 //! and arrows (reading.rs's `figure_rows`) laid out by schema.rs's
 //! `layout`: a box per table, one no chapter's schema adds dim and marked
 //! existing, a dropped one red, an arrow per reference with its columns
-//! and on-delete rule, a removed one red. Where it doesn't lay out or fit,
-//! the references are listed instead, as the Markdown copy lists them.
+//! and on-delete rule, a removed one red, each group of tables joined by
+//! references a figure of its own. Where one doesn't lay out or fit, its
+//! references are listed instead, as the Markdown copy lists them.
 
 use std::collections::HashSet;
 
@@ -326,34 +327,50 @@ fn references_rows(
         })
         .collect()
     };
-    if let Some(mut rows) = figure(entities, added, cols, theme) {
-        for e in entities {
-            for r in e.references.iter().filter(|r| r.table.is_none()) {
-                rows.extend(line(&e.name, r));
-            }
-        }
-        return rows;
-    }
-    entities
-        .iter()
-        .flat_map(|e| e.references.iter().flat_map(|r| line(&e.name, r)))
-        .collect()
-}
-
-/// The references as boxes and arrows, `None` where they don't lay out
-/// or are wider than `cols`.
-fn figure(
-    entities: &[Entity],
-    added: &HashSet<String>,
-    cols: usize,
-    theme: &Theme,
-) -> Option<Vec<Vec<Span<'static>>>> {
-    let layout = schema::layout(entities)?;
     let dropped: HashSet<&str> = entities
         .iter()
         .filter(|e| e.state == State::Dropped)
         .map(|e| e.name.as_str())
         .collect();
+    // Each group of tables joined by references a figure of its own, or
+    // listed where it doesn't lay out or fit; then what points at a table
+    // no hunk shows.
+    let mut rows: Vec<Vec<Span<'static>>> = Vec::new();
+    for (i, group) in schema::groups(entities).iter().enumerate() {
+        match figure(group, &dropped, added, cols, theme) {
+            Some(drawn) => {
+                if i > 0 {
+                    rows.push(Vec::new());
+                }
+                rows.extend(drawn);
+            }
+            None => {
+                for e in group {
+                    for r in &e.references {
+                        rows.extend(line(&e.name, r));
+                    }
+                }
+            }
+        }
+    }
+    for e in entities {
+        for r in e.references.iter().filter(|r| r.table.is_none()) {
+            rows.extend(line(&e.name, r));
+        }
+    }
+    rows
+}
+
+/// The references as boxes and arrows, `None` where they don't lay out
+/// or are wider than `cols`. `dropped` names the tables the change drops.
+fn figure(
+    entities: &[Entity],
+    dropped: &HashSet<&str>,
+    added: &HashSet<String>,
+    cols: usize,
+    theme: &Theme,
+) -> Option<Vec<Vec<Span<'static>>>> {
+    let layout = schema::layout(entities)?;
     let kind = |table: &str| -> (&'static str, Tone) {
         if dropped.contains(table) {
             ("dropped", Tone::Failed)
