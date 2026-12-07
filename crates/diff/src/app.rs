@@ -1548,6 +1548,9 @@ impl App {
         }
         tell::forget(&key);
         self.retelling = true;
+        // A new telling: an order asked when the last one failed is asked
+        // again only if this one fails too, not on a refresh meanwhile.
+        self.asked_order = false;
         self.reader = Reader::default();
         self.show_story(None);
         self.lines.clear();
