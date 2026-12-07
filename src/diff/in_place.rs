@@ -126,7 +126,6 @@ const VIEW_MARKS: &[&str] = &[
     crate::views::serve::CHECKS_VIEW,
     // Mission control's logs read beside the pane.
     crate::views::again::CI_LOG,
-    "@landing_output",
 ];
 
 /// What is beside a narrow lone pane that `clear_beside` would close: the
@@ -340,7 +339,7 @@ impl Server {
             return false;
         };
         let own = slot.pane.pid().and_then(crate::mux::procinfo::command_of);
-        crate::agent::sessions::named_like_claude(&slot.pane)
+        self.runs_claude(pane)
             || own.is_some_and(|command| {
                 crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
                     || crate::agent::sessions::is_claude_name(&command, || {
