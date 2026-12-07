@@ -700,6 +700,21 @@ pub fn board(
             rows_of.drain(2..2 + skip.min(rows_of.len() - 2));
         }
         right.extend(rows_of);
+        // C-d and C-u page the table by its rows, a row a key, those
+        // scrolled past included.
+        use crate::mission::page::{Paged, Stop, mark};
+        let y = top + head;
+        hits.push(mark(
+            y,
+            Paged::Rows {
+                panel: false,
+                rows: fits as u16,
+            },
+        ));
+        for (k, r) in groups[g].rows.iter().enumerate() {
+            let (stop, row) = (Stop::Row(*r as isize), k as i32 - skip as i32);
+            hits.push(mark(y, Paged::Stop { stop, row }));
+        }
     }
     let left = panel(&groups, front, panel_w, m, theme);
     for i in 0..room {

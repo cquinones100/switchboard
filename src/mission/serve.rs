@@ -4053,6 +4053,10 @@ impl Server {
     pub(crate) fn set_reminder(&mut self, client: ClientId, tab: TabId, at: i64, note: &str) {
         let name = self.remind_name(tab).unwrap_or_default();
         self.write_reminder(tab, Some((at, note)));
+        // The reminder set again shows from its top.
+        if let Some(m) = self.mission_mut(client) {
+            m.side = None;
+        }
         self.mission_note(
             client,
             format!("Reminder set for {name}, {}.", remind::said(at)),
@@ -4554,7 +4558,15 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
             m.hover = None;
             // A click in one of the view's panes gives it the focus, as
             // `C-w` and a direction do.
+            // A row drawn in the pane beside (a reminder in the Reminders
+            // detail) gives that pane the focus.
+            let in_side = m.hits.iter().any(|h| {
+                matches!(h.spot, Spot::Side(_))
+                    && h.y == mouse.row
+                    && (h.x0..=h.x1).contains(&mouse.col)
+            });
             let pane = match spot {
+                Spot::Index(_) if in_side => Some(Pane::Beside),
                 // A picture may be the list's thumbnail or the thread's, so
                 // it leaves the focus where it is.
                 Spot::Side(_) | Spot::PaneBar { .. } => Some(Pane::Beside),
