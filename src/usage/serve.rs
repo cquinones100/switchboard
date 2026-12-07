@@ -1194,10 +1194,13 @@ impl Usage {
         keys.into_iter().collect()
     }
 
-    /// The commands with no key of their own, by `@palette <action>`.
+    /// The commands picked in the palette, by `@palette <action>`: those
+    /// with no key of their own, and the root keys' too, so picks counted
+    /// before a command was given a default key keep their words.
     fn usage_palette_notes() -> IndexMap<String, String> {
         Action::palette_only()
             .into_iter()
+            .chain(crate::mux::keys::Bindings::default().root.into_values())
             .map(|a| (format!("@palette {}", a.name()), a.about()))
             .collect()
     }

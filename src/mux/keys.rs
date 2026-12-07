@@ -3,7 +3,7 @@
 //! zooming, resizing), its Claude keys (M-a to what needs you, M-A to the
 //! next idle tab, M-c to the tab's Claude, M-y to copy its latest reply,
 //! M-f to pin a tab), M-h for the tab's history (new,
-//! src/history), M-s into the sidebar and the views'
+//! src/history), M-s into the sidebar, M-S to turn it on or off, and the views'
 //! (M-v, M-i, M-r, M-l, M-S-f, M-u, src/views), M-d (src/diff) and Notes'
 //! M-N and M-e (src/notes/serve.rs), C-w, M-R and M-O (src/extras), under the
 //! same keys, with the prefix `M-b` for the rest;
@@ -824,7 +824,6 @@ impl Action {
             Action::ResetTips,
             Action::ChoosePicture,
             Action::ToggleTheme,
-            Action::ToggleSidebar,
             Action::WorkOnTask,
             Action::WorkOnPr,
             Action::ReviewPr,
@@ -919,6 +918,7 @@ impl Default for Bindings {
         bind("M-f", TogglePin);
         bind("M-p", Palette);
         bind("M-s", FocusSidebar);
+        bind("M-S", ToggleSidebar);
         bind("M-Space", MissionControl);
         bind("M-j", FindTab);
         bind("M-o", ReviveWorktree);
@@ -1151,6 +1151,14 @@ mod tests {
         assert_eq!(pressed, Action::ReopenLastTab);
         assert!(Action::palette_only().contains(&Action::TabTitle));
         assert!(!b.root.values().any(|a| *a == Action::TabTitle));
+    }
+
+    #[test]
+    fn alt_shift_s_turns_the_sidebar_on_or_off() {
+        let b = Bindings::default();
+        assert_eq!(b.root.get(&key("M-S")), Some(&Action::ToggleSidebar));
+        assert_eq!(b.root.get(&key("M-s")), Some(&Action::FocusSidebar));
+        assert!(!Action::palette_only().contains(&Action::ToggleSidebar));
     }
 
     #[test]
