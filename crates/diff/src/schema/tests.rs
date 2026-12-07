@@ -641,3 +641,81 @@ fn an_inline_reference_keeps_its_source_column_and_target_table_apart() {
         [(vec!["buyer_id".to_string()], None, Some("SET NULL"))]
     );
 }
+
+#[test]
+fn common_declarations_keep_their_facts() {
+    let sql = "ALTER TABLE orders ADD COLUMN external_reference_id bigint REFERENCES external_references(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED";
+    let prisma = "buyer User @relation(fields: [buyerId], references: [id], onDelete: Cascade)";
+    let django = "owner = models.ForeignKey(User, on_delete=models.CASCADE)";
+    let hunk = format!(
+        " model orders\n+{sql};\n+  {prisma}\n+  {django}\n+ALTER TABLE orders ALTER COLUMN amount TYPE bigint;\n+  api_key text,\n+  buyer bigint REFERENCES customers(id)"
+    );
+    let e = read_one(
+        &hunk,
+        json!([{"name": "orders", "hunks": ["h"],
+        "columns": [{"name": "amount", "type": "bigint"}],
+        "indexes": [{"columns": ["api_key"], "code": "api_key text"}],
+        "references": [
+            {"columns": ["external_reference_id"], "table": "external_references", "on_delete": "CASCADE", "code": sql},
+            {"columns": ["id"], "table": "User", "code": prisma},
+            {"columns": ["buyerId"], "table": "User", "on_delete": "Cascade", "code": prisma},
+            {"columns": ["owner"], "table": "User", "on_delete": "models.CASCADE", "code": django},
+            {"columns": ["buyer_id"], "table": "customers", "code": "buyer bigint REFERENCES customers(id)"}
+        ]}]),
+    );
+    assert_eq!(e[0].columns[0].kind.as_deref(), Some("bigint"));
+    assert!(
+        e[0].indexes.is_empty(),
+        "a column named api_key is no index"
+    );
+    let refs: Vec<(String, Option<&str>, Option<&str>)> = e[0]
+        .references
+        .iter()
+        .map(|r| {
+            (
+                r.columns.join(","),
+                r.table.as_deref(),
+                r.on_delete.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        refs,
+        [
+            (
+                "external_reference_id".into(),
+                Some("external_references"),
+                Some("CASCADE")
+            ),
+            ("buyerId".into(), Some("User"), Some("Cascade")),
+            ("owner".into(), Some("User"), Some("models.CASCADE")),
+        ]
+    );
+}
+
+#[test]
+fn a_table_pointing_at_none_sits_beside_what_points_at_it() {
+    let entities = vec![
+        entity(
+            "orders",
+            vec![
+                reference(&["customer_id"], "customers"),
+                reference(&["warehouse_id"], "warehouses"),
+            ],
+        ),
+        entity("customers", vec![reference(&["region_id"], "regions")]),
+    ];
+    assert!(layout(&entities).is_some());
+}
+
+#[test]
+fn a_removed_declaration_reads_whole_on_its_own_side() {
+    let hunk = "-  FOREIGN KEY (buyer_id)\n+  FOREIGN KEY (account_id)\n   REFERENCES users(id)";
+    let e = read_one(
+        &format!(" CREATE TABLE orders (\n{hunk}"),
+        json!([{"name": "orders", "hunks": ["h"], "references": [
+            {"columns": ["buyer_id"], "table": "users", "change": "dropped", "code": "FOREIGN KEY (buyer_id) REFERENCES users(id)"}
+        ]}]),
+    );
+    assert_eq!(e[0].references.len(), 1);
+}

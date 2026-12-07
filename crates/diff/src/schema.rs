@@ -219,6 +219,17 @@ impl Side {
         Side { lines, whole }
     }
 
+    /// Both sides of `hunks`, each whole: what they removed (context and
+    /// removed lines) and what they leave, so a declaration spanning a
+    /// changed line and a kept one reads whole on its own side.
+    fn either(hunks: &[String]) -> Side {
+        let (old, new) = (Side::of(hunks, &[' ', '-']), Side::of(hunks, &[' ', '+']));
+        Side {
+            lines: old.lines.into_iter().chain(new.lines).collect(),
+            whole: format!("{}\n{}", old.whole, new.whole),
+        }
+    }
+
     /// Whether it holds `s`, case aside.
     fn holds(&self, s: &str) -> bool {
         !s.trim().is_empty() && plain(&self.whole).contains(&plain(s))
@@ -295,6 +306,11 @@ fn typed(pieces: &[String], column: &str, kind: &str) -> bool {
                 return false;
             };
             let after = p[at + column.len()..].trim_start_matches(marks);
+            // ALTER COLUMN amount TYPE bigint, SET DATA TYPE bigint.
+            let after = ["set data type ", "type "]
+                .iter()
+                .find_map(|w| after.strip_prefix(w))
+                .unwrap_or(after);
             let before = p[..at].trim_end_matches(marks);
             let next = after.split_whitespace().next().unwrap_or_default();
             let last = before.split_whitespace().last().unwrap_or_default();
@@ -363,8 +379,9 @@ fn key_of(code: &str, first: &str) -> Option<Vec<String>> {
 
 /// Whether the declaration `code` (made plain) gives `columns` as its key,
 /// whole and in order: as the brackets holding the first, else each named
-/// in turn (or, for Rails' `t.references :event`, by its name less `_id`).
-fn keyed(code: &str, columns: &[String]) -> bool {
+/// in turn (or, for Rails' `t.references :event` where `stem`, by its
+/// name less `_id`).
+fn keyed(code: &str, columns: &[String], stem: bool) -> bool {
     let columns: Vec<String> = columns.iter().map(|c| plain(c)).collect();
     let Some(first) = columns.first() else {
         return false;
@@ -372,7 +389,9 @@ fn keyed(code: &str, columns: &[String]) -> bool {
     if let Some(key) = key_of(code, first) {
         return key == columns;
     }
-    let at = |c: &str| name_at(code, c).or_else(|| name_at(code, c.strip_suffix("_id")?));
+    let at = |c: &str| {
+        name_at(code, c).or_else(|| name_at(code, c.strip_suffix("_id").filter(|_| stem)?))
+    };
     let places: Option<Vec<usize>> = columns.iter().map(|c| at(c)).collect();
     places.is_some_and(|p| p.windows(2).all(|w| w[0] < w[1]))
 }
@@ -408,7 +427,7 @@ fn deletes(code: &str, rule: &str) -> bool {
                     .map_or(rest.len(), |(i, _)| i);
                 let action: Vec<&str> = rest[..end]
                     .split_whitespace()
-                    .take_while(|w| *w != "on")
+                    .take_while(|w| !["on", "deferrable", "not", "initially", "match"].contains(w))
                     .map(|w| w.trim_matches([':', '"', '\'']))
                     .collect();
                 let action = action.join(" ");
@@ -474,7 +493,7 @@ pub fn read(
         // leaves, a dropped one against either, since a migration drops
         // with a line it adds.
         let new = Side::of(&texts, &[' ', '+']);
-        let both = Side::of(&texts, &[' ', '+', '-']);
+        let both = Side::either(&texts);
         let side = |s: State| if s == State::Dropped { &both } else { &new };
         let state = State::read(e.get("change"));
         let given: Vec<String> = match e.get("columns") {
@@ -531,8 +550,11 @@ pub fn read(
                 // Its declaration, an index's (add_index, UNIQUE, KEY) with
                 // its whole key in order.
                 let declared = new.holds(&raw)
-                    && ["index", "unique", "key"].iter().any(|w| code.contains(w))
-                    && keyed(&code, &columns);
+                    && (["index", "unique", "key"]
+                        .iter()
+                        .any(|w| holds_name(&code, w))
+                        || code.contains("add_index"))
+                    && keyed(&code, &columns, false);
                 if !declared {
                     continue;
                 }
@@ -563,23 +585,37 @@ pub fn read(
                 let in_code = |s: &str| holds_name(&code, &plain(s));
                 // The source's clause before REFERENCES, the target's after
                 // it (Prisma's @relation names its table before).
-                let (source, target) = match code.find("referenc") {
-                    Some(at) if !code.contains("@relation") => code.split_at(at),
-                    _ => (code.as_str(), code.as_str()),
+                // The keyword, not a name holding it (external_reference_id).
+                let keyword = code.match_indices("referenc").find(|(at, _)| {
+                    !code[..*at]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                });
+                let (source, target) = match keyword {
+                    Some((at, _)) => code.split_at(at),
+                    None => (code.as_str(), code.as_str()),
                 };
+                // Prisma's @relation and Django's ForeignKey(User, ...) name
+                // their table where no REFERENCES follows.
+                let named_before = code.contains("@relation")
+                    || ["foreignkey(", "onetoonefield(", "manytomanyfield("]
+                        .iter()
+                        .any(|w| code.contains(w));
                 // Rails' t.references and belongs_to name the column after
                 // the word; elsewhere it comes before.
                 let rails = code.contains("references :") || code.contains("belongs_to");
-                let keyed =
-                    |columns: &[String]| keyed(source, columns) || (rails && keyed(&code, columns));
+                let keyed = |columns: &[String]| {
+                    keyed(source, columns, false) || (rails && keyed(&code, columns, true))
+                };
                 // The target's table outside its brackets, not a column of
                 // it (customers, not id, in REFERENCES customers(id)).
                 let mut depth = 0;
-                let target: String = target
+                let target: String = if named_before { code.as_str() } else { target }
                     .chars()
                     .filter(|c| {
                         match c {
-                            '(' | '[' => depth += 1,
+                            '(' | '[' if !named_before => depth += 1,
                             ')' | ']' => {
                                 depth -= 1;
                                 return false;
@@ -939,7 +975,23 @@ pub fn layout(entities: &[Entity]) -> Option<Layout> {
     for t in 0..tables.len() {
         depth_of(t, &edges, &mut depth, &mut vec![false; tables.len()])?;
     }
-    let depth: Vec<usize> = depth.into_iter().map(Option::unwrap_or_default).collect();
+    let mut depth: Vec<usize> = depth.into_iter().map(Option::unwrap_or_default).collect();
+    // A table pointing at none sits right beside what points at it, when
+    // all of that is one column (warehouses beside customers, both what
+    // orders points at, not under regions).
+    for t in 0..tables.len() {
+        let from: Vec<usize> = edges
+            .iter()
+            .filter(|e| e.1 == t)
+            .map(|e| depth[e.0])
+            .collect();
+        if !edges.iter().any(|e| e.0 == t)
+            && let Some(&d) = from.first()
+            && from.iter().all(|&x| x == d)
+        {
+            depth[t] = d - 1;
+        }
+    }
     let deepest = *depth.iter().max().unwrap_or(&0);
     // An arrow only between neighboring columns.
     if edges.iter().any(|&(f, t)| depth[f] != depth[t] + 1) {
