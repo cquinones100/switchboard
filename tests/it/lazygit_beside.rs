@@ -150,19 +150,6 @@ mod beside {
     fn lazygit_and_the_pr_view_take_each_others_place_beside_a_narrow_lone_pane() {
         let github = github();
         let (server, mut client, _work, first) = at_work(&github, |s| s.dir.path().join("widgets"));
-        let settings = |more: Value| {
-            let mut all = json!({"notifications": false, "tips": false, "linear": false,
-                "photos": false, "lone_pane_width": "80"});
-            all.as_object_mut()
-                .unwrap()
-                .extend(more.as_object().unwrap().clone());
-            common::write_settings(&server.home, all);
-        };
-        let sidebar = |server: &TestServer| {
-            server.list()["sessions"][0]["sidebar"]["columns"]
-                .as_u64()
-                .unwrap_or(0)
-        };
 
         pr_beside(&server, &mut client);
         server.ok(&["press", "lazygit"]);
@@ -216,19 +203,21 @@ mod beside {
         let ticket = shown[1]["id"].as_str().unwrap().to_string();
 
         // Two views stacked beside the pane, the PR view over the ticket,
-        // made with views beside a narrow pane off (the sidebar shown, to
-        // know the settings were read).
-        settings(json!({"views_beside_narrow_pane": false, "sidebar": true}));
-        wait_panes(&server, "the settings read", |_| sidebar(&server) > 0);
+        // made with the ticket zoomed, which leaves the side panel alone.
         server.ok(&["select-pane", "-t", &ticket]);
+        server.ok(&["press", "zoom"]);
         client.send(b"\x1bv");
         wait_panes(&server, "the PR view over the ticket", |p| {
             p.len() == 2
                 && p[1]["options"]["@pr_view"] == "1"
                 && p[1]["options"]["@parked_pane"] == ticket.as_str()
         });
-        settings(json!({"sidebar": false}));
-        wait_panes(&server, "the settings read", |_| sidebar(&server) == 0);
+        if server.list()["sessions"][0]["tabs"][0]["zoomed"] == true {
+            server.ok(&["press", "zoom"]);
+        }
+        wait_panes(&server, "zoomed out", |_| {
+            server.list()["sessions"][0]["tabs"][0]["zoomed"] != true
+        });
 
         // lazygit replaces both, the ticket not brought back.
         server.ok(&["press", "lazygit"]);

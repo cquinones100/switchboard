@@ -1362,7 +1362,7 @@ fn m_d_and_m_e_take_the_side_panel_from_each_other_beside_a_narrow_lone_pane() {
     common::write_settings(
         &server.home,
         json!({"notifications": false, "tips": false, "github": false, "linear": false,
-            "lone_pane_width": "80", "ask_tab_note": false}),
+            "lone_pane_width": "80"}),
     );
     stand_in_claude(&server.home);
     let work = repository(server.dir.path());
@@ -1376,7 +1376,8 @@ fn m_d_and_m_e_take_the_side_panel_from_each_other_beside_a_narrow_lone_pane() {
         now[0]["cwd"].as_str().is_some_and(|d| d.ends_with("work")) && now[0]["cols"] == 80
     });
 
-    // M-e: Notes beside the pane, in your home.
+    // M-e: Notes beside the pane, in your home, with nothing asked.
+    server.ok(&["set", "@tab_note_asked", "1"]);
     client.send(b"\x1be");
     wait_until("Notes beside", || {
         let now = panes(&server);

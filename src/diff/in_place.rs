@@ -40,7 +40,7 @@
 //! when the diff or lazygit had narrowed it;
 //! Notes, a split rather than a tool, takes the same width (`keep_width`).
 //! `beside` decides first, changing nothing: only views count (a mark, or a
-//! tool's `@in_place`, while the pane runs no bare shell or Claude), beside
+//! tool's `@in_place` still running the process it started with), beside
 //! one work pane running Claude or a shell, and a view standing in for a
 //! split of yours leaves everything as it is, so a refusal closes nothing.
 
@@ -348,8 +348,8 @@ impl Server {
             })
     }
 
-    /// What `clear_beside` would keep and close, changing nothing: with
-    /// Settings' `views_beside_narrow_pane` on, a tab of one work pane
+    /// What `clear_beside` would keep and close, changing nothing: a tab of
+    /// one work pane
     /// (`runs_work`) at its left, full height, and views beside it
     /// (`runs_view`), each standing in for the pane, for nothing, or for
     /// another view (parked behind it, closed too, after it); and at least
