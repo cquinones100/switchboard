@@ -4293,6 +4293,10 @@ fn back_passes_over_a_view_turned_off_since() {
     });
     server.ok(&["press", "mission-notifications"]);
     client.wait_text("No notifications");
+    // In front long enough to count as visited, so the trail holds it.
+    std::thread::sleep(
+        switchboard::agent::SEEN_DELAY * common::patience() + std::time::Duration::from_millis(500),
+    );
     client.type_text(&format!("{ALT}2"));
     client.wait_for("mission control closed", closed);
     wait_list(&server, "the second tab in front", |l| {

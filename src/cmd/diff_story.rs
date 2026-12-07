@@ -72,7 +72,8 @@ pub fn main(args: Vec<String>) -> ExitCode {
                 println!(
                     "Usage: switchboard diff-story [--path | --html [--cols <n>]] [dir]\n\
                      Prints the story M-d tells of the branch's change, as Markdown; --path prints its file;\n\
-                     --html prints M-d's Story view as one HTML page, <n> columns wide (170 unless said)."
+                     --html prints M-d's Story view as one HTML page, <n> columns wide (170 unless said);\n\
+                     both are of the committed change alone, with no edit not yet committed."
                 );
                 return ExitCode::SUCCESS;
             }

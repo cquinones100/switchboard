@@ -1279,6 +1279,15 @@ impl App {
         let held_by_merge = self.told.is_none()
             && matches!(&self.telling, Telling::Untold(why) if why == tell::CONFLICT);
         if self.story_key.as_deref() == Some(key.as_str()) && !held_by_merge {
+            // A story still being told when the story was turned off since
+            // ends untold, as ask_story would have it.
+            crate::host::reread_settings();
+            if self.telling == Telling::Waiting && !settings::is_on("diff_story") {
+                self.teller.stop();
+                self.teller = Teller::default();
+                self.telling = Telling::Untold("it is off in Settings".into());
+                self.cover = None;
+            }
             let told = self.told.clone();
             self.show_story(told);
             // Haiku's order of the files listed now, when it was asked for
