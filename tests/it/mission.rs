@@ -2229,9 +2229,12 @@ fn c_d_scrolls_the_slack_thread_in_the_lists_place() {
     client.wait_text("$");
     open(&mut client);
     client.type_text("vslack\r");
-    client.wait_text("an answer");
+    // The thread, once loaded, shows its replies in the list's place.
+    client.wait_text("61 replies");
     client.type_text("i");
-    client.wait_text("my first question");
+    client.wait_for("the thread in the list's place", |s| {
+        replies_shown(s).first() == Some(&1)
+    });
     client.type_text("\x04");
     client.wait_for("the thread scrolled", |s| {
         !s.join("\n").contains("my first question")
