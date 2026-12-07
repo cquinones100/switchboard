@@ -1044,7 +1044,7 @@ switchboard view +42 src/main.rs        # page any file as plain text from line 
 switchboard code src/main.rs:42         # read a code file with Vim's keys and its colors, from line 42
 switchboard behavior-map show [dir]     # the behavior map of the task in dir, beside the pane
 switchboard behavior-map path [--pr <n>] [dir]  # where its history is
-switchboard behavior-map event [--pr <n>] [dir] < event.json  # record an event, refused unless valid
+switchboard behavior-map event [--pr <n>] [dir] --json '<event>'  # record an event (or from stdin), refused unless valid
 switchboard pr-view [dir]               # the branch's PR description
 switchboard pr-view --checks [dir]      # the PR's failing checks (the branch's, with no PR), as the PR view's menu shows them
 switchboard ticket-view [dir | ABC-123] # a ticket, by ID or from a directory's branch

@@ -79,14 +79,20 @@ pub fn open(
         }
         return Ok(());
     }
-    let view = match ctx.take_side_panel(tab, "behavior-map", command.clone(), client) {
+    // Opened by Claude, it takes only an empty side panel, never closing a
+    // view you may be reading there.
+    let taken = match opening {
+        Opening::ByYou => ctx.take_side_panel(tab, "behavior-map", command.clone(), client),
+        Opening::Beside => None,
+    };
+    let view = match taken {
         Some(opened) => opened,
         None if opening == Opening::ByYou || ctx.side_panel_spare(tab) => {
             ctx.open_in_place(pane, "behavior-map", command, client)
         }
         None => {
             return Err(
-                "No room beside the pane for the behavior map: M-p's \"Show this tab's behavior map\" opens it in the pane's place".into(),
+                "No empty room beside the pane for the behavior map, which leaves a view there open: M-p's \"Show this tab's behavior map\" opens it in the pane's place".into(),
             );
         }
     }

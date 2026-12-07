@@ -153,7 +153,15 @@ impl Viewer {
     /// The history read again when its file changed (or another file is
     /// now the map's); whether it was.
     pub fn reload(&mut self) -> bool {
-        let file = history::folder(&self.dir, self.pr).join(HISTORY);
+        // While an earlier event is chosen, the history it is from stays,
+        // whichever is written to; once it has moved (into its PR's folder,
+        // whole), the newest is read again.
+        let newest = history::folder(&self.dir, self.pr).join(HISTORY);
+        let file = if self.in_history() && self.file.is_file() {
+            self.file.clone()
+        } else {
+            newest
+        };
         let seen = std::fs::metadata(&file)
             .ok()
             .map(|m| (m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
@@ -493,6 +501,17 @@ impl Viewer {
         // drawn.
         if !drawing && !self.in_history() {
             self.drawn = self.markdown.clone();
+        }
+        // Only the pictures shown or kept to show are held, so a long
+        // history never fills the memory the view's pictures may take.
+        if let Some(p) = &mut self.pictures {
+            let keep: HashSet<String> = [&self.markdown, &self.drawn]
+                .into_iter()
+                .flatten()
+                .flat_map(|(_, md)| md.wanted())
+                .map(|w| w.key())
+                .collect();
+            p.keep_only(&keep);
         }
         let laid = match (drawing, self.in_history()) {
             (false, _) => &self.markdown,

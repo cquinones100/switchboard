@@ -23,7 +23,7 @@ The map lives in Switchboard: you record each meaningful moment as an event with
 
 ## Recording an event
 
-Pipe one event, as JSON, to `switchboard behavior-map event [--pr <n>] [dir]`. It is checked before anything is written and stamped with the time and its number; one that isn't valid is refused with what was wrong and nothing is recorded, so fix it and send it again.
+Give one event, as JSON, to `switchboard behavior-map event [--pr <n>] [dir] --json '<event>'`. It is checked before anything is written and stamped with the time and its number; one that isn't valid is refused with what was wrong and nothing is recorded, so fix it and send it again.
 
 ```json
 {
@@ -54,12 +54,10 @@ Pipe one event, as JSON, to `switchboard behavior-map event [--pr <n>] [dir]`. I
 - `affected`: the ids of the behaviors it concerns (may be empty).
 - `map`: the whole map as it now stands, every time, never a change against the last one. `nodes` are behaviors, each with a short stable `id` (letters, digits, `-` or `_`, up to 32), a short `label`, a `status` (`untested`, `red`, `green`, `question`, `discovery`, `deferred`, `discarded`), and optionally a `group` from `groups`, `examples`, the `result` of the test last seen and the `reasons` for a revision, deferral or discard. `edges` relate behaviors (`from`, `to`, an optional `label`); `current` is the behavior being worked on, or `null`; `state` is `active`, `waiting` (on the user), `finished` or `stopped`.
 
-Write the JSON with a heredoc, so nothing in it is read by the shell:
+Pass the JSON on one line in single quotes, so nothing in it is read by the shell, writing an apostrophe in its text as `\u0027`; this form is the one Switchboard's permissions let run without asking:
 
 ```bash
-switchboard behavior-map event <<'EOF'
-{ ... }
-EOF
+switchboard behavior-map event --json '{"kind": "green", "summary": "...", "affected": ["B2"], "map": {...}}'
 ```
 
 Each event carries the whole map so any moment is drawn again exactly as it was: never put a behavior into an earlier event than the one where it was found, never backdate, and say so in a `summary` where something wasn't recorded.
@@ -82,7 +80,7 @@ The overview must show how behaviors relate, where work is happening and where u
 
 ## Start and resume
 
-- Read any existing history (`switchboard behavior-map path`) and `checkpoint.md` beside it before continuing, and reconcile them with the code, the evidence and the user's latest instructions: saved state is not necessarily current. Record a `resumed` event with the reconciled map.
+- Read any existing history (`switchboard behavior-map path`) and `checkpoint.md` beside it before continuing; when the path is in `prd-<n>/`, the task has PR `<n>`: pass `--pr <n>` to `event` and `path` from then on, so the events go on in that history, and reconcile them with the code, the evidence and the user's latest instructions: saved state is not necessarily current. Record a `resumed` event with the reconciled map.
 - Start with the intended outcome and just enough understanding to choose one useful behavior. Leave unexplored areas as a group or a `question` rather than enumerating hypothetical branches.
 
 ## Map the understanding

@@ -61,6 +61,7 @@ fn label(text: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .replace('"', "#quot;")
+        .replace('|', "#124;")
 }
 
 /// The map's flowchart, the behaviors in `changed` lit.
@@ -164,6 +165,20 @@ mod tests {
         // with each status's mark and the current one's ▶.
         assert!(drawn.contains("⬡ B3 · Behavior B3"), "{drawn}");
         assert!(drawn.contains("▶ ◆ B2"), "{drawn}");
+    }
+
+    #[test]
+    fn a_pipe_in_an_edge_label_keeps_the_edge_s_ends() {
+        let mut e = history::parse(&event("added", &[("B1", "red"), ("B2", "red")], None)).unwrap();
+        e.map.edges.push(history::Edge {
+            from: "B1".into(),
+            to: "B2".into(),
+            label: "read | write".into(),
+        });
+        let src = source(&e.map, &HashSet::new());
+        assert!(src.contains("B1 -->|\"read #124; write\"| B2"), "{src}");
+        let drawn = crate::views::mermaid::draw(&src, 120).expect("a flowchart");
+        assert!(drawn.contains("read | write"), "{drawn}");
     }
 
     #[test]

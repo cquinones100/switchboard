@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 pub const ROOT: &str = ".behaviour-map";
 /// The history's file in a map's folder.
 pub const HISTORY: &str = "history.jsonl";
+/// The most of a history read.
+const READ_MAX: u64 = 64 << 20;
 
 /// What happened at an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,9 +335,23 @@ fn no_links(path: &Path) -> Result<(), String> {
 /// Every event of the history at `file`, in order; a line that isn't one
 /// (cut short by a crash) is passed over.
 pub fn read(file: &Path) -> Vec<Recorded> {
-    let Ok(text) = fs::read_to_string(file) else {
+    // Never through a link, never anything but a file, and no more than
+    // `READ_MAX`, so a checkout can't hand the view something that never
+    // ends.
+    let Ok(f) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+    else {
         return Vec::new();
     };
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Vec::new();
+    }
+    let mut text = String::new();
+    if f.take(READ_MAX).read_to_string(&mut text).is_err() {
+        return Vec::new();
+    }
     text.lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect()
@@ -353,9 +369,16 @@ pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
         no_links(parent)?;
         if let Some(root) = parent.ancestors().find(|a| a.ends_with(ROOT)) {
             let ignore = root.join(".gitignore");
-            if fs::symlink_metadata(&ignore).is_err() {
-                crate::util::write_atomic(&ignore, "*\n")
-                    .map_err(|e| format!("{}: {e}", ignore.display()))?;
+            // Made only where nothing is, never through a link, and taken
+            // away when it couldn't be written whole.
+            if let Ok(mut made) = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&ignore)
+                && made.write_all(b"*\n").is_err()
+            {
+                let _ = fs::remove_file(&ignore);
             }
         }
     }
@@ -420,6 +443,12 @@ pub fn changed_at(history: &[Recorded], i: usize) -> (HashSet<String>, bool) {
             ids.insert(n.id.clone());
         }
     }
+    // Those taken out of the map changed too.
+    for n in before.map_or(&[][..], |b| &b.map.nodes[..]) {
+        if now.map.node(&n.id).is_none() {
+            ids.insert(n.id.clone());
+        }
+    }
     let outcome = before.is_some_and(|b| b.map.outcome != now.map.outcome);
     (ids, outcome)
 }
@@ -475,6 +504,44 @@ pub(crate) mod tests {
             "*\n"
         );
         assert!(!dir.join(ROOT).join("prd-7/.gitignore").exists());
+    }
+
+    #[test]
+    fn a_behavior_taken_out_changed_at_that_event() {
+        let h: Vec<Recorded> = [
+            event("added", &[("B1", "red"), ("B2", "red")], None),
+            event("discarded", &[("B1", "red")], None),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let e = parse(e).unwrap();
+            Recorded {
+                seq: i as u64 + 1,
+                at: 0,
+                kind: e.kind,
+                summary: e.summary,
+                affected: e.affected,
+                map: e.map,
+            }
+        })
+        .collect();
+        assert!(changed_at(&h, 1).0.contains("B2"));
+    }
+
+    #[test]
+    fn a_history_that_is_a_link_is_read_as_none() {
+        let dir = scratch("read-link");
+        let real = dir.join("real.jsonl");
+        append(
+            &real,
+            parse(&event("added", &[("B1", "red")], None)).unwrap(),
+            1,
+        )
+        .unwrap();
+        assert_eq!(read(&real).len(), 1);
+        std::os::unix::fs::symlink(&real, dir.join(HISTORY)).unwrap();
+        assert!(read(&dir.join(HISTORY)).is_empty());
     }
 
     #[test]

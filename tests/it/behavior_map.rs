@@ -77,6 +77,33 @@ fn event_refuses_a_line_that_is_no_event_and_leaves_the_history() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("isn't in the current folder"));
+    let out = server
+        .binary(&["behavior-map", "event", "../escape"])
+        .current_dir(&task)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "a folder made past .. is refused too"
+    );
+    assert!(!server.dir.path().join("escape").exists());
+    // The event as an argument.
+    let out = server
+        .binary(&[
+            "behavior-map",
+            "event",
+            "--json",
+            &event(&[("B1", "green")]),
+        ])
+        .current_dir(&task)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Recorded event 2"));
 
     let (_, out, _) = server.run_binary(&["behavior-map", "path", &task.to_string_lossy()]);
     assert_eq!(out.trim(), file.canonicalize().unwrap().to_string_lossy());

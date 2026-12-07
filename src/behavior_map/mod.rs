@@ -9,7 +9,7 @@
 //! Settings' `behavior_map`. New, with no tmux-version file behind it.
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::settings::{self, Key};
@@ -19,7 +19,8 @@ pub mod history;
 pub mod serve;
 pub mod view;
 
-const USAGE: &str = "Usage: switchboard behavior-map event [--pr <n>] [dir] < event.json
+const USAGE: &str =
+    "Usage: switchboard behavior-map event [--pr <n>] [dir] (--json '<event>' | < event.json)
        switchboard behavior-map show [dir]
        switchboard behavior-map path [--pr <n>] [dir]";
 
@@ -46,7 +47,27 @@ fn place(args: &[String]) -> Result<(PathBuf, Option<u64>), String> {
     }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let dir = dir.map_or(cwd.clone(), |d| cwd.join(d));
-    Ok((dir.canonicalize().unwrap_or(dir), pr))
+    Ok((resolved(&dir)?, pr))
+}
+
+/// `dir` with its links and `..` resolved: the real path of the part that
+/// is there, with the folders not made yet after it, which may not hold a
+/// `..`.
+fn resolved(dir: &Path) -> Result<PathBuf, String> {
+    let mut missing = Vec::new();
+    let mut at = dir;
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            return Ok(missing.iter().rev().fold(real, |p, name| p.join(name)));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name.to_os_string());
+                at = parent;
+            }
+            _ => return Err(format!("{} names no folder", dir.display())),
+        }
+    }
 }
 
 /// `switchboard behavior-map <event | show | path | view>`.
@@ -55,7 +76,22 @@ pub fn main(args: Vec<String>) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let (dir, pr) = match place(rest) {
+    // The event as an argument, which a permission can read, rather than
+    // from stdin.
+    let mut rest = rest.to_vec();
+    let json = match rest.iter().position(|a| a == "--json") {
+        Some(i) if i + 1 < rest.len() => {
+            let text = rest.remove(i + 1);
+            rest.remove(i);
+            Some(text)
+        }
+        Some(_) => {
+            eprintln!("switchboard behavior-map: --json takes the event\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        None => None,
+    };
+    let (dir, pr) = match place(&rest) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("switchboard behavior-map: {e}\n{USAGE}");
@@ -82,8 +118,10 @@ pub fn main(args: Vec<String>) -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let file = history::write_folder(&dir, pr).join(history::HISTORY);
-            let mut text = String::new();
-            if let Err(e) = std::io::stdin().read_to_string(&mut text) {
+            let mut text = json.clone().unwrap_or_default();
+            if json.is_none()
+                && let Err(e) = std::io::stdin().read_to_string(&mut text)
+            {
                 eprintln!("switchboard behavior-map: couldn't read the event: {e}");
                 return ExitCode::FAILURE;
             }
