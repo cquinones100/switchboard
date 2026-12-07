@@ -196,28 +196,28 @@ fn chosen(m: &Mission, panel: bool) -> Stop {
     }
 }
 
-/// The stops the board laid out, each by its first row (a CI PR's title
-/// before its facts line).
-fn laid(m: &Mission) -> BTreeMap<Stop, i32> {
+/// The stops the board laid out, each by its first row on the screen (a
+/// CI PR's title before its facts line), offscreen ones past its edges.
+fn laid(m: &Mission) -> BTreeMap<Stop, i64> {
     let mut laid = BTreeMap::new();
     for h in &m.hits {
         if let Spot::Paged(Paged::Stop { stop, row }) = h.spot {
+            let row = i64::from(h.y) + i64::from(row);
             laid.entry(stop)
-                .and_modify(|at: &mut i32| *at = (*at).min(row))
+                .and_modify(|at: &mut i64| *at = (*at).min(row))
                 .or_insert(row);
         }
     }
     laid
 }
 
-/// The row the chosen stop was laid out at, as the board said, else as its
-/// hit boxes were drawn; None when neither shows it.
+/// The screen row the chosen stop was laid out at, as the board said,
+/// else as its hit boxes were drawn (Usage's requests under its marked
+/// tabs); None when neither shows it.
 fn row_of(m: &Mission, panel: bool) -> Option<i64> {
     let stop = chosen(m, panel);
-    let mut laid = laid(m);
-    laid.retain(|k, _| matches!(k, Stop::Panel(_)) == panel);
-    if !laid.is_empty() {
-        return laid.get(&stop).map(|row| i64::from(*row));
+    if let Some(row) = laid(m).get(&stop) {
+        return Some(*row);
     }
     let spot = match stop {
         Stop::Row(at) => Spot::Index(at),
@@ -270,7 +270,7 @@ fn pitch(m: &Mission, panel: bool) -> usize {
         }
         firsts.into_values().map(i64::from).collect()
     } else {
-        laid.values().map(|row| i64::from(*row)).collect()
+        laid.into_values().collect()
     };
     let rows: Vec<i64> = rows.into_iter().collect();
     let mut gaps: Vec<i64> = rows.windows(2).map(|w| w[1] - w[0]).collect();

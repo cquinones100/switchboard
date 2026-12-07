@@ -695,12 +695,12 @@ fn chart_and_tabs(
         })
         .collect();
     // C-d and C-u page the tabs by their own rows, those scrolled past
-    // included, never by the chart's bars that choose one too.
+    // included, never by the chart's bars that choose one too; the rows
+    // under them (requests, sessions) by where they were drawn, over the
+    // whole board's height.
     {
         use crate::mission::page::{Paged, Stop, mark};
         let y = top + 1;
-        let rows = room_for as u16;
-        hits.push(mark(y, Paged::Rows { panel: false, rows }));
         for (at, (_, t)) in tabs.iter().enumerate() {
             if let Some(index) = index_of(items, &tab_item(&t.key)) {
                 let (stop, row) = (Stop::Row(index as isize), at as i32 - first as i32);

@@ -286,6 +286,10 @@ fn day_words(day: Date) -> String {
 /// The view's chosen day moved to `day` (today's kept as none, so the
 /// view follows the clock past midnight), and its first reminder chosen.
 pub fn choose_day(m: &mut Mission, day: Date) {
+    // The detail shows another day, from its top.
+    if day != chosen_day(m) {
+        m.side = None;
+    }
     m.reminders_day = (day != today(m)).then_some(day);
     let Some(view) = m.current() else {
         return;
@@ -786,7 +790,8 @@ pub fn month(
     }
 
     // The pane: beside the month, else under it.
-    let pane = pane_lines(
+    let alone = beside || m.alone.contains(&crate::mission::reminders::ID);
+    let mut pane = pane_lines(
         view,
         m,
         if beside {
@@ -794,17 +799,24 @@ pub fn month(
         } else {
             cols.saturating_sub(2)
         },
-        beside || m.alone.contains(&crate::mission::reminders::ID),
+        alone,
     );
     let mut out: Vec<GridRow> = Vec::new();
     // A detail taller than the board scrolls beside it, as a pane beside
-    // any board does (J and K, the wheel, C-d and C-u).
+    // any board does (J and K, the wheel, C-d and C-u, its scroll bar), a
+    // column narrower for the bar.
     let last = pane.len().saturating_sub(body);
-    let pane: Vec<_> = if pane_w > 0 {
-        pane.into_iter().skip(m.side_top().min(last)).collect()
-    } else {
-        pane
-    };
+    let mut bar = Vec::new();
+    if pane_w > 0 {
+        let top_line = m.side_top().min(last);
+        let x = month_w + 3 + pane_w - 1;
+        bar = super::render::pane_bar((pane.len(), top_line, body), (x, top), hits, m);
+        if !bar.is_empty() {
+            pane = pane_lines(view, m, pane_w - 1, alone);
+        }
+        pane = pane.into_iter().skip(top_line).collect();
+    }
+    let pane_w = pane_w - usize::from(!bar.is_empty());
     if pane_w > 0 {
         let height = body.max(grid.len());
         for r in 0..height {
@@ -817,13 +829,19 @@ pub fn month(
             spans.push(kit::rule_v(theme));
             spans.push(Span::raw(" "));
             let x0 = month_w + 3;
-            if let Some(p) = pane.get(r) {
-                spans.extend(kit::fit(p.spans.clone(), pane_w, Style::new()));
-                row_hits.extend(p.hits.iter().map(|(a, b, s)| (a + x0, b + x0, *s)));
+            match pane.get(r) {
+                Some(p) => {
+                    spans.extend(kit::fit(p.spans.clone(), pane_w, Style::new()));
+                    row_hits.extend(p.hits.iter().map(|(a, b, s)| (a + x0, b + x0, *s)));
+                }
+                None => spans.push(Span::raw(" ".repeat(pane_w))),
+            }
+            if let Some(cell) = bar.get(r) {
+                spans.push(cell.clone());
             }
             // After the detail's own clicks, which a click on their row
             // finds first.
-            if last > 0 && r < body {
+            if r < body {
                 row_hits.push((x0, cols.saturating_sub(1), Spot::Side(last)));
             }
             out.push((spans, row_hits));
