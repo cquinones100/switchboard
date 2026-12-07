@@ -31,7 +31,8 @@
 //!   `~/.config/switchboard` and the clone your CLAUDE.md's rules come from,
 //!   through any link, so nothing the try does writes to yours.
 //! - fresh: `~/.local/state` (the server's and the rest, its Neovim plugin
-//!   in `nvim-data` among them), `~/.cache`,
+//!   in `nvim-data` among them; the loader for it goes in the linked
+//!   `~/.local/share/nvim`, which only names the plugin to source), `~/.cache`,
 //!   Claude's sessions and transcripts, `~/Notes`.
 //!
 //! Its settings turn off what would duplicate your real workspace or spend

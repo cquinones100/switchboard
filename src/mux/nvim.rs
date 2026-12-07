@@ -6,6 +6,11 @@
 //! Each server writes it, as it starts, into its own state directory
 //! (`nvim-data/nvim/site/plugin/switchboard.lua`), with the binary it was
 //! started from in `nvim-data/bin`, which the plugin reads at each press.
+//! A plugin manager that resets the runtimepath (lazy.nvim's default) drops
+//! that entry, so each server also writes a loader into Neovim's own data
+//! directory (`~/.local/share/nvim/site/plugin/switchboard.lua`), which it
+//! keeps: the loader sources the plugin `$SWITCHBOARD_NVIM_DATA` names, and
+//! does nothing where that is empty.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +19,9 @@ use crate::settings;
 /// The plugin, compiled in: never a checkout's copy, which would run a
 /// repository's Lua without a trust check.
 const PLUGIN: &str = include_str!("../../assets/nvim/switchboard.lua");
+
+/// The loader, the same for every server and build.
+const LOADER: &str = include_str!("../../assets/nvim/loader.lua");
 
 /// The name of the directory each server adds to `XDG_DATA_DIRS`.
 const DIR: &str = "nvim-data";
@@ -44,10 +52,24 @@ pub fn write(binary: Option<&Path>) {
     let bin = binary
         .map(|b| format!("{}\n", b.display()))
         .unwrap_or_default();
-    for (file, contents) in [(plugin, PLUGIN.to_string()), (dir.join("bin"), bin)] {
+    let files = [
+        (plugin, PLUGIN.to_string()),
+        (dir.join("bin"), bin),
+        (neovim_data().join(PLUGIN_FILE), LOADER.to_string()),
+    ];
+    for (file, contents) in files {
         if let Err(e) = crate::util::write_atomic(&file, contents) {
             eprintln!("switchboard server: {}: {e}", file.display());
         }
+    }
+}
+
+/// Neovim's own data directory without an app name of its own:
+/// `$XDG_DATA_HOME`, else `~/.local/share`, as `stdpath('data')`'s parent.
+fn neovim_data() -> PathBuf {
+    match std::env::var_os("XDG_DATA_HOME") {
+        Some(d) if Path::new(&d).is_absolute() => PathBuf::from(d),
+        _ => crate::paths::home().join(".local/share"),
     }
 }
 
