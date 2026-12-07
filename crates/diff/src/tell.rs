@@ -349,12 +349,13 @@ impl Teller {
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
-            // The one it followed stopped with no story: asked here only
-            // while the story is still on, read afresh.
-            crate::host::reread_settings();
-            if !crate::host::settings::is_on("diff_story") {
-                return heard(Heard::Untold("it is off in Settings".into()));
-            }
+        }
+        // Asked only while the story is still on, read afresh just before
+        // Claude is started: a fetch or another teller followed may have
+        // taken minutes since it was asked for.
+        crate::host::reread_settings();
+        if !crate::host::settings::is_on("diff_story") {
+            return heard(Heard::Untold("it is off in Settings".into()));
         }
         // A merge left unresolved sends nothing, however the story came to
         // be asked here (a follower whose teller stopped among them).
