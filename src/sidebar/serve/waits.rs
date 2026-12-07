@@ -324,11 +324,22 @@ impl Server {
         }
     }
 
+    /// A tab closing, before it is taken out: out of the sidebar's select
+    /// mode, and out of what the other tabs wait on.
+    pub(crate) fn sidebar_tab_closing(&mut self, closed: TabId) {
+        for side in self.sidebar.sides.values_mut() {
+            if let Some(picked) = side.select.as_mut() {
+                picked.remove(&closed);
+            }
+        }
+        self.tab_waits_closed(closed);
+    }
+
     /// A tab closing, before it is taken out: dropped from every tab that
     /// waits on it, with Settings' `tab_waits_on` off too, saying which
     /// tabs that lets go on while it is on, or, while the sidebar's select
     /// mode closes several, keeping it for its "Closed N tabs." message.
-    pub(crate) fn tab_waits_closed(&mut self, closed: TabId) {
+    fn tab_waits_closed(&mut self, closed: TabId) {
         let by = self.tab_number(closed);
         let waiting: Vec<TabId> = self
             .tabs
