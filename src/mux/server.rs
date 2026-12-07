@@ -661,6 +661,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
 
 async fn run(handover: Option<PathBuf>) -> Result<()> {
     super::upgrade::remember_binary();
+    super::nvim::write(super::upgrade::binary().as_deref());
     crate::util::make_private(&[
         crate::paths::local_config_dir(),
         crate::paths::state_dir(),
@@ -1873,6 +1874,7 @@ impl Server {
             None if inherited.is_some() => env.push((plugin.to_string(), String::new())),
             None => {}
         }
+        env.extend(super::nvim::pane_env());
         let spec = PaneSpawn {
             id: Some(id),
             command,

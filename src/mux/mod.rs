@@ -55,6 +55,7 @@ pub mod keys;
 pub mod latest;
 pub mod layout;
 pub mod main_clone;
+pub mod nvim;
 pub mod opts;
 pub mod pane;
 pub mod part;

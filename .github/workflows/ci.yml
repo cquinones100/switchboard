@@ -257,6 +257,9 @@ jobs:
             echo
             echo "$total lines of .rs, .js, .css and .html under src/, crates/, assets/ and tests/."
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Install Neovim
+        # tests/it/nvim.rs drives it, and is skipped where it isn't installed.
+        run: sudo apt-get install -y --no-install-recommends neovim
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

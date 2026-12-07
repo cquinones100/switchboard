@@ -38,6 +38,7 @@ mod mission_nav;
 mod mux;
 mod notes_workspace;
 mod notify;
+mod nvim;
 mod one_copy;
 mod persist;
 #[cfg(feature = "phone")]

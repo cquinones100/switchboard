@@ -1,0 +1,206 @@
+//! Neovim's `C-w` h, j, k and l past its edge windows (src/mux/nvim.rs):
+//! the plugin each server writes into its own state directory, the
+//! `XDG_DATA_DIRS` entry its panes get, and Neovim moving the workspace's
+//! focus from its edge.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::common::{self, TestServer};
+
+/// `XDG_DATA_DIRS`' default, which the test's servers start with, so a
+/// pane's holds only its own entry and it.
+const DEFAULT: &str = "/usr/local/share:/usr/share";
+
+/// The pane's id that has the focus in the current tab.
+fn active_pane(server: &TestServer) -> String {
+    let list = server.list();
+    let tabs = list["sessions"][0]["tabs"].as_array().unwrap();
+    let tab = tabs.iter().find(|t| t["current"] == true).unwrap();
+    tab["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["active"] == true)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Waits until `pred` holds of the pane's screen, giving it.
+fn wait_screen(server: &TestServer, pane: &str, what: &str, pred: impl Fn(&str) -> bool) -> String {
+    let deadline = common::deadline(Duration::from_secs(10));
+    loop {
+        let screen = server.ok(&["capture-pane", "-t", pane]);
+        if pred(&screen) {
+            return screen;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{what}: {screen}\n{}",
+            server.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What `$XDG_DATA_DIRS` is in the first pane, as its shell echoes it.
+fn data_dirs_in_a_pane(server: &TestServer) -> String {
+    let mut client = server.attach(120, 24);
+    client.wait_text("$");
+    let pane = active_pane(server);
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "-l",
+        "echo \"dirs=[${XDG_DATA_DIRS-unset}]\"",
+    ]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    let found = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("dirs=["))
+            .map(|l| l.trim_end().to_string())
+    };
+    let screen = wait_screen(server, &pane, "the echo", |s| found(s).is_some());
+    found(&screen).unwrap()
+}
+
+fn entry(server: &TestServer) -> PathBuf {
+    server.state.join("nvim-data")
+}
+
+#[test]
+fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s() {
+    let outer = format!("/tmp/outer-state/nvim-data:{DEFAULT}");
+    for inherited in [DEFAULT, outer.as_str()] {
+        let on = TestServer::start_with_env(&[("XDG_DATA_DIRS", inherited)]);
+        assert_eq!(
+            data_dirs_in_a_pane(&on),
+            format!("dirs=[{}:{DEFAULT}]", entry(&on).display())
+        );
+        for off in [
+            r#"{"nvim_pane_edges": false}"#,
+            r#"{"ctrl_w_panes": false}"#,
+        ] {
+            let off = TestServer::start_with_env_and_settings(&[("XDG_DATA_DIRS", inherited)], off);
+            assert_eq!(data_dirs_in_a_pane(&off), format!("dirs=[{DEFAULT}]"));
+        }
+    }
+}
+
+#[test]
+fn each_server_writes_its_own_plugin_naming_its_own_binary() {
+    let first = TestServer::start();
+    let (second, copy) = TestServer::start_from_copy();
+    for (server, bin) in [(&first, PathBuf::from(common::BIN)), (&second, copy)] {
+        let dir = entry(server);
+        let plugin = std::fs::read_to_string(dir.join("nvim/site/plugin/switchboard.lua")).unwrap();
+        assert!(plugin.contains("select-pane"), "{plugin}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("bin")).unwrap(),
+            format!("{}\n", bin.display())
+        );
+    }
+}
+
+/// Neovim on the PATH, else `None`, where the test is skipped (CI's Linux
+/// job installs it).
+fn nvim() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join("nvim"))
+        .find(|p| p.is_file())
+}
+
+/// Starts Neovim in `pane` under the test's home alone: none of your
+/// config, data or the real server reached.
+fn start_nvim(server: &TestServer, pane: &str, nvim: &Path) {
+    let xdg = server.home.join("xdg");
+    for d in ["config", "data", "state", "cache", "empty"] {
+        std::fs::create_dir_all(xdg.join(d)).unwrap();
+    }
+    let x = |d: &str| xdg.join(d).display().to_string();
+    let line = format!(
+        "exec env -u VIMINIT -u MYVIMRC -u NVIM_APPNAME XDG_CONFIG_HOME={} XDG_DATA_HOME={} XDG_STATE_HOME={} XDG_CACHE_HOME={} XDG_CONFIG_DIRS={} {} -n",
+        x("config"),
+        x("data"),
+        x("state"),
+        x("cache"),
+        x("empty"),
+        nvim.display()
+    );
+    server.ok(&["send-keys", "-t", pane, "-l", &line]);
+    server.ok(&["send-keys", "-t", pane, "Enter"]);
+    wait_screen(server, pane, "Neovim started", |s| {
+        s.lines().filter(|l| l.starts_with('~')).count() > 3
+    });
+}
+
+/// Neovim's current window, from `:echo winnr()` on its screen.
+fn winnr(server: &TestServer, pane: &str, client: &mut common::TestClient) -> String {
+    server.ok(&["send-keys", "-t", pane, "Escape"]);
+    client.type_text(":echo 'win=' . winnr()\r");
+    let screen = wait_screen(server, pane, "the echo", |s| s.contains("win="));
+    let line = screen
+        .lines()
+        .find(|l| l.starts_with("win="))
+        .unwrap_or_default();
+    let got = line.trim_end().trim_start_matches("win=").to_string();
+    client.type_text(":echo ''\r");
+    wait_screen(server, pane, "the echo cleared", |s| !s.contains("win="));
+    got
+}
+
+#[test]
+fn neovim_s_c_w_h_at_its_edge_moves_to_the_pane_on_the_left() {
+    let Some(nvim) = nvim() else {
+        eprintln!("nvim isn't on the PATH: skipped");
+        return;
+    };
+    let server = TestServer::start_with_env(&[("XDG_DATA_DIRS", DEFAULT)]);
+    let mut client = server.attach(160, 40);
+    client.wait_text("$");
+    let left = active_pane(&server);
+    server.ok(&["split", "-R"]);
+    let right = active_pane(&server);
+    assert_ne!(left, right);
+    wait_screen(&server, &right, "the right pane's prompt", |s| {
+        s.contains('$')
+    });
+    start_nvim(&server, &right, &nvim);
+
+    let focus_becomes = |want: &str| {
+        let deadline = common::deadline(Duration::from_secs(10));
+        while active_pane(&server) != want {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "focus on {want}: {}",
+                server.log()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let c_w = |client: &mut common::TestClient, key: &[u8]| {
+        client.send(b"\x17");
+        client.send(key);
+    };
+
+    // From Neovim's only window, out to the left pane.
+    c_w(&mut client, b"h");
+    focus_becomes(&left);
+
+    // Back in the right pane, split: the first C-w h stays in Neovim.
+    server.ok(&["select-pane", "-t", &right]);
+    focus_becomes(&right);
+    client.type_text(":vsplit\r");
+    c_w(&mut client, b"l");
+    assert_eq!(winnr(&server, &right, &mut client), "2");
+    c_w(&mut client, b"h");
+    assert_eq!(winnr(&server, &right, &mut client), "1");
+    assert_eq!(active_pane(&server), right);
+    // The second leaves it.
+    c_w(&mut client, b"h");
+    focus_becomes(&left);
+}
