@@ -849,7 +849,9 @@ pub(crate) mod tests {
         let mut m = ci_mission();
         let at = |m: &Mission| (m.cursor, m.chosen_check());
         // As drawn: the Failing heading, #12 with its two checks under it,
-        // the Passing heading and #13, six rows.
+        // the Passing heading and #13, in a list six rows high over the
+        // footer.
+        m.size.1 = 8;
         let spots = [
             Spot::Index(0),
             Spot::Index(1),

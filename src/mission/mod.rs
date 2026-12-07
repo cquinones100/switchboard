@@ -943,8 +943,11 @@ impl Mission {
         };
         let was = self.side_top().min(last);
         let to = was.saturating_add_signed(lines).min(last);
+        if to == was {
+            return false;
+        }
         self.side = Some((self.view, id, to));
-        to != was
+        true
     }
 
     /// The view in front's key and the columns its board's pane takes now,

@@ -5178,47 +5178,68 @@ fn drawn_rows(m: &Mission, is: impl Fn(&Spot) -> bool) -> Vec<u16> {
     rows
 }
 
-/// The rows the last draw gave the list, from its first item drawn to its
-/// last.
-fn list_height(m: &Mission) -> usize {
-    let rows = drawn_rows(m, |s| matches!(s, Spot::Index(_) | Spot::Check(..)));
-    match (rows.first(), rows.last()) {
-        (Some(top), Some(end)) => usize::from(end - top) + 1,
-        _ => 0,
-    }
+/// The rows the last draw gave a pane of the view whose hit boxes `is`
+/// picks: from its first row down to the pane drawn under it (a stacked
+/// layout's pane beside, the CI log) or else to the view's end over the
+/// footer, empty rows under a short list included; 0 when none is drawn.
+fn pane_height(m: &Mission, is: impl Fn(&super::HitBox) -> bool) -> usize {
+    let mine: Vec<&super::HitBox> = m.hits.iter().filter(|h| is(h)).collect();
+    let (Some(top), Some(right)) = (
+        mine.iter().map(|h| h.y).min(),
+        mine.iter().map(|h| h.x1).max(),
+    ) else {
+        return 0;
+    };
+    let view_end = match (&m.grid, m.cell_front) {
+        (Some(_), Some((_, y, _, rows))) => y + rows,
+        _ => m.size.1.saturating_sub(1),
+    };
+    let under = m
+        .hits
+        .iter()
+        .filter(|h| matches!(h.spot, Spot::Side(_)) && h.y > top && h.x0 <= right)
+        .map(|h| h.y)
+        .min();
+    usize::from(under.unwrap_or(view_end).saturating_sub(top)).max(1)
 }
 
-/// The rows from one item's first row to the next's, on average, as the
-/// last draw laid the list out; one at least.
-fn item_pitch(m: &Mission) -> usize {
-    let mut firsts = std::collections::BTreeMap::new();
-    for h in &m.hits {
-        if let Spot::Index(i) = h.spot {
-            let y = firsts.entry(i).or_insert(h.y);
-            *y = (*y).min(h.y);
-        }
-    }
-    let ys: std::collections::BTreeSet<u16> = firsts.into_values().collect();
-    match (ys.first(), ys.last()) {
-        (Some(top), Some(end)) if ys.len() > 1 => (usize::from(end - top) / (ys.len() - 1)).max(1),
-        _ => 1,
-    }
+/// The rows the last draw gave the list.
+fn list_height(m: &Mission) -> usize {
+    pane_height(m, |h| matches!(h.spot, Spot::Index(_) | Spot::Check(..)))
 }
 
 /// The rows the last draw gave the panel at the list's left (Settings'
 /// categories, the Slack board's sections), the list's when it drew none.
 fn panel_height(m: &Mission) -> usize {
     let sections = super::slack_board::SECTIONS_W;
-    let rows = drawn_rows(m, |s| matches!(s, Spot::Category(_))).len().max(
-        m.hits
-            .iter()
-            .filter(|h| matches!(h.spot, Spot::Choose(_)))
-            .filter(|h| usize::from(h.x1 - h.x0) + 1 == sections)
-            .map(|h| h.y)
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
-    );
+    let rows = pane_height(m, |h| match h.spot {
+        Spot::Category(_) => true,
+        Spot::Choose(_) => usize::from(h.x1 - h.x0) + 1 == sections,
+        _ => false,
+    });
     if rows == 0 { list_height(m) } else { rows }
+}
+
+/// The rows from one stop's first row to the next's (an item's, a failed
+/// check's), the middle of those the last draw laid out, so one clipped at
+/// the list's edge doesn't count; one at least.
+fn item_pitch(m: &Mission) -> usize {
+    let mut firsts = std::collections::BTreeMap::new();
+    for h in &m.hits {
+        let stop = match h.spot {
+            Spot::Index(i) => (i, None),
+            Spot::Check(i, n) => (i, Some(n)),
+            _ => continue,
+        };
+        let y = firsts.entry(stop).or_insert(h.y);
+        *y = (*y).min(h.y);
+    }
+    let ys: std::collections::BTreeSet<u16> = firsts.into_values().collect();
+    let ys: Vec<u16> = ys.into_iter().collect();
+    let mut gaps: Vec<u16> = ys.windows(2).map(|w| w[1] - w[0]).collect();
+    gaps.sort_unstable();
+    gaps.get(gaps.len() / 2)
+        .map_or(1, |g| usize::from(*g).max(1))
 }
 
 /// Where the chosen row or failed check was drawn: its first row and how
