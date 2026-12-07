@@ -286,6 +286,12 @@ The relay's DM, threads and Home tab.
 
 - [204. The diff in one view, opened: the case for the change (the problem today, before and after for the person using it, the plan as the change's one figure, a box a chapter, the example's values on its arrows, why, instead of what, what to watch) over its first chapter, the figure shrunk to a strip under its title with the chapter lit, every hunk counted in the totals and the outline, Also changed and Tests last, t jumping to a hunk's test, generated files named as left out; Story or Diff the only switch](https://cquinones100.github.io/switchboard/design/204.html)
 
+## Proposal: a chapter's schema as tables
+
+- [208. A chapter's schema changes as tables, before its hunks: a table per entity with whether it is added, changed or dropped, its columns with type, constraints and one clause on why the change needs each, added green and dropped red, what no hunk states as not shown, a column with no why as no reason given in yellow, each index or unique constraint a row under its columns; a dropped table with no columns listed shows none](https://cquinones100.github.io/switchboard/design/208.html)
+- [209. The same chapter scrolled to the figure under its tables: a box per table, added ones in the accent, one no chapter adds dim as existing, a dropped one red; an arrow per reference with its columns and on-delete rule (on delete not shown when no hunk states it), two from one table and two into one each drawn, a removed one red; the chapter's hunks under it](https://cquinones100.github.io/switchboard/design/209.html)
+- [210. The same chapter in a column too narrow for four columns: column, type and constraints on the row, its why wrapped on the lines under it, never cut; the references listed instead of the figure, as the Markdown copy lists them](https://cquinones100.github.io/switchboard/design/210.html)
+
 ## Proposal: a tab's status set by hand
 
 - [158. A tab's status set by hand, from Set its status… in its menu: every group a tab can be in, by the sidebar's names and in its order, the one it is in marked; Let Switchboard decide first while a status you set holds, naming where Switchboard would file it; in the sidebar the tab carries the kit's set by you chip and what Switchboard still reads, which takes it back once it changes](https://cquinones100.github.io/switchboard/design/158.html)

@@ -824,6 +824,18 @@
     "TabWaitPicker.dc.html": {
       "title": "207. Wait on another tab… (its Enter menu, M-p's Make this tab wait on another…): the other open tabs by number and name, where each stands, the tab itself, the ones it already waits on and those done left out; a choice that would make a loop refused in Switchboard's message",
       "page": "design"
+    },
+    "DiffSchemaTables.dc.html": {
+      "title": "208. A chapter's schema changes as tables, before its hunks: a table per entity with whether it is added, changed or dropped, its columns with type, constraints and one clause on why the change needs each, added green and dropped red, what no hunk states as not shown, a column with no why as no reason given in yellow, each index or unique constraint a row under its columns; a dropped table with no columns listed shows none",
+      "page": "design"
+    },
+    "DiffSchemaFigure.dc.html": {
+      "title": "209. The same chapter scrolled to the figure under its tables: a box per table, added ones in the accent, one no chapter adds dim as existing, a dropped one red; an arrow per reference with its columns and on-delete rule (on delete not shown when no hunk states it), two from one table and two into one each drawn, a removed one red; the chapter's hunks under it",
+      "page": "design"
+    },
+    "DiffSchemaNarrow.dc.html": {
+      "title": "210. The same chapter in a column too narrow for four columns: column, type and constraints on the row, its why wrapped on the lines under it, never cut; the references listed instead of the figure, as the Markdown copy lists them",
+      "page": "design"
     }
   }
 }
