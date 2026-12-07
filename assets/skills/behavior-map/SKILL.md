@@ -1,6 +1,6 @@
 ---
 name: behavior-map
-description: Keep a behavior map of the work as it goes - the outcome, the behaviors found, how they relate, which one is current and how each stands under TDD - recorded with switchboard behavior-map event and drawn beside the tab's pane, with its history to step back through. Switchboard's instructions have Claude follow it for every change to what code does (a feature, a fix, a migration); use it too when the user asks for a behavior map or for visual supervision of TDD progress and discoveries.
+description: Keep a behavior map of the work as it goes - the outcome, the behaviors found, how they relate, which one is current and how each stands - recorded with switchboard behavior-map event and drawn beside the tab's pane, with its history to step back through. Switchboard's instructions have Claude follow it for every change to what code does (a feature, a fix, a migration); use it too when the user asks for a behavior map or for visual supervision of the work and its discoveries. TDD is opt in: only when the user or the repository asks for it.
 allowed-tools:
   - Bash(switchboard skill-path *)
   - Bash(switchboard behavior-map *)
@@ -93,9 +93,19 @@ Keep three things apart: evidence (observed situations, concrete examples, remai
 
 Make changes to agreed boundaries conspicuous, an `outcome` event when the outcome changes, and a `revised` event with its reasons when a previously excluded case becomes implemented behavior.
 
-## TDD, one behavior at a time
+## Working through the behaviors
 
-A passing example supports a behavior; it doesn't prove general correctness or validate the product decision.
+Work one behavior at a time, with whatever checks the work already calls for (the project's tests, a typecheck, a run of the program), and record what they showed:
+
+- Choose a behavior (`current`), make the change, and record it `green` once a check you ran shows it working, naming the check in its `result`; with no check run, leave it `untested` and say so rather than calling it green.
+- A test seen failing is `red`, with what it said.
+- Take in discoveries (`discovery`) and choose the next behavior.
+
+A passing check supports a behavior; it doesn't prove general correctness or validate the product decision.
+
+## TDD, when asked for
+
+TDD is opt in: follow these steps only when the user asks for TDD (or test-first work), or the repository's own rules do, and from then on in the conversation until told otherwise.
 
 1. Choose one behavior and express a concrete situation and its expected outcome (`current`).
 2. Write one meaningful test, favoring the project's integration or end-to-end approach.
