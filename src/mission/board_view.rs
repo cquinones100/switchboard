@@ -489,7 +489,7 @@ fn board_cards(
         .collect();
     let drawn = kit::board(&board_columns, board_w, body - week_h, more_lit(m), theme);
     board_hits(&drawn, top_row, hits, |c, i| held[c][i].0, week_h);
-    let cards_y = drawn.placed.first().map_or(top_row, |p| top_row + p.y);
+    let cards_y = top_row + drawn.cards_y;
     let mut rows = drawn.lines;
     let under = side_w == 0 && chosen_item.is_some();
     if !under {

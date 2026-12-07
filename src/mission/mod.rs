@@ -891,8 +891,7 @@ impl Mission {
     /// Reminders view with the chosen day too, which it may not be on.
     fn side_key(&self) -> Option<String> {
         if let Some(v) = self.current().filter(|v| v.id == reminders::ID) {
-            let shown = reminders::chosen(self, v).map_or("", |i| v.data.items[i].id.as_str());
-            return Some(format!("{shown} {}", reminders::chosen_day(self)));
+            return Some(reminders::scroll_key(self, v));
         }
         Some(self.chosen_item().map_or("", |i| i.id.as_str()).to_string())
     }
@@ -1266,6 +1265,7 @@ impl Mission {
                     h.spot,
                     Spot::Side(_)
                         | Spot::Index(_)
+                        | Spot::Day(_)
                         | Spot::Menu(_)
                         | Spot::Part(..)
                         | Spot::Check(..)

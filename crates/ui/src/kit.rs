@@ -1330,6 +1330,8 @@ pub struct Board {
     /// the cards are given: what a half page measures.
     pub laid: Vec<(usize, usize, i32)>,
     pub card_rows: usize,
+    /// The row the cards start on, from the board's top, cards or none.
+    pub cards_y: usize,
     pub more_left: Option<(usize, usize)>,
     pub more_right: Option<(usize, usize)>,
 }
@@ -1521,6 +1523,7 @@ pub fn board(
     }
     out.lines = lines;
     out.card_rows = card_rows;
+    out.cards_y = top + 2;
     out
 }
 

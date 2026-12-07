@@ -438,6 +438,17 @@ pub fn chosen_day(m: &Mission) -> Date {
     m.reminders_day.unwrap_or_else(|| today(m))
 }
 
+/// What the detail's scroll is kept for: the day it shows and the
+/// reminder drawn there, as it is set (a reminder set again over it opens
+/// at its top).
+pub fn scroll_key(m: &Mission, view: &View) -> String {
+    let shown = chosen(m, view).map(|i| &view.data.items[i]);
+    let (id, set) = shown.map_or(("", String::new()), |i| {
+        (i.id.as_str(), format!("{} {}", at_of(i), note_of(i)))
+    });
+    format!("{id} {} {set}", chosen_day(m))
+}
+
 /// The chosen day's reminder, by its place in the view: the cursor's when
 /// it is on that day, else the day's first.
 pub fn chosen(m: &Mission, view: &View) -> Option<usize> {
