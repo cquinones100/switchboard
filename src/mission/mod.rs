@@ -100,6 +100,7 @@ pub mod landing_view;
 pub mod mission_view;
 pub mod nav;
 pub mod notifications_view;
+pub mod page;
 pub mod pane_search;
 pub mod remind;
 pub mod remind_box;
@@ -217,6 +218,9 @@ pub enum Spot {
     /// previews nothing shown (`Mission::without_keys`). Its box is empty
     /// (`HitBox::in_place`), so no click or hover lands on it.
     InPlace,
+    /// How the board laid out what C-d and C-u page through; its box is
+    /// empty (`page::mark`), so nothing lands on it.
+    Paged(page::Paged),
 }
 
 /// Where a click on the screen lands: row `y`, columns `x0` to `x1`

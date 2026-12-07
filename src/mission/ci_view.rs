@@ -5,6 +5,7 @@
 //! screen), and its menu the chosen check's: a CI loop on it, its log
 //! read beside, its tab, its link.
 
+use crate::mission::page::{self, Paged, Stop};
 use ratatui::style::Style;
 use ratatui::text::Span;
 use serde_json::Value;
@@ -759,6 +760,18 @@ pub(crate) fn ci_rows(
     };
     let pane_inner = pane_w - 2 - usize::from(!bar.is_empty());
     let first = (chosen_line + 1).saturating_sub(list_h);
+    // C-d and C-u page by these rows and where each PR and check was laid.
+    let rows = list_h as u16;
+    hits.push(page::mark(top, Paged::Rows { panel: false, rows }));
+    for (i, (_, spot)) in entries.iter().enumerate() {
+        let stop = match spot {
+            Some(Spot::Index(at)) => Stop::Row(*at),
+            Some(Spot::Check(at, n)) => Stop::Check(*at, *n),
+            _ => continue,
+        };
+        let row = i as i32 - first as i32;
+        hits.push(page::mark(top, Paged::Stop { stop, row }));
+    }
     let shown: Vec<_> = entries.into_iter().skip(first).take(list_h).collect();
     for (i, (_, spot)) in shown.iter().enumerate() {
         if let Some(spot) = spot {
@@ -867,7 +880,7 @@ pub(crate) mod tests {
                 x1: 60,
                 spot,
             }));
-        let half = super::super::serve::half_page;
+        let half = crate::mission::page::half_page;
         half(&mut m, 1, ci_key);
         assert_eq!(at(&m), (3, None), "past both checks, three rows at least");
         half(&mut m, 1, ci_key);

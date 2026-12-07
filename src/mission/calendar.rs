@@ -31,6 +31,7 @@
 //! day's first events. The view shows another day than today when `h` and
 //! `l` have moved to it (`Look::date`), with no now line then.
 
+use crate::mission::page::{self, Paged, Stop};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ratatui::style::{Color, Modifier, Style};
@@ -681,6 +682,19 @@ fn timeline(
         .min_by(|a, b| a.2.total_cmp(&b.2))
         .map(|t| (t.0, t.2 - now_min));
     let top_row = look.top_row + lines.len();
+    // C-d and C-u page by the timeline's rows and where each event starts
+    // on it, those before and after the hours shown included.
+    hits.push(page::mark(
+        top_row,
+        Paged::Rows {
+            panel: false,
+            rows: count as u16,
+        },
+    ));
+    for &(i, _, start, _) in &timed {
+        let (stop, row) = (Stop::Row(i as isize), slot(start).round() as i32);
+        hits.push(page::mark(top_row, Paged::Stop { stop, row }));
+    }
     for b in &placed {
         let e = &b.event;
         let over = e

@@ -18,6 +18,7 @@
 //! whatever the filter leaves, from the settings as last read and
 //! `OWN_FILES`, which drawing reads without a file.
 
+use crate::mission::page::{self, Paged, Stop};
 use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 use serde_json::Value;
@@ -743,6 +744,21 @@ pub fn board(
         .iter()
         .position(|(_, r)| r.is_some() && *r == front_first)
         .map_or(0, |at| (at + 1).saturating_sub(body));
+    // C-d and C-u page the categories by the panel's rows and where each
+    // was laid out.
+    hits.push(page::mark(
+        top,
+        Paged::Rows {
+            panel: true,
+            rows: body as u16,
+        },
+    ));
+    for (at, (_, first)) in panel.iter().enumerate() {
+        if let Some(r) = first {
+            let (stop, row) = (Stop::Panel(*r as isize), at as i32 - panel_skip as i32);
+            hits.push(page::mark(top, Paged::Stop { stop, row }));
+        }
+    }
 
     let rule = kit::rule_v(theme);
     let x_pane = side_w + 1;

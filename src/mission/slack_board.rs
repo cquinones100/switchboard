@@ -35,6 +35,7 @@
 //! message was, then From your work's states; under `BESIDE_AT` the pane
 //! goes behind `i`, drawn in the list's place until `i` or Esc.
 
+use crate::mission::page;
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
@@ -689,6 +690,19 @@ pub fn board(view: &View, look: &Look) -> (Vec<Line>, Vec<HitBox>, Vec<Image>) {
     let pane_last = pane.len().saturating_sub(rows);
     let pane_top = look.side_top.min(pane_last);
 
+    // C-d and C-u page by where each message and section was laid out.
+    if list_at.is_some() {
+        page::mark_lines(&mut hits, top_row, rows, (&owners, list_scroll), false);
+    }
+    if in_column {
+        page::mark_lines(
+            &mut hits,
+            top_row,
+            rows,
+            (&column_owners, column_scroll),
+            true,
+        );
+    }
     let mut list = window(list, list_scroll, rows).into_iter();
     let mut owners = owners.into_iter().skip(list_scroll);
     let mut column_rows = window(column_lines, column_scroll, rows).into_iter();

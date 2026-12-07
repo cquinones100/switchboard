@@ -17,6 +17,7 @@
 //! `i`. Drawing reads nothing but
 //! the items and the tabs the snapshot holds.
 
+use crate::mission::page::{self, Paged, Stop};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -681,6 +682,23 @@ pub fn month(
         }
         let _ = row_y;
     }
+    // C-d and C-u page by the weeks' rows, a week's band apart, the weeks
+    // past the ones drawn included.
+    let first_week = top + 2;
+    let rows = (weeks * band) as u16;
+    hits.push(page::mark(first_week, Paged::Rows { panel: false, rows }));
+    for n in -42..(from + weeks + 6) as i64 * 7 {
+        let date = step(start, n, 0);
+        let row = (n.div_euclid(7) - from as i64) * band as i64;
+        let stop = Stop::Day(date);
+        hits.push(page::mark(
+            first_week,
+            Paged::Stop {
+                stop,
+                row: row as i32,
+            },
+        ));
+    }
 
     // The months ahead: twelve from this one, the one shown lit.
     if ahead {
@@ -1208,26 +1226,27 @@ mod tests {
         };
         let mut m = crate::mission::render::tests::mission(vec![], vec![view]);
         m.view = 1;
-        // The month's six weeks, two rows each from row 1, over the footer
-        // on row 13: twelve rows, so half a page is three weeks.
-        m.size = (120, 14);
+        // The month's six weeks as its board lays them out, two rows each:
+        // twelve rows, so half a page is three weeks.
         let first = Date::new(2026, 3, 2).unwrap();
         let on = |n: i64| first.checked_add(jiff::Span::new().days(n)).unwrap();
-        for n in 0..42 {
-            let y = 1 + 2 * (n / 7) as u16;
-            m.hits.extend([y, y + 1].map(|y| HitBox {
-                y,
-                x0: 0,
-                x1: 10,
-                spot: Spot::Day(on(n)),
-            }));
+        m.hits.push(page::mark(
+            2,
+            Paged::Rows {
+                panel: false,
+                rows: 12,
+            },
+        ));
+        for n in -42..84 {
+            let (stop, row) = (Stop::Day(on(n)), (n.div_euclid(7) * 2) as i32);
+            m.hits.push(page::mark(2, Paged::Stop { stop, row }));
         }
-        // A month's chip under the grid, keyed by a day the grid shows too.
+        // A reminder's row in the grid, which a step never measures from.
         m.hits.push(HitBox {
-            y: 12,
+            y: 3,
             x0: 0,
             x1: 4,
-            spot: Spot::Day(on(1)),
+            spot: Spot::Index(0),
         });
         choose_day(&mut m, on(1));
         let week = |m: &mut Mission, k: Key| {
@@ -1237,9 +1256,9 @@ mod tests {
             choose_day(m, step(chosen_day(m), 7 * by as i64, 0));
             true
         };
-        crate::mission::serve::half_page(&mut m, 1, week);
+        crate::mission::page::half_page(&mut m, 1, week);
         assert_eq!(chosen_day(&m), on(22), "three weeks on");
-        crate::mission::serve::half_page(&mut m, -1, week);
+        crate::mission::page::half_page(&mut m, -1, week);
         assert_eq!(chosen_day(&m), on(1), "and back");
     }
 
