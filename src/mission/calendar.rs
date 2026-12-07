@@ -695,6 +695,11 @@ fn timeline(
         let (stop, row) = (Stop::Row(i as isize), slot(start).round() as i32);
         hits.push(page::mark(top_row, Paged::Stop { stop, row }));
     }
+    // The all-day chips, on their row two above the hours.
+    for (i, _) in events.iter().filter(|(_, e)| e.all_day) {
+        let (stop, row) = (Stop::Row(*i as isize), -2);
+        hits.push(page::mark(top_row, Paged::Stop { stop, row }));
+    }
     for b in &placed {
         let e = &b.event;
         let over = e

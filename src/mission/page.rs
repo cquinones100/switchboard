@@ -165,15 +165,18 @@ fn chosen(m: &Mission, panel: bool) -> Stop {
     }
 }
 
-/// The stops the board laid out, by their rows.
+/// The stops the board laid out, each by its first row (a CI PR's title
+/// before its facts line).
 fn laid(m: &Mission) -> BTreeMap<Stop, i32> {
-    m.hits
-        .iter()
-        .filter_map(|h| match h.spot {
-            Spot::Paged(Paged::Stop { stop, row }) => Some((stop, row)),
-            _ => None,
-        })
-        .collect()
+    let mut laid = BTreeMap::new();
+    for h in &m.hits {
+        if let Spot::Paged(Paged::Stop { stop, row }) = h.spot {
+            laid.entry(stop)
+                .and_modify(|at: &mut i32| *at = (*at).min(row))
+                .or_insert(row);
+        }
+    }
+    laid
 }
 
 /// The row the chosen stop was laid out at, as the board said, else as its
