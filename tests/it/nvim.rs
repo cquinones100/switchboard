@@ -81,25 +81,35 @@ fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s(
             ("XDG_DATA_DIRS", inherited),
             ("SWITCHBOARD_NVIM_DATA", outer_entry),
         ];
-        // What the pane's login shell may add after it (a Linux profile
-        // script appends its own) is left out.
-        let without_profile = |dirs: String| {
-            let dirs = dirs.trim_start_matches("dirs=[").trim_end_matches(']');
-            let end = dirs.find(DEFAULT).map_or(dirs.len(), |i| i + DEFAULT.len());
-            dirs[..end].to_string()
+        // A pane's entries: what its login shell may add after the
+        // server's (a Linux profile script appends its own) is left out by
+        // comparing the start, entry by entry, and the outer server's entry
+        // is nowhere in it.
+        let check = |server: &TestServer, want: Vec<String>| {
+            let dirs = data_dirs_in_a_pane(server);
+            let got: Vec<&str> = dirs
+                .trim_start_matches("dirs=[")
+                .trim_end_matches(']')
+                .split(':')
+                .collect();
+            assert!(
+                got.len() >= want.len() && got[..want.len()] == want[..],
+                "{dirs} starts with {want:?}"
+            );
+            assert!(!got.contains(&outer_entry), "{dirs}");
+            dirs
         };
+        let defaults = || DEFAULT.split(':').map(String::from);
         let on = TestServer::start_with_env(&env);
-        assert_eq!(
-            without_profile(data_dirs_in_a_pane(&on)),
-            format!("{}:{DEFAULT}", entry(&on).display())
-        );
+        let mut want = vec![entry(&on).display().to_string()];
+        want.extend(defaults());
+        check(&on, want);
         for off in [
             r#"{"nvim_pane_edges": false}"#,
             r#"{"ctrl_w_panes": false}"#,
         ] {
             let off = TestServer::start_with_env_and_settings(&env, off);
-            let dirs = data_dirs_in_a_pane(&off);
-            assert_eq!(without_profile(dirs.clone()), DEFAULT, "{dirs}");
+            let dirs = check(&off, defaults().collect());
             assert!(!dirs.contains("nvim-data"), "{dirs}");
         }
     }
