@@ -53,6 +53,7 @@ pub mod host;
 pub mod order;
 pub mod place;
 pub mod plan;
+pub mod schema;
 pub mod sides;
 pub mod story;
 pub mod tell;

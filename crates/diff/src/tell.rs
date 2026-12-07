@@ -383,7 +383,7 @@ impl Teller {
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--system-prompt",
-            story::PROMPT,
+            story::PROMPT.as_str(),
             "--output-format",
             "stream-json",
             "--include-partial-messages",

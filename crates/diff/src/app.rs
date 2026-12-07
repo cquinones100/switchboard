@@ -102,6 +102,7 @@ mod hunk_sides;
 mod own;
 mod page;
 mod reading;
+mod schema;
 mod select;
 mod trail;
 mod vim;
