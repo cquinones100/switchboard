@@ -661,7 +661,6 @@ pub fn main(args: Vec<String>) -> ExitCode {
 
 async fn run(handover: Option<PathBuf>) -> Result<()> {
     super::upgrade::remember_binary();
-    super::nvim::write(super::upgrade::binary().as_deref());
     crate::util::make_private(&[
         crate::paths::local_config_dir(),
         crate::paths::state_dir(),
@@ -676,6 +675,7 @@ async fn run(handover: Option<PathBuf>) -> Result<()> {
             (listener, Some(handed))
         }
     };
+    super::nvim::write(super::upgrade::binary().as_deref());
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let (pane_tx, mut pane_rx) = mpsc::unbounded_channel::<PaneEvent>();
     let busy = Arc::new(AtomicUsize::new(0));

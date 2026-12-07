@@ -73,14 +73,15 @@ fn entry(server: &TestServer) -> PathBuf {
 
 #[test]
 fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s() {
-    // An outer workspace's entry, with the plugin its server wrote in it.
-    let dir = common::TempDir::new("sbt-outer");
-    let outer = dir.path().join("nvim-data");
-    std::fs::create_dir_all(outer.join("nvim/site/plugin")).unwrap();
-    std::fs::write(outer.join("nvim/site/plugin/switchboard.lua"), "").unwrap();
-    let outer = format!("{}:{DEFAULT}", outer.display());
+    // An outer workspace's entry, as its pane names it.
+    let outer_entry = "/tmp/outer-state/nvim-data";
+    let outer = format!("{outer_entry}:{DEFAULT}");
     for inherited in [DEFAULT, outer.as_str()] {
-        let on = TestServer::start_with_env(&[("XDG_DATA_DIRS", inherited)]);
+        let env = [
+            ("XDG_DATA_DIRS", inherited),
+            ("SWITCHBOARD_NVIM_DATA", outer_entry),
+        ];
+        let on = TestServer::start_with_env(&env);
         assert_eq!(
             data_dirs_in_a_pane(&on),
             format!("dirs=[{}:{DEFAULT}]", entry(&on).display())
@@ -89,7 +90,7 @@ fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s(
             r#"{"nvim_pane_edges": false}"#,
             r#"{"ctrl_w_panes": false}"#,
         ] {
-            let off = TestServer::start_with_env_and_settings(&[("XDG_DATA_DIRS", inherited)], off);
+            let off = TestServer::start_with_env_and_settings(&env, off);
             assert_eq!(data_dirs_in_a_pane(&off), format!("dirs=[{DEFAULT}]"));
         }
     }
@@ -128,7 +129,7 @@ fn start_nvim(server: &TestServer, pane: &str, nvim: &Path) {
     }
     let x = |d: &str| xdg.join(d).display().to_string();
     let line = format!(
-        "exec env -u VIMINIT -u EXINIT -u MYVIMRC -u NVIM_APPNAME -u VIMRUNTIME XDG_CONFIG_HOME={} XDG_DATA_HOME={} XDG_STATE_HOME={} XDG_CACHE_HOME={} XDG_CONFIG_DIRS={} {} -n",
+        "exec env -u VIMINIT -u EXINIT -u MYVIMRC -u NVIM_APPNAME -u VIMRUNTIME -u VIM XDG_CONFIG_HOME={} XDG_DATA_HOME={} XDG_STATE_HOME={} XDG_CACHE_HOME={} XDG_CONFIG_DIRS={} {} -n",
         x("config"),
         x("data"),
         x("state"),
