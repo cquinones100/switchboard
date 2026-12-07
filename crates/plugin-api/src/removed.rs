@@ -294,10 +294,6 @@ pub const REMOVED: &[(&str, &str)] = &[
     ("phone_haptics", "the phone app buzzes"),
     ("phone_mermaid", "the phone app draws Mermaid diagrams"),
     (
-        "assets_from_checkout",
-        "a build from a clone reads its assets from the clone",
-    ),
-    (
         "build_before_restart",
         "Restart Switchboard on the latest main builds first",
     ),

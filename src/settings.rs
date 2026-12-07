@@ -54,7 +54,7 @@ include!(concat!(env!("OUT_DIR"), "/setting_keys.rs"));
 impl Key {
     /// The setting the schema lists by this name: one of `ALL`, or one the
     /// clone's newer schema lists that this build doesn't (`schema`, read
-    /// from the clone), so a skill read
+    /// from the clone while `assets_from_checkout` is on), so a skill read
     /// from the clone can read a setting it added before the build catches
     /// up. Such a key is kept for the rest of the run, once a name.
     pub fn named(name: &str) -> Option<Key> {
@@ -1112,6 +1112,7 @@ mod tests {
     fn developing_switchboard_is_shown_only_on_a_build_from_its_clone() {
         let developing = [
             "review_before_push",
+            "assets_from_checkout",
             "build_behind_notice",
             "worktree_clone_build",
         ];

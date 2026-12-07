@@ -486,9 +486,10 @@ pub const ASSETS_LOOK: std::time::Duration = std::time::Duration::from_secs(10);
 /// skills, Claude settings and part of CLAUDE.md, and the plugin and the
 /// parts brought up to date (`switchboard setup --refresh`, whose
 /// mark hashes what they are made from) when it moved,
-/// or when where the assets come from changed, so a skill landed in the clone
+/// or when where the assets come from changed (Settings'
+/// `assets_from_checkout` turned on or off), so a skill landed in the clone
 /// reaches the Claude sessions started after it with no rebuild or restart.
-/// A build with no clone has nothing to look at.
+/// A build with no clone only looks at the setting, reading nothing else.
 pub async fn follow_clone() {
     let mut seen = tokio::task::spawn_blocking(look).await.ok();
     let mut every = tokio::time::interval(ASSETS_LOOK);

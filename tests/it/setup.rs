@@ -1355,4 +1355,22 @@ fn a_build_reads_the_skills_and_instructions_of_the_clone_it_came_from_unless_tu
     fs::write(clone.join("assets/skills/x/SKILL.md"), "x, edited\n").unwrap();
     ok(&from_clone(&["setup", "plugin"], None));
     assert_eq!(read(&plugin.join("skills/x/SKILL.md")), "x, edited\n");
+
+    // Off, the build uses what it carries.
+    h.settings(json!({ "assets_from_checkout": false }));
+    let back = ok(&from_clone(&["setup", "plugin"], None));
+    assert!(back.contains("as the binary carries them"), "{back}");
+    assert!(!plugin.join("skills/x").exists());
+    assert!(plugin.join("skills/wt/SKILL.md").is_file());
+    assert!(
+        !from_clone(&["skill-path", "--own", "x"], None)
+            .status
+            .success()
+    );
+    let answer: Value =
+        serde_json::from_slice(&from_clone(&["claude-context"], Some(start)).stdout).unwrap();
+    assert_ne!(
+        answer["hookSpecificOutput"]["additionalContext"],
+        "the clone's part\n"
+    );
 }
