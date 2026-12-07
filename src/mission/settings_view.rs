@@ -756,9 +756,9 @@ pub fn board(
         let (stop, row) = (Stop::Row(r as isize), at as i32 - skip as i32);
         hits.push(page::mark(y, Paged::Stop { stop, row }));
     }
-    // A step past the category's ends goes on to the next category's
-    // options, laid after its last line at their own heights, or the one
-    // before's, laid above its first.
+    // A step past the category's ends goes on to the categories after it,
+    // their options laid after its last line at their own heights, or the
+    // ones before it, laid above its first.
     if searching.is_none()
         && let Some(h) = front
     {
@@ -767,7 +767,7 @@ pub fn board(
         let mut row = body_lines_len as i32 - skip as i32;
         for i in end.map_or(0..0, |n| n + 1..items.len()) {
             if views::is_header(&items[i]) {
-                break;
+                continue;
             }
             hits.push(page::mark(
                 y,
@@ -781,7 +781,7 @@ pub fn board(
         let mut row = -(skip as i32);
         for i in (0..h).rev() {
             if views::is_header(&items[i]) {
-                break;
+                continue;
             }
             row -= height(i);
             hits.push(page::mark(

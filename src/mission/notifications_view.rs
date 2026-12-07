@@ -932,6 +932,21 @@ pub(crate) fn history_board(
     let cursor = m.cursor.max(0) as usize;
     let first = (cursor + 1).saturating_sub(room);
     let rows_from = lines.len();
+    // C-d and C-u page the history by its rows, a day's heading among
+    // them, those scrolled past included.
+    let y = top_row + rows_from;
+    let rows = room as u16;
+    hits.push(super::page::mark(
+        y,
+        super::page::Paged::Rows { panel: false, rows },
+    ));
+    for index in 0..items.len() {
+        let (stop, row) = (
+            super::page::Stop::Row(index as isize),
+            index as i32 - first as i32,
+        );
+        hits.push(super::page::mark(y, super::page::Paged::Stop { stop, row }));
+    }
     for (index, item) in items.iter().enumerate().skip(first).take(room) {
         let chosen = index == cursor && m.cursor >= 0;
         let lit = !chosen && m.hover == Some(Spot::Index(index as isize));

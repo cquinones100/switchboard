@@ -797,6 +797,14 @@ pub fn month(
         beside || m.alone.contains(&crate::mission::reminders::ID),
     );
     let mut out: Vec<GridRow> = Vec::new();
+    // A detail taller than the board scrolls beside it, as a pane beside
+    // any board does (J and K, the wheel, C-d and C-u).
+    let last = pane.len().saturating_sub(body);
+    let pane: Vec<_> = if pane_w > 0 {
+        pane.into_iter().skip(m.side_top().min(last)).collect()
+    } else {
+        pane
+    };
     if pane_w > 0 {
         let height = body.max(grid.len());
         for r in 0..height {
@@ -812,6 +820,11 @@ pub fn month(
             if let Some(p) = pane.get(r) {
                 spans.extend(kit::fit(p.spans.clone(), pane_w, Style::new()));
                 row_hits.extend(p.hits.iter().map(|(a, b, s)| (a + x0, b + x0, *s)));
+            }
+            // After the detail's own clicks, which a click on their row
+            // finds first.
+            if last > 0 && r < body {
+                row_hits.push((x0, cols.saturating_sub(1), Spot::Side(last)));
             }
             out.push((spans, row_hits));
         }
