@@ -822,6 +822,13 @@
     "default": true
   },
   {
+    "key": "behavior_map",
+    "category": "Appearance",
+    "label": "Behavior map",
+    "description": "M-p's \"Show this tab's behavior map\" and switchboard behavior-map show open the map Claude records with /switchboard:behavior-map (.behaviour-map/history.jsonl in the task's folder) beside the pane, drawn as a picture where the terminal takes them; nothing leaves the computer. Off, the palette command is gone, behavior-map show says the setting is off and the skill opens nothing, while Claude may still record the map's history",
+    "default": true
+  },
+  {
     "key": "view_images",
     "category": "Appearance",
     "label": "Pictures and diagrams in the views",

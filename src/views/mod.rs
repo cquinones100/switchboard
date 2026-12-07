@@ -103,6 +103,7 @@ pub mod commands {
     pub const COPY_MENTIONED_TAB: &str = "copy-mentioned-tab";
     pub const OPEN_MEDIA: &str = "open-media";
     pub const OPEN_CODE: &str = "open-code";
+    pub const BEHAVIOR_MAP: &str = "behavior-map";
     pub const OPEN_MERGE_QUEUE: &str = "open-merge-queue";
     pub const OPEN_LINEAR_PROJECT: &str = "open-linear-project";
     pub const COPY_TICKET_ID: &str = "copy-ticket-id";
@@ -278,6 +279,14 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
             &["files", "navigate"],
             None,
         )
+        .palette(
+            BEHAVIOR_MAP,
+            "Show this tab's behavior map",
+            "The map Claude records with /switchboard:behavior-map in the pane's folder: the outcome, the behaviors and how they relate, the current one lit and each status its own shape and color, drawn as a picture where the terminal takes them. j and k choose a behavior and Enter shows its details; h and l step through the history and G goes back to the latest. It opens in the side panel beside a narrow lone pane, else in the pane's place, and follows the history as Claude records it.",
+            &["claude", "panes", "tdd"],
+            None,
+        )
+        .listed(switchboard_plugin_api::When::on(&["behavior_map"]))
         .palette(
             OPEN_MERGE_QUEUE,
             "Open the repository's merge queue in the browser",

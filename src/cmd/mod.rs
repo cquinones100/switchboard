@@ -347,6 +347,11 @@ pub const COMMANDS: &[Command] = &[
         about: "Page a Markdown file, drawn as the PR view draws one, or any file from a line (+N)",
     },
     Command {
+        name: "behavior-map",
+        run: crate::behavior_map::main,
+        about: "A map of what Claude is building: record an event (event < json), open it beside the pane (show [dir]), or print where its history is (path [dir])",
+    },
+    Command {
         name: "code",
         run: crate::code::main,
         about: "A code file read-only with Vim's keys and the diff's colors, from a line (<file>[:<line>]; M-p runs it beside a pane)",

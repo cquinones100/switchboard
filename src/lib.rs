@@ -56,6 +56,8 @@
 //! - `views`: reading things beside your work: the PR description, the
 //!   ticket, any link, a pane's links and images, search everything, and
 //!   whether the PR can merge.
+//! - `behavior_map`: a map of what Claude is building, recorded as it
+//!   works and drawn beside the pane, with its history to step through.
 //! - `code`: a code file a pane names, read beside it (`switchboard code`)
 //!   with the shared Vim, read-only, and the diff's colors.
 //! - `status`: dark and light, and the tick that keeps the tab headers'
@@ -114,6 +116,7 @@ pub mod agent;
 pub mod assets;
 pub mod autopilot;
 pub mod awake;
+pub mod behavior_map;
 pub mod cmd;
 pub mod code;
 pub mod connector;

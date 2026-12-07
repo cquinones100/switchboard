@@ -123,6 +123,7 @@ const VIEW_MARKS: &[&str] = &[
     crate::views::TICKET_VIEW,
     crate::views::LINK_VIEW,
     crate::code::serve::CODE_VIEW,
+    crate::behavior_map::serve::BEHAVIOR_MAP_VIEW,
     crate::views::serve::CHECKS_VIEW,
     // Mission control's logs read beside the pane.
     crate::views::again::CI_LOG,

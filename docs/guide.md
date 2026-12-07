@@ -1028,6 +1028,12 @@ The viewer (`switchboard code <file>[:<line>]`) shows the file read-only, never 
 
 Mission control's menus read a link beside your work too: "Read it here" on a pull request or ticket on the boards and in the Inbox, "Read the PR here" in the CI and Landing views, and an event's linked tickets and pull requests in the Calendar view, each in a pane beside the one you were in when mission control opened.
 
+### The behavior map
+
+A behavior map is a picture of what Claude is building, drawn as the work goes: the outcome it is after, the behaviors it has found, how they relate, which one it is on and how each stands (untested, correctly red, green, a question for you, a discovery, deferred, discarded), so a glance says whether the work is still heading where you meant. Claude keeps one when you ask for it with `/switchboard:behavior-map` (or for visual supervision of TDD work): it works one behavior at a time under TDD and records each meaningful moment (a behavior added or revised, the current one chosen, a test's observed red or green, a question for you, a discovery, a deferral, a stop) with `switchboard behavior-map event`, each event carrying the whole map as it then stood. The history is `.behaviour-map/history.jsonl` in the task's folder, or `.behaviour-map/prd-<n>/` once the task has a PR, never staged or committed, with Claude's `checkpoint.md` for a handoff beside it.
+
+"Show this tab's behavior map" (`behavior-map`, in `M-p` alone, with no key by default) opens the map of the pane's folder as every view opens: in the side panel beside a narrow lone pane, else in the pane's place; the skill opens it in the side panel by itself once its first event is recorded, leaving the keys with Claude's pane, and says so when there is no room. The view draws the outcome, the map as a Mermaid flowchart (a picture in a terminal that shows kitty's pictures, through the renderer the PR view draws its diagrams with, characters elsewhere) with the current behavior lit in yellow, each status its own shape and color, and what changed at the event shown edged in blue, a legend under it, and the behaviors by their short ids with their status, the latest event's new and changed ones marked; its head says whether the work is active, waiting on you, finished or stopped, and when it was last updated. It follows the history, drawing each event as it arrives. `j` and `k` choose a behavior and Enter or a click shows its details in a box (its examples, the test result seen, the reasons for a revision), which Esc, `q` or Enter closes. `h` and `l` (or the footer's ◀ and ▶) step to the event before or after, `g` to the first and `G` (or the footer's "G latest") back to the latest, and a click on the footer's slider goes to that point: in the past the view is headed "History: <time>" and draws that event's map, with what changed at it lit and why, and an event arriving meanwhile leaves it where you chose. The view only reads: nothing in it changes the history or the work, and the chat stays the way to steer. `q` or Esc closes it. Settings' "Behavior map" (`behavior_map`, on, since nothing leaves the computer) turns the view, its command and the skill's opening of it off; Claude may still record the history.
+
 ### The views by hand
 
 ```
@@ -1036,6 +1042,9 @@ switchboard view --log ci.log           # page a CI job's log from its end
 switchboard view --log +40 ci.log       # page it from line 40
 switchboard view +42 src/main.rs        # page any file as plain text from line 42
 switchboard code src/main.rs:42         # read a code file with Vim's keys and its colors, from line 42
+switchboard behavior-map show [dir]     # the behavior map of the task in dir, beside the pane
+switchboard behavior-map path [--pr <n>] [dir]  # where its history is
+switchboard behavior-map event [--pr <n>] [dir] < event.json  # record an event, refused unless valid
 switchboard pr-view [dir]               # the branch's PR description
 switchboard pr-view --checks [dir]      # the PR's failing checks (the branch's, with no PR), as the PR view's menu shows them
 switchboard ticket-view [dir | ABC-123] # a ticket, by ID or from a directory's branch
@@ -1514,6 +1523,7 @@ The ones marked "you" run only when you type them; Claude may also pick up the o
 
 | Skill | What it does | Started by |
 |---|---|---|
+| `/behavior-map` | Keeps a behavior map of the work under TDD, one behavior at a time, recording each meaningful moment with `switchboard behavior-map event` and opening the map beside the pane ([The behavior map](#the-behavior-map)) | you or Claude |
 | `/ci-loop` | Watches the branch's PR checks in the background and fixes what fails, pushing each fix, until every check passes; stops and asks when a fix isn't the branch's to make | you |
 | `/clean-worktree` | Removes a worktree and its local branch once nothing in them would be lost (no uncommitted changes, every commit on GitHub), then prunes deleted remote branches | you |
 | `/deploy-test` | Waits for a merged PR to deploy, tests its feature on the deployed site in a real browser, records a captioned video of the test and asks you to approve it | you |
@@ -2410,6 +2420,7 @@ What belongs to mission control as a whole, then a category for each view, its o
 | Setting | Default | What it does |
 |---|---|---|
 | Images in the workspace (`server_images`) | on | Draws avatars, pictures, meters, charts and the shadow under boxes as images where the terminal can show them: by kitty's graphics protocol (Ghostty, kitty), or as sixel where Image protocol gives a terminal sixel (Windows Terminal, by default), the shadow there staying half blocks, since a sixel can't sit under text. Off, they are drawn with characters |
+| Behavior map (`behavior_map`) | on | M-p's "Show this tab's behavior map" and switchboard behavior-map show open the map Claude records with /switchboard:behavior-map (.behaviour-map/history.jsonl in the task's folder) beside the pane, drawn as a picture where the terminal takes them; nothing leaves the computer. Off, the palette command is gone, behavior-map show says the setting is off and the skill opens nothing, while Claude may still record the map's history |
 | People's photos (`photos`) | on | Avatars show people's photos from Slack (through your Slack app's bot, with the users:read scope), Linear and GitHub, and, with calendar_photos on, calendar attendees' by their address, each fetched once and kept in ~/.cache/switchboard/photos for 30 days. Off, nothing is fetched and an avatar is the person's initial |
 | Pictures and diagrams in the views (`view_images`) | on | Draws the pictures on lines of their own and the Mermaid diagrams in the PR, ticket, link and file views as images where the terminal can show them (Ghostty, kitty, or as sixel where Image protocol gives a terminal sixel, Windows Terminal by default), fetching the pictures and drawing the diagrams with Mermaid in Chrome, and draws the diagrams of the description beside mission control's PR and ticket boards the same way (with "Images in the workspace" on too). Off, a picture is its name and a diagram is drawn with characters |
 | Theme (`theme`) | dark | The header's, the pane borders' and the boxes' colors, dark drawn in the UX 2.0 canvas's colors on a terminal that shows truecolor and in the 256-color palette elsewhere; system follows the terminal's own background, which it is asked for as it attaches |

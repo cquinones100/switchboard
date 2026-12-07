@@ -1,0 +1,135 @@
+//! A behavior map of what Claude is building: the outcome it is after, the
+//! behaviors it has found, how they relate, which one it is on and how
+//! each stands, drawn beside the tab's pane as the work goes and kept as a
+//! history to step back through. Adapted from a Codex skill whose map was a
+//! web page served by a local server: here Claude records each meaningful
+//! moment with `switchboard behavior-map event` (`history`), following the
+//! `/switchboard:behavior-map` skill, and the view (`view`) draws the map as
+//! a Mermaid flowchart (`diagram`) beside the pane (`serve`), behind
+//! Settings' `behavior_map`. New, with no tmux-version file behind it.
+
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use crate::settings::{self, Key};
+
+pub mod diagram;
+pub mod history;
+pub mod serve;
+pub mod view;
+
+const USAGE: &str = "Usage: switchboard behavior-map event [--pr <n>] [dir] < event.json
+       switchboard behavior-map show [dir]
+       switchboard behavior-map path [--pr <n>] [dir]";
+
+/// What the setting being off says.
+pub const OFF: &str =
+    "The behavior map is off: turn on \"Behavior map\" (behavior_map) in Settings to show it";
+
+/// The task's folder and the PR named, from `[--pr <n>] [dir]`.
+fn place(args: &[String]) -> Result<(PathBuf, Option<u64>), String> {
+    let mut pr = None;
+    let mut dir = None;
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        if a == "--pr" {
+            let n = rest
+                .next()
+                .and_then(|n| n.trim_start_matches('#').parse().ok());
+            pr = Some(n.ok_or("--pr takes the PR's number")?);
+        } else if dir.is_none() && !a.starts_with('-') {
+            dir = Some(PathBuf::from(a));
+        } else {
+            return Err(format!("unexpected {a}"));
+        }
+    }
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let dir = dir.map_or(cwd.clone(), |d| cwd.join(d));
+    Ok((dir.canonicalize().unwrap_or(dir), pr))
+}
+
+/// `switchboard behavior-map <event | show | path | view>`.
+pub fn main(args: Vec<String>) -> ExitCode {
+    let Some((what, rest)) = args.split_first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (dir, pr) = match place(rest) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("switchboard behavior-map: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let file = history::folder(&dir, pr).join(history::HISTORY);
+    match what.as_str() {
+        "event" => {
+            let mut text = String::new();
+            if let Err(e) = std::io::stdin().read_to_string(&mut text) {
+                eprintln!("switchboard behavior-map: couldn't read the event: {e}");
+                return ExitCode::FAILURE;
+            }
+            let event = match history::parse(&text) {
+                Ok(e) => e,
+                Err(e) => {
+                    eprintln!("switchboard behavior-map: not an event, nothing recorded: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let at = jiff::Timestamp::now().as_millisecond();
+            match history::append(&file, event, at) {
+                Ok(r) => {
+                    println!("Recorded event {} in {}", r.seq, file.display());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("switchboard behavior-map: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "path" => {
+            println!("{}", file.display());
+            ExitCode::SUCCESS
+        }
+        "show" if !settings::is_on(Key::BEHAVIOR_MAP) => {
+            eprintln!("{OFF}");
+            ExitCode::FAILURE
+        }
+        "show" if pr.is_some() => {
+            eprintln!(
+                "switchboard behavior-map: show takes no --pr: the view reads the history written last\n{USAGE}"
+            );
+            ExitCode::from(2)
+        }
+        "show" => {
+            if !crate::mux::socket::in_pane() {
+                eprintln!(
+                    "switchboard behavior-map: show runs in a Switchboard pane, beside which it opens"
+                );
+                return ExitCode::FAILURE;
+            }
+            let dir = dir.to_string_lossy();
+            match crate::mux::socket::ask(&["behavior-map-show", &dir]) {
+                Ok((0, out, _)) => {
+                    print!("{out}");
+                    ExitCode::SUCCESS
+                }
+                Ok((_, _, err)) => {
+                    eprint!("{err}");
+                    ExitCode::FAILURE
+                }
+                Err(e) => {
+                    eprintln!("switchboard behavior-map: couldn't ask the workspace: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "view" => view::run(&dir, pr),
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
