@@ -254,10 +254,13 @@ pub(crate) fn board_hits(
     top_row: usize,
     hits: &mut Vec<HitBox>,
     index: impl Fn(usize, usize) -> usize,
+    below: usize,
 ) {
-    // C-d and C-u page each column by where its cards were laid out.
+    // C-d and C-u page each column by where its cards were laid out, over
+    // the rows under them that the board's own stops take (`below`, the
+    // week's row).
     let first = drawn.placed.first().map_or(top_row, |p| top_row + p.y);
-    let rows = drawn.card_rows as u16;
+    let rows = (drawn.card_rows + below) as u16;
     hits.push(page::mark(first, Paged::Rows { panel: false, rows }));
     for &(column, card, row) in &drawn.laid {
         let stop = Stop::Row(index(column, card) as isize);

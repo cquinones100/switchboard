@@ -736,6 +736,25 @@ pub fn board(
         .rposition(|l| l.row.is_some() && l.row == cursor)
         .map_or(0, |e| e + 1);
     let skip = chosen_end.saturating_sub(room);
+    // C-d and C-u page the options by the rows they have and where each
+    // was laid out, those scrolled past included.
+    let y = top + head_lines;
+    hits.push(page::mark(
+        y,
+        Paged::Rows {
+            panel: false,
+            rows: room as u16,
+        },
+    ));
+    let starts = body_lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, l)| Some((at, l.row?)));
+    let mut seen = std::collections::BTreeSet::new();
+    for (at, r) in starts.filter(|(_, r)| seen.insert(*r)) {
+        let (stop, row) = (Stop::Row(r as isize), at as i32 - skip as i32);
+        hits.push(page::mark(y, Paged::Stop { stop, row }));
+    }
     pane.extend(body_lines.into_iter().skip(skip).take(room));
 
     // The panel scrolled, on a short screen, so the category in front shows.

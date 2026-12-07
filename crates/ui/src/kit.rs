@@ -1413,6 +1413,17 @@ pub fn board(
     let col_w = (cols.saturating_sub(k - 1) / k).max(1);
     let card_rows = rows.saturating_sub(top + 2);
     let mut drawn: Vec<Vec<Vec<Span<'static>>>> = Vec::new();
+    // The columns past the sides, which a step can reach, from their top.
+    let hidden = |c: &usize| *c < start || *c >= start + shown.len();
+    for (c, column) in columns.iter().enumerate().filter(|(c, _)| hidden(c)) {
+        let tops = column.cards.iter().scan(0, |y, card| {
+            let at = *y;
+            *y += card.height(col_w) as i32 + 1;
+            Some(at)
+        });
+        out.laid
+            .extend(tops.enumerate().map(|(i, row)| (c, i, row)));
+    }
     for (ci, column) in shown.iter().enumerate() {
         let x = ci * (col_w + 1);
         let mut col = vec![
