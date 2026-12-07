@@ -5,7 +5,10 @@
 //! line, to `history.jsonl` in the map's folder, which is
 //! `.behaviour-map/` in the task's folder, or `.behaviour-map/prd-<n>/`
 //! once the task has a PR (the Codex skill's layout, kept so a map moves
-//! between the two). Nothing here stages, commits or ignores them.
+//! between the two). Nothing here stages or commits them: the top folder
+//! gets a `.gitignore` of its own, so git passes over it, and nothing is
+//! written through a link, so a checkout can't point the map at a file
+//! elsewhere.
 //!
 //! An event is checked before anything is written: its kind is one of
 //! `Kind`'s, it has a summary, every id it names is a node of its map,
@@ -18,6 +21,7 @@ use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -297,6 +301,35 @@ pub fn folder(dir: &Path, pr: Option<u64>) -> PathBuf {
     newest.map_or(root, |(_, path)| path)
 }
 
+/// Where an event for a task's folder `dir` is written: `prd-<pr>` when a
+/// PR is named, else the top folder, never another task's PR map that
+/// `folder` would find for reading.
+pub fn write_folder(dir: &Path, pr: Option<u64>) -> PathBuf {
+    let root = dir.join(ROOT);
+    pr.map_or(root.clone(), |n| root.join(format!("prd-{n}")))
+}
+
+/// Refused when `path` or a folder above it up to the map's top folder is
+/// a link (`path` alone when it isn't under one).
+fn no_links(path: &Path) -> Result<(), String> {
+    let under_root = path.ancestors().any(|p| p.ends_with(ROOT));
+    for p in path
+        .ancestors()
+        .take(if under_root { usize::MAX } else { 1 })
+    {
+        if fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "{} is a link: nothing is recorded through one",
+                p.display()
+            ));
+        }
+        if p.ends_with(ROOT) {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Every event of the history at `file`, in order; a line that isn't one
 /// (cut short by a crash) is passed over.
 pub fn read(file: &Path) -> Vec<Recorded> {
@@ -315,11 +348,14 @@ pub fn read(file: &Path) -> Vec<Recorded> {
 /// left alone.
 pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
     if let Some(parent) = file.parent() {
+        no_links(parent)?;
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        no_links(parent)?;
         if let Some(root) = parent.ancestors().find(|a| a.ends_with(ROOT)) {
             let ignore = root.join(".gitignore");
-            if !ignore.exists() {
-                fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
+            if fs::symlink_metadata(&ignore).is_err() {
+                crate::util::write_atomic(&ignore, "*\n")
+                    .map_err(|e| format!("{}: {e}", ignore.display()))?;
             }
         }
     }
@@ -327,8 +363,12 @@ pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
         .read(true)
         .append(true)
         .create(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(file)
         .map_err(|e| format!("{}: {e}", file.display()))?;
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(format!("{} isn't a file", file.display()));
+    }
     // Held until `f` closes.
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
         return Err(format!(
@@ -366,7 +406,7 @@ pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
 }
 
 /// What changed at event `i` of `history`: the behaviors it names, those
-/// new since the event before, and those whose status or label changed;
+/// new since the event before, and those that changed in any way;
 /// and whether the outcome changed.
 pub fn changed_at(history: &[Recorded], i: usize) -> (HashSet<String>, bool) {
     let Some(now) = history.get(i) else {
@@ -376,7 +416,7 @@ pub fn changed_at(history: &[Recorded], i: usize) -> (HashSet<String>, bool) {
     let mut ids: HashSet<String> = now.affected.iter().cloned().collect();
     for n in &now.map.nodes {
         let was = before.and_then(|b| b.map.node(&n.id));
-        if was.is_none_or(|w| w.status != n.status || w.label != n.label) {
+        if was != Some(n) {
             ids.insert(n.id.clone());
         }
     }
@@ -435,6 +475,45 @@ pub(crate) mod tests {
             "*\n"
         );
         assert!(!dir.join(ROOT).join("prd-7/.gitignore").exists());
+    }
+
+    #[test]
+    fn nothing_is_recorded_through_a_link() {
+        let dir = scratch("link");
+        let outside = dir.join("outside.txt");
+        fs::write(&outside, "mine\n").unwrap();
+        let task = dir.join("task");
+        fs::create_dir_all(task.join(ROOT)).unwrap();
+        std::os::unix::fs::symlink(&outside, task.join(ROOT).join(HISTORY)).unwrap();
+        let event = || parse(&event("added", &[("B1", "untested")], None)).unwrap();
+        assert!(append(&write_folder(&task, None).join(HISTORY), event(), 1).is_err());
+        fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        let linked = dir.join("linked");
+        fs::create_dir_all(&linked).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), linked.join(ROOT)).unwrap();
+        let said = append(&write_folder(&linked, Some(3)).join(HISTORY), event(), 1).unwrap_err();
+        assert!(said.contains("is a link"), "{said}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "mine\n");
+        assert!(
+            fs::read_dir(dir.join("elsewhere"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_event_without_a_pr_goes_to_the_task_s_own_history() {
+        let dir = scratch("write-folder");
+        let old = write_folder(&dir, Some(4)).join(HISTORY);
+        append(
+            &old,
+            parse(&event("added", &[("B1", "green")], None)).unwrap(),
+            1,
+        )
+        .unwrap();
+        assert_eq!(folder(&dir, None), dir.join(ROOT).join("prd-4"));
+        assert_eq!(write_folder(&dir, None), dir.join(ROOT));
     }
 
     #[test]

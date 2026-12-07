@@ -57,19 +57,7 @@ fn color(status: Status) -> u8 {
     }
 }
 
-/// The mark the legend and the list give a status, as its shape in the
-/// map stands for it.
-fn mark(status: Status) -> &'static str {
-    match status {
-        Status::Untested => "□",
-        Status::Red => "●",
-        Status::Green => "◉",
-        Status::Question => "◆",
-        Status::Discovery => "⬡",
-        Status::Deferred => "▱",
-        Status::Discarded => "×",
-    }
-}
+use super::diagram::mark;
 
 /// What came of a key or the mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +89,9 @@ pub struct Viewer {
     /// The behavior chosen, by its id.
     chosen: Option<String>,
     details: bool,
+    /// The first of the details' lines the box shows, which j, k and the
+    /// wheel move.
+    details_top: usize,
     top: usize,
     cols: usize,
     rows: usize,
@@ -131,6 +122,7 @@ impl Viewer {
             at: None,
             chosen: None,
             details: false,
+            details_top: 0,
             top: 0,
             cols: cols.max(20),
             rows: rows.max(4),
@@ -285,12 +277,22 @@ impl Viewer {
                 self.details = false;
                 return Act::Redraw;
             }
-            return Act::Same;
+            let page = self.details_rows() as isize;
+            return match (key.code, Key::of_crossterm(&key).and_then(nav::step)) {
+                (KeyCode::PageDown | KeyCode::Char(' '), _) => self.scroll_details(page),
+                (KeyCode::PageUp, _) => self.scroll_details(-page),
+                (_, Some(Move::Down)) => self.scroll_details(1),
+                (_, Some(Move::Up)) => self.scroll_details(-1),
+                (_, Some(Move::Top)) => self.scroll_details(isize::MIN / 2),
+                (_, Some(Move::Bottom)) => self.scroll_details(isize::MAX / 2),
+                _ => Act::Same,
+            };
         }
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return Act::Quit,
             KeyCode::Enter if self.chosen.is_some() => {
                 self.details = true;
+                self.details_top = 0;
                 return Act::Redraw;
             }
             KeyCode::PageDown | KeyCode::Char(' ') => return self.scroll(self.body() as isize),
@@ -317,6 +319,8 @@ impl Viewer {
     pub fn mouse(&mut self, m: MouseEvent) -> Act {
         let (col, row) = (m.column as usize, m.row as usize);
         match m.kind {
+            MouseEventKind::ScrollDown if self.details => self.scroll_details(3),
+            MouseEventKind::ScrollUp if self.details => self.scroll_details(-3),
             MouseEventKind::ScrollDown => self.scroll(3),
             MouseEventKind::ScrollUp => self.scroll(-3),
             MouseEventKind::Down(MouseButton::Left) if self.details => {
@@ -349,6 +353,7 @@ impl Viewer {
                 };
                 self.chosen = Some(id.clone());
                 self.details = true;
+                self.details_top = 0;
                 self.lay_out();
                 Act::Redraw
             }
@@ -483,10 +488,17 @@ impl Viewer {
             })
         };
         let drawing = images.is_some() && self.markdown.as_ref().is_some_and(|(_, md)| !ready(md));
-        if !drawing {
+        // The last picture stands in only for the latest event's: an earlier
+        // event never shows a later map, so it shows none until its own is
+        // drawn.
+        if !drawing && !self.in_history() {
             self.drawn = self.markdown.clone();
         }
-        let laid = if drawing { &self.drawn } else { &self.markdown };
+        let laid = match (drawing, self.in_history()) {
+            (false, _) => &self.markdown,
+            (true, false) => &self.drawn,
+            (true, true) => &None,
+        };
         let doc: Doc = laid
             .as_ref()
             .map(|(_, md)| md.layout_with(self.cols, images.as_ref()))
@@ -669,6 +681,24 @@ impl Viewer {
         out
     }
 
+    /// How many of the details' lines the box has room for.
+    fn details_rows(&self) -> usize {
+        self.detail_lines().len().min(self.body().saturating_sub(2))
+    }
+
+    fn scroll_details(&mut self, by: isize) -> Act {
+        let most = self
+            .detail_lines()
+            .len()
+            .saturating_sub(self.details_rows());
+        let top = self.details_top.saturating_add_signed(by).min(most);
+        if top == self.details_top {
+            return Act::Same;
+        }
+        self.details_top = top;
+        Act::Redraw
+    }
+
     fn details_box(&self) -> String {
         let lines = self.detail_lines();
         let w = self.cols.saturating_sub(4).max(10);
@@ -677,7 +707,7 @@ impl Viewer {
         let y = (self.body() - h) / 2 + 1;
         let edge = Style::fg(YELLOW).sgr();
         let mut out = format!("\x1b[{y};{x}H{edge}╭{}╮", "─".repeat(w - 2));
-        for (k, (text, style)) in lines.iter().take(h - 2).enumerate() {
+        for (k, (text, style)) in lines.iter().skip(self.details_top).take(h - 2).enumerate() {
             // What a history says is anyone's words (a cloned repository's
             // file): no control character of it reaches the terminal, as
             // `Line::ansi` keeps them from the rest of the view.
@@ -931,6 +961,30 @@ mod tests {
             at("3 · Discovery").is_none(),
             "B1 didn't change at 3: {shown:#?}"
         );
+    }
+
+    #[test]
+    fn long_details_scroll_to_their_last_line() {
+        let dir = scratch("view-scroll");
+        let mut e: serde_json::Value =
+            serde_json::from_str(&event("red", &[("B1", "red")], Some("B1"))).unwrap();
+        let examples: Vec<String> = (1..=40).map(|n| format!("example {n}")).collect();
+        e["map"]["nodes"][0]["examples"] = serde_json::json!(examples);
+        record(&dir, &e.to_string());
+        let mut v = Viewer::new(dir.clone(), None, 100, 20);
+        v.key(KeyEvent::new(
+            KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(
+            !v.frame().contains("1 · Red"),
+            "the history is below the box"
+        );
+        v.key(key('G'));
+        assert!(v.details, "G scrolls the box, leaving it open");
+        assert!(v.frame().contains("1 · Red"), "{}", v.frame());
+        v.key(key('g'));
+        assert!(v.frame().contains("example 1 "), "{}", v.frame());
     }
 
     #[test]

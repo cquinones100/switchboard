@@ -32,7 +32,8 @@ fn event(nodes: &[(&str, &str)]) -> String {
 
 fn record(server: &TestServer, dir: &Path, text: &str) -> (i32, String) {
     let mut child = server
-        .binary(&["behavior-map", "event", &dir.to_string_lossy()])
+        .binary(&["behavior-map", "event"])
+        .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -67,6 +68,15 @@ fn event_refuses_a_line_that_is_no_event_and_leaves_the_history() {
     assert_ne!(code, 0);
     assert!(said.contains("isn't 1 to 32"), "{said}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+
+    // Only below the folder it runs in.
+    let out = server
+        .binary(&["behavior-map", "event", "/"])
+        .current_dir(&task)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("isn't in the current folder"));
 
     let (_, out, _) = server.run_binary(&["behavior-map", "path", &task.to_string_lossy()]);
     assert_eq!(out.trim(), file.canonicalize().unwrap().to_string_lossy());

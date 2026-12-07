@@ -19,7 +19,7 @@ The map lives in Switchboard: you record each meaningful moment as an event with
 - The map's files are in `.behaviour-map/` in the folder where the task is being done (the kata folder, the relevant project of a monorepo), not automatically the repository's top or anywhere in your home. Follow another place when the user names one.
 - Once the task has a PR, its map is in `.behaviour-map/prd-<n>/`, `<n>` the PR's verified number. When the PR opens, move the history and the checkpoint there, keeping the history whole: `mkdir -p .behaviour-map/prd-<n> && mv .behaviour-map/history.jsonl .behaviour-map/checkpoint.md .behaviour-map/prd-<n>/`, after checking that `prd-<n>/` holds no other map. From then on pass `--pr <n>` to `event` and `path`. Never merge two tasks' histories or write over another map, and don't move older maps unless asked.
 - Never stage or commit these files, or change the repository's ignore rules for them: `event` gives `.behaviour-map/` a `.gitignore` of its own, so git passes over it.
-- `switchboard behavior-map path [--pr <n>] [dir]` prints where the history is; `dir` is the task's folder, the current one when left out, and both `event` and `path` take the same.
+- `switchboard behavior-map path [--pr <n>] [dir]` prints where the history is; `dir` is the task's folder, the current one when left out, and both `event` and `path` take the same; `event` writes only at or below the folder it runs in.
 
 ## Recording an event
 
@@ -66,7 +66,7 @@ Each event carries the whole map so any moment is drawn again exactly as it was:
 
 ## Showing it
 
-Once the first event is recorded, run `switchboard behavior-map show [dir]`, which opens the view in the side panel beside this pane and leaves the keys where they are. Run it again when the session resumes; it leaves an open view be. When it says the setting is off, or that there is no room beside the pane, say so in a line and go on: the history is still kept, and the user opens it with `M-p`'s "Show this tab's behavior map". Don't run it again for every event: the view follows the history as it grows.
+Once the first event is recorded, run `switchboard behavior-map show [dir]`, which opens the view in the side panel beside this pane and leaves the keys where they are. Run it again when the session resumes; it leaves an open view be. When it says there is no room beside the pane, say so in a line and go on: the history is still kept, and the user opens it with `M-p`'s "Show this tab's behavior map". When it says the setting is off, say in a line that the history is kept and that turning on "Behavior map" in Settings shows it, and go on. Don't run it again for every event: the view follows the history as it grows.
 
 The view draws the outcome over the map, the current behavior lit, each status its own shape and color with a legend, and the behaviors listed by their ids under it with what changed at the latest event marked; `j` and `k` choose one and Enter shows its details; `h`, `l` and `G` step back, forward and back to the latest. The view only reads: the chat stays the way the user steers.
 

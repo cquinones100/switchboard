@@ -65,6 +65,23 @@ pub fn main(args: Vec<String>) -> ExitCode {
     let file = history::folder(&dir, pr).join(history::HISTORY);
     match what.as_str() {
         "event" => {
+            // A write goes to the task's own history, never the one a PR's
+            // map holds unless that PR is named, and only below the folder
+            // Claude works in, so the command's permission writes nowhere
+            // else.
+            let Ok(cwd) = std::env::current_dir().and_then(|c| c.canonicalize()) else {
+                eprintln!("switchboard behavior-map: couldn't read the current folder");
+                return ExitCode::FAILURE;
+            };
+            if !dir.starts_with(&cwd) {
+                eprintln!(
+                    "switchboard behavior-map: {} isn't in the current folder, {}: run event from the task's folder or one above it",
+                    dir.display(),
+                    cwd.display()
+                );
+                return ExitCode::FAILURE;
+            }
+            let file = history::write_folder(&dir, pr).join(history::HISTORY);
             let mut text = String::new();
             if let Err(e) = std::io::stdin().read_to_string(&mut text) {
                 eprintln!("switchboard behavior-map: couldn't read the event: {e}");
@@ -125,6 +142,10 @@ pub fn main(args: Vec<String>) -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        "view" if !settings::is_on(Key::BEHAVIOR_MAP) => {
+            eprintln!("{OFF}");
+            ExitCode::FAILURE
         }
         "view" => view::run(&dir, pr),
         _ => {

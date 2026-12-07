@@ -1,10 +1,11 @@
 //! A map as a Mermaid flowchart, which the view draws as a picture through
 //! the PR view's renderer where the terminal takes pictures, and as
 //! characters elsewhere (`views::mermaid`, which reads the shapes and
-//! passes over the classes). Each status has a shape of its own, so the
-//! characters still tell them apart, and a color of its own in the
-//! picture; the current behavior has a thick yellow edge and what changed
-//! at the event shown a blue one.
+//! passes over the classes). Each status has a shape of its own, a color
+//! of its own in the picture and its mark before the label, so the
+//! characters still tell them apart; the current behavior has a thick
+//! yellow edge and a ▶ before its label, and what changed at the event
+//! shown a blue edge.
 
 use std::collections::HashSet;
 
@@ -20,6 +21,20 @@ fn shape(status: Status) -> (&'static str, &'static str) {
         Status::Discovery => ("{{", "}}"),
         Status::Deferred => ("[/", "/]"),
         Status::Discarded => ("[\\", "\\]"),
+    }
+}
+
+/// The mark a status's label starts with, which the view's legend and list
+/// give it too.
+pub fn mark(status: Status) -> &'static str {
+    match status {
+        Status::Untested => "□",
+        Status::Red => "●",
+        Status::Green => "◉",
+        Status::Question => "◆",
+        Status::Discovery => "⬡",
+        Status::Deferred => "▱",
+        Status::Discarded => "×",
     }
 }
 
@@ -53,7 +68,18 @@ pub fn source(map: &Map, changed: &HashSet<String>) -> String {
     let mut out = String::from("flowchart TD\n");
     let node = |n: &super::history::Node| {
         let (open, close) = shape(n.status);
-        format!("{}{open}\"{} · {}\"{close}", n.id, n.id, label(&n.label))
+        let current = if map.current.as_deref() == Some(n.id.as_str()) {
+            "▶ "
+        } else {
+            ""
+        };
+        format!(
+            "{}{open}\"{current}{} {} · {}\"{close}",
+            n.id,
+            mark(n.status),
+            n.id,
+            label(&n.label)
+        )
     };
     for g in &map.groups {
         out.push_str(&format!("  subgraph {}[\"{}\"]\n", g.id, label(&g.label)));
@@ -128,14 +154,16 @@ mod tests {
         .unwrap();
         let changed: HashSet<String> = ["B3".to_string()].into();
         let src = source(&e.map, &changed);
-        assert!(src.contains("B1([\"B1 · Behavior B1\"])"), "{src}");
-        assert!(src.contains("B2{\"B2 · Behavior B2\"}"), "{src}");
-        assert!(src.contains("B3{{\"B3 · Behavior B3\"}}"), "{src}");
+        assert!(src.contains("B1([\"◉ B1 · Behavior B1\"])"), "{src}");
+        assert!(src.contains("B2{\"▶ ◆ B2 · Behavior B2\"}"), "{src}");
+        assert!(src.contains("B3{{\"⬡ B3 · Behavior B3\"}}"), "{src}");
         assert!(src.contains("class B2 current"), "{src}");
         assert!(src.contains("class B3 changed"), "{src}");
         // Drawn as characters where pictures aren't.
         let drawn = crate::views::mermaid::draw(&src, 120).expect("a flowchart");
-        assert!(drawn.contains("B3 · Behavior B3"), "{drawn}");
+        // with each status's mark and the current one's ▶.
+        assert!(drawn.contains("⬡ B3 · Behavior B3"), "{drawn}");
+        assert!(drawn.contains("▶ ◆ B2"), "{drawn}");
     }
 
     #[test]

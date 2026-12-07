@@ -122,9 +122,17 @@ impl Server {
             _ => return Reply::fail("usage: behavior-map-show [dir]"),
         };
         let client = self.press_client(Some(pane));
+        // Claude may run this in a tab behind the one you are typing in: the
+        // view opens and the keys stay with Claude's pane without bringing
+        // its tab to the front, as the views opened beside a new tab do.
+        self.opening_beside = true;
         let opened = self.with(|_: &mut crate::views::Views, ctx| {
             open(ctx, client, tab, pane, &dir, Opening::Beside)
         });
+        self.opening_beside = false;
+        if opened.is_ok() {
+            self.beside_done(tab);
+        }
         match opened {
             Ok(()) => Reply::ok(""),
             Err(e) => Reply::fail(e),
