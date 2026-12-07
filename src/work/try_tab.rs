@@ -75,7 +75,7 @@ impl Server {
             Err(e) => {
                 self.say(
                     Some(client),
-                    &format!("Couldn't find Switchboard's binary: {e}"),
+                    &format!("Couldn't find Switchboard's binary: {e:#}"),
                 );
                 return;
             }

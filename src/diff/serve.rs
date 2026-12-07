@@ -201,7 +201,7 @@ impl Diff {
             None => ctx.open_in_place(pane, LAZYGIT, command, Some(client)),
         };
         if let Err(e) = opened {
-            ctx.say(Some(client), &format!("Couldn't open lazygit: {e}"));
+            ctx.say(Some(client), &format!("Couldn't open lazygit: {e:#}"));
         }
     }
 
@@ -311,7 +311,7 @@ impl Diff {
             None => ctx.open_in_place(pane, TOOL, command, Some(client)),
         };
         if let Err(e) = opened {
-            ctx.say(Some(client), &format!("Couldn't open the diff: {e}"));
+            ctx.say(Some(client), &format!("Couldn't open the diff: {e:#}"));
         }
     }
 

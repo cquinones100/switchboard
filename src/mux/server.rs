@@ -639,6 +639,8 @@ pub fn main(args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    super::pty::raise_open_files_limit();
+    let handover = handover.map(|file| super::upgrade::take_up(&file));
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -658,7 +660,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     }
 }
 
-async fn run(handover: Option<PathBuf>) -> Result<()> {
+async fn run(handover: Option<Result<super::upgrade::Handover>>) -> Result<()> {
     super::upgrade::remember_binary();
     crate::util::make_private(&[
         crate::paths::local_config_dir(),
@@ -667,9 +669,9 @@ async fn run(handover: Option<PathBuf>) -> Result<()> {
     ]);
     let (listener, handed) = match handover {
         None => (socket::bind()?, None),
-        Some(file) => {
-            let handed = super::upgrade::read_file(&file)
-                .map_err(|e| anyhow!("taking over from the server before: {e:#}"))?;
+        Some(handed) => {
+            let handed =
+                handed.map_err(|e| anyhow!("taking over from the server before: {e:#}"))?;
             let listener = socket::adopt(handed.listener, handed.lock)?;
             (listener, Some(handed))
         }
@@ -2662,7 +2664,7 @@ impl Server {
         });
         if let Err(e) = self.ensure_session(&name, cols, rows, cwd) {
             let _ = tx.send(ServerMsg::Exit {
-                message: Some(format!("couldn't start a shell: {e}")),
+                message: Some(format!("couldn't start a shell: {e:#}")),
             });
             return;
         }
@@ -3641,14 +3643,14 @@ impl Server {
                     crate::settings::folder(settings::Key::NEW_TAB_HOME),
                 );
                 if let Err(e) = self.new_tab(&session, cwd, None, None, Opened::Front) {
-                    self.say(Some(id), &format!("Couldn't open a tab: {e}"));
+                    self.say(Some(id), &format!("Couldn't open a tab: {e:#}"));
                 }
             }
             Action::Split(dir) => {
                 if let Some(p) = pane
                     && let Err(e) = self.split(p, dir, None, None, None, false)
                 {
-                    self.say(Some(id), &format!("Couldn't split the pane: {e}"));
+                    self.say(Some(id), &format!("Couldn't split the pane: {e:#}"));
                 }
             }
             Action::ClosePane => {

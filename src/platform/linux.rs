@@ -185,6 +185,10 @@ fn clipboard_tool() -> Option<(
         .map(|(n, c, p, _)| (n, c, p))
 }
 
+pub fn open_files_cap() -> Option<libc::rlim_t> {
+    None
+}
+
 pub fn copy(text: &str) -> Result<()> {
     let (name, args, _) = clipboard_tool().ok_or_else(|| anyhow!("no clipboard here"))?;
     util::run_with_input(Command::new(name).args(args), text.as_bytes()).map(|_| ())

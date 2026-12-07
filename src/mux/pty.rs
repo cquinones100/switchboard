@@ -120,6 +120,79 @@ pub fn set_cloexec(fd: RawFd, on: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Sets close-on-exec on every open descriptor past stderr but `keep`, so
+/// an exec in place carries over only what it hands over. A library can
+/// open one without the flag (macOS's network code opens its
+/// `com.apple.netsrc` sockets so), and each restart in place would carry
+/// it into a build that never knows it, until the server runs out.
+pub fn close_on_exec_all_but(keep: &[RawFd]) {
+    for fd in others_open(keep) {
+        let _ = set_cloexec(fd, true);
+    }
+}
+
+/// Closes every open descriptor past stderr but `keep`.
+pub fn close_all_but(keep: &[RawFd]) {
+    for fd in others_open(keep) {
+        // SAFETY: a descriptor nothing in this process holds; called before
+        // anything else opens one.
+        unsafe { libc::close(fd) };
+    }
+}
+
+/// The open descriptors past stderr but `keep`. `/dev/fd` lists them on
+/// macOS and Linux both, the one the listing itself reads among them, which
+/// is closed once it is read and so left out. When it can't be read (no
+/// descriptor left to read it with), every number below the table's size
+/// is tried instead, up to a million.
+fn others_open(keep: &[RawFd]) -> Vec<RawFd> {
+    let listed: Vec<RawFd> = match std::fs::read_dir("/dev/fd") {
+        Ok(listing) => listing
+            .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+            .collect(),
+        Err(_) => {
+            // SAFETY: asks the size of this process's descriptor table.
+            let size = unsafe { libc::getdtablesize() };
+            (3..size.min(1 << 20)).collect()
+        }
+    };
+    listed
+        .into_iter()
+        .filter(|fd| *fd > 2 && !keep.contains(fd))
+        // SAFETY: only asks whether the descriptor is still open.
+        .filter(|fd| unsafe { libc::fcntl(*fd, libc::F_GETFD) } >= 0)
+        .collect()
+}
+
+/// Raises the soft limit on open descriptors to the hard one, as far as
+/// the system allows and the panes can use (`platform::open_files_cap`): the server holds a terminal and pipes for every pane
+/// and a connection for every client, and macOS starts a process at 256.
+pub fn raise_open_files_limit() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: fills the struct given.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    // Never lowered: a limit set higher (by the shell that started the
+    // server) is the panes' programs' too.
+    let want = match crate::platform::open_files_cap() {
+        Some(cap) => limit.rlim_max.min(cap),
+        None => limit.rlim_max,
+    };
+    if want <= limit.rlim_cur {
+        return;
+    }
+    let raised = libc::rlimit {
+        rlim_cur: want,
+        rlim_max: limit.rlim_max,
+    };
+    // SAFETY: reads the struct given; a limit refused stays as it was.
+    unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) };
+}
+
 /// Makes a descriptor's reads and writes return at once rather than wait.
 fn set_nonblocking(fd: RawFd) -> io::Result<()> {
     // SAFETY: reads and sets the status flags of a descriptor held here.
@@ -685,6 +758,66 @@ mod tests {
         cmd.env("TERM", "dumb");
         cmd.cwd(std::env::temp_dir());
         cmd
+    }
+
+    /// A program that can't start says why under what was being done, so a
+    /// failed view's message, which prints the error with `{e:#}`, ends with
+    /// the cause rather than "starting the pane's program".
+    #[test]
+    fn a_missing_program_says_why_it_failed() {
+        let mut cmd = CommandBuilder::from_argv(vec!["/nonexistent/switchboard-missing".into()]);
+        cmd.cwd(std::env::temp_dir());
+        let Err(e) = open(cmd, size(80, 24)) else {
+            panic!("a missing program started");
+        };
+        let context = "Couldn't open it in this pane's place: starting the pane's program: ";
+        let said = format!("Couldn't open it in this pane's place: {e:#}");
+        let cause = said
+            .strip_prefix(context)
+            .unwrap_or_else(|| panic!("{said}"));
+        assert!(!cause.is_empty(), "{said}");
+    }
+
+    /// An exec in place carries over only what it hands over: the sweep
+    /// before it finds every other descriptor past stderr, and none kept.
+    /// (The sweep itself would change other tests' descriptors, so the
+    /// upgrade's integration tests run it.)
+    #[test]
+    fn the_sweep_finds_every_descriptor_but_the_ones_kept() {
+        let mut ends = [0; 2];
+        // SAFETY: fills the two descriptors given.
+        assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
+        let [kept, other] = ends;
+        let found = others_open(&[kept]);
+        assert!(found.contains(&other), "{found:?}");
+        assert!(!found.contains(&kept), "{found:?}");
+        assert!(found.iter().all(|fd| *fd > 2), "{found:?}");
+        // SAFETY: the test's own pipe.
+        unsafe {
+            libc::close(kept);
+            libc::close(other);
+        }
+    }
+
+    /// The server isn't held to macOS's 256 descriptors a process.
+    #[test]
+    fn the_soft_limit_on_open_files_is_raised() {
+        raise_open_files_limit();
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: fills the struct given.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+            0
+        );
+        let cap = crate::platform::open_files_cap().unwrap_or(65536);
+        assert!(
+            limit.rlim_cur >= limit.rlim_max.min(cap),
+            "{}",
+            limit.rlim_cur
+        );
     }
 
     /// What the reader has sent, as text, until `done` holds of it (or five

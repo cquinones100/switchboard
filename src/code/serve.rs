@@ -182,7 +182,7 @@ impl Code {
                     }
                     ctx.focus_pane(old);
                 }
-                Err(e) => ctx.say(Some(client), &format!("Couldn't open the file: {e}")),
+                Err(e) => ctx.say(Some(client), &format!("Couldn't open the file: {e:#}")),
             }
             return;
         }
@@ -196,7 +196,7 @@ impl Code {
                     slot.opts.insert(CODE_VIEW.into(), "1".into());
                 }
             }
-            Err(e) => ctx.say(Some(client), &format!("Couldn't open the file: {e}")),
+            Err(e) => ctx.say(Some(client), &format!("Couldn't open the file: {e:#}")),
         }
     }
 }

@@ -96,7 +96,7 @@ pub struct Viewer {
 
 /// The file's text, a binary one said rather than shown.
 fn read_text(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Couldn't read it: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("Couldn't read it: {e:#}"))?;
     if bytes.iter().take(8000).any(|b| *b == 0) {
         return Err("A binary file, not shown".into());
     }
@@ -295,7 +295,7 @@ impl Viewer {
                 Effect::Copy(text) => {
                     let lines = text.trim_end_matches('\n').lines().count().max(1);
                     self.message = Some(match (self.copy)(&text) {
-                        Err(e) => format!("Couldn't copy: {e}"),
+                        Err(e) => format!("Couldn't copy: {e:#}"),
                         Ok(()) if lines == 1 => "Copied".into(),
                         Ok(()) => format!("Copied {lines} lines"),
                     });
@@ -755,7 +755,7 @@ pub fn run(path: PathBuf, line: Option<usize>) -> ExitCode {
     };
     let name = crate::paths::tilde(&path);
     let copy: fn(&str) -> Result<(), String> =
-        |text| crate::platform::copy(text).map_err(|e| e.to_string());
+        |text| crate::platform::copy(text).map_err(|e| format!("{e:#}"));
     let mut viewer = Viewer::new(path, name, text, copy);
     viewer.failed = failed;
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));

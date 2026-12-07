@@ -890,7 +890,7 @@ impl Usage {
                 closing.tab_name.clone(),
                 crate::mux::server::Opened::Front,
             )
-            .map_err(|e| format!("Couldn't open it: {e}"))?;
+            .map_err(|e| format!("Couldn't open it: {e:#}"))?;
         // A sealed review stays one, so closing it again keeps its try.
         if let Some(sealed) = &closing.sealed
             && let Some(t) = ctx.tab_mut(tab)
@@ -1006,7 +1006,7 @@ impl Usage {
                 None,
                 crate::mux::server::Opened::Front,
             )
-            .map_err(|e| format!("Couldn't open it: {e}"))?;
+            .map_err(|e| format!("Couldn't open it: {e:#}"))?;
         ctx.send_later(
             TYPE_AFTER,
             Event::to::<Usage>(UsageEvent::Type { pane, text }),
@@ -1232,7 +1232,7 @@ impl Usage {
                     .and_then(|s| s.setting.clone())
                     .ok_or("That suggestion is gone.")?;
                 settings::write_setting(change.key, change.value.clone())
-                    .map_err(|e| format!("Couldn't save it: {e}"))?;
+                    .map_err(|e| format!("Couldn't save it: {e:#}"))?;
                 settings::reload_settings();
                 habits::dismiss(&state, id, true, now);
                 Some(

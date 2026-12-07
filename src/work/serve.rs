@@ -670,7 +670,7 @@ impl StartWork {
                 Some(tab)
             }
             Err(e) => {
-                ctx.say(Some(client), &format!("Couldn't open a tab: {e}"));
+                ctx.say(Some(client), &format!("Couldn't open a tab: {e:#}"));
                 None
             }
         }
@@ -879,7 +879,7 @@ impl StartWork {
                     Ok(t) => (t, "Work on Linear tickets".to_string()),
                     Err(e) => (
                         Vec::new(),
-                        format!("Couldn't list your tickets ({e}): ticket IDs or URLs"),
+                        format!("Couldn't list your tickets ({e:#}): ticket IDs or URLs"),
                     ),
                 };
                 let items = tickets
@@ -1079,7 +1079,7 @@ impl StartWork {
                 let prs = match found {
                     Ok(prs) => prs,
                     Err(e) => {
-                        server.say(Some(client), &format!("Couldn't list the open PRs: {e}"));
+                        server.say(Some(client), &format!("Couldn't list the open PRs: {e:#}"));
                         return;
                     }
                 };
@@ -1165,7 +1165,7 @@ impl StartWork {
                                     Err(e) => server.say(
                                         Some(client),
                                         &format!(
-                                            "Couldn't ask GitHub whether #{number} is a draft: {e}"
+                                            "Couldn't ask GitHub whether #{number} is a draft: {e:#}"
                                         ),
                                     ),
                                 },
@@ -1197,7 +1197,10 @@ impl StartWork {
                 let (name, issues) = match found {
                     Ok(found) => found,
                     Err(e) => {
-                        server.say(Some(client), &format!("Couldn't list the open issues: {e}"));
+                        server.say(
+                            Some(client),
+                            &format!("Couldn't list the open issues: {e:#}"),
+                        );
                         return;
                     }
                 };
@@ -1297,7 +1300,7 @@ impl StartWork {
                     Err(e) => {
                         server.say(
                             Some(client),
-                            &format!("Couldn't check out PR #{number}: {e}"),
+                            &format!("Couldn't check out PR #{number}: {e:#}"),
                         );
                         return;
                     }

@@ -88,7 +88,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
                 return ExitCode::FAILURE;
             }
             if let Err(e) = platform::copy(&text) {
-                eprintln!("{e}");
+                eprintln!("Couldn't copy: {e:#}");
                 return ExitCode::FAILURE;
             }
         }

@@ -1746,7 +1746,7 @@ impl Server {
                 })
                 .unwrap_or_default();
             if let Err(e) = self.respawn_pane(pane, None, None, true) {
-                self.say(None, &format!("Couldn't start a shell in the pane: {e}"));
+                self.say(None, &format!("Couldn't start a shell in the pane: {e:#}"));
             }
             if let Some(t) = self.tabs.get_mut(&tab) {
                 t.opts.extend(kept);

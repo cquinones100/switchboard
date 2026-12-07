@@ -135,7 +135,7 @@ fn app_token() -> Result<Option<String>, String> {
     println!("  3. Reinstall the app to your workspace.\n");
     print!("Paste the app-level token, or press Enter to skip (it isn't shown): ");
     let _ = std::io::stdout().flush();
-    let token = read_token().map_err(|e| format!("Couldn't read the app-level token: {e}."))?;
+    let token = read_token().map_err(|e| format!("Couldn't read the app-level token: {e:#}."))?;
     let token = token.trim();
     if token.is_empty() {
         return Ok(None);

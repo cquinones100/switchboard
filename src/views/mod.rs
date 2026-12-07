@@ -413,7 +413,7 @@ pub fn view_main(args: Vec<String>) -> ExitCode {
                 text: crate::sources::ciboard::readable(&log),
                 line,
             },
-            Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e}")),
+            Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e:#}")),
         };
         return pager::run(content, None, None);
     }
@@ -422,7 +422,7 @@ pub fn view_main(args: Vec<String>) -> ExitCode {
     {
         let content = match std::fs::read_to_string(file) {
             Ok(text) => pager::Content::Text { text, line },
-            Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e}")),
+            Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e:#}")),
         };
         return pager::run(content, None, None);
     }
@@ -431,7 +431,7 @@ pub fn view_main(args: Vec<String>) -> ExitCode {
     {
         let content = match std::fs::read_to_string(file) {
             Ok(log) => pager::Content::Log(crate::sources::ciboard::readable(&log)),
-            Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e}")),
+            Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e:#}")),
         };
         return pager::run(content, None, None);
     }
@@ -446,7 +446,7 @@ pub fn view_main(args: Vec<String>) -> ExitCode {
             text,
             place: "the file in a Mermaid viewer".into(),
         },
-        Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e}")),
+        Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e:#}")),
     };
     pager::run_local(content)
 }

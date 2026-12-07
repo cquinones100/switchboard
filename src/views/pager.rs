@@ -283,7 +283,7 @@ impl Pager {
                 vim.clipboard = true;
                 vim
             },
-            copy: |text| crate::platform::copy(text).map_err(|e| e.to_string()),
+            copy: |text| crate::platform::copy(text).map_err(|e| format!("{e:#}")),
             kept_col: None,
             note: None,
             url: None,
@@ -1332,7 +1332,7 @@ impl Pager {
                     Some(Choice::Board(Do::Copy(text))) => {
                         self.note = Some(match (self.copy)(&text) {
                             Ok(()) => "Copied".into(),
-                            Err(e) => format!("Couldn't copy: {e}"),
+                            Err(e) => format!("Couldn't copy: {e:#}"),
                         });
                         Act::Redraw
                     }
@@ -1605,7 +1605,7 @@ impl Pager {
                     };
                     let lines = text.trim_end_matches('\n').lines().count().max(1);
                     self.note = Some(match (self.copy)(&text) {
-                        Err(e) => format!("Couldn't copy: {e}"),
+                        Err(e) => format!("Couldn't copy: {e:#}"),
                         Ok(()) if lines == 1 => "Copied".into(),
                         Ok(()) => format!("Copied {lines} lines"),
                     });
@@ -2372,7 +2372,7 @@ fn run_with(
                 match asked {
                     Ok((0, _, _)) => {}
                     Ok((_, _, err)) => pager.note = Some(err.trim().to_string()),
-                    Err(e) => pager.note = Some(format!("Couldn't ask the workspace: {e}")),
+                    Err(e) => pager.note = Some(format!("Couldn't ask the workspace: {e:#}")),
                 }
                 redraw = true;
             }

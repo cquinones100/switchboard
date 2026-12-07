@@ -379,7 +379,7 @@ pub fn main(url: &str) -> ExitCode {
         }),
         Kind::Note(file) => pager::run_local(match std::fs::read_to_string(&file) {
             Ok(text) => Content::Markdown { text, place },
-            Err(e) => Content::Failed(format!("Couldn't read the note: {e}")),
+            Err(e) => Content::Failed(format!("Couldn't read the note: {e:#}")),
         }),
         // A document reads once, as it always has, through the connector
         // or, with `link_view_docs` off, as a page.

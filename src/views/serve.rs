@@ -213,7 +213,7 @@ impl Views {
             } => self.search_ask(ctx, client, search, query, sources, pane),
             ViewsEvent::Chips { off } => {
                 if let Err(e) = search::write_off(&off) {
-                    ctx.say(None, &format!("Couldn't keep the search's sources: {e}"));
+                    ctx.say(None, &format!("Couldn't keep the search's sources: {e:#}"));
                 }
             }
             ViewsEvent::Found {
@@ -388,7 +388,7 @@ impl Views {
                     Some(view)
                 }
                 Err(e) => {
-                    ctx.say(None, &format!("Couldn't open it in the side panel: {e}"));
+                    ctx.say(None, &format!("Couldn't open it in the side panel: {e:#}"));
                     None
                 }
             };
@@ -403,7 +403,10 @@ impl Views {
                     Some(view)
                 }
                 Err(e) => {
-                    ctx.say(None, &format!("Couldn't open it in this pane's place: {e}"));
+                    ctx.say(
+                        None,
+                        &format!("Couldn't open it in this pane's place: {e:#}"),
+                    );
                     None
                 }
             };
@@ -421,7 +424,10 @@ impl Views {
                 Some(view)
             }
             Err(e) => {
-                ctx.say(None, &format!("Couldn't open a pane beside this one: {e}"));
+                ctx.say(
+                    None,
+                    &format!("Couldn't open a pane beside this one: {e:#}"),
+                );
                 None
             }
         }
@@ -797,7 +803,7 @@ impl Views {
                     }
                     Err(e) => {
                         let what = words.list;
-                        server.say(Some(client), &format!("Couldn't get {what}.\n\n{e}"));
+                        server.say(Some(client), &format!("Couldn't get {what}.\n\n{e:#}"));
                         return;
                     }
                 };
@@ -1141,7 +1147,7 @@ impl Views {
                 Ok(None) => Self::say_later(&tx, client, found.no_link_words()),
                 Err(e) => {
                     let id = found.shown();
-                    Self::say_later(&tx, client, format!("Can't open {id}.\n\n{e}"))
+                    Self::say_later(&tx, client, format!("Can't open {id}.\n\n{e:#}"))
                 }
             }
         });
@@ -1210,7 +1216,7 @@ impl Views {
                     return;
                 }
                 Ok(None) => "This branch has no pull request.".to_string(),
-                Err(e) => format!("Can't copy the PR.\n\n{e}"),
+                Err(e) => format!("Can't copy the PR.\n\n{e:#}"),
             };
             Self::say_later(&tx, client, said);
         });
@@ -1236,10 +1242,10 @@ impl Views {
                     Ok(repo) => github::default_branch(&repo, source)
                         .await
                         .map(|base| format!("https://github.com/{repo}/queue/{base}"))
-                        .map_err(|e| e.to_string()),
-                    Err(e) => Err(e.to_string()),
+                        .map_err(|e| format!("{e:#}")),
+                    Err(e) => Err(format!("{e:#}")),
                 },
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(format!("{e:#}")),
             };
             match queue {
                 Ok(url) => Self::open_link_later(&tx, client, url),
@@ -1278,7 +1284,7 @@ impl Views {
                 Err(e) if net::kind_of(&e) == Some(&ErrorKind::NotFound) => {
                     format!("Linear has no ticket {id}, so there's no project to open.")
                 }
-                Err(e) => format!("Can't look up the Linear project for {id}.\n\n{e}"),
+                Err(e) => format!("Can't look up the Linear project for {id}.\n\n{e:#}"),
             };
             Self::say_later(&tx, client, said);
         });
@@ -2269,7 +2275,7 @@ impl Views {
                         crate::platform::open(&target)
                     };
                     if let Err(e) = opened {
-                        Self::say_later(&tx, client, format!("Couldn't open it: {e}"));
+                        Self::say_later(&tx, client, format!("Couldn't open it: {e:#}"));
                     }
                 });
             })

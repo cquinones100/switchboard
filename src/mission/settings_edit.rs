@@ -207,7 +207,7 @@ impl Server {
             .ok_or_else(|| anyhow::anyhow!("no setting named {key}"))
             .and_then(|key| settings::write_setting(key, value))
         {
-            return Some(format!("Couldn't save it: {e}"));
+            return Some(format!("Couldn't save it: {e:#}"));
         }
         settings::reload_settings();
         self.fit_sidebars();
@@ -284,7 +284,7 @@ impl Server {
                         let said = match crate::phone::pairing::revoke(device) {
                             Ok(true) => format!("{device} is no longer paired."),
                             Ok(false) => format!("{device} wasn't paired."),
-                            Err(e) => format!("Couldn't unpair {device}: {e}"),
+                            Err(e) => format!("Couldn't unpair {device}: {e:#}"),
                         };
                         server.mission.own = None;
                         server.mission_note(client, said);

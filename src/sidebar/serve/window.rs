@@ -167,7 +167,7 @@ impl Server {
             Ok(made) => made,
             Err(e) => {
                 let client = self.latest_client_of(session);
-                self.say(client, &format!("Couldn't open the notifications: {e}"));
+                self.say(client, &format!("Couldn't open the notifications: {e:#}"));
                 return None;
             }
         };

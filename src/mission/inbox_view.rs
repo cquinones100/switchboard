@@ -383,7 +383,7 @@ impl Server {
             let error = crate::sources::inbox::mark_read(&id)
                 .await
                 .err()
-                .map(|e| super::serve::first_line(&e));
+                .map(|e| format!("{e:#}"));
             let _ = tx.send(Event::Mission(MissionEvent::InboxRead { id, error }));
         });
     }

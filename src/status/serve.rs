@@ -111,7 +111,7 @@ impl Server {
                 self.terminal_colors_sync();
                 self.dirty_all();
             }
-            Err(e) => self.say(Some(client), &format!("Couldn't change the theme: {e}")),
+            Err(e) => self.say(Some(client), &format!("Couldn't change the theme: {e:#}")),
         }
     }
 }

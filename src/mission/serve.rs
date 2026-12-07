@@ -3096,7 +3096,7 @@ impl Server {
                                 }
                             })
                             .await;
-                            Some(stopped.unwrap_or_else(|e| format!("Couldn't stop it: {e}")))
+                            Some(stopped.unwrap_or_else(|e| format!("Couldn't stop it: {e:#}")))
                         });
                     },
                 );
@@ -3142,7 +3142,7 @@ impl Server {
                                 }
                             })
                             .await;
-                            Some(ended.unwrap_or_else(|e| format!("Couldn't end it: {e}")))
+                            Some(ended.unwrap_or_else(|e| format!("Couldn't end it: {e:#}")))
                         });
                     },
                 );
@@ -3187,10 +3187,7 @@ impl Server {
                 // on the server, since it changes Linear for everyone.
                 self.mission_busy_with(client, label, async move {
                     match crate::sources::tickets::done_state_of(&ticket).await {
-                        Err(e) => (
-                            Some(format!("Couldn't read the ticket: {}", first_line(&e))),
-                            None,
-                        ),
+                        Err(e) => (Some(format!("Couldn't read the ticket: {e:#}")), None),
                         Ok(None) => (
                             Some(format!("{ticket}'s team has no completed state.")),
                             None,
@@ -3215,10 +3212,7 @@ impl Server {
                 self.mission_busy_with(client, label, async move {
                     match crate::sources::inbox::mark_read(&id).await {
                         Ok(()) => (Some("Marked read.".into()), Some(After::DropInbox(id))),
-                        Err(e) => (
-                            Some(format!("Couldn't mark it read: {}", first_line(&e))),
-                            None,
-                        ),
+                        Err(e) => (Some(format!("Couldn't mark it read: {e:#}")), None),
                     }
                 });
             }
@@ -3343,7 +3337,7 @@ impl Server {
                                 Some("Marked complete in Slack.".into()),
                                 Some(After::SlackReminderDone(id)),
                             ),
-                            Err(e) => (Some(format!("Couldn't mark it complete: {e}")), None),
+                            Err(e) => (Some(format!("Couldn't mark it complete: {e:#}")), None),
                         }
                     });
                 });
@@ -3519,8 +3513,8 @@ impl Server {
                 match moved {
                     Ok(Ok(true)) => None,
                     Ok(Ok(false)) => Some(format!("#{number} isn't waiting in the merge queue.")),
-                    Ok(Err(e)) => Some(format!("Couldn't move it: {e}")),
-                    Err(e) => Some(format!("Couldn't move it: {e}")),
+                    Ok(Err(e)) => Some(format!("Couldn't move it: {e:#}")),
+                    Err(e) => Some(format!("Couldn't move it: {e:#}")),
                 }
             })),
             Do::PrLeave { common, number } => Ran::Later(Box::pin(async move {
@@ -3532,8 +3526,8 @@ impl Server {
                 .await;
                 Some(match out {
                     Ok(Ok(_)) => format!("Took #{number} out of the merge queue."),
-                    Ok(Err(e)) => format!("Couldn't take it out: {e}"),
-                    Err(e) => format!("Couldn't take it out: {e}"),
+                    Ok(Err(e)) => format!("Couldn't take it out: {e:#}"),
+                    Err(e) => format!("Couldn't take it out: {e:#}"),
                 })
             })),
             Do::SlackDismiss(items) => {
@@ -3737,9 +3731,7 @@ impl Server {
                                     Some(After::Tickets),
                                 ),
                                 Ok(false) => (Some("Linear didn't close it.".into()), None),
-                                Err(e) => {
-                                    (Some(format!("Couldn't close it: {}", first_line(&e))), None)
-                                }
+                                Err(e) => (Some(format!("Couldn't close it: {e:#}")), None),
                             }
                         });
                     },
@@ -3887,7 +3879,7 @@ impl Server {
         ) {
             Ok((_, pane)) => Some(pane),
             Err(e) => {
-                self.say(Some(client), &format!("Couldn't open a tab: {e}"));
+                self.say(Some(client), &format!("Couldn't open a tab: {e:#}"));
                 None
             }
         }
@@ -4296,11 +4288,6 @@ fn merged_worktree(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let text = path.to_string_lossy();
     text.split_once("/.claude/worktrees/")
         .map(|(main, _)| (PathBuf::from(main), path.to_path_buf()))
-}
-
-/// An error's first line, for a note.
-pub(crate) fn first_line(e: &anyhow::Error) -> String {
-    e.to_string().lines().next().unwrap_or("").to_string()
 }
 
 /// A view's title before a picker's scope was added to it, as the habits
@@ -5606,8 +5593,8 @@ pub(crate) async fn open_under_busy(
     match opened {
         Ok(Ok(true)) => None,
         Ok(Ok(false)) => Some("The browser hasn't shown it yet.".into()),
-        Ok(Err(e)) => Some(format!("Couldn't open it: {e}")),
-        Err(e) => Some(format!("Couldn't open it: {e}")),
+        Ok(Err(e)) => Some(format!("Couldn't open it: {e:#}")),
+        Err(e) => Some(format!("Couldn't open it: {e:#}")),
     }
 }
 

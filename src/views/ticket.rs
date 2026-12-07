@@ -378,7 +378,7 @@ fn content(issue: &Value) -> Content {
 pub async fn fetch(id: &str) -> Result<Value, String> {
     let data = linear::graphql(QUERY, json!({ "id": id }), SOURCE)
         .await
-        .map_err(|e| format!("Couldn't read {id} from Linear: {e}"))?;
+        .map_err(|e| format!("Couldn't read {id} from Linear: {e:#}"))?;
     data.get("issue")
         .filter(|i| i.is_object())
         .cloned()

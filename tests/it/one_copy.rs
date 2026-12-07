@@ -142,7 +142,7 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("src/mux/commands.rs", 1561),
     ("src/mux/pane.rs", 1588),
     ("src/mux/persist.rs", 1641),
-    ("src/mux/server.rs", 5073),
+    ("src/mux/server.rs", 5074),
     ("src/repos.rs", 1929),
     ("src/sidebar/claude.rs", 1737),
     ("src/sidebar/serve.rs", 3604),

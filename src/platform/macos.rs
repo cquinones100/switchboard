@@ -91,10 +91,12 @@ fn keychain_line(service: &str, account: &str, value: &str) -> Result<String> {
 /// out (macOS 26).
 const KEYCHAIN_LINE: usize = 4095;
 
+pub fn open_files_cap() -> Option<libc::rlim_t> {
+    libc::rlim_t::try_from(libc::FD_SETSIZE).ok()
+}
+
 pub fn copy(text: &str) -> Result<()> {
-    util::run_with_input(&mut Command::new("pbcopy"), text.as_bytes())
-        .map(|_| ())
-        .map_err(|_| anyhow!("Couldn't copy: no pbcopy."))
+    util::run_with_input(&mut Command::new("pbcopy"), text.as_bytes()).map(|_| ())
 }
 
 pub fn paste() -> Option<String> {
@@ -262,7 +264,7 @@ pub fn preview(file: &std::path::Path) -> Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| anyhow!("Couldn't start Quick Look: {e}"))?;
+        .map_err(|e| anyhow!("Couldn't start Quick Look: {e:#}"))?;
     let until = std::time::Instant::now() + OPEN_WAIT;
     let status = loop {
         match open.try_wait() {
@@ -276,7 +278,7 @@ pub fn preview(file: &std::path::Path) -> Result<()> {
                 });
                 return Ok(());
             }
-            Err(e) => return Err(anyhow!("Couldn't start Quick Look: {e}")),
+            Err(e) => return Err(anyhow!("Couldn't start Quick Look: {e:#}")),
         }
     };
     // How it ended is all that is kept: what `open` says is never read, so

@@ -42,7 +42,7 @@ pub const LARGEST_DECODED: u64 = 512 * 1024 * 1024;
 /// A picture file decoded, no larger than `LARGEST` either way.
 pub fn decode(file: &Path) -> Result<RgbaImage, String> {
     let size = std::fs::metadata(file)
-        .map_err(|e| format!("Couldn't read {}: {e}", file.display()))?
+        .map_err(|e| format!("Couldn't read {}: {e:#}", file.display()))?
         .len();
     if size > LARGEST_FILE {
         return Err(format!("{} is too large to show", file.display()));
@@ -50,7 +50,7 @@ pub fn decode(file: &Path) -> Result<RgbaImage, String> {
     let unreadable = |_| format!("{} isn't a picture this can show", file.display());
     let mut decoder = image::ImageReader::open(file)
         .and_then(|r| r.with_guessed_format())
-        .map_err(|e| format!("Couldn't read {}: {e}", file.display()))?
+        .map_err(|e| format!("Couldn't read {}: {e:#}", file.display()))?
         .into_decoder()
         .map_err(unreadable)?;
     // A photo stored on its side is turned as its EXIF says, as Quick Look
