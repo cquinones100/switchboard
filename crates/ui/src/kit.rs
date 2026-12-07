@@ -1421,7 +1421,7 @@ pub fn board(
         // As wide as it would be shown, less a scroll bar's column.
         let n = column.cards.len();
         let all = column.cards.iter().map(|c| c.height(col_w)).sum::<usize>() + n.saturating_sub(1);
-        let w = col_w - usize::from(bars && col_w > 2 && all > card_rows);
+        let w = col_w - usize::from(col_w > 2 && all > card_rows);
         let tops = column.cards.iter().scan(0, |y, card| {
             let at = *y;
             *y += card.height(w) as i32 + 1;

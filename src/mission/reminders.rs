@@ -812,7 +812,7 @@ pub fn month(
     // A detail taller than the board scrolls beside it, as a pane beside
     // any board does (J and K, the wheel, C-d and C-u, its scroll bar), a
     // column narrower for the bar.
-    if pane_w > 0 && m.snap.rules.scroll_bars && pane.len() > body {
+    if pane_w > 0 && pane.len() > body {
         pane = pane_lines(view, m, pane_w - 1, alone);
     }
     let last = pane.len().saturating_sub(body);
