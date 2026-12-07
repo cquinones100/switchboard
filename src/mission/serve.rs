@@ -5137,7 +5137,17 @@ pub(super) fn half_page(
     // A step to or from a row the last draw didn't show (past the list's
     // edge) counts the middle distance between the stops drawn, a Slack
     // message's lines and spacer, say.
-    let pitch = if panel { 1 } else { item_pitch(m) };
+    let week = |m: &Mission, day: jiff::civil::Date| {
+        let next = day.checked_add(jiff::Span::new().days(7)).ok()?;
+        Some(day_row(m, next)?.abs_diff(day_row(m, day)?))
+    };
+    let pitch = match place(m) {
+        _ if panel => 1,
+        (_, _, Some(day)) => week(m, day)
+            .or_else(|| week(m, day.checked_sub(jiff::Span::new().days(7)).ok()?))
+            .map_or(1, |rows| usize::from(rows).max(1)),
+        _ => item_pitch(m),
+    };
     let mut crossed = 0;
     while crossed < half {
         let was = place(m);
@@ -5191,15 +5201,41 @@ fn place(m: &Mission) -> (isize, Option<usize>, Option<jiff::civil::Date>) {
 fn chosen_row(m: &Mission, panel: bool) -> Option<u16> {
     let at = m.cursor;
     if panel {
-        return drawn_rows(m, |s| *s == Spot::Category(at)).first().copied();
+        // A Settings category is keyed by its first option, the last one
+        // at or before the cursor.
+        let category = m
+            .hits
+            .iter()
+            .filter_map(|h| match h.spot {
+                Spot::Category(r) if r <= at => Some(r),
+                _ => None,
+            })
+            .max()?;
+        return drawn_rows(m, |s| *s == Spot::Category(category))
+            .first()
+            .copied();
     }
     if let Some(n) = m.chosen_check() {
         return drawn_rows(m, |s| *s == Spot::Check(at, n)).first().copied();
     }
     if let (_, _, Some(day)) = place(m) {
-        return drawn_rows(m, |s| *s == Spot::Day(day)).last().copied();
+        return day_row(m, day);
     }
     drawn_rows(m, |s| *s == Spot::Index(at)).first().copied()
+}
+
+/// The row of the Reminders month's grid `day` was last drawn on (the last
+/// of its rows), not a month's chip above it: a grid row holds the day
+/// before or after it too.
+fn day_row(m: &Mission, day: jiff::civil::Date) -> Option<u16> {
+    let near = [day.yesterday().ok(), day.tomorrow().ok()];
+    let on_row = |y: u16, d: Option<jiff::civil::Date>| {
+        d.is_some_and(|d| m.hits.iter().any(|h| h.y == y && h.spot == Spot::Day(d)))
+    };
+    drawn_rows(m, |s| *s == Spot::Day(day))
+        .into_iter()
+        .rev()
+        .find(|&y| near.iter().any(|&d| on_row(y, d)))
 }
 
 /// The rows of the last draw holding a hit box `is` picks, top first.
@@ -5216,9 +5252,9 @@ fn drawn_rows(m: &Mission, is: impl Fn(&Spot) -> bool) -> Vec<u16> {
 /// footer, empty rows under a short list included; 0 when none is drawn.
 fn pane_height(m: &Mission, is: impl Fn(&super::HitBox) -> bool) -> usize {
     let mine: Vec<&super::HitBox> = m.hits.iter().filter(|h| is(h)).collect();
-    let (Some(first), Some(right)) = (
+    let (Some(first), Some(left)) = (
         mine.iter().map(|h| h.y).min(),
-        mine.iter().map(|h| h.x1).max(),
+        mine.iter().map(|h| h.x0).min(),
     ) else {
         return 0;
     };
@@ -5227,7 +5263,7 @@ fn pane_height(m: &Mission, is: impl Fn(&super::HitBox) -> bool) -> usize {
     let top = m
         .hits
         .iter()
-        .filter(|h| matches!(h.spot, Spot::Side(_)) && h.x0 > right)
+        .filter(|h| matches!(h.spot, Spot::Side(_)) && h.x0 > left)
         .map(|h| h.y)
         .min()
         .map_or(first, |side| side.min(first));
@@ -5238,7 +5274,7 @@ fn pane_height(m: &Mission, is: impl Fn(&super::HitBox) -> bool) -> usize {
     let under = m
         .hits
         .iter()
-        .filter(|h| matches!(h.spot, Spot::Side(_)) && h.y > top && h.x0 <= right)
+        .filter(|h| matches!(h.spot, Spot::Side(_)) && h.y > top && h.x0 <= left)
         .map(|h| h.y)
         .min();
     usize::from(under.unwrap_or(view_end).saturating_sub(top)).max(1)

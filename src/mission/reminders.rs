@@ -1222,6 +1222,13 @@ mod tests {
                 spot: Spot::Day(on(n)),
             }));
         }
+        // A month's chip under the grid, keyed by a day the grid shows too.
+        m.hits.push(HitBox {
+            y: 12,
+            x0: 0,
+            x1: 4,
+            spot: Spot::Day(on(1)),
+        });
         choose_day(&mut m, on(1));
         let week = |m: &mut Mission, k: Key| {
             let Some(by) = nav::step(k).and_then(Move::rows) else {
