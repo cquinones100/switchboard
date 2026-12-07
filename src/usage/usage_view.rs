@@ -436,9 +436,10 @@ pub fn board(
         })
         .filter(|(_, i)| seen.insert(*i))
         .collect();
+    // Each from the board's top, so one under the footer keeps its place.
     for (y, i) in under {
-        let (stop, row) = (Stop::Row(i), tabs_below as i32);
-        hits.push(page::mark(y, Paged::Stop { stop, row }));
+        let (stop, row) = (Stop::Row(i), (y - top + tabs_below) as i32);
+        hits.push(page::mark(top, Paged::Stop { stop, row }));
     }
     // Scrolled up as far as the chosen row (and the line under a chosen
     // service) needs to be in sight above the footer, what goes off the top

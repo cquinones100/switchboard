@@ -931,6 +931,27 @@ fn board(
     // Two lines for the note under the table.
     let room = rows.saturating_sub(1 + top + 2);
     let first = chosen_end.saturating_sub(room);
+    // C-d and C-u page the table by its rows, a chosen tab's tree among
+    // them, and where each tab was laid out, those scrolled past included.
+    {
+        use crate::mission::page::{Paged, Stop, mark};
+        hits.push(mark(
+            top,
+            Paged::Rows {
+                panel: false,
+                rows: room as u16,
+            },
+        ));
+        let mut seen = std::collections::BTreeSet::new();
+        for (at, e) in entries.iter().enumerate() {
+            if let Some(Spot::Index(i)) = e.spot
+                && seen.insert(i)
+            {
+                let (stop, row) = (Stop::Row(i), at as i32 - first as i32);
+                hits.push(mark(top, Paged::Stop { stop, row }));
+            }
+        }
+    }
     let shown: Vec<&Entry> = entries.iter().skip(first).take(room).collect();
     for (i, e) in shown.iter().enumerate() {
         let y = top + i;
