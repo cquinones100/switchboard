@@ -1159,7 +1159,7 @@
     "key": "phone_views",
     "category": "Phone app",
     "label": "Mission control on the phone",
-    "description": "A panel swiped in from the phone app's right edge, or opened from a channel's ⋯ menu, lists mission control's Landing, Autopilot, PRs, CI, Notifications and Usage views as mission control shows them, each with what needs you counted, and runs their menus' options that don't need the computer's screen, asking first on the phone for one that asks in mission control or starts work in a tab; in a tab's channel it lists the tab's PR and ticket above them while \"A tab's PR and ticket on the phone\" is on, and its note too while \"A tab's note on the phone\" is. Off, the panel and its ⋯ option are gone and the server sends the phone no views",
+    "description": "A panel swiped in from the phone app's right edge, or opened from a channel's ⋯ menu, lists mission control's Landing, Autopilot, PRs, CI, Notifications and Usage views as mission control shows them, each with what needs you counted, and runs their menus' options that don't need the computer's screen, asking first on the phone for one that asks in mission control or starts work in a tab; in a tab's channel it lists the tab's PR, ticket and note above them while \"A tab's PR and ticket on the phone\" is on, the note only while \"A tab's note on the phone\" is on too. Off, the panel and its ⋯ option are gone and the server sends the phone no views",
     "default": true
   },
   {
