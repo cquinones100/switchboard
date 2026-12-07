@@ -531,6 +531,20 @@ pub trait Ctx {
     fn clear_beside(&mut self, tab_id: TabId) -> Option<(PaneId, u16)>;
     /// What `clear_beside` would keep and close, changing nothing.
     fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside>;
+    /// What every view key does beside a narrow lone pane: what is beside
+    /// it closed, and `command` run there as tool `tool` at the width the
+    /// pane keeps; None, changing nothing, with nothing beside it.
+    fn take_side_panel(
+        &mut self,
+        tab_id: TabId,
+        tool: &str,
+        command: Vec<String>,
+        client: Option<ClientId>,
+    ) -> Option<anyhow::Result<PaneId>>;
+    /// `pane`, left of what is beside it, made `keep` columns wide.
+    fn keep_width(&mut self, pane: PaneId, keep: u16);
+    /// Whether a pane is a view, by its mark and the program it runs now.
+    fn runs_view(&self, pane: PaneId) -> bool;
     /// Ends a pane M-w closed and takes it out, leaving its tab: the tab's
     /// last pane (beside Notes, or left last while M-w's question waited)
     fn close_only_pane(&mut self, pane: PaneId, keep_tab: bool);
@@ -554,16 +568,6 @@ pub trait Ctx {
         tool: &str,
         command: Vec<String>,
         client: Option<ClientId>,
-    ) -> anyhow::Result<PaneId>;
-    /// `open_in_place`, a tool opening beside a narrow lone pane leaving
-    /// the pane `keep` columns wide, when given, rather than its cap: the
-    fn open_in_place_keeping(
-        &mut self,
-        pane: PaneId,
-        tool: &str,
-        command: Vec<String>,
-        client: Option<ClientId>,
-        keep: Option<u16>,
     ) -> anyhow::Result<PaneId>;
     /// Whether a pane is parked, out of every layout.
     fn parked(&self, pane: PaneId) -> bool;

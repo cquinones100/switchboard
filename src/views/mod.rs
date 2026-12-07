@@ -128,7 +128,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             TICKET_VIEW,
             "View the tab's ticket (its Linear ticket or project, or its GitHub issue), with its comments, in Claude's place, or close it",
-            "The ticket is one chosen for the tab, else the GitHub issue its branch was started for or the Linear ticket its branch names (repos.json's tickets saying which), else a ticket or project in a name you gave the tab. The copy last read shows while it is asked again, and it opens in this pane's place. With none found, you choose one of your Linear tickets and projects.",
+            "The ticket is one chosen for the tab, else the GitHub issue its branch was started for or the Linear ticket its branch names (repos.json's tickets saying which), else a ticket or project in a name you gave the tab. The copy last read shows while it is asked again, and it opens in this pane's place, or in the side panel beside a narrow lone pane in place of the views there, as M-v does. With none found, you choose one of your Linear tickets and projects.",
             &["linear", "github", "ticket", "panes"],
             Some("M-i"),
         )
@@ -219,7 +219,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             READ_LINK,
             "Read a link in a pane beside this one, typed or one this pane shows",
-            "A PR or ticket reads as its view lays it out, a Notion page or Google Doc through Claude's connectors, any other page as its main text; over a mission control view, the list holds the view's links, the chosen row's first. It replaces a link read beside before; Ctrl-O opens it in the browser.",
+            "A PR or ticket reads as its view lays it out, a Notion page or Google Doc through Claude's connectors, any other page as its main text; over a mission control view, the list holds the view's links, the chosen row's first. It replaces a link read beside before, and beside a narrow lone pane the views there, as M-v does; Ctrl-O opens it in the browser.",
             &["links", "read", "browser"],
             Some("M-u"),
         )

@@ -955,12 +955,13 @@ impl Views {
             ctx.kill_pane(open);
             return;
         }
-        let Some((tab, dir)) = ctx
-            .pane(pane)
-            .map(|s| (s.tab, ctx.pane_dir(pane).unwrap_or_else(paths::home)))
-        else {
+        let Some(tab) = ctx.pane_tab(pane) else {
             return;
         };
+        // Beside a narrow lone pane with views beside it, the pane's, whichever
+        // pane has the focus.
+        let pane = ctx.beside(tab).map_or(pane, |b| b.lone);
+        let dir = ctx.pane_dir(pane).unwrap_or_else(paths::home);
         let mut command = vec![exe(), "pr-image".into()];
         if ticket {
             let Some(id) = self.ticket_here(ctx, tab, &dir) else {
@@ -971,7 +972,11 @@ impl Views {
         } else {
             command.push(dir.to_string_lossy().into_owned());
         }
-        match ctx.open_in_place(pane, tool, command, Some(client)) {
+        let opened = match ctx.take_side_panel(tab, tool, command.clone(), Some(client)) {
+            Some(opened) => opened,
+            None => ctx.open_in_place(pane, tool, command, Some(client)),
+        };
+        match opened {
             Ok(view) => {
                 // Its pane alone sends the terminal pictures, as
                 // pane-in-place.sh set allow-passthrough for it.

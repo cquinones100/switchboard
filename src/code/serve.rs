@@ -183,10 +183,8 @@ impl Code {
             }
             return;
         }
-        let opened = match ctx.clear_beside(tab) {
-            Some((lone, width)) => {
-                ctx.open_in_place_keeping(lone, "code", command, None, Some(width))
-            }
+        let opened = match ctx.take_side_panel(tab, "code", command.clone(), None) {
+            Some(opened) => opened,
             None => ctx.open_in_place(pane, "code", command, None),
         };
         match opened {
