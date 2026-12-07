@@ -195,16 +195,21 @@ fn start_nvim(server: &TestServer, pane: &str, nvim: &Path) {
     });
 }
 
-/// Neovim's current window, from `:echo winnr()` on its screen.
+/// Neovim's current window, from `:echo winnr()` on its screen: the line the
+/// echo prints whole, to its closing `;`, never the command line typed,
+/// which holds `win=` too. Typed
+/// on the client's connection alone, behind the keys it checks, which a key
+/// sent on a connection of its own could overtake.
 fn winnr(server: &TestServer, pane: &str, client: &mut common::TestClient) -> String {
-    server.ok(&["send-keys", "-t", pane, "Escape"]);
-    client.type_text(":echo 'win=' . winnr()\r");
-    let screen = wait_screen(server, pane, "the echo", |s| s.contains("win="));
-    let line = screen
-        .lines()
-        .find(|l| l.starts_with("win="))
-        .unwrap_or_default();
-    let got = line.trim_end().trim_start_matches("win=").to_string();
+    client.type_text(":echo 'win=' . winnr() . ';'\r");
+    let echoed = |s: &str| {
+        s.lines()
+            .filter_map(|l| l.trim_end().strip_prefix("win=")?.strip_suffix(';'))
+            .find(|n| !n.is_empty())
+            .map(str::to_string)
+    };
+    let screen = wait_screen(server, pane, "the echo", |s| echoed(s).is_some());
+    let got = echoed(&screen).unwrap_or_default();
     client.type_text(":echo ''\r");
     wait_screen(server, pane, "the echo cleared", |s| !s.contains("win="));
     got

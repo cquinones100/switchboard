@@ -5,8 +5,8 @@
 //! each refusing a pane not running Claude; and the app's drawer search,
 //! run in Node.
 //! The shell stands in for Claude (a session file for its pid, as Claude
-//! Code writes one), and prints a prompt as Claude Code draws one; `cat`
-//! then shows what was pressed.
+//! Code writes one), and prints a prompt as Claude Code draws one; the
+//! terminal's echo then shows what was pressed (`LISTEN`).
 
 use crate::common;
 
@@ -33,6 +33,17 @@ fn claude_pane(server: &TestServer) -> String {
     pane["id"].as_str().unwrap().to_string()
 }
 
+/// The stand-in's screen and scrollback cleared, as `clear` clears them, so
+/// no earlier prompt is read with a new one, and its keys listened for, by
+/// the shell itself, which stays in front as Claude does: `clear` or `cat`
+/// in front is a process without the session file, so the pane reads as
+/// not running Claude and a sidebar scan then drops its state (working,
+/// asked) for good. The terminal's echo shows what is pressed (Esc as `^[`,
+/// → as `^[[C`), and each line is printed again as it comes, as `cat` did,
+/// so one typed before the clear still shows after it.
+const CLEAR: &str = r"printf '\033[H\033[2J\033[3J'";
+const LISTEN: &str = r#"while read -r l; do printf "%s\n" "$l"; done"#;
+
 fn wait_until(server: &TestServer, what: &str, done: impl Fn() -> bool) {
     let deadline = common::deadline(Duration::from_secs(10));
     while !done() {
@@ -49,7 +60,7 @@ fn screen(server: &TestServer, pane: &str) -> String {
     server.ok(&["capture-pane", "-t", pane])
 }
 
-/// Claude Code's permission prompt, printed, then `cat` echoing what is
+/// Claude Code's permission prompt, printed, then `LISTEN` echoing what is
 /// pressed. Its ─ and ❯ go as octal escapes, the only ones POSIX printf
 /// reads: Linux's sh is dash, whose printf has no `\x`.
 fn show_prompt(server: &TestServer, pane: &str) {
@@ -58,7 +69,7 @@ fn show_prompt(server: &TestServer, pane: &str) {
         "-t",
         pane,
         "-l",
-        "clear; printf '\\342\\224\\200\\342\\224\\200\\342\\224\\200\\nDo you want to proceed?\\n\\342\\235\\257 1. Yes\\n  2. No\\n'; cat",
+        &format!("{CLEAR}; printf '\\342\\224\\200\\342\\224\\200\\342\\224\\200\\nDo you want to proceed?\\n\\342\\235\\257 1. Yes\\n  2. No\\n'; {LISTEN}"),
     ]);
     server.ok(&["send-keys", "-t", pane, "Enter"]);
     wait_until(server, "the prompt shown", || {
@@ -113,9 +124,9 @@ fn prompt_and_answer_read_and_press_a_claude_panes_prompt() {
 }
 
 /// A prompt of two questions as Claude Code draws one, the step at `lit`
-/// on a background of its own, then `cat` echoing what is pressed (← and →
+/// on a background of its own, then `LISTEN` echoing what is pressed (← and →
 /// as `^[[D` and `^[[C`). ☐ ✔ ← → ❯ ─ go as octal escapes, as above.
-fn show_steps(server: &TestServer, pane: &str, lit: usize) {
+fn show_steps(server: &TestServer, pane: &str, lit: usize) -> Value {
     let name = |i: usize, name: &str| {
         if i == lit {
             format!(r"\033[44m {name} \033[0m")
@@ -130,14 +141,25 @@ fn show_steps(server: &TestServer, pane: &str, lit: usize) {
         name(2, r"\342\234\224 Submit"),
     );
     let printed = format!(
-        r"clear; printf '{line}\n\nWhich colors?\n\n\342\235\257 1. Warm\n  2. Cool\n  3. Type something\n\342\224\200\342\224\200\342\224\200\n  4. Chat about this\n'; cat"
+        r"{CLEAR}; printf '{line}\n\nWhich colors?\n\n\342\235\257 1. Warm\n  2. Cool\n  3. Type something\n\342\224\200\342\224\200\342\224\200\n  4. Chat about this\n'; {LISTEN}"
     );
     server.ok(&["send-keys", "-t", pane, "-l", &printed]);
     server.ok(&["send-keys", "-t", pane, "Enter"]);
+    // Read with its step and its last choice in the one answer whose ID the
+    // test goes on with, so the ID is the whole prompt's, never one drawn
+    // in part.
+    let read = std::cell::RefCell::new(Value::Null);
     wait_until(server, "the questions shown", || {
         let found: Value = serde_json::from_str(&server.ok(&["prompt", "-t", pane])).unwrap();
-        found["shown"] == lit
+        let whole = found["options"]
+            .as_array()
+            .and_then(|o| o.last())
+            .is_some_and(|o| o["label"] == "Chat about this");
+        let shown = whole && found["shown"] == lit;
+        *read.borrow_mut() = found;
+        shown
     });
+    read.into_inner()
 }
 
 #[test]
@@ -147,8 +169,7 @@ fn a_prompt_of_several_questions_reads_its_steps_and_steps_with_the_arrows() {
     client.wait_text("$");
     let pane = claude_pane(&server);
 
-    show_steps(&server, &pane, 0);
-    let found: Value = serde_json::from_str(&server.ok(&["prompt", "-t", &pane])).unwrap();
+    let found = show_steps(&server, &pane, 0);
     let names: Vec<&str> = found["steps"]
         .as_array()
         .unwrap()
@@ -171,11 +192,10 @@ fn a_prompt_of_several_questions_reads_its_steps_and_steps_with_the_arrows() {
     });
 
     server.ok(&["send-keys", "-t", &pane, "C-c"]);
-    show_steps(&server, &pane, 1);
+    let found = show_steps(&server, &pane, 1);
     let (code, _, err) = server.run(&["answer", "-t", &pane, "-g", "back", "-h", &first]);
     assert_eq!(code, 1, "the step changed since the phone read it");
     assert!(err.contains("prompt changed"), "{err}");
-    let found: Value = serde_json::from_str(&server.ok(&["prompt", "-t", &pane])).unwrap();
     let second = found["id"].as_str().unwrap().to_string();
     let said = server.ok(&["answer", "-t", &pane, "-g", "back", "-h", &second]);
     assert_eq!(said.trim(), "Stepped to Colors");
@@ -195,7 +215,7 @@ fn the_prompt_the_phone_reads_has_each_choices_explainer() {
         "-t",
         &pane,
         "-l",
-        "clear; printf 'Which fixture?\\n\\342\\235\\257 1. Small\\n     The fixture the PR adds\\n  2. Big\\n     The stress set\\n\\nEnter to select\\n'; cat",
+        &format!("{CLEAR}; printf 'Which fixture?\\n\\342\\235\\257 1. Small\\n     The fixture the PR adds\\n  2. Big\\n     The stress set\\n\\nEnter to select\\n'; {LISTEN}"),
     ]);
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
     wait_until(&server, "the question shown", || {
@@ -241,7 +261,13 @@ fn a_message_reaches_a_claude_showing_no_prompt() {
     let mut client = server.attach(100, 30);
     client.wait_text("$");
     let pane = claude_pane(&server);
-    server.ok(&["send-keys", "-t", &pane, "-l", "clear; cat"]);
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "-l",
+        &format!("{CLEAR}; {LISTEN}"),
+    ]);
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
     std::thread::sleep(Duration::from_millis(200) * common::patience());
     server.ok(&["answer", "-t", &pane, "-m", "keep going"]);
@@ -2491,9 +2517,15 @@ fn the_phone_stops_a_working_claude_with_esc() {
         "-t",
         &pane,
         "-l",
-        "clear; printf '1. Plan it\\n2. Build it\\n'; cat -v",
+        &format!("{CLEAR}; printf '1. Plan it\\n2. Build it\\n'; {LISTEN}"),
     ]);
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    // Printed, so the screen is cleared before the Esc it echoes below.
+    wait_until(&server, "the list printed", || {
+        screen(&server, &pane)
+            .lines()
+            .any(|l| l.trim() == "2. Build it")
+    });
     let (code, _, err) = server.run(&["stop", "-t", &pane, "-s", "phone"]);
     assert_eq!(code, 1, "an idle Claude");
     assert!(err.contains("its Claude isn't working"), "{err}");
@@ -2533,9 +2565,7 @@ fn the_phone_stops_a_working_claude_with_esc() {
         &pane,
         json!({"hook_event_name": "PermissionRequest", "permission_mode": "auto", "session_id": "s-phone", "tool_name": "Bash", "tool_input": {"command": "ls"}}),
     );
-    // Waited for by its own refusal: a scan of the sidebar between the
-    // Ctrl-C and the hook can read the pane as not Claude's for a moment,
-    // which refuses it too.
+    // Waited for by its own refusal, the one thing the hook brings about.
     wait_until(&server, "the pane marked asked", || {
         let (code, _, err) = server.run(&["stop", "-t", &pane, "-s", "phone"]);
         code == 1 && err.contains("asking something")

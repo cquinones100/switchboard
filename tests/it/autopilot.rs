@@ -208,8 +208,27 @@ fn it_has_its_own_view_in_place_of_the_line_leading_the_tabs() {
 #[test]
 fn its_command_shows_its_board_whose_menu_and_button_open_its_settings_box_whose_m_opens_the_menu()
 {
-    let (_notes, _note, server, mut client, _repo) = set_up(json!({}));
-    client.wait_text("WAITING ON YOU");
+    // A fourth item, which stays next up once three tabs work the rest,
+    // for its menu's "Skip the next item"; waited for with them all
+    // waiting and the fourth next up, so the board moves no more under the
+    // keys and the click. Autopilot opens a tab every five seconds, so the
+    // third opens 10 seconds after the first at the soonest.
+    let (_notes, _note, server, mut client, _repo) = set_up_with(
+        json!({}),
+        "# Work\n\n- [ ] First thing\n- [ ] Second thing\n- [ ] Third thing\n- [ ] Fourth thing\n",
+        &[],
+    );
+    client.wait_for_within(
+        "three tabs waiting on you and the fourth item next up",
+        Duration::from_secs(30),
+        |s| {
+            s.iter()
+                .any(|l| l.contains("3 of 3 working") && l.contains("3 wait on you"))
+                && s.iter().any(|l| l.contains("NEXT UP 1"))
+                && s.iter().any(|l| l.contains("Fourth thing"))
+                && s.iter().any(|l| l.contains("opens next"))
+        },
+    );
     client.type_text("\x1b");
     client.wait_for("mission control closed", |s| {
         !s.iter().any(|l| l.contains("WAITING ON YOU"))
@@ -261,7 +280,7 @@ fn its_command_shows_its_board_whose_menu_and_button_open_its_settings_box_whose
     client.wait_text("Autopilot · Work");
     // Its m opens the menu, for what the box hasn't.
     client.type_text("m");
-    client.wait_text("Skip the next item");
+    client.wait_text("Skip the next item: Fourth thing");
     drop(server);
 }
 
