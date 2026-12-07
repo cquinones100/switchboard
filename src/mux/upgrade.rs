@@ -203,6 +203,29 @@ pub struct Handover {
     pub phone_looks: Vec<(PaneId, Vec<crate::phone::looks::Kept>)>,
 }
 
+impl Handover {
+    /// Every descriptor handed over, kept open across the exec.
+    pub fn fds(&self) -> Vec<RawFd> {
+        let mut fds = vec![self.listener];
+        fds.extend(self.lock);
+        fds.extend(self.asker);
+        fds.extend(self.panes.iter().map(|p| p.fd));
+        fds.extend(self.clients.iter().map(|c| c.fd));
+        fds
+    }
+}
+
+/// Reads the handover and closes every descriptor the build before left
+/// open but didn't hand over, before this build opens any of its own: a
+/// build from before `pty::close_on_exec_all_but` carried over whatever a
+/// library opened without close-on-exec, which nothing here knows or
+/// closes.
+pub fn take_up(file: &Path) -> Result<Handover> {
+    let handover = read_file(file)?;
+    pty::close_all_but(&handover.fds());
+    Ok(handover)
+}
+
 /// An attached terminal handed over: its connection by descriptor, where it
 /// was in the stream of frames, and what it was showing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,10 +277,12 @@ pub fn write_file(file: &Path, handover: &Handover) -> io::Result<()> {
 
 /// Reads a handover and removes its file, refusing one of another version.
 pub fn read_file(file: &Path) -> Result<Handover> {
-    let text = std::fs::read(file).with_context(|| format!("reading {}", file.display()));
+    // Removed once read, and kept when it can't be (out of descriptors,
+    // say), so what it holds isn't lost with it.
+    let text = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
     let _ = std::fs::remove_file(file);
     let handover: Handover =
-        serde_json::from_slice(&text?).with_context(|| format!("reading {}", file.display()))?;
+        serde_json::from_slice(&text).with_context(|| format!("reading {}", file.display()))?;
     if handover.version != VERSION {
         bail!(
             "it is version {}, and this build reads {VERSION}",
@@ -1066,11 +1091,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
             .collect(),
     };
     server.parts_hand_over(&mut handover);
-    let mut fds: Vec<RawFd> = vec![handover.listener];
-    fds.extend(handover.lock);
-    fds.extend(handover.asker);
-    fds.extend(handover.panes.iter().map(|p| p.fd));
-    fds.extend(handover.clients.iter().map(|c| c.fd));
+    let fds = handover.fds();
     let why = match write_file(&file, &handover) {
         Err(e) => format!(
             "the handover couldn't be written to {} ({e})",
@@ -1085,6 +1106,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
             );
             // `caffeinate -w` would wait on this pid for the new build too.
             server.parts_before_exec();
+            pty::close_on_exec_all_but(&fds);
             let opened = fds.iter().all(|fd| pty::set_cloexec(*fd, false).is_ok());
             let failed = if opened {
                 exec(&binary, &file)

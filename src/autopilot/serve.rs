@@ -493,7 +493,7 @@ impl FieldsCheck {
             Some(
                 crate::notes::id::ensure_id(&notes.join(&note), &notes).map_err(|e| {
                     format!(
-                        "Couldn't read the note {}, pick another: {e}",
+                        "Couldn't read the note {}, pick another: {e:#}",
                         note_title(&note)
                     )
                 })?,
@@ -899,7 +899,7 @@ impl Autopilot {
                 m.said.clear();
             }
         })
-        .map_err(|e| format!("Couldn't save it: {e}"))?;
+        .map_err(|e| format!("Couldn't save it: {e:#}"))?;
         self.pilot.reset();
         self.tick(ctx);
         Ok(if starting {
@@ -1108,7 +1108,7 @@ impl Autopilot {
                     return;
                 };
                 if let Err(e) = settings::write_setting(Key::AUTOPILOT_CLOSE, option.next_value()) {
-                    ctx.mission_note(client, format!("Couldn't save it: {e}"));
+                    ctx.mission_note(client, format!("Couldn't save it: {e:#}"));
                     return;
                 }
                 let now = settings::reload_settings()
@@ -1211,7 +1211,7 @@ impl Autopilot {
                             }
                             format!("{reference} is priority {to}")
                         }
-                        Err(e) => format!("Couldn't label {reference}: {e}"),
+                        Err(e) => format!("Couldn't label {reference}: {e:#}"),
                     }) as Finish
                 })))
             }
@@ -1282,7 +1282,7 @@ impl Autopilot {
                 self.tick(ctx);
                 said.unwrap_or_default()
             }
-            Err(e) => format!("Couldn't save it: {e}"),
+            Err(e) => format!("Couldn't save it: {e:#}"),
         }
     }
 
@@ -1582,7 +1582,7 @@ impl Autopilot {
         let act = if pause { Act::Pause } else { Act::Resume };
         let mut said = None;
         Mode::update(&paths::state_dir(), |m| said = line::apply(&act, m))
-            .map_err(|e| format!("Couldn't save it: {e}"))?;
+            .map_err(|e| format!("Couldn't save it: {e:#}"))?;
         self.pilot.reset();
         self.tick(ctx);
         Ok(said.unwrap_or_default())
@@ -2949,7 +2949,7 @@ impl Autopilot {
                             },
                         );
                     })
-                    .map_err(|e| format!("Couldn't write autopilot's queue: {e}"))?;
+                    .map_err(|e| format!("Couldn't write autopilot's queue: {e:#}"))?;
                     server.part_mut::<crate::autopilot::Autopilot>().mode = written;
                     Ok(format!(
                         "Next in autopilot's queue: {}",

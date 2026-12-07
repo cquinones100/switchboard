@@ -398,7 +398,7 @@ impl Notes {
                 ctx.set_pane_opt(pane, "@notes_pane", Some("1"));
                 self.make_notes_tab(ctx, tab);
             }
-            Err(e) => ctx.say(Some(client), &format!("Couldn't open Notes: {e}")),
+            Err(e) => ctx.say(Some(client), &format!("Couldn't open Notes: {e:#}")),
         }
     }
 
@@ -512,7 +512,7 @@ impl Notes {
                 Some(pane)
             }
             Err(e) => {
-                ctx.say(client, &format!("Couldn't open Notes: {e}"));
+                ctx.say(client, &format!("Couldn't open Notes: {e:#}"));
                 None
             }
         }

@@ -152,7 +152,7 @@ impl Extras {
                 Err(e) => server.say(
                     Some(client),
                     &format!(
-                        "Couldn't ask Linear about {id}, so the tab was left as it was.\n\n{e}"
+                        "Couldn't ask Linear about {id}, so the tab was left as it was.\n\n{e:#}"
                     ),
                 ),
             },

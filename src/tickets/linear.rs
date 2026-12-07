@@ -282,7 +282,7 @@ pub async fn yours() -> Result<Lists, String> {
     let missing: Vec<String> = [("tickets", &tickets), ("projects", &projects)]
         .into_iter()
         .filter_map(|(what, read)| match read {
-            Err(e) => Some(format!("Couldn't list your {what}: {e}")),
+            Err(e) => Some(format!("Couldn't list your {what}: {e:#}")),
             Ok((_, Some(e))) => Some(format!("Only some of your {what} are listed: {e}")),
             Ok((_, None)) => None,
         })

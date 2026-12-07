@@ -272,6 +272,15 @@ pub fn sandboxed(
     os::sandboxed(profile, program)
 }
 
+/// The most descriptors the server raises its limit to, where the hard
+/// limit is too many: on macOS `select`'s `FD_SETSIZE`, since a pane waits
+/// on its terminal with `select` there and `poll` can't wait on one, so a
+/// pane's descriptor past it would hang its program's output; none on Linux,
+/// whose `poll` can.
+pub fn open_files_cap() -> Option<libc::rlim_t> {
+    os::open_files_cap()
+}
+
 /// Your per-user temporary and cache folders, as a real path, where the
 /// computer keeps them apart from `/tmp` (macOS's `DARWIN_USER_DIR`'s
 /// parent), which a sealed try may not read.

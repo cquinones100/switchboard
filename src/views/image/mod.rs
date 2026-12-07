@@ -163,13 +163,13 @@ async fn read(asked: &Asked) -> Result<Parts, String> {
                 SOURCE,
             )
             .await
-            .map_err(|e| format!("Couldn't read the description as GitHub renders it: {e}"))?;
+            .map_err(|e| format!("Couldn't read the description as GitHub renders it: {e:#}"))?;
             Ok(page::pr_parts(&full))
         }
         Asked::Ticket(id) => {
             let data = linear::graphql(page::TICKET_QUERY, json!({ "id": id }), SOURCE)
                 .await
-                .map_err(|e| format!("Couldn't read {id} from Linear: {e}"))?;
+                .map_err(|e| format!("Couldn't read {id} from Linear: {e:#}"))?;
             data.get("issue")
                 .filter(|i| i.is_object())
                 .map(page::ticket_parts)
@@ -988,7 +988,10 @@ impl Views {
                         .insert(crate::views::VIEW_FOLLOWS.into(), "1".into());
                 }
             }
-            Err(e) => ctx.say(Some(client), &format!("Couldn't open the image view: {e}")),
+            Err(e) => ctx.say(
+                Some(client),
+                &format!("Couldn't open the image view: {e:#}"),
+            ),
         }
     }
 

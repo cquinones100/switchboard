@@ -1687,7 +1687,7 @@ impl Server {
         if let Err(e) =
             settings::write_setting(settings::Key::SIDEBAR, serde_json::Value::Bool(!on))
         {
-            self.say(Some(client), &format!("Couldn't change the setting: {e}"));
+            self.say(Some(client), &format!("Couldn't change the setting: {e:#}"));
             return;
         }
         settings::reload_settings();

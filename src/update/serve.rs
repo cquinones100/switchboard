@@ -400,7 +400,7 @@ fn tab(ctx: &mut dyn Ctx, client: ClientId, args: &[&str]) {
     let exe = match util::exe() {
         Ok(exe) => exe,
         Err(e) => {
-            ctx.say(Some(client), &format!("Couldn't find switchboard: {e}"));
+            ctx.say(Some(client), &format!("Couldn't find switchboard: {e:#}"));
             return;
         }
     };
@@ -418,7 +418,7 @@ fn tab(ctx: &mut dyn Ctx, client: ClientId, args: &[&str]) {
         Some(name.to_string()),
         crate::mux::server::Opened::Front,
     ) {
-        ctx.say(Some(client), &format!("Couldn't open a tab for it: {e}"));
+        ctx.say(Some(client), &format!("Couldn't open a tab for it: {e:#}"));
     }
 }
 

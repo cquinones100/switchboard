@@ -52,16 +52,24 @@ pub fn run_with_input(cmd: &mut Command, input: &[u8]) -> Result<String> {
         .with_context(|| format!("{program}: could not start"))?;
     {
         let mut stdin = child.stdin.take().expect("stdin piped");
-        // A program that exits without reading all of it is not an error.
+        // A program that exits without reading all of it is not an error,
+        // nor the end of this one, where SIGPIPE ends a process (the
+        // viewers' and `platform`'s), so its status can still be told.
+        // SAFETY: sets this process's SIGPIPE action and puts it back.
+        let before = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
         let _ = stdin.write_all(input);
+        // SAFETY: as above.
+        unsafe { libc::signal(libc::SIGPIPE, before) };
     }
     let output = child.wait_with_output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow!(
-            "{program} failed: {}",
-            stderr.lines().next().unwrap_or("").trim()
-        ));
+        // Its status (an exit code or a signal) when it said nothing.
+        let said = match stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
+            Some(line) => line.to_string(),
+            None => output.status.to_string(),
+        };
+        return Err(anyhow!("{program}: {said}"));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }

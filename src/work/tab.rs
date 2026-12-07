@@ -142,7 +142,7 @@ impl StartWork {
                 None,
                 opened,
             )
-            .map_err(|e| format!("Couldn't open a tab: {e}"))?;
+            .map_err(|e| format!("Couldn't open a tab: {e:#}"))?;
         self.tab_to_end(ctx, tab);
         if let Work::Item { note, text, .. } = work
             && let Some(t) = ctx.tab_mut(tab)

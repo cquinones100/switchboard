@@ -1379,3 +1379,77 @@ fn upgrade_latest_builds_the_main_clone_and_says_what_happened() {
     assert_eq!(server.pid(), Some(server_pid));
     assert_eq!(std::fs::read(&bin).unwrap(), std::fs::read(&first).unwrap());
 }
+
+/// How many descriptors a process holds: its `/proc` entry where there is
+/// one (Linux), else what `lsof` lists (macOS).
+fn open_descriptors(pid: u32) -> usize {
+    if let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) {
+        return fds.count();
+    }
+    let out = std::process::Command::new("lsof")
+        .args(["-n", "-P", "-p", &pid.to_string(), "-F", "f"])
+        .output()
+        .expect("lsof runs");
+    assert!(out.status.success(), "lsof -p {pid} failed");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| {
+            l.strip_prefix('f')
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        })
+        .count()
+}
+
+/// A server, and one restarted in place, isn't held to macOS's 256
+/// descriptors (its panes' programs inherit its limit, which shows it), and
+/// restarts in place carry over only what they hand over, so its count of
+/// descriptors stays where it was.
+#[test]
+fn restarts_in_place_keep_the_descriptors_flat_and_the_limit_raised() {
+    let server = TestServer::start();
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let pid = server.pid().unwrap();
+    let upgrade = || {
+        let (code, out, err) = server.run(&["upgrade"]);
+        assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    };
+    upgrade();
+    let first = open_descriptors(pid);
+    for _ in 0..6 {
+        upgrade();
+    }
+    let after = open_descriptors(pid);
+    // A connection or a lookup under way can come and go between counts,
+    // one at most, but one descriptor carried over by any two restarts of
+    // the six is three.
+    assert!(after <= first + 1, "{first} descriptors, then {after}");
+
+    let out = server.ok(&[
+        "new-tab",
+        "-n",
+        "limit",
+        "--",
+        "sh",
+        "-c",
+        "echo limit=$(ulimit -n); sleep 600",
+    ]);
+    let pane = out.split_whitespace().nth(1).unwrap().to_string();
+    let deadline = common::deadline(Duration::from_secs(10));
+    let limit = loop {
+        let text = server.ok(&["capture-pane", "-t", &pane]);
+        if let Some(n) = text
+            .split("limit=")
+            .nth(1)
+            .and_then(|r| r.split_whitespace().next())
+        {
+            break n.to_string();
+        }
+        assert!(Instant::now() < deadline, "no limit:\n{text}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        limit == "unlimited" || limit.parse::<u64>().unwrap() > 256,
+        "the soft limit is {limit}"
+    );
+}

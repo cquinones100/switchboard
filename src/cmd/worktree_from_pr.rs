@@ -1032,7 +1032,7 @@ fn offer_copy(
     }
     match copy(command) {
         Ok(()) => eprintln!("On your clipboard."),
-        Err(e) => eprintln!("Couldn't copy it: {e}"),
+        Err(e) => eprintln!("Couldn't copy it: {e:#}"),
     }
 }
 

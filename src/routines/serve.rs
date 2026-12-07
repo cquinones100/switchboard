@@ -1011,7 +1011,7 @@ impl Routines {
             Opened::Front,
         ) {
             Ok((tab, _)) => ctx.mission_go(client, tab),
-            Err(e) => ctx.say(Some(client), &format!("Couldn't open its session: {e}")),
+            Err(e) => ctx.say(Some(client), &format!("Couldn't open its session: {e:#}")),
         }
     }
 

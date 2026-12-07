@@ -368,7 +368,7 @@ impl Notes {
         ) {
             Ok((tab, _)) => tab,
             Err(e) => {
-                ctx.say(Some(client), &format!("Couldn't open a tab: {e}"));
+                ctx.say(Some(client), &format!("Couldn't open a tab: {e:#}"));
                 return;
             }
         };

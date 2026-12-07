@@ -571,7 +571,7 @@ pub fn write_own(
         fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
         fs::rename(&tmp, &full)
     };
-    write().map_err(|e| format!("Couldn't write {}: {e}", files::shown(file)))
+    write().map_err(|e| format!("Couldn't write {}: {e:#}", files::shown(file)))
 }
 
 /// Where your CLAUDE.md's rules come from, as claude.json says: its kind

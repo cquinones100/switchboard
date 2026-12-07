@@ -465,7 +465,7 @@ pub fn calendar_view(look: &Look) -> ViewData {
         let mut view = ViewData::default();
         if feed.configured() && !feed.down() {
             view.error = Some(match &feed.error {
-                Some(e) => format!("Couldn't read your calendar: {e}"),
+                Some(e) => format!("Couldn't read your calendar: {e:#}"),
                 None => "Reading your calendar...".into(),
             });
         } else if look.looping {

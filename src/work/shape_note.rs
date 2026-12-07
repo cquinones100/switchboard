@@ -437,7 +437,7 @@ impl StartWork {
                         server.tab_to_end(tab);
                         server.front(client, &[tab]);
                     }
-                    Err(e) => server.say(Some(client), &format!("Couldn't open a tab: {e}")),
+                    Err(e) => server.say(Some(client), &format!("Couldn't open a tab: {e:#}")),
                 }
             })),
         );
@@ -612,7 +612,7 @@ impl StartWork {
                             opened.push(tab);
                         }
                         Err(e) => {
-                            server.say(Some(client), &format!("Couldn't open a tab: {e}"));
+                            server.say(Some(client), &format!("Couldn't open a tab: {e:#}"));
                             return;
                         }
                     }

@@ -219,7 +219,7 @@ const COMMENT_PAGES: u64 = 10;
 /// The issue and its comments (under `comments_read`) from GitHub, or why
 /// they couldn't be read.
 pub async fn fetch(repo: &Repo, number: u64) -> Result<Value, String> {
-    let why = |e: anyhow::Error| format!("Couldn't read {repo}#{number} from GitHub: {e}");
+    let why = |e: anyhow::Error| format!("Couldn't read {repo}#{number} from GitHub: {e:#}");
     let mut issue = github::rest(
         "GET",
         &format!("/repos/{repo}/issues/{number}"),
