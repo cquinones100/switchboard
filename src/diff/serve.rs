@@ -132,7 +132,7 @@ impl Diff {
     fn tool_here(&self, ctx: &dyn Ctx, client: ClientId, name: &str) -> Option<PaneId> {
         let pane = ctx.current_pane(client)?;
         let tool = ctx.tool_for(pane)?;
-        (ctx.pane(tool)?.opts.get(IN_PLACE)? == name).then_some(tool)
+        (ctx.pane(tool)?.opts.get(IN_PLACE)? == name && ctx.runs_view(tool)).then_some(tool)
     }
 
     /// The diff's pane for the pane a client is in.
@@ -267,7 +267,7 @@ impl Diff {
     /// Beside a narrow lone pane, it takes the place of the views there,
     /// as M-v does, on the pane's directory.
     fn toggle_diff(&mut self, ctx: &mut dyn Ctx, client: ClientId, working: bool) {
-        if let Some(diff) = self.here(ctx, client).filter(|d| ctx.runs_view(*d)) {
+        if let Some(diff) = self.here(ctx, client) {
             ctx.kill_pane(diff);
             return;
         }

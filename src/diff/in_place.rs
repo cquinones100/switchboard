@@ -308,7 +308,7 @@ impl Server {
             && slot
                 .opts
                 .get(IN_PLACE_PID)
-                .is_none_or(|pid| slot.pane.pid().is_some_and(|now| now.to_string() == *pid));
+                .is_some_and(|pid| slot.pane.pid().is_some_and(|now| now.to_string() == *pid));
         marked || tool
     }
 
@@ -320,7 +320,7 @@ impl Server {
         let own = slot.pane.pid().and_then(crate::mux::procinfo::command_of);
         crate::agent::sessions::named_like_claude(&slot.pane)
             || own.is_some_and(|command| {
-                crate::ui::serve::is_shell(&command)
+                crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
                     || crate::agent::sessions::is_claude_name(&command, || {
                         slot.pane.pid().and_then(crate::mux::procinfo::args_of)
                     })

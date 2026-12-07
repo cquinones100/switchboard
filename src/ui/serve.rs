@@ -2173,7 +2173,7 @@ fn title_of(first: &str) -> Option<(&str, &str)> {
 
 /// Whether a program is a shell, by its name (a login shell's has a `-`
 /// before it).
-pub(crate) fn is_shell(command: &str) -> bool {
+fn is_shell(command: &str) -> bool {
     const SHELLS: &[&str] = &[
         "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "oksh", "yash", "ash", "tcsh", "csh",
         "nu", "elvish", "xonsh", "pwsh",
