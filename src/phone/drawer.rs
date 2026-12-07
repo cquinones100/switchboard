@@ -52,7 +52,13 @@ pub fn fields(tab: &TabModel, stage: Stage, r: &Rules) -> Map<String, Value> {
         "mark": mark,
         "tone": tone_name(tone),
         "spins": kit::spins(badge),
-        "words": model::doing_words(tab, r),
+        // A waiting tab's words name what it waits on first, as its
+        // sidebar row does.
+        "words": if model::waiting(tab, r) {
+            format!("{} · {}", model::after_words(tab), model::doing_words(tab, r))
+        } else {
+            model::doing_words(tab, r)
+        },
         "remind": tab.remind_at.filter(|_| r.reminders).map(|at| json!({
             "at": at,
             "note": tab.remind_note.clone().unwrap_or_default(),

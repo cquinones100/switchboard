@@ -157,6 +157,9 @@ pub enum Action {
     /// The current tab's status set by hand, until Switchboard's own
     /// reading of it changes (`@tab_status`).
     TabStatus,
+    /// A picker of the other tabs, the one chosen one the current tab
+    /// waits on (`@tab_waits_on`, src/sidebar/serve/waits.rs).
+    TabWaitOn,
     /// The tab's whole title in a box, which the sidebar and the status
     /// line cut (M-T; tab-title.sh; src/tabs/title.rs).
     TabTitle,
@@ -282,6 +285,7 @@ impl Action {
             "settings" => Action::Settings,
             "remind-tab" => Action::RemindTab,
             "tab-status" => Action::TabStatus,
+            "tab-wait-on" => Action::TabWaitOn,
             "tab-title" => Action::TabTitle,
             "tab-prs" => Action::TabPrs,
             "reopen-last-tab" => Action::ReopenLastTab,
@@ -369,6 +373,7 @@ impl Action {
             Action::Settings => "settings".into(),
             Action::RemindTab => "remind-tab".into(),
             Action::TabStatus => "tab-status".into(),
+            Action::TabWaitOn => "tab-wait-on".into(),
             Action::TabTitle => "tab-title".into(),
             Action::TabPrs => "tab-prs".into(),
             Action::ReopenLastTab => "reopen-last-tab".into(),
@@ -475,6 +480,7 @@ impl Action {
                 "Remind me about this tab later, as Slack does: it waits under Reminders with the time left, then needs you".into()
             }
             Action::TabStatus => "Set this tab's status…".into(),
+            Action::TabWaitOn => "Make this tab wait on another…".into(),
             Action::TabTitle => "Show this tab's full title".into(),
             Action::TabPrs => "Show another of this tab's PRs".into(),
             Action::ReopenLastTab => "Reopen the most recently closed tab".into(),
@@ -651,6 +657,9 @@ impl Action {
             Action::TabStatus => {
                 "Files the tab under the sidebar's group you choose, marked set by you, until Switchboard's own reading of it changes; Let Switchboard decide gives it back at once. A pin and a reminder still win.".into()
             }
+            Action::TabWaitOn => {
+                "Files the tab under Waiting on a tab, its row naming the tab chosen, until that tab's PR (the one it follows now, else its first) merges or the tab closes; a message says when it can go on. A tab waiting on you stays under Needs you. Settings' \"Let a tab wait on another\" (tab_waits_on).".into()
+            }
             Action::TabPrs => {
                 "Every PR the tab's Claude opened or looked at, and its branch's, each with its repository, title and where it stands; Enter makes the one chosen current, which its label leads with and M-v and M-d open.".into()
             }
@@ -743,6 +752,7 @@ impl Action {
             Action::Settings => &["settings", "config", "preferences"],
             Action::RemindTab => &["tabs", "remind", "todo"],
             Action::TabStatus => &["tabs", "status", "group"],
+            Action::TabWaitOn => &["tabs", "wait", "depends", "after"],
             Action::TabTitle => &["tabs"],
             Action::TabPrs => &["pr", "github", "tabs"],
             Action::ReopenLastTab => &["tabs", "reopen", "closed"],
@@ -783,6 +793,9 @@ impl Action {
                 "Go to a tab by number (M-1 to M-9, then more digits for a tab past 9)".to_string()
             }
             Action::SelectTab(_) => return None,
+            Action::TabWaitOn if !crate::settings::is_on(crate::settings::Key::TAB_WAITS_ON) => {
+                return None;
+            }
             Action::Part(name) if !declared(name).is_some_and(|(c, _)| part::holds(&c.listed)) => {
                 return None;
             }
@@ -837,6 +850,7 @@ impl Action {
             Action::Settings,
             Action::RemindTab,
             Action::TabStatus,
+            Action::TabWaitOn,
             Action::TabTitle,
             Action::TabPrs,
             Action::Upgrade,
@@ -1118,6 +1132,7 @@ mod tests {
             Action::Settings,
             Action::RemindTab,
             Action::TabTitle,
+            Action::TabWaitOn,
             Action::TabPrs,
             Action::ReopenLastTab,
             Action::TryBranch,

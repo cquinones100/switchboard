@@ -1608,23 +1608,15 @@ impl Server {
                 if !yes {
                     return;
                 }
-                let mut closed = 0;
-                for tab in tabs {
-                    if server.tabs.contains_key(&tab) {
-                        server.kill_tab(tab);
-                        closed += 1;
-                    }
-                }
+                let (closed, let_go) = server.kill_tabs_saying(&tabs);
                 // Back to the pane of the tab now in front, select mode and
                 // any / filter ended, as leaving the sidebar ends them, so
                 // no cursor is left on a tab that is gone or hidden.
                 server.sidebar.side(&session).select = None;
                 server.sidebar_leave(&session);
                 server.dirty_session(&session);
-                let said = format!(
-                    "Closed {closed} {}.",
-                    if closed == 1 { "tab" } else { "tabs" }
-                );
+                let tabs = if closed == 1 { "tab" } else { "tabs" };
+                let said = format!("Closed {closed} {tabs}.{let_go}");
                 server.say(Some(client), &said);
             },
         );

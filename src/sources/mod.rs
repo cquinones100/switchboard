@@ -184,6 +184,12 @@ impl Sources {
     /// The repositories a directory's PRs are looked for in (origin's,
     /// then upstream's in a fork's clone), `owner/name` each, as the
     /// lookups last read them; `None` before they have.
+    /// A directory's origin, `owner/name` on GitHub, as the lookups last
+    /// read it; `None` before they have or outside GitHub.
+    pub(crate) fn origin_of(&self, dir: &std::path::Path) -> Option<Repo> {
+        self.kept.origin_kept(dir).cloned()
+    }
+
     pub(crate) fn repos_kept(&self, dir: &std::path::Path) -> Option<Vec<String>> {
         self.kept
             .remotes_kept(dir)

@@ -253,6 +253,11 @@ pub struct Sidebar {
     /// for it (src/sidebar/serve/status.rs).
     pub status_seen: HashSet<crate::mux::TabId>,
     pub status_since: Option<Instant>,
+    /// While tabs close together (`Server::kill_tabs_saying`): what their
+    /// closing lets go on, each closed tab's number with the tabs it freed,
+    /// said in the message that says they closed rather than each in one of
+    /// its own (src/sidebar/serve/waits.rs).
+    pub waits_held: Option<Vec<(usize, Vec<crate::mux::TabId>)>>,
     /// The tips asked for once this run (merged, loop, sidebar).
     tips_asked: HashSet<&'static str>,
     /// The interruption each pane was last handed back after (ms).

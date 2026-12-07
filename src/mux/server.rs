@@ -2236,6 +2236,8 @@ impl Server {
     }
 
     fn take_tab_out(&mut self, tab: TabId) {
+        // Read while it still has its number.
+        self.tab_waits_closed(tab);
         self.notify(move |p: &mut crate::usage::Usage, ctx| p.tab_closing(ctx, tab));
         // Its options as it closes, since autopilot may be told once the
         // tab is gone (a tab it closes itself).
@@ -3799,6 +3801,7 @@ impl Server {
             Action::Settings => self.open_mission(id, crate::mission::Opening::Settings),
             Action::RemindTab => self.remind_tab(id, current_tab),
             Action::TabStatus => self.tab_status_menu(id, current_tab),
+            Action::TabWaitOn => self.tab_waits_menu(id, current_tab),
             Action::TabTitle => self.show_tab_title(id, current_tab),
             Action::TabPrs => self.pick_from_tab_prs(id, current_tab),
             Action::ReopenLastTab => {

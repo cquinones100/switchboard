@@ -48,6 +48,7 @@ mod cursor;
 mod history;
 mod menu;
 mod status;
+mod waits;
 mod window;
 
 /// How often the spinner turns.
@@ -331,7 +332,7 @@ impl Server {
                 let hidden: Vec<TabId> = self
                     .sidebar_marked(&name)
                     .iter()
-                    .filter(|t| model::own_stage(t, &r) == Stage::Later)
+                    .filter(|t| model::hidden_reminder(t, &r))
                     .map(|t| t.id)
                     .collect();
                 if let Some(frozen) = self.sidebar.side(&name).frozen.as_mut() {
@@ -526,6 +527,7 @@ impl Server {
             }
         }
         self.tab_status_settle();
+        self.tab_waits_settle();
         if changed {
             self.dirty_sidebars();
         }
@@ -732,7 +734,7 @@ impl Server {
         let r = Rules::now();
         self.sidebar_marked(session)
             .iter()
-            .filter(|t| model::own_stage(t, &r) == Stage::Later)
+            .filter(|t| model::hidden_reminder(t, &r))
             .count()
     }
 
@@ -837,6 +839,11 @@ impl Server {
         t.opened = crate::tabs::opened(&tab.opts);
         t.pinned = opt("@pinned").is_some_and(|v| v != "0");
         t.by_hand = opt(status::OPTION).and_then(|v| model::by_hand_of(&v));
+        t.waits_on = if settings::is_on(settings::Key::TAB_WAITS_ON) {
+            self.tab_waits_numbers(id)
+        } else {
+            Vec::new()
+        };
         t.land = opt(crate::mux::server::LAND).is_some_and(|v| v == "1");
         t.remind_at = opt("@remind_at")
             .and_then(|v| v.trim().parse::<i64>().ok())
@@ -1197,7 +1204,7 @@ impl Server {
         let mut tabs = self.sidebar_marked(session);
         if !settings::is_on(settings::Key::SIDEBAR_REMINDERS) {
             let r = Rules::now();
-            tabs.retain(|t| model::own_stage(t, &r) != Stage::Later);
+            tabs.retain(|t| !model::hidden_reminder(t, &r));
         }
         if text.is_empty() {
             return tabs;
@@ -1213,7 +1220,7 @@ impl Server {
     fn sidebar_frozen_now(&self, session: &str, r: &Rules) -> model::Frozen {
         let mut tabs = self.sidebar_marked(session);
         if !settings::is_on(settings::Key::SIDEBAR_REMINDERS) {
-            tabs.retain(|t| model::own_stage(t, r) != Stage::Later);
+            tabs.retain(|t| !model::hidden_reminder(t, r));
         }
         model::frozen_from(&tabs, r)
     }
@@ -1815,7 +1822,7 @@ impl Server {
                 && self
                     .sidebar_marked(&session)
                     .iter()
-                    .any(|t| t.id == here && model::own_stage(t, &r) == Stage::Later);
+                    .any(|t| t.id == here && model::hidden_reminder(t, &r));
             if hidden {
                 self.sidebar_leave(&session);
             } else {

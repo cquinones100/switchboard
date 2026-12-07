@@ -1063,7 +1063,8 @@ fn restore_layout(
             pane.claude = None;
         }
     }
-    renumber(server, &mut saved, !own);
+    let moved = renumber(server, &mut saved, !own);
+    crate::tabs::waits::remap_saved(&mut saved, &moved);
     let before = server.tabs.len();
     let mut p = std::mem::take(&mut server.persist);
     p.restore(server, saved);
@@ -1079,8 +1080,9 @@ fn restore_layout(
 /// Gives each tab and pane of a save whose id the server already uses (or
 /// the save uses twice) a new one, so it can be restored beside them; with
 /// `fresh`, every one, from the server's own counters, so a file named by
-/// hand can't choose the ids the server goes on to give.
-fn renumber(server: &Server, saved: &mut Saved, fresh: bool) {
+/// hand can't choose the ids the server goes on to give. Gives back each
+/// tab's new id by its old one.
+fn renumber(server: &Server, saved: &mut Saved, fresh: bool) -> HashMap<TabId, TabId> {
     let tabs = saved.sessions.iter().flat_map(|s| &s.tabs);
     let (mut next_tab, mut next_pane) = if fresh {
         (server.next_tab, server.next_pane)
@@ -1096,6 +1098,8 @@ fn renumber(server: &Server, saved: &mut Saved, fresh: bool) {
     };
     let mut used_tabs: HashSet<TabId> = server.tabs.keys().copied().collect();
     let mut used_panes: HashSet<PaneId> = server.panes.keys().copied().collect();
+    // Every session's, for what a tab waits on (`tabs::waits`).
+    let mut moved_all: HashMap<TabId, TabId> = HashMap::new();
     for ss in &mut saved.sessions {
         let mut moved: HashMap<TabId, TabId> = HashMap::new();
         for st in &mut ss.tabs {
@@ -1130,7 +1134,9 @@ fn renumber(server: &Server, saved: &mut Saved, fresh: bool) {
         for t in &mut ss.trail.left {
             *t = moved.get(t).copied().unwrap_or(*t);
         }
+        moved_all.extend(moved);
     }
+    moved_all
 }
 
 /// A layout's panes given the ids `map` gives them.
