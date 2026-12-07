@@ -81,17 +81,26 @@ fn a_pane_gets_its_server_s_entry_while_the_setting_is_on_and_no_other_server_s(
             ("XDG_DATA_DIRS", inherited),
             ("SWITCHBOARD_NVIM_DATA", outer_entry),
         ];
+        // What the pane's login shell may add after it (a Linux profile
+        // script appends its own) is left out.
+        let without_profile = |dirs: String| {
+            let dirs = dirs.trim_start_matches("dirs=[").trim_end_matches(']');
+            let end = dirs.find(DEFAULT).map_or(dirs.len(), |i| i + DEFAULT.len());
+            dirs[..end].to_string()
+        };
         let on = TestServer::start_with_env(&env);
         assert_eq!(
-            data_dirs_in_a_pane(&on),
-            format!("dirs=[{}:{DEFAULT}]", entry(&on).display())
+            without_profile(data_dirs_in_a_pane(&on)),
+            format!("{}:{DEFAULT}", entry(&on).display())
         );
         for off in [
             r#"{"nvim_pane_edges": false}"#,
             r#"{"ctrl_w_panes": false}"#,
         ] {
             let off = TestServer::start_with_env_and_settings(&env, off);
-            assert_eq!(data_dirs_in_a_pane(&off), format!("dirs=[{DEFAULT}]"));
+            let dirs = data_dirs_in_a_pane(&off);
+            assert_eq!(without_profile(dirs.clone()), DEFAULT, "{dirs}");
+            assert!(!dirs.contains("nvim-data"), "{dirs}");
         }
     }
 }
