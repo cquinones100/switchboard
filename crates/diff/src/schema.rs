@@ -288,7 +288,7 @@ impl Side {
 /// :note`), never in a default or a referenced table.
 fn typed(pieces: &[String], column: &str, kind: &str) -> bool {
     let (column, kind) = (plain(column), plain(kind));
-    let marks: &[char] = &[' ', ':', ',', '='];
+    let marks: &[char] = &[' ', ':', ',', '=', '"', '`'];
     !kind.is_empty()
         && pieces.iter().map(|p| plain(p)).any(|p| {
             let Some(at) = name_at(&p, &column) else {
@@ -385,19 +385,35 @@ fn deletes(code: &str, rule: &str) -> bool {
     !rule.is_empty()
         && ["on delete", "on_delete", "ondelete"].iter().any(|clause| {
             code.match_indices(clause).any(|(at, _)| {
-                // The whole action: its words up to a comma, a bracket or
-                // the next clause (SET NULL, not NULL).
+                // The whole action: its words up to a comma or a bracket
+                // closing around it, or the next clause (SET NULL, not
+                // NULL), with its own column list (SET NULL (buyer_id)).
                 let rest = code[at + clause.len()..].trim_start_matches([' ', ':', '=', '>']);
-                let rest = rest
-                    .split([',', ')', ']', '}', ';'])
-                    .next()
-                    .unwrap_or_default();
-                let action: Vec<&str> = rest
+                let mut depth = 0;
+                let end = rest
+                    .char_indices()
+                    .find(|&(_, c)| match c {
+                        '(' => {
+                            depth += 1;
+                            false
+                        }
+                        ')' | ']' | '}' if depth > 0 => {
+                            depth -= 1;
+                            false
+                        }
+                        ',' | ';' => depth == 0,
+                        ')' | ']' | '}' => true,
+                        _ => false,
+                    })
+                    .map_or(rest.len(), |(i, _)| i);
+                let action: Vec<&str> = rest[..end]
                     .split_whitespace()
                     .take_while(|w| *w != "on")
                     .map(|w| w.trim_matches([':', '"', '\'']))
                     .collect();
-                action.join(" ") == rule
+                let action = action.join(" ");
+                let bare = action.split(" (").next().unwrap_or_default();
+                action == rule || bare == rule
             })
         })
 }
@@ -551,10 +567,28 @@ pub fn read(
                     Some(at) if !code.contains("@relation") => code.split_at(at),
                     _ => (code.as_str(), code.as_str()),
                 };
-                let keyed = |columns: &[String]| {
-                    keyed(source, columns)
-                        || (!source.contains(['(', '[']) && keyed(&code, columns))
-                };
+                // Rails' t.references and belongs_to name the column after
+                // the word; elsewhere it comes before.
+                let rails = code.contains("references :") || code.contains("belongs_to");
+                let keyed =
+                    |columns: &[String]| keyed(source, columns) || (rails && keyed(&code, columns));
+                // The target's table outside its brackets, not a column of
+                // it (customers, not id, in REFERENCES customers(id)).
+                let mut depth = 0;
+                let target: String = target
+                    .chars()
+                    .filter(|c| {
+                        match c {
+                            '(' | '[' => depth += 1,
+                            ')' | ']' => {
+                                depth -= 1;
+                                return false;
+                            }
+                            _ => {}
+                        }
+                        depth == 0
+                    })
+                    .collect();
                 let constraint = Some(text(r.get("name"))).filter(|n| in_code(n));
                 // Its key whole and in order; a dropped one the hunks name
                 // only by its constraint shows none.
@@ -569,7 +603,7 @@ pub fn read(
                 let on_delete = text(r.get("on_delete"));
                 references.push(Reference {
                     columns,
-                    table: Some(text(r.get("table"))).filter(|t| holds_name(target, &plain(t))),
+                    table: Some(text(r.get("table"))).filter(|t| holds_name(&target, &plain(t))),
                     on_delete: deletes(&code, &on_delete).then_some(on_delete),
                     removed,
                     name: constraint,
@@ -947,7 +981,26 @@ pub fn layout(entities: &[Entity]) -> Option<Layout> {
     by_source.sort_by_key(|&i| (groups[i], gap(i), edges[i].0, edges[i].1));
     let mut by_target = by_source.clone();
     by_target.sort_by_key(|&i| (groups[i], gap(i), edges[i].1, edges[i].0));
-    [walked, by_source, by_target]
+    // Or each path followed to its end before the next, so the two sides
+    // of a diamond (A to B and C, both to D) take tracks of their own.
+    let mut followed: Vec<usize> = Vec::new();
+    fn follow(t: usize, edges: &[(usize, usize)], done: &mut Vec<usize>) {
+        for (i, &(f, to)) in edges.iter().enumerate() {
+            if f == t && !done.contains(&i) {
+                done.push(i);
+                follow(to, edges, done);
+            }
+        }
+    }
+    // From the tables nothing points at first, then from any left.
+    for pass in [true, false] {
+        for &(f, _) in &edges {
+            if !pass || !edges.iter().any(|e| e.1 == f) {
+                follow(f, &edges, &mut followed);
+            }
+        }
+    }
+    [walked, by_source, by_target, followed]
         .iter()
         .find_map(|order| lay(&tables, &edges, &depth, deepest, order, &refs))
 }

@@ -596,3 +596,48 @@ fn the_markdown_keeps_a_literal_as_written() {
     let md = markdown(&[e], &HashSet::new()).join("\n");
     assert!(md.contains("| `DEFAULT '**pending**'` |"), "{md}");
 }
+
+#[test]
+fn a_diamond_of_references_lays_out() {
+    let entities = vec![
+        entity(
+            "a",
+            vec![reference(&["b_id"], "b"), reference(&["c_id"], "c")],
+        ),
+        entity("b", vec![reference(&["d_id"], "d")]),
+        entity("c", vec![reference(&["d_id"], "d")]),
+    ];
+    assert!(layout(&entities).is_some());
+}
+
+#[test]
+fn an_inline_reference_keeps_its_source_column_and_target_table_apart() {
+    let code = "ALTER TABLE orders ADD COLUMN \"buyer_id\" bigint REFERENCES customers(id) ON DELETE SET NULL (buyer_id)";
+    let e = read_one(
+        &format!("+{code};"),
+        json!([{"name": "orders", "hunks": ["h"], "columns": [{"name": "buyer_id", "type": "bigint"}], "references": [
+            {"columns": ["id"], "table": "customers", "code": code},
+            {"columns": ["buyer_id"], "table": "id", "on_delete": "SET NULL", "code": code}
+        ]}]),
+    );
+    assert_eq!(
+        e[0].columns[0].kind.as_deref(),
+        Some("bigint"),
+        "a quoted name keeps its type"
+    );
+    let refs: Vec<(Vec<String>, Option<&str>, Option<&str>)> = e[0]
+        .references
+        .iter()
+        .map(|r| {
+            (
+                r.columns.clone(),
+                r.table.as_deref(),
+                r.on_delete.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        refs,
+        [(vec!["buyer_id".to_string()], None, Some("SET NULL"))]
+    );
+}
