@@ -457,6 +457,11 @@ pub struct Change {
     /// The files the checkout's `.gitattributes` marks
     /// `linguist-generated` (`marked_generated`), read with the change.
     pub marked: BTreeSet<String>,
+    /// Whether the index held a merge conflict as the change was read
+    /// (`unmerged`), so a story asked of this read later is refused even
+    /// once the conflict is resolved: what was read then may not be what
+    /// a read now would send.
+    pub unmerged: bool,
 }
 
 /// What a change running to the working tree knows of what isn't committed
@@ -829,6 +834,7 @@ fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Cha
         raw_commits,
         uncommitted: None,
         marked: BTreeSet::new(),
+        unmerged: unmerged(top),
     }
     .marked_in(top))
 }
@@ -877,6 +883,7 @@ pub fn read_working(top: &Path) -> Result<Change> {
         raw_commits: String::new(),
         uncommitted: None,
         marked: BTreeSet::new(),
+        unmerged: unmerged(top),
     }
     .marked_in(top))
 }
@@ -979,6 +986,7 @@ pub fn read_to_work_tree(top: &Path, base: &str) -> Result<Change> {
         diff,
         staged: None,
         raw_commits: committed.raw_commits.clone(),
+        unmerged: committed.unmerged || status_unmerged(&status),
         uncommitted: Some(Uncommitted {
             dirty: parse_status(&status),
             committed: Box::new(committed),
@@ -986,6 +994,18 @@ pub fn read_to_work_tree(top: &Path, base: &str) -> Result<Change> {
         marked: BTreeSet::new(),
     }
     .marked_in(top))
+}
+
+/// Whether `git status --porcelain=v1 -z` names a file in conflict, by
+/// its two letters as git's status documents them (DD, AU, UD, UA, DU, AA,
+/// UU).
+pub fn status_unmerged(status: &str) -> bool {
+    status.split('\0').any(|field| {
+        matches!(
+            field.get(..2),
+            Some("DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU")
+        )
+    })
 }
 
 /// The files `git status --porcelain=v1 -z` names: each whose index or
@@ -1057,6 +1077,13 @@ pub fn github_repo(top: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_naming_a_file_in_conflict_is_unmerged() {
+        assert!(status_unmerged(" M a.txt\0UU b.txt\0"));
+        assert!(status_unmerged("AA c.txt\0"));
+        assert!(!status_unmerged(" M a.txt\0?? d.txt\0R  e.txt\0f.txt\0"));
+    }
 
     #[test]
     fn name_status_and_numstat_make_one_list_renames_and_binaries_included() {

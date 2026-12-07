@@ -1503,7 +1503,7 @@ impl App {
             model: model.into(),
             plan: !context.is_empty(),
             fresh: std::mem::take(&mut self.retelling),
-            conflicted: change.entries.iter().any(|e| e.status == 'U'),
+            conflicted: change.unmerged || change.entries.iter().any(|e| e.status == 'U'),
         };
         let teller = self.teller.clone();
         let tx = self.tx.clone();
@@ -1536,8 +1536,9 @@ impl App {
             );
         }
         // A merge left unresolved tells nothing, so the story kept stays.
-        let conflicted =
-            |c: &Change| c.entries.iter().any(|e| e.status == 'U') || git::unmerged(&c.top);
+        let conflicted = |c: &Change| {
+            c.unmerged || c.entries.iter().any(|e| e.status == 'U') || git::unmerged(&c.top)
+        };
         if self.change.as_ref().is_some_and(conflicted) {
             return self.say("No story is told while a merge conflict is unresolved.");
         }
@@ -4574,6 +4575,7 @@ mod tests {
             raw_commits: String::new(),
             uncommitted: None,
             marked: Default::default(),
+            unmerged: false,
         });
         app
     }
@@ -4634,6 +4636,7 @@ mod tests {
             raw_commits: String::new(),
             uncommitted: None,
             marked: Default::default(),
+            unmerged: false,
         });
         app
     }
@@ -5270,6 +5273,7 @@ mod tests {
             raw_commits: String::new(),
             uncommitted: None,
             marked: Default::default(),
+            unmerged: false,
         });
         app.show_at(1);
         app
@@ -6030,6 +6034,7 @@ mod tests {
             raw_commits: String::new(),
             uncommitted: None,
             marked: Default::default(),
+            unmerged: false,
         });
         let shown = screen(&mut app);
         let bar_col = |shown: &[String]| -> Vec<char> {
@@ -6195,6 +6200,7 @@ mod tests {
             raw_commits: String::new(),
             uncommitted: None,
             marked: Default::default(),
+            unmerged: false,
         });
         app
     }
@@ -6706,6 +6712,7 @@ mod tests {
             raw_commits: String::new(),
             uncommitted: None,
             marked: Default::default(),
+            unmerged: false,
         });
         let shown = screen(&mut app);
         let (x, y) = place_of(&shown, "let answer");
@@ -7086,6 +7093,7 @@ mod tests {
             raw_commits: String::new(),
             uncommitted: None,
             marked: Default::default(),
+            unmerged: false,
         });
         assert_eq!(next.list_width, 42);
         remove_width_file(&file);
@@ -7237,6 +7245,7 @@ mod tests {
             raw_commits: String::new(),
             uncommitted: None,
             marked: Default::default(),
+            unmerged: false,
         });
         app
     }

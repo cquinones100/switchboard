@@ -29,7 +29,7 @@ Run `switchboard diff-story --html > <scratchpad>/diff-artifact-<branch>.html` i
 
 ## 3. Check it before it leaves the computer
 
-Read the page saved in step 2 before publishing it, the very file that will be published, its text with the tags aside: the story, every hunk drawn cell by cell (files git doesn't know yet among them, in full), and its header, which names the repository's directory from `~`. Read it for:
+Read the page saved in step 2 before publishing it, the very file that will be published, its text with the tags aside: the story, every committed hunk drawn cell by cell (what isn't committed is never in the page), and its header, which names the repository's directory from `~`. Read it for:
 
 1. **The plan note's words.** Run `switchboard show @tab_plan_note`, and `switchboard show @tab_note` for the tab's note. When either names a note, read it (in `~/Notes/`, or `$NOTES_DIR`) and find the page's sentences that carry its words (the story may have been told from the plan, with Settings' `diff_story_plan` on). A note is the user's: quote each such sentence.
 2. **Secrets and tokens in the hunks**: keys, tokens, passwords, connection strings, private keys, `.env` values.

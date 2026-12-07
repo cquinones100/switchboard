@@ -9,7 +9,9 @@
 //! in the cache's `diff-story/`, as `yS` in the diff copies it
 //! (`story::markdown`), placed against the diff M-d shows, the changes not
 //! yet committed included, as M-d
-//! places it (`place::place`), so it tells the same story. It only reads: the base is the one M-d kept for the
+//! places it (`place::place`), so it tells the same story; `--html` draws
+//! the committed change alone, a page made to leave the computer. It only
+//! reads: the base is the one M-d kept for the
 //! branch's commit (`git::cached_base`), never fetched or asked of GitHub,
 //! and no story is ever asked of Claude, so with no base kept or no story
 //! told it says so and exits 0. `--path` prints the story's file instead,
@@ -156,11 +158,12 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
         Some(told)
     });
     let text = match html {
-        // The Story view as a page, drawn by the diff's own code; a story
-        // told as a list has none.
+        // The Story view as a page, drawn by the diff's own code, of the
+        // committed change the story was told of: what isn't committed
+        // stays out of a page made to leave the computer.
         Some(cols) => told.and_then(|told| {
             let title = told.case.title.clone();
-            app::story_page(page_options(), cols, whole, told, &title)
+            app::story_page(page_options(), cols, change.clone(), told, &title)
         }),
         None => told.map(|told| story::markdown(&place::place(&told, &whole))),
     };
