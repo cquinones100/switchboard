@@ -69,11 +69,13 @@ fn show_prompt(server: &TestServer, pane: &str) {
         "-t",
         pane,
         "-l",
-        &format!("{CLEAR}; printf '\\342\\224\\200\\342\\224\\200\\342\\224\\200\\nDo you want to proceed?\\n\\342\\235\\257 1. Yes\\n  2. No\\n'; {LISTEN}"),
+        &format!("{CLEAR}; printf '\\342\\224\\200\\342\\224\\200\\342\\224\\200\\nDo you want to proceed?\\n\\342\\235\\257 1. Yes\\n  2. No\\n\\nEsc to cancel\\n'; {LISTEN}"),
     ]);
     server.ok(&["send-keys", "-t", pane, "Enter"]);
     wait_until(server, "the prompt shown", || {
-        screen(server, pane).lines().any(|l| l.trim() == "2. No")
+        screen(server, pane)
+            .lines()
+            .any(|l| l.trim() == "Esc to cancel")
     });
 }
 
@@ -141,7 +143,7 @@ fn show_steps(server: &TestServer, pane: &str, lit: usize) -> Value {
         name(2, r"\342\234\224 Submit"),
     );
     let printed = format!(
-        r"{CLEAR}; printf '{line}\n\nWhich colors?\n\n\342\235\257 1. Warm\n  2. Cool\n  3. Type something\n\342\224\200\342\224\200\342\224\200\n  4. Chat about this\n'; {LISTEN}"
+        r"{CLEAR}; printf '{line}\n\nWhich colors?\n\n\342\235\257 1. Warm\n  2. Cool\n  3. Type something\n\342\224\200\342\224\200\342\224\200\n  4. Chat about this\n\nEnter to select\n'; {LISTEN}"
     );
     server.ok(&["send-keys", "-t", pane, "-l", &printed]);
     server.ok(&["send-keys", "-t", pane, "Enter"]);
@@ -221,11 +223,54 @@ fn the_prompt_the_phone_reads_has_each_choices_explainer() {
     wait_until(&server, "the question shown", || {
         screen(&server, &pane)
             .lines()
-            .any(|l| l.trim() == "The stress set")
+            .any(|l| l.trim() == "Enter to select")
     });
     let found: Value = serde_json::from_str(&server.ok(&["prompt", "-t", &pane])).unwrap();
     assert_eq!(found["options"][0]["detail"], "The fixture the PR adds");
     assert_eq!(found["options"][1]["detail"], "The stress set");
+}
+
+#[test]
+fn an_mcp_servers_input_prompt_reads_as_accept_and_decline_and_is_answered_with_the_arrows() {
+    let server = TestServer::start();
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let pane = claude_pane(&server);
+    // A numbered list in Claude's reply above it, which isn't the prompt.
+    // ❯ ↑ ↓ go as octal escapes, as above.
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "-l",
+        &format!("{CLEAR}; printf '1. Platform\\n2. Design\\n\\nMCP server \"tickets\" requests your input\\n\\nFile it in Platform?\\n\\n\\342\\235\\257 Accept   Decline\\n\\n\\342\\206\\221/\\342\\206\\223 to navigate \\302\\267 Esc to cancel\\n'; {LISTEN}"),
+    ]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    wait_until(&server, "the input prompt shown", || {
+        screen(&server, &pane)
+            .lines()
+            .any(|l| l.trim() == "↑/↓ to navigate · Esc to cancel")
+    });
+    let found: Value = serde_json::from_str(&server.ok(&["prompt", "-t", &pane])).unwrap();
+    assert_eq!(
+        found["question"],
+        "MCP server \"tickets\" requests your input\nFile it in Platform?"
+    );
+    let labels: Vec<&str> = found["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Accept", "Decline"]);
+    assert_eq!(found["cursor"], 1);
+
+    let id = found["id"].as_str().unwrap().to_string();
+    let said = server.ok(&["answer", "-t", &pane, "-h", &id, "-s", "phone", "2"]);
+    assert_eq!(said.trim(), "Chose 2. Decline");
+    wait_until(&server, "↓ pressed", || {
+        screen(&server, &pane).contains("^[[B")
+    });
 }
 
 #[test]

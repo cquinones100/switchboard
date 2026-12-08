@@ -253,14 +253,14 @@ fn a_wait_no_prompt_keeps_up_ends_in_done_and_clears_once_seen() {
         "-t",
         &pane,
         "-l",
-        "clear; printf '\\342\\224\\200\\342\\224\\200\\nDo you want to proceed?\\n\\342\\235\\257 1. Yes\\n  2. No\\n'",
+        "clear; printf '\\342\\224\\200\\342\\224\\200\\nDo you want to proceed?\\n\\342\\235\\257 1. Yes\\n  2. No\\n\\nEsc to cancel\\n'",
     ]);
     server.ok(&["send-keys", "-t", &pane, "Enter"]);
     wait_list(&server, "the prompt shown", |_| {
         server
             .ok(&["capture-pane", "-t", &pane])
             .lines()
-            .any(|l| l.trim() == "2. No")
+            .any(|l| l.trim() == "Esc to cancel")
     });
     hook(
         &server,

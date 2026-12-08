@@ -324,6 +324,8 @@ Do you want to proceed?
 ❯ 1. Yes
   2. Yes, and don't ask again
   3. No
+
+Esc to cancel
 ",
     )
     .unwrap();
@@ -1689,7 +1691,7 @@ fn hand_to_a_tab(choice: &str, title: &str, says: &str, before: Before) -> Strin
         "exec sh -c 'stty raw -echo; printf \"{}\"; : > {}; exec dd of={} bs=1 2>/dev/null'",
         match before {
             Before::Asking | Before::AskingInAutoMode | Before::Reply => {
-                r"\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n"
+                r"\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n Esc to cancel\r\n"
             }
             Before::Draft => r"\r\n────────\r\n❯ half typed\r\n────────\r\n",
             Before::Dialog => {

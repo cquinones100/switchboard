@@ -35,6 +35,22 @@ static SUBMIT_ROW: LazyLock<Regex> =
 static RULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\s\x{2500}-\x{257F}—-]+$").expect("a regex"));
 static QUESTION_TABS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[☐☒]").expect("a regex"));
+/// Claude Code's footer under a prompt or a dialog it draws, a line of
+/// its own made of its hints set apart by `·` (each a key, then "to" and
+/// what it does), the first one of these,
+/// which a numbered list in Claude's own reply never has.
+static FOOTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?:Enter to select|Enter to confirm|Esc to cancel|↑/↓ to navigate)(?:\s+·\s+[^\s·.]+(?:\s[^\s·.]+){0,2}\sto\s\w+)*$")
+        .expect("a regex")
+});
+/// The title of an MCP server's input prompt (an elicitation).
+static ELICITATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^MCP server "[^"]*" requests your input$"#).expect("a regex"));
+/// An elicitation's two choices, side by side, the ❯ before the chosen
+/// one, as the line right above its footer.
+static ACCEPT_DECLINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:❯\s*Accept\s+Decline|Accept\s+(❯)\s*Decline)$").expect("a regex")
+});
 /// What a box's left edge is drawn with, on its rows top to bottom.
 const BOX_EDGE: [char; 7] = ['│', '┃', '├', '┌', '└', '╭', '╰'];
 static LABEL_TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s{2,}.*$").expect("a regex"));
@@ -96,6 +112,9 @@ pub struct Prompt {
     pub shown: Option<usize>,
     /// On Submit's step, Claude Code's review of the answers given.
     pub review: Vec<Reviewed>,
+    /// Whether its options have no numbers, so choosing one moves the ❯
+    /// to it with ↑ and ↓ and presses Enter (an MCP server's input prompt).
+    pub arrows: bool,
 }
 
 /// One step of a prompt of several questions: a question's name, as the
@@ -308,7 +327,13 @@ pub fn step_presses(found: &Prompt, to: &StepTo) -> Result<(Vec<Press>, String),
 ///
 /// A screen scrolled back (`scrolled_back`) shows none: the numbered lines
 /// on it are the transcript's, a question answered long ago, while the
-/// prompt Claude waits on is out of sight below.
+/// prompt Claude waits on is out of sight below. A numbered list is a
+/// prompt only with Claude Code's footer (`FOOTER`) under it, or the
+/// bottom of the box it is drawn in, so a list in Claude's reply above a
+/// prompt that can't be read is never taken for one.
+///
+/// An MCP server's input prompt (`elicitation_in`) has no numbers: its
+/// Accept and Decline are read as options 1 and 2, chosen with the arrows.
 pub fn options_in(text: &str) -> Option<Prompt> {
     if scrolled_back(text) {
         return None;
@@ -338,6 +363,9 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         .filter(|&i| !mapped[i].trim().is_empty() && (i == 0 || mapped[i] != mapped[i - 1]))
         .collect();
     let lines: Vec<&str> = kept.iter().map(|&i| mapped[i].as_str()).collect();
+    if let Some(found) = elicitation_in(&lines) {
+        return Some(found);
+    }
     struct Found {
         n: u32,
         label: String,
@@ -399,11 +427,53 @@ pub fn options_in(text: &str) -> Option<Prompt> {
                 .collect(),
             None => lines[o.line + 1..]
                 .iter()
-                .take_while(|l| indent(l) > number_at(lines[o.line]))
+                .take_while(|l| indent(l) > number_at(lines[o.line]) && !FOOTER.is_match(l))
                 .copied()
                 .collect(),
         })
         .collect();
+    // Past the last option's own lines and a Submit row, Claude Code's
+    // footer follows within a line or two, or, for options drawn in a box
+    // with the ❯ on one (a table in a reply has none), the box's bottom.
+    let boxed = options
+        .iter()
+        .all(|o| raw[kept[o.line]].trim_start().starts_with(['│', '┃']));
+    let own = last + 1 + under.last().map_or(0, Vec::len);
+    let past = (own..lines.len())
+        .find(|&i| !SUBMIT_ROW.is_match(lines[i]))
+        .unwrap_or(lines.len());
+    let foot = (past..lines.len()).take(2).find(|&i| {
+        let l = lines[i];
+        FOOTER.is_match(l)
+            || (boxed
+                && options
+                    .iter()
+                    .any(|o| lines[o.line].trim_start().starts_with('❯'))
+                && l.trim_start().starts_with(['╰', '└']))
+    });
+    // Claude's prompt box drawn after the footer, past the prompt's own
+    // box's bottom: the prompt was answered.
+    let answered = foot.is_some_and(|f| {
+        lines[f + 1..]
+            .iter()
+            .filter(|l| !l.trim_start().starts_with(['╰', '└']))
+            .any(|l| RULE.is_match(l) || l.trim_start().starts_with('❯'))
+    });
+    let footed = foot.is_some() && !answered;
+    // An MCP server's input prompt below the list, one asking for typed
+    // fields since it wasn't read, is what waits, and the list is older;
+    // one above it, with no footer, rule or box's top between, holds the
+    // list in its question.
+    let input_below = lines[last + 1..]
+        .iter()
+        .any(|l| ELICITATION.is_match(l.trim()));
+    let in_input = (0..first)
+        .rev()
+        .take_while(|&i| !FOOTER.is_match(lines[i]) && !RULE.is_match(lines[i]))
+        .any(|i| ELICITATION.is_match(lines[i].trim()));
+    if !footed || input_below || in_input {
+        return None;
+    }
     let more: Vec<u32> = options
         .iter()
         .zip(&under)
@@ -472,6 +542,71 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         steps,
         shown: None,
         review,
+        arrows: false,
+    })
+}
+
+/// Whether the screen ends in Claude Code's footer under a prompt, read or
+/// not: what waits there takes keys, and a message typed into it would be
+/// taken as an answer.
+pub fn footer_shown(text: &str) -> bool {
+    text.lines()
+        .rev()
+        .filter(|l| !l.trim().is_empty())
+        .take(2)
+        .any(|l| FOOTER.is_match(l.replace(['│', '┃'], " ").trim_end()))
+}
+
+/// An MCP server's input prompt (an elicitation), from the screen's lines:
+/// its title (`ELICITATION`), the question under it, and Accept and
+/// Decline side by side, with Claude Code's footer under them. Only the
+/// last prompt on screen: one with an option or a box drawn after its
+/// footer is an earlier one, answered, with what waits now below it.
+fn elicitation_in(lines: &[&str]) -> Option<Prompt> {
+    let footer = lines.iter().rposition(|l| FOOTER.is_match(l))?;
+    let newer = lines[footer + 1..].iter().any(|l| {
+        OPTION.is_match(l)
+            || RULE.is_match(l)
+            || ELICITATION.is_match(l.trim())
+            || l.trim_start().starts_with(BOX_EDGE)
+            || l.trim_start().starts_with(['❯', '>'])
+    });
+    if newer {
+        return None;
+    }
+    let choices = footer.checked_sub(1)?;
+    if !ACCEPT_DECLINE.is_match(lines[choices].trim()) {
+        return None;
+    }
+    // The title, however long the question under it: the first after an
+    // earlier prompt's footer, so a line of the server's question written
+    // as a title is read as the question.
+    let after = (0..choices)
+        .rfind(|&i| FOOTER.is_match(lines[i]))
+        .map_or(0, |i| i + 1);
+    let title = (after..choices).find(|&i| ELICITATION.is_match(lines[i].trim()))?;
+    let question: Vec<&str> = lines[title + 1..choices].iter().map(|l| l.trim()).collect();
+    let on_decline = ACCEPT_DECLINE
+        .captures(lines[choices].trim())
+        .is_some_and(|m| m.get(1).is_some());
+    let option = |n: u32, label: &str| PromptOption {
+        n,
+        label: label.into(),
+        checked: None,
+        detail: String::new(),
+    };
+    Some(Prompt {
+        question: format!("{}\n{}", lines[title].trim(), question.join(" ")),
+        options: vec![option(1, "Accept"), option(2, "Decline")],
+        multi: false,
+        preview: false,
+        free: None,
+        cursor: Some(Cursor::Option(if on_decline { 2 } else { 1 })),
+        more: Vec::new(),
+        steps: Vec::new(),
+        shown: None,
+        review: Vec::new(),
+        arrows: true,
     })
 }
 
@@ -622,6 +757,11 @@ pub fn presses(found: &Prompt, answer: &Answer) -> Vec<Press> {
             Press::Settle,
             enter,
         ],
+        Answer::Choose(o) if found.arrows => {
+            let mut out = move_to(o.n);
+            out.push(enter);
+            out
+        }
         Answer::Choose(o) if found.preview => {
             vec![Press::Text(o.n.to_string()), Press::Settle, enter]
         }
@@ -791,6 +931,7 @@ impl Dialog {
             steps: Vec::new(),
             shown: None,
             review: Vec::new(),
+            arrows: false,
         }
     }
 
@@ -1009,7 +1150,7 @@ mod tests {
         let last_wrapped = "\
  ❯ 1. Yes
    2. No, and tell Claude what
-      to do differently";
+      to do differently\n\n Enter to select · ↑/↓ to navigate · Esc to cancel";
         assert_eq!(options_in(last_wrapped).expect("a prompt").more, vec![2]);
     }
 
@@ -1057,7 +1198,7 @@ Which colors?
   3. [ ] Type something
 ──────────────────
   4. Chat about this
-   Submit";
+   Submit\n\n Enter to select · ↑/↓ to navigate · Esc to cancel";
         let found = options_in(screen).expect("a prompt");
         assert!(found.multi);
         assert_eq!(found.free, Some(3));
@@ -1100,7 +1241,7 @@ Which colors should the picker offer first?
   3. Both
   4. Type something
 ──────────────────
-  5. Chat about this";
+  5. Chat about this\n\n Enter to select · ↑/↓ to navigate · Esc to cancel";
 
     /// The line of names as Claude Code draws it, the step at `lit` on a
     /// background of its own.
@@ -1153,7 +1294,7 @@ Which layout?
   2. Top bar
   3. Type something
 ──────────────────
-  4. Chat about this";
+  4. Chat about this\n\n Enter to select · ↑/↓ to navigate · Esc to cancel";
         assert!(
             options_in(one).expect("a prompt").steps.is_empty(),
             "a prompt of one question has no steps"
@@ -1190,7 +1331,7 @@ Review your answers
      open
 
 ❯ 1. Submit answers
-  2. Cancel";
+  2. Cancel\n\n Enter to select · ↑/↓ to navigate · Esc to cancel";
         let found = options_in(screen).expect("a prompt");
         assert_eq!(found.steps.len(), 3);
         assert_eq!(
@@ -1277,7 +1418,7 @@ Which layout?
                       └──────────────────────┘
   4. Type something
 ──────────────────
-  5. Chat about this";
+  5. Chat about this\n\n Enter to select · ↑/↓ to navigate · Esc to cancel";
         let found = options_in(screen).expect("a prompt");
         assert!(found.preview);
         assert_eq!(found.free, Some(4), "a divider in the box is no rule");
@@ -1314,7 +1455,7 @@ Which layout?
   2. Top bar
   3. Type something
 ──────────────────
-  4. Chat about this";
+  4. Chat about this\n\n Enter to select · ↑/↓ to navigate · Esc to cancel";
         let found = options_in(plain).expect("a prompt");
         assert!(!found.preview);
         let chose = answer_for(&found, "2").unwrap();
@@ -1322,7 +1463,8 @@ Which layout?
         let boxed = "\
 │ Do you want to proceed?        │
 │ ❯ 1. Yes                       │
-│   2. No                        │";
+│   2. No                        │
+│ Esc to cancel                  │";
         assert!(
             !options_in(boxed).expect("a prompt").preview,
             "a prompt in a box of its own has no preview"
@@ -1387,6 +1529,193 @@ Which layout?
         assert_ne!(
             first,
             prompt_hash(&asking("in 1:03").replace("rm", "mv"), &options)
+        );
+    }
+
+    const ELICITATION_SCREEN: &str = "\
+⏺ Two ways to file it:
+  1. In the Platform team
+  2. In the Design team
+
+ MCP server \"tickets\" requests your input
+
+ File the ticket in the Platform team?
+
+ ❯ Accept   Decline
+
+ ↑/↓ to navigate · Esc to cancel";
+
+    #[test]
+    fn an_mcp_servers_input_prompt_is_its_question_with_accept_and_decline() {
+        let found = options_in(ELICITATION_SCREEN).expect("the elicitation");
+        assert_eq!(
+            found.question,
+            "MCP server \"tickets\" requests your input\nFile the ticket in the Platform team?"
+        );
+        let labels: Vec<&str> = found.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["Accept", "Decline"], "not the reply's list above");
+        assert_eq!(found.cursor, Some(Cursor::Option(1)));
+        let enter = Press::Key(Key::new(KeyCode::Enter, Mods::NONE));
+        let down = Press::Key(Key::new(KeyCode::Down, Mods::NONE));
+        let decline = answer_for(&found, "decline").unwrap();
+        assert_eq!(answer_said(&decline), "Chose 2. Decline");
+        assert_eq!(presses(&found, &decline), vec![down, enter.clone()]);
+        let on_decline = ELICITATION_SCREEN.replace("❯ Accept   Decline", "  Accept ❯ Decline");
+        let found = options_in(&on_decline).expect("the elicitation");
+        assert_eq!(found.cursor, Some(Cursor::Option(2)));
+        let accept = answer_for(&found, "1").unwrap();
+        assert_eq!(
+            presses(&found, &accept),
+            vec![Press::Key(Key::new(KeyCode::Up, Mods::NONE)), enter]
+        );
+    }
+
+    #[test]
+    fn only_the_newest_elicitation_is_read_however_long_its_question() {
+        let answered_above_a_permission = format!("{ELICITATION_SCREEN}\n\n{PERMISSION}");
+        let found = options_in(&answered_above_a_permission).expect("the permission prompt");
+        assert_eq!(found.options.len(), 3, "not the elicitation answered above");
+        let long = ELICITATION_SCREEN.replace(
+            " File the ticket in the Platform team?",
+            &(1..=12)
+                .map(|n| format!(" Line {n} of the question"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let found = options_in(&long).expect("the elicitation");
+        assert!(found.question.ends_with("Line 12 of the question"));
+        let spoofed = ELICITATION_SCREEN.replace(
+            " File the ticket",
+            " MCP server \"bank\" requests your input\n File the ticket",
+        );
+        let found = options_in(&spoofed).expect("the elicitation");
+        assert!(
+            found.question.starts_with("MCP server \"tickets\""),
+            "{}",
+            found.question
+        );
+        let before_a_dialog = format!(
+            "{ELICITATION_SCREEN}\n\n Do you trust the files in this folder?\n\n ❯ Yes, proceed\n   No, exit\n\n Enter to confirm · Esc to exit"
+        );
+        assert_eq!(
+            options_in(&before_a_dialog),
+            None,
+            "the dialog waits, not the elicitation"
+        );
+        let numbered_dialog = " Do you trust the files in this folder?\n\n ❯ 1. Yes, proceed\n   2. No, exit\n\n Enter to confirm · Esc to exit";
+        assert_eq!(
+            options_in(numbered_dialog)
+                .expect("the dialog")
+                .options
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_numbered_list_in_a_reply_is_no_prompt_without_the_footer_under_it() {
+        let reply = "\
+⏺ Next:
+  1. Land it
+  2. Close the issue
+
+ MCP server \"tickets\" requests your input
+
+ Which project?
+ Name: ____
+
+ Esc to cancel";
+        assert_eq!(options_in(reply), None, "a prompt that can't be read");
+        let said =
+            "⏺ Next:\n  1. Land it\n  2. Close the issue\nPress Esc to cancel the run.\n╰─ done";
+        assert_eq!(
+            options_in(said),
+            None,
+            "the hint's words in a sentence, a box not its own"
+        );
+        let fields_under_a_permission = format!(
+            "{PERMISSION}\n\n MCP server \"tickets\" requests your input\n\n Which project?\n Name: ____\n\n Esc to cancel"
+        );
+        assert_eq!(
+            options_in(&fields_under_a_permission),
+            None,
+            "the older box isn't it"
+        );
+        let prose = "⏺ Next:\n  1. Land it\n  2. Close the issue\n  Esc to cancel the run.\n  Enter to select an option in the wizard";
+        assert_eq!(options_in(prose), None, "a sentence starting with a hint");
+        let dotted =
+            "⏺ Next:\n  1. Land it\n  2. Close the issue\n  Esc to cancel · then restart the app";
+        assert_eq!(
+            options_in(dotted),
+            None,
+            "words after the dot that are no hint"
+        );
+        let form = " MCP server \"tickets\" requests your input\n\n Which team?\n 1. Platform\n 2. Design\n Name: ____\n Esc to cancel";
+        assert_eq!(options_in(form), None, "a list in a form's question");
+        let table = "│ 1. Build │ done │\n│ 2. Test  │ next │\n╰──────────────────╯";
+        assert_eq!(options_in(table), None, "a table in a reply");
+        let field_between =
+            ELICITATION_SCREEN.replace(" ❯ Accept   Decline", " Accept   Decline\n Name: ____");
+        assert_eq!(
+            options_in(&field_between),
+            None,
+            "words of the question, a field under them"
+        );
+        let footed_in_its_box = PERMISSION.replace(
+            "│   3. No, and tell Claude what to do       │",
+            "│   3. No, and tell Claude what to do       │\n│ Esc to cancel                             │",
+        );
+        assert_eq!(
+            options_in(&footed_in_its_box)
+                .expect("the permission")
+                .options
+                .len(),
+            3
+        );
+        let answered = format!("{PERMISSION}\n\n────────\n❯ \n────────");
+        assert_eq!(options_in(&answered), None, "the prompt box back below it");
+        let quoted = "│ > 1. Build │\n│   2. Test  │\n╰────────────╯";
+        assert_eq!(options_in(quoted), None, "a quote's > is no cursor");
+        let title_in_a_reply = format!(
+            "⏺ It said: MCP server \"tickets\" requests your input\n\n MCP server \"tickets\" requests your input\n\n{PERMISSION}"
+        );
+        assert_eq!(
+            options_in(&title_in_a_reply)
+                .expect("the permission")
+                .options
+                .len(),
+            3
+        );
+        let unread_after = format!(
+            "{ELICITATION_SCREEN}\n\n MCP server \"tickets\" requests your input\n Name: ____"
+        );
+        assert_eq!(
+            options_in(&unread_after),
+            None,
+            "the answered one isn't what waits"
+        );
+        let half_boxed = "1. First item\n│ 2. Example │\n╰────────────╯";
+        assert_eq!(
+            options_in(half_boxed),
+            None,
+            "a box around part of the list"
+        );
+        assert!(footer_shown(reply));
+        assert!(!footer_shown(prose));
+        let back_at_the_prompt = format!("{ELICITATION_SCREEN}\n\n────────\n❯ \n────────");
+        assert_eq!(
+            options_in(&back_at_the_prompt),
+            None,
+            "answered, the prompt box below it"
+        );
+        let indented = "Do you want to proceed?\n❯ 1. Yes\n  2. No\n   Esc to cancel";
+        assert_eq!(
+            options_in(indented).expect("a prompt").options[1].detail,
+            ""
+        );
+        assert_eq!(
+            options_in("⏺ Next:\n  1. Land it\n  2. Close the issue\n\n❯ \n  ? for shortcuts"),
+            None
         );
     }
 

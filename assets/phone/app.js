@@ -2519,9 +2519,12 @@ function reviewed(p, waiting) {
 // it again, answering nothing.
 function choice(p, o, i, waiting) {
   // Among a prompt's steps the cursor's option is lit, which on a step
-  // already answered is the answer given; elsewhere the first is.
+  // already answered is the answer given, and so it is in an MCP server's
+  // input prompt, the one with a cursor and no free option; elsewhere the
+  // first is.
   const stepped = !!(p.steps && p.steps.length) && typeof p.cursor === "number";
-  const lit = !p.multi && (stepped ? o.n === p.cursor : i === 0);
+  const arrowed = !stepped && p.free == null && typeof p.cursor === "number";
+  const lit = !p.multi && (stepped || arrowed ? o.n === p.cursor : i === 0);
   const given = stepped && lit && p.shown !== null && p.shown !== undefined && p.steps[p.shown].answered;
   const button = el(
     "button",
