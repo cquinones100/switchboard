@@ -187,6 +187,14 @@ impl Remote {
             .is_some_and(|slot| screen::scrolled_back(&slot.pane.text(0)))
     }
 
+    /// Whether a Claude pane's screen ends in Claude Code's footer under a
+    /// prompt, read as one or not (an MCP server's input asking for typed
+    /// fields).
+    fn unread_prompt(&self, ctx: &dyn Ctx, pane: PaneId) -> bool {
+        ctx.pane(pane)
+            .is_some_and(|slot| screen::footer_shown(&slot.pane.text(0)))
+    }
+
     /// What is typed and unsent in a Claude pane's prompt box.
     fn draft(&self, ctx: &dyn Ctx, pane: PaneId) -> Option<String> {
         let slot = ctx.pane(pane)?;
@@ -235,12 +243,21 @@ impl Remote {
         // the drawer shows one and the relay reads one.
         let waiting = self.asking(ctx, pane);
         let said = match (message, found) {
-            (true, Some(_)) if waiting => {
+            // Or, whatever the tab's state, while Claude Code's footer is under
+            // it, since Enter there answers it (an MCP server's input prompt
+            // drawn before its Notification arrives).
+            (true, Some(_)) if waiting || self.unread_prompt(ctx, pane) => {
                 return Err("its Claude is showing a prompt: answer that first".into());
             }
             (true, None) if waiting && self.scrolled_back(ctx, pane) => {
                 return Err(
                     "its Claude's view is scrolled up past what it waits on: scroll it down at the computer".into(),
+                );
+            }
+            (true, None) if self.unread_prompt(ctx, pane) => {
+                return Err(
+                    "its Claude is showing a prompt the phone can't read: answer it at the computer"
+                        .into(),
                 );
             }
             (true, _) if reply.trim().is_empty() => return Err("nothing to send".into()),
@@ -608,14 +625,16 @@ mod tests {
 
     #[test]
     fn a_prompt_reads_as_its_options() {
-        let found = screen::options_in("Do you want to proceed?\n❯ 1. Yes\n  2. No\n").unwrap();
+        let found =
+            screen::options_in("Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel\n")
+                .unwrap();
         let v = prompt_json(&found);
         assert_eq!(v["question"], "Do you want to proceed?");
         assert_eq!(v["options"][1]["label"], "No");
         assert_eq!(v["multi"], false);
         assert_eq!(v["options"][1]["detail"], "", "no explainer under it");
         let explained = screen::options_in(
-            "Which way?\n❯ 1. Fast\n     Skips the checks\n  2. Slow\n     Runs every check\n",
+            "Which way?\n❯ 1. Fast\n     Skips the checks\n  2. Slow\n     Runs every check\n\nEnter to select\n",
         )
         .unwrap();
         let v = prompt_json(&explained);
@@ -634,7 +653,9 @@ Which size should it open at?
   2. Roomy
   3. Type something
 ──────────────────
-  4. Chat about this";
+  4. Chat about this
+
+ Enter to select · ↑/↓ to navigate · Esc to cancel";
         let mut found = screen::options_in(screen).unwrap();
         let plain = prompt_json(&found);
         assert_eq!(

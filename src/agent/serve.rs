@@ -535,13 +535,17 @@ impl Server {
     }
 
     /// Whether a pane's screen shows a prompt Claude draws: a permission or
-    /// a question, its cursor on a choice, or a dialog.
+    /// a question, its cursor on a choice, an MCP server's input prompt, a
+    /// dialog, or a prompt not read but ending in Claude Code's footer (an
+    /// MCP server's input asking for typed fields).
     pub(crate) fn prompt_shown(&self, pane: PaneId) -> bool {
         use crate::agent::screen;
         self.panes.get(&pane).is_some_and(|slot| {
             let screen = slot.pane.text(0);
-            (screen::options_in(&screen).is_some() && cursor_on_a_choice(&screen))
+            screen::options_in(&screen)
+                .is_some_and(|found| found.arrows || cursor_on_a_choice(&screen))
                 || crate::agent::screen::dialog_in(&screen).is_some()
+                || screen::footer_shown(&screen)
         })
     }
 
