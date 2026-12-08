@@ -1,6 +1,6 @@
 # The design of UX 2.0
 
-The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-07 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
+The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-08 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
 
 ## The kit and the index
 
@@ -285,6 +285,11 @@ The relay's DM, threads and Home tab.
 ## The diff in one view
 
 - [204. The diff in one view, opened: the case for the change (the problem today, before and after for the person using it, the plan as the change's one figure, a box a chapter, the example's values on its arrows, why, instead of what, what to watch) over its first chapter, the figure shrunk to a strip under its title with the chapter lit, every hunk counted in the totals and the outline, Also changed and Tests last, t jumping to a hunk's test, generated files named as left out; Story or Diff the only switch](https://cquinones100.github.io/switchboard/design/204.html)
+
+## Proposal: when the diff was read
+
+- [211. The diff's read stamp: when the change on the screen was read and HEAD's commit then, at the footer's right (or the row of buttons' in easy mode), and the case's last line saying when the story was told and at which commit, the same change in the faint tone when that commit isn't the one read](https://cquinones100.github.io/switchboard/design/211.html)
+- [212. The diff out of date, in easy mode's row of buttons: the branch moved on since the diff was read, so the read stamp's place says Out of date: now d4e5f6a · R reads it again in the warning tone, until R reads it again or HEAD moves back; a commit from the history shows neither](https://cquinones100.github.io/switchboard/design/212.html)
 
 ## Proposal: a chapter's schema as tables
 

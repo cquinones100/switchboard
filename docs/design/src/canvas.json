@@ -836,6 +836,14 @@
     "DiffSchemaNarrow.dc.html": {
       "title": "210. The same chapter in a column too narrow for four columns: column, type and constraints on the row, its why wrapped on the lines under it, never cut; the references listed instead of the figure, as the Markdown copy lists them",
       "page": "design"
+    },
+    "DiffReadStamp.dc.html": {
+      "title": "211. The diff's read stamp: when the change on the screen was read and HEAD's commit then, at the footer's right (or the row of buttons' in easy mode), and the case's last line saying when the story was told and at which commit, the same change in the faint tone when that commit isn't the one read",
+      "page": "design"
+    },
+    "DiffOutOfDate.dc.html": {
+      "title": "212. The diff out of date, in easy mode's row of buttons: the branch moved on since the diff was read, so the read stamp's place says Out of date: now d4e5f6a · R reads it again in the warning tone, until R reads it again or HEAD moves back; a commit from the history shows neither",
+      "page": "design"
     }
   }
 }
