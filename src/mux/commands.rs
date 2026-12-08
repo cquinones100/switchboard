@@ -139,6 +139,7 @@ pub const NAMES: &[&str] = &[
     "notice",
     "picture",
     "look",
+    "behavior-map-show",
     "seen",
     "prompt",
     "answer",
@@ -250,6 +251,10 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "look",
         "look [-t pane] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys; opened with the desktop's viewer where there is no room beside it, printing why, and a video or a PDF always",
+    ),
+    (
+        "behavior-map-show",
+        "behavior-map-show [dir]: the behavior map of the task in dir (the caller's folder when none) opened in the side panel beside the caller's pane, the keys left where they were; refused where there is no room or Settings' behavior_map is off (switchboard behavior-map show)",
     ),
     (
         "seen",
@@ -611,6 +616,7 @@ impl Server {
             "notice" => Ok(self.cmd_notice(rest)),
             "picture" => Ok(self.cmd_picture(rest, caller)),
             "look" => Ok(self.cmd_look(rest, cwd, caller)),
+            "behavior-map-show" => Ok(self.cmd_behavior_map(rest, cwd, caller)),
             "seen" => Args::parse(rest, "ts").and_then(|a| {
                 let tab = self.tab_from(&a, caller)?;
                 self.mark_seen(tab);

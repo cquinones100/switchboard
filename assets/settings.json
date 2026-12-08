@@ -822,6 +822,20 @@
     "default": true
   },
   {
+    "key": "behavior_map",
+    "category": "Appearance",
+    "label": "Behavior map",
+    "description": "Claude in the panes keeps a behavior map of every change to code, following /switchboard:behavior-map (its history in .behaviour-map/ in the task's folder), and opens it beside the pane, as M-p's \"Show this tab's behavior map\" and switchboard behavior-map show do, drawn as a picture where the terminal takes them; nothing leaves the computer. Off, Claude isn't told to keep one, the palette command is gone and behavior-map show says the setting is off, while a map asked for with the skill is still recorded. Off by default, since keeping the map spends Claude's tokens on every change",
+    "default": false
+  },
+  {
+    "key": "behavior_map_tdd",
+    "category": "Appearance",
+    "label": "Test first with the behavior map",
+    "description": "With \"Behavior map\" on, Claude in the panes works test first: for each behavior it writes a failing test, sees it fail, then makes it pass, recording the red and the green on the map. Off, it tests the way the work calls for and works test first only when you ask for it, which takes fewer steps",
+    "default": false
+  },
+  {
     "key": "view_images",
     "category": "Appearance",
     "label": "Pictures and diagrams in the views",

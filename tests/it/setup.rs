@@ -962,6 +962,12 @@ fn a_claude_code_too_old_for_the_plugin_or_a_policy_against_it_is_said() {
 fn claude_context_gives_an_interactive_session_switchboard_s_instructions_and_a_headless_one_nothing()
  {
     let h = Home::new("setup-context");
+    // With the behavior map and its test-first line on, the part is given
+    // whole; off, as by default, those go (claude_context's own tests).
+    common::write_settings(
+        &h.home,
+        json!({ "behavior_map": true, "behavior_map_tdd": true }),
+    );
     let run = |entrypoint: Option<&str>, input: &str| -> Output {
         let mut cmd = h.command(BIN);
         cmd.arg("claude-context")

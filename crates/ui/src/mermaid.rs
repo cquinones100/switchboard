@@ -113,6 +113,8 @@ fn label_lines(text: &str) -> Vec<String> {
     let text = text
         .replace("**", "")
         .replace("#quot;", "\"")
+        .replace("#124;", "|")
+        .replace("#37;", "%")
         .replace("&quot;", "\"")
         .replace("&amp;", "&")
         .replace("&lt;", "<")

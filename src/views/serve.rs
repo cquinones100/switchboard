@@ -172,6 +172,27 @@ impl Views {
             commands::COPY_MENTIONED_TAB => self.pick_mentioned_tab(ctx, client, true),
             commands::OPEN_MEDIA => self.open_media(ctx, client),
             commands::OPEN_CODE => ctx.open_code(client),
+            commands::BEHAVIOR_MAP
+                if !crate::settings::is_on(crate::settings::Key::BEHAVIOR_MAP) =>
+            {
+                ctx.say(Some(client), crate::behavior_map::OFF);
+            }
+            commands::BEHAVIOR_MAP => {
+                if let Some((pane, tab, dir)) = Self::here(ctx, client) {
+                    let dir = Self::side_dir(ctx, tab, pane, dir);
+                    let opened = crate::behavior_map::serve::open(
+                        ctx,
+                        Some(client),
+                        tab,
+                        pane,
+                        &dir,
+                        crate::behavior_map::serve::Opening::ByYou,
+                    );
+                    if let Err(e) = opened {
+                        ctx.say(Some(client), &e);
+                    }
+                }
+            }
             commands::OPEN_MERGE_QUEUE => self.open_merge_queue(ctx, client),
             commands::OPEN_LINEAR_PROJECT => self.open_project(ctx, client),
             commands::COPY_TICKET_ID => self.copy_ticket(ctx, client, false),

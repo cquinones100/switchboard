@@ -880,6 +880,17 @@ impl Server {
         Spare::At { room, pane }
     }
 
+    /// Whether a client shows `switchboard look`'s pictures beside the
+    /// tab's pane, on the columns a view opened there would take.
+    pub(crate) fn looks_beside(&self, tab: TabId) -> bool {
+        self.clients.values().any(|c| {
+            c.overlays
+                .layers
+                .iter()
+                .any(|l| pictures_of(l).is_some_and(|p| p.tab == tab))
+        })
+    }
+
     /// Keeps the pictures shown beside each tab's pane on its spare columns
     /// before a client is drawn: hidden while another tab or mission
     /// control is in front, closed once the columns have gone.

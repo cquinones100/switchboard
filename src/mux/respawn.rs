@@ -59,6 +59,8 @@ pub const PROGRAM_MARKS: &[&str] = &[
     crate::views::LINK_URL,
     crate::views::VIEW_FOLLOWS,
     crate::code::serve::CODE_VIEW,
+    crate::behavior_map::serve::BEHAVIOR_MAP_VIEW,
+    crate::behavior_map::serve::BEHAVIOR_MAP_DIR,
     crate::views::serve::CHECKS_VIEW,
     crate::views::again::CI_LOG,
 ];

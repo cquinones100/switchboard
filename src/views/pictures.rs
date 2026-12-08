@@ -676,6 +676,22 @@ impl Pictures {
         });
     }
 
+    /// Every picture but those `keep` names let go, its bytes given back
+    /// and its asking forgotten, so a view that draws one picture after
+    /// another (the behavior map's events) stays within `HELD`.
+    pub fn keep_only(&mut self, keep: &HashSet<String>) {
+        use std::sync::atomic::Ordering;
+        let (held, asked) = (&self.held, &mut self.asked);
+        self.images.retain(|key, img| {
+            let kept = keep.contains(key);
+            if !kept {
+                held.fetch_sub(img.as_raw().len(), Ordering::Relaxed);
+                asked.remove(key);
+            }
+            kept
+        });
+    }
+
     /// Every picture taken back, as the view closes, and any Chrome still
     /// drawing a diagram for it stopped.
     pub fn forget(&mut self) -> Vec<u8> {
