@@ -253,6 +253,11 @@ fn check(event: &Event) -> Result<(), String> {
         }
     }
     for e in &map.edges {
+        // A loop back to the same behavior, which the character diagram
+        // can't draw, goes in its examples instead.
+        if e.from == e.to {
+            return Err(format!("edge {} -> {} goes back to itself", e.from, e.to));
+        }
         for end in [&e.from, &e.to] {
             if !nodes.contains(end.as_str()) {
                 return Err(format!("edge {} -> {} names no node {end}", e.from, e.to));
@@ -362,16 +367,16 @@ pub fn read(file: &Path) -> Vec<Recorded> {
     if f.take(READ_MAX).read_to_string(&mut text).is_err() {
         return Vec::new();
     }
-    // Each record checked as an event is, since a checkout's history is
-    // anyone's words, and numbered after the one before it.
+    records(&text)
+}
+
+/// The events of a history's text: each record checked as an event is,
+/// since a checkout's history is anyone's words, then kept only when
+/// numbered after the one before it.
+fn records(text: &str) -> Vec<Recorded> {
     let mut last = 0;
     text.lines()
         .filter_map(|l| serde_json::from_str::<Recorded>(l).ok())
-        .filter(|r| {
-            let in_order = r.seq > last;
-            last = last.max(r.seq);
-            in_order
-        })
         .filter(|r| {
             check(&Event {
                 kind: r.kind,
@@ -380,6 +385,11 @@ pub fn read(file: &Path) -> Vec<Recorded> {
                 map: r.map.clone(),
             })
             .is_ok()
+        })
+        .filter(|r| {
+            let in_order = r.seq > last;
+            last = last.max(r.seq);
+            in_order
         })
         .collect()
 }
@@ -429,17 +439,26 @@ pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
             std::io::Error::last_os_error()
         ));
     }
+    let full = || {
+        format!(
+            "{} is full, at {} MiB: move it aside to start another",
+            file.display(),
+            READ_MAX >> 20
+        )
+    };
+    if f.metadata().is_ok_and(|m| m.len() >= READ_MAX) {
+        return Err(full());
+    }
     let mut text = String::new();
-    f.read_to_string(&mut text)
+    (&mut f)
+        .take(READ_MAX)
+        .read_to_string(&mut text)
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    let last = text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Recorded>(l).ok())
-        .map(|r| r.seq)
-        .max()
-        .unwrap_or(0);
+    let last = records(&text).last().map_or(0, |r| r.seq);
     let recorded = Recorded {
-        seq: last + 1,
+        seq: last
+            .checked_add(1)
+            .ok_or("the history's numbers have run out")?,
         at,
         kind: event.kind,
         summary: event.summary,
@@ -455,11 +474,7 @@ pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
     // Checked under the lock, the new line counted, so the view can read
     // every event taken.
     if (text.len() + line.len()) as u64 > READ_MAX {
-        return Err(format!(
-            "{} is full, at {} MiB: move it aside to start another",
-            file.display(),
-            READ_MAX >> 20
-        ));
+        return Err(full());
     }
     f.write_all(line.as_bytes())
         .map_err(|e| format!("{}: {e}", file.display()))?;

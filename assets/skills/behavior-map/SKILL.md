@@ -80,7 +80,7 @@ The overview must show how behaviors relate, where work is happening and where u
 
 ## Start and resume
 
-- Find this task's history before continuing: when the branch has a PR (`gh pr view` names it, `<n>`) and `switchboard behavior-map path --pr <n>` names a file that is there, that is it, and `--pr <n>` goes to `event` and `path` from then on; otherwise it is the top folder's, `.behaviour-map/history.jsonl`, never another PR's map. Read it and `checkpoint.md` beside it, and reconcile them with the code, the evidence and the user's latest instructions: saved state is not necessarily current. Record a `resumed` event with the reconciled map.
+- Find this task's history before continuing: when the branch has a PR (`gh pr view` names it, `<n>`; when it fails for any reason but the branch having none, record nothing until it answers, since the history may be the PR's) and `switchboard behavior-map path --pr <n>` names a file that is there, that is it, and `--pr <n>` goes to `event` and `path` from then on; otherwise it is the top folder's, `.behaviour-map/history.jsonl`, never another PR's map. Read it and `checkpoint.md` beside it, and reconcile them with the code, the evidence and the user's latest instructions: saved state is not necessarily current. Record a `resumed` event with the reconciled map.
 - Start with the intended outcome and just enough understanding to choose one useful behavior. Leave unexplored areas as a group or a `question` rather than enumerating hypothetical branches.
 
 ## Map the understanding

@@ -175,7 +175,13 @@ impl Viewer {
         }
         self.file = file;
         self.seen = seen;
+        let was = self.history.first().map(|r| (r.seq, r.at));
         self.history = history::read(&self.file);
+        // Another history in its place (the full one moved aside): a chosen
+        // event of the old one gives way to the latest.
+        if self.history.first().map(|r| (r.seq, r.at)) != was {
+            self.at = None;
+        }
         true
     }
 
