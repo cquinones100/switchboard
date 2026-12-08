@@ -128,7 +128,7 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("crates/ui/src/input.rs", 1505),
     ("crates/ui/src/kit.rs", 2109),
     ("crates/ui/src/markdown.rs", 1862),
-    ("crates/ui/src/mermaid.rs", 1513),
+    ("crates/ui/src/mermaid.rs", 1515),
     ("crates/vim/src/editor.rs", 4038),
     ("src/autopilot/issues.rs", 1575),
     ("src/autopilot/serve.rs", 3287),

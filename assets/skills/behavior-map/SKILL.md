@@ -4,6 +4,7 @@ description: Keep a behavior map of the work as it goes - the outcome, the behav
 allowed-tools:
   - Bash(switchboard skill-path *)
   - Bash(switchboard behavior-map *)
+  - Bash(gh pr view*)
 ---
 
 # Behavior map

@@ -304,6 +304,8 @@ impl Viewer {
                 (_, Some(Move::Up)) => self.scroll_details(-1),
                 (_, Some(Move::Top)) => self.scroll_details(isize::MIN / 2),
                 (_, Some(Move::Bottom)) => self.scroll_details(isize::MAX / 2),
+                (_, Some(Move::HalfDown)) => self.scroll_details(page / 2),
+                (_, Some(Move::HalfUp)) => self.scroll_details(-page / 2),
                 _ => Act::Same,
             };
         }
@@ -332,6 +334,8 @@ impl Viewer {
             }
             Move::Top => Act::Same,
             Move::Bottom => self.latest(),
+            Move::HalfDown => self.scroll(self.body() as isize / 2),
+            Move::HalfUp => self.scroll(-(self.body() as isize) / 2),
         }
     }
 
