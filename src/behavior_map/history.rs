@@ -280,11 +280,16 @@ pub fn folder(dir: &Path, pr: Option<u64>) -> PathBuf {
     if let Some(n) = pr {
         return root.join(format!("prd-{n}"));
     }
+    // Only a history that is a file, never one reached through a link.
     let modified = |folder: &Path| {
-        fs::metadata(folder.join(HISTORY))
-            .and_then(|m| m.modified())
+        fs::symlink_metadata(folder.join(HISTORY))
             .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
     };
+    if fs::symlink_metadata(&root).is_ok_and(|m| m.file_type().is_symlink()) {
+        return root;
+    }
     let mut newest = modified(&root).map(|at| (at, root.clone()));
     for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -358,9 +363,15 @@ pub fn read(file: &Path) -> Vec<Recorded> {
         return Vec::new();
     }
     // Each record checked as an event is, since a checkout's history is
-    // anyone's words.
+    // anyone's words, and numbered after the one before it.
+    let mut last = 0;
     text.lines()
         .filter_map(|l| serde_json::from_str::<Recorded>(l).ok())
+        .filter(|r| {
+            let in_order = r.seq > last;
+            last = last.max(r.seq);
+            in_order
+        })
         .filter(|r| {
             check(&Event {
                 kind: r.kind,
@@ -407,13 +418,6 @@ pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
         .map_err(|e| format!("{}: {e}", file.display()))?;
     match f.metadata() {
         Ok(m) if !m.is_file() => return Err(format!("{} isn't a file", file.display())),
-        Ok(m) if m.len() >= READ_MAX => {
-            return Err(format!(
-                "{} is full, at {} MiB: move it aside to start another",
-                file.display(),
-                READ_MAX >> 20
-            ));
-        }
         Ok(_) => {}
         Err(e) => return Err(format!("{}: {e}", file.display())),
     }
@@ -448,6 +452,15 @@ pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
         line.insert(0, '\n');
     }
     line.push('\n');
+    // Checked under the lock, the new line counted, so the view can read
+    // every event taken.
+    if (text.len() + line.len()) as u64 > READ_MAX {
+        return Err(format!(
+            "{} is full, at {} MiB: move it aside to start another",
+            file.display(),
+            READ_MAX >> 20
+        ));
+    }
     f.write_all(line.as_bytes())
         .map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(recorded)
@@ -493,6 +506,12 @@ pub fn changed_at(history: &[Recorded], i: usize) -> (HashSet<String>, bool) {
                 ids.insert(n.id.clone());
             }
         }
+    }
+    // The current behavior before and after, when it moved.
+    if let Some(b) = before
+        && b.map.current != now.map.current
+    {
+        ids.extend(b.map.current.iter().chain(&now.map.current).cloned());
     }
     // Those taken out of the map changed too.
     for n in before.map_or(&[][..], |b| &b.map.nodes[..]) {

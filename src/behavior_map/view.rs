@@ -504,7 +504,16 @@ impl Viewer {
         // The last picture stands in only for the latest event's: an earlier
         // event never shows a later map, so it shows none until its own is
         // drawn.
-        if !drawing && images.is_some() && !self.in_history() {
+        // Kept only when drawn as a picture: one Mermaid refused (or a
+        // Chrome that failed) never stands in for the next.
+        let drawn_whole = self.markdown.as_ref().is_some_and(|(_, md)| {
+            md.wanted().iter().all(|w| {
+                images
+                    .as_ref()
+                    .is_some_and(|i| i.ready.contains_key(&w.key()))
+            })
+        });
+        if !drawing && drawn_whole && !self.in_history() {
             self.drawn = self.markdown.clone();
         }
         // Only the pictures shown or kept to show are held, so a long
@@ -535,16 +544,28 @@ impl Viewer {
         self.links = doc.links;
         self.placed = doc.placed;
         // The legend.
-        let mut legend = vec![Span::new("  ", Style::default())];
-        for s in Status::ALL {
-            legend.push(Span::new(
-                format!("{} {}  ", mark(s), s.word()),
-                Style::fg(color(s)),
-            ));
+        // Its items wrapped onto as many lines as the width takes.
+        let items = Status::ALL
+            .iter()
+            .map(|s| (format!("{} {}", mark(*s), s.word()), Style::fg(color(*s))))
+            .chain([
+                ("▌current".to_string(), Style::fg(YELLOW)),
+                ("▌changed".to_string(), Style::fg(BLUE)),
+            ]);
+        let mut rest: Vec<Vec<Span>> = vec![vec![Span::new("  ", Style::default())]];
+        let mut used = 2;
+        for (text, style) in items {
+            let w = crate::ui::draw::width(&text) + 2;
+            if used + w > self.cols.max(4) && used > 2 {
+                rest.push(vec![Span::new("  ", Style::default())]);
+                used = 2;
+            }
+            used += w;
+            rest.last_mut()
+                .expect("a line")
+                .push(Span::new(format!("{text}  "), style));
         }
-        legend.push(Span::new("▌current  ", Style::fg(YELLOW)));
-        legend.push(Span::new("▌changed", Style::fg(BLUE)));
-        let mut rest: Vec<Vec<Span>> = vec![legend, vec![]];
+        rest.push(vec![]);
         rest.push(vec![Span::new("  Behaviors", Style::fg(TEXT).bold())]);
         let start = all.len() + rest.len();
         let widest = map.nodes.iter().map(|n| n.id.len()).max().unwrap_or(0);

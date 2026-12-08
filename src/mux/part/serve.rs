@@ -602,7 +602,7 @@ impl Ctx for Server {
         Server::clear_beside(self, tab_id)
     }
     fn side_panel_spare(&self, tab_id: TabId) -> bool {
-        Server::spare_beside(self, tab_id).is_some()
+        Server::spare_beside(self, tab_id).is_some() && !self.looks_beside(tab_id)
     }
     fn beside(&self, tab_id: TabId) -> Option<crate::diff::in_place::Beside> {
         Server::beside(self, tab_id)

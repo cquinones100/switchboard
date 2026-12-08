@@ -68,6 +68,15 @@ fn label(text: &str) -> String {
 /// The map's flowchart, the behaviors in `changed` lit.
 pub fn source(map: &Map, changed: &HashSet<String>) -> String {
     let mut out = String::from("flowchart TD\n");
+    // Each behavior is `n<k>` to Mermaid and each group `g<k>`, ids both
+    // renderers read whatever the map's own are (`B1-`), which the labels
+    // carry.
+    let at = |id: &str| {
+        map.nodes
+            .iter()
+            .position(|n| n.id == id)
+            .map_or_else(|| "n_".to_string(), |k| format!("n{k}"))
+    };
     let node = |n: &super::history::Node| {
         let (open, close) = shape(n.status);
         let current = if map.current.as_deref() == Some(n.id.as_str()) {
@@ -77,14 +86,14 @@ pub fn source(map: &Map, changed: &HashSet<String>) -> String {
         };
         format!(
             "{}{open}\"{current}{} {} · {}\"{close}",
-            n.id,
+            at(&n.id),
             mark(n.status),
             n.id,
             label(&n.label)
         )
     };
-    for g in &map.groups {
-        out.push_str(&format!("  subgraph {}[\"{}\"]\n", g.id, label(&g.label)));
+    for (k, g) in map.groups.iter().enumerate() {
+        out.push_str(&format!("  subgraph g{k}[\"{}\"]\n", label(&g.label)));
         for n in map
             .nodes
             .iter()
@@ -99,22 +108,22 @@ pub fn source(map: &Map, changed: &HashSet<String>) -> String {
     }
     for e in &map.edges {
         if e.label.trim().is_empty() {
-            out.push_str(&format!("  {} --> {}\n", e.from, e.to));
+            out.push_str(&format!("  {} --> {}\n", at(&e.from), at(&e.to)));
         } else {
             out.push_str(&format!(
                 "  {} -->|\"{}\"| {}\n",
-                e.from,
+                at(&e.from),
                 label(&e.label),
-                e.to
+                at(&e.to)
             ));
         }
     }
     for status in Status::ALL {
-        let ids: Vec<&str> = map
+        let ids: Vec<String> = map
             .nodes
             .iter()
             .filter(|n| n.status == status)
-            .map(|n| n.id.as_str())
+            .map(|n| at(&n.id))
             .collect();
         if ids.is_empty() {
             continue;
@@ -123,11 +132,11 @@ pub fn source(map: &Map, changed: &HashSet<String>) -> String {
         out.push_str(&format!("  classDef {name} {}\n", class(status)));
         out.push_str(&format!("  class {} {name}\n", ids.join(",")));
     }
-    let mut lit: Vec<&str> = map
+    let mut lit: Vec<String> = map
         .nodes
         .iter()
         .filter(|n| changed.contains(&n.id))
-        .map(|n| n.id.as_str())
+        .map(|n| at(&n.id))
         .collect();
     lit.sort();
     if !lit.is_empty() {
@@ -136,7 +145,7 @@ pub fn source(map: &Map, changed: &HashSet<String>) -> String {
     }
     if let Some(current) = map.current.as_deref().filter(|c| map.node(c).is_some()) {
         out.push_str("  classDef current stroke:#facc15,stroke-width:5px\n");
-        out.push_str(&format!("  class {current} current\n"));
+        out.push_str(&format!("  class {} current\n", at(current)));
     }
     out
 }
@@ -156,11 +165,11 @@ mod tests {
         .unwrap();
         let changed: HashSet<String> = ["B3".to_string()].into();
         let src = source(&e.map, &changed);
-        assert!(src.contains("B1([\"◉ B1 · Behavior B1\"])"), "{src}");
-        assert!(src.contains("B2{\"▶ ◆ B2 · Behavior B2\"}"), "{src}");
-        assert!(src.contains("B3{{\"⬡ B3 · Behavior B3\"}}"), "{src}");
-        assert!(src.contains("class B2 current"), "{src}");
-        assert!(src.contains("class B3 changed"), "{src}");
+        assert!(src.contains("n0([\"◉ B1 · Behavior B1\"])"), "{src}");
+        assert!(src.contains("n1{\"▶ ◆ B2 · Behavior B2\"}"), "{src}");
+        assert!(src.contains("n2{{\"⬡ B3 · Behavior B3\"}}"), "{src}");
+        assert!(src.contains("class n1 current"), "{src}");
+        assert!(src.contains("class n2 changed"), "{src}");
         // Drawn as characters where pictures aren't.
         let drawn = crate::views::mermaid::draw(&src, 120).expect("a flowchart");
         // with each status's mark and the current one's ▶.
@@ -178,11 +187,25 @@ mod tests {
         });
         let src = source(&e.map, &HashSet::new());
         assert!(
-            src.contains("B1 -->|\"read #124; write 100#37;#37;\"| B2"),
+            src.contains("n0 -->|\"read #124; write 100#37;#37;\"| n1"),
             "{src}"
         );
         let drawn = crate::views::mermaid::draw(&src, 120).expect("a flowchart");
         assert!(drawn.contains("read | write 100%%"), "{drawn}");
+    }
+
+    #[test]
+    fn an_id_ending_in_a_dash_keeps_its_label_and_edges() {
+        let e = history::parse(&event("added", &[("B1-", "red"), ("B2", "green")], None)).unwrap();
+        let mut map = e.map;
+        map.edges.push(history::Edge {
+            from: "B1-".into(),
+            to: "B2".into(),
+            label: String::new(),
+        });
+        let drawn =
+            crate::views::mermaid::draw(&source(&map, &HashSet::new()), 120).expect("a flowchart");
+        assert!(drawn.contains("● B1- · Behavior B1-"), "{drawn}");
     }
 
     #[test]
@@ -195,7 +218,7 @@ mod tests {
         e.map.nodes[0].group = Some("G1".into());
         let src = source(&e.map, &HashSet::new());
         assert!(
-            src.contains("subgraph G1[\"When #quot;empty#quot;\"]\n    B1["),
+            src.contains("subgraph g0[\"When #quot;empty#quot;\"]\n    n0["),
             "{src}"
         );
     }

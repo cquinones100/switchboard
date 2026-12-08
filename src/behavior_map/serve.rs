@@ -69,8 +69,15 @@ pub fn open(
         let read = ctx
             .pane(old)
             .and_then(|s| s.opts.get(BEHAVIOR_MAP_DIR).cloned());
-        // Claude never takes a map you have open for another folder.
-        if read.as_deref() != Some(dir_text.as_str()) && opening == Opening::ByYou {
+        // Claude never takes a map open for another folder, which may be
+        // yours: it says so, for you to close.
+        if read.as_deref() != Some(dir_text.as_str()) && opening == Opening::Beside {
+            return Err(format!(
+                "A behavior map of {} is open beside the pane: close it (q) to show this one",
+                read.unwrap_or_default()
+            ));
+        }
+        if read.as_deref() != Some(dir_text.as_str()) {
             ctx.replace_program(old, Some(command))
                 .map_err(|e| format!("Couldn't open the behavior map: {e}"))?;
             mark(ctx, old);

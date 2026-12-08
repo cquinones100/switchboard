@@ -17,7 +17,7 @@ The map lives in Switchboard: you record each meaningful moment as an event with
 ## Where the map lives
 
 - The map's files are in `.behaviour-map/` in the folder where the task is being done (the kata folder, the relevant project of a monorepo), not automatically the repository's top or anywhere in your home. Follow another place when the user names one.
-- Once the task has a PR, its map is in `.behaviour-map/prd-<n>/`, `<n>` the PR's verified number. When the PR opens, move the history and the checkpoint there, keeping the history whole: `mkdir -p .behaviour-map/prd-<n> && mv .behaviour-map/history.jsonl .behaviour-map/checkpoint.md .behaviour-map/prd-<n>/`, after checking that `prd-<n>/` holds no other map. From then on pass `--pr <n>` to `event` and `path`. Never merge two tasks' histories or write over another map, and don't move older maps unless asked.
+- Once the task has a PR, its map is in `.behaviour-map/prd-<n>/`, `<n>` the PR's verified number. When the PR opens, move the history there whole, after checking that `prd-<n>/` holds no other map and is a folder rather than a link: `mkdir -p .behaviour-map/prd-<n>`, then `mv .behaviour-map/history.jsonl .behaviour-map/prd-<n>/`, then, when there is one, `mv .behaviour-map/checkpoint.md .behaviour-map/prd-<n>/`. From then on pass `--pr <n>` to `event` and `path`. Never merge two tasks' histories or write over another map, and don't move older maps unless asked.
 - Never stage or commit these files, or change the repository's ignore rules for them: `event` gives `.behaviour-map/` a `.gitignore` of its own, so git passes over it.
 - `switchboard behavior-map path [--pr <n>] [dir]` prints where the history is; `dir` is the task's folder, the current one when left out, and both `event` and `path` take the same; `event` writes only at or below the folder it runs in.
 
@@ -80,7 +80,7 @@ The overview must show how behaviors relate, where work is happening and where u
 
 ## Start and resume
 
-- Read any existing history (`switchboard behavior-map path`) and `checkpoint.md` beside it before continuing; when the path is in `prd-<n>/` and `<n>` is this task's PR (the branch's own, as `gh pr view` names it), pass `--pr <n>` to `event` and `path` from then on, so the events go on in that history; a PR of other work means this task's map starts afresh in the top folder, and reconcile them with the code, the evidence and the user's latest instructions: saved state is not necessarily current. Record a `resumed` event with the reconciled map.
+- Find this task's history before continuing: when the branch has a PR (`gh pr view` names it, `<n>`) and `switchboard behavior-map path --pr <n>` names a file that is there, that is it, and `--pr <n>` goes to `event` and `path` from then on; otherwise it is the top folder's, `.behaviour-map/history.jsonl`, never another PR's map. Read it and `checkpoint.md` beside it, and reconcile them with the code, the evidence and the user's latest instructions: saved state is not necessarily current. Record a `resumed` event with the reconciled map.
 - Start with the intended outcome and just enough understanding to choose one useful behavior. Leave unexplored areas as a group or a `question` rather than enumerating hypothetical branches.
 
 ## Map the understanding
