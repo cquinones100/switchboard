@@ -160,6 +160,11 @@ impl Viewer {
         let file = if self.in_history() && self.file.is_file() {
             self.file.clone()
         } else {
+            // A chosen event whose history moved can't be told from one of
+            // another history: the latest shows instead.
+            if self.in_history() && newest != self.file {
+                self.at = None;
+            }
             newest
         };
         let seen = std::fs::metadata(&file)
@@ -499,7 +504,7 @@ impl Viewer {
         // The last picture stands in only for the latest event's: an earlier
         // event never shows a later map, so it shows none until its own is
         // drawn.
-        if !drawing && !self.in_history() {
+        if !drawing && images.is_some() && !self.in_history() {
             self.drawn = self.markdown.clone();
         }
         // Only the pictures shown or kept to show are held, so a long
@@ -823,6 +828,7 @@ pub fn run(dir: &Path, pr: Option<u64>) -> ExitCode {
     };
     draw(&mut viewer);
     let mut looked = Instant::now();
+    let mut polls: u32 = 0;
     loop {
         let mut redraw = false;
         while let Ok(got) = pictures.try_recv() {
@@ -831,6 +837,14 @@ pub fn run(dir: &Path, pr: Option<u64>) -> ExitCode {
         if looked.elapsed() >= POLL {
             looked = Instant::now();
             redraw |= viewer.follow();
+            // Settings' behavior_map turned off closes the view.
+            polls += 1;
+            if polls.is_multiple_of(8) {
+                crate::settings::reload_settings();
+                if !crate::settings::is_on(crate::settings::Key::BEHAVIOR_MAP) {
+                    break;
+                }
+            }
         }
         let act = match event::poll(Duration::from_millis(100)) {
             Ok(true) => match event::read() {

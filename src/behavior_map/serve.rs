@@ -69,7 +69,8 @@ pub fn open(
         let read = ctx
             .pane(old)
             .and_then(|s| s.opts.get(BEHAVIOR_MAP_DIR).cloned());
-        if read.as_deref() != Some(dir_text.as_str()) {
+        // Claude never takes a map you have open for another folder.
+        if read.as_deref() != Some(dir_text.as_str()) && opening == Opening::ByYou {
             ctx.replace_program(old, Some(command))
                 .map_err(|e| format!("Couldn't open the behavior map: {e}"))?;
             mark(ctx, old);

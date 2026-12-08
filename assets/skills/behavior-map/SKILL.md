@@ -52,7 +52,7 @@ Give one event, as JSON, to `switchboard behavior-map event [--pr <n>] [dir] --j
 - `kind`: one of `added`, `revised`, `outcome`, `current`, `red`, `green`, `refactored`, `verified`, `question`, `answered`, `discovery`, `deferred`, `discarded`, `stopped`, `resumed`, `finished`.
 - `summary`: what happened and why, in a sentence the user reads in the view's history.
 - `affected`: the ids of the behaviors it concerns (may be empty).
-- `map`: the whole map as it now stands, every time, never a change against the last one. `nodes` are behaviors, each with a short stable `id` (letters, digits, `-` or `_`, up to 32), a short `label`, a `status` (`untested`, `red`, `green`, `question`, `discovery`, `deferred`, `discarded`), and optionally a `group` from `groups`, `examples`, the `result` of the test last seen and the `reasons` for a revision, deferral or discard. `edges` relate behaviors (`from`, `to`, an optional `label`); `current` is the behavior being worked on, or `null`; `state` is `active`, `waiting` (on the user), `finished` or `stopped`.
+- `map`: the whole map as it now stands, every time, never a change against the last one. `nodes` are behaviors, each with a short stable `id` (letters, digits, `-` or `_`, up to 32, starting with a letter or digit), a short `label`, a `status` (`untested`, `red`, `green`, `question`, `discovery`, `deferred`, `discarded`), and optionally a `group` from `groups`, `examples`, the `result` of the test last seen and the `reasons` for a revision, deferral or discard. `edges` relate behaviors (`from`, `to`, an optional `label`); `current` is the behavior being worked on, or `null`; `state` is `active`, `waiting` (on the user), `finished` or `stopped`.
 
 Pass the JSON on one line in single quotes, so nothing in it is read by the shell, writing an apostrophe in its text as `\u0027`; this form is the one Switchboard's permissions let run without asking:
 
@@ -80,7 +80,7 @@ The overview must show how behaviors relate, where work is happening and where u
 
 ## Start and resume
 
-- Read any existing history (`switchboard behavior-map path`) and `checkpoint.md` beside it before continuing; when the path is in `prd-<n>/`, the task has PR `<n>`: pass `--pr <n>` to `event` and `path` from then on, so the events go on in that history, and reconcile them with the code, the evidence and the user's latest instructions: saved state is not necessarily current. Record a `resumed` event with the reconciled map.
+- Read any existing history (`switchboard behavior-map path`) and `checkpoint.md` beside it before continuing; when the path is in `prd-<n>/` and `<n>` is this task's PR (the branch's own, as `gh pr view` names it), pass `--pr <n>` to `event` and `path` from then on, so the events go on in that history; a PR of other work means this task's map starts afresh in the top folder, and reconcile them with the code, the evidence and the user's latest instructions: saved state is not necessarily current. Record a `resumed` event with the reconciled map.
 - Start with the intended outcome and just enough understanding to choose one useful behavior. Leave unexplored areas as a group or a `question` rather than enumerating hypothetical branches.
 
 ## Map the understanding

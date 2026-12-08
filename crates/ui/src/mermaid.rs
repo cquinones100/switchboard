@@ -114,6 +114,7 @@ fn label_lines(text: &str) -> Vec<String> {
         .replace("**", "")
         .replace("#quot;", "\"")
         .replace("#124;", "|")
+        .replace("#37;", "%")
         .replace("&quot;", "\"")
         .replace("&amp;", "&")
         .replace("&lt;", "<")

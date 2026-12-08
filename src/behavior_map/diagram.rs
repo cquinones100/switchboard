@@ -62,6 +62,7 @@ fn label(text: &str) -> String {
         .join(" ")
         .replace('"', "#quot;")
         .replace('|', "#124;")
+        .replace('%', "#37;")
 }
 
 /// The map's flowchart, the behaviors in `changed` lit.
@@ -173,12 +174,15 @@ mod tests {
         e.map.edges.push(history::Edge {
             from: "B1".into(),
             to: "B2".into(),
-            label: "read | write".into(),
+            label: "read | write 100%%".into(),
         });
         let src = source(&e.map, &HashSet::new());
-        assert!(src.contains("B1 -->|\"read #124; write\"| B2"), "{src}");
+        assert!(
+            src.contains("B1 -->|\"read #124; write 100#37;#37;\"| B2"),
+            "{src}"
+        );
         let drawn = crate::views::mermaid::draw(&src, 120).expect("a flowchart");
-        assert!(drawn.contains("read | write"), "{drawn}");
+        assert!(drawn.contains("read | write 100%%"), "{drawn}");
     }
 
     #[test]

@@ -193,7 +193,8 @@ pub struct Recorded {
 
 /// An id Mermaid and the list can both take as it is.
 fn good_id(id: &str) -> bool {
-    !id.is_empty()
+    // Starting with a letter or digit, as Mermaid reads an id.
+    id.starts_with(|c: char| c.is_ascii_alphanumeric())
         && id.len() <= 32
         && id
             .chars()
@@ -220,7 +221,7 @@ fn check(event: &Event) -> Result<(), String> {
     for g in &map.groups {
         if !good_id(&g.id) {
             return Err(format!(
-                "group id {:?} isn't 1 to 32 letters, digits, - or _",
+                "group id {:?} isn't 1 to 32 letters, digits, - or _, starting with a letter or digit",
                 g.id
             ));
         }
@@ -232,7 +233,7 @@ fn check(event: &Event) -> Result<(), String> {
     for n in &map.nodes {
         if !good_id(&n.id) {
             return Err(format!(
-                "node id {:?} isn't 1 to 32 letters, digits, - or _",
+                "node id {:?} isn't 1 to 32 letters, digits, - or _, starting with a letter or digit",
                 n.id
             ));
         }
@@ -291,7 +292,8 @@ pub fn folder(dir: &Path, pr: Option<u64>) -> PathBuf {
             .file_name()
             .to_str()
             .is_some_and(|n| n.starts_with("prd-"));
-        if !is_pr {
+        let is_link = entry.file_type().is_ok_and(|t| t.is_symlink());
+        if !is_pr || is_link {
             continue;
         }
         if let Some(at) = modified(&path)
@@ -338,6 +340,9 @@ pub fn read(file: &Path) -> Vec<Recorded> {
     // Never through a link, never anything but a file, and no more than
     // `READ_MAX`, so a checkout can't hand the view something that never
     // ends.
+    if no_links(file).is_err() {
+        return Vec::new();
+    }
     let Ok(f) = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -352,8 +357,19 @@ pub fn read(file: &Path) -> Vec<Recorded> {
     if f.take(READ_MAX).read_to_string(&mut text).is_err() {
         return Vec::new();
     }
+    // Each record checked as an event is, since a checkout's history is
+    // anyone's words.
     text.lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
+        .filter_map(|l| serde_json::from_str::<Recorded>(l).ok())
+        .filter(|r| {
+            check(&Event {
+                kind: r.kind,
+                summary: r.summary.clone(),
+                affected: r.affected.clone(),
+                map: r.map.clone(),
+            })
+            .is_ok()
+        })
         .collect()
 }
 
@@ -389,8 +405,17 @@ pub fn append(file: &Path, event: Event, at: i64) -> Result<Recorded, String> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(file)
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    if !f.metadata().is_ok_and(|m| m.is_file()) {
-        return Err(format!("{} isn't a file", file.display()));
+    match f.metadata() {
+        Ok(m) if !m.is_file() => return Err(format!("{} isn't a file", file.display())),
+        Ok(m) if m.len() >= READ_MAX => {
+            return Err(format!(
+                "{} is full, at {} MiB: move it aside to start another",
+                file.display(),
+                READ_MAX >> 20
+            ));
+        }
+        Ok(_) => {}
+        Err(e) => return Err(format!("{}: {e}", file.display())),
     }
     // Held until `f` closes.
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
@@ -441,6 +466,32 @@ pub fn changed_at(history: &[Recorded], i: usize) -> (HashSet<String>, bool) {
         let was = before.and_then(|b| b.map.node(&n.id));
         if was != Some(n) {
             ids.insert(n.id.clone());
+        }
+    }
+    // Those whose edges or group's label changed.
+    let edges = |map: &Map, id: &str| -> HashSet<(String, String, String)> {
+        map.edges
+            .iter()
+            .filter(|e| e.from == id || e.to == id)
+            .map(|e| (e.from.clone(), e.to.clone(), e.label.clone()))
+            .collect()
+    };
+    let group = |map: &Map, n: &Node| -> Option<String> {
+        let id = n.group.as_deref()?;
+        map.groups
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.label.clone())
+    };
+    if let Some(b) = before {
+        for n in &now.map.nodes {
+            let moved = b.map.node(&n.id).is_some_and(|was| {
+                edges(&b.map, &n.id) != edges(&now.map, &n.id)
+                    || group(&b.map, was) != group(&now.map, n)
+            });
+            if moved {
+                ids.insert(n.id.clone());
+            }
         }
     }
     // Those taken out of the map changed too.
@@ -527,6 +578,68 @@ pub(crate) mod tests {
         })
         .collect();
         assert!(changed_at(&h, 1).0.contains("B2"));
+    }
+
+    #[test]
+    fn an_edge_changed_changes_both_its_ends() {
+        let mut later: serde_json::Value = serde_json::from_str(&event(
+            "added",
+            &[("B1", "red"), ("B2", "red"), ("B3", "red")],
+            None,
+        ))
+        .unwrap();
+        later["map"]["edges"] = serde_json::json!([{"from": "B1", "to": "B2"}]);
+        let h: Vec<Recorded> = [
+            event(
+                "added",
+                &[("B1", "red"), ("B2", "red"), ("B3", "red")],
+                None,
+            ),
+            later.to_string(),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let e = parse(e).unwrap();
+            Recorded {
+                seq: i as u64 + 1,
+                at: 0,
+                kind: e.kind,
+                summary: e.summary,
+                affected: e.affected,
+                map: e.map,
+            }
+        })
+        .collect();
+        let (changed, _) = changed_at(&h, 1);
+        assert!(
+            changed.contains("B1") && changed.contains("B2"),
+            "{changed:?}"
+        );
+        assert!(!changed.contains("B3"), "{changed:?}");
+    }
+
+    #[test]
+    fn a_record_that_isn_t_a_valid_event_is_passed_over() {
+        let dir = scratch("read-invalid");
+        let file = dir.join(HISTORY);
+        append(
+            &file,
+            parse(&event("added", &[("B1", "red")], None)).unwrap(),
+            1,
+        )
+        .unwrap();
+        let mut bad: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        bad["seq"] = serde_json::json!(2);
+        bad["map"]["nodes"][0]["id"] = serde_json::json!("-x\n```");
+        fs::write(
+            &file,
+            format!("{}{bad}\n", fs::read_to_string(&file).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(read(&file).len(), 1);
+        assert!(parse(&event("added", &[("-B1", "red")], None)).is_err());
     }
 
     #[test]
