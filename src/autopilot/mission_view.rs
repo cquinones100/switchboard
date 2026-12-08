@@ -475,7 +475,7 @@ fn pilot_board(
             });
         }
     }
-    board_hits(&drawn, top, hits, |c, i| held[c][i]);
+    board_hits(&drawn, top, hits, |c, i| held[c][i], 0);
     for p in &drawn.placed {
         let card = &board_columns[p.column].cards[p.card];
         let item = &items[held[p.column][p.card]];

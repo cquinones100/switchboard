@@ -18,6 +18,7 @@
 //! whatever the filter leaves, from the settings as last read and
 //! `OWN_FILES`, which drawing reads without a file.
 
+use crate::mission::page::{self, Paged, Stop};
 use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 use serde_json::Value;
@@ -735,6 +736,63 @@ pub fn board(
         .rposition(|l| l.row.is_some() && l.row == cursor)
         .map_or(0, |e| e + 1);
     let skip = chosen_end.saturating_sub(room);
+    let body_lines_len = body_lines.len();
+    // C-d and C-u page the options by the rows they have and where each
+    // was laid out, those scrolled past included.
+    let y = top + head_lines;
+    hits.push(page::mark(
+        y,
+        Paged::Rows {
+            panel: false,
+            rows: room as u16,
+        },
+    ));
+    let starts = body_lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, l)| Some((at, l.row?)));
+    let mut seen = std::collections::BTreeSet::new();
+    for (at, r) in starts.filter(|(_, r)| seen.insert(*r)) {
+        let (stop, row) = (Stop::Row(r as isize), at as i32 - skip as i32);
+        hits.push(page::mark(y, Paged::Stop { stop, row }));
+    }
+    // A step past the category's ends goes on to the categories after it,
+    // their options laid after its last line at their own heights, or the
+    // ones before it, laid above its first.
+    if searching.is_none()
+        && let Some(h) = front
+    {
+        let height = |i: usize| option_lines(&items[i], i, false, w, m).len() as i32;
+        let end = (h + 1..items.len()).find(|&i| views::is_header(&items[i]));
+        let mut row = body_lines_len as i32 - skip as i32;
+        for i in end.map_or(0..0, |n| n + 1..items.len()) {
+            if views::is_header(&items[i]) {
+                continue;
+            }
+            hits.push(page::mark(
+                y,
+                Paged::Stop {
+                    stop: Stop::Row(i as isize),
+                    row,
+                },
+            ));
+            row += height(i);
+        }
+        let mut row = -(skip as i32);
+        for i in (0..h).rev() {
+            if views::is_header(&items[i]) {
+                continue;
+            }
+            row -= height(i);
+            hits.push(page::mark(
+                y,
+                Paged::Stop {
+                    stop: Stop::Row(i as isize),
+                    row,
+                },
+            ));
+        }
+    }
     pane.extend(body_lines.into_iter().skip(skip).take(room));
 
     // The panel scrolled, on a short screen, so the category in front shows.
@@ -743,6 +801,21 @@ pub fn board(
         .iter()
         .position(|(_, r)| r.is_some() && *r == front_first)
         .map_or(0, |at| (at + 1).saturating_sub(body));
+    // C-d and C-u page the categories by the panel's rows and where each
+    // was laid out.
+    hits.push(page::mark(
+        top,
+        Paged::Rows {
+            panel: true,
+            rows: body as u16,
+        },
+    ));
+    for (at, (_, first)) in panel.iter().enumerate() {
+        if let Some(r) = first {
+            let (stop, row) = (Stop::Panel(*r as isize), at as i32 - panel_skip as i32);
+            hits.push(page::mark(top, Paged::Stop { stop, row }));
+        }
+    }
 
     let rule = kit::rule_v(theme);
     let x_pane = side_w + 1;

@@ -24,6 +24,7 @@ use super::{Usage, ViewKind};
 use crate::items::{Item, Target, ViewData};
 use crate::mission::choices::{Choice, Ctx, target_choices};
 use crate::mission::mission_view::{Asking, Canvas, Hints, MissionView};
+use crate::mission::page::{self, Paged, Stop};
 use crate::mission::render::{Image, Shape};
 use crate::mission::views::{Group, View, ViewId};
 use crate::mission::{HitBox, Mission, Spot};
@@ -415,13 +416,31 @@ pub fn board(
         .iter()
         .find(|(_, t)| chosen_id == Some(tab_item(&t.key).as_str()))
         .map(|(at, _)| *at);
-    chart_and_tabs(
+    let tabs_below = chart_and_tabs(
         span, &tabs, chosen_tab, items, m, cols, lines, hits, images, week,
     );
+    let below_tabs = hits.len();
     limits(&model, cols, theme, now_ms, lines, images);
     by_model(&model.by_model, cols, theme, lines, images);
     requests(&model, week, items, chosen_id, m, cols, lines, hits, images);
     sessions(items, chosen_id, m, cols, lines, hits);
+    // C-d and C-u count what is under the tabs at its own rows, as though
+    // the tabs past their window were drawn above it, since a step through
+    // them scrolls the window a row each.
+    let mut seen = std::collections::BTreeSet::new();
+    let under: Vec<(usize, isize)> = hits[below_tabs..]
+        .iter()
+        .filter_map(|h| match h.spot {
+            Spot::Index(i) => Some((h.y as usize, i)),
+            _ => None,
+        })
+        .filter(|(_, i)| seen.insert(*i))
+        .collect();
+    // Each from the board's top, so one under the footer keeps its place.
+    for (y, i) in under {
+        let (stop, row) = (Stop::Row(i), (y - top + tabs_below) as i32);
+        hits.push(page::mark(top, Paged::Stop { stop, row }));
+    }
     // Scrolled up as far as the chosen row (and the line under a chosen
     // service) needs to be in sight above the footer, what goes off the top
     // taken out, an image cut by the top with it.
@@ -444,6 +463,10 @@ pub fn board(
             if h.y as usize >= top + by {
                 h.y -= by as u16;
                 kept.push(h);
+            } else if let Spot::Paged(Paged::Stop { stop, row }) = h.spot {
+                // Where C-d and C-u count a tab from, kept off the top.
+                let row = row - (top + by - h.y as usize) as i32;
+                kept.push(page::mark(top, Paged::Stop { stop, row }));
             }
         }
         hits.extend(kept);
@@ -456,6 +479,10 @@ pub fn board(
         }
         images.extend(kept);
     }
+    // The rows the board has above the footer, whichever of them a click
+    // lands on.
+    let rows = (last + 1).saturating_sub(top) as u16;
+    hits.push(page::mark(top, Paged::Rows { panel: false, rows }));
     true
 }
 
@@ -585,7 +612,8 @@ fn heading(span: &SpanSpend, week: bool, cols: usize, theme: &Theme, lines: &mut
 
 /// The chart stacked by tab, its amounts at the left and the hours (or
 /// days) under it, "now" over its right edge; beside it, the tabs with
-/// their spend and share, and the chosen one's rate under them.
+/// their spend and share, and the chosen one's rate under them; how many
+/// tabs are past the window's end.
 #[allow(clippy::too_many_arguments)]
 fn chart_and_tabs(
     span: &SpanSpend,
@@ -598,7 +626,7 @@ fn chart_and_tabs(
     hits: &mut Vec<HitBox>,
     images: &mut Vec<Image>,
     week: bool,
-) {
+) -> usize {
     let theme = &m.snap.theme;
     let tz = &m.snap.tz;
     let side_cols = side_w(cols);
@@ -694,6 +722,19 @@ fn chart_and_tabs(
             )
         })
         .collect();
+    // C-d and C-u page the tabs by their own rows, those scrolled past
+    // included, never by the chart's bars that choose one too; the rows
+    // under them (requests, sessions) by where they were drawn, over the
+    // whole board's height.
+    {
+        let y = top + 1;
+        for (at, (_, t)) in tabs.iter().enumerate() {
+            if let Some(index) = index_of(items, &tab_item(&t.key)) {
+                let (stop, row) = (Stop::Row(index as isize), at as i32 - first as i32);
+                hits.push(page::mark(y, Paged::Stop { stop, row }));
+            }
+        }
+    }
     if let Some(t) = chosen_tab.and_then(|i| span.tabs.get(i))
         && let (Some(first), Some(rate)) = (t.first_ms, t.rate)
     {
@@ -810,6 +851,7 @@ fn chart_and_tabs(
             },
         },
     });
+    tabs.len().saturating_sub(first + room_for)
 }
 
 /// The hours under today's chart, each at its first quarter; the days

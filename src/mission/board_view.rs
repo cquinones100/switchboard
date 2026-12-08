@@ -6,6 +6,7 @@
 //! the cards' faces and the pane's field; their menus are
 //! `board_choices`, which the Inbox's are too.
 
+use crate::mission::page::{self, Paged, Stop};
 use ratatui::style::Style;
 use ratatui::text::Span;
 use serde_json::Value;
@@ -487,7 +488,8 @@ fn board_cards(
         })
         .collect();
     let drawn = kit::board(&board_columns, board_w, body - week_h, more_lit(m), theme);
-    board_hits(&drawn, top_row, hits, |c, i| held[c][i].0);
+    board_hits(&drawn, top_row, hits, |c, i| held[c][i].0, week_h);
+    let cards_y = top_row + drawn.cards_y;
     let mut rows = drawn.lines;
     let under = side_w == 0 && chosen_item.is_some();
     if !under {
@@ -522,6 +524,12 @@ fn board_cards(
             .collect();
         let tall = cards.iter().map(Vec::len).max().unwrap_or(0);
         let y = top_row + rows.len();
+        // C-d and C-u count the week's cards, those past the row's ends
+        // too, on the one row they share.
+        for (index, _) in &week_items {
+            let (stop, row) = (Stop::Row(*index as isize), y as i32 - cards_y as i32);
+            hits.push(page::mark(cards_y, Paged::Stop { stop, row }));
+        }
         for (c, ((index, _), card)) in shown.iter().zip(&cards).enumerate() {
             for dy in 0..card.len() {
                 hits.push(HitBox {

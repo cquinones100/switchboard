@@ -707,6 +707,9 @@ fn stage_rows(
         })
         .count()
         .max(1);
+    // C-d and C-u page by where each item was laid out.
+    let heights: Vec<usize> = items.iter().map(height).collect();
+    super::page::mark_heights(hits, top_row + lines.len(), budget, &heights, first);
     // Each section's layout, by the heading it is under.
     let layouts: Vec<Option<StageLayout>> = stage_sections(view, now_ms)
         .iter()

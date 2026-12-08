@@ -77,6 +77,10 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ),
     ("g G", "first, last"),
     (
+        "C-d C-u",
+        "half a page down, up: the chosen row by its own steps in a list, the pane beside with the focus (or a detail in the list's place) scrolled",
+    ),
+    (
         "J K",
         "scroll the pane beside a board or list (a PR's or a ticket's description, the Autopilot plan, a CI check's failing step) down, up; the wheel over it too",
     ),
@@ -1694,6 +1698,10 @@ impl Server {
         // The focused pane's own keys, typed or pressed from the footer;
         // a control Tab's focus is on (a view's name, the filter) took
         // Enter above.
+        if let Some(dir) = nav::step(k).and_then(Move::half) {
+            super::page::half_page(m, dir, |m, k| self.own_key(client, m, k));
+            return;
+        }
         let on_items = matches!(m.focus, None | Some(Focus::Item | Focus::Key(_)));
         if on_items && pane_key(m, k) {
             return;
@@ -1754,6 +1762,8 @@ impl Server {
                 Move::Down | Move::Up => row_step(m, step.rows().unwrap_or(0)),
                 Move::Top => 0,
                 Move::Bottom => count - 1,
+                // Taken before the view's own keys (`half_page`).
+                Move::HalfDown | Move::HalfUp => return,
             };
             return move_to(m, to, count);
         }
@@ -4056,6 +4066,15 @@ impl Server {
     pub(crate) fn set_reminder(&mut self, client: ClientId, tab: TabId, at: i64, note: &str) {
         let name = self.remind_name(tab).unwrap_or_default();
         self.write_reminder(tab, Some((at, note)));
+        // The reminder the detail shows, set again, shows from its top.
+        let shown = format!("remind:{} ", tab.0);
+        if let Some(m) = self.mission_mut(client)
+            && m.side
+                .as_ref()
+                .is_some_and(|(_, key, _)| key.starts_with(&shown))
+        {
+            m.side = None;
+        }
         self.mission_note(
             client,
             format!("Reminder set for {name}, {}.", remind::said(at)),
@@ -4459,7 +4478,12 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
                     Spot::Side(last) => Some(last),
                     _ => None,
                 });
-            if let Some(last) = side {
+            // The Reminders detail that fits leaves the wheel to the weeks,
+            // as before it scrolled.
+            let fits = |last: &usize| {
+                *last == 0 && m.current().is_some_and(|v| v.id == super::reminders::ID)
+            };
+            if let Some(last) = side.filter(|l| !fits(l)) {
                 let lines = if up { -SIDE_WHEEL } else { SIDE_WHEEL };
                 return if m.scroll_side(lines, last) {
                     Then::Redraw
@@ -4560,7 +4584,15 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
             m.hover = None;
             // A click in one of the view's panes gives it the focus, as
             // `C-w` and a direction do.
+            // A row drawn in the pane beside (a reminder in the Reminders
+            // detail) gives that pane the focus.
+            let in_side = m.hits.iter().any(|h| {
+                matches!(h.spot, Spot::Side(_))
+                    && h.y == mouse.row
+                    && (h.x0..=h.x1).contains(&mouse.col)
+            });
             let pane = match spot {
+                Spot::Index(_) if in_side => Some(Pane::Beside),
                 // A picture may be the list's thumbnail or the thread's, so
                 // it leaves the focus where it is.
                 Spot::Side(_) | Spot::PaneBar { .. } => Some(Pane::Beside),
@@ -4576,6 +4608,7 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
                 | Spot::Menu(_)
                 | Spot::Part(..)
                 | Spot::Check(..)
+                | Spot::Day(_)
                 | Spot::Choose(_) => Some(Pane::List),
                 _ => None,
             };
@@ -4656,18 +4689,17 @@ fn mouse_in(m: &mut Mission, mouse: Mouse) -> Then {
                     chosen_moved(m);
                     Then::Prepare
                 }
-                Spot::Side(_) | Spot::InPlace => Then::Redraw,
+                Spot::Side(_) | Spot::InPlace | Spot::Paged(_) => Then::Redraw,
                 Spot::SideEdge(width) => {
                     m.side_drag = Some(mouse.col + width as u16);
                     Then::Redraw
                 }
                 Spot::PaneBar { row, body, total } => {
                     m.pane_bar_drag = Some(m.side_bar_grab((row, body, total)));
-                    if m.side_bar_to((row, body, total), None) {
-                        Then::Redraw
-                    } else {
-                        Then::Nothing
-                    }
+                    // Drawn again whether it moved or not: the press gave
+                    // the pane the focus.
+                    m.side_bar_to((row, body, total), None);
+                    Then::Redraw
                 }
                 Spot::Category(i) => {
                     m.cursor = i;
@@ -5243,6 +5275,15 @@ fn open_group(m: &mut Mission, g: views::Group) {
 /// as the focus lands on it), and `/` types a filter that narrows them by
 /// name. Whether the key was the list's.
 fn nav_key(m: &mut Mission, k: Key) -> bool {
+    // Half a page means nothing in the list of views, which stays where
+    // the wheel scrolled it; its filter being typed takes C-u.
+    let typing = m.nav_filter.as_ref().is_some_and(|f| f.is_open());
+    if !typing
+        && matches!(m.focus, Some(Focus::View(_)))
+        && nav::step(k).and_then(Move::half).is_some()
+    {
+        return true;
+    }
     let taken = nav_key_in(m, k);
     if taken {
         m.nav_scrolled = false;
@@ -5624,6 +5665,7 @@ mod tests {
     use super::*;
     use crate::items::ViewData;
     use crate::mission::ci_view::tests::ci_mission;
+    use crate::mission::page::half_page;
     use crate::mission::{HitBox, WINDOW_WAIT_MS};
     use crate::mux::TabId;
     use crate::sidebar::model::TabModel;
@@ -6856,6 +6898,61 @@ mod tests {
         // The list of views has them: the whole view is.
         m.focus = Some(Focus::View(1));
         assert_eq!(m.without_keys(area), vec![area]);
+    }
+
+    /// The pane beside's rows as a board draws them, `last` the most its
+    /// first line shown can be.
+    fn side_rows(m: &mut Mission, rows: std::ops::Range<u16>, last: usize) {
+        m.hits.extend(rows.map(|y| HitBox {
+            y,
+            x0: 80,
+            x1: 120,
+            spot: Spot::Side(last),
+        }));
+    }
+
+    #[test]
+    fn c_d_and_c_u_scroll_the_focused_pane_beside_half_its_drawn_height_to_its_ends() {
+        let key = |k: &str| Key::parse(k).unwrap();
+        let mut m = ci_mission();
+        side_rows(&mut m, 2..10, 10);
+        window_key(&mut m, key("l"));
+        assert_eq!(m.pane_now(), Pane::Beside);
+        let (cursor, none) = (m.cursor, |_: &mut Mission, _| false);
+        half_page(&mut m, 1, none);
+        assert_eq!((m.cursor, m.side_top()), (cursor, 4), "half its 8 rows");
+        half_page(&mut m, 1, none);
+        half_page(&mut m, 1, none);
+        assert_eq!(m.side_top(), 10, "stopping at its end");
+        half_page(&mut m, -1, none);
+        assert_eq!(m.side_top(), 6);
+        for _ in 0..3 {
+            half_page(&mut m, -1, none);
+        }
+        assert_eq!((m.cursor, m.side_top()), (cursor, 0), "and at its top");
+    }
+
+    #[test]
+    fn c_d_scrolls_a_detail_in_the_lists_place_whatever_pane_has_the_focus() {
+        let mut m = ci_mission();
+        m.hits.push(HitBox::in_place(2));
+        side_rows(&mut m, 2..12, 30);
+        assert_eq!(m.pane_now(), Pane::List);
+        let cursor = m.cursor;
+        half_page(&mut m, 1, |_, _| panic!("the hidden list never moves"));
+        assert_eq!((m.cursor, m.side_top()), (cursor, 5));
+    }
+
+    #[test]
+    fn c_d_and_c_u_do_nothing_in_the_list_of_views() {
+        let key = |k: &str| Key::parse(k).unwrap();
+        let mut m = ci_mission();
+        m.focus = Some(Focus::View(1));
+        m.nav_scrolled = true;
+        assert!(nav_key(&mut m, key("C-d")));
+        assert!(nav_key(&mut m, key("C-u")));
+        assert_eq!(m.focus, Some(Focus::View(1)));
+        assert!(m.nav_scrolled, "the list stays where the wheel left it");
     }
 
     #[test]

@@ -2111,6 +2111,138 @@ fn choosing_a_slack_message_reads_its_thread_once_and_draws_it_beside() {
     assert_eq!(reads.lines().count(), 1, "read once");
 }
 
+/// A Slack view whose one message's thread has `replies` replies, each
+/// `reply <n>`, read through the connector's stand-in.
+fn slack_with_a_long_thread(replies: usize) -> TestServer {
+    let server = TestServer::start();
+    std::fs::create_dir_all(&server.state).unwrap();
+    let secs = switchboard::util::now_ms() / 1000;
+    let first = format!("{}.000100", secs - 6000);
+    std::fs::write(
+        server.state.join("slack.json"),
+        json!({ "checked": secs * 1000, "items": [{
+            "kind": "thread", "channel": "C1", "from": "Lin", "user": "ULIN",
+            "where": "#dev", "text": "an answer", "ts": format!("{}.000100", secs - 60),
+            "thread": first, "link": "https://slack.example/m",
+        }] })
+        .to_string(),
+    )
+    .unwrap();
+    let mut thread = format!(
+        "=== THREAD PARENT MESSAGE ===\nFrom: Me (UME)\nMessage TS: {first}\nmy first question\n\n=== THREAD REPLIES ({replies} total) ===\n"
+    );
+    for n in 1..=replies {
+        let ts = format!("{}.000100", secs - 6000 + n as i64 * 10);
+        thread += &format!(
+            "\n--- Reply {n} of {replies} ---\nFrom: Lin (ULIN)\nMessage TS: {ts}\nreply {n}\n"
+        );
+    }
+    let read = json!({ "type": "assistant", "message": { "content": [{
+        "type": "tool_use", "id": "t1", "name": "mcp__claude_ai_Slack__slack_read_thread", "input": {},
+    }] } });
+    let result = json!({ "type": "user", "message": { "content": [{
+        "type": "tool_result", "tool_use_id": "t1",
+        "content": [{ "type": "text", "text": json!({ "messages": thread }).to_string() }],
+    }] } });
+    Claude::new()
+        .answer(&format!(
+            "printf '%s\\n' {} {}",
+            common::stand_in::sh_quote(&read.to_string()),
+            common::stand_in::sh_quote(&result.to_string()),
+        ))
+        .install(&server.home.join("bin"));
+    settings(
+        &server,
+        json!({ "view_slack": true, "slack_threads": true, "slack_background": false, "photos": false }),
+    );
+    server
+}
+
+/// The replies a screen shows, by their numbers.
+fn replies_shown(screen: &[String]) -> Vec<usize> {
+    screen
+        .iter()
+        .filter_map(|l| {
+            let at = l.find("reply ")?;
+            let digits: String = l[at + 6..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+// C-d and C-u scroll the thread focused beside the Slack board's list
+// half its height, down and back up.
+#[test]
+fn c_d_and_c_u_scroll_the_slack_thread_beside_the_list_half_its_height() {
+    let server = slack_with_a_long_thread(60);
+    let mut client = server.attach(204, 40);
+    client.wait_text("$");
+    open(&mut client);
+    client.type_text("vslack\r");
+    let top = client.wait_text("my first question");
+    let first = replies_shown(&top);
+    assert_eq!(first.first(), Some(&1), "{}", top.join("\n"));
+    // C-w l gives the thread the keys.
+    client.type_text("\x17l");
+    client.type_text("\x04");
+    let down = client.wait_for("the thread scrolled", |s| {
+        replies_shown(s).first() > Some(&1)
+    });
+    // A reply on screen both times moved up half the thread's rows, the
+    // rows the rule between the list and the thread runs down.
+    let row_of = |s: &[String], n: usize| {
+        s.iter()
+            .position(|l| replies_shown(std::slice::from_ref(l)) == [n])
+            .unwrap()
+    };
+    let at = top[row_of(&top, 1)].find("reply 1").unwrap();
+    let rule = top[row_of(&top, 1)][..at]
+        .chars()
+        .collect::<Vec<_>>()
+        .iter()
+        .rposition(|c| *c == '│')
+        .unwrap();
+    let rows = top
+        .iter()
+        .filter(|l| l.chars().nth(rule) == Some('│'))
+        .count();
+    let shown = replies_shown(&down);
+    let kept = *shown.first().unwrap();
+    let moved = row_of(&top, kept) - row_of(&down, kept);
+    assert_eq!(moved, rows / 2, "{first:?} then {shown:?}");
+    client.type_text("\x15");
+    let back = client.wait_for("the thread back at its top", |s| {
+        replies_shown(s).first() == Some(&1)
+    });
+    assert_eq!(replies_shown(&back), first, "C-u undid C-d");
+}
+
+// On a narrow screen the thread `i` puts in the list's place scrolls with
+// C-d, the list it hides staying where it is.
+#[test]
+fn c_d_scrolls_the_slack_thread_in_the_lists_place() {
+    let server = slack_with_a_long_thread(60);
+    let mut client = server.attach(110, 36);
+    client.wait_text("$");
+    open(&mut client);
+    client.type_text("vslack\r");
+    // The thread, once loaded, shows its replies in the list's place.
+    client.wait_text("61 replies");
+    client.type_text("i");
+    client.wait_for("the thread in the list's place", |s| {
+        replies_shown(s).first() == Some(&1)
+    });
+    client.type_text("\x04");
+    client.wait_for("the thread scrolled", |s| {
+        !s.join("\n").contains("my first question")
+    });
+    client.type_text("\x15");
+    client.wait_text("my first question");
+}
+
 // With UX 2.0 the Slack view lists its sections as Slack's sidebar does
 // (board 21), the chosen one's messages beside them, oldest to newest:
 // j in the sections moves to the next and shows its messages at its

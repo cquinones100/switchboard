@@ -1073,6 +1073,9 @@ pub fn board(
     while first < cursor && heights[first..=cursor].iter().sum::<usize>() > room {
         first += 1;
     }
+    // C-d and C-u page by where each row was laid out.
+    let y = lines.len();
+    crate::mission::page::mark_heights(hits, y, room, &heights, first);
     let full = cols;
     let mut used = 0;
     for (index, item) in items.iter().enumerate().skip(first) {
@@ -1135,8 +1138,9 @@ pub fn board(
     }
 }
 
-/// The pane's lines put under what is there, indented two columns, its
-/// picture placed as an image over its blank lines.
+/// The pane's lines put under what is there, from where J, K, C-d and
+/// C-u scrolled it (`Mission::side_top`), indented two columns, its
+/// picture placed as an image over its blank lines while they all show.
 #[allow(clippy::too_many_arguments)]
 fn put_pane(
     pane: Vec<Vec<Span<'static>>>,
@@ -1150,7 +1154,8 @@ fn put_pane(
 ) {
     let top = lines.len();
     let last = pane.len().saturating_sub(room);
-    for l in pane.into_iter().take(room) {
+    let first = m.side_top().min(last);
+    for l in pane.into_iter().skip(first).take(room) {
         hits.push(HitBox {
             y: lines.len() as u16,
             x0: 0,
@@ -1165,6 +1170,7 @@ fn put_pane(
         });
     }
     if let (Some((at, x, w)), Some(shot)) = (picture, m.snap.reopen_shot.as_ref())
+        && let Some(at) = at.checked_sub(first)
         && at + PICTURE_ROWS <= room
     {
         images.push(Image {

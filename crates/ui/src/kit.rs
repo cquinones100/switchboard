@@ -1325,6 +1325,13 @@ pub struct Placed {
 pub struct Board {
     pub lines: Vec<Vec<Span<'static>>>,
     pub placed: Vec<Placed>,
+    /// Every card's column, place in it and first row, from its column's
+    /// first card shown, past either end for those not shown, and the rows
+    /// the cards are given: what a half page measures.
+    pub laid: Vec<(usize, usize, i32)>,
+    pub card_rows: usize,
+    /// The row the cards start on, from the board's top, cards or none.
+    pub cards_y: usize,
     pub more_left: Option<(usize, usize)>,
     pub more_right: Option<(usize, usize)>,
 }
@@ -1408,6 +1415,21 @@ pub fn board(
     let col_w = (cols.saturating_sub(k - 1) / k).max(1);
     let card_rows = rows.saturating_sub(top + 2);
     let mut drawn: Vec<Vec<Vec<Span<'static>>>> = Vec::new();
+    // The columns past the sides, which a step can reach, from their top.
+    let hidden = |c: &usize| *c < start || *c >= start + shown.len();
+    for (c, column) in columns.iter().enumerate().filter(|(c, _)| hidden(c)) {
+        // As wide as it would be shown, less a scroll bar's column.
+        let n = column.cards.len();
+        let all = column.cards.iter().map(|c| c.height(col_w)).sum::<usize>() + n.saturating_sub(1);
+        let w = col_w - usize::from(col_w > 2 && all > card_rows);
+        let tops = column.cards.iter().scan(0, |y, card| {
+            let at = *y;
+            *y += card.height(w) as i32 + 1;
+            Some(at)
+        });
+        out.laid
+            .extend(tops.enumerate().map(|(i, row)| (c, i, row)));
+    }
     for (ci, column) in shown.iter().enumerate() {
         let x = ci * (col_w + 1);
         let mut col = vec![
@@ -1443,6 +1465,11 @@ pub fn board(
             while first < c && span(first, c) > card_rows {
                 first += 1;
             }
+        }
+        let mut row = -((heights[..first].iter().sum::<usize>() + first) as i32);
+        for (i, h) in heights.iter().enumerate() {
+            out.laid.push((start + ci, i, row));
+            row += *h as i32 + 1;
         }
         let mut y = 0;
         for (i, card) in column.cards.iter().enumerate().skip(first) {
@@ -1495,6 +1522,8 @@ pub fn board(
         lines.push(fit(row, cols, Style::new()));
     }
     out.lines = lines;
+    out.card_rows = card_rows;
+    out.cards_y = top + 2;
     out
 }
 

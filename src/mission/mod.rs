@@ -100,6 +100,7 @@ pub mod landing_view;
 pub mod mission_view;
 pub mod nav;
 pub mod notifications_view;
+pub mod page;
 pub mod pane_search;
 pub mod remind;
 pub mod remind_box;
@@ -217,6 +218,9 @@ pub enum Spot {
     /// previews nothing shown (`Mission::without_keys`). Its box is empty
     /// (`HitBox::in_place`), so no click or hover lands on it.
     InPlace,
+    /// How the board laid out what C-d and C-u page through; its box is
+    /// empty (`page::mark`), so nothing lands on it.
+    Paged(page::Paged),
 }
 
 /// Where a click on the screen lands: row `y`, columns `x0` to `x1`
@@ -874,13 +878,23 @@ impl Mission {
     }
 
     /// The first line the pane beside a board shows: where it was scrolled
-    /// while the view and the chosen item are the ones it was scrolled on,
+    /// while the view and what it shows are the ones it was scrolled on,
     /// else the top.
     pub fn side_top(&self) -> usize {
-        match (&self.side, self.chosen_item()) {
-            (Some((view, id, top)), Some(item)) if *view == self.view && *id == item.id => *top,
+        match (&self.side, self.side_key()) {
+            (Some((view, id, top)), Some(key)) if *view == self.view && *id == key => *top,
             _ => self.side_start(),
         }
+    }
+
+    /// What the pane beside shows, which its scroll is kept for: the chosen
+    /// item, or none (the Calendar's next day on an empty one); in the
+    /// Reminders view with the chosen day too, which it may not be on.
+    fn side_key(&self) -> Option<String> {
+        if let Some(v) = self.current().filter(|v| v.id == reminders::ID) {
+            return Some(reminders::scroll_key(self, v));
+        }
+        Some(self.chosen_item().map_or("", |i| i.id.as_str()).to_string())
     }
 
     /// Where the pane beside a list starts before it is scrolled: the top,
@@ -939,13 +953,18 @@ impl Mission {
     }
 
     pub fn scroll_side(&mut self, lines: isize, last: usize) -> bool {
-        let Some(id) = self.chosen_item().map(|i| i.id.clone()) else {
+        let Some(id) = self.side_key() else {
             return false;
         };
         let was = self.side_top().min(last);
         let to = was.saturating_add_signed(lines).min(last);
+        let stale =
+            matches!(&self.side, Some((v, i, top)) if *v == self.view && *i == id && *top != to);
+        if to == was && !stale {
+            return false;
+        }
         self.side = Some((self.view, id, to));
-        to != was
+        true
     }
 
     /// The view in front's key and the columns its board's pane takes now,
@@ -993,7 +1012,7 @@ impl Mission {
             self.ci_check = None;
             self.side = None;
         }
-        let chosen = self.chosen_item().map(|i| i.id.clone());
+        let chosen = self.side_key();
         if self
             .side
             .as_ref()
@@ -1247,6 +1266,7 @@ impl Mission {
                     h.spot,
                     Spot::Side(_)
                         | Spot::Index(_)
+                        | Spot::Day(_)
                         | Spot::Menu(_)
                         | Spot::Part(..)
                         | Spot::Check(..)

@@ -432,6 +432,7 @@ fn slot_columns(
     let col_w = cols.saturating_sub(2 + gap * (kinds.len() - 1)) / kinds.len();
     // Each column's lines: its spans, and the item a click on it chooses.
     let mut columns: Vec<Vec<(Vec<Span<'static>>, Option<usize>)>> = Vec::new();
+    let mut laid: Vec<(usize, i32)> = Vec::new();
     for k in kinds {
         let kind = k["kind"].as_str().unwrap_or("");
         let cap = k["cap"].as_u64().unwrap_or(0) as usize;
@@ -608,9 +609,27 @@ fn slot_columns(
                 None,
             ));
         }
+        // Where C-d and C-u count each slot from: its row under the
+        // heading, those the column scrolled past included.
+        let first = fit_first(&out, body, cursor);
+        for (r, (_, at)) in out.iter().skip(1).enumerate() {
+            if let Some(at) = at {
+                laid.push((*at, r as i32 - first as i32));
+            }
+        }
         columns.push(fit_rows(out, body, cursor, theme, col_w));
     }
     let height = columns.iter().map(Vec::len).max().unwrap_or(0);
+    {
+        use crate::mission::page::{Paged, Stop, mark};
+        let y = lines.len() + 1;
+        let rows = body.min(height.saturating_sub(1)) as u16;
+        hits.push(mark(y, Paged::Rows { panel: false, rows }));
+        for (at, row) in laid {
+            let stop = Stop::Row(at as isize);
+            hits.push(mark(y, Paged::Stop { stop, row }));
+        }
+    }
     for y in 0..height {
         let mut line = vec![Span::raw(" ")];
         for (i, column) in columns.iter().enumerate() {
@@ -638,6 +657,23 @@ fn slot_columns(
     });
 }
 
+/// The first of a slot column's lines under its heading that `fit_rows`
+/// shows.
+fn fit_first(
+    lines: &[(Vec<Span<'static>>, Option<usize>)],
+    body: usize,
+    cursor: Option<usize>,
+) -> usize {
+    if lines.len() <= body + 1 {
+        return 0;
+    }
+    let shown = body - 1;
+    let chosen = lines[1..]
+        .iter()
+        .position(|(_, at)| at.is_some() && *at == cursor);
+    chosen.map_or(0, |c| (c + 1).saturating_sub(shown))
+}
+
 /// A slot column's lines within `body` lines under its heading: those
 /// round the chosen row when it is in the column, else from the top, and
 /// a faint line saying how many more are past the end.
@@ -651,14 +687,11 @@ fn fit_rows(
     if lines.len() <= body + 1 {
         return lines;
     }
+    let first = fit_first(&lines, body, cursor);
     let mut lines = lines.into_iter();
     let head = lines.next().into_iter();
     let rest: Vec<_> = lines.collect();
     let shown = body - 1;
-    let chosen = rest
-        .iter()
-        .position(|(_, at)| at.is_some() && *at == cursor);
-    let first = chosen.map_or(0, |c| (c + 1).saturating_sub(shown));
     let past = rest.len() - first - shown;
     let more = if past > 0 {
         Some((
@@ -931,6 +964,27 @@ fn board(
     // Two lines for the note under the table.
     let room = rows.saturating_sub(1 + top + 2);
     let first = chosen_end.saturating_sub(room);
+    // C-d and C-u page the table by its rows, a chosen tab's tree among
+    // them, and where each tab was laid out, those scrolled past included.
+    {
+        use crate::mission::page::{Paged, Stop, mark};
+        hits.push(mark(
+            top,
+            Paged::Rows {
+                panel: false,
+                rows: room as u16,
+            },
+        ));
+        let mut seen = std::collections::BTreeSet::new();
+        for (at, e) in entries.iter().enumerate() {
+            if let Some(Spot::Index(i)) = e.spot
+                && seen.insert(i)
+            {
+                let (stop, row) = (Stop::Row(i), at as i32 - first as i32);
+                hits.push(mark(top, Paged::Stop { stop, row }));
+            }
+        }
+    }
     let shown: Vec<&Entry> = entries.iter().skip(first).take(room).collect();
     for (i, e) in shown.iter().enumerate() {
         let y = top + i;

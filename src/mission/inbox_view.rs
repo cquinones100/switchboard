@@ -18,6 +18,7 @@
 //! read it off its task (`Snapshot::inbox_ticket`), the commits the
 //! sources found with local git (`Snapshot::inbox_links`), and the tabs.
 
+use crate::mission::page::{self, Paged, Stop};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -1122,6 +1123,27 @@ pub fn board(
     // The chosen notification's two rows show, its day's label too when
     // it is the first.
     let first = (chosen_line + 2).saturating_sub(body);
+    // C-d and C-u page by the list's rows and where each notification was
+    // laid out, the day breaks scrolled past included.
+    if !ticket_alone {
+        hits.push(page::mark(
+            top,
+            Paged::Rows {
+                panel: false,
+                rows: body as u16,
+            },
+        ));
+        let mut seen = std::collections::BTreeSet::new();
+        for (at, d) in list.iter().enumerate() {
+            let Some(Spot::Index(i)) = d.spot else {
+                continue;
+            };
+            if seen.insert(i) {
+                let (stop, row) = (Stop::Row(i), at as i32 - first as i32);
+                hits.push(page::mark(top, Paged::Stop { stop, row }));
+            }
+        }
+    }
     let list: Vec<Drawn> = list.into_iter().skip(first).take(body).collect();
     for i in 0..body {
         let y = top + i;

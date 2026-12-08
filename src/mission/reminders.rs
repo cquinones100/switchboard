@@ -17,6 +17,7 @@
 //! `i`. Drawing reads nothing but
 //! the items and the tabs the snapshot holds.
 
+use crate::mission::page::{self, Paged, Stop};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -437,6 +438,17 @@ pub fn chosen_day(m: &Mission) -> Date {
     m.reminders_day.unwrap_or_else(|| today(m))
 }
 
+/// What the detail's scroll is kept for: the day it shows and the
+/// reminder drawn there, as it is set (a reminder set again over it opens
+/// at its top).
+pub fn scroll_key(m: &Mission, view: &View) -> String {
+    let shown = chosen(m, view).map(|i| &view.data.items[i]);
+    let (id, set) = shown.map_or(("", String::new()), |i| {
+        (i.id.as_str(), format!("{} {}", at_of(i), note_of(i)))
+    });
+    format!("{id} {} {set}", chosen_day(m))
+}
+
 /// The chosen day's reminder, by its place in the view: the cursor's when
 /// it is on that day, else the day's first.
 pub fn chosen(m: &Mission, view: &View) -> Option<usize> {
@@ -681,6 +693,23 @@ pub fn month(
         }
         let _ = row_y;
     }
+    // C-d and C-u page by the weeks' rows the board shows, a week's band
+    // apart, the weeks past the ones drawn included.
+    let first_week = top + 2;
+    let rows = (weeks * band).min(body.saturating_sub(2)) as u16;
+    hits.push(page::mark(first_week, Paged::Rows { panel: false, rows }));
+    for n in -42..(from + weeks + 6) as i64 * 7 {
+        let date = step(start, n, 0);
+        let row = (n.div_euclid(7) - from as i64) * band as i64;
+        let stop = Stop::Day(date);
+        hits.push(page::mark(
+            first_week,
+            Paged::Stop {
+                stop,
+                row: row as i32,
+            },
+        ));
+    }
 
     // The months ahead: twelve from this one, the one shown lit.
     if ahead {
@@ -768,7 +797,8 @@ pub fn month(
     }
 
     // The pane: beside the month, else under it.
-    let pane = pane_lines(
+    let alone = beside || m.alone.contains(&crate::mission::reminders::ID);
+    let mut pane = pane_lines(
         view,
         m,
         if beside {
@@ -776,9 +806,24 @@ pub fn month(
         } else {
             cols.saturating_sub(2)
         },
-        beside || m.alone.contains(&crate::mission::reminders::ID),
+        alone,
     );
     let mut out: Vec<GridRow> = Vec::new();
+    // A detail taller than the board scrolls beside it, as a pane beside
+    // any board does (J and K, the wheel, C-d and C-u, its scroll bar), a
+    // column narrower for the bar.
+    if pane_w > 0 && pane.len() > body {
+        pane = pane_lines(view, m, pane_w - 1, alone);
+    }
+    let last = pane.len().saturating_sub(body);
+    let mut bar = Vec::new();
+    if pane_w > 0 {
+        let top_line = m.side_top().min(last);
+        let x = month_w + 3 + pane_w - 1;
+        bar = super::render::pane_bar((pane.len(), top_line, body), (x, top), hits, m);
+        pane = pane.into_iter().skip(top_line).collect();
+    }
+    let pane_w = pane_w - usize::from(!bar.is_empty());
     if pane_w > 0 {
         let height = body.max(grid.len());
         for r in 0..height {
@@ -791,22 +836,41 @@ pub fn month(
             spans.push(kit::rule_v(theme));
             spans.push(Span::raw(" "));
             let x0 = month_w + 3;
-            if let Some(p) = pane.get(r) {
-                spans.extend(kit::fit(p.spans.clone(), pane_w, Style::new()));
-                row_hits.extend(p.hits.iter().map(|(a, b, s)| (a + x0, b + x0, *s)));
+            match pane.get(r) {
+                Some(p) => {
+                    spans.extend(kit::fit(p.spans.clone(), pane_w, Style::new()));
+                    row_hits.extend(p.hits.iter().map(|(a, b, s)| (a + x0, b + x0, *s)));
+                }
+                None => spans.push(Span::raw(" ".repeat(pane_w))),
+            }
+            if let Some(cell) = bar.get(r) {
+                spans.push(cell.clone());
+            }
+            // After the detail's own clicks, which a click on their row
+            // finds first.
+            if r < body {
+                row_hits.push((x0, cols.saturating_sub(1), Spot::Side(last)));
             }
             out.push((spans, row_hits));
         }
     } else {
         out.extend(grid);
         out.push((vec![kit::rule(cols, theme)], Vec::new()));
-        for p in pane {
+        // Under the month, the detail scrolls in the rows left, as a pane
+        // stacked under a board does, its bar at the right edge.
+        let room = body.saturating_sub(out.len());
+        let last = pane.len().saturating_sub(room);
+        let top_line = m.side_top().min(last);
+        let bar_at = (cols.saturating_sub(1), top + out.len());
+        let bar = super::render::pane_bar((pane.len(), top_line, room), bar_at, hits, m);
+        for (r, p) in pane.into_iter().skip(top_line).take(room).enumerate() {
             let mut spans = vec![Span::raw(" ")];
             spans.extend(p.spans);
-            out.push((
-                spans,
-                p.hits.iter().map(|(a, b, s)| (a + 1, b + 1, *s)).collect(),
-            ));
+            spans = kit::fit(spans, cols.saturating_sub(1), Style::new());
+            spans.extend(bar.get(r).cloned());
+            let mut row_hits: Vec<_> = p.hits.iter().map(|(a, b, s)| (a + 1, b + 1, *s)).collect();
+            row_hits.push((1, cols.saturating_sub(1), Spot::Side(last)));
+            out.push((spans, row_hits));
         }
     }
     for (r, (spans, row_hits)) in out.into_iter().take(body).enumerate() {
@@ -1194,6 +1258,54 @@ mod tests {
         assert!(!due(&items[1]));
         assert_eq!(items[0].target, Target::Tab(TabId(3)));
         assert_eq!(note_of(&items[1]), "about later");
+    }
+
+    #[test]
+    fn c_d_and_c_u_walk_weeks_with_no_reminder_by_their_drawn_rows() {
+        use crate::items::ViewData;
+        use crate::mission::{HitBox, Spot};
+        let view = View {
+            id: ID,
+            title: "Reminders".into(),
+            data: ViewData::default(),
+            loaded: true,
+        };
+        let mut m = crate::mission::render::tests::mission(vec![], vec![view]);
+        m.view = 1;
+        // The month's six weeks as its board lays them out, two rows each:
+        // twelve rows, so half a page is three weeks.
+        let first = Date::new(2026, 3, 2).unwrap();
+        let on = |n: i64| first.checked_add(jiff::Span::new().days(n)).unwrap();
+        m.hits.push(page::mark(
+            2,
+            Paged::Rows {
+                panel: false,
+                rows: 12,
+            },
+        ));
+        for n in -42..84 {
+            let (stop, row) = (Stop::Day(on(n)), (n.div_euclid(7) * 2) as i32);
+            m.hits.push(page::mark(2, Paged::Stop { stop, row }));
+        }
+        // A reminder's row in the grid, which a step never measures from.
+        m.hits.push(HitBox {
+            y: 3,
+            x0: 0,
+            x1: 4,
+            spot: Spot::Index(0),
+        });
+        choose_day(&mut m, on(1));
+        let week = |m: &mut Mission, k: Key| {
+            let Some(by) = nav::step(k).and_then(Move::rows) else {
+                return false;
+            };
+            choose_day(m, step(chosen_day(m), 7 * by as i64, 0));
+            true
+        };
+        crate::mission::page::half_page(&mut m, 1, week);
+        assert_eq!(chosen_day(&m), on(22), "three weeks on");
+        crate::mission::page::half_page(&mut m, -1, week);
+        assert_eq!(chosen_day(&m), on(1), "and back");
     }
 
     #[test]

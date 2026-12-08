@@ -5,6 +5,7 @@
 //! mission control's place 0, drawn and walked here, its cards' menus each
 //! tab's own (`choices::tab_choices`).
 
+use crate::mission::page::{self, Paged, Stop};
 use std::sync::LazyLock;
 
 use ratatui::style::{Color, Modifier, Style};
@@ -644,6 +645,18 @@ pub(crate) fn cards(
     let from = lines.len();
     lines.extend(drawn.iter().skip(start).take(body).cloned());
     rows_bar(&mut lines[from..], (drawn.len(), start, body), cols, m);
+    // C-d and C-u page by where each card and line was laid out.
+    hits.push(page::mark(
+        top_row,
+        Paged::Rows {
+            panel: false,
+            rows: body as u16,
+        },
+    ));
+    for &(top, _, _, _, index) in &at {
+        let (stop, row) = (Stop::Row(index as isize), top as i32 - start as i32);
+        hits.push(page::mark(top_row, Paged::Stop { stop, row }));
+    }
     let shown = |y: usize| y >= start && y < end;
     for (top, bottom, x0, x1, index) in at {
         for y in (top..=bottom).filter(|y| shown(*y)) {
@@ -684,6 +697,11 @@ pub(crate) fn draw(
     }
     let body = rows.saturating_sub(1 + lines.len());
     let top = lines.len();
+    if m.snap.pilot.is_some() {
+        // The line of the note worked continuously, the row above the cards.
+        let (stop, row) = (Stop::Row(-1), -1);
+        hits.push(page::mark(top, Paged::Stop { stop, row }));
+    }
     cards(m, cols, body, top, lines, hits);
 }
 

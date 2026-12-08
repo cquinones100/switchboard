@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use super::routine::{Routine, Run, WhenMissed};
 use super::{LATE_BY, Live};
 use crate::items::{Item, State};
+use crate::mission::page::{self, Paged, Stop};
 use crate::mission::views::View;
 use crate::mission::{Focus, HitBox, Mission, Spot};
 use crate::mux::input::{Key, KeyCode, Mods};
@@ -281,7 +282,7 @@ pub fn board(
     // The list, from where the chosen routine's two rows show.
     let mut list = Vec::new();
     if !alone {
-        let (rows_of, chosen_line) = self::list(view, m, list_w, chosen, cols);
+        let (rows_of, chosen_line, starts) = self::list(view, m, list_w, chosen, cols);
         // The last routine chosen shows This week under it, so the week is
         // reached by moving down to it.
         let last_chosen = chosen.is_some_and(|i| i + 1 == view.data.items.len());
@@ -298,6 +299,15 @@ pub fn board(
             end.saturating_sub(body).min(chosen_line)
         };
         list = rows_of.into_iter().skip(first).take(body).collect();
+        // C-d and C-u page the routines by where each was laid out, those
+        // scrolled past included.
+        let y = top;
+        let rows = body as u16;
+        hits.push(page::mark(y, Paged::Rows { panel: false, rows }));
+        for (i, at) in starts {
+            let (stop, row) = (Stop::Row(i as isize), at as i32 - first as i32);
+            hits.push(page::mark(y, Paged::Stop { stop, row }));
+        }
     }
     for r in 0..body {
         let y = (top + r) as u16;
@@ -351,17 +361,18 @@ pub fn board(
     }
 }
 
-/// The list: each section's routines, then This week; and the line the
-/// chosen routine's rows start on.
+/// The list: each section's routines, then This week; the line the
+/// chosen routine's rows start on; and the line each routine's start on.
 fn list(
     view: &View,
     m: &Mission,
     w: usize,
     chosen: Option<usize>,
     cols: usize,
-) -> (Vec<Drawn>, usize) {
+) -> (Vec<Drawn>, usize, Vec<(usize, usize)>) {
     let theme = &m.snap.theme;
     let items = &view.data.items;
+    let mut starts = Vec::new();
     let mut out: Vec<Drawn> = Vec::new();
     if items.is_empty() {
         out.push(Drawn::default());
@@ -371,7 +382,7 @@ fn list(
                 Span::styled(l, Tone::Dim.style(theme)),
             ])
         }));
-        return (out, 0);
+        return (out, 0, starts);
     }
     let mut chosen_line = 0;
     for (sec, label) in [(0, "Recurring"), (1, "Once"), (2, "Ran once")] {
@@ -396,12 +407,13 @@ fn list(
             if chosen == Some(i) {
                 chosen_line = out.len();
             }
+            starts.push((i, out.len()));
             out.extend(row(&items[i], m, w, chosen == Some(i), i, cols));
         }
     }
     out.push(Drawn::default());
     out.extend(week(view, m, w, chosen));
-    (out, chosen_line)
+    (out, chosen_line, starts)
 }
 
 /// A routine's two lines.
