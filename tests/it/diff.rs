@@ -415,8 +415,10 @@ fn m_d_lists_whats_not_committed_marked_last_and_r_reads_it_again() {
             .any(|l| l.contains("c.js") && l.contains("working tree")),
         "{screen:?}"
     );
+    // The Story view at the chosen file's entry: the new file's Also
+    // changed.
     client.type_text("m/story\r");
-    client.wait_text(" 3 Also changed");
+    client.wait_text("▌3 Also changed");
     client.type_text("q");
     wait_until("the pane back", || {
         panes(&server)[0]["options"].get("@in_place").is_none()
@@ -552,7 +554,11 @@ fn m_d_shows_the_default_branchs_unpushed_commits_and_names_the_base_with_no_pr(
     client.send(b"\x1bd");
     client.wait_text("CHANGES");
     client.wait_text("under.js");
+    // The Story view opens at the chosen file's chapter: gg goes up to
+    // the case.
     client.type_text("m/story\r");
+    client.wait_text("▌1 Change the core");
+    client.type_text("gg");
     client.wait_text("against origin/main (no PR)");
     client.type_text("q");
     back(&server);
