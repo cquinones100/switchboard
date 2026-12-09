@@ -284,15 +284,16 @@ pub(super) fn stuck(rows: &[Row], top: usize) -> Vec<usize> {
     {
         out.push(top + out.len() - back);
     }
-    // A box's pinned edge (and a file's header) only over a line of its
-    // own: near its end, the pins it no longer holds lines under let go,
-    // so no edge stands over its bottom edge without its header.
-    while !out.is_empty()
-        && rows
-            .get(top + out.len())
-            .is_none_or(|row| row.pins.len() < out.len())
-    {
-        out.pop();
+    // A box's pinned edge (and a file's header with it) only over a line
+    // of its own: near its end, the row under the pins holds fewer, and
+    // the pins it doesn't hold let go together, so a file's edge never
+    // stands without its header nor an edge over its bottom edge.
+    while !out.is_empty() {
+        let held = rows.get(top + out.len()).map_or(0, |row| row.pins.len());
+        if held >= out.len() {
+            break;
+        }
+        out.truncate(held);
     }
     out
 }

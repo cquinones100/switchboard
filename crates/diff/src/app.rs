@@ -7385,6 +7385,12 @@ mod tests {
         assert!(shown[top].contains("Files"), "{shown:#?}");
         assert!(shown[top + 1].contains("4 + }"), "{shown:#?}");
         assert!(shown[top + 2].contains("╰"), "{shown:#?}");
+        // Two rows before it, the same: the header never goes alone.
+        app.reader.top = last - 2;
+        app.reader.cur = last;
+        let shown = screen(&mut app);
+        assert!(shown[top].contains("Files"), "{shown:#?}");
+        assert!(!shown[top + 1].contains("╭"), "{shown:#?}");
         app.reader.top = line;
         app.reader.cur = line + 3;
         screen(&mut app);
