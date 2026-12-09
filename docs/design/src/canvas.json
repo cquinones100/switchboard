@@ -844,6 +844,18 @@
     "DiffOutOfDate.dc.html": {
       "title": "212. The diff out of date, in easy mode's row of buttons: the branch moved on since the diff was read, so the read stamp's place says Out of date: now d4e5f6a · R reads it again in the warning tone, until R reads it again or HEAD moves back; a commit from the history shows neither",
       "page": "design"
+    },
+    "DiffSectionsBars.dc.html": {
+      "title": "213. A chapter's parts set apart as GitHub sets a PR's apart (recommended): each section a header bar the column's width on the raised surface, its title bold at the left and its count at the right; Decided, Instead and Watch as Markdown alerts, a bar at the left in each one's tone with its icon and title; a rounded border only round a container, here the schema's tables; a blank row between sections; the heading row, claim, How and Why as today",
+      "page": "design"
+    },
+    "DiffSectionsPinned.dc.html": {
+      "title": "214. The same chapter scrolled into its files: the Files bar pinned to the column's top while its section scrolls, and the file being read keeping its header under it inside its container, as GitHub keeps a file's header; each file's hunks in a rounded border, a blank row between files",
+      "page": "design"
+    },
+    "DiffSectionsBoxed.dc.html": {
+      "title": "215. For comparison: every section in a full box, its title on the top edge and its count at the edge's right, Decided, Instead and Watch as today's labeled lines inside a box of their own, the boxes a blank row apart",
+      "page": "design"
     }
   }
 }

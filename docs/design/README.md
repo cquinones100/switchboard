@@ -291,6 +291,12 @@ The relay's DM, threads and Home tab.
 - [211. The diff's read stamp: when the change on the screen was read and HEAD's commit then, at the footer's right (or the row of buttons' in easy mode), and the case's last line saying when the story was told and at which commit, the same change in the faint tone when that commit isn't the one read](https://cquinones100.github.io/switchboard/design/211.html)
 - [212. The diff out of date, in easy mode's row of buttons: the branch moved on since the diff was read, so the read stamp's place says Out of date: now d4e5f6a · R reads it again in the warning tone, until R reads it again or HEAD moves back; a commit from the history shows neither](https://cquinones100.github.io/switchboard/design/212.html)
 
+## Proposal: a chapter's parts set apart
+
+- [213. A chapter's parts set apart as GitHub sets a PR's apart (recommended): each section a header bar the column's width on the raised surface, its title bold at the left and its count at the right; Decided, Instead and Watch as Markdown alerts, a bar at the left in each one's tone with its icon and title; a rounded border only round a container, here the schema's tables; a blank row between sections; the heading row, claim, How and Why as today](https://cquinones100.github.io/switchboard/design/213.html)
+- [214. The same chapter scrolled into its files: the Files bar pinned to the column's top while its section scrolls, and the file being read keeping its header under it inside its container, as GitHub keeps a file's header; each file's hunks in a rounded border, a blank row between files](https://cquinones100.github.io/switchboard/design/214.html)
+- [215. For comparison: every section in a full box, its title on the top edge and its count at the edge's right, Decided, Instead and Watch as today's labeled lines inside a box of their own, the boxes a blank row apart](https://cquinones100.github.io/switchboard/design/215.html)
+
 ## Proposal: a chapter's schema as tables
 
 - [208. A chapter's schema changes as tables, before its hunks: a table per entity with whether it is added, changed or dropped, its columns with type, constraints and one clause on why the change needs each, added green and dropped red, what no hunk states as not shown, a column with no why as no reason given in yellow, each index or unique constraint a row under its columns; a dropped table with no columns listed shows none](https://cquinones100.github.io/switchboard/design/208.html)
