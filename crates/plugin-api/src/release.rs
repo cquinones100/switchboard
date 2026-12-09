@@ -1,13 +1,11 @@
 //! A release of Switchboard, or of an app of its own that ships apart from
-//! it (the diff, Notes): what GitHub says of one, which of its files is for
-//! this computer, and putting it in the place of the running binary. Taken
-//! from `switchboard`'s src/update (`release.rs`, `install.rs`) when the
-//! diff got an update of its own, so both check a release one way; the
+//! it (Notes): what GitHub says of one, which of its files is for this
+//! computer, and putting it in the place of the running binary. The
 //! `release` feature holds it, since a plugin with no update needs none of
 //! its crates.
 //!
-//! A release is a tag (`v<version>` for Switchboard, `diff-v<version>` for
-//! the diff) with an archive per platform, `<app>-<version>-<target>.tar.gz`,
+//! A release is a tag (`v<version>` for Switchboard, `notes-v<version>` for
+//! Notes) with an archive per platform, `<app>-<version>-<target>.tar.gz`,
 //! its SHA-256 beside it in `<archive>.sha256` and its signature in
 //! `<archive>.sig`, as the release workflows publish them.
 //!
@@ -23,12 +21,6 @@
 //! is a single step: whatever fails before it leaves the old binary exactly
 //! as it was. The running binary goes on running through the rename (the
 //! file it started from stays open until it ends).
-//!
-//! `fetch` reaches GitHub for a program with no HTTPS client of its own (the
-//! diff alone), with the `net` feature: over HTTPS alone, every redirect
-//! included, with plain HTTP only to this computer's own address, where the
-//! tests' stand-ins answer. `switchboard` reaches it through its own client
-//! (src/net.rs), which counts each request in the audit.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -196,7 +188,7 @@ impl Release {
         Release::tagged("", json)
     }
 
-    /// A release whose tag is `prefix` and a version (`diff-v` and `0.2.0`),
+    /// A release whose tag is `prefix` and a version (`notes-v` and `0.2.0`),
     /// from GitHub's JSON for one; `None` for a draft, a pre-release, or
     /// any other tag.
     pub fn tagged(prefix: &str, json: &Value) -> Option<Release> {
@@ -554,140 +546,6 @@ fn spawn_version(binary: &Path, app: &str) -> Result<std::process::Child> {
     }
 }
 
-// ── Reaching GitHub ─────────────────────────────────────────────────────────
-
-/// GitHub's releases and their files, for a program with no HTTPS client of
-/// its own. Without the `net` feature each fails, saying the program was
-/// built without network support, so no caller needs a `cfg` of its own.
-pub mod fetch {
-    use anyhow::{Result, anyhow};
-    use serde_json::Value;
-
-    use super::{REPO, Release, downloadable};
-
-    /// How many releases GitHub is asked for at a time, the most pages of
-    /// the list read, and how many of an app's releases are enough.
-    const PER_PAGE: usize = 30;
-    const PAGES_MOST: usize = 10;
-    const ENOUGH: usize = 10;
-
-    /// The largest file a release may hold.
-    const LARGEST: u64 = 500 * 1024 * 1024;
-
-    /// GitHub's REST API (`SWITCHBOARD_GITHUB_API` moves it, as it does
-    /// every GitHub call of Switchboard's).
-    pub fn api_url() -> String {
-        match std::env::var("SWITCHBOARD_GITHUB_API") {
-            Ok(url) if !url.trim().is_empty() => url.trim().trim_end_matches('/').to_string(),
-            _ => "https://api.github.com".to_string(),
-        }
-    }
-
-    /// The published releases tagged `prefix` and a version, newest first,
-    /// from the list GitHub gives thirty at a time: the repository holds
-    /// other apps' releases too, so the next page is read while fewer than
-    /// enough of these have come and the list goes on. `agent` is the user
-    /// agent, which GitHub refuses a request without.
-    pub fn list(prefix: &str, agent: &str) -> Result<Vec<Release>> {
-        let mut found = Vec::new();
-        for page in 1..=PAGES_MOST {
-            let url = format!(
-                "{}/repos/{REPO}/releases?per_page={PER_PAGE}&page={page}",
-                api_url()
-            );
-            // A later page failing keeps what the pages before found: the
-            // newest releases are on the first.
-            let asked = get(&url, agent, "application/vnd.github+json", 30);
-            let (status, body) = match asked {
-                Ok(answer) => answer,
-                Err(_) if !found.is_empty() => break,
-                Err(e) => return Err(e),
-            };
-            if !(200..300).contains(&status) {
-                if !found.is_empty() {
-                    break;
-                }
-                return Err(anyhow!("GitHub answered {status} for {REPO}'s releases"));
-            }
-            let json: Value = serde_json::from_slice(&body)
-                .map_err(|_| anyhow!("GitHub's list of releases wasn't a list"))?;
-            let listed = json
-                .as_array()
-                .ok_or_else(|| anyhow!("GitHub's list of releases wasn't a list"))?;
-            found.extend(listed.iter().filter_map(|r| Release::tagged(prefix, r)));
-            if found.len() >= ENOUGH || listed.len() < PER_PAGE {
-                break;
-            }
-        }
-        Ok(found)
-    }
-
-    /// A release's file, downloaded whole; an error for anything but a
-    /// success.
-    pub fn file(asset: &super::Asset, agent: &str) -> Result<Vec<u8>> {
-        let (status, bytes) = get(&asset.url, agent, "application/octet-stream", 600)?;
-        if !(200..300).contains(&status) {
-            return Err(anyhow!("GitHub answered {status} for {}", asset.name));
-        }
-        Ok(bytes)
-    }
-
-    /// A GET over HTTPS (plain HTTP only to this computer), a redirect
-    /// followed only to another HTTPS address (GitHub sends a release's
-    /// files from another host): the status and the bytes, refused past
-    /// `LARGEST`.
-    #[cfg(feature = "net")]
-    fn get(url: &str, agent: &str, accept: &str, seconds: u64) -> Result<(u16, Vec<u8>)> {
-        use std::io::Read;
-        use std::time::Duration;
-
-        // Plain HTTP, to this computer alone, only while the API itself
-        // was moved there (a test's stand-in): a release's list never
-        // sends this program to this computer over plain HTTP otherwise.
-        let plain = |u: &str| url::Url::parse(u).is_ok_and(|u| u.scheme() == "http");
-        if !downloadable(url) || (plain(url) && !plain(&api_url())) {
-            return Err(anyhow!(
-                "{url} isn't offered over HTTPS, so it wasn't asked for"
-            ));
-        }
-        let policy = reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() < 10 && attempt.url().scheme() == "https" {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        });
-        let client = reqwest::blocking::Client::builder()
-            .user_agent(agent)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(seconds))
-            .redirect(policy)
-            .build()
-            .map_err(|e| anyhow!("couldn't set up HTTPS: {e}"))?;
-        let response = client
-            .get(url)
-            .header("Accept", accept)
-            .send()
-            .map_err(|e| anyhow!("GitHub couldn't be reached: {e}"))?;
-        let status = response.status().as_u16();
-        let mut bytes = Vec::new();
-        response
-            .take(LARGEST + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| anyhow!("GitHub's answer stopped short: {e}"))?;
-        if bytes.len() as u64 > LARGEST {
-            return Err(anyhow!("{url} is larger than a release's file may be"));
-        }
-        Ok((status, bytes))
-    }
-
-    #[cfg(not(feature = "net"))]
-    fn get(url: &str, _agent: &str, _accept: &str, _seconds: u64) -> Result<(u16, Vec<u8>)> {
-        let _ = (downloadable(url), LARGEST);
-        Err(anyhow!("this program was built without network support"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -798,8 +656,8 @@ mod tests {
             json!({"tag_name": "v0.3.0-rc.1", "prerelease": true}),
             json!({"tag_name": "v0.3.0"}),
             json!({"tag_name": "nightly"}),
-            // A release of the diff alone, which is none of Switchboard's.
-            json!({"tag_name": "diff-v9.0.0"}),
+            // A release of Notes alone, which is none of Switchboard's.
+            json!({"tag_name": "notes-v9.0.0"}),
             json!({"tag_name": "v0.1.0"}),
         ];
         let releases: Vec<Release> = listed.iter().filter_map(Release::from_json).collect();
@@ -812,15 +670,19 @@ mod tests {
 
         // An app's own releases are those with its tag, and none of
         // Switchboard's.
-        let diffs: Vec<Release> = listed
+        let notes: Vec<Release> = listed
             .iter()
-            .filter_map(|r| Release::tagged("diff-v", r))
+            .filter_map(|r| Release::tagged("notes-v", r))
             .collect();
-        assert_eq!(diffs.len(), 1);
-        assert_eq!(diffs[0].version, v("9.0.0"));
-        let name = "switchboard-diff-9.0.0-x86_64-apple-darwin.tar.gz";
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].version, v("9.0.0"));
+        let name = "switchboard-notes-9.0.0-x86_64-apple-darwin.tar.gz";
         assert_eq!(
-            archive_of("switchboard-diff", &diffs[0].version, "x86_64-apple-darwin"),
+            archive_of(
+                "switchboard-notes",
+                &notes[0].version,
+                "x86_64-apple-darwin"
+            ),
             name
         );
     }
@@ -865,15 +727,15 @@ mod tests {
         let archive = archive_of_files(&[
             ("switchboard-0.2.0-x/README", b"read me"),
             ("switchboard-0.2.0-x/switchboard", b"the binary"),
-            ("switchboard-0.2.0-x/switchboard-diff", b"the diff"),
+            ("switchboard-0.2.0-x/switchboard-notes", b"Notes"),
         ]);
         assert_eq!(
             binary_named(&archive, "switchboard").unwrap(),
             b"the binary"
         );
         assert_eq!(
-            binary_named(&archive, "switchboard-diff").unwrap(),
-            b"the diff"
+            binary_named(&archive, "switchboard-notes").unwrap(),
+            b"Notes"
         );
         let empty = archive_of_files(&[("switchboard-0.2.0-x/README", b"read me")]);
         assert!(binary_named(&empty, "switchboard").is_err());

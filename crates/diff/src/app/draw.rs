@@ -105,8 +105,7 @@ impl App {
         if let Some(h) = &mut self.history {
             let cursor = h.app.draw(buf);
             self.out.append(&mut h.app.out);
-            // What the branch's diff has to say (an update's result) shows
-            // over the commit.
+            // What the branch's diff has to say shows over the commit.
             if self.draw_message(buf) {
                 return None;
             }

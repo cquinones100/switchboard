@@ -215,18 +215,12 @@ impl Fake {
         json
     }
 
-    /// A release of the diff alone, `diff-<tag>`, beside the Switchboard
+    /// A release of Notes alone, `notes-<tag>`, beside the Switchboard
     /// release `publish` made (`switchboard`, its JSON): its archive for
-    /// every target holds a `switchboard-diff` that says its version, each
+    /// every target holds a `switchboard-notes` that says its version, each
     /// with its checksum and signature (one of them `wrong`). The list
-    /// holds both, the diff's first, as GitHub lists the newer first, and
-    /// the latest stays Switchboard's.
-    fn publish_diff(&self, tag: &str, switchboard: &Value, wrong: Wrong) -> Value {
-        self.publish_alone("switchboard-diff", "diff-v", tag, switchboard, wrong)
-    }
-
-    /// A release of Notes alone, `notes-<tag>`, as `publish_diff` makes
-    /// the diff's.
+    /// holds both, Notes' first, as GitHub lists the newer first, and the
+    /// latest stays Switchboard's.
     fn publish_notes(&self, tag: &str, switchboard: &Value, wrong: Wrong) -> Value {
         self.publish_alone("switchboard-notes", "notes-v", tag, switchboard, wrong)
     }
@@ -717,19 +711,19 @@ fn the_releases_are_read_with_ghs_token_and_without_it_when_refused_spent_or_off
 }
 
 #[test]
-fn releases_of_the_diff_never_hide_a_newer_switchboard() {
-    // Thirty releases of the diff since Switchboard's newest fill the
+fn releases_of_notes_never_hide_a_newer_switchboard() {
+    // Thirty releases of Notes since Switchboard's newest fill the
     // list's first page: the look reads on to the page that has it.
     let fake = Fake::start();
     let switchboard = fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
-    let diffs: Vec<Value> = (0..30)
-        .map(|n| json!({ "tag_name": format!("diff-v1.0.{n}") }))
+    let notes: Vec<Value> = (0..30)
+        .map(|n| json!({ "tag_name": format!("notes-v1.0.{n}") }))
         .collect();
     let list = Fake::list_path();
     fake.serve(
         &format!("{list}?per_page=30&page=1"),
         200,
-        json!(diffs).to_string(),
+        json!(notes).to_string(),
     );
     // The page it is on holds one before it too, which a tag still finds.
     fake.serve(
@@ -737,7 +731,7 @@ fn releases_of_the_diff_never_hide_a_newer_switchboard() {
         200,
         json!([switchboard, { "tag_name": "v9.9.8" }]).to_string(),
     );
-    let home = TempDir::new("sbu-diffs");
+    let home = TempDir::new("sbu-notes");
     let out = command(&own_copy(home.path()), &fake, home.path())
         .args(["update", "--check"])
         .output()
@@ -882,108 +876,25 @@ fn run_install_in(
 }
 
 #[test]
-fn install_sh_installs_the_diff_alone_from_its_own_release_with_no_setup() {
-    if !(has("curl") || has("wget")) || !(has("sha256sum") || has("shasum")) || !has("ssh-keygen") {
-        eprintln!("skipped: no curl or wget, no sha256sum or shasum, or no ssh-keygen");
-        return;
-    }
+fn install_sh_refuses_diff_and_anything_else_before_asking() {
     let fake = Fake::start();
     let dir = TempDir::new("sbid");
     let stubs = stubbed_platform(dir.path(), "Linux", "x86_64", "");
-    let installed = dir.path().join(".local/bin/switchboard-diff");
-    let diff = |args: &[&str]| run_install_with(&fake, dir.path(), &stubs, args);
-
-    // With no release of the diff yet, it says so and installs nothing,
-    // Switchboard's own release being none of its.
-    let switchboard = fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
-    let out = diff(&["--diff"]);
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("there is no release of switchboard-diff yet"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    // Its archive is checked as Switchboard's is: a signature that isn't
-    // by a release key installs nothing.
-    fake.publish_diff("diff-v0.3.0", &switchboard, Wrong::Signature);
-    let out = diff(&["--diff"]);
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("isn't signed by Switchboard's release key"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(!installed.exists());
-
-    // Its own newest release, whatever Switchboard's version is.
-    let released = fake.publish_diff("diff-v0.3.0", &switchboard, Wrong::Nothing);
-    let out = diff(&["--diff"]);
-    let said = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{said}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        said.contains("Downloading Switchboard's diff 0.3.0"),
-        "{said}"
-    );
-    assert!(said.contains("Installed switchboard-diff 0.3.0"), "{said}");
-    assert!(
-        said.contains("Run it in a repository: switchboard-diff"),
-        "{said}"
-    );
-    assert!(installed.is_file());
-    // The diff alone: Switchboard isn't installed, and no setup is run.
+    fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
+    // The diff isn't distributed on its own: `--diff` is refused with the
+    // usage line, as anything else it isn't given is.
+    for flag in ["--diff", "--nope"] {
+        let out = run_install_with(&fake, dir.path(), &stubs, &[flag]);
+        assert!(!out.status.success());
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            said.contains(&format!("it takes --target or --notes, not \"{flag}\"")),
+            "{said}"
+        );
+    }
+    assert!(fake.http.seen().is_empty(), "GitHub was asked");
+    assert!(!dir.path().join(".local/bin/switchboard-diff").exists());
     assert!(!dir.path().join(".local/bin/switchboard").exists());
-    assert!(!dir.path().join("mark").exists(), "a setup was run");
-
-    // A hundred releases of Switchboard since: the diff's is on the list's
-    // second page, which is read once the first, a full one, has none.
-    std::fs::remove_file(&installed).unwrap();
-    // A release candidate of the diff listed first is not the newest
-    // release: only a plain version is.
-    let mut full: Vec<Value> = (0..99)
-        .map(|n| json!({ "tag_name": format!("v9.9.{n}") }))
-        .collect();
-    full.insert(
-        0,
-        json!({ "tag_name": "diff-v0.4.0-rc.1", "prerelease": true }),
-    );
-    let list = Fake::list_path();
-    fake.serve(
-        &format!("{list}?per_page=100&page=1"),
-        200,
-        json!(full).to_string(),
-    );
-    fake.serve(
-        &format!("{list}?per_page=100&page=2"),
-        200,
-        json!([released]).to_string(),
-    );
-    let out = diff(&["--diff"]);
-    assert!(out.status.success(), "{out:?}");
-    assert!(installed.is_file());
-
-    // Switchboard's install is still the repository's latest release, the
-    // diff's being listed before it or not.
-    let out = run_install(&fake, dir.path(), &stubs);
-    assert!(out.status.success(), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("Installed switchboard 9.9.9 (stub)"),
-        "{out:?}"
-    );
-
-    // Anything else it is given is refused before anything is asked.
-    let out = diff(&["--nope"]);
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("it takes --target, --diff or --notes"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 #[test]
@@ -999,9 +910,8 @@ fn install_sh_installs_notes_alone_from_its_own_release_with_no_setup() {
     let notes = |args: &[&str]| run_install_with(&fake, dir.path(), &stubs, args);
 
     // With no release of Notes yet, it says so and installs nothing: a
-    // release of Switchboard or of the diff is none of its.
+    // release of Switchboard is none of its.
     let switchboard = fake.publish("v9.9.9", &stub("9.9.9"), Wrong::Nothing);
-    fake.publish_diff("diff-v0.3.0", &switchboard, Wrong::Nothing);
     let out = notes(&["--notes"]);
     assert!(!out.status.success());
     assert!(
@@ -1020,7 +930,7 @@ fn install_sh_installs_notes_alone_from_its_own_release_with_no_setup() {
     assert!(!installed.exists());
 
     // Its own newest release, whatever Switchboard's version is.
-    fake.publish_notes("notes-v0.2.0", &switchboard, Wrong::Nothing);
+    let released = fake.publish_notes("notes-v0.2.0", &switchboard, Wrong::Nothing);
     let out = notes(&["--notes"]);
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -1038,11 +948,49 @@ fn install_sh_installs_notes_alone_from_its_own_release_with_no_setup() {
         "{said}"
     );
     assert!(installed.is_file());
-    // Notes alone: neither Switchboard nor the diff is installed, and no
-    // setup is run.
+    // Notes alone: Switchboard isn't installed, and no setup is run.
     assert!(!dir.path().join(".local/bin/switchboard").exists());
-    assert!(!dir.path().join(".local/bin/switchboard-diff").exists());
     assert!(!dir.path().join("mark").exists(), "a setup was run");
+
+    // A hundred releases of Switchboard since: Notes' is on the list's
+    // second page, which is read once the first, a full one, has none.
+    std::fs::remove_file(&installed).unwrap();
+    // A release candidate of Notes listed first is not the newest
+    // release: only a plain version is.
+    let mut full: Vec<Value> = (0..99)
+        .map(|n| json!({ "tag_name": format!("v9.9.{n}") }))
+        .collect();
+    full.insert(
+        0,
+        json!({ "tag_name": "notes-v0.4.0-rc.1", "prerelease": true }),
+    );
+    let list = Fake::list_path();
+    fake.serve(
+        &format!("{list}?per_page=100&page=1"),
+        200,
+        json!(full).to_string(),
+    );
+    fake.serve(
+        &format!("{list}?per_page=100&page=2"),
+        200,
+        json!([released]).to_string(),
+    );
+    let out = notes(&["--notes"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Installed switchboard-notes 0.2.0"),
+        "{out:?}"
+    );
+    assert!(installed.is_file());
+
+    // Switchboard's install is still the repository's latest release, Notes'
+    // being listed before it or not.
+    let out = run_install(&fake, dir.path(), &stubs);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Installed switchboard 9.9.9 (stub)"),
+        "{out:?}"
+    );
 }
 
 #[test]

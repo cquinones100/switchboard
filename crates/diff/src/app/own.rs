@@ -13,8 +13,7 @@
 //! from the one declaration both read (the diff's manifest). Enter, Space
 //! or a click on the chosen row turns it on or off, written to the settings
 //! file at once (`host::write_setting`) and followed at once
-//! (`settings_changed`). Under them, the look for a newer release, and the
-//! release to update to when one is out.
+//! (`settings_changed`).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
@@ -26,13 +25,14 @@ use switchboard_plugin_api::{Scope, Setting};
 use switchboard_ui::draw::{cut, put_line, width, wrap};
 use switchboard_ui::input::{Key, Mouse};
 use switchboard_ui::kit::{self, Surface, Tone, nav};
-use switchboard_ui::when::{self, Said};
 use switchboard_ui::{Menu, MenuOption, Outcome, Overlay, Step};
 
-use super::{Act, App, BUTTONS, Button, Focus, Msg, Options, Telling};
+use super::{Act, App, BUTTONS, Button, Focus, Options, Telling};
 use crate::tell::Teller;
-use crate::update::{self, Newer};
 use crate::{host, settings, util};
+
+/// The program's name, as its header and settings view give it.
+const APP: &str = "switchboard-diff";
 
 /// The widest a description wraps, however wide the screen.
 const TEXT_MAX: usize = 100;
@@ -43,15 +43,6 @@ const TEXT_MAX: usize = 100;
 pub(super) struct View {
     at: usize,
     top: usize,
-}
-
-/// A row of the settings view.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum Row {
-    /// One of the diff's options.
-    Option(Setting),
-    /// The release to update to.
-    Update(Newer),
 }
 
 /// What the menu's options do, in its order.
@@ -139,8 +130,7 @@ impl App {
     }
 
     /// The header, alone: the app's name, the repository and what the
-    /// branch is compared with, and at the right end its version, or, when
-    /// a newer release is out, the dim line that says so.
+    /// branch is compared with, and at the right end its version.
     pub(super) fn draw_header(&self, buf: &mut Buffer) {
         let theme = self.theme();
         let cols = buf.area.width as usize;
@@ -149,14 +139,8 @@ impl App {
             buf[(x, 0)].reset();
             buf[(x, 0)].set_style(fill);
         }
-        let right = match &self.newer {
-            Some(newer) => newer.line(),
-            None => env!("CARGO_PKG_VERSION").to_string(),
-        };
-        let mut left = vec![Span::styled(
-            format!(" {}", update::APP),
-            Tone::Text.bold(&theme),
-        )];
+        let right = env!("CARGO_PKG_VERSION").to_string();
+        let mut left = vec![Span::styled(format!(" {APP}"), Tone::Text.bold(&theme))];
         if let Some(change) = &self.change {
             // The working tree's changes have no base to name.
             let against = if change.working() {
@@ -218,7 +202,6 @@ impl App {
                 let before = self.opts;
                 self.opts = self.opts.read_again();
                 self.settings_changed(before);
-                self.follow_update_check();
                 // The file named as the view opens, not as it draws.
                 self.settings_path = host::settings_file();
                 self.settings_shown = util::tilde(&self.settings_path);
@@ -231,9 +214,8 @@ impl App {
     }
 
     /// The view's rows: the diff's options that are its own alone as in the
-    /// workspace, then the look for a newer release, then the release to
-    /// update to when one is out.
-    pub(super) fn settings_rows(&self) -> Vec<Row> {
+    /// workspace.
+    pub(super) fn settings_rows(&self) -> Vec<Setting> {
         let manifest = crate::manifest();
         let of = |scope: Scope| {
             manifest
@@ -241,23 +223,15 @@ impl App {
                 .iter()
                 .filter(move |s| s.scope == scope)
                 .cloned()
-                .map(Row::Option)
         };
-        let mut rows: Vec<Row> = of(Scope::Both).chain(of(Scope::Alone)).collect();
-        if let Some(newer) = &self.newer {
-            rows.push(Row::Update(newer.clone()));
-        }
-        rows
+        of(Scope::Both).chain(of(Scope::Alone)).collect()
     }
 
     /// How many of the view's options differ from their defaults.
     fn changed_settings(&self) -> usize {
         self.settings_rows()
             .iter()
-            .filter(|row| match row {
-                Row::Option(s) => settings::value(&s.key).is_some_and(|v| v != s.default),
-                Row::Update(_) => false,
-            })
+            .filter(|s| settings::value(&s.key).is_some_and(|v| v != s.default))
             .count()
     }
 
@@ -323,111 +297,36 @@ impl App {
     }
 
     /// Enter on a row: an option turned on or off, kept in the settings
-    /// file and followed at once; the release, installed off the screen's
-    /// chapter.
+    /// file and followed at once.
     fn take_setting(&mut self, at: usize) {
-        match self.settings_rows().get(at) {
-            Some(Row::Option(setting)) => {
-                let on = settings::value(&setting.key).unwrap_or(setting.default.clone())
-                    == Value::Bool(true);
-                // Into the file the view names; one moved since (your files
-                // kept in a repository, turned on meanwhile) is named anew
-                // and the change asked for again.
-                if host::settings_file() != self.settings_path {
-                    host::reread_settings();
-                    self.settings_path = host::settings_file();
-                    self.settings_shown = util::tilde(&self.settings_path);
-                    // The settings read from there are followed at once.
+        let Some(setting) = self.settings_rows().get(at).cloned() else {
+            return;
+        };
+        {
+            let on = settings::value(&setting.key).unwrap_or(setting.default.clone())
+                == Value::Bool(true);
+            // Into the file the view names; one moved since (your files
+            // kept in a repository, turned on meanwhile) is named anew
+            // and the change asked for again.
+            if host::settings_file() != self.settings_path {
+                host::reread_settings();
+                self.settings_path = host::settings_file();
+                self.settings_shown = util::tilde(&self.settings_path);
+                // The settings read from there are followed at once.
+                let before = self.opts;
+                self.opts = self.opts.read_again();
+                self.settings_changed(before);
+                self.say("Your settings are kept elsewhere now: the view shows them from there.");
+                return;
+            }
+            match host::write_setting_at(&self.settings_path, &setting.key, Value::Bool(!on)) {
+                Ok(()) => {
                     let before = self.opts;
                     self.opts = self.opts.read_again();
                     self.settings_changed(before);
-                    self.follow_update_check();
-                    self.say(
-                        "Your settings are kept elsewhere now: the view shows them from there.",
-                    );
-                    return;
                 }
-                match host::write_setting_at(&self.settings_path, &setting.key, Value::Bool(!on)) {
-                    Ok(()) => {
-                        let before = self.opts;
-                        self.opts = self.opts.read_again();
-                        self.settings_changed(before);
-                        // The whole file was read again: the look follows its
-                        // setting as it is now, whichever row changed.
-                        if setting.key == crate::UPDATE_CHECK {
-                            self.newer = None;
-                        }
-                        self.follow_update_check();
-                    }
-                    Err(why) => self.say(why),
-                }
+                Err(why) => self.say(why),
             }
-            Some(Row::Update(newer)) if !self.updating => {
-                self.updating = true;
-                // The release the row names, not one out since.
-                let version = newer.version.clone();
-                self.say(format!("Updating to {} {version}…", update::APP));
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let done = update::update(false, false, Some(&version), &|_| {});
-                    let _ = tx.send(Msg::Updated(done));
-                });
-            }
-            _ => {}
-        }
-    }
-
-    /// The look for a newer release as its setting is now: off, nothing is
-    /// said of one found before; on, with none known, the day's look, from
-    /// what it kept or asked of GitHub.
-    fn follow_update_check(&mut self) {
-        if !update::turned_on() {
-            self.newer = None;
-        } else if !self.installed && update::allowed() {
-            let tx = self.tx.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Newer(update::look(util::now_secs())));
-            });
-        }
-    }
-
-    /// What an update asked for from the view came to, said.
-    pub(super) fn updated(&mut self, outcome: Result<update::Outcome, String>) {
-        self.updating = false;
-        match outcome {
-            Ok(update::Outcome::Installed(version)) => {
-                self.newer = None;
-                // This run is the binary before: it offers nothing more.
-                self.installed = true;
-                self.say(format!(
-                    "Updated to {} {version}.\nIt runs the next time you start it.",
-                    update::APP
-                ));
-            }
-            Ok(update::Outcome::UpToDate | update::Outcome::Replaced) => {
-                self.newer = None;
-                // Updated from elsewhere since this run started: this run
-                // is the binary before, which offers nothing more.
-                let replaced = matches!(outcome, Ok(update::Outcome::Replaced));
-                if replaced || update::installed_version().is_some() {
-                    self.installed = true;
-                    self.say(format!(
-                        "{} was updated since this one started.\nIt runs the next time you start it.",
-                        update::APP
-                    ));
-                } else {
-                    self.say(format!("{} is up to date.", update::APP));
-                }
-            }
-            Ok(update::Outcome::Out(text)) => self.say(text),
-            Ok(update::Outcome::Withdrawn(version)) => {
-                self.newer = None;
-                self.say(format!(
-                    "{} {version} is no longer offered.\nThe next look finds what is.",
-                    update::APP
-                ));
-            }
-            Err(why) => self.say(format!("Couldn't update: {why}")),
         }
     }
 
@@ -486,10 +385,6 @@ impl App {
         let theme = self.theme();
         let dim = Tone::Dim.style(&theme);
         let rows = self.settings_rows();
-        let options = rows
-            .iter()
-            .filter(|r| matches!(r, Row::Option(s) if s.scope == Scope::Both))
-            .count();
         let mut lines: Vec<(Option<usize>, Vec<Span<'static>>)> = Vec::new();
         let text = |t: String, style: Style| vec![Span::raw("  "), Span::styled(t, style)];
         lines.push((None, Vec::new()));
@@ -502,32 +397,23 @@ impl App {
             None,
             text(
                 format!(
-                    "{} {} · {} · {changed}",
-                    update::APP,
+                    "{APP} {} · {} · {changed}",
                     env!("CARGO_PKG_VERSION"),
                     self.settings_shown
                 ),
                 dim,
             ),
         ));
-        if let Some(newer) = &self.newer {
-            lines.push((None, text(newer.line(), dim)));
-        }
         lines.push((None, vec![kit::rule(cols, &theme)]));
         let wide = cols.saturating_sub(6).min(TEXT_MAX);
         for (i, row) in rows.iter().enumerate() {
-            if i == 0 || i == options {
+            if i == 0 {
                 lines.push((None, Vec::new()));
-                let (name, count) = if i == 0 {
-                    ("Options", Some(options))
-                } else {
-                    ("Updates", None)
-                };
                 let mut label = vec![Span::raw(" ")];
                 label.extend(kit::label(
-                    name,
+                    "Options",
                     Tone::Dim,
-                    count,
+                    Some(rows.len()),
                     cols.saturating_sub(2),
                     &theme,
                 ));
@@ -535,63 +421,34 @@ impl App {
             }
             let chosen = i == at;
             let lit = self.hover == Some(Button::Option(i));
-            let (mut left, right, about, under) = match row {
-                Row::Option(s) => {
-                    let value = settings::value(&s.key).unwrap_or(s.default.clone());
-                    let on = value == Value::Bool(true);
-                    let mut left = vec![Span::styled(s.label.clone(), Tone::Text.bold(&theme))];
-                    if value != s.default {
-                        left.push(Span::raw(" "));
-                        left.extend(kit::chip("changed", Tone::Needs, false, &theme));
-                    }
-                    let mut right = vec![Span::styled(format!("{}  ", s.key), dim)];
-                    right.extend(kit::switch_chip(
-                        if on { "on " } else { "off" },
-                        on,
-                        lit,
-                        false,
-                        &theme,
-                    ));
-                    let default = if s.default == Value::Bool(true) {
-                        "on"
-                    } else {
-                        "off"
-                    };
-                    let under = vec![
-                        Span::styled("default ", dim),
-                        Span::styled(default, Tone::Text.style(&theme)),
-                        Span::styled("  ·  Enter: on or off, or back to the default", dim),
-                    ];
-                    (left, right, s.description.clone(), under)
+            let (mut left, right, about, under) = {
+                let s = row;
+                let value = settings::value(&s.key).unwrap_or(s.default.clone());
+                let on = value == Value::Bool(true);
+                let mut left = vec![Span::styled(s.label.clone(), Tone::Text.bold(&theme))];
+                if value != s.default {
+                    left.push(Span::raw(" "));
+                    left.extend(kit::chip("changed", Tone::Needs, false, &theme));
                 }
-                Row::Update(newer) => {
-                    let mut left = vec![
-                        Span::styled(
-                            format!("Update to {}", newer.version),
-                            Tone::Text.bold(&theme),
-                        ),
-                        Span::raw("  "),
-                    ];
-                    left.extend(kit::chip(
-                        &format!("{} is out", newer.version),
-                        Tone::Done,
-                        false,
-                        &theme,
-                    ));
-                    let ago = when::ago(newer.published, util::now_secs(), Said::Ago);
-                    let right = if ago.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![Span::styled(format!("released {ago} "), dim)]
-                    };
-                    let about = format!(
-                        "Runs {} update: downloads {}, checks its signature, and puts it in place of this one",
-                        update::APP,
-                        newer.version
-                    );
-                    let under = vec![Span::styled("Enter: update now", dim)];
-                    (left, right, about, under)
-                }
+                let mut right = vec![Span::styled(format!("{}  ", s.key), dim)];
+                right.extend(kit::switch_chip(
+                    if on { "on " } else { "off" },
+                    on,
+                    lit,
+                    false,
+                    &theme,
+                ));
+                let default = if s.default == Value::Bool(true) {
+                    "on"
+                } else {
+                    "off"
+                };
+                let under = vec![
+                    Span::styled("default ", dim),
+                    Span::styled(default, Tone::Text.style(&theme)),
+                    Span::styled("  ·  Enter: on or off, or back to the default", dim),
+                ];
+                (left, right, s.description.clone(), under)
             };
             let room = cols.saturating_sub(kit::spans_width(&right) + 3);
             left.insert(0, Span::raw(" "));

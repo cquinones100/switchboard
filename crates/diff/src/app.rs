@@ -232,10 +232,6 @@ pub enum Msg {
     Sources(u64, Vec<goto::Source>),
     /// What a commit's diff of the history was told, by its number.
     History(u64, Box<Msg>),
-    /// What the look for a newer release found, alone.
-    Newer(Option<crate::update::Newer>),
-    /// What an update asked for from the settings view came to.
-    Updated(Result<crate::update::Outcome, String>),
 }
 
 /// What a commit's diff asks of the branch's diff it was opened from.
@@ -766,12 +762,6 @@ pub struct App {
     /// The settings view while it is open, and the menu while it is up.
     settings: Option<own::View>,
     menu: Option<own::Open>,
-    /// A release newer than this binary, as the day's look found, and
-    /// whether the view's update is under way.
-    newer: Option<crate::update::Newer>,
-    updating: bool,
-    /// An update was installed in this run, which offers no other.
-    installed: bool,
     /// Whether the terminal draws a button's rounded ends.
     round: bool,
     /// The workspace's tab follows several PRs (`--several`), which puts
@@ -914,9 +904,6 @@ impl App {
             drawing: false,
             settings: None,
             menu: None,
-            newer: None,
-            updating: false,
-            installed: false,
             round: false,
             several: false,
             top_shown: String::new(),
@@ -1031,7 +1018,6 @@ impl App {
                 | Msg::HunksColored(_)
                 | Msg::History(..)
                 | Msg::Heard(_, Heard::Progress(_))
-                | Msg::Newer(_)
         );
         if !same_rows {
             self.selection = None;
@@ -1107,11 +1093,6 @@ impl App {
             }
             Msg::HunksColored(colored) => self.hunks_colored(colored),
             Msg::Sources(reading, sources) => self.take_sources(reading, sources),
-            // One found before the look was turned off is not said.
-            Msg::Newer(newer) => {
-                self.newer = newer.filter(|_| !self.installed && crate::update::turned_on());
-            }
-            Msg::Updated(outcome) => self.updated(outcome),
             Msg::History(id, msg) => {
                 if let Some(h) = self.history.as_mut().filter(|h| h.id == id) {
                     h.app.event(*msg);
@@ -4374,12 +4355,7 @@ pub fn run(
     let mut dirty = true;
     let mut point = false;
     let mut last_tick = Instant::now();
-    // Alone, the look for a newer release, once the diff has drawn.
-    let mut looks = crate::update::allowed();
-    // Looked again each hour while the diff stays open: the day's look
-    // asks GitHub once its answer is a day old, else reads what it kept.
-    let mut looked = Instant::now();
-    let looking = std::sync::Arc::new(AtomicBool::new(false));
+    let mut reread = Instant::now();
     while !ENDED.load(Ordering::Relaxed) {
         while let Ok(msg) = rx.try_recv() {
             app.event(msg);
@@ -4415,35 +4391,17 @@ pub fn run(
                 let _ = out.flush();
             }
         }
-        // The first look once the diff has drawn, then hourly.
-        // The settings read anew each hour first, so one turned off since
-        // (in Switchboard, or by hand) is followed: no look, and nothing
-        // said of one found before.
-        let hour = opts.alone && looked.elapsed() >= Duration::from_secs(3600);
-        if hour && !looks {
-            // The next hour, whatever comes of this one.
-            looked = Instant::now();
+        // Alone, the settings read anew each hour, so one changed since
+        // (by hand) is followed.
+        if opts.alone && reread.elapsed() >= Duration::from_secs(3600) {
+            reread = Instant::now();
             crate::host::reread_settings();
-            // Every setting read anew is followed, not the look's alone.
             let before = app.opts;
             app.opts = app.opts.read_again();
             app.settings_changed(before);
             if app.opts != before {
                 dirty = true;
             }
-            if !crate::update::turned_on() && app.newer.take().is_some() {
-                dirty = true;
-            }
-        }
-        let hour_up = hour && !looks && !app.installed && crate::update::allowed();
-        if ((looks && !dirty) || hour_up) && !looking.swap(true, Ordering::SeqCst) {
-            looks = false;
-            looked = Instant::now();
-            let (tx, looking) = (tx.clone(), looking.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Newer(crate::update::look(util::now_secs())));
-                looking.store(false, Ordering::SeqCst);
-            });
         }
         let act = match event::poll(Duration::from_millis(50)) {
             Ok(true) => match event::read() {
@@ -4477,41 +4435,6 @@ pub fn run(
         let _ = host().command(&["set", "-u", "@resize_keys"]);
     }
     drop(term);
-    // An update started from the settings view is finished, not left half
-    // done: said on the terminal given back, with what came of it.
-    if app.updating {
-        // The terminal is given back, so C-c ends it here: the old binary
-        // stays whole until the new one is renamed over it in one step.
-        println!("Finishing the update of switchboard-diff… (Ctrl-C leaves it as it was)");
-        // The terminal closed (SIGHUP) ends it too, the worker with the
-        // process, before anything is put in the binary's place.
-        while !ENDED.load(Ordering::Relaxed) {
-            let Ok(msg) = rx.recv_timeout(Duration::from_millis(200)) else {
-                continue;
-            };
-            if let Msg::Updated(outcome) = msg {
-                match outcome {
-                    Ok(crate::update::Outcome::Installed(version)) => {
-                        println!("Updated to switchboard-diff {version}.");
-                    }
-                    Ok(crate::update::Outcome::UpToDate) => {
-                        println!("switchboard-diff is up to date.");
-                    }
-                    Ok(crate::update::Outcome::Withdrawn(version)) => {
-                        println!("switchboard-diff {version} is no longer offered.");
-                    }
-                    Ok(crate::update::Outcome::Replaced) => {
-                        println!(
-                            "switchboard-diff was replaced since this one started; nothing was changed."
-                        );
-                    }
-                    Ok(crate::update::Outcome::Out(text)) => println!("{text}"),
-                    Err(why) => eprintln!("switchboard-diff update: {why}"),
-                }
-                break;
-            }
-        }
-    }
     ExitCode::SUCCESS
 }
 
@@ -5004,22 +4927,21 @@ mod tests {
         let shown = screen(&mut app);
         let text = shown.join("\n");
         // The header stays, the view under it: the diff's own options as
-        // its manifest names them, the file they are kept in, and the look
-        // for a newer release.
+        // its manifest names them, and the file they are kept in, with no
+        // Updates group.
         assert!(shown[0].starts_with(" switchboard-diff"), "{:?}", shown[0]);
         assert!(text.contains("  Settings"), "{text}");
         assert!(text.contains("settings.json · none changed"), "{text}");
-        for (label, key) in [
-            ("Diff told as a story", "diff_story"),
-            ("Check for a newer switchboard-diff", "diff_update_check"),
-        ] {
-            let row = shown.iter().find(|l| l.contains(label)).unwrap();
-            assert!(row.contains(key) && row.contains(" on"), "{row:?}");
-        }
+        let row = shown
+            .iter()
+            .find(|l| l.contains("Diff told as a story"))
+            .unwrap();
+        assert!(row.contains("diff_story") && row.contains(" on"), "{row:?}");
         assert!(
-            text.contains("OPTIONS") && text.contains("UPDATES"),
+            text.contains("OPTIONS") && !text.contains("UPDATES"),
             "{text}"
         );
+        assert!(!text.contains("diff_update_check"), "{text}");
         // What only the workspace has a use for is none of its rows, and
         // Ask, removed, is no row at all.
         assert!(!text.contains("diff_beside_share"));
@@ -5042,7 +4964,7 @@ mod tests {
 
         // Tab and Shift-Tab reach each row, coming round.
         app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        assert!(screen(&mut app).join("\n").contains("▌ Check for a newer"));
+        assert!(screen(&mut app).join("\n").contains("▌ Diff side by side"));
         app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         // j and k move through the rows; Esc goes back to the diff.
         press(&mut app, "j");
@@ -5059,24 +4981,10 @@ mod tests {
         app.key(alt_m());
         assert!(!app.in_settings());
 
-        // A newer release shows at the header's right end and as a row.
-        app.event(Msg::Newer(Some(crate::update::Newer {
-            version: "9.9.0".into(),
-            published: None,
-        })));
-        let shown = screen(&mut app);
-        assert!(
-            shown[0].ends_with("9.9.0 is out · switchboard-diff update"),
-            "{:?}",
-            shown[0]
-        );
-        app.key(alt_m());
-        let text = screen(&mut app).join("\n");
-        assert!(text.contains("Update to 9.9.0"), "{text}");
-        assert!(text.contains("Runs switchboard-diff update"), "{text}");
-
         // A button pressed over the view goes back to the diff: Close only
         // closes the view, and the diff stays open.
+        app.key(alt_m());
+        screen(&mut app);
         let close = Button::Bar(BUTTONS.len() - 1);
         assert_eq!(click_on(&mut app, close), Act::Redraw);
         assert!(!app.in_settings());
