@@ -7300,14 +7300,8 @@ mod tests {
         let table = at("count_signups");
         assert!(lines[table].starts_with("│ ") && lines[table].ends_with(" │"));
         // No box inside another: one top edge open at a time.
-        let mut open = false;
-        for line in &lines {
-            if line.starts_with('╭') {
-                assert!(!open, "a box in a box: {lines:#?}");
-                open = true;
-            } else if line.starts_with('╰') {
-                open = false;
-            }
+        for line in lines.iter().filter(|l| l.starts_with('│')) {
+            assert!(!line[3..].contains('╭'), "a box in a box: {lines:#?}");
         }
     }
 

@@ -170,6 +170,13 @@ pub(super) struct Row {
     /// Inside a box, this many columns in from each side: what is copied
     /// leaves the sides and the padding out.
     frame: Option<usize>,
+    /// A box's top or bottom edge, which a copy leaves out.
+    edge: bool,
+}
+
+/// `row` as a box's edge.
+fn edge_of(row: Row) -> Row {
+    Row { edge: true, ..row }
 }
 
 impl Row {
@@ -1394,6 +1401,7 @@ impl App {
             code: None,
             pins: Vec::new(),
             frame: None,
+            edge: false,
         };
         let case = &story.case;
         let title = if case.title.is_empty() {
@@ -1458,7 +1466,7 @@ impl App {
             |rows: &mut Vec<Row>, frame: kit::SectionBox, lines: Vec<Vec<Span<'static>>>| {
                 rows.push(plain(Vec::new()));
                 let edge = rows.len();
-                rows.push(plain(frame.top.clone()));
+                rows.push(edge_of(plain(frame.top.clone())));
                 for line in lines {
                     let at = rows.len();
                     rows.push(Row {
@@ -1467,7 +1475,7 @@ impl App {
                         ..plain(frame.row(line, 1))
                     });
                 }
-                rows.push(plain(frame.bottom.clone()));
+                rows.push(edge_of(plain(frame.bottom.clone())));
             };
         let bar = |rows: &mut Vec<Row>, title: &str, right: Vec<Span<'static>>| {
             rows.push(plain(Vec::new()));
@@ -1645,6 +1653,7 @@ impl App {
             code: None,
             pins: Vec::new(),
             frame: None,
+            edge: false,
         };
         // Each row's pins by how far above it they are.
         let pinned = |row: Row, at: usize, pins: &[usize]| Row {
@@ -1721,12 +1730,7 @@ impl App {
             labeled(label, style, text, text_tone)
         })
         .collect();
-        let schema = if chapter.schema.is_empty() {
-            Vec::new()
-        } else {
-            let made = crate::schema::added(story.chapters.iter().map(|c| c.schema.as_slice()));
-            super::schema::schema_rows(&chapter.schema, &made, room, theme)
-        };
+        let schema = super::schema::schema_rows(&chapter.schema, room, theme);
         let schema_count = super::schema::schema_count(&chapter.schema, theme);
         for (title, right, lines) in [
             ("Claim · How · Why", Vec::new(), told),
@@ -1739,7 +1743,7 @@ impl App {
             let frame = kit::section_box(cols, title, Vec::new(), right, theme);
             rows.push(plain(Vec::new()));
             let edge = rows.len();
-            rows.push(plain(frame.top.clone()));
+            rows.push(edge_of(plain(frame.top.clone())));
             for line in lines {
                 let at = rows.len();
                 let row = Row {
@@ -1748,7 +1752,21 @@ impl App {
                 };
                 rows.push(pinned(row, at, &[edge]));
             }
-            rows.push(plain(frame.bottom.clone()));
+            rows.push(edge_of(plain(frame.bottom.clone())));
+        }
+        // The schema's references under a bar of their own, outside its
+        // box, since their figure draws boxes of its own.
+        let made = crate::schema::added(story.chapters.iter().map(|c| c.schema.as_slice()));
+        let references = super::schema::references_rows(&chapter.schema, &made, cols, theme);
+        if !references.is_empty() {
+            rows.push(plain(Vec::new()));
+            rows.push(plain(kit::header_bar(
+                cols,
+                vec![Span::styled("References", Tone::Text.bold(theme))],
+                Vec::new(),
+                theme,
+            )));
+            rows.extend(references.into_iter().map(plain));
         }
         let (removed, _, added, _) = self.palette();
         // Each file with its hunks, in the order hunks_of reads them; a
@@ -1806,7 +1824,7 @@ impl App {
                 };
                 let (a, d) = entry.map_or((0, 0), |e| (e.additions, e.deletions));
                 let edge = rows.len();
-                rows.push(pinned(plain(frame.top.clone()), edge, &[bar]));
+                rows.push(pinned(edge_of(plain(frame.top.clone())), edge, &[bar]));
                 let head = rows.len();
                 rows.push(pinned(
                     Row {
@@ -1814,6 +1832,7 @@ impl App {
                             path: path.to_string(),
                             run,
                         },
+                        frame: Some(0),
                         ..plain(frame.row(
                             kit::header_bar(
                                 inner,
@@ -2007,7 +2026,7 @@ impl App {
                     }
                 }
                 let at = rows.len();
-                rows.push(pinned(plain(frame.bottom.clone()), at, &[bar]));
+                rows.push(pinned(edge_of(plain(frame.bottom.clone())), at, &[bar]));
             }
         }
         rows.push(plain(Vec::new()));
@@ -2148,9 +2167,9 @@ impl App {
             .iter()
             .skip(from.min(cur))
             .take(from.abs_diff(cur) + 1)
-            .map(Row::copied)
             // A box's edges say nothing of their own.
-            .filter(|t| !(t.contains('─') && t.chars().all(|c| "╭╮╰╯─│ ".contains(c))))
+            .filter(|r| !r.edge)
+            .map(Row::copied)
             .collect();
         let n = text.len();
         self.clip(&text.join("\n"));
