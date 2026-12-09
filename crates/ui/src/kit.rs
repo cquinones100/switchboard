@@ -1189,7 +1189,7 @@ pub fn comment(
     }
 }
 
-/// A part of a page set apart in a box of its own (boards 215 and 217):
+/// A part of a page set apart in a box of its own (boards 217 and 219):
 /// its edges `cols` wide, its title bold on the top edge at the left and
 /// its count at the edge's right, for the caller to put the part's lines
 /// between `side`s with `row`. A box never holds another.
@@ -1278,7 +1278,7 @@ pub fn section_box(
 }
 
 /// A header bar `cols` wide, as a section of the page that holds boxes of
-/// its own is headed (boards 214 and 217): the Panel surface across it,
+/// its own is headed (boards 216 and 219): the Panel surface across it,
 /// `title` bold at the left and `right` (its count) at the right, a space
 /// in from each end.
 pub fn header_bar(

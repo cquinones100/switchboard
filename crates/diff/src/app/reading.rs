@@ -2,12 +2,12 @@
 //! diff's case and its chapters, read down one column, with the outline
 //! at the left where the Diff view's file list is.
 //!
-//! The column opens on the case (board 218: the change in a sentence and
+//! The column opens on the case (board 220: the change in a sentence and
 //! its size on a header bar, then the problem, Before and After for the
 //! person using it, the example, the plan and the Decision: Why, Instead
 //! of what and what to Watch), the plan drawn as one figure where the
 //! change has a flow (plan.rs) and its chapters numbered where not. Then
-//! each chapter, outside in (boards 215, 217 and 214): its number and
+//! each chapter, outside in (boards 217, 219 and 216): its number and
 //! title on a header bar with its count at the right, the strip of the
 //! chapters with this one lit (with the figure), its claim, How and Why,
 //! its Decision and its schema (schema.rs) each in a box of its own, then
@@ -1419,7 +1419,7 @@ impl App {
         rows
     }
 
-    /// The case, as boards 204 and 218 draw it: its title on a header bar
+    /// The case, as boards 204 and 220 draw it: its title on a header bar
     /// with the whole change counted at the right, what it is against and
     /// what was left out under it, then each of its parts that has
     /// something in it, a blank row apart: the problem, the example and
@@ -1670,7 +1670,7 @@ impl App {
         rows
     }
 
-    /// Chapter `n` as a section of the column, as boards 215, 217 and 214
+    /// Chapter `n` as a section of the column, as boards 217, 219 and 216
     /// draw it: its number and title on a header bar with its count at
     /// the right, the strip (with the figure), then each of its parts that
     /// has something in it in a box of its own, a blank row apart (its
@@ -1763,7 +1763,7 @@ impl App {
             told.push(Vec::new());
         }
         told.extend(reasons);
-        let decided: Vec<Vec<Span<'static>>> = [
+        let mut decided: Vec<(Vec<Span<'static>>, Does)> = [
             ("Decided", &chapter.decided, Tone::Done),
             ("Instead", &chapter.instead, Tone::Dim),
             ("Watch", &chapter.watch, Tone::Needs),
@@ -1777,13 +1777,54 @@ impl App {
             };
             labeled(label, style, text, text_tone)
         })
+        .map(|line| (line, Does::Nothing))
         .collect();
+        // The habits the look found in it, under the watch line in the same
+        // box, each place a line of its own that Enter, a click and Tab
+        // reach, opening that file at that line (board 213).
+        for finding in story.habits.of(n) {
+            let says = Span::styled(finding.habit.label().to_string(), Tone::Needs.bold(theme));
+            for spans in labeled("", Style::new(), &finding.says, Tone::Text)
+                .into_iter()
+                .enumerate()
+                .map(|(i, mut spans)| {
+                    if i == 0 {
+                        spans[0] = Span::styled(format!("{:<9}", says.content), says.style);
+                    }
+                    spans
+                })
+            {
+                decided.push((spans, Does::Nothing));
+            }
+            for place in &finding.places {
+                let spans = vec![
+                    Span::raw(" ".repeat(9)),
+                    Span::styled("↗ ", Tone::Accent.style(theme)),
+                    Span::styled(
+                        format!("{}:{}", place.path, place.line),
+                        Tone::Accent.bold(theme),
+                    ),
+                    Span::styled(format!("   {}", place.code), Tone::Faint.style(theme)),
+                ];
+                let does = Does::Open {
+                    path: place.path.clone(),
+                    line: place.line,
+                };
+                decided.push((spans, does));
+            }
+        }
+        let plainly = |lines: Vec<Vec<Span<'static>>>| {
+            lines
+                .into_iter()
+                .map(|line| (line, Does::Nothing))
+                .collect::<Vec<_>>()
+        };
         let schema = super::schema::schema_rows(&chapter.schema, room, theme);
         let schema_count = super::schema::schema_count(&chapter.schema, theme);
         for (title, right, lines) in [
-            ("Claim · How · Why", Vec::new(), told),
+            ("Claim · How · Why", Vec::new(), plainly(told)),
             ("Decision", Vec::new(), decided),
-            ("Schema", schema_count, schema),
+            ("Schema", schema_count, plainly(schema)),
         ] {
             if lines.is_empty() {
                 continue;
@@ -1792,10 +1833,11 @@ impl App {
             rows.push(plain(Vec::new()));
             let edge = rows.len();
             rows.push(edge_of(plain(frame.top.clone())));
-            for line in lines {
+            for (line, does) in lines {
                 let at = rows.len();
                 let row = Row {
                     frame: Some(1),
+                    does,
                     ..plain(frame.row(line, 1))
                 };
                 rows.push(pinned(row, at, &[edge]));

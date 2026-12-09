@@ -310,8 +310,8 @@ const lines = (x0, w, y, from, rows) => { let n = from; for (const [m, s] of row
 const fileHead = (x0, y, w, path, a, d, status, bg) => { if (bg) fill(x0, y, w, 1, bg); T(x0 + 1, y, [path, 't', 'b', bg], ['   +' + a, 'g', '', bg], [' −' + d, 'r', '', bg]); R(x0 + w - 2, y, status, 'd', '', bg); };
 
 // The chosen mix, scrolled to where the schema ends and the files begin: Decided, Instead and Watch and the schema each
-// in a full box as board 215 draws them, the box's top edge pinned to the column's top while it scrolls; the files under
-// a header bar as board 214 draws them, each file's hunks in a rounded border of their own, so no box holds another.
+// in a full box as board 217 draws them, the box's top edge pinned to the column's top while it scrolls; the files under
+// a header bar as board 216 draws them, each file's hunks in a rounded border of their own, so no box holds another.
 const W2 = RX - X + 1;
 put(X, 7, '╭', 'L'); hl(X + 1, 7, W2 - 2, 'L'); put(X + W2 - 1, 7, '╮', 'L');
 T(X + 2, 7, [' Schema ', 't', 'b']); T(RX - 52, 7, [' 4 tables changed', 'd'], ['  ·  ', 'f'], ['1 column with no reason given ', 'y']);

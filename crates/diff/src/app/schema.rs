@@ -1,5 +1,5 @@
 //! A chapter's Schema box in the Story view, as boards 208 to 210 draw
-//! its tables and boards 215 and 217 its box (the box itself is
+//! its tables and boards 217 and 219 its box (the box itself is
 //! reading.rs's, its count on the top edge from `schema_count`), before
 //! the chapter's files: a table per entity, headed with its
 //! name and whether the change adds, changes or drops it, each column with
@@ -60,7 +60,7 @@ fn padded(text: &str, w: usize) -> String {
     format!("{out}…{}", " ".repeat(w.saturating_sub(width(&out) + 1)))
 }
 
-/// What the Schema box's top edge counts (boards 215 and 217): the tables
+/// What the Schema box's top edge counts (boards 217 and 219): the tables
 /// the chapter changes, and the columns it gives no reason for in the
 /// needs-you tone.
 pub(super) fn schema_count(entities: &[Entity], theme: &Theme) -> Vec<Span<'static>> {
