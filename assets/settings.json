@@ -387,8 +387,8 @@
   {
     "key": "slack_mark_read",
     "category": "Mission control: Slack",
-    "label": "Mark what you open read in Slack",
-    "description": "With a Slack sign-in of your own (switchboard setup slack-user), a message whose thread you open in the Slack view (Enter on it, or its thread shown for two seconds) is marked read in Slack up to it, unless you have read further there. Off, as it is by default since it changes what Slack shows you as unread, opening a message marks it seen only here",
+    "label": "Mark what you open or dismiss read in Slack",
+    "description": "With a Slack sign-in of your own (switchboard setup slack-user), a message whose thread you open in the Slack view (Enter on it, or its thread shown for two seconds), or that you dismiss there, is marked read in Slack up to it, unless you have read further there. Off, as it is by default since it changes what Slack shows you as unread, opening or dismissing a message acts only here",
     "default": false
   },
   {

@@ -913,8 +913,14 @@ impl Day {
     }
 
     /// Dismisses Slack messages (items of the Slack view) until their
-    /// threads get something newer: one, or every one shown.
+    /// threads get something newer: one, or every one shown. Each
+    /// conversation among them is marked read in Slack up to its newest
+    /// one dismissed, as `slack_mark_read` says; a reminder has no read
+    /// mark.
     pub fn slack_dismiss(&mut self, ctx: &mut dyn Ctx, items: &[Item]) {
+        for (channel, ts) in super::slack_view::newest_by_channel(items) {
+            self.slack_mark_read(ctx, &channel, &ts);
+        }
         let dirs = Dirs::here();
         let refs: Vec<slack::Ref> = items
             .iter()
