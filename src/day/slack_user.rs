@@ -479,8 +479,12 @@ async fn complete_with(client: &Client, id: &str) -> Result<(), String> {
 
 /// Marks conversation `channel` read in Slack up to message `ts`, unless
 /// you have read that far there already; whether it moved the mark. Tried
-/// once more when it fails.
+/// once more when it fails. One mark at a time, so a mark for an older
+/// message (opened, then every message dismissed) never reads how far
+/// Slack has it read before a newer one is made, and moves it back.
 pub async fn mark_read(channel: &str, ts: &str) -> Result<bool, String> {
+    static MARKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = MARKING.lock().await;
     mark_read_with(&stored().await?, channel, ts).await
 }
 
