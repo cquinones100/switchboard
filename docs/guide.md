@@ -1128,7 +1128,7 @@ While the model reads, the diff waits under a cover, blank for its first moment 
 
 ### The Story view: the case, then one chapter at a time
 
-The diff has two views, as board 204 draws them: Story and Diff when a story is told, else Diff alone. `m` or a right click opens a menu of the two with Tell it again (`/` searches it), and with easy mode on a Story / Diff switch leads the row of buttons. The diff opens in the view used last, the Story view the first time a story is told.
+The diff has two views, as board 204 draws them: Story and Diff when a story is told, else Diff alone. `m` or a right click opens a menu of the two with Tell it again (`/` searches it), and with easy mode on a Story / Diff switch leads the row of buttons. The diff opens in the view used last, the Story view the first time a story is told. `Esc` goes back one level and never closes the diff: from a side of the Diff view to the file list, from the list to the Story view at the outline entry the story gives the chosen file (a generated file's own, else the first chapter holding one of its changes, else the chapter naming it, staged and unstaged rows apart; the top of the outline otherwise, a kept filter that matches no file included), and from the column to the outline, where it does nothing. The Story switch and menu option, from the Diff view with a file chosen, go to the same entry. With no story, `Esc` in the file list does nothing; `q` closes the diff.
 
 The Story view has an outline where the file list is: The case, then OUTSIDE IN, the chapters told numbered in the order the case reads them, each with its count of files and lines; THE REST, Also changed and Tests; and LEFT OUT, each generated file with why (lockfile, named, marked), counted apart. Every change of the diff that isn't generated is in exactly one chapter: a test's change in Tests (every change of a file of tests among them), one no chapter explains in Also changed. A file is counted in the chapter holding most of its changed lines, the earlier on a tie, so the chapters' counts add up to the size over the case.
 
@@ -1203,7 +1203,7 @@ The keys depend on where the cursor is: in the file list, or in the diff on its 
 | `m` | The diff's menu: its settings, then what the row of buttons does | |
 | `Shift-F10` | The diff's menu | The diff's menu |
 | `v` `V` | Select files from the cursor, for `y`; again to stop | Select lines from the cursor, for `y`, `yp` and `yl`; again to stop |
-| `Esc` | End a selection, else close the diff | End a selection, else back to the list |
+| `Esc` | End a selection, else the Story view at the chosen file's chapter (nothing with no story; in a commit, back to the whole branch) | End a selection, else back to the list |
 
 These work wherever the cursor is:
 
@@ -1231,7 +1231,7 @@ These work wherever the cursor is:
 | `q`, `Ctrl-c` | Close the diff |
 | A number | Repeats the move that follows (`5j`) |
 
-Under the cover, `Esc` or `q` shows the diff and `t` switches between the chapters and the model's answer. While the change is still being read, `q` or `Esc` closes the diff, and when it can't be read, any key does. A message box in the diff ("Copied …") closes on the next key or click, which goes on to do what it does (`Esc` only closes it), or by itself after five seconds.
+Under the cover, `Esc` or `q` shows the diff and `t` switches between the chapters and the model's answer. While the change is still being read, `q` closes the diff (`Esc` does nothing there, nor while a refreshed story is told, but goes back to the branch from a commit being read), and when it can't be read, any key does. A message box in the diff ("Copied …") closes on the next key or click, which goes on to do what it does (`Esc` only closes it), or by itself after five seconds.
 
 ### The diff by hand
 
