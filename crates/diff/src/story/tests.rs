@@ -262,6 +262,28 @@ fn the_answer_becomes_the_case_the_chapters_the_plan_and_the_tests() {
 }
 
 #[test]
+fn a_long_sentence_is_kept_whole_and_only_a_runaway_line_or_a_long_title_is_cut() {
+    let sentence = |n: usize| format!("{}.", "word ".repeat(n / 5).trim_end());
+    let long = sentence(350);
+    let runaway = sentence(700);
+    let mut a = answer();
+    a["chapters"][0]["how"] = json!(long);
+    a["chapters"][0]["why"] = json!(long);
+    a["watch"] = json!(long);
+    a["chapters"][0]["claim"] = json!(runaway);
+    a["title"] = json!(sentence(300));
+    let story = parsed(a);
+    let chapter = &story.chapters[0];
+    assert_eq!(chapter.how, long, "a 350-character how shows whole");
+    assert_eq!(chapter.why, long);
+    assert_eq!(story.case.watch, long);
+    assert!(chapter.claim.ends_with("word…"), "cut at a word");
+    assert!(chapter.claim.chars().count() <= LINE_CHARS + 1);
+    assert!(story.case.title.ends_with("word…"));
+    assert!(story.case.title.chars().count() <= TITLE_CHARS + 1);
+}
+
+#[test]
 fn an_example_whose_test_is_not_in_a_changed_test_hunk_is_dropped() {
     let mut a = answer();
     a["example"]["test"] = json!("draws Other first");
