@@ -27,7 +27,9 @@
 //! first, since `conversations.mark` sets the mark wherever it is told,
 //! backward too, which would turn what you read in Slack unread again.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -479,8 +481,20 @@ async fn complete_with(client: &Client, id: &str) -> Result<(), String> {
 
 /// Marks conversation `channel` read in Slack up to message `ts`, unless
 /// you have read that far there already; whether it moved the mark. Tried
-/// once more when it fails.
+/// once more when it fails. One mark at a time in each conversation, so a
+/// mark for an older message (opened, then every message dismissed) never
+/// reads how far Slack has it read before a newer one is made, and moves
+/// it back; another conversation's marks go on meanwhile.
 pub async fn mark_read(channel: &str, ts: &str) -> Result<bool, String> {
+    type Marking = std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
+    static MARKING: std::sync::LazyLock<Marking> = std::sync::LazyLock::new(Default::default);
+    let conversation = MARKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(channel.to_string())
+        .or_default()
+        .clone();
+    let _one_at_a_time = conversation.lock().await;
     mark_read_with(&stored().await?, channel, ts).await
 }
 

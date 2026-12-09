@@ -4841,7 +4841,7 @@ fn your_slack_reminders_are_listed_and_marked_complete_after_a_yes() {
 }
 
 // Enter on a message in the Slack view marks its conversation read in
-// Slack up to it, only with "Mark what you open read in Slack" on, and
+// Slack up to it, only with "Mark what you open or dismiss read in Slack" on, and
 // only past where Slack has it read.
 #[test]
 fn opening_a_slack_message_marks_it_read_in_slack_only_with_the_setting_on() {
@@ -4918,6 +4918,106 @@ fn opening_a_slack_message_marks_it_read_in_slack_only_with_the_setting_on() {
     let asked = slack.seen();
     assert_eq!(asked[0].target, "/api/conversations.info?channel=D1");
     assert_eq!(asked[1].json(), json!({ "channel": "D1", "ts": ts }));
+}
+
+// "Dismiss every message shown" marks each conversation read in Slack up
+// to its own newest message dismissed, one mark each, only with "Mark what
+// you open or dismiss read in Slack" on, and none for a conversation Slack
+// has read past it.
+#[test]
+fn dismissing_slack_messages_marks_each_conversation_read_in_slack_with_the_setting_on() {
+    dismiss_every_slack_message_shown(true);
+}
+
+#[test]
+fn dismissing_slack_messages_marks_nothing_in_slack_with_the_setting_off() {
+    dismiss_every_slack_message_shown(false);
+}
+
+fn dismiss_every_slack_message_shown(mark: bool) {
+    let secs = switchboard::util::now_ms() / 1000;
+    let ts = |ago: i64| format!("{}.000100", secs - ago);
+    let (older, newer, other, read) = (ts(400), ts(300), ts(200), ts(100));
+    let read_past = format!("{}.000100", secs + 100);
+    let slack_settings = json!({ "view_slack": true, "slack_threads": false,
+        "slack_mark_read": mark, "photos": false });
+    let (slack, server) = slack_signed_in(
+        move |request| {
+            let body = match request.path() {
+                "/api/conversations.info" => {
+                    let last_read = if request.target.ends_with("=C3") {
+                        read_past.as_str()
+                    } else {
+                        "1.000000"
+                    };
+                    json!({ "ok": true, "channel": { "last_read": last_read } })
+                }
+                "/api/conversations.mark" => json!({ "ok": true }),
+                _ => return None,
+            };
+            Some(common::http::Reply::json(200, body))
+        },
+        true,
+        slack_settings,
+    );
+    let message = |channel: &str, text: &str, ts: &str| {
+        json!({ "kind": "mention", "channel": channel, "where": "#dev", "from": "Bo", "user": "UBo",
+            "text": text, "ts": ts })
+    };
+    std::fs::write(
+        server.state.join("slack.json"),
+        json!({ "checked": secs * 1000, "items": [
+            message("C1", "the older words", &older),
+            message("C1", "the newer words", &newer),
+            message("C2", "the other words", &other),
+            message("C3", "the words read", &read),
+        ] })
+        .to_string(),
+    )
+    .unwrap();
+    let mut client = server.attach(204, 40);
+    client.wait_text("$");
+    open(&mut client);
+    client.type_text("vslack\r");
+    client.wait_text("the words read");
+    client.type_text("m");
+    pick(&mut client, "Dismiss every message shown");
+    client.wait_text("Dismissed.");
+    let marks = || {
+        let mut marks: Vec<Value> = slack
+            .seen()
+            .iter()
+            .filter(|r| r.path() == "/api/conversations.mark")
+            .map(|r| r.json())
+            .collect();
+        marks.sort_by_key(|m| m["channel"].to_string());
+        marks
+    };
+    if mark {
+        let deadline = common::deadline(Duration::from_secs(15));
+        while marks().len() < 2 {
+            assert!(
+                Instant::now() < deadline,
+                "asked: {:?}",
+                slack_calls(&slack)
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    std::thread::sleep(Duration::from_millis(500) * common::patience());
+    if mark {
+        assert_eq!(
+            marks(),
+            [
+                json!({ "channel": "C1", "ts": newer }),
+                json!({ "channel": "C2", "ts": other }),
+            ],
+            "asked: {:?}",
+            slack_calls(&slack)
+        );
+    } else {
+        assert_eq!(slack_calls(&slack), Vec::<String>::new());
+    }
 }
 
 // With no Slack sign-in of your own, the Slack view says how to make one

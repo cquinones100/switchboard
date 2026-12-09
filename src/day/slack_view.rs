@@ -1007,7 +1007,7 @@ impl Server {
 
 /// Each channel's newest message among `messages`, in the order the
 /// channels first appear.
-fn newest_by_channel(messages: &[Item]) -> Vec<(String, String)> {
+pub(crate) fn newest_by_channel(messages: &[Item]) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for item in messages {
         let Some(m) = item.data.get("message") else {

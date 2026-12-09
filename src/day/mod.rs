@@ -21,7 +21,7 @@
 //!   or sent at once, asked first.
 //! - `slack_thread`: the chosen message's thread and its pictures.
 //! - `slack_user`: Slack with your own token, for your reminders and for
-//!   marking what you open read in Slack.
+//!   marking what you open or dismiss read in Slack.
 //! - `slack_live`: the Slack view's messages as they're posted, over
 //!   Socket Mode with an app-level token of your own.
 //! - `slack_api`: the Slack view's reads (the look, threads, files, the

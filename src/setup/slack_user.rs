@@ -115,7 +115,8 @@ pub fn main() -> ExitCode {
     println!("Signed in to {place}.\n");
     println!("Your reminders that are due show in mission control's Slack view within two");
     println!("minutes (Settings' \"Slack reminders in the Slack view\"). To mark what you open");
-    println!("there read in Slack, turn on Settings' \"Mark what you open read in Slack\".");
+    println!("or dismiss there read in Slack, turn on Settings' \"Mark what you open or dismiss");
+    println!("read in Slack\".");
     if who.live {
         println!("New messages reach the view as they're posted (Settings' \"Take Slack");
         println!("messages as they're posted\").");

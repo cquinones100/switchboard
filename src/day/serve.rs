@@ -534,9 +534,12 @@ impl Day {
                     if moved {
                         log(&dirs.state, &format!("slack: marked {channel} read"));
                     }
-                    let of_channel = format!("{channel}:");
-                    self.slack_mark_failed
-                        .retain(|key, _| !key.starts_with(&of_channel));
+                    // Slack has it read up to `ts`: a failure past it stands.
+                    let read_to = ts.parse::<f64>().unwrap_or(0.0);
+                    self.slack_mark_failed.retain(|key, _| {
+                        key.strip_prefix(&format!("{channel}:"))
+                            .is_none_or(|t| t.parse::<f64>().unwrap_or(0.0) > read_to)
+                    });
                 }
                 Err(why) => {
                     log(&dirs.state, &format!("slack: marking {channel}: {why}"));
@@ -913,8 +916,15 @@ impl Day {
     }
 
     /// Dismisses Slack messages (items of the Slack view) until their
-    /// threads get something newer: one, or every one shown.
+    /// threads get something newer: one, or every one shown, each
+    /// conversation marked read in Slack up to its newest one, as
+    /// `slack_mark_read` says, even just after opening marked it (that
+    /// mark may yet fail, with the row gone).
     pub fn slack_dismiss(&mut self, ctx: &mut dyn Ctx, items: &[Item]) {
+        for (channel, ts) in super::slack_view::newest_by_channel(items) {
+            self.slack_marked.remove(&channel);
+            self.slack_mark_read(ctx, &channel, &ts);
+        }
         let dirs = Dirs::here();
         let refs: Vec<slack::Ref> = items
             .iter()
