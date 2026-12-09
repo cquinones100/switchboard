@@ -520,10 +520,14 @@ pub mod ask {
         /// What the cursor is on in the plugin's pane, as a reference for
         /// the tab's Claude (`Here`), which the workspace keeps on the pane
         /// for `M-c` to paste; `None` when it is on nothing it can name.
-        /// Kept without waiting on the workspace, but for `None`, which is
-        /// waited on so it lands before the plugin gives its pane back.
+        /// Kept without waiting on the workspace, unless `wait`, as the
+        /// plugin takes it off before it gives its pane back.
         /// `Answer::Done`, or `Answer::None` with no workspace to keep it.
-        Here { here: Option<super::Here> },
+        Here {
+            here: Option<super::Here>,
+            #[serde(default)]
+            wait: bool,
+        },
     }
 
     /// The terminal the plugin draws in.
@@ -718,7 +722,7 @@ impl Here {
                 None => format!("@{path}{at}"),
                 Some(rev) if own => format!("{rev}:{path}{at}"),
                 // git names a revision's file from the repository's top.
-                Some(rev) => format!("{rev}:{}{at} in {}", place.path, self.dir.display()),
+                Some(rev) => format!("{rev}:{}{at} (in {})", place.path, self.dir.display()),
             };
             if let Some(within) = &place.within {
                 line.push_str(&format!(" in {within}"));
@@ -931,9 +935,10 @@ pub trait Host: Send + Sync {
     }
 
     /// Says what the cursor is on in the plugin's pane (`None`: nothing it
-    /// can name); whether a workspace keeps it.
-    fn here(&self, here: Option<Here>) -> bool {
-        self.ask(Action::Workspace(ask::Workspace::Here { here })) == Answer::Done
+    /// can name), waiting until it is kept with `wait`; whether a
+    /// workspace keeps it.
+    fn here(&self, here: Option<Here>, wait: bool) -> bool {
+        self.ask(Action::Workspace(ask::Workspace::Here { here, wait })) == Answer::Done
     }
 
     /// Says what the plugin's pane was loading (`what`) is ready.
@@ -1116,7 +1121,7 @@ mod tests {
         let text = here.text(Some(Path::new("/elsewhere")));
         assert!(text.contains("@/code/app/src/a.rs:840 in"), "{text}");
         assert!(
-            text.contains("1a2b3c:src/b.rs:3-9 in /code/app\n"),
+            text.contains("1a2b3c:src/b.rs:3-9 (in /code/app)\n"),
             "{text}"
         );
         // The index's side, and a name that is the definition itself.
@@ -1135,7 +1140,10 @@ mod tests {
             index.text(Some(Path::new("/code/app"))),
             ":src/a.rs:5 in f\n"
         );
-        round(Action::Workspace(ask::Workspace::Here { here: Some(here) }));
+        round(Action::Workspace(ask::Workspace::Here {
+            here: Some(here),
+            wait: false,
+        }));
     }
 
     fn round<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: T) {

@@ -148,6 +148,10 @@ pub(super) struct Row {
     heading: bool,
     /// Drawn on a surface of its own (the Decided block, a change's lines).
     bg: Option<ratatui::style::Color>,
+    /// A line of a change's code, and whether its sides are laid side by
+    /// side, the old at the left (what the cursor is on, here.rs); `None`
+    /// for any other line, a hunk's note among them.
+    pub(super) code: Option<bool>,
 }
 
 impl Row {
@@ -1320,6 +1324,7 @@ impl App {
             does: Does::Nothing,
             heading: false,
             bg: None,
+            code: None,
         };
         let prose = cols.min(PROSE);
         let case = &story.case;
@@ -1507,6 +1512,7 @@ impl App {
             does: Does::Nothing,
             heading: false,
             bg: None,
+            code: None,
         };
         let prose = cols.min(PROSE);
         let right = story::count_words(story.count_of(n));
@@ -1708,6 +1714,7 @@ impl App {
                     ) {
                         rows.push(Row {
                             does: target(new, old),
+                            code: Some(true),
                             ..plain(spans)
                         });
                     }
@@ -1756,6 +1763,7 @@ impl App {
                         rows.push(Row {
                             bg,
                             does: target(new, old),
+                            code: Some(false),
                             ..plain(
                                 [
                                     Span::styled(format!("{number:>5} "), Tone::Faint.style(theme)),

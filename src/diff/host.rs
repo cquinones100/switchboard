@@ -95,11 +95,10 @@ static HERE_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<Kept>>> =
 
 /// Keeps what the diff's cursor is on as its pane's `diff::HERE`, from a
 /// thread of its own, so the cursor never waits on the server; of several
-/// waiting, only the last is kept. Taking it off is waited on, so it lands
-/// before the diff gives its pane back.
-fn keep_here(pane: String, value: Option<String>) {
+/// waiting, only the last is kept. With `wait` (the diff taking it off as
+/// it quits), until it is kept, so it lands before the pane is given back.
+fn keep_here(pane: String, value: Option<String>, wait: bool) {
     let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let wait = value.is_none();
     let sent = {
         let mut tx = HERE_TX.lock().unwrap_or_else(|e| e.into_inner());
         let tx = tx.get_or_insert_with(|| {
@@ -282,7 +281,7 @@ impl Host for Core {
                     _ => Answer::None,
                 }
             }
-            Action::Workspace(ask::Workspace::Here { here }) => {
+            Action::Workspace(ask::Workspace::Here { here, wait }) => {
                 let Some(pane) = std::env::var("SWITCHBOARD_PANE")
                     .ok()
                     .filter(|p| p.starts_with('%'))
@@ -290,7 +289,7 @@ impl Host for Core {
                     return Answer::None;
                 };
                 let value = here.and_then(|h| serde_json::to_string(&h).ok());
-                keep_here(pane, value);
+                keep_here(pane, value, wait);
                 Answer::Done
             }
             // What Notes alone asks is answered where it is loaded

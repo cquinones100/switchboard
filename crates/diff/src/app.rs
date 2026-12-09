@@ -230,8 +230,10 @@ pub enum Msg {
     /// The Story column's hunks colored, by the hash of each hunk's
     /// path and lines (`reading::hunk_key`).
     HunksColored(Vec<(u64, Option<reading::HunkColors>)>),
-    /// What a side of a file defines, by the file's key (here.rs).
+    /// What a side of a file defines, by the file's key, for the reading
+    /// of the change it was asked for (here.rs).
     Defs {
+        reading: u64,
         key: String,
         new_side: bool,
         defs: Vec<switchboard_highlight::Def>,
@@ -794,9 +796,11 @@ pub struct App {
     /// was read, since it draws no footer.
     page: bool,
     /// What each side of a file defines, by its key and side, for the
-    /// definition the cursor is in (here.rs), `None` while it is read;
-    /// and what the cursor is on as the workspace was last told it.
+    /// definition the cursor is in (here.rs), `None` while it is read,
+    /// and the reading of the change they are for; and what the cursor is
+    /// on as the workspace was last told it.
     defs: HashMap<(String, bool), Option<Vec<switchboard_highlight::Def>>>,
+    defs_read: u64,
     here_told: Option<Option<switchboard_plugin_api::Here>>,
 }
 
@@ -927,6 +931,7 @@ impl App {
             wants: None,
             title: None,
             defs: HashMap::new(),
+            defs_read: 0,
             here_told: None,
             term: Default::default(),
             drawing: false,
@@ -1079,6 +1084,7 @@ impl App {
                     self.texts
                         .retain(|(commit, _), _| commit != git::INDEX && commit != git::WORK_TREE);
                     self.lines.clear();
+                    self.forget_defs();
                     self.visual = None;
                 }
                 self.loaded(*change);
@@ -1132,11 +1138,14 @@ impl App {
             }
             Msg::HunksColored(colored) => self.hunks_colored(colored),
             Msg::Defs {
+                reading,
                 key,
                 new_side,
                 defs,
             } => {
-                self.defs.insert((key, new_side), Some(defs));
+                if reading == self.defs_read {
+                    self.defs.insert((key, new_side), Some(defs));
+                }
             }
             Msg::Sources(reading, sources) => self.take_sources(reading, sources),
             Msg::History(id, msg) => {
@@ -1283,7 +1292,7 @@ impl App {
     /// the open change's, since it is read against the same base.
     fn refreshed(&mut self, mut change: Change) {
         // A file's definitions are read again from its new text.
-        self.defs.clear();
+        self.forget_defs();
         if let Some(open) = &self.change {
             change.why = open.why.clone();
         }
@@ -4506,7 +4515,7 @@ pub fn run(
     app.stop();
     // Nothing for M-c to paste once the diff has gone.
     if opts.server {
-        host().here(None);
+        host().here(None, true);
     }
     // The terminal's beam is put back only when the diff changed it.
     term.pointer = app.opts.pointer && app.pointer.is_some();

@@ -40,7 +40,7 @@ impl App {
             return;
         }
         self.here_told = Some(here.clone());
-        host().here(here);
+        host().here(here, false);
     }
 
     /// What the cursor is on now, `None` when it is on nothing it can
@@ -134,6 +134,13 @@ impl App {
         }
     }
 
+    /// Forgets what the files' sides define, the change read again: an
+    /// answer asked before is dropped as it comes.
+    pub(super) fn forget_defs(&mut self) {
+        self.defs.clear();
+        self.defs_read += 1;
+    }
+
     /// The name of the definition line `line` (from 1) of `entry`'s side
     /// is in: the last one starting on or before it. Its definitions are
     /// asked for the first time, off the screen's thread.
@@ -160,6 +167,7 @@ impl App {
             }
         });
         let tx = self.tx.clone();
+        let reading = self.defs_read;
         std::thread::spawn(move || {
             let lines = match shown {
                 Some(lines) => lines,
@@ -170,6 +178,7 @@ impl App {
             };
             let defs = definitions(&path, &lines);
             let _ = tx.send(Msg::Defs {
+                reading,
                 key: key.0,
                 new_side,
                 defs,
@@ -268,6 +277,9 @@ impl App {
             .get(from..=to)
             .map(<[_]>::to_vec)
             .unwrap_or_default();
+        // A row laid side by side has both sides' lines: the one the
+        // cursor's half shows, the old at the left.
+        let left = self.reader.col < cols.saturating_sub(1) / 2;
         let sections: Vec<usize> = rows.iter().map(|r| r.section).collect();
         let chapter = sections
             .first()
@@ -285,6 +297,9 @@ impl App {
                     old,
                     ..
                 } => match (new, old) {
+                    (Some(_), Some(o)) if row.code == Some(true) && left => {
+                        ((path.clone(), *run, false), Some(*o))
+                    }
                     (Some(n), _) => ((path.clone(), *run, true), Some(*n)),
                     (None, Some(o)) => ((path.clone(), *run, false), Some(*o)),
                     (None, None) => continue,
@@ -314,7 +329,10 @@ impl App {
             let mut place = self.place_of(&entry, new_side, lines);
             if let (Some((first, _)), true) = (lines, from == to) {
                 place.within = self.within(&entry, new_side, first);
-                place.name = self.name_under_cursor().map(|(name, _)| name);
+                // A word of a line of code, never of a hunk's note.
+                if rows.first().is_some_and(|r| r.code.is_some()) {
+                    place.name = self.name_under_cursor().map(|(name, _)| name);
+                }
             }
             places.push(place);
         }
@@ -465,5 +483,36 @@ mod tests {
         let here = app.here_now().unwrap();
         assert!(here.about.contains("chapter 2"), "{}", here.about);
         assert!(here.places.is_empty());
+    }
+
+    #[test]
+    fn a_changed_pair_side_by_side_names_the_side_the_cursor_is_on() {
+        let mut app = story_app();
+        app.resize(200, 48);
+        enter(&mut app);
+        let cols = app.column_cols();
+        let rows = app.column(cols).to_vec();
+        let pair = rows
+            .iter()
+            .position(|r| {
+                r.code == Some(true)
+                    && matches!(
+                        r.does,
+                        super::Does::Change {
+                            new: Some(_),
+                            old: Some(_),
+                            ..
+                        }
+                    )
+            })
+            .expect("a changed pair laid side by side");
+        app.reader.cur = pair;
+        app.reader.col = cols - 4;
+        let here = app.here_now().unwrap();
+        assert_eq!(here.places[0].rev.as_deref(), Some("R"), "the new side's");
+        app.reader.col = 8;
+        let here = app.here_now().unwrap();
+        assert_eq!(here.places[0].path, "src/fmt.rs");
+        assert_eq!(here.places[0].rev.as_deref(), Some("L"), "the old side's");
     }
 }
