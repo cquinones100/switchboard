@@ -297,7 +297,8 @@ fn an_example_whose_test_is_not_in_a_changed_test_hunk_is_dropped() {
 #[test]
 fn the_markdown_tells_the_case_the_plan_and_each_chapter() {
     let story = parsed(answer());
-    let md = markdown(&story);
+    let read = Read::default();
+    let md = markdown(&story, &read);
     assert!(md.starts_with("# Fold small ZIPs into Other\n"), "{md}");
     assert!(md.contains("**Problem:** Today, a ZIP shows alone."));
     assert!(md.contains(
@@ -311,7 +312,48 @@ fn the_markdown_tells_the_case_the_plan_and_each_chapter() {
     );
     let mut flat = story.clone();
     flat.flow = false;
-    assert!(markdown(&flat).contains("**Plan:**\n\n1. Map draws Other\n2. Server folds\n"));
+    assert!(markdown(&flat, &read).contains("**Plan:**\n\n1. Map draws Other\n2. Server folds\n"));
+}
+
+#[test]
+fn the_markdown_says_when_the_story_was_told_and_the_change_read() {
+    let at = 1_700_000_000_000;
+    let read = Read {
+        at: at + 60_000,
+        commit: "a1b2c3d4e5f6".into(),
+        uncommitted: false,
+    };
+    let mut story = parsed(answer());
+    story.model = "sonnet".into();
+    story.told_at = Some(at);
+    story.told_on = Some("a1b2c3d4e5f6".into());
+    let (told, then) = (said_at(at), said_at(at + 60_000));
+    let line = |story: &Story| {
+        markdown(story, &read)
+            .lines()
+            .nth(2)
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(
+        line(&story),
+        format!("Told by Sonnet at {told} on a1b2c3d. Read at {then} on a1b2c3d.")
+    );
+    // Told at another commit, after a rebase that left the diff as it was.
+    story.told_on = Some("9f8e7d6c5b4a".into());
+    assert_eq!(
+        line(&story),
+        format!(
+            "Told by Sonnet at {told} on 9f8e7d6 · the same change. Read at {then} on a1b2c3d."
+        )
+    );
+    // One kept before its commit was: no "on".
+    story.told_on = None;
+    story.model.clear();
+    assert_eq!(
+        line(&story),
+        format!("Told at {told}. Read at {then} on a1b2c3d.")
+    );
 }
 
 #[test]

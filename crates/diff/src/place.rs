@@ -264,6 +264,8 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
         missed: told.missed,
         model: told.model.clone(),
         from_plan: told.from_plan,
+        told_at: told.told_at,
+        told_on: told.told_on.clone(),
         left_out,
         left,
         ..Default::default()

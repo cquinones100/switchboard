@@ -170,13 +170,17 @@ impl App {
         }
         if self.has_footer() {
             let y = self.rows - 1;
-            put_line(
-                buf,
-                1,
-                y,
-                self.cols.saturating_sub(1),
-                &Spans::from(kit::hints(&self.footer_keys(), &self.theme())),
-            );
+            let theme = self.theme();
+            // The read stamp at the right (board 211), the keys fitted
+            // into what is left, dropped from the right.
+            let right = self.put_stamp(buf, y, 0);
+            let mut keys = self.footer_keys();
+            let mut hints = kit::hints(&keys, &theme);
+            while !keys.is_empty() && kit::spans_width(&hints) as u16 + 1 > right {
+                keys.pop();
+                hints = kit::hints(&keys, &theme);
+            }
+            put_line(buf, 1, y, right.saturating_sub(1), &Spans::from(hints));
         }
         self.read_spots(buf);
         let story_cursor = self.reader.cursor_at.take();
@@ -199,6 +203,23 @@ impl App {
             cursor = Some(at);
         }
         cursor
+    }
+
+    /// The read stamp (or the out-of-date line) at the right end of row
+    /// `y`, its last column one in from the edge, as boards 211 and 212
+    /// draw it: the column left of the gap before it, which is what is
+    /// left for the rest of the row (the whole row with none). It gives
+    /// way to the row's first `keep` columns, drawn not at all where they
+    /// would not be left.
+    fn put_stamp(&self, buf: &mut Buffer, y: u16, keep: u16) -> u16 {
+        let spans = self.stamp(&self.theme());
+        let w = kit::spans_width(&spans) as u16;
+        if spans.is_empty() || w + 3 + keep >= self.cols {
+            return self.cols;
+        }
+        let x = self.cols - 1 - w;
+        put_line(buf, x, y, w, &Spans::from(spans));
+        x - 2
     }
 
     /// The footer's keys, as board 12 lists them but with no letter key,
@@ -1080,7 +1101,8 @@ impl App {
     /// (board 118): back and forward first, then each pressing its keys in
     /// the list, the one under the mouse on the chosen surface, and alone a
     /// Settings button before Close, lit while the settings view is open.
-    /// After them, the keys named.
+    /// After them, the keys named; at its right, the read stamp (boards
+    /// 211 and 212), the buttons fitted into what it leaves.
     pub(super) fn draw_buttons(&mut self, buf: &mut Buffer, y: u16) {
         let theme = self.theme();
         // Back and forward lead the row, faint with nowhere to go.
@@ -1105,6 +1127,8 @@ impl App {
             .iter()
             .map(|(_, label)| width(label) as u16 + 3)
             .sum();
+        // The read stamp gives way to them too.
+        let right = self.put_stamp(buf, y, if kept > 0 { lead_x + tail } else { 0 });
         // The Map / Files switch leads the row (board 125) only where every
         // button still fits after it; else m and a right click switch.
         let buttons: u16 = bar.iter().map(|(_, label)| width(label) as u16 + 3).sum();
@@ -1113,7 +1137,7 @@ impl App {
             let (spans, _) = kit::choice_switch(&parts, None, None, &[], false, &theme);
             kit::spans_width(&spans) as u16 + 1
         };
-        let mut x = if self.settings.is_none() && lead_x + switch + buttons < self.cols {
+        let mut x = if self.settings.is_none() && lead_x + switch + buttons < right {
             self.draw_switch(buf, lead_x, y)
         } else {
             lead_x
@@ -1122,11 +1146,11 @@ impl App {
         for (i, (button, label)) in bar.iter().copied().enumerate() {
             let w = width(label) as u16 + 2;
             let last = i + kept >= bar.len();
-            full |= !last && x + w + tail >= self.cols;
+            full |= !last && x + w + tail >= right;
             if !last && full {
                 continue;
             }
-            if last && x + w > self.cols {
+            if last && x + w > right {
                 break;
             }
             let lit = button == Button::Settings && self.settings.is_some();
@@ -1153,7 +1177,7 @@ impl App {
             buf,
             x + 1,
             y,
-            self.cols.saturating_sub(x + 1),
+            right.saturating_sub(x + 1),
             &help,
             self.faint(),
         );

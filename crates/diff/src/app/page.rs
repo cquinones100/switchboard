@@ -103,6 +103,7 @@ fn draw(
     };
     let (tx, _rx) = channel();
     let mut app = App::new(opts, cols, 40, tx);
+    app.page = true;
     app.loaded(change);
     app.told(story);
     if !app.on_story() {

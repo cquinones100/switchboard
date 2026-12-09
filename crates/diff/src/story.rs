@@ -30,6 +30,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::git::Read;
+
 /// How much of the change the model reads: all of it up to `TOTAL_CHARS`,
 /// files that fit whole kept whole and the rest sharing what is left, each
 /// cut file keeping every hunk's header and its first lines, so it sees
@@ -315,7 +317,8 @@ pub struct LeftOut {
 /// Placed against the diff M-d shows (place.rs), also each file's
 /// chapter (`home`), each chapter's count and the whole's, and the
 /// generated files left out with theirs. `model` is the alias of the
-/// model that told it, kept beside it (tell.rs).
+/// model that told it, kept beside it (tell.rs) with when it was told and
+/// the commit it was told from.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Story {
     pub case: Case,
@@ -335,6 +338,12 @@ pub struct Story {
     /// Whether it was told from the tab's plan note as well as the
     /// commits, kept beside it with its model; `None` for one kept before.
     pub from_plan: Option<bool>,
+    /// When it was told, in milliseconds since the epoch: kept beside it,
+    /// else its file's modified time.
+    pub told_at: Option<i64>,
+    /// HEAD's commit in the change it was told from; `None` for one kept
+    /// before that was.
+    pub told_on: Option<String>,
 }
 
 impl Story {
@@ -1545,13 +1554,88 @@ pub fn count_words(count: Count) -> String {
     )
 }
 
+/// A commit as the diff names it: its first seven characters.
+pub fn short_commit(commit: &str) -> &str {
+    commit.get(..7).unwrap_or(commit)
+}
+
+/// A time as the workspace writes one: the clock today, the day with it
+/// before (`switchboard_ui::when::stamp`).
+pub fn said_at(ms: i64) -> String {
+    switchboard_ui::when::stamp(ms, &jiff::Zoned::now())
+}
+
+/// Whether the story was told at another commit than `read`, the one the
+/// change was read at: its key holds the diff, so it still tells the same
+/// change.
+pub fn told_elsewhere(story: &Story, read: &str) -> bool {
+    story
+        .told_on
+        .as_deref()
+        .is_some_and(|on| !read.is_empty() && on != read)
+}
+
+/// Who told the story, when and at which commit, as the case's last line
+/// says it: "Told by Sonnet at 2:02 PM on a1b2c3d.", "Told at …" with no
+/// model kept, "on …" left out with no commit kept, and " · the same
+/// change" in place of the full stop when it was told at another commit
+/// than `read`; empty when nothing of it is kept.
+pub fn told_line(story: &Story, read: &str) -> String {
+    if story.model.is_empty() && story.told_at.is_none() {
+        return String::new();
+    }
+    let mut line = "Told".to_string();
+    if !story.model.is_empty() {
+        line.push_str(&format!(" by {}", model_name(&story.model)));
+    }
+    if let Some(at) = story.told_at {
+        line.push_str(&format!(" at {}", said_at(at)));
+    }
+    if let Some(on) = &story.told_on {
+        line.push_str(&format!(" on {}", short_commit(on)));
+    }
+    line.push_str(if told_elsewhere(story, read) {
+        " · the same change"
+    } else {
+        "."
+    });
+    line
+}
+
+/// When the change was read and at which commit, as a sentence: "Read at
+/// 2:32 PM on a1b2c3d." ("+ uncommitted" after the commit when it holds
+/// what isn't committed).
+pub fn read_line(read: &Read) -> String {
+    let uncommitted = if read.uncommitted {
+        " + uncommitted"
+    } else {
+        ""
+    };
+    format!(
+        "Read at {} on {}{uncommitted}.",
+        said_at(read.at),
+        short_commit(&read.commit)
+    )
+}
+
+/// The Markdown's line under its title: when the story was told, then
+/// when the change was read.
+fn provenance(story: &Story, read: &Read) -> String {
+    let mut told = told_line(story, &read.commit);
+    if told.ends_with("same change") {
+        told.push('.');
+    }
+    format!("{told} {}", read_line(read)).trim().to_string()
+}
+
 /// The story as Markdown, to share, the same story the Story view tells:
 /// the case under `#`, the plan (its edges, else the chapters numbered),
 /// then each chapter under `##` with its count, claim, how, why, what it
 /// decided and instead of what, its watch, and each hunk under its file as
 /// path:line with its note and the test covering it; Also changed and
-/// Tests last, and what was left out.
-pub fn markdown(story: &Story) -> String {
+/// Tests last, and what was left out. Under its title, when it was told
+/// and at which commit, and when the change was read (`read`).
+pub fn markdown(story: &Story, read: &Read) -> String {
     let mut out: Vec<String> = Vec::new();
     let para = |out: &mut Vec<String>, text: String| {
         out.push(text);
@@ -1570,6 +1654,7 @@ pub fn markdown(story: &Story) -> String {
         story.case.title.as_str()
     };
     para(&mut out, format!("# {title}"));
+    para(&mut out, provenance(story, read));
     para(
         &mut out,
         format!(

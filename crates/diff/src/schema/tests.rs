@@ -180,7 +180,7 @@ fn an_edited_hunk_drops_its_entities_until_it_is_told_again() {
 #[test]
 fn the_markdown_shows_each_entity_as_a_table_and_the_references_as_a_list() {
     let story = told(&change(MIGRATION));
-    let md = story::markdown(&story);
+    let md = story::markdown(&story, &crate::git::Read::default());
     assert!(md.contains("`check_ins` added"), "{md}");
     assert!(md.contains("| Column | Type | Constraints | Why |"), "{md}");
     assert!(

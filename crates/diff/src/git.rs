@@ -506,6 +506,16 @@ impl Change {
             .is_some_and(|u| u.dirty.contains(path))
     }
 
+    /// Whether what it shows holds changes not yet committed: always the
+    /// working tree's, and a change running to it with a dirty file.
+    pub fn holds_uncommitted(&self) -> bool {
+        self.working()
+            || self
+                .uncommitted
+                .as_ref()
+                .is_some_and(|u| !u.dirty.is_empty())
+    }
+
     /// The part whose story is told: the committed part of a change running
     /// to the working tree, so editing tells no new story; else the whole.
     pub fn told_part(&self) -> &Change {
@@ -738,6 +748,60 @@ pub fn parse_entries(name_status: &str, numstat: &str) -> Vec<Entry> {
         }
     }
     entries
+}
+
+/// When a change was read and at which commit: HEAD then (its `right`, in
+/// every change but a commit of the history), with whether it holds what
+/// isn't committed, for the diff's read stamp and the story's Markdown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Read {
+    /// Milliseconds since the epoch.
+    pub at: i64,
+    pub commit: String,
+    pub uncommitted: bool,
+}
+
+impl Read {
+    /// `change`, read now.
+    pub fn of(change: &Change) -> Read {
+        Read {
+            at: util::now_ms(),
+            commit: change.right.clone(),
+            uncommitted: change.holds_uncommitted(),
+        }
+    }
+}
+
+/// HEAD's commit read from the files of the git directory `git_dir`, as
+/// the workspace reads a branch, so the diff's look at whether the branch
+/// has moved on starts no process: HEAD itself when it names a commit, else
+/// the branch it names, loose in the common directory or packed there;
+/// `None` where neither says (a ref kept some other way).
+pub fn head_from_files(git_dir: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    let Some(name) = head.strip_prefix("ref: ") else {
+        return Some(head.to_string()).filter(|h| !h.is_empty());
+    };
+    let common = std::fs::read_to_string(git_dir.join("commondir"))
+        .map(|c| git_dir.join(c.trim()))
+        .unwrap_or_else(|_| git_dir.to_path_buf());
+    if let Ok(loose) = std::fs::read_to_string(common.join(name)) {
+        return Some(loose.trim().to_string()).filter(|h| !h.is_empty());
+    }
+    let packed = std::fs::read_to_string(common.join("packed-refs")).ok()?;
+    packed.lines().find_map(|line| {
+        let (commit, named) = line.split_once(' ')?;
+        (named == name).then(|| commit.to_string())
+    })
+}
+
+/// HEAD's commit in the repository at `top`, asked of git.
+pub fn head(top: &Path) -> Option<String> {
+    git_as_is(top, &["rev-parse", "--verify", "--quiet", "HEAD"])
+        .ok()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
 }
 
 /// The change between `base`'s merge base with HEAD and HEAD, in the
@@ -1122,6 +1186,59 @@ mod tests {
         assert_eq!((entries[1].additions, entries[1].deletions), (2, 2));
         assert!(entries[2].binary && entries[2].one_sided());
         assert!(entries[3].one_sided() && entries[3].deletions == 4);
+    }
+
+    #[test]
+    fn head_is_read_from_gits_files_loose_packed_detached_and_in_a_worktree() {
+        let dir = std::env::temp_dir().join(format!("sb-diff-head-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |at: &Path, args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
+                .args(args)
+                .current_dir(at)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        let same = |at: &Path| {
+            let facts = facts(at).unwrap();
+            assert_eq!(head_from_files(&facts.git_dir), head(at), "{at:?}");
+            assert!(head(at).is_some());
+        };
+        run(&dir, &["init", "-q", "-b", "main"]);
+        run(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        same(&dir);
+        run(&dir, &["pack-refs", "--all"]);
+        same(&dir);
+        run(&dir, &["commit", "-q", "--allow-empty", "-m", "second"]);
+        same(&dir);
+        let tree = dir.join("tree");
+        run(
+            &dir,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "side",
+                &tree.to_string_lossy(),
+            ],
+        );
+        run(&tree, &["commit", "-q", "--allow-empty", "-m", "third"]);
+        same(&tree);
+        run(&dir, &["checkout", "-q", "--detach", "HEAD~1"]);
+        same(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
