@@ -517,6 +517,13 @@ pub mod ask {
         /// says so in a notification, while that tab isn't in front.
         /// `Answer::Done`, or `Answer::None` with no workspace to tell.
         Ready { what: String },
+        /// What the cursor is on in the plugin's pane, as a reference for
+        /// the tab's Claude (`Here`), which the workspace keeps on the pane
+        /// for `M-c` to paste; `None` when it is on nothing it can name.
+        /// Kept without waiting on the workspace, but for `None`, which is
+        /// waited on so it lands before the plugin gives its pane back.
+        /// `Answer::Done`, or `Answer::None` with no workspace to keep it.
+        Here { here: Option<super::Here> },
     }
 
     /// The terminal the plugin draws in.
@@ -645,6 +652,90 @@ pub mod ask {
         /// note's `text`. `Answer::Done`, or `Answer::Text`, why not, to
         /// say after "that line ".
         Item { text: String, line: usize },
+    }
+}
+
+/// What the cursor is on in a plugin's pane, as the tab's Claude is handed
+/// it (`ask::Workspace::Here`): the checkout its paths are in, what it is
+/// in ("In the diff of x against main, chapter 2 \"Title\": its claim"),
+/// and the places, one a line.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Here {
+    pub dir: PathBuf,
+    pub about: String,
+    pub places: Vec<Place>,
+}
+
+/// A place of a `Here`: a file, its lines when it is more than the file
+/// alone (the first and the last, from 1), where it is read from when the
+/// working tree doesn't hold it as shown (`rev`: a commit, `HEAD`, or ""
+/// for the index, as git names them before `:<path>`), the definition the
+/// lines are in and the name under the cursor.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub path: String,
+    #[serde(default)]
+    pub lines: Option<(usize, usize)>,
+    #[serde(default)]
+    pub rev: Option<String>,
+    #[serde(default)]
+    pub within: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl Here {
+    /// The reference as Claude's prompt is given it, for a Claude working
+    /// in `claude_dir`: what it is in on a line, then each place on a line
+    /// of its own, the working tree's as an `@path:line` mention, any
+    /// other as `<rev>:<path>:<line>`, the checkout before each path when
+    /// it isn't Claude's directory. Ends with a line break, so what is
+    /// typed after it starts a line of its own.
+    pub fn text(&self, claude_dir: Option<&Path>) -> String {
+        let own = claude_dir.is_some_and(|c| {
+            c == self.dir
+                || std::fs::canonicalize(c)
+                    .ok()
+                    .zip(std::fs::canonicalize(&self.dir).ok())
+                    .is_some_and(|(a, b)| a == b)
+        });
+        let mut lines: Vec<String> = Vec::new();
+        if !self.about.is_empty() {
+            lines.push(self.about.clone());
+        }
+        for place in &self.places {
+            let at = match place.lines {
+                Some((first, last)) if last > first => format!(":{first}-{last}"),
+                Some((first, _)) => format!(":{first}"),
+                None => String::new(),
+            };
+            let path = if own {
+                place.path.clone()
+            } else {
+                self.dir.join(&place.path).display().to_string()
+            };
+            let mut line = match &place.rev {
+                None => format!("@{path}{at}"),
+                Some(rev) if own => format!("{rev}:{path}{at}"),
+                // git names a revision's file from the repository's top.
+                Some(rev) => format!("{rev}:{}{at} in {}", place.path, self.dir.display()),
+            };
+            if let Some(within) = &place.within {
+                line.push_str(&format!(" in {within}"));
+            }
+            if let Some(name) = place
+                .name
+                .as_ref()
+                .filter(|n| place.within.as_ref() != Some(n))
+            {
+                let sep = if place.within.is_some() { "," } else { "" };
+                line.push_str(&format!("{sep} on {name}"));
+            }
+            lines.push(line);
+        }
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
     }
 }
 
@@ -839,6 +930,12 @@ pub trait Host: Send + Sync {
         self.ask(Action::Terminal(ask::Terminal::Pointer { shape })) == Answer::Done
     }
 
+    /// Says what the cursor is on in the plugin's pane (`None`: nothing it
+    /// can name); whether a workspace keeps it.
+    fn here(&self, here: Option<Here>) -> bool {
+        self.ask(Action::Workspace(ask::Workspace::Here { here })) == Answer::Done
+    }
+
     /// Says what the plugin's pane was loading (`what`) is ready.
     fn ready(&self, what: &str) {
         self.ask(Action::Workspace(ask::Workspace::Ready {
@@ -982,6 +1079,64 @@ pub trait Plugin: Send + Sync {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_reference_mentions_the_working_tree_s_lines_and_names_any_other_source() {
+        let here = Here {
+            dir: "/code/app".into(),
+            about: "In the diff of x against main, chapter 2 \"Hand over\": It pastes".into(),
+            places: vec![
+                Place {
+                    path: "src/a.rs".into(),
+                    lines: Some((840, 840)),
+                    within: Some("focus_claude".into()),
+                    name: Some("runs_claude".into()),
+                    ..Place::default()
+                },
+                Place {
+                    path: "src/b.rs".into(),
+                    lines: Some((3, 9)),
+                    rev: Some("1a2b3c".into()),
+                    ..Place::default()
+                },
+                Place {
+                    path: "README.md".into(),
+                    ..Place::default()
+                },
+            ],
+        };
+        assert_eq!(
+            here.text(Some(Path::new("/code/app"))),
+            "In the diff of x against main, chapter 2 \"Hand over\": It pastes\n\
+             @src/a.rs:840 in focus_claude, on runs_claude\n\
+             1a2b3c:src/b.rs:3-9\n\
+             @README.md\n"
+        );
+        // From another directory, the checkout before each path.
+        let text = here.text(Some(Path::new("/elsewhere")));
+        assert!(text.contains("@/code/app/src/a.rs:840 in"), "{text}");
+        assert!(
+            text.contains("1a2b3c:src/b.rs:3-9 in /code/app\n"),
+            "{text}"
+        );
+        // The index's side, and a name that is the definition itself.
+        let index = Here {
+            dir: "/code/app".into(),
+            about: String::new(),
+            places: vec![Place {
+                path: "src/a.rs".into(),
+                lines: Some((5, 5)),
+                rev: Some(String::new()),
+                within: Some("f".into()),
+                name: Some("f".into()),
+            }],
+        };
+        assert_eq!(
+            index.text(Some(Path::new("/code/app"))),
+            ":src/a.rs:5 in f\n"
+        );
+        round(Action::Workspace(ask::Workspace::Here { here: Some(here) }));
+    }
 
     fn round<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: T) {
         let text = Message::new(value).write();

@@ -845,6 +845,76 @@ fn the_keys_go_to_what_needs_you_to_claude_and_pin() {
 }
 
 #[test]
+fn m_c_from_the_diff_pastes_what_its_cursor_is_on_into_claude_s_prompt_unsent() {
+    let server = start(json!({}));
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let (pane, pid) = first_pane(&server);
+    // The stand-in for Claude at its prompt, in bracketed paste mode,
+    // printing each line it is given, with a draft typed and unsent. A
+    // carriage return ends no line, as it sends nothing in Claude's
+    // prompt, so one pasted would show as `^M`, never a line printed.
+    server.ok(&[
+        "send-keys",
+        "-t",
+        &pane,
+        "-l",
+        r#"stty -icrnl; printf '\033[?2004h'; while read -r l; do printf "got %s\n" "$l"; done"#,
+    ]);
+    server.ok(&["send-keys", "-t", &pane, "Enter"]);
+    session_file(&server.home, pid, json!({"sessionId": "s"}));
+    wait_list(&server, "the pane read as Claude's", |l| {
+        pane_of(l, &pane)["runs_claude"] == true
+    });
+    server.ok(&["send-keys", "-t", &pane, "-l", "draft "]);
+    // The diff beside it, its cursor on an added line.
+    let diff = server.ok(&["split", "-t", &pane]).trim().to_string();
+    let here = |path: &str| {
+        json!({
+            "dir": "/repo",
+            "about": "In the diff of x against origin/main",
+            "places": [{"path": path, "lines": [3, 3], "within": "f", "name": "g"}],
+        })
+        .to_string()
+    };
+    server.ok(&["set", "-t", &diff, "@diff_here", &here("src/a.rs")]);
+    wait_list(&server, "the diff focused", |l| {
+        pane_of(l, &diff)["active"] == true
+    });
+    client.type_text(&format!("{ALT}c"));
+    wait_list(&server, "Claude's pane focused", |l| {
+        pane_of(l, &pane)["active"] == true
+    });
+    let deadline = common::deadline(Duration::from_secs(10));
+    loop {
+        let shown = server.ok(&["capture-pane", "-t", &pane]);
+        // The draft kept, the reference after it, and nothing sent: the
+        // stand-in has printed no line.
+        if shown.contains("draft ") && shown.contains("src/a.rs:3 in f, on g") {
+            assert!(!shown.lines().any(|l| l.starts_with("got ")), "{shown}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "no paste: {shown}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Claude working: M-c goes there and pastes nothing.
+    server.ok(&["select-pane", "-t", &diff]);
+    server.ok(&["set", "-t", &pane, "@agent_state", "working"]);
+    server.ok(&["set", "-t", &diff, "@diff_here", &here("src/b.rs")]);
+    wait_list(&server, "the diff focused again", |l| {
+        pane_of(l, &diff)["active"] == true
+    });
+    client.type_text(&format!("{ALT}c"));
+    wait_list(&server, "Claude's pane focused again", |l| {
+        pane_of(l, &pane)["active"] == true
+    });
+    // Nothing to wait on: what a paste would have printed by now.
+    std::thread::sleep(Duration::from_millis(300) * common::patience());
+    let shown = server.ok(&["capture-pane", "-t", &pane]);
+    assert!(!shown.contains("src/b.rs"), "{shown}");
+}
+
+#[test]
 fn a_hook_outside_the_workspace_says_nothing_and_succeeds() {
     let dir = TempDir::new("sbt-hook");
     let home = dir.path().join("home");

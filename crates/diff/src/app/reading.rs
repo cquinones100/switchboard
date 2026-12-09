@@ -142,7 +142,7 @@ pub(super) enum Does {
 #[derive(Clone, Debug)]
 pub(super) struct Row {
     spans: Vec<Span<'static>>,
-    section: usize,
+    pub(super) section: usize,
     pub(super) does: Does,
     /// A chapter's heading, which ] and [ stop on.
     heading: bool,

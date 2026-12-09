@@ -1398,8 +1398,8 @@ impl Server {
                     slot.opts.insert(name.clone(), value);
                 }
                 let tab = slot.tab;
-                // The shape its app names over the pane shows at once.
-                if name == crate::ui::pointer::PANE_OPTION {
+                // The shape its app names shows at once; the diff's cursor, nowhere.
+                if name == crate::ui::pointer::PANE_OPTION || name == crate::diff::HERE {
                     self.sync_pointers();
                     return Ok(Reply::ok(""));
                 }

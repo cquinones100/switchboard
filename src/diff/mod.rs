@@ -32,6 +32,12 @@ pub mod serve;
 pub use switchboard_diff::{app, clear, git, highlight, order, place, sides, story, tell};
 use switchboard_plugin_api::Plugin;
 
+/// The pane option the diff keeps what its cursor is on in, as JSON
+/// (`switchboard_plugin_api::Here`), which `M-c` pastes into the tab's
+/// Claude (`Server::focus_claude`). It goes with the diff
+/// (`respawn::PROGRAM_MARKS`) and is never saved with the layout.
+pub const HERE: &str = "@diff_here";
+
 /// The names of the diff's commands, and lazygit's and a tool's in a
 /// pane's place, as keys.json binds them.
 pub mod commands {

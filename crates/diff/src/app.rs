@@ -98,6 +98,7 @@ use crate::{settings, util};
 
 mod draw;
 mod goto;
+mod here;
 mod hunk_sides;
 mod own;
 mod page;
@@ -229,6 +230,12 @@ pub enum Msg {
     /// The Story column's hunks colored, by the hash of each hunk's
     /// path and lines (`reading::hunk_key`).
     HunksColored(Vec<(u64, Option<reading::HunkColors>)>),
+    /// What a side of a file defines, by the file's key (here.rs).
+    Defs {
+        key: String,
+        new_side: bool,
+        defs: Vec<switchboard_highlight::Def>,
+    },
     /// The diff's files read for gd and gr, by the reading they are for.
     Sources(u64, Vec<goto::Source>),
     /// What a commit's diff of the history was told, by its number.
@@ -786,6 +793,11 @@ pub struct App {
     /// Drawn as a page (page.rs), whose case line says when the change
     /// was read, since it draws no footer.
     page: bool,
+    /// What each side of a file defines, by its key and side, for the
+    /// definition the cursor is in (here.rs), `None` while it is read;
+    /// and what the cursor is on as the workspace was last told it.
+    defs: HashMap<(String, bool), Option<Vec<switchboard_highlight::Def>>>,
+    here_told: Option<Option<switchboard_plugin_api::Here>>,
 }
 
 /// Whether `path` is left by the path filter `filter`: every word in it,
@@ -914,6 +926,8 @@ impl App {
             in_history: false,
             wants: None,
             title: None,
+            defs: HashMap::new(),
+            here_told: None,
             term: Default::default(),
             drawing: false,
             settings: None,
@@ -1036,6 +1050,7 @@ impl App {
         let same_rows = matches!(
             msg,
             Msg::Coloured { .. }
+                | Msg::Defs { .. }
                 | Msg::Sources(..)
                 | Msg::HunksColored(_)
                 | Msg::History(..)
@@ -1116,6 +1131,13 @@ impl App {
                 }
             }
             Msg::HunksColored(colored) => self.hunks_colored(colored),
+            Msg::Defs {
+                key,
+                new_side,
+                defs,
+            } => {
+                self.defs.insert((key, new_side), Some(defs));
+            }
             Msg::Sources(reading, sources) => self.take_sources(reading, sources),
             Msg::History(id, msg) => {
                 if let Some(h) = self.history.as_mut().filter(|h| h.id == id) {
@@ -1229,6 +1251,7 @@ impl App {
         };
         let (top, base) = (change.top.clone(), change.base.clone());
         let (working, to_work_tree) = (change.working(), change.to_work_tree());
+        let branch = change.branch.clone();
         self.refreshes += 1;
         let id = self.refreshes;
         let tx = self.tx.clone();
@@ -1240,6 +1263,10 @@ impl App {
             } else {
                 git::read_change(&top, &base)
             };
+            let read = read.map(|mut c| {
+                c.branch = branch;
+                c
+            });
             let _ = tx.send(Msg::Refreshed(
                 id,
                 read.map(Box::new).map_err(|e| e.to_string()),
@@ -1255,6 +1282,8 @@ impl App {
     /// cover over a diff already open. What its base is to the branch is
     /// the open change's, since it is read against the same base.
     fn refreshed(&mut self, mut change: Change) {
+        // A file's definitions are read again from its new text.
+        self.defs.clear();
         if let Some(open) = &self.change {
             change.why = open.why.clone();
         }
@@ -3304,7 +3333,11 @@ impl App {
     /// commit's change off the screen's thread and tells no story (a
     /// commit is the branch's story a step at a time already).
     fn show_commit(&mut self, commits: Vec<(String, String)>, at: usize) {
-        let Some(top) = self.change.as_ref().map(|c| c.top.clone()) else {
+        let Some((top, branch)) = self
+            .change
+            .as_ref()
+            .map(|c| (c.top.clone(), c.branch.clone()))
+        else {
             return;
         };
         let Some((hash, subject)) = commits.get(at).cloned() else {
@@ -3341,7 +3374,7 @@ impl App {
         ));
         std::thread::spawn(move || {
             let read = git::read_commit(&top, &hash)
-                .map(|c| (Box::new(c), None))
+                .map(|c| (Box::new(Change { branch, ..c }), None))
                 .map_err(|e| e.to_string());
             let _ = tx.send(Msg::Loaded(read));
         });
@@ -4242,7 +4275,8 @@ fn load(dir: PathBuf, base: Option<String>, working: bool, tx: Sender<Msg>) {
     let result = (|| -> Result<(Box<Change>, Option<String>), String> {
         let facts = git::facts(&dir).map_err(|e| e.to_string())?;
         if working {
-            let change = git::read_working(&facts.top).map_err(|e| e.to_string())?;
+            let mut change = git::read_working(&facts.top).map_err(|e| e.to_string())?;
+            change.branch = git::branch_of(&facts.git_dir);
             return Ok((Box::new(change), None));
         }
         let mut said = None;
@@ -4267,6 +4301,7 @@ fn load(dir: PathBuf, base: Option<String>, working: bool, tx: Sender<Msg>) {
         };
         let mut change = git::read_to_work_tree(&facts.top, &base).map_err(|e| e.to_string())?;
         change.why = why;
+        change.branch = git::branch_of(&facts.git_dir);
         Ok((Box::new(change), said))
     })();
     let nothing = result
@@ -4419,6 +4454,8 @@ pub fn run(
             let _ = out.flush();
             dirty = false;
             point = true;
+            // What the cursor is on, for M-c, once the screen shows it.
+            app.tell_here();
         }
         // The pointer's shape, once what is under the mouse is drawn.
         if std::mem::take(&mut point) {
@@ -4467,6 +4504,10 @@ pub fn run(
         }
     }
     app.stop();
+    // Nothing for M-c to paste once the diff has gone.
+    if opts.server {
+        host().here(None);
+    }
     // The terminal's beam is put back only when the diff changed it.
     term.pointer = app.opts.pointer && app.pointer.is_some();
     if opts.server {
@@ -4513,7 +4554,7 @@ mod tests {
 
     /// A change of three files: a README line changed, a function's body
     /// changed, and a file added, with their texts on each side.
-    fn app() -> App {
+    pub(super) fn app() -> App {
         let (tx, _rx) = channel();
         let mut app = App::new(opts(), 100, 16, tx);
         let header = |p: &str| format!("diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n");
@@ -4553,6 +4594,7 @@ mod tests {
             uncommitted: None,
             marked: Default::default(),
             unmerged: false,
+            branch: None,
         });
         app
     }
@@ -4614,6 +4656,7 @@ mod tests {
             uncommitted: None,
             marked: Default::default(),
             unmerged: false,
+            branch: None,
         });
         app
     }
@@ -5238,6 +5281,7 @@ mod tests {
             uncommitted: None,
             marked: Default::default(),
             unmerged: false,
+            branch: None,
         });
         app.show_at(1);
         app
@@ -6074,6 +6118,7 @@ mod tests {
             uncommitted: None,
             marked: Default::default(),
             unmerged: false,
+            branch: None,
         });
         let shown = screen(&mut app);
         let bar_col = |shown: &[String]| -> Vec<char> {
@@ -6240,6 +6285,7 @@ mod tests {
             uncommitted: None,
             marked: Default::default(),
             unmerged: false,
+            branch: None,
         });
         app
     }
@@ -6753,6 +6799,7 @@ mod tests {
             uncommitted: None,
             marked: Default::default(),
             unmerged: false,
+            branch: None,
         });
         let shown = screen(&mut app);
         let (x, y) = place_of(&shown, "let answer");
@@ -7288,6 +7335,7 @@ mod tests {
             uncommitted: None,
             marked: Default::default(),
             unmerged: false,
+            branch: None,
         });
         assert_eq!(next.list_width, 42);
         remove_width_file(&file);
@@ -7440,6 +7488,7 @@ mod tests {
             uncommitted: None,
             marked: Default::default(),
             unmerged: false,
+            branch: None,
         });
         app
     }

@@ -57,6 +57,16 @@ pub struct Facts {
     pub head: String,
 }
 
+/// The branch the checkout whose git directory is `git_dir` has checked
+/// out, from its `HEAD` file, which names it; `None` when HEAD is
+/// detached.
+pub fn branch_of(git_dir: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(str::to_string)
+}
+
 pub fn facts(dir: &Path) -> Result<Facts> {
     let out = git_as_is(
         dir,
@@ -462,6 +472,9 @@ pub struct Change {
     /// once the conflict is resolved: what was read then may not be what
     /// a read now would send.
     pub unmerged: bool,
+    /// The branch checked out as the change was read, none when HEAD is
+    /// detached (`branch_of`), for what the cursor is on (app/here.rs).
+    pub branch: Option<String>,
 }
 
 /// What a change running to the working tree knows of what isn't committed
@@ -902,6 +915,7 @@ fn read_range(top: &Path, base: &str, left: String, right: String) -> Result<Cha
         uncommitted: None,
         marked: BTreeSet::new(),
         unmerged: unmerged_before || unmerged(top),
+        branch: None,
     }
     .marked_in(top))
 }
@@ -952,6 +966,7 @@ pub fn read_working(top: &Path) -> Result<Change> {
         uncommitted: None,
         marked: BTreeSet::new(),
         unmerged: unmerged_before || unmerged(top),
+        branch: None,
     }
     .marked_in(top))
 }
@@ -1055,6 +1070,7 @@ pub fn read_to_work_tree(top: &Path, base: &str) -> Result<Change> {
         staged: None,
         raw_commits: committed.raw_commits.clone(),
         unmerged: committed.unmerged || status_unmerged(&status),
+        branch: None,
         uncommitted: Some(Uncommitted {
             dirty: parse_status(&status),
             committed: Box::new(committed),
