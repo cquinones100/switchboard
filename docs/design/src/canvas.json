@@ -844,6 +844,14 @@
     "DiffOutOfDate.dc.html": {
       "title": "212. The diff out of date, in easy mode's row of buttons: the branch moved on since the diff was read, so the read stamp's place says Out of date: now d4e5f6a · R reads it again in the warning tone, until R reads it again or HEAD moves back; a commit from the history shows neither",
       "page": "design"
+    },
+    "DiffHabits.dc.html": {
+      "title": "213. The story's habits: once the story is told, a look through the repository finds per chapter what an AI-written change tends to do, each under the chapter's watch line in its sunken block, Repeats, Shorter or Departs with one sentence and each place it names as path:line, a click and a Tab stop lit under the mouse opening that file at that line in the code view beside the diff; the case's count under Watch, and Could be cut in the outline after Also changed",
+      "page": "design"
+    },
+    "DiffCouldBeCut.dc.html": {
+      "title": "214. Could be cut in the column: the hunks the look for habits calls unneeded and matched whole, after Also changed (last before Tests with none), each under its file with the look's reason as its note; a hunk matched in part or more than once stays in its chapter, a test in Tests, and nothing is changed",
+      "page": "design"
     }
   }
 }
