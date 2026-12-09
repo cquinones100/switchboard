@@ -38,10 +38,14 @@ use serde_json::Value;
 pub const TOTAL_CHARS: usize = 160_000;
 pub const COMMIT_CHARS: usize = 1500;
 pub const COMMITS_CHARS: usize = 12_000;
-pub const WHY_CHARS: usize = 400;
-/// A chapter's watch line, and each line the story says, cut to this many
-/// characters.
-pub const WATCH_CHARS: usize = 200;
+/// A chapter's why, cut to this many characters: a guard against a runaway
+/// answer, never a sentence's length, since the Story view wraps it in full.
+pub const WHY_CHARS: usize = 600;
+/// Each other line the story says (a claim, a how, a watch), cut to this
+/// many characters, for the same reason.
+pub const LINE_CHARS: usize = 600;
+/// The case's title, which stands on one line, cut to this many characters.
+pub const TITLE_CHARS: usize = 200;
 /// How much of the tab's plan note the model reads as the change's context.
 pub const CONTEXT_CHARS: usize = 4000;
 /// The most chapters a story tells, Also changed and Tests aside.
@@ -987,9 +991,9 @@ fn cut_to(text: &str, most: usize) -> String {
     format!("{kept}…")
 }
 
-/// A watch, or any one line the story says, cut to `WATCH_CHARS`.
+/// A watch, or any one line the story says, cut to `LINE_CHARS`.
 fn cut_watch(text: &str) -> String {
-    cut_to(text, WATCH_CHARS)
+    cut_to(text, LINE_CHARS)
 }
 
 /// The JSON of an answer: the whole of it, else from its first { to its
@@ -1277,7 +1281,7 @@ pub fn parse(
     let field = |key: &str| side(decoded.get(key));
     Ok(Story {
         case: Case {
-            title: cut_watch(&tidy(decoded.get("title"))),
+            title: cut_to(&tidy(decoded.get("title")), TITLE_CHARS),
             problem: field("problem"),
             before: field("before"),
             after: field("after"),
