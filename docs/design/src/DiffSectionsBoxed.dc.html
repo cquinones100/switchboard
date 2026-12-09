@@ -301,12 +301,20 @@ const border = (x, y, w, bottom, title, tone, closed) => {
 // THE COMPARISON: every section in a full box, its title on the top edge and its count at the edge's right, the
 // boxes a blank row apart; Decided, Instead and Watch kept as today's labeled lines, inside a box of their own.
 const W2 = RX - X + 1;
-top();
-border(X, 13, W2, 17, [[' Decided · Instead · Watch ', 't', 'b']], 'L', true);
-{ let y = 14; for (const [title, , tone, text] of ALERTS) { T(X + 2, y, [title.padEnd(9), tone, tone === 'd' ? '' : 'b'], [text, tone === 'd' ? 'd' : 't']); y++; } }
-border(X, 19, W2, 43, [[' Schema ', 't', 'b']], 'L', false);
-T(RX - 52, 19, [' 4 tables changed', 'd'], ['  ·  ', 'f'], ['1 column with no reason given ', 'y']);
-tables(X + 1, 20, RX - 2, 41);
+// The chapter's heading as a bar on the raised surface, its number and title at the left and how much of the change it
+// holds at the right; the strip under it; then its claim, How and Why in a box of their own, the claim bold over them.
+fill(X - 1, 7, RX - X + 3, 1, '3');
+T(X + 1, 7, ['2  Check-ins replace RSVPs in the database', 't', 'b', '3']); R(RX, 7, '3 files · 3 hunks · +61 −18', 'd', '', '3');
+{ let x = X + 1; [['1 Desk lists arrivals'], ['2 Check-ins stored', true], ['3 Badges print'], ['4 Signups name source']].forEach(([t, on], i) => { if (i) x += put(x, 8, i === 3 ? ' · ' : ' ◀ ', 'f'); x += chip(x, 8, t, on ? 'a' : 'd') - 1; }); }
+border(X, 10, W2, 15, [[' Claim · How · Why ', 't', 'b']], 'L', true);
+put(X + 2, 11, CLAIM, 't', 'b');
+T(X + 2, 13, ['How      ', 'd', 'b'], HOW);
+T(X + 2, 14, ['Why      ', 'd', 'b'], WHY);
+border(X, 17, W2, 21, [[' Decided · Instead · Watch ', 't', 'b']], 'L', true);
+{ let y = 18; for (const [title, , tone, text] of ALERTS) { T(X + 2, y, [title.padEnd(9), tone, tone === 'd' ? '' : 'b'], [text, tone === 'd' ? 'd' : 't']); y++; } }
+border(X, 23, W2, 43, [[' Schema ', 't', 'b']], 'L', false);
+T(RX - 52, 23, [' 4 tables changed', 'd'], ['  ·  ', 'f'], ['1 column with no reason given ', 'y']);
+tables(X + 1, 24, RX - 2, 41);
 keys(36, 44, [['j k', 'read'], ['[ ]', 'chapter'], ['↵', 'menu: Diff'], ['Tab', 'outline']]);
 // Lines and blocks are drawn to fill the cell, as Ghostty draws them, not taken from the font.
 const LINE = { '\uE0B6': ['cap', 'l'], '\uE0B4': ['cap', 'r'], '─': ['h', 1], '━': ['h', 2], '┄': ['hd'], '│': ['v'], '┆': ['vd'], '╭': ['arc', 'rb'], '┌': ['c', 'rb'], '╮': ['arc', 'lb'], '┐': ['c', 'lb'], '╰': ['arc', 'rt'], '└': ['c', 'rt'], '╯': ['arc', 'lt'], '┘': ['c', 'lt'], '█': ['f'], '▌': ['lh'], '▁': ['lo'], '▐': ['rh'], '┼': ['x'], '├': ['j', 'r'], '┤': ['j', 'l'], '┬': ['j', 'b'], '┴': ['j', 't'] };
