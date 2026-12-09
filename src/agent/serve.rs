@@ -822,17 +822,25 @@ impl Server {
     }
 
     /// M-c: into the pane running Claude in this tab (tmux/claude-focus.sh),
-    /// or, with none, saying so.
+    /// or, with none, saying so. With the diff in front, what its cursor is
+    /// on (`diff_reference`) is pasted into that Claude's prompt first.
     pub fn focus_claude(&mut self, tab: TabId) {
         // Only one in the layout: a parked one is reached by quitting
         // what stands in its place.
         let shown = self.tabs.get(&tab).map(|t| t.layout.panes());
-        match shown
+        let claude = shown
             .unwrap_or_default()
             .into_iter()
-            .find(|p| self.runs_claude(*p))
-        {
-            Some(pane) => self.focus_pane(pane),
+            .find(|p| self.runs_claude(*p));
+        // Read before a diff standing in Claude's place is closed.
+        let handed = self.diff_reference(tab, claude);
+        match claude {
+            Some(pane) => {
+                if let Some(text) = handed {
+                    self.press(pane, text);
+                }
+                self.focus_pane(pane)
+            }
             None => {
                 // M-c is the header's Claude key, so with the diff,
                 // the PR or the ticket in Claude's place it closes that,
@@ -845,11 +853,61 @@ impl Server {
                         && self.parked_of(*p).is_some_and(|parked| self.parked(parked))
                 });
                 match in_place {
-                    Some(tool) => self.kill_pane(tool),
+                    Some(tool) => {
+                        let parked = self.parked_of(tool);
+                        self.kill_pane(tool);
+                        if let (Some(text), Some(pane)) = (handed, parked) {
+                            self.press(pane, text);
+                            self.focus_pane(pane);
+                        }
+                    }
                     None => self.say(None, "No Claude in this tab"),
                 }
             }
         }
+    }
+
+    /// What the diff in front of `tab` says its cursor is on
+    /// (`diff::HERE`), as what pastes it into the tab's Claude: `shown`,
+    /// the Claude in the layout, else the one the diff stands in for. Only
+    /// for a Claude at its prompt, neither working nor asking, in bracketed
+    /// paste mode, so the reference's line breaks never send it.
+    fn diff_reference(
+        &self,
+        tab: TabId,
+        shown: Option<PaneId>,
+    ) -> Option<Vec<super::screen::Press>> {
+        use super::screen::{self, Press};
+        let diff = self.tabs.get(&tab)?.active;
+        let here = self.panes.get(&diff)?.opts.get(crate::diff::HERE)?;
+        let here: switchboard_plugin_api::Here = serde_json::from_str(here).ok()?;
+        let claude = shown.or_else(|| {
+            self.parked_of(diff)
+                .filter(|p| self.parked(*p) && self.runs_claude(*p))
+        })?;
+        let working = self
+            .agents
+            .get(claude)
+            .is_some_and(|a| a.state == Some(State::Working));
+        let slot = self.panes.get(&claude)?;
+        let screen = slot.pane.text(60);
+        let asking = super::screen::options_in(&screen).is_some()
+            || super::screen::dialog_in(&screen).is_some();
+        if working || asking || !slot.pane.modes().bracketed_paste {
+            return None;
+        }
+        // On a line of its own after a draft, never joined to its last word;
+        // in vim's Normal mode, whose cursor is on the draft's last letter,
+        // with `a` after it rather than `i` before it.
+        let draft = screen::draft_in(&slot.pane.text(0), &slot.pane.typed_text(0))
+            .is_some_and(|d| !d.trim().is_empty());
+        let text = here.text(slot.pane.cwd().as_deref());
+        let mut presses = Vec::new();
+        if screen::normal_mode(&slot.pane.text(0)) {
+            presses.push(Press::Text(if draft { "a" } else { "i" }.into()));
+        }
+        presses.push(Press::Paste(if draft { format!("\n{text}") } else { text }));
+        Some(presses)
     }
 
     /// M-y: the latest reply of the tab's Claude to the clipboard

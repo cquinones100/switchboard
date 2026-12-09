@@ -789,13 +789,13 @@ impl Persist {
                             .cwd()
                             .and_then(|d| util::nearest_existing(&d))
                             .map(|d| d.to_string_lossy().into_owned()),
-                        // The pointer's shape a pane's app named is of the
-                        // moment, never the layout's, so moving the mouse
-                        // never saves it.
+                        // An app's pointer and the diff's cursor: of the moment.
                         opts: slot
                             .opts
                             .iter()
-                            .filter(|(name, _)| *name != crate::ui::pointer::PANE_OPTION)
+                            .filter(|(n, _)| {
+                                *n != crate::ui::pointer::PANE_OPTION && *n != crate::diff::HERE
+                            })
                             .map(|(name, value)| (name.clone(), value.clone()))
                             .collect(),
                         command,

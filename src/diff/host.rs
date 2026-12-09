@@ -85,6 +85,55 @@ fn pr_of(dir: &Path) -> Option<Pr> {
     })
 }
 
+/// What the diff's cursor is on, to keep on its pane (none: taken off),
+/// and who waits for it to be kept.
+type Kept = (String, Option<String>, Option<std::sync::mpsc::Sender<()>>);
+
+/// Who keeps what the diff's cursor is on, off the diff's thread.
+static HERE_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<Kept>>> =
+    std::sync::Mutex::new(None);
+
+/// Keeps what the diff's cursor is on as its pane's `diff::HERE`, from a
+/// thread of its own, so the cursor never waits on the server; of several
+/// waiting, only the last is kept. With `wait` (the diff taking it off as
+/// it quits), until it is kept, so it lands before the pane is given back.
+fn keep_here(pane: String, value: Option<String>, wait: bool) {
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let sent = {
+        let mut tx = HERE_TX.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = tx.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<Kept>();
+            std::thread::spawn(move || {
+                while let Ok(mut kept) = rx.recv() {
+                    let mut waiting = Vec::new();
+                    loop {
+                        waiting.extend(kept.2.take());
+                        match rx.try_recv() {
+                            Ok(newer) => kept = newer,
+                            Err(_) => break,
+                        }
+                    }
+                    let (pane, value, _) = kept;
+                    let mut args = vec!["set".to_string(), "-t".into(), pane.clone()];
+                    match value {
+                        Some(v) => args.extend([super::HERE.to_string(), v]),
+                        None => args.extend(["-u".to_string(), super::HERE.to_string()]),
+                    }
+                    socket::ask_quiet(args, Some(pane), None);
+                    for w in waiting {
+                        let _ = w.send(());
+                    }
+                }
+            });
+            tx
+        });
+        tx.send((pane, value, wait.then_some(done_tx))).is_ok()
+    };
+    if wait && sent {
+        let _ = done_rx.recv_timeout(std::time::Duration::from_secs(1));
+    }
+}
+
 /// The settings the diff reads as it tells a story, which it asks again
 /// each time rather than once as it opens: Tell it again reads the
 /// model among them.
@@ -231,6 +280,17 @@ impl Host for Core {
                     Some((0, ..)) => Answer::Done,
                     _ => Answer::None,
                 }
+            }
+            Action::Workspace(ask::Workspace::Here { here, wait }) => {
+                let Some(pane) = std::env::var("SWITCHBOARD_PANE")
+                    .ok()
+                    .filter(|p| p.starts_with('%'))
+                else {
+                    return Answer::None;
+                };
+                let value = here.and_then(|h| serde_json::to_string(&h).ok());
+                keep_here(pane, value, wait);
+                Answer::Done
             }
             // What Notes alone asks is answered where it is loaded
             // (src/notes/host.rs), which hands the rest on to here.

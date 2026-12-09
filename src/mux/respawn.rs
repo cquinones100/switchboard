@@ -43,7 +43,8 @@ use crate::sidebar::Sidebar;
 /// view's (`@pr_view`), and a link
 /// view's mark and link (`@link_view`, `@link_url`), the checks view's and a
 /// CI log's marks (`@checks_view`, `@ci_log`), and a view's following
-/// (`@view_follows`, src/views/again.rs). They go
+/// (`@view_follows`, src/views/again.rs), and what the diff's cursor is on
+/// (`@diff_here`, which M-c pastes into the tab's Claude). They go
 /// when the program does: at a respawn, and when a restart brings the pane
 /// back as a shell.
 pub const PROGRAM_MARKS: &[&str] = &[
@@ -64,6 +65,7 @@ pub const PROGRAM_MARKS: &[&str] = &[
     crate::behavior_map::serve::BEHAVIOR_MAP_DIR,
     crate::views::serve::CHECKS_VIEW,
     crate::views::again::CI_LOG,
+    crate::diff::HERE,
 ];
 
 /// The tab options about the work a tab was doing, which go when it is

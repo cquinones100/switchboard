@@ -49,6 +49,7 @@ fn rust_app() -> (App, Receiver<Msg>) {
         uncommitted: None,
         marked: Default::default(),
         unmerged: false,
+        branch: None,
     });
     (app, rx)
 }

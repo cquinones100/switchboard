@@ -113,7 +113,7 @@ A tab shows the most urgent of its panes' states, waiting before done before wor
 
 Whatever the workspace types into a tab's Claude (the PR view's `/resolve-conflicts`, a CI loop started from mission control, a message answering a tab from mission control, the sidebar or the phone app, a reply sent from another tab) presses `i` first when Claude Code's vim mode has left the prompt in Normal mode (its mode line reading `-- NORMAL --`), where the first letters typed would otherwise be taken as vim commands and what is typed would arrive cut off.
 
-`M-a` goes to the next tab that needs you: reminders that have come due first, then the ones waiting on you, then the finished ones, then the flagged ones, then the ones under Build failing, and last the sidebar's notifications while there are any. Pressed again, it goes on to the next, wrapping round, so pressing it repeatedly visits each one. A tab under Waiting on a tab is passed over. It says "Nothing needs you." when nothing does. `M-A` walks the idle tabs the same way (see "What needs you, one tab at a time"). `M-c` goes to the pane running Claude in the current tab.
+`M-a` goes to the next tab that needs you: reminders that have come due first, then the ones waiting on you, then the finished ones, then the flagged ones, then the ones under Build failing, and last the sidebar's notifications while there are any. Pressed again, it goes on to the next, wrapping round, so pressing it repeatedly visits each one. A tab under Waiting on a tab is passed over. It says "Nothing needs you." when nothing does. `M-A` walks the idle tabs the same way (see "What needs you, one tab at a time"). `M-c` goes to the pane running Claude in the current tab; from the diff, it first pastes what the diff's cursor is on into Claude's prompt (see "Handing Claude what the cursor is on").
 
 `M-y` copies the latest reply of the tab's Claude to the clipboard, from any pane of the tab or its sidebar: the last message Claude wrote text in, read from its session's transcript, its parts joined as written, reaching back past a prompt not answered yet and passing over subagents, API errors and Claude Code's own stand-in messages. A Claude parked behind the diff or lazygit in its pane's place counts. A box says how many lines were copied, and that Claude is still working when it is, or that the tab has no Claude or no reply yet.
 
@@ -173,7 +173,7 @@ Each notification Claude Code sends (it waits on your permission or an answer, o
 | `M-I` | Start work on a note's checklist items, each in a new tab (`wt`) |
 | `M-a` | Go to the next tab that needs you, then the Build failing ones |
 | `M-A` | Go to the next idle tab, in the sidebar's Idle order |
-| `M-c` | Go to the pane running Claude in this tab |
+| `M-c` | Go to the pane running Claude in this tab; from the diff, with what its cursor is on pasted into Claude's prompt |
 | `M-C` | Talk to the coordinator: its conversation beside the tab in front, or hidden again (see "The coordinator") |
 | `M-y` | Copy the latest reply of this tab's Claude |
 | `M-h` | This tab's history: its Claude session on a timeline under its screen as it was then (see "A tab's history") |
@@ -1232,10 +1232,22 @@ These work wherever the cursor is:
 | `yp` | Copy the cursor's `path:line`, or the lines selected (`path:12-20`) |
 | `yl` | Copy a GitHub link to the cursor's line, or to the lines selected |
 | `yS` | Copy the story as Markdown |
+| `M-c` | In the workspace, paste what the cursor is on into the tab's Claude and go there |
 | `q`, `Ctrl-c` | Close the diff |
 | A number | Repeats the move that follows (`5j`) |
 
 Under the cover, `Esc` or `q` shows the diff and `t` switches between the chapters and the model's answer. While the change is still being read, `q` closes the diff (`Esc` does nothing there, nor while a refreshed story is told, but goes back to the branch from a commit being read), and when it can't be read, any key does. A message box in the diff ("Copied …") closes on the next key or click, which goes on to do what it does (`Esc` only closes it), or by itself after five seconds.
+
+### Handing Claude what the cursor is on
+
+In the workspace, `M-c` (the header's Claude button, or the palette's command) from the diff pastes a reference to what the cursor is on into the tab's Claude, unsent, at its prompt's cursor (in Vim's insert mode when Claude Code's vim mode is on), on a line of its own after a draft, then goes to Claude, closing a diff that stands in Claude's place. For example:
+
+```
+In the diff of my-branch against origin/main, chapter 2 "Hand Claude the cursor": M-c pastes what the diff shows
+@src/agent/serve.rs:840 in focus_claude, on runs_claude
+```
+
+The first line says what the diff is of and, where the cursor is in a chapter (the Story view, or a chapter's hunk in the Diff view), its number, title and claim. The next names the file and line on the side the cursor is on as an `@path:line` mention (a rename's old path on its old side), or the lines selected as a range, with the definition they are in and the name under the cursor; a line the working tree doesn't hold as shown (a line taken out, the index's side, a commit's) is named by where it is read from instead, `<commit>:<path>:<line>`, `HEAD:` or the index's `:`. From the file list it names the file alone; a selection across files, or holding the story's prose, names each file's lines on a line of its own and leaves the prose out. Paths are the checkout's own, with the checkout before them when Claude works in another directory. Each part not known is left out. It is pasted only while that Claude is at its prompt, neither working nor asking you something, and in bracketed paste mode, so its line breaks never send it; otherwise `M-c` goes to Claude as it always does. The diff run alone (`switchboard-diff`) has no `M-c`.
 
 ### The diff by hand
 

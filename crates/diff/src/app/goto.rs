@@ -316,7 +316,7 @@ impl App {
 
     /// The name under the cursor, in the file view or the Story view's
     /// column, and where it is (for gr to leave out), where that is known.
-    fn name_under_cursor(&mut self) -> Option<(String, Option<Spot>)> {
+    pub(super) fn name_under_cursor(&mut self) -> Option<(String, Option<Spot>)> {
         if self.on_story() {
             let row = self.row_at_cur()?;
             let text = self.column_text(self.reader.cur);

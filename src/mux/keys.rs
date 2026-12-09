@@ -430,7 +430,9 @@ impl Action {
             Action::ListKeys => "List the keys".into(),
             Action::NextNeedsYou => "Go to the next tab that needs you".into(),
             Action::NextIdle => "Go to the next idle tab".into(),
-            Action::FocusClaude => "Jump to the pane running Claude in this tab".into(),
+            Action::FocusClaude => {
+                "Jump to the pane running Claude in this tab, pasting what the diff's cursor is on while the diff is in front".into()
+            }
             Action::CopyReply => "Copy the latest reply of this tab's Claude".into(),
             Action::History => {
                 "Show this tab's history: its Claude session on a timeline, and the screen as it was"
@@ -564,7 +566,7 @@ impl Action {
                 "Pressed again, it walks on through the idle tabs of every session, coming round. A tab with no Claude isn't on the list.".into()
             }
             Action::FocusClaude => {
-                "From any pane of the tab, or the sidebar. It says so when the tab has no Claude.".into()
+                "From any pane of the tab, or the sidebar. It says so when the tab has no Claude. With the diff in front, a reference to what its cursor is on (the file and line as an @ mention, the definition and name there, the story's chapter) is pasted into Claude's prompt first, unsent, at its cursor and on a line of its own after a draft, while Claude is at its prompt; a diff in Claude's place closes.".into()
             }
             Action::CopyReply => {
                 "The last message Claude wrote text in, from its session's transcript, onto the clipboard; a box says how many lines, or that there is no reply yet.".into()
