@@ -310,7 +310,7 @@ border(X, 10, W2, 15, [[' Claim · How · Why ', 't', 'b']], 'L', true);
 put(X + 2, 11, CLAIM, 't', 'b');
 T(X + 2, 13, ['How      ', 'd', 'b'], HOW);
 T(X + 2, 14, ['Why      ', 'd', 'b'], WHY);
-border(X, 17, W2, 21, [[' Decided · Instead · Watch ', 't', 'b']], 'L', true);
+border(X, 17, W2, 21, [[' Decision ', 't', 'b']], 'L', true);
 { let y = 18; for (const [title, , tone, text] of ALERTS) { T(X + 2, y, [title.padEnd(9), tone, tone === 'd' ? '' : 'b'], [text, tone === 'd' ? 'd' : 't']); y++; } }
 border(X, 23, W2, 43, [[' Schema ', 't', 'b']], 'L', false);
 T(RX - 52, 23, [' 4 tables changed', 'd'], ['  ·  ', 'f'], ['1 column with no reason given ', 'y']);

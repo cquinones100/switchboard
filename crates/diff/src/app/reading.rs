@@ -1658,7 +1658,7 @@ impl App {
         let schema_count = super::schema::schema_count(&chapter.schema, theme);
         for (title, right, lines) in [
             ("Claim · How · Why", Vec::new(), told),
-            ("Decided · Instead · Watch", Vec::new(), decided),
+            ("Decision", Vec::new(), decided),
             ("Schema", schema_count, schema),
         ] {
             if lines.is_empty() {

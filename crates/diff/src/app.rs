@@ -7310,10 +7310,10 @@ mod tests {
         let mut app = story_app();
         let two = chapter_lines(&mut app, 2).join("\n");
         assert!(two.contains("Claim · How · Why"), "{two}");
-        assert!(!two.contains("Decided · Instead · Watch"), "{two}");
+        assert!(!two.contains("Decision"), "{two}");
         assert!(!two.contains("Schema"), "{two}");
         let one = chapter_lines(&mut app, 1).join("\n");
-        assert!(one.contains("Decided · Instead · Watch"), "{one}");
+        assert!(one.contains("Decision"), "{one}");
     }
 
     #[test]
