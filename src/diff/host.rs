@@ -262,7 +262,7 @@ mod tests {
         // Every setting it says it reads is listed, with that default, name
         // and description, so Settings' rows and the diff's own settings
         // view, alone, say the same; and every setting of the Diff category
-        // is one it says. The one that is the diff alone's is in no list of
+        // is one it says. One that would be the diff alone's is in no list of
         // the workspace's.
         let schema = settings::schema();
         for declared in &manifest.settings {

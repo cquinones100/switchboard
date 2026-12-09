@@ -39,10 +39,10 @@
 # even with its checksum changed to match), and puts `switchboard` in
 # ~/.local/bin, saying how to add that to your PATH when it isn't there.
 # It then says to run `switchboard setup`, the guided setup, as a step of
-# its own (SWITCHBOARD_SETUP=1 runs it here instead). With `--diff` it installs `switchboard-diff` instead,
-# the diff alone, and with `--notes` `switchboard-notes`, Notes alone: each
-# has releases of its own in the same repository, tagged `diff-v<version>`
-# and `notes-v<version>`, signed with the same key. Run again, it installs
+# its own (SWITCHBOARD_SETUP=1 runs it here instead). With `--notes` it
+# installs `switchboard-notes` instead, Notes alone, which has releases of
+# its own in the same repository, tagged `notes-v<version>`, signed with the
+# same key. Run again, it installs
 # the newest release over the one there; `switchboard update` does the same
 # from then on.
 #
@@ -51,9 +51,8 @@
 # newer, from 2019).
 #
 # What changes it (for a release other than the newest, or for the tests):
-#   SWITCHBOARD_VERSION      a release's tag, as v0.2.0 (diff-v0.2.0 with
-#                            --diff, notes-v0.2.0 with --notes), in place
-#                            of the newest
+#   SWITCHBOARD_VERSION      a release's tag, as v0.2.0 (notes-v0.2.0 with
+#                            --notes), in place of the newest
 #   SWITCHBOARD_BIN_DIR      where the binary goes, in place of ~/.local/bin
 #   SWITCHBOARD_GITHUB_API   GitHub's API, in place of https://api.github.com
 #   SWITCHBOARD_SETUP        1, it runs `switchboard setup` once installed
@@ -62,14 +61,11 @@
 #
 #   sh install.sh --target   prints the release target for this computer and
 #                            stops, changing nothing
-#   sh install.sh --diff     installs `switchboard-diff` instead, the diff as
-#                            an app of its own (crates/diff/README.md), from
-#                            its own newest release (tagged `diff-v<version>`),
-#                            checked the same way, with no setup to run
 #   sh install.sh --notes    installs `switchboard-notes` instead, Notes as
 #                            an app of its own (crates/notes/README.md), from
 #                            its own newest release (tagged
-#                            `notes-v<version>`), the same way
+#                            `notes-v<version>`), checked the same way, with
+#                            no setup to run
 #
 # Everything is in functions called from the last line, so the whole script
 # is read before any of it runs: piped into sh, the rest of the script is
@@ -191,18 +187,13 @@ main() {
       target
       return
       ;;
-    --diff)
-      app=switchboard-diff
-      called="Switchboard's diff"
-      tagged=diff-v
-      ;;
     --notes)
       app=switchboard-notes
       called="Switchboard's Notes"
       tagged=notes-v
       ;;
     "") ;;
-    *) fail "it takes --target, --diff or --notes, not \"$1\"." ;;
+    *) fail "it takes --target or --notes, not \"$1\"." ;;
   esac
   api=${SWITCHBOARD_GITHUB_API:-https://api.github.com}
   api=${api%/}
@@ -214,11 +205,11 @@ main() {
   elif [ "$app" = switchboard ]; then
     url="$api/repos/$REPO/releases/latest"
   else
-    # The repository's latest release is Switchboard's, so the newest of the
-    # diff or of Notes is found in the list, which GitHub gives newest first, a hundred a
+    # The repository's latest release is Switchboard's, so the newest of
+    # Notes is found in the list, which GitHub gives newest first, a hundred a
     # page: read page by page until one is there or a page comes short,
-    # which is the last. Only a plain version counts (diff-v1.2.3), as
-    # GitHub's latest leaves pre-releases out: one tagged diff-v1.3.0-rc.1
+    # which is the last. Only a plain version counts (notes-v1.2.3), as
+    # GitHub's latest leaves pre-releases out: one tagged notes-v1.3.0-rc.1
     # is installed only when SWITCHBOARD_VERSION names it.
     newest=
     page=1
@@ -306,13 +297,7 @@ main() {
       ;;
   esac
 
-  # The diff alone has nothing to set up: it runs in any repository. Nor
-  # has Notes alone: it opens the notes in ~/Notes.
-  if [ "$app" = switchboard-diff ]; then
-    say ""
-    say "Run it in a repository: switchboard-diff"
-    return 0
-  fi
+  # Notes alone has nothing to set up: it opens the notes in ~/Notes.
   if [ "$app" = switchboard-notes ]; then
     say ""
     say "Run it on the notes in ~/Notes: switchboard-notes"

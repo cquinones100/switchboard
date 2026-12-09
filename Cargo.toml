@@ -1,7 +1,7 @@
 # Switchboard's version, which the crates built into it take with it
 # (switchboard-ui, switchboard-plugin-api). Bumped here, on the first line
 # that sets a version, which is the one the release workflow reads. The
-# diff (crates/diff) has a version and releases of its own.
+# diff (crates/diff) has a version of its own and no releases.
 [workspace.package]
 version = "0.12.0"
 license = "MIT"
@@ -48,10 +48,8 @@ switchboard-ui = { path = "crates/ui" }
 # What a plugin and the workspace say to each other (crates/plugin-api).
 switchboard-plugin-api = { path = "crates/plugin-api", features = ["release", "async"] }
 # The diff (crates/diff), an app of its own and the first plugin, which
-# `switchboard diff` loads in its own process. Without its own HTTPS
-# client (its `net` feature), which only the diff alone looks for its
-# releases with.
-switchboard-diff = { path = "crates/diff", default-features = false }
+# `switchboard diff` loads in its own process.
+switchboard-diff = { path = "crates/diff" }
 # Notes (crates/notes), an app of its own and a plugin, which
 # `switchboard notes` loads in its own process.
 switchboard-notes = { path = "crates/notes" }

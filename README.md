@@ -64,19 +64,9 @@ Then start it:
 switchboard
 ```
 
-The diff is also an app of its own, `switchboard-diff`, for any terminal with no Switchboard running ([its README](crates/diff/README.md)):
+The diff runs on its own too, in any terminal and any git repository, as `switchboard diff [--base <ref> | --working] [dir]`. Run outside the workspace it follows Switchboard's settings, keeps its stories in Switchboard's folders, and leaves out what needs the workspace: `M-c` to Claude, the tab's note and plan, and the story told ahead.
 
-```
-(dir=$(mktemp -d) && cd "$dir" &&
-curl -fsSLO https://github.com/cquinones100/switchboard/releases/latest/download/install.sh &&
-curl -fsSLO https://github.com/cquinones100/switchboard/releases/latest/download/install.sh.sig &&
-echo 'switchboard-release namespaces="switchboard-installer" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHk/NIR8Ueq68RDwrJ3vWpLvcNX85BrMHDf0UBVnk05B' > allowed_signers &&
-ssh-keygen -Y verify -f allowed_signers -I switchboard-release -n switchboard-installer -s install.sh.sig < install.sh &&
-{ less install.sh || cat install.sh; } &&
-sh install.sh --diff)
-```
-
-So is the notes app, `switchboard-notes` ([its README](crates/notes/README.md)):
+The notes app is also an app of its own, `switchboard-notes`, for any terminal with no Switchboard running ([its README](crates/notes/README.md)):
 
 ```
 (dir=$(mktemp -d) && cd "$dir" &&

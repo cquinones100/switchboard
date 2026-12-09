@@ -35,8 +35,8 @@ static HOST: OnceLock<Arc<dyn Host>> = OnceLock::new();
 static ALONE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the diff runs alone, as `switchboard-diff`, with no workspace:
-/// its settings view, its Settings button and its look for a newer release
-/// are there only then, the workspace having its own.
+/// its header, its settings view and its Settings button are there only
+/// then, the workspace having its own.
 pub fn is_alone() -> bool {
     ALONE.load(Ordering::Relaxed)
 }

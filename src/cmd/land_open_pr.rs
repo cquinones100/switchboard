@@ -11,7 +11,9 @@
 //! two clean rounds of this very change (`codex-review --recorded`'s patch ID equal to the branch's from
 //! where it forked), the change bumps no version (a manifest's own
 //! `version` line added, which publishes a release once merged and is
-//! always asked about), and, in Switchboard's clone alone
+//! always asked about; in Switchboard's clone, the diff's own
+//! `crates/diff/Cargo.toml` publishes nothing and isn't counted), and, in
+//! Switchboard's clone alone
 //! (`dev::is_switchboard_clone`), `leak-check` finds nothing in the
 //! branch's commits nor in the PR's title and body. Anything else exits 6
 //! with a `why:` line each and leak-check's hits, pushing nothing, for
@@ -78,15 +80,22 @@ pub fn why_ask(checks: &Checks) -> Vec<&'static str> {
     why
 }
 
+/// The manifests in Switchboard's own clone whose version publishes
+/// nothing: the diff isn't released on its own.
+const UNRELEASED: &[&str] = &["crates/diff/Cargo.toml"];
+
 /// Whether a diff (`git diff -U0`'s) adds a manifest's own version line:
 /// `version = "…"` in a `Cargo.toml` or `pyproject.toml`, or `"version":`
-/// in a `package.json`, never a dependency's (`serde = { version = … }`).
-pub fn bumps_version(diff: &str) -> bool {
+/// in a `package.json`, never a dependency's (`serde = { version = … }`),
+/// nor one of `unreleased`'s, by its path from the repository's top.
+pub fn bumps_version(diff: &str, unreleased: &[&str]) -> bool {
     let mut manifest = false;
     for line in diff.lines() {
         if let Some(path) = line.strip_prefix("+++ ") {
             let name = path.rsplit('/').next().unwrap_or_default();
-            manifest = matches!(name, "Cargo.toml" | "pyproject.toml" | "package.json");
+            let from_top = path.strip_prefix("b/").unwrap_or(path);
+            manifest = matches!(name, "Cargo.toml" | "pyproject.toml" | "package.json")
+                && !unreleased.contains(&from_top);
             continue;
         }
         let Some(added) = line.strip_prefix('+') else {
@@ -184,8 +193,8 @@ fn open(
     .and_then(|i| crate::autopilot::issues::parse_reference(&i))
     .map(|(_, number)| number);
     let checked_body = without_closing(body, own_issue);
-    let leak =
-        crate::dev::is_switchboard_clone(here).then(|| leaks(here, &range, title, &checked_body));
+    let switchboard = crate::dev::is_switchboard_clone(here);
+    let leak = switchboard.then(|| leaks(here, &range, title, &checked_body));
     let leak_clean = leak.as_ref().is_none_or(|(clean, _)| *clean);
     let hits = leak.map(|(_, hits)| hits).unwrap_or_default();
     let diff = worktree::git(
@@ -214,7 +223,7 @@ fn open(
         current: this_program(here, &["codex-review", "--patch-id", &fork, "HEAD"])
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()),
-        bumps_version: bumps_version(&diff),
+        bumps_version: bumps_version(&diff, if switchboard { UNRELEASED } else { &[] }),
         leak_clean,
         queue_left_out: !cfg!(feature = "merge-queue")
             && landing.lands == repos::Way::SwitchboardQueue,
@@ -467,15 +476,20 @@ mod tests {
 
     #[test]
     fn a_version_bump_is_a_manifest_s_own_version_line_added() {
-        let cargo = "+++ b/crates/diff/Cargo.toml\n@@ -3 +3 @@\n-version = \"0.1.0\"\n+version = \"0.2.0\"\n";
-        assert!(bumps_version(cargo));
+        let cargo = "+++ b/crates/notes/Cargo.toml\n@@ -3 +3 @@\n-version = \"0.1.0\"\n+version = \"0.2.0\"\n";
+        assert!(bumps_version(cargo, UNRELEASED));
         let npm = "+++ b/package.json\n@@ -2 +2 @@\n+  \"version\": \"1.2.0\",\n";
-        assert!(bumps_version(npm));
+        assert!(bumps_version(npm, &[]));
         let dependency = "+++ b/Cargo.toml\n@@ -9 +9 @@\n+serde = { version = \"1\" }\n";
-        assert!(!bumps_version(dependency));
+        assert!(!bumps_version(dependency, &[]));
         let elsewhere = "+++ b/src/main.rs\n@@ -1 +1 @@\n+version = 3;\n";
-        assert!(!bumps_version(elsewhere));
+        assert!(!bumps_version(elsewhere, &[]));
         let removed = "+++ b/Cargo.toml\n@@ -3 +3 @@\n-version = \"0.1.0\"\n";
-        assert!(!bumps_version(removed));
+        assert!(!bumps_version(removed, &[]));
+        // The diff's version publishes nothing in Switchboard's own clone,
+        // and is a bump like any other elsewhere.
+        let diff = "+++ b/crates/diff/Cargo.toml\n@@ -3 +3 @@\n-version = \"0.1.0\"\n+version = \"0.2.0\"\n";
+        assert!(!bumps_version(diff, UNRELEASED));
+        assert!(bumps_version(diff, &[]));
     }
 }

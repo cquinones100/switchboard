@@ -20,8 +20,8 @@
 //! replace itself, and so can a server that keeps running the old code
 //! until it restarts.
 //!
-//! The checks and the swap are the plugin API's `release`, shared with the
-//! diff's own update; these are Switchboard's, by its binary's name.
+//! The checks and the swap are the plugin API's `release`; these are
+//! Switchboard's, by its binary's name.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,7 +119,7 @@ mod tests {
                 )
             })
             .collect();
-        // The whole block, for Switchboard, the diff or Notes.
+        // The whole block, for Switchboard or Notes.
         let latest = "https://github.com/cquinones100/switchboard/releases/latest/download";
         let block_for = |flag: &str| {
             format!(
@@ -133,12 +133,12 @@ mod tests {
             (
                 "README.md",
                 include_str!("../../README.md"),
-                &["", " --diff", " --notes"][..],
+                &["", " --notes"][..],
             ),
             (
                 "crates/diff/README.md",
                 include_str!("../../crates/diff/README.md"),
-                &[" --diff"][..],
+                &[][..],
             ),
             (
                 "crates/notes/README.md",
@@ -173,10 +173,6 @@ mod tests {
             (
                 "release.yml",
                 include_str!("../../.github/workflows/release.yml"),
-            ),
-            (
-                "release-diff.yml",
-                include_str!("../../.github/workflows/release-diff.yml"),
             ),
             (
                 "release-notes.yml",

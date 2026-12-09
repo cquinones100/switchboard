@@ -4,23 +4,9 @@ A branch's changes as GitHub's "Files changed" shows them, side by side in your 
 
 It is [Switchboard](../../README.md)'s diff (`M-d` there) as an app of its own. It runs in any terminal and any git repository, with no Switchboard running. It is also the first plugin on Switchboard's plugin API ([`switchboard-plugin-api`](../plugin-api/src/lib.rs)), which is how the workspace loads it.
 
-## Install
+## Build
 
-```
-(dir=$(mktemp -d) && cd "$dir" &&
-curl -fsSLO https://github.com/cquinones100/switchboard/releases/latest/download/install.sh &&
-curl -fsSLO https://github.com/cquinones100/switchboard/releases/latest/download/install.sh.sig &&
-echo 'switchboard-release namespaces="switchboard-installer" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHk/NIR8Ueq68RDwrJ3vWpLvcNX85BrMHDf0UBVnk05B' > allowed_signers &&
-ssh-keygen -Y verify -f allowed_signers -I switchboard-release -n switchboard-installer -s install.sh.sig < install.sh &&
-{ less install.sh || cat install.sh; } &&
-sh install.sh --diff)
-```
-
-The installer is the newest Switchboard release's, signed with the release key ([Switchboard's README](../../README.md#install) says more); each line runs only when the one before it succeeded, in a new temporary folder and a subshell, in bash or zsh (in fish, run `bash` first). For one release, `diff-v<version>`, put `releases/download/diff-v<version>` in place of `releases/latest/download` in both `curl` lines, and `SWITCHBOARD_VERSION=diff-v<version> sh install.sh --diff)` as the last line: that release carries its own signed installer.
-
-It has releases of its own, apart from Switchboard's, tagged `diff-v<version>` in Switchboard's repository. The line downloads the newest one's `switchboard-diff-<version>-<target>.tar.gz` for this computer (x86_64 Linux, or an Intel or Apple silicon Mac) over HTTPS, refuses it unless it matches the SHA-256 published beside it and is signed with Switchboard's release key, and puts `switchboard-diff` in `~/.local/bin`. It installs nothing else and sets nothing up. `switchboard-diff update` installs a newer release ([Updates](#updates)).
-
-Or build it from a clone of Switchboard, with [rustup](https://rustup.rs) and a C compiler:
+The diff isn't released on its own: to use it outside Switchboard's workspace, run `switchboard diff [--base <ref> | --working] [dir]` ([Switchboard's guide](../../docs/guide.md#the-diff-alone)). `switchboard-diff` is built from a clone of Switchboard, for developing and testing the diff, with [rustup](https://rustup.rs):
 
 ```
 cargo build --release -p switchboard-diff
@@ -31,7 +17,7 @@ install -m 755 target/release/switchboard-diff ~/.local/bin/
 
 - git.
 - A terminal that draws 256 colors. One that reports the mouse lets you click, scroll and select text.
-- Claude Code (`claude` on your PATH, or in `~/.local/bin`), only for the story and the reading order of the files. Without it the files are listed by kind and nothing of the change is sent to Claude; the once-a-day look for a newer release asks GitHub for its list of releases whatever is installed ([Updates](#updates)).
+- Claude Code (`claude` on your PATH, or in `~/.local/bin`), only for the story and the reading order of the files. Without it the files are listed by kind and nothing of the change is sent to Claude.
 
 ## Using it
 
@@ -55,32 +41,18 @@ The first line of the screen is its header: its name, the repository and what th
 |---|---|---|
 | Diff told as a story | `diff_story` | on |
 | Diff side by side | `diff_side_by_side` | on |
-| Check for a newer switchboard-diff | `diff_update_check` | on |
 
 A change is kept in `~/.config/switchboard-diff/settings.json`, the diff's own file, apart from Switchboard's (`SWITCHBOARD_DIFF_SETTINGS` names another): only what differs from its default is written, the version before is kept as `settings.json.bak`, and a file that doesn't read as JSON is never written over. The diff follows a change at once. You can edit the file by hand too. In Switchboard the same options are rows of its own Settings, kept in its own file.
 
-## Updates
-
-Once a day (an hour after a run closed before GitHub answered), after it has drawn, `switchboard-diff` asks GitHub for the newest `diff-v` release and keeps the answer in `~/.cache/switchboard-diff/update.json`. The request is for the repository's list of releases; nothing of yours is sent. When a newer one is out, the header says so at its right end, `0.2.0 is out · switchboard-diff update`, and the settings view has a row that installs it. "Check for a newer switchboard-diff" turns the look off. Only a release looks: a binary built from a clone doesn't.
-
-```
-switchboard-diff update            # install the newest release
-switchboard-diff update --check    # say whether there is one, changing nothing
-switchboard-diff update --force    # install it in place of a build from a clone
-```
-
-`update` downloads the release's archive for this computer over HTTPS, refuses it unless it matches the SHA-256 published beside it and is signed with Switchboard's release key (compiled into the binary), runs the new binary once to see that it starts, and only then puts it in the old one's place. Whatever fails leaves the binary as it was.
-
 ## What it sends
 
-With Claude Code installed, the committed diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to tell the story, the uncommitted changes going too only in a diff opened on them alone with `--working`; when no story could be told, ordering the files sends their paths and line counts alone. To keep the diff on your computer, turn off "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository, with `diff_update_check` to ask GitHub for no releases either (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
+With Claude Code installed, the committed diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to tell the story, the uncommitted changes going too only in a diff opened on them alone with `--working`; when no story could be told, ordering the files sends their paths and line counts alone. To keep the diff on your computer, turn off "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
 
 ```json
-{ "diff_story": false, "diff_update_check": false }
+{ "diff_story": false }
 ```
 
 A `switchboard-diff` built from a clone before it had settings of its own read them from Switchboard's `~/.config/switchboard/settings.json`; it reads only its own file now, so write any of these you had set there into `~/.config/switchboard-diff/settings.json` before running it again, and `"diff_story": false` if you had turned off "Files in reading order" there, which kept it from asking Claude for an order.
- The look for a newer release sends GitHub a request for the list of releases and nothing else ([Updates](#updates)).
 
 ## Alone and in Switchboard
 
@@ -92,7 +64,6 @@ It is the same program in both. Alone, it answers for the workspace itself:
 | The story | Told by `claude -p` directly | The same, counted in the request audit, with the tab's plan note as context when you turn that on |
 | Settings | Its own settings view (`M-m`), kept in `~/.config/switchboard-diff/settings.json` | Mission control's Settings, under Diff; `M-m` is the workspace's |
 | The header and the Settings button | Its own | The workspace's tab header; no Settings button |
-| Updates | Its own look once a day, and `switchboard-diff update` | `switchboard update`, which covers the diff built into Switchboard |
 | Its files | `~/.cache/switchboard-diff` and `~/.local/state/switchboard-diff` | Switchboard's own cache and state |
 | Copying | Through the terminal (OSC 52) | The desktop's clipboard too |
 | The mouse pointer (a hand over what a click presses, the text beam over text, as the workspace does) | Set by the diff, in Ghostty and kitty | Shown by the workspace over the diff's pane |
@@ -103,4 +74,4 @@ That last row matters: to read a pull request from someone you don't know, open 
 
 ## How it is built
 
-Of Switchboard's crates it depends on three: `switchboard-plugin-api`, everything a plugin and the workspace say to each other, `switchboard-ui`, what everything draws with, and `switchboard-highlight`, the syntax colors it shares with Switchboard's code viewer. It never depends on `switchboard` itself, so the compiler keeps it out of the multiplexer. Everything it asks of the workspace is in [`src/host.rs`](src/host.rs). Its settings are declared in its manifest ([`src/lib.rs`](src/lib.rs)) with their names and descriptions, which its own settings view shows; Switchboard's Settings shows them from its own list, and a test there keeps the two the same. Its update checks a release with the plugin API's `release`, the code `switchboard update` runs; reaching GitHub is its `net` feature, on by default, which Switchboard's own dependency on the diff leaves off. A program it runs (git, `claude`, your editor) is given its options as it starts, by flags or environment; it never edits that program's own config files.
+Of Switchboard's crates it depends on three: `switchboard-plugin-api`, everything a plugin and the workspace say to each other, `switchboard-ui`, what everything draws with, and `switchboard-highlight`, the syntax colors it shares with Switchboard's code viewer. It never depends on `switchboard` itself, so the compiler keeps it out of the multiplexer. Everything it asks of the workspace is in [`src/host.rs`](src/host.rs). Its settings are declared in its manifest ([`src/lib.rs`](src/lib.rs)) with their names and descriptions, which its own settings view shows; Switchboard's Settings shows them from its own list, and a test there keeps the two the same. A program it runs (git, `claude`, your editor) is given its options as it starts, by flags or environment; it never edits that program's own config files.

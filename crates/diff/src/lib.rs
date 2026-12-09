@@ -33,8 +33,6 @@
 //! - `ahead`: a commit's story told ahead of time, the event the workspace
 //!   hands it.
 //! - `clear`: what it keeps of a branch removed.
-//! - `update`: alone, its look for a newer release and `switchboard-diff
-//!   update`.
 //! - `host`: who answers for the workspace.
 
 use std::path::PathBuf;
@@ -57,7 +55,6 @@ pub mod schema;
 pub mod sides;
 pub mod story;
 pub mod tell;
-pub mod update;
 
 use host::{paths, requests, settings};
 
@@ -71,16 +68,13 @@ use switchboard_plugin_api::sdk as util;
 /// The diff as a plugin, which the workspace loads in its own process.
 pub struct Diff;
 
-/// The setting that has the diff alone look for a newer release of itself.
-pub const UPDATE_CHECK: &str = "diff_update_check";
-
 /// What the diff says of itself: every setting of its own it reads, with
 /// its default, its name and what it does (the same as `switchboard`'s
 /// `assets/settings.json` lists it with, which a test there keeps so), so
 /// the workspace's Settings, drawn from that file, and the diff's own
 /// settings view, alone, drawn from this, say the same. One only the
 /// workspace has a use for (a pane beside) is left out of that view, and
-/// the one that is the diff alone's is in no list of the workspace's.
+/// one that would be the diff alone's is in no list of the workspace's.
 pub fn manifest() -> Manifest {
     Manifest::new("diff", env!("CARGO_PKG_VERSION"))
         .command(
@@ -129,12 +123,6 @@ pub fn manifest() -> Manifest {
                     "How much of the width beside the sidebar M-d's diff and lazygit take when they open in the side panel: half, two thirds or three quarters, the pane narrowed to the rest while one is open and given its own width back when it closes, or the side panel alone, the pane keeping its width. Where the side panel already gives them more, they take it. Dragging the line between them resizes for that one alone",
                 )
                 .only(Scope::Workspace),
-            Setting::new(UPDATE_CHECK, true)
-                .said(
-                    "Check for a newer switchboard-diff",
-                    "Once a day, switchboard-diff run alone asks GitHub for its newest release and says when one is out; nothing of yours is sent. Off, nothing is asked, as with Switchboard's own update check off",
-                )
-                .only(Scope::Alone),
         ])
 }
 
@@ -209,7 +197,7 @@ impl Plugin for Diff {
         }
         // The settings Switchboard removed taken out of the diff alone's
         // own file, once the arguments are known to open it, so a usage
-        // line or `update --check` writes nothing.
+        // line writes nothing.
         if host::is_alone() {
             host::migrate();
         }
