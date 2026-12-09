@@ -522,12 +522,13 @@ fn m_d_shows_the_default_branchs_unpushed_commits_and_names_the_base_with_no_pr(
 
     client.send(b"\x1bd");
     let screen = client.wait_text("against origin/main · 2 unpushed");
-    for file in ["a.js", "b.js"] {
-        assert!(
-            screen.iter().any(|l| l.contains(file)),
-            "{file}: {screen:?}"
-        );
-    }
+    assert!(
+        screen.iter().any(|l| l.contains("a.js")),
+        "a.js: {screen:?}"
+    );
+    // The second commit's file is in chapter 2, under the first's boxes.
+    client.type_text("jj");
+    client.wait_text("src/b.js");
     client.type_text("q");
     back(&server);
 

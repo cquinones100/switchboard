@@ -7155,24 +7155,30 @@ mod tests {
         let mut app = story_app();
         assert!(app.on_story(), "the Story view the first time");
         retell(&mut app, |s| s.from_plan = Some(true));
-        // At 120 columns the plan is too wide for one row: numbered.
+        // At 120 columns the plan is too wide for one row: numbered, in
+        // a box with its count on the top edge.
         let shown = screen(&mut app);
-        let plan = line_with(&shown, "THE PLAN");
-        assert!(shown[plan + 1].contains("1  Wire the page"), "{shown:#?}");
+        let plan = line_with(&shown, "╭─ The plan ─");
+        assert!(shown[plan].contains("4 chapters, outside in"), "{shown:#?}");
+        assert!(shown[plan + 1].contains("│ 1  Wire the page"), "{shown:#?}");
         app.resize(160, 48);
         let shown = screen(&mut app);
         let row = |text: &str| line_with(&shown, text);
         assert!(shown[row("Signups map")].contains("Signups map"));
+        let size = row("6 files  +18");
+        assert_eq!(size, row("Signups map"), "the count on the title's bar");
         assert!(
-            shown[row("6 files +")].contains("1 generated file left out"),
+            shown[size + 1].contains("1 generated file left out"),
             "{shown:#?}"
         );
-        assert!(row("PROBLEM") < row("FOR YOU"));
+        assert!(row("╭─ Problem ─") < row("For you"));
         assert!(shown[row("╭─ Before")].contains("╭─ After"));
-        assert!(shown[row("Example  no signups")].contains("src/count.test.rs › counts"));
+        assert!(shown[row("╭─ Example · no signups")].contains("src/count.test.rs › counts"));
         // The plan: you, then the page, counting and the store in a row,
         // the topics under the page's next column.
-        let plan = row("THE PLAN");
+        // A figure holds boxes, so its title is a bar, not a box.
+        let plan = row(" The plan ");
+        assert!(!shown[plan].contains("╭"), "{shown:#?}");
         let top = plan
             + 1
             + shown[plan + 1..]
@@ -7190,7 +7196,7 @@ mod tests {
                 .any(|l| l.contains("Draw the topics")),
             "the topics under the top row: {shown:#?}"
         );
-        assert!(row("Why") > plan);
+        assert!(row("╭─ Decision ─") > plan);
         assert!(shown[row("Instead  of a chart")].contains("since ZIPs are places"));
         let told = story::said_at(TOLD_AT);
         assert!(

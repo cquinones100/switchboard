@@ -1221,23 +1221,24 @@ impl SectionBox {
     }
 }
 
-/// A box `cols` wide titled `title`, `right` (its count) at its top edge's
-/// right; either may be empty.
+/// A box `cols` wide titled `title` (bold, with `detail` after it in the
+/// caller's styles), `right` (its count) at its top edge's right; any may
+/// be empty.
 pub fn section_box(
     cols: usize,
     title: &str,
+    detail: Vec<Span<'static>>,
     right: Vec<Span<'static>>,
     theme: &Theme,
 ) -> SectionBox {
     let e = Style::new().fg(border(theme));
     let mut top = vec![Span::styled("╭─", e)];
     if !title.is_empty() {
+        let mut words = vec![Span::styled(title.to_string(), Tone::Text.bold(theme))];
+        words.extend(detail);
+        let w = spans_width(&words);
         top.push(Span::raw(" "));
-        top.extend(fit(
-            vec![Span::styled(title.to_string(), Tone::Text.bold(theme))],
-            width(title).min(cols.saturating_sub(6)),
-            Style::new(),
-        ));
+        top.extend(fit(words, w.min(cols.saturating_sub(6)), Style::new()));
         top.push(Span::raw(" "));
     }
     // The count goes where the title leaves it room, with a dash either
