@@ -852,6 +852,18 @@
     "DiffCouldBeCut.dc.html": {
       "title": "214. Could be cut in the column: the hunks the look for habits calls unneeded and matched whole, after Also changed (last before Tests with none), each under its file with the look's reason as its note; a hunk matched in part or more than once stays in its chapter, a test in Tests, and nothing is changed",
       "page": "design"
+    },
+    "DiffSectionsBars.dc.html": {
+      "title": "213. A chapter's parts set apart as GitHub sets a PR's apart (recommended): each section a header bar the column's width on the raised surface, its title bold at the left and its count at the right; Decided, Instead and Watch as Markdown alerts, a bar at the left in each one's tone with its icon and title; a rounded border only round a container, here the schema's tables; a blank row between sections; the heading row, claim, How and Why as today",
+      "page": "design"
+    },
+    "DiffSectionsPinned.dc.html": {
+      "title": "214. The same chapter scrolled into its files: the Files bar pinned to the column's top while its section scrolls, and the file being read keeping its header under it inside its container, as GitHub keeps a file's header; each file's hunks in a rounded border, a blank row between files",
+      "page": "design"
+    },
+    "DiffSectionsBoxed.dc.html": {
+      "title": "215. For comparison: every section in a full box, its title on the top edge and its count at the edge's right, Decided, Instead and Watch as today's labeled lines inside a box of their own, the boxes a blank row apart",
+      "page": "design"
     }
   }
 }
