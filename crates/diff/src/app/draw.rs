@@ -228,7 +228,7 @@ impl App {
             keys.push(("tab", "outline"));
             keys
         } else if self.focus == Focus::List {
-            vec![("↑↓", "move"), ("↵", "read"), ("esc", "close")]
+            vec![("↑↓", "move"), ("↵", "read")]
         } else {
             vec![("↑↓", "move"), ("←→", "sides"), ("esc", "list")]
         };
@@ -768,8 +768,14 @@ impl App {
         if self.current().is_none() {
             if let Some(change) = &self.change {
                 let text = if !self.path_filter.trim().is_empty() {
+                    // Kept, Esc goes to the Story view: / reopens it.
+                    let widens = if self.filtering {
+                        "Backspace or esc widens it"
+                    } else {
+                        "/ edits it"
+                    };
                     format!(
-                        "No file's path matches “{}”. Backspace or esc widens it.",
+                        "No file's path matches “{}”. {widens}.",
                         self.path_filter.trim()
                     )
                 } else if change.working() {

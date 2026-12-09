@@ -483,7 +483,7 @@ pub const KEYS: &[(&str, &[KeyRow])] = &[
                 "H L",
                 "back to where you were before a jump, and forward again",
             ),
-            key_row("q esc", "close the diff (esc in the file list)"),
+            key_row("q", "close the diff"),
             key_row("^c", "close the diff and go back to the pane"),
         ],
     ),
@@ -2293,9 +2293,10 @@ impl App {
         }
         if self.loading.is_some() {
             return match key.code {
-                KeyCode::Char('q') | KeyCode::Esc => Act::Quit,
-                // A commit of the history being read: c goes back too.
-                KeyCode::Char('c') if self.in_history => Act::Quit,
+                KeyCode::Char('q') => Act::Quit,
+                // A commit of the history being read: Esc and c go back
+                // too; the branch's own loading screen stays on Esc.
+                KeyCode::Esc | KeyCode::Char('c') if self.in_history => Act::Quit,
                 _ => Act::Same,
             };
         }
@@ -2337,8 +2338,8 @@ impl App {
 
     fn normal_key(&mut self, key: KeyEvent) -> Act {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        // While a refreshed story is told, its place takes only closing and
-        // g f, back to the files: nothing acts on files out of sight.
+        // While a refreshed story is told, its place takes only q, closing,
+        // and g f, back to the files: nothing acts on files out of sight.
         if self.mode != Mode::Diff && !self.has_story_view() && self.telling == Telling::Waiting {
             return match (self.pending.take(), key.code) {
                 (Some('g'), KeyCode::Char('f')) => {
@@ -2349,7 +2350,7 @@ impl App {
                     self.pending = Some('g');
                     Act::Same
                 }
-                (None, KeyCode::Char('q') | KeyCode::Esc) => Act::Quit,
+                (None, KeyCode::Char('q')) => Act::Quit,
                 _ => Act::Same,
             };
         }
@@ -2419,7 +2420,11 @@ impl App {
                 self.focus = if list { self.main_side() } else { Focus::List };
             }
             KeyCode::Esc if list && self.list_visual.is_some() => self.list_visual = None,
-            KeyCode::Esc if list => return Act::Quit,
+            // A commit's list goes back to the whole branch; the branch's
+            // goes to the Story view, never closing the diff.
+            KeyCode::Esc if list && self.in_history => return Act::Quit,
+            KeyCode::Esc if list && self.has_story_view() => self.story_at_chosen(),
+            KeyCode::Esc if list => return Act::Same,
             KeyCode::Esc if self.visual.is_some() => self.visual = None,
             KeyCode::Esc => self.focus = Focus::List,
             KeyCode::Char('v' | 'V') if list && !ctrl => {
@@ -5365,7 +5370,7 @@ mod tests {
         assert_eq!(buf[(x + 40, first as u16)].bg, added);
         // The footer on the last row, the list's keys while it has the
         // focus, the diff's once a side has it.
-        assert_eq!(shown[23].trim(), "↑↓ move  ↵ read  esc close");
+        assert_eq!(shown[23].trim(), "↑↓ move  ↵ read");
         press(&mut app, "l");
         assert!(screen(&mut app)[23].contains("←→ sides  esc list"));
         // A click on the footer chooses nothing in the list.
@@ -6259,10 +6264,11 @@ mod tests {
         special(&mut app, KeyCode::Esc);
         assert_eq!(listed(&app).len(), 5);
         assert!(!screen(&mut app).iter().any(|l| l.contains("of 5 files")));
-        // Esc again, in the list, closes the diff.
+        // Esc again, in the list, leaves the diff open: with no story, it
+        // does nothing.
         assert_eq!(
             app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
-            Act::Quit
+            Act::Same
         );
     }
 
@@ -6608,13 +6614,13 @@ mod tests {
         press(&mut app, "ggvjy");
         assert_eq!(clipboard(&mut app), "README.md\nsrc/a.js");
         // Esc closes the message, then ends the selection, still lit after
-        // y, before it would close the diff.
+        // y, and then, with no story, does nothing.
         let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
         assert_eq!(app.key(esc), Act::Redraw);
         assert!(app.list_visual.is_some());
         assert_eq!(app.key(esc), Act::Redraw);
         assert_eq!(app.list_visual, None);
-        assert_eq!(app.key(esc), Act::Quit);
+        assert_eq!(app.key(esc), Act::Same);
         // A side's selection is none of the list's: easy mode's buttons
         // move to the list with it left behind.
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -6848,6 +6854,123 @@ mod tests {
 
     fn key(app: &mut App, code: KeyCode) {
         app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    /// The story app in the Diff view, `path` chosen in the file list.
+    fn files_at(path: &str) -> App {
+        let mut app = story_app();
+        app.show_files();
+        app.focus = Focus::List;
+        let at = app
+            .order
+            .iter()
+            .position(|&i| app.entries()[i].path == path)
+            .unwrap();
+        app.show_at(at);
+        app
+    }
+
+    /// The outline's index of an entry.
+    fn item_index(app: &App, item: reading::Item) -> usize {
+        app.items().iter().position(|it| *it == item).unwrap()
+    }
+
+    /// The chapter the story puts `path`'s first hunk in.
+    fn chapter_of(app: &App, path: &str) -> usize {
+        app.story.as_ref().unwrap().hunks[path][0].chapter
+    }
+
+    #[test]
+    fn esc_from_a_side_then_the_list_reaches_the_story_at_the_files_chapter() {
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        for path in ["src/count.rs", "src/count.test.rs"] {
+            let mut app = files_at(path);
+            key(&mut app, KeyCode::Tab);
+            assert_ne!(app.focus, Focus::List);
+            assert_ne!(app.key(esc), Act::Quit);
+            assert_eq!(app.focus, Focus::List);
+            assert_ne!(app.key(esc), Act::Quit, "{path}: the diff stays open");
+            assert!(app.on_story(), "{path}");
+            assert_eq!(app.focus, Focus::List);
+            let chapter = chapter_of(&app, path);
+            assert_eq!(
+                app.reader.item,
+                item_index(&app, reading::Item::Chapter(chapter)),
+                "{path}"
+            );
+            assert_eq!(app.section(), chapter, "{path}: the column shows it");
+        }
+        // A generated file: its own entry.
+        let mut app = files_at("Cargo.lock");
+        assert_ne!(app.key(esc), Act::Quit);
+        assert!(app.on_story());
+        assert_eq!(app.reader.item, item_index(&app, reading::Item::LeftOut(0)));
+    }
+
+    #[test]
+    fn esc_in_the_outline_leaves_the_diff_open_and_unchanged() {
+        let mut app = story_app();
+        press(&mut app, "j");
+        let item = app.reader.item;
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Act::Same
+        );
+        assert!(app.on_story());
+        assert_eq!((app.focus, app.reader.item), (Focus::List, item));
+    }
+
+    #[test]
+    fn the_story_switch_from_the_files_goes_where_esc_goes() {
+        let mut app = files_at("src/topics.rs");
+        app.choose_mode(Mode::Story);
+        assert!(app.on_story());
+        let chapter = chapter_of(&app, "src/topics.rs");
+        assert_eq!(
+            app.reader.item,
+            item_index(&app, reading::Item::Chapter(chapter))
+        );
+    }
+
+    #[test]
+    fn a_kept_filter_matching_no_file_says_slash_edits_it_and_esc_reaches_the_top() {
+        let mut app = files_at("src/count.rs");
+        press(&mut app, "/nothing");
+        line_with(&screen(&mut app), "Backspace or esc widens it");
+        special(&mut app, KeyCode::Enter);
+        line_with(
+            &screen(&mut app),
+            "No file's path matches “nothing”. / edits it.",
+        );
+        assert_ne!(
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Act::Quit
+        );
+        assert!(app.on_story());
+        assert_eq!(app.reader.item, 0);
+        // The Diff view gets its filter back.
+        app.show_files();
+        assert_eq!(app.path_filter, "nothing");
+    }
+
+    #[test]
+    fn esc_leaves_the_loading_screen_and_the_refreshed_storys_spinner_open_and_q_closes() {
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
+        let mut app = app();
+        app.loading = Some("Reading the change…".into());
+        assert_eq!(app.key(esc), Act::Same);
+        assert_eq!(app.key(q), Act::Quit);
+        // A commit's loading screen: Esc goes back to the branch.
+        app.in_history = true;
+        assert_eq!(app.key(esc), Act::Quit);
+        // A refreshed story being told, in the Story view's place.
+        let mut app = story_app();
+        app.story = None;
+        app.telling = Telling::Waiting;
+        assert!(app.mode != Mode::Diff && !app.has_story_view());
+        assert_eq!(app.key(esc), Act::Same);
+        assert_eq!(app.key(q), Act::Quit);
     }
 
     #[test]

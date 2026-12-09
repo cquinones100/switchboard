@@ -503,6 +503,40 @@ impl App {
         self.focus = Focus::List;
     }
 
+    /// The outline's entry the story gives the file list's chosen row: a
+    /// generated file's own, else the first chapter holding one of its
+    /// hunks (of its own diff where a file is listed twice), else the
+    /// chapter naming a file without hunks; `None` with no row chosen or
+    /// a file the story doesn't place.
+    fn item_of_chosen(&self) -> Option<usize> {
+        let story = self.told_story()?;
+        let entry = self.current()?;
+        let run = self.run_of(entry);
+        let item = if let Some(j) = story.left_out.iter().position(|l| l.path == entry.path) {
+            Item::LeftOut(j)
+        } else {
+            let first = story.hunks.get(&entry.path).and_then(|hunks| {
+                hunks
+                    .iter()
+                    .filter(|h| h.chapter > 0 && run.is_none_or(|r| h.run == r))
+                    .map(|h| h.chapter)
+                    .min()
+            });
+            Item::Chapter(first.or_else(|| story.home.get(&entry.path).copied())?)
+        };
+        self.items().iter().position(|it| *it == item)
+    }
+
+    /// Esc in the file list: the Story view at the chosen row's entry,
+    /// else at the top of the outline.
+    pub(super) fn story_at_chosen(&mut self) {
+        let item = self.item_of_chosen().unwrap_or(0);
+        self.open_story_view();
+        if self.mode == Mode::Story {
+            self.choose_item(item);
+        }
+    }
+
     // ── The Diff view, and the way between ──────────────────────────────────
 
     pub(super) fn place(&mut self) -> Place_ {
@@ -747,6 +781,8 @@ impl App {
         self.menu = None;
         match mode {
             Mode::Story if self.mode == Mode::Story => self.keep_mode(),
+            // From the Diff view with a row chosen: where Esc goes.
+            Mode::Story if self.current().is_some() => self.story_at_chosen(),
             Mode::Story => self.open_story_view(),
             Mode::Diff => self.show_files(),
         }
@@ -1930,7 +1966,8 @@ impl App {
             // t in the outline, where Vim reads no keys: the chosen
             // chapter's test.
             KeyCode::Char('t') if key.modifiers.is_empty() && outline => self.test_key(),
-            KeyCode::Esc if outline => return Some(Act::Quit),
+            // The outline is the top: Esc goes no further, nor closes the diff.
+            KeyCode::Esc if outline => return Some(Act::Same),
             KeyCode::Esc | KeyCode::Tab | KeyCode::BackTab if !outline => self.focus = Focus::List,
             KeyCode::Tab | KeyCode::BackTab => self.focus = Focus::New,
             KeyCode::Left if !outline && !ctrl => self.focus = Focus::List,
