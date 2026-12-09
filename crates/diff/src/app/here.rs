@@ -258,10 +258,11 @@ impl App {
                 Some(Item::Chapter(n)) => (Vec::new(), Some(*n)),
                 Some(Item::LeftOut(i)) => {
                     let path = self.told_story().and_then(|s| s.left_out.get(*i));
-                    let places = path.map(|l| Place {
-                        path: l.path.clone(),
-                        ..Place::default()
+                    let entry = path.and_then(|l| {
+                        let entries = &self.change.as_ref()?.entries;
+                        entries.iter().find(|e| e.path == l.path).cloned()
                     });
+                    let places = entry.map(|e| self.place_of(&e, e.status != 'D', None));
                     (places.into_iter().collect(), None)
                 }
                 _ => (Vec::new(), None),
@@ -305,7 +306,13 @@ impl App {
                     (None, Some(o)) => ((path.clone(), *run, false), Some(*o)),
                     (None, None) => continue,
                 },
-                Does::File { path, run } => ((path.clone(), *run, true), None),
+                // A file deleted is named as it was, on its old side.
+                Does::File { path, run } => {
+                    let gone = self
+                        .entry_named(path, *run)
+                        .is_some_and(|e| e.status == 'D');
+                    ((path.clone(), *run, !gone), None)
+                }
                 Does::Nothing => continue,
             };
             if !spans.contains_key(&key) {

@@ -837,7 +837,7 @@ impl Server {
         match claude {
             Some(pane) => {
                 if let Some(text) = handed {
-                    self.type_into_claude(pane, vec![super::screen::Press::Paste(text)]);
+                    self.press(pane, text);
                 }
                 self.focus_pane(pane)
             }
@@ -857,7 +857,7 @@ impl Server {
                         let parked = self.parked_of(tool);
                         self.kill_pane(tool);
                         if let (Some(text), Some(pane)) = (handed, parked) {
-                            self.type_into_claude(pane, vec![super::screen::Press::Paste(text)]);
+                            self.press(pane, text);
                             self.focus_pane(pane);
                         }
                     }
@@ -868,11 +868,16 @@ impl Server {
     }
 
     /// What the diff in front of `tab` says its cursor is on
-    /// (`diff::HERE`), as the text to paste into the tab's Claude: `shown`,
+    /// (`diff::HERE`), as what pastes it into the tab's Claude: `shown`,
     /// the Claude in the layout, else the one the diff stands in for. Only
     /// for a Claude at its prompt, neither working nor asking, in bracketed
     /// paste mode, so the reference's line breaks never send it.
-    fn diff_reference(&self, tab: TabId, shown: Option<PaneId>) -> Option<String> {
+    fn diff_reference(
+        &self,
+        tab: TabId,
+        shown: Option<PaneId>,
+    ) -> Option<Vec<super::screen::Press>> {
+        use super::screen::{self, Press};
         let diff = self.tabs.get(&tab)?.active;
         let here = self.panes.get(&diff)?.opts.get(crate::diff::HERE)?;
         let here: switchboard_plugin_api::Here = serde_json::from_str(here).ok()?;
@@ -891,14 +896,18 @@ impl Server {
         if working || asking || !slot.pane.modes().bracketed_paste {
             return None;
         }
-        // On a line of its own after a draft, never joined to its last word.
-        let draft = super::screen::draft_in(&slot.pane.text(0), &slot.pane.typed_text(0));
-        let lead = if draft.is_some_and(|d| !d.trim().is_empty()) {
-            "\n"
-        } else {
-            ""
-        };
-        Some(format!("{lead}{}", here.text(slot.pane.cwd().as_deref())))
+        // On a line of its own after a draft, never joined to its last word;
+        // in vim's Normal mode, whose cursor is on the draft's last letter,
+        // with `a` after it rather than `i` before it.
+        let draft = screen::draft_in(&slot.pane.text(0), &slot.pane.typed_text(0))
+            .is_some_and(|d| !d.trim().is_empty());
+        let text = here.text(slot.pane.cwd().as_deref());
+        let mut presses = Vec::new();
+        if screen::normal_mode(&slot.pane.text(0)) {
+            presses.push(Press::Text(if draft { "a" } else { "i" }.into()));
+        }
+        presses.push(Press::Paste(if draft { format!("\n{text}") } else { text }));
+        Some(presses)
     }
 
     /// M-y: the latest reply of the tab's Claude to the clipboard
