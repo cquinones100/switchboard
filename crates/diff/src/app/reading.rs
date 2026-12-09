@@ -1802,17 +1802,18 @@ impl App {
             })
         };
         if !shown.is_empty() {
-            let (a, d) = shown
-                .iter()
-                .filter_map(|(path, run, _)| entry_of(path, *run))
-                .fold((0, 0), |(a, d), e| (a + e.additions, d + e.deletions));
+            // The chapter's own count, as its heading gives it (board 217):
+            // a file split across chapters counts in the one holding most
+            // of its lines (place.rs).
+            let count = story.count_of(n);
+            let (counted_files, a, d) = (count.files, count.added, count.deleted);
             rows.push(plain(Vec::new()));
             let bar = rows.len();
             rows.push(plain(kit::header_bar(
                 cols,
                 vec![Span::styled("Files", Tone::Text.bold(theme))],
                 vec![
-                    Span::styled(counted(shown.len(), "file"), Tone::Dim.style(theme)),
+                    Span::styled(counted(counted_files, "file"), Tone::Dim.style(theme)),
                     Span::styled("  ·  ", Tone::Faint.style(theme)),
                     Span::styled(format!("+{a}"), Tone::Done.style(theme)),
                     Span::styled(format!(" −{d}"), Tone::Failed.style(theme)),
