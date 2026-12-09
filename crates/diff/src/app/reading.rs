@@ -2646,18 +2646,37 @@ impl App {
                 let col = (self.reader.col as u16).min((cols as u16).saturating_sub(1));
                 self.reader.cursor_at = Some((x0 + col, y));
             }
-            put_line(buf, x0, y, cols as u16, &Spans::from(row.spans.clone()));
-            // After the row, so the highlight wins over a header bar's
-            // surface.
-            if i == cur || selected {
-                buf.set_style(line, Style::new().bg(Surface::Chosen.color(theme)));
+            let highlight = if i == cur || selected {
+                Some(Surface::Chosen.color(theme))
             } else if self.lit == Some(Hit::Line(i)) {
-                buf.set_style(line, Style::new().bg(Surface::Raised.color(theme)));
+                Some(Surface::Raised.color(theme))
+            } else {
+                None
+            };
+            if let Some(bg) = highlight {
+                buf.set_style(line, Style::new().bg(bg));
+            }
+            put_line(buf, x0, y, cols as u16, &Spans::from(row.spans.clone()));
+            // A header bar's surface takes the highlight too, where a
+            // change's own colors stay.
+            if let Some(bg) = highlight {
+                let bar = Surface::Panel.color(theme);
+                for x in line.left()..line.right() {
+                    if buf[(x, y)].bg == bar {
+                        buf[(x, y)].set_bg(bg);
+                    }
+                }
             }
             if row.does != Does::Nothing {
                 self.hits.push((Hit::Line(i), line));
             }
-            self.spot(Pane::Wide, line, x0, i as i64, false);
+            // What a drag of the mouse copies: a box's lines without its
+            // sides, and none of its edges.
+            if !row.edge {
+                let pad = row.frame.map_or(0, |p| 1 + p) as u16;
+                let text = Rect::new(x0 + pad, y, line.width.saturating_sub(2 * pad), 1);
+                self.spot(Pane::Wide, text, x0 + pad, i as i64, false);
+            }
         }
         if kit::has_scrollbar(total, h) {
             kit::draw_scrollbar(

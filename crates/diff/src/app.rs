@@ -7336,6 +7336,22 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_across_a_box_copies_its_line_without_the_sides() {
+        let mut app = story_app();
+        let shown = screen(&mut app);
+        let (x, y) = place_of(&shown, "Today, the event page");
+        // From its first word to past the box's right side.
+        mouse(&mut app, DOWN, x, y);
+        mouse(&mut app, DRAG, x + 100, y);
+        draw(&mut app);
+        mouse(&mut app, UP, x + 100, y);
+        assert_eq!(
+            clipboard(&mut app),
+            "Today, the event page lists signups as a table."
+        );
+    }
+
+    #[test]
     fn a_scrolled_box_keeps_its_top_edge_and_the_files_their_bar_and_header() {
         let mut app = schema_app();
         enter(&mut app);
