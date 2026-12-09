@@ -1722,9 +1722,10 @@ impl App {
         let (Some(change), Some(told)) = (&self.change, &self.told) else {
             return;
         };
-        // Alone, with no workspace to check whose code this is, there is
-        // no look, and nothing said of one.
-        let alone = crate::host::is_alone();
+        // Alone, with no workspace to check whose code this is, or run
+        // outside the workspace (`switchboard diff` in a terminal of its
+        // own), there is no look, and nothing said of one.
+        let alone = crate::host::is_alone() || !self.opts.server;
         if alone || self.in_history || !self.opts.haiku || !self.opts.story {
             return;
         }

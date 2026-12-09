@@ -1272,7 +1272,7 @@ With `--ahead` it compares with the base `M-d` would (`--plan` naming the tab's 
 
 ### The diff alone
 
-To use the diff on its own, in any terminal and any git repository, run `switchboard diff [--base <ref> | --working] [dir]` ("The diff by hand", above). Run outside the workspace it follows Switchboard's settings, keeps its stories in Switchboard's folders, and leaves out what needs the workspace: `M-c` to Claude, the tab's note and plan, and the story told ahead.
+To use the diff on its own, in any terminal and any git repository, run `switchboard diff [--base <ref> | --working] [dir]` ("The diff by hand", above). Run outside the workspace it follows Switchboard's settings, keeps its stories in Switchboard's folders, and leaves out what needs the workspace: `M-c` to Claude, the tab's note and plan, the story told ahead, and the look for its habits, which reads the repository only in the workspace.
 
 The diff is also a program of its own, `switchboard-diff`, built from a clone of Switchboard for developing and testing the diff, and never released on its own ([its README](../crates/diff/README.md) says how to build it). Alone, it knows no pull request, so it compares with the default branch, or with the branch its own tracks when that is another one, tells its story through `claude -p` directly (and without Claude Code lists the files by kind and sends nothing), follows its own settings, kept in `~/.config/switchboard-diff/settings.json` apart from Switchboard's, and keeps its stories in `~/.cache/switchboard-diff`. It has no list of trusted directories, so it reads any repository as your own code: open someone else's pull request with `wtpr` and `M-d` instead. [Its README](../crates/diff/README.md) has the rest.
 
