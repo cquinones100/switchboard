@@ -602,6 +602,13 @@ pub mod ask {
         /// trusted, where nothing of its own may run or be loaded.
         /// `Answer::Flag`.
         Untrusted { dir: PathBuf },
+        /// Whether `dir` is code the workspace checked and found to be
+        /// yours or trusted: not someone else's PR, and every commit its
+        /// branch has beyond the default branch yours, or the directory
+        /// listed in trusted-dirs, as for starting Claude on a branch.
+        /// `Answer::Flag`; a host that doesn't answer (the plugin alone)
+        /// is taken to say no.
+        Trusted { dir: PathBuf },
     }
 
     /// The workspace's request audit.
@@ -884,6 +891,12 @@ pub trait Host: Send + Sync {
     fn untrusted(&self, dir: &Path) -> bool {
         self.ask(Action::Code(ask::Code::Untrusted { dir: dir.into() }))
             != Answer::Flag { on: false }
+    }
+
+    /// Whether `dir` is code the workspace checked and found trusted. A
+    /// host that doesn't say (the plugin alone) is taken to say no.
+    fn trusted(&self, dir: &Path) -> bool {
+        self.ask(Action::Code(ask::Code::Trusted { dir: dir.into() })) == Answer::Flag { on: true }
     }
 
     fn count_request(&self, service: &str, protocol: &str, source: &str) {
@@ -1200,6 +1213,9 @@ mod tests {
                 dir: "/repo".into(),
             }),
             Action::Code(ask::Code::Untrusted {
+                dir: "/repo".into(),
+            }),
+            Action::Code(ask::Code::Trusted {
                 dir: "/repo".into(),
             }),
             Action::Audit(ask::Audit::Request {

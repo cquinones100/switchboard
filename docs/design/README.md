@@ -399,6 +399,11 @@ The relay's DM, threads and Home tab.
 - [202. Option A with the sidebar hidden: the red ● and the problems at the right end of the tab header's first line, in place of the M-a hint, cut to fit](https://cquinones100.github.io/switchboard/design/202.html)
 - [203. Option A's Health box, from a click on the mark, the palette or its Tab stop: one row per problem, as the mark says it, and where to look; the row under the mouse lit, Esc to close](https://cquinones100.github.io/switchboard/design/203.html)
 
+## Proposal: the story's habits
+
+- [213. The story's habits: once the story is told, a look through the repository finds per chapter what an AI-written change tends to do, each under the chapter's watch line in its sunken block, Repeats, Shorter or Departs with one sentence and each place it names as path:line, a click and a Tab stop lit under the mouse opening that file at that line in the code view beside the diff; the case's count under Watch, and Could be cut in the outline after Also changed](https://cquinones100.github.io/switchboard/design/213.html)
+- [214. Could be cut in the column: the hunks the look for habits calls unneeded and matched whole, after Also changed (last before Tests with none), each under its file with the look's reason as its note; a hunk matched in part or more than once stays in its chapter, a test in Tests, and nothing is changed](https://cquinones100.github.io/switchboard/design/214.html)
+
 ## Other boards
 
 - [183. Settings' This computer: the settings that depend on the computer (whether a service is used here, what runs on one computer only, the hardware) listed first under a heading of their own and still in their own categories, every row of one carrying a this computer chip; a service off until it has worked here says so in its default](https://cquinones100.github.io/switchboard/design/183.html)

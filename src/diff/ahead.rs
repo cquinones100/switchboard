@@ -26,8 +26,14 @@ use switchboard_plugin_api::Event;
 
 use crate::{settings, util};
 
-/// How long the server gives the program.
+/// How long the server gives the program to tell the story, its wait and a
+/// bit; once told, the look for its habits is waited on apart (`LOOK_WAIT`),
+/// so the next branch's story starts without waiting on it.
 const PROGRAM_TIMEOUT: Duration = Duration::from_secs(360);
+/// How long the program is waited on once its story is told: the look for
+/// its habits (the diff's habits.rs `LOOK_TIMEOUT`, 300 seconds, which it
+/// keeps itself), or following another program's, and a minute to spare.
+const LOOK_WAIT: Duration = Duration::from_secs(360);
 /// A commit whose story couldn't be told is tried again after this.
 const RETRY: Duration = Duration::from_secs(30 * 60);
 /// How often the server looks for a commit to tell.
@@ -219,7 +225,10 @@ pub fn story_ahead(dirs: &[(PathBuf, String)], exe: &str) {
 }
 
 /// Runs `switchboard diff --ahead [--plan <note>] <top>`: the last line it
-/// said, or why it failed.
+/// said, or why it failed. Done once it says the story is told (the diff's
+/// ahead.rs `TOLD`), its warning what it said, the program left to look
+/// for the story's habits, waited on and ended at `PROGRAM_TIMEOUT` here
+/// in the background, so the next branch's story isn't held up by a look.
 fn run_program(exe: &str, top: &Path, plan: &str) -> Result<String, String> {
     let mut cmd = Command::new(exe);
     cmd.args(["diff", "--ahead"]);
@@ -229,10 +238,24 @@ fn run_program(exe: &str, top: &Path, plan: &str) -> Result<String, String> {
     let mut child = cmd
         .arg(top)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    let (told_tx, told) = std::sync::mpsc::channel::<String>();
+    let stdout = child.stdout.take();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let Some(out) = stdout else { return };
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            let told = switchboard_diff::ahead::TOLD;
+            if line == told {
+                let _ = told_tx.send(String::new());
+            } else if let Some(warning) = line.strip_prefix(&format!("{told}: ")) {
+                let _ = told_tx.send(warning.to_string());
+            }
+        }
+    });
     let mut stderr = child.stderr.take();
     let reader = std::thread::spawn(move || {
         let mut text = String::new();
@@ -244,6 +267,24 @@ fn run_program(exe: &str, top: &Path, plan: &str) -> Result<String, String> {
     });
     let started = Instant::now();
     let status = loop {
+        if let Ok(said) = told.try_recv() {
+            // The look goes on, ending its claude itself at the look's
+            // time; waited on apart, and ended only well past that, when
+            // it hangs, since killing it mid-look would leave its claude.
+            let told_at = Instant::now();
+            std::thread::spawn(move || {
+                while told_at.elapsed() < LOOK_WAIT {
+                    if !matches!(child.try_wait(), Ok(None)) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
+            drop(reader);
+            return Ok(said);
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() >= PROGRAM_TIMEOUT => {

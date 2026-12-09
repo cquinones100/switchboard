@@ -89,6 +89,8 @@ fn repository(root: &Path) -> std::path::PathBuf {
             &work.to_string_lossy(),
         ],
     );
+    // Its commits are yours, as the look for habits checks.
+    git(&work, &["config", "user.email", "t@example.com"]);
     git(&work, &["checkout", "-q", "-b", "feature"]);
     std::fs::write(work.join("src/a.js"), "export const a = 2;\n").unwrap();
     std::fs::write(work.join("src/b.js"), "export const b = 2;\n").unwrap();
@@ -133,9 +135,15 @@ fn stand_in_claude_after(home: &Path, wait: &str) {
         .collect();
     lines.push(json!({"type": "result", "result": pieces.concat()}).to_string());
     let asked = home.join("claude-asked");
+    // The look for the story's habits (the diff's habits.rs), told by its
+    // --safe-mode, answers at once with one JSON result: a duplicate
+    // naming a place src/b.js still holds.
+    let habits = json!({"findings": [{"chapter": 1, "kind": "duplicate", "says": "a repeats b.", "places": [{"path": "src/b.js", "line": 1, "code": "export const b"}]}]});
+    let look = json!({"type": "result", "is_error": false, "result": habits.to_string()});
     let mut answer = format!(
-        "cat > /dev/null\necho \"asked $*\" >> {}\n{wait}",
-        sh_quote(&asked.to_string_lossy())
+        "cat > /dev/null\necho \"asked $*\" >> {asked}\ncase \" $* \" in *\" --safe-mode \"*) printf '%s\\n' {look}; exit 0;; esac\n{wait}",
+        asked = sh_quote(&asked.to_string_lossy()),
+        look = sh_quote(&look.to_string()),
     );
     for line in lines {
         answer.push_str(&format!("sleep 0.2\nprintf '%s\\n' {}\n", sh_quote(&line)));
@@ -153,6 +161,15 @@ fn stories_asked(home: &Path) -> usize {
         .unwrap_or_default()
         .lines()
         .filter(|l| l.contains("You make the case for a code change to the team"))
+        .count()
+}
+
+/// How many looks for a story's habits the stand-in was asked for.
+fn looks_asked(home: &Path) -> usize {
+    std::fs::read_to_string(home.join("claude-asked"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains("You review a code change for the habits"))
         .count()
 }
 
@@ -621,20 +638,71 @@ fn the_story_is_told_ahead_once_per_commit_where_m_d_finds_it() {
     stories.sort();
     assert_eq!(
         stories,
-        ["model", "txt"],
-        "one story kept with its model, no progress left behind"
+        ["habits", "model", "txt"],
+        "one story kept with its model and its habits, no progress left behind"
     );
-    let asked = std::fs::read_to_string(home.join("claude-asked")).unwrap();
-    assert_eq!(asked.lines().count(), 1);
+    assert_eq!((stories_asked(&home), looks_asked(&home)), (1, 1));
     assert!(ahead().status.success());
     assert_eq!(
-        std::fs::read_to_string(home.join("claude-asked"))
-            .unwrap()
-            .lines()
-            .count(),
-        1,
+        (stories_asked(&home), looks_asked(&home)),
+        (1, 1),
         "once per commit"
     );
+}
+
+#[test]
+fn no_look_for_habits_runs_in_an_untrusted_worktree_or_with_the_story_off() {
+    let dir = common::TempDir::new("sbh");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join(".config/switchboard")).unwrap();
+    let settings = home.join(".config/switchboard/settings.json");
+    std::fs::write(&settings, json!({"github": false}).to_string()).unwrap();
+    stand_in_claude(&home);
+    let work = repository(dir.path());
+    let path = std::env::var("PATH").unwrap_or_default();
+    let run = |args: &[&str]| {
+        Command::new(BIN)
+            .args(args)
+            .current_dir(&work)
+            .env("HOME", &home)
+            .env("PATH", format!("{}:{path}", home.join("bin").display()))
+            .env("SWITCHBOARD_STATE_DIR", dir.path().join("s"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("SWITCHBOARD")
+            .env_remove("SWITCHBOARD_PANE")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    // The story off: nothing told ahead, nothing looked for.
+    std::fs::write(
+        &settings,
+        json!({"github": false, "diff_story": false}).to_string(),
+    )
+    .unwrap();
+    assert!(run(&["diff", "--ahead"]).status.success());
+    assert_eq!((stories_asked(&home), looks_asked(&home)), (0, 0));
+    // Someone else's code: the story told, its habits never looked for,
+    // and diff-story says why.
+    std::fs::write(&settings, json!({"github": false}).to_string()).unwrap();
+    git(&work, &["config", "switchboard.untrusted", "true"]);
+    let told = run(&["diff", "--ahead"]);
+    assert!(told.status.success(), "{told:?}");
+    assert_eq!((stories_asked(&home), looks_asked(&home)), (1, 0));
+    let story = String::from_utf8_lossy(&run(&["diff-story"]).stdout).into_owned();
+    assert!(
+        story.contains("**Habits:** Not looked for: the worktree holds someone else's code."),
+        "{story}"
+    );
+    // A branch with commits by someone else: the same, saying so.
+    git(&work, &["config", "--unset", "switchboard.untrusted"]);
+    git(&work, &["config", "user.email", "me@example.com"]);
+    let story = String::from_utf8_lossy(&run(&["diff-story"]).stdout).into_owned();
+    assert!(
+        story.contains("**Habits:** Not looked for: the branch has commits by someone else"),
+        "{story}"
+    );
+    assert_eq!(looks_asked(&home), 0);
 }
 
 #[test]
@@ -722,6 +790,15 @@ fn diff_story_prints_the_story_kept_for_the_branch_and_says_when_there_is_none()
             .collect::<Vec<_>>()
             .join("\n")
     };
+    // The habits looked for ahead, in the same run, each place checked.
+    assert!(
+        story.contains("**Habits:** 1 habit: 1 duplicate"),
+        "{story}"
+    );
+    assert!(
+        story.contains("- **Repeats:** a repeats b.\n  - `src/b.js:1` `export const b`"),
+        "{story}"
+    );
 
     // A file changed since the last commit stays out: the story is
     // placed against the committed change it was told of.
@@ -744,13 +821,7 @@ fn diff_story_prints_the_story_kept_for_the_branch_and_says_when_there_is_none()
         file.starts_with(home.join(".cache/switchboard/diff-story")) && file.is_file(),
         "{file:?}"
     );
-    assert_eq!(
-        std::fs::read_to_string(home.join("claude-asked"))
-            .unwrap()
-            .lines()
-            .count(),
-        1
-    );
+    assert_eq!((stories_asked(&home), looks_asked(&home)), (1, 1));
 }
 
 #[test]
@@ -1032,7 +1103,7 @@ fn clearing_the_tabs_diff_cache_removes_its_story_order_and_base_after_a_yes() {
     assert_eq!(based(), 0, "the PR base gone");
     // Then the base is asked for again, and cleared with the story.
     std::fs::remove_file(&partial).unwrap();
-    clear(&mut client, "This tab's diff cache is cleared: 2 files.");
+    clear(&mut client, "This tab's diff cache is cleared: 3 files.");
     assert!(!story.exists(), "the story gone");
     assert!(story_dir.join("unrelated.txt").exists(), "another's kept");
     assert_eq!(based(), 0);

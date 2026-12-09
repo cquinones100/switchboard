@@ -135,6 +135,27 @@ impl Server {
             });
             return Reply::ok("");
         }
+        if name == crate::code::serve::CODE_AT {
+            // A file that exists, at a line, beside the pane that asked.
+            let file = arg.as_deref().map(|a| match a.rsplit_once(':') {
+                Some((file, line)) if line.parse::<usize>().is_ok() => file,
+                _ => a,
+            });
+            let (Some(arg), Some(pane)) = (arg.clone(), caller) else {
+                return Reply::fail("press: code-at takes <file>:<line>, from a pane");
+            };
+            if !file.is_some_and(|f| std::path::Path::new(f).is_file()) {
+                return Reply::fail(format!("press: code-at: no such file: {arg}"));
+            }
+            let Some(tab) = self.pane_tab(pane) else {
+                return Reply::fail("press: code-at: the pane is in no tab");
+            };
+            let client = self.press_client(caller);
+            self.with(|p: &mut crate::code::serve::Code, ctx| {
+                p.open_at(ctx, client, tab, pane, arg)
+            });
+            return Reply::ok("");
+        }
         let Some(action) = Action::parse(name) else {
             return Reply::fail(format!("press: no action named {name}"));
         };

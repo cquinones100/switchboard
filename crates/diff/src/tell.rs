@@ -308,13 +308,14 @@ fn kept_text(asked: &Asked, at: i64) -> String {
     format!("{}\n{from}\n{at}\n{}\n", asked.model, asked.commit)
 }
 
-/// The story kept by `key` forgotten, so it is told again: the menu's
-/// "Tell it again".
+/// The story kept by `key` forgotten, with the habits found of it, so it
+/// is told and looked at again: the menu's "Tell it again".
 pub fn forget(key: &str) {
     let dir = story_dir();
     for ext in ["txt", "model", "read"] {
         let _ = std::fs::remove_file(dir.join(format!("{key}.{ext}")));
     }
+    crate::habits::forget(key);
 }
 
 /// Whatever a teller has going that must end with the program: the

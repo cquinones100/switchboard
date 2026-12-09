@@ -8,6 +8,10 @@
 //! pane's place, marked `@code_view`, so a second file read replaces the
 //! first. A file in an untrusted worktree opens too: reading and coloring
 //! it runs nothing of it.
+//!
+//! The diff opens a place its story's habits name the same way, through
+//! `press code-at <file>:<line>` (`CODE_AT`): beside the diff's own pane,
+//! in place of a file read before in the tab, so the diff stays in sight.
 
 use std::path::PathBuf;
 
@@ -29,6 +33,13 @@ const LIST_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The option marking the viewer's pane.
 pub const CODE_VIEW: &str = "@code_view";
+
+/// `press code-at <file>:<line>`: a file opened at a line beside the pane
+/// that asks, the diff's for a place its story's habits name.
+pub const CODE_AT: &str = "code-at";
+
+/// How much of the asking pane's width the viewer takes beside it.
+const BESIDE_PERCENT: u16 = 45;
 
 /// What `open_code` found off the server's task: the files the screen
 /// names with where each is, the repository's files by their path from its
@@ -151,6 +162,44 @@ impl Code {
                 }
             })
         });
+    }
+
+    /// `press code-at`: `switchboard code <arg>` to the right of `pane`
+    /// (the diff's), in place of a file read before in its tab, so the
+    /// pane that asked stays where it is.
+    pub(crate) fn open_at(
+        &mut self,
+        ctx: &mut dyn Ctx,
+        client: Option<ClientId>,
+        tab: TabId,
+        pane: PaneId,
+        arg: String,
+    ) {
+        let command = vec![crate::views::exe(), "code".into(), arg];
+        let old = ctx
+            .part::<crate::views::Views>()
+            .marked_in(ctx, tab, CODE_VIEW)
+            .filter(|old| *old != pane);
+        let opened = match old {
+            Some(old) => ctx.replace_program(old, Some(command)).map(|()| old),
+            None => ctx.split(
+                pane,
+                crate::mux::Direction::Right,
+                None,
+                Some(command),
+                Some(BESIDE_PERCENT),
+                false,
+            ),
+        };
+        match opened {
+            Ok(view) => {
+                if let Some(slot) = ctx.pane_mut(view) {
+                    slot.opts.insert(CODE_VIEW.into(), "1".into());
+                }
+                ctx.focus_pane(view);
+            }
+            Err(e) => ctx.say(client, &format!("Couldn't open the file: {e:#}")),
+        }
     }
 
     /// `switchboard code <arg>` beside `pane`, in place of a file read

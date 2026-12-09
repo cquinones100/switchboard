@@ -245,7 +245,17 @@ impl App {
             if self.focus == Focus::List {
                 keys.push(("m", "view actions"));
             }
-            keys.push(("tab", "outline"));
+            // Tab steps through the places the story's habits name first.
+            let places = self
+                .story
+                .as_ref()
+                .is_some_and(|s| s.habits.findings.iter().any(|f| !f.places.is_empty()));
+            let tab = if places && self.focus != Focus::List {
+                "next place, outline"
+            } else {
+                "outline"
+            };
+            keys.push(("tab", tab));
             keys
         } else if self.focus == Focus::List {
             vec![("↑↓", "move"), ("↵", "read")]

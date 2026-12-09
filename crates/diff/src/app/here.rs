@@ -313,7 +313,8 @@ impl App {
                         .is_some_and(|e| e.status == 'D');
                     ((path.clone(), *run, !gone), None)
                 }
-                Does::Nothing => continue,
+                // A habit's place is in the repository, not the diff's files.
+                Does::Nothing | Does::Open { .. } => continue,
             };
             if !spans.contains_key(&key) {
                 order.push(key.clone());

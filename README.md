@@ -64,7 +64,7 @@ Then start it:
 switchboard
 ```
 
-The diff runs on its own too, in any terminal and any git repository, as `switchboard diff [--base <ref> | --working] [dir]`. Run outside the workspace it follows Switchboard's settings, keeps its stories in Switchboard's folders, and leaves out what needs the workspace: `M-c` to Claude, the tab's note and plan, and the story told ahead.
+The diff runs on its own too, in any terminal and any git repository, as `switchboard diff [--base <ref> | --working] [dir]`. Run outside the workspace it follows Switchboard's settings, keeps its stories in Switchboard's folders, and leaves out what needs the workspace: `M-c` to Claude, the tab's note and plan, the story told ahead, and the look for its habits in M-d (`switchboard diff --ahead` run by hand still looks once it has told the story, where the worktree is trusted).
 
 The notes app is also an app of its own, `switchboard-notes`, for any terminal with no Switchboard running ([its README](crates/notes/README.md)):
 
