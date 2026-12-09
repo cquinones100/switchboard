@@ -185,17 +185,27 @@ impl Row {
         self.spans.iter().map(|s| s.content.as_ref()).collect()
     }
 
-    /// What the row says, as copied: its text without a box's sides.
-    fn copied(&self) -> String {
+    /// What the row says, as copied: its text without a box's sides; a
+    /// box's edge only for the words on it (its title, its count), and
+    /// nothing for one with none.
+    fn copied(&self) -> Option<String> {
         let text = self.text();
+        if self.edge {
+            let words: Vec<&str> = text
+                .split(|c| "╭╮╰╯─│".contains(c))
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .collect();
+            return (!words.is_empty()).then(|| words.join("  "));
+        }
         let Some(pad) = self.frame else {
-            return text.trim_end().to_string();
+            return Some(text.trim_end().to_string());
         };
         let chars: Vec<char> = text.chars().collect();
         let inner = chars
             .get(1 + pad..chars.len().saturating_sub(1 + pad))
             .unwrap_or(&[]);
-        inner.iter().collect::<String>().trim_end().to_string()
+        Some(inner.iter().collect::<String>().trim_end().to_string())
     }
 }
 
@@ -1422,7 +1432,10 @@ impl App {
         ];
         // A long title goes on in bars under its first, which alone
         // holds the count.
-        let room = cols.saturating_sub(kit::spans_width(&size) + 3).max(10);
+        // The same room header_bar leaves the title beside the count.
+        let room = cols.saturating_sub(kit::spans_width(&size) + 3);
+        let size = if room < 10 { Vec::new() } else { size };
+        let room = cols.saturating_sub(kit::spans_width(&size) + 3).max(1);
         for (i, line) in wrap(&title, room).into_iter().enumerate() {
             let right = if i == 0 { size.clone() } else { Vec::new() };
             rows.push(Row {
@@ -2167,9 +2180,7 @@ impl App {
             .iter()
             .skip(from.min(cur))
             .take(from.abs_diff(cur) + 1)
-            // A box's edges say nothing of their own.
-            .filter(|r| !r.edge)
-            .map(Row::copied)
+            .filter_map(Row::copied)
             .collect();
         let n = text.len();
         self.clip(&text.join("\n"));

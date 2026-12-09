@@ -7323,8 +7323,11 @@ mod tests {
         let lines = app.column_lines();
         let claim = line_with(&lines, "Signups are counted by ZIP.");
         app.reader.cur = claim;
-        press(&mut app, "vjy");
-        assert_eq!(clipboard(&mut app), "Signups are counted by ZIP.");
+        press(&mut app, "kvjy");
+        assert_eq!(
+            clipboard(&mut app),
+            "Claim · How · Why\nSignups are counted by ZIP."
+        );
         // Scrolled into a file, a click on the pinned Files bar takes the
         // bar, not the line under it.
         let line = line_with(&lines, "pub fn count_signups");
