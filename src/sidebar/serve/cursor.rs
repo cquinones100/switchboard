@@ -4,6 +4,7 @@
 
 use super::super::render::Owner;
 use crate::mux::server::Server;
+use crate::sidebar::Sidebar;
 
 impl Server {
     /// The cursor back to the tab in front when it is on a tab or a line
@@ -15,19 +16,21 @@ impl Server {
         // notification, or with none, the sidebar gives the focus back.
         // A search matching nothing isn't that: it keeps the focus.
         let searching = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .is_some_and(|s| s.filter.is_some());
-        if stops.is_empty() && !searching && self.sidebar.focused(session) {
+        if stops.is_empty() && !searching && self.part::<Sidebar>().focused(session) {
             let notices = self.sidebar_notice_stops(session);
-            let cursor = self.sidebar.side(session).cursor.clone();
+            let cursor = self.part_mut::<Sidebar>().side(session).cursor.clone();
             let on_notice = cursor
                 .as_ref()
                 .is_some_and(|c| notices.iter().any(|n| n.same_row(c)));
             match notices.first() {
                 _ if on_notice => {}
-                Some(first) => self.sidebar.side(session).cursor = Some(first.clone()),
+                Some(first) => {
+                    self.part_mut::<Sidebar>().side(session).cursor = Some(first.clone())
+                }
                 None => self.sidebar_leave(session),
             }
             return;
@@ -35,13 +38,13 @@ impl Server {
         // A tab a / search leaves out stays under the cursor; one the
         // repository filter or hidden reminders leave out does not.
         let searching = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .and_then(|s| s.filter.as_ref())
             .is_some_and(|f| !f.typed().trim().is_empty());
         let filtered = self.sidebar_repo(session).is_some() || !searching;
-        let cursor = self.sidebar.side(session).cursor.clone();
+        let cursor = self.part_mut::<Sidebar>().side(session).cursor.clone();
         let folded_over = cursor
             .as_ref()
             .and_then(Owner::tab)
@@ -49,7 +52,7 @@ impl Server {
             .filter(|stage| self.sidebar_group_folded(session, *stage))
             .map(Owner::Group);
         if let Some(group) = folded_over {
-            self.sidebar.side(session).cursor = Some(group);
+            self.part_mut::<Sidebar>().side(session).cursor = Some(group);
             return;
         }
         let gone = match cursor.as_ref() {
@@ -59,7 +62,7 @@ impl Server {
             // A notification the Notifications window kept, while they are
             // folded.
             Some(Owner::Notice { .. }) => self
-                .sidebar
+                .part_mut::<Sidebar>()
                 .sides
                 .get(session)
                 .is_some_and(|s| s.notices_folded),
@@ -77,9 +80,9 @@ impl Server {
             .or(here);
         // Onto another tab than the one in front, it comes to the front, as
         // j and k bring one, so the cursor and the pane agree.
-        let focused = self.sidebar.focused(session);
+        let focused = self.part_mut::<Sidebar>().focused(session);
         let current = self.session(session).map(|s| s.current);
-        self.sidebar.side(session).cursor = back.clone();
+        self.part_mut::<Sidebar>().side(session).cursor = back.clone();
         if focused
             && let Some(Owner::Tab(t)) = back
             && Some(t) != current

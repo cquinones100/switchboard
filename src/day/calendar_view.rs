@@ -11,12 +11,14 @@ use std::time::Duration;
 use super::Day;
 use super::calendar::{self, CalEvent, Rsvp};
 use crate::items::{Item, ViewData};
+use crate::mission::MissionState;
 use crate::mission::choices::{Choice, Ctx, Do, add_hand_offs, choice, handoff};
 use crate::mission::mission_view::{Asking, Canvas, Hints, MissionView};
 use crate::mission::views::{Group, View, ViewId};
 use crate::mission::{Focus, Mission, MissionEvent};
 use crate::mux::input::{Key, KeyCode};
 use crate::mux::server::{ClientId, Event, Server};
+use crate::sidebar::serve::Notices;
 use crate::ui::kit::Tone;
 use crate::{settings, util};
 
@@ -134,7 +136,7 @@ impl MissionView for CalendarView {
             }
         }
         // The note items show in the pane beside the day.
-        let kept = s.mission.calendar_notes.get(&item.id);
+        let kept = s.part::<MissionState>().calendar_notes.get(&item.id);
         if let Some((_, lines)) = kept {
             m.snap.calendar_notes = lines.clone();
         }
@@ -151,7 +153,7 @@ impl MissionView for CalendarView {
             && m.calendar_day.is_none()
             && m.filter.as_ref().is_none_or(|f| f.typed().is_empty())
             && settings::is_on(settings::Key::CALENDAR_CHANGES)
-            && s.notices.contains_key("calendar");
+            && s.part::<Notices>().list.contains_key("calendar");
         if looked {
             s.with(|p: &mut Day, ctx| p.calendar_looked_at(ctx));
         }
@@ -359,10 +361,11 @@ fn step(
 /// Reads, off the task, the note items that name an event or what it
 /// names, one read at a time; local alone, never sent.
 fn read_notes(s: &mut Server, id: String, event: &CalEvent) {
-    if s.mission.calendar_notes_busy || tokio::runtime::Handle::try_current().is_err() {
+    let busy = &mut s.part_mut::<MissionState>().calendar_notes_busy;
+    if *busy || tokio::runtime::Handle::try_current().is_err() {
         return;
     }
-    s.mission.calendar_notes_busy = true;
+    *busy = true;
     let title = event.title.clone();
     // Each ticket or PR by its id and by its link, which a note may name
     // it by instead.
@@ -375,7 +378,9 @@ fn read_notes(s: &mut Server, id: String, event: &CalEvent) {
     tokio::task::spawn_blocking(move || {
         let dir = crate::notes::store::notes_dir();
         let lines = crate::mission::calendar::notes_naming(&dir, &title, &refs);
-        let _ = tx.send(Event::Mission(MissionEvent::CalendarNotes(id, lines)));
+        let _ = tx.send(Event::to::<MissionState>(MissionEvent::CalendarNotes(
+            id, lines,
+        )));
     });
 }
 

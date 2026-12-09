@@ -13,9 +13,11 @@ use super::views::{self, Group, View, ViewId};
 use super::{HitBox, Mission, Spot};
 use crate::items::State;
 use crate::items::{Item, ViewData};
+use crate::mission::MissionState;
 use crate::mux::server::{ClientId, Server};
 use crate::sidebar::history::Sidebar;
 use crate::sidebar::render::Line;
+use crate::sidebar::serve::Notices;
 use crate::sidebar::text::{self, width};
 use crate::ui::kit::{self, Mark, Tone};
 use crate::ui::{Confirm, Menu, MenuOption};
@@ -291,9 +293,9 @@ enum GroupAct {
 /// client, the cursor staying on its heading.
 fn fold_group(s: &mut Server, client: ClientId, group: String, fold: bool) {
     if fold {
-        s.mission.notice_folded.insert(group);
+        s.part_mut::<MissionState>().notice_folded.insert(group);
     } else {
-        s.mission.notice_folded.remove(&group);
+        s.part_mut::<MissionState>().notice_folded.remove(&group);
     }
     // Every client's view lists it so, each taking its rows again.
     s.mission_changed();
@@ -555,7 +557,9 @@ impl Server {
     /// with the notifications off.
     pub(crate) fn notifications_data(&mut self, look: &NoticeLook) -> Option<ViewData> {
         if Self::notice_history_on() {
-            let entries = self.notice_history.newest_first();
+            let notices = self.part::<Notices>();
+            let entries = notices.history.newest_first();
+            let folded = &self.part::<MissionState>().notice_folded;
             let items = history::grouped(
                 look.matches(
                     entries
@@ -568,7 +572,7 @@ impl Server {
                             // not copied whole (a filter folds none).
                             let group = crate::sidebar::notices::group_name(&e.source);
                             let mut row = if !look.shown && look.text.trim().is_empty()
-                                || !look.whole && self.mission.notice_folded.contains(group)
+                                || !look.whole && folded.contains(group)
                             {
                                 history::folded_row_of(e)
                             } else {
@@ -577,8 +581,8 @@ impl Server {
                             // One still shown whose words changed since
                             // it came ranks by the change, as the
                             // sidebar has it.
-                            let changed = self
-                                .notice_changed
+                            let changed = notices
+                                .changed
                                 .get(&(e.source.clone(), e.id.clone()))
                                 .and_then(|(_, _, changed)| *changed);
                             if let Some(changed) = changed
@@ -591,7 +595,7 @@ impl Server {
                         })
                         .collect(),
                 ),
-                &self.mission.notice_folded,
+                folded,
                 look.whole,
             );
             let data = ViewData {
@@ -619,7 +623,7 @@ impl Server {
             let data = ViewData {
                 items: history::grouped(
                     look.matches(items),
-                    &self.mission.notice_folded,
+                    &self.part::<MissionState>().notice_folded,
                     look.whole,
                 ),
                 empty: Some("No notifications.".into()),

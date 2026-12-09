@@ -28,6 +28,7 @@ use super::{Drawn, PaneRead, SidebarEvent, claude, config, notices, text};
 use crate::agent::State;
 use crate::extras::commands::{GO_TO_TAB, PANE_NAV, SIDEBAR_DEFAULT_WIDTH};
 use crate::facts::{Merge, PrState};
+use crate::mission::MissionState;
 use crate::mission::TabMenuFrom;
 use crate::mux::compose::colors;
 use crate::mux::input::{Key, KeyCode, Mods, Mouse, MouseButton, MouseKind};
@@ -35,6 +36,9 @@ use crate::mux::keys::Action;
 use crate::mux::server::{ClientId, Event, Server, Session, place_usable};
 use crate::mux::{PaneId, TabId};
 use crate::repos::Way;
+use crate::sidebar::Sidebar;
+use crate::sources::Sources;
+use crate::tabs::TabNames;
 use crate::ui::kit::nav::{self, Move};
 use crate::ui::menu::{Filter, Filtered};
 use crate::ui::{Outcome, PickItem, Picker, Theme};
@@ -46,6 +50,7 @@ const FLICK: Duration = Duration::from_millis(150);
 
 mod cursor;
 mod history;
+pub use history::Notices;
 mod menu;
 mod status;
 mod waits;
@@ -156,10 +161,20 @@ impl Server {
         let seen = std::fs::metadata(config::config_file())
             .and_then(|m| m.modified())
             .ok();
-        if self.sidebar.config_seen != Some(seen) {
-            self.sidebar.config_seen = Some(seen);
-            self.sidebar.config = config::Config::read();
+        if self.part::<Sidebar>().config_seen != Some(seen) {
+            self.part_mut::<Sidebar>().config_seen = Some(seen);
+            self.part_mut::<Sidebar>().config = config::Config::read();
         }
+    }
+
+    /// A session's sidebar, made when first wanted.
+    pub(crate) fn side(&mut self, session: &str) -> &mut super::Side {
+        self.part_mut::<Sidebar>().side(session)
+    }
+
+    /// Whether a session's sidebar has the focus.
+    pub fn sidebar_focused(&self, session: &str) -> bool {
+        self.part::<Sidebar>().focused(session)
     }
 
     /// The columns the sidebar takes in a session `cols` wide, its line
@@ -168,7 +183,7 @@ impl Server {
     /// session's own width for it (`Session::sidebar_width`).
     pub fn sidebar_columns(&self, cols: u16, kept: Option<u16>) -> u16 {
         if settings::is_on(settings::Key::SIDEBAR) {
-            self.sidebar.config.columns_at(cols, kept)
+            self.part::<Sidebar>().config.columns_at(cols, kept)
         } else {
             0
         }
@@ -238,7 +253,7 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return false;
         };
-        if !self.sidebar.focused(&session)
+        if !self.part::<Sidebar>().focused(&session)
             || !self.sidebar_shown(&session)
             || self.mission_open(client)
         {
@@ -318,7 +333,7 @@ impl Server {
         // A setting that changes what the sidebar lists (sidebar_reminders)
         // may leave a focused cursor on a tab it no longer lists.
         let focused: Vec<String> = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .iter()
             .filter(|(_, s)| s.focused)
@@ -335,7 +350,7 @@ impl Server {
                     .filter(|t| model::hidden_reminder(t, &r))
                     .map(|t| t.id)
                     .collect();
-                if let Some(frozen) = self.sidebar.side(&name).frozen.as_mut() {
+                if let Some(frozen) = self.part_mut::<Sidebar>().side(&name).frozen.as_mut() {
                     frozen.retain(|id, _| !hidden.contains(id));
                 }
             }
@@ -363,7 +378,9 @@ impl Server {
                 continue;
             };
             // What was kept for the session shows whatever the turn's age.
-            self.mission.summaries.load(&session.session_id);
+            self.part_mut::<MissionState>()
+                .summaries
+                .load(&session.session_id);
             let (Some(at), Some(reply)) = (turn.at, &turn.reply) else {
                 continue;
             };
@@ -377,7 +394,10 @@ impl Server {
             if !ended
                 || at < day_ago
                 || away
-                || !self.mission.summaries.ask_now(&session.session_id, at)
+                || !self
+                    .part_mut::<MissionState>()
+                    .summaries
+                    .ask_now(&session.session_id, at)
             {
                 continue;
             }
@@ -396,11 +416,13 @@ impl Server {
                     &reply,
                 )
                 .await;
-                let _ = tx.send(Event::Mission(crate::mission::MissionEvent::Summary {
-                    session,
-                    turn_at: at,
-                    text,
-                }));
+                let _ = tx.send(Event::to::<MissionState>(
+                    crate::mission::MissionEvent::Summary {
+                        session,
+                        turn_at: at,
+                        text,
+                    },
+                ));
             });
         }
     }
@@ -412,7 +434,7 @@ impl Server {
     pub fn sidebar_read(&mut self) {
         let now = util::now_ms();
         let claude_dir = paths::claude_dir();
-        let reader = &mut self.sidebar.reader;
+        let reader = &mut self.parts.get_mut::<Sidebar>().reader;
         let sessions = reader.sessions(&claude_dir.join("sessions"));
         let groups: Vec<Option<u32>> = sessions
             .iter()
@@ -496,10 +518,10 @@ impl Server {
                 Some((*p, turn.pending_call.clone(), only, turn.pending.clone()?))
             })
             .collect();
-        let changed = reads != self.sidebar.panes;
+        let changed = reads != self.part_mut::<Sidebar>().panes;
         self.summarize_turns(&reads);
-        self.sidebar.panes = reads;
-        self.sidebar.stale = false;
+        self.part_mut::<Sidebar>().panes = reads;
+        self.part_mut::<Sidebar>().stale = false;
         self.sidebar_hand_back(&interrupted);
         for (pane, at) in idle {
             if self.agent_went_idle(pane, at) {
@@ -540,13 +562,15 @@ impl Server {
     /// read.
     fn sidebar_hand_back(&mut self, interrupted: &[(PaneId, i64)]) {
         let panes = &self.panes;
-        self.sidebar
+        self.parts
+            .get_mut::<Sidebar>()
             .handed_back
             .retain(|p, _| panes.contains_key(p));
         for &(pane, at) in interrupted {
-            if self.sidebar.handed_back.get(&pane) != Some(&at) && self.agent_interrupted(pane, at)
+            if self.part::<Sidebar>().handed_back.get(&pane) != Some(&at)
+                && self.agent_interrupted(pane, at)
             {
-                self.sidebar.handed_back.insert(pane, at);
+                self.part_mut::<Sidebar>().handed_back.insert(pane, at);
                 self.dirty_sidebars();
             }
         }
@@ -554,7 +578,7 @@ impl Server {
 
     /// Every client showing a sidebar draws again.
     fn dirty_sidebars(&mut self) {
-        let ids: Vec<ClientId> = self.sidebar.drawn.keys().copied().collect();
+        let ids: Vec<ClientId> = self.part_mut::<Sidebar>().drawn.keys().copied().collect();
         for id in ids {
             if let Some(c) = self.clients.get_mut(&id) {
                 c.dirty = true;
@@ -572,21 +596,20 @@ impl Server {
         self.fit_sidebars();
         self.sidebar_read();
         self.sidebar_tips();
-        let clients = &self.clients;
-        self.sidebar.drawn.retain(|id, _| clients.contains_key(id));
-        self.sidebar.hover.retain(|id, _| clients.contains_key(id));
-        let sessions = &self.sessions;
-        self.sidebar
+        let (clients, sessions, panes) = (&self.clients, &self.sessions, &self.panes);
+        let sidebar = self.parts.get_mut::<Sidebar>();
+        sidebar.drawn.retain(|id, _| clients.contains_key(id));
+        sidebar.hover.retain(|id, _| clients.contains_key(id));
+        sidebar
             .sides
             .retain(|name, _| sessions.iter().any(|s| &s.name == name));
-        let panes = &self.panes;
-        self.sidebar.output_at.retain(|p, _| panes.contains_key(p));
+        sidebar.output_at.retain(|p, _| panes.contains_key(p));
         self.dirty_sidebars();
     }
 
     /// Before drawing: read again when a hook has come since the last read.
     pub fn sidebar_before_draw(&mut self) {
-        if self.sidebar.stale && self.clients.values().any(|c| c.dirty) {
+        if self.part::<Sidebar>().stale && self.clients.values().any(|c| c.dirty) {
             self.sidebar_read();
         }
     }
@@ -608,7 +631,7 @@ impl Server {
             ),
         ];
         for (name, now) in due {
-            if now && self.sidebar.tips_asked.insert(name) {
+            if now && self.part_mut::<Sidebar>().tips_asked.insert(name) {
                 self.tip(name, None);
             }
         }
@@ -646,7 +669,7 @@ impl Server {
 
     /// The repository a session's sidebar is filtered to.
     pub(crate) fn sidebar_repo(&self, session: &str) -> Option<&std::path::Path> {
-        self.sidebar.sides.get(session)?.repo.as_deref()
+        self.part::<Sidebar>().sides.get(session)?.repo.as_deref()
     }
 
     /// A session's tabs as its sidebar groups them: those of another
@@ -685,7 +708,7 @@ impl Server {
         if !due_elsewhere {
             return;
         }
-        if let Some(frozen) = self.sidebar.side(&session).frozen.as_mut() {
+        if let Some(frozen) = self.part_mut::<Sidebar>().side(&session).frozen.as_mut() {
             model::hold_under(frozen, tab, Stage::RemindersElsewhere);
         }
     }
@@ -705,7 +728,7 @@ impl Server {
     /// unfolded; none while a / search is on, from the / that starts it,
     /// so its matches are all reachable.
     pub(crate) fn sidebar_folded(&self, session: &str, tabs: &[TabModel]) -> BTreeSet<Stage> {
-        let side = self.sidebar.sides.get(session);
+        let side = self.part::<Sidebar>().sides.get(session);
         let searching = side
             .filter(|s| s.focused)
             .is_some_and(|s| s.filter.is_some());
@@ -748,7 +771,7 @@ impl Server {
     }
 
     fn claude_pane_among(&self, panes: &[PaneId], leader: Option<PaneId>) -> Option<PaneId> {
-        let read_of = |p: PaneId| self.sidebar.panes.get(&p);
+        let read_of = |p: PaneId| self.part::<Sidebar>().panes.get(&p);
         leader.or_else(|| {
             panes
                 .iter()
@@ -782,7 +805,7 @@ impl Server {
         // The pane whose state the tab shows, and since when: the longest
         // there of those in that state; else the first running Claude.
         let leader = self.agents.leader(&with_parked);
-        let read_of = |p: PaneId| self.sidebar.panes.get(&p);
+        let read_of = |p: PaneId| self.part::<Sidebar>().panes.get(&p);
         let claude_pane = self.claude_pane_among(&with_parked, leader.map(|(p, _, _)| p));
         let read = claude_pane.and_then(read_of);
         let session = read.and_then(|r| r.session.clone());
@@ -823,7 +846,7 @@ impl Server {
             // When it last did anything: a Claude tab's last word in its
             // conversation, else the last output to its pane.
             read.and_then(|r| r.said_at)
-                .or_else(|| self.sidebar.output_at.get(&tab.active).copied())
+                .or_else(|| self.part::<Sidebar>().output_at.get(&tab.active).copied())
         } else {
             leader.map(|(_, _, since)| since).filter(|s| *s > 0)
         };
@@ -924,9 +947,12 @@ impl Server {
         });
         t.since = since;
         t.path = self.tab_path(id).map(std::path::Path::to_path_buf);
-        t.repo = t.path.as_deref().and_then(|p| self.sources.origin_kept(p));
+        t.repo = t
+            .path
+            .as_deref()
+            .and_then(|p| self.part::<Sources>().origin_kept(p));
         t.repo_dir = self
-            .tab_names
+            .part::<TabNames>()
             .shown
             .get(&id)
             .and_then(|shown| shown.repo_dir.clone());
@@ -941,7 +967,7 @@ impl Server {
         t.summary = read
             .filter(|_| settings::is_on(settings::Key::TURN_SUMMARIES))
             .and_then(|r| Some((r.session.as_ref()?, r.turn.as_ref()?.at?)))
-            .and_then(|(s, at)| self.mission.summaries.get(&s.session_id, at))
+            .and_then(|(s, at)| self.part::<MissionState>().summaries.get(&s.session_id, at))
             .map(str::to_string);
         // The PR its label shows, else the one GitHub says its branch has.
         t.pr = pr;
@@ -951,7 +977,7 @@ impl Server {
         // What GitHub and the landing queue say of it, as prs.js's mergeOf
         // and landing.js's landingOf gave it; none of GitHub's with the
         // github setting off.
-        let facts = self.facts.get(&id);
+        let facts = self.part::<Sources>().facts.get(&id);
         if let Some(p) = facts
             .and_then(|f| f.pr.as_ref())
             .filter(|_| settings::is_on(settings::Key::GITHUB))
@@ -981,7 +1007,7 @@ impl Server {
         // Switchboard's merge queue when it holds the PR, else GitHub's.
         t.way = t.landing.map(|_| {
             if t.pr.is_some_and(|n| {
-                self.sources.landing.repos.iter().any(|r| {
+                self.part::<Sources>().landing.repos.iter().any(|r| {
                     r.repo
                         .as_deref()
                         .zip(t.pr_repo.as_deref())
@@ -1020,7 +1046,8 @@ impl Server {
             return Vec::new();
         }
         let mut lists: Vec<(&str, &[crate::items::Item])> = self
-            .notices
+            .part::<Notices>()
+            .list
             .iter()
             .filter(|(_, items)| !items.is_empty())
             .map(|(source, items)| (source.as_str(), items.as_slice()))
@@ -1052,10 +1079,12 @@ impl Server {
             // When its words last changed here, else when the history says
             // it came, else when this server first saw it.
             let seen = self
-                .notice_changed
+                .part::<Notices>()
+                .changed
                 .get(&(source.to_string(), item.id.clone()));
             let kept = self
-                .notice_came
+                .part::<Notices>()
+                .came
                 .get(&(source.to_string(), item.id.clone()))
                 .copied();
             seen.and_then(|(_, _, changed)| *changed)
@@ -1100,9 +1129,9 @@ impl Server {
     /// takes its place, so its source coming back later doesn't take the
     /// choice back from it.
     pub(crate) fn notice_cursors_settle(&mut self) {
-        let any_on_a_notice = !self.sidebar.windows.at.is_empty()
+        let any_on_a_notice = !self.part_mut::<Sidebar>().windows.at.is_empty()
             || self
-                .sidebar
+                .part::<Sidebar>()
                 .sides
                 .values()
                 .any(|s| matches!(s.cursor, Some(Owner::Notice { .. })));
@@ -1112,7 +1141,7 @@ impl Server {
         // The notifications listed, read once for every cursor.
         let owners = self.notice_line_owners();
         let chosen: Vec<(String, Owner)> = self
-            .sidebar
+            .part::<Sidebar>()
             .windows
             .at
             .iter()
@@ -1121,11 +1150,11 @@ impl Server {
         for (session, owner) in chosen {
             let now = notice_line_in(&owner, &owners);
             if now != owner {
-                self.sidebar.windows.at.insert(session, now);
+                self.part_mut::<Sidebar>().windows.at.insert(session, now);
             }
         }
         let cursors: Vec<(String, Owner)> = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .iter()
             .filter_map(|(s, side)| match &side.cursor {
@@ -1136,7 +1165,7 @@ impl Server {
         for (session, owner) in cursors {
             let now = notice_line_in(&owner, &owners);
             if now != owner
-                && let Some(side) = self.sidebar.sides.get_mut(&session)
+                && let Some(side) = self.part_mut::<Sidebar>().sides.get_mut(&session)
             {
                 side.cursor = Some(now);
             }
@@ -1194,7 +1223,7 @@ impl Server {
     /// the sidebar leaves its Reminders group out (sidebar_reminders off).
     fn sidebar_listed(&self, session: &str) -> Vec<TabModel> {
         let text = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .filter(|s| s.focused)
@@ -1234,7 +1263,7 @@ impl Server {
     fn sidebar_stops(&self, session: &str) -> Vec<Owner> {
         let tabs = self.sidebar_listed(session);
         let folded = self.sidebar_folded(session, &tabs);
-        let side = self.sidebar.sides.get(session);
+        let side = self.part::<Sidebar>().sides.get(session);
         let searching = side
             .filter(|s| s.focused)
             .is_some_and(|s| s.filter.is_some());
@@ -1285,7 +1314,7 @@ impl Server {
     fn sidebar_group_of(&self, session: &str, tab: TabId) -> Option<Stage> {
         let tabs = self.sidebar_marked(session);
         let frozen = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .and_then(|s| s.frozen.as_ref());
@@ -1305,7 +1334,7 @@ impl Server {
             .iter()
             .find(|g| g.tabs.iter().any(|t| t.id == tab))
             .map(|g| g.stage);
-        let side = self.sidebar.side(session);
+        let side = self.part_mut::<Sidebar>().side(session);
         let mut changed = false;
         for stage in [held, live].into_iter().flatten() {
             changed |= match stage {
@@ -1322,7 +1351,7 @@ impl Server {
     /// folded.
     fn sidebar_notice_stops(&self, session: &str) -> Vec<Owner> {
         if self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .is_some_and(|s| s.notices_folded)
@@ -1351,7 +1380,7 @@ impl Server {
             return None;
         }
         let r = Rules::now();
-        let side = self.sidebar.sides.get(&s.name);
+        let side = self.part::<Sidebar>().sides.get(&s.name);
         let focused = side.is_some_and(|x| x.focused);
         let tabs = self.sidebar_listed(&s.name);
         let folded = self.sidebar_folded(&s.name, &tabs);
@@ -1377,12 +1406,12 @@ impl Server {
         let view = View {
             focused,
             cursor: side.and_then(|x| x.cursor.as_ref()),
-            frame: self.sidebar.frame,
+            frame: self.part::<Sidebar>().frame,
             here: s.current,
             filter: side.and_then(|x| x.filter.as_ref()).filter(|_| focused),
             top: side.filter(|x| x.focused).and_then(|x| x.top),
             keep: side.and_then(|x| x.keep),
-            hover: self.sidebar.hover.get(&client),
+            hover: self.part::<Sidebar>().hover.get(&client),
             awake: self.part::<crate::awake::Awake>().holding(),
             repo: repo_name.as_deref(),
             folded: &folded,
@@ -1514,19 +1543,19 @@ impl Server {
     /// next turn, timed only while something spins.
     pub fn sidebar_drawn(&mut self, client: ClientId, session: &str, drawn: Option<Drawn>) {
         let Some(d) = drawn else {
-            self.sidebar.drawn.remove(&client);
+            self.part_mut::<Sidebar>().drawn.remove(&client);
             return;
         };
-        let side = self.sidebar.side(session);
+        let side = self.part_mut::<Sidebar>().side(session);
         if side.focused {
             side.top = Some(d.scroll.top);
         }
         side.keep = Some(d.scroll.top);
         let spins = d.spins;
-        self.sidebar.drawn.insert(client, d);
-        if spins && !self.sidebar.spin_pending {
-            self.sidebar.spin_pending = true;
-            self.send_later(SPIN, Event::Sidebar(SidebarEvent::Spin));
+        self.part_mut::<Sidebar>().drawn.insert(client, d);
+        if spins && !self.part::<Sidebar>().spin_pending {
+            self.part_mut::<Sidebar>().spin_pending = true;
+            self.send_later(SPIN, Event::to::<Sidebar>(SidebarEvent::Spin));
         }
     }
 
@@ -1534,10 +1563,10 @@ impl Server {
     pub fn sidebar_event(&mut self, event: SidebarEvent) {
         match event {
             SidebarEvent::Spin => {
-                self.sidebar.spin_pending = false;
-                self.sidebar.frame = self.sidebar.frame.wrapping_add(1);
+                self.part_mut::<Sidebar>().spin_pending = false;
+                self.part_mut::<Sidebar>().frame = self.part_mut::<Sidebar>().frame.wrapping_add(1);
                 let spinning: Vec<ClientId> = self
-                    .sidebar
+                    .part::<Sidebar>()
                     .drawn
                     .iter()
                     .filter(|(_, d)| d.spins)
@@ -1555,7 +1584,7 @@ impl Server {
     /// Whether a client's terminal should report every mouse movement for
     /// the sidebar: while it shows one.
     pub fn sidebar_wants_motion(&self, client: ClientId) -> bool {
-        self.sidebar.drawn.contains_key(&client)
+        self.part::<Sidebar>().drawn.contains_key(&client)
     }
 
     // ── Focus ───────────────────────────────────────────────────────────────
@@ -1571,7 +1600,7 @@ impl Server {
         };
         let r = Rules::now();
         let frozen = self.sidebar_frozen_now(session, &r);
-        let side = self.sidebar.side(session);
+        let side = self.part_mut::<Sidebar>().side(session);
         if !side.focused {
             side.frozen = Some(frozen);
             side.top = None;
@@ -1580,20 +1609,22 @@ impl Server {
         // In the Notifications window, the cursor starts on its notification.
         let shown = self
             .is_notices_tab(here)
-            .then(|| self.sidebar.windows.at.get(session).cloned())
+            .then(|| self.part::<Sidebar>().windows.at.get(session).cloned())
             .flatten();
         // A tab or a notification brought into the sidebar (M-a, M-A, a
         // click) unfolds what it is under, so the cursor is on it.
         match &cursor {
             Some(Owner::Tab(t)) => self.sidebar_unfold_to(session, *t),
-            Some(Owner::Notice { .. }) => self.sidebar.side(session).notices_folded = false,
+            Some(Owner::Notice { .. }) => {
+                self.part_mut::<Sidebar>().side(session).notices_folded = false
+            }
             _ => {}
         }
-        let side = self.sidebar.side(session);
+        let side = self.part_mut::<Sidebar>().side(session);
         side.cursor = Some(cursor.or(shown).unwrap_or(Owner::Tab(here)));
         self.sidebar_cursor_back(session);
         self.dirty_session(session);
-        if self.sidebar.tips_asked.insert("sidebar") {
+        if self.part_mut::<Sidebar>().tips_asked.insert("sidebar") {
             let client = self.latest_client_of(session);
             self.tip("sidebar", client);
         }
@@ -1601,7 +1632,7 @@ impl Server {
 
     /// Focus back out of a session's sidebar, to the tab in front's pane.
     pub fn sidebar_leave(&mut self, session: &str) {
-        let Some(side) = self.sidebar.sides.get_mut(session) else {
+        let Some(side) = self.part_mut::<Sidebar>().sides.get_mut(session) else {
             return;
         };
         if !side.focused {
@@ -1662,7 +1693,7 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return;
         };
-        if self.sidebar.focused(&session) {
+        if self.part::<Sidebar>().focused(&session) {
             self.sidebar_leave(&session);
             return;
         }
@@ -1722,7 +1753,7 @@ impl Server {
             }
             _ => {}
         }
-        if !self.sidebar.focused(&session) {
+        if !self.part::<Sidebar>().focused(&session) {
             return (false, false);
         }
         if *action == Action::ContextMenu && !self.mission_open(client) {
@@ -1734,7 +1765,7 @@ impl Server {
         // another tab, is no tab under the cursor: there they do nothing.
         let current = self.session(&session).map(|s| s.current);
         let off_a_listed_tab = match self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(&session)
             .and_then(|s| s.cursor.as_ref())
@@ -1752,7 +1783,7 @@ impl Server {
         // nothing.
         if *action == Action::CloseHere {
             if let Some(Owner::Tab(tab)) = self
-                .sidebar
+                .part::<Sidebar>()
                 .sides
                 .get(&session)
                 .and_then(|s| s.cursor.clone())
@@ -1811,7 +1842,7 @@ impl Server {
         // A tab under a folded group unfolds it, so the sidebar lists it.
         self.sidebar_unfold_to(&session, here);
         if was_focused
-            && let Some(side) = self.sidebar.sides.get_mut(&session)
+            && let Some(side) = self.part_mut::<Sidebar>().sides.get_mut(&session)
             && side.focused
         {
             side.cursor = Some(Owner::Tab(here));
@@ -1829,7 +1860,7 @@ impl Server {
                 // One a search leaves out clears the search, so the cursor
                 // stays on the tab gone to.
                 if !self.sidebar_order(&session).contains(&here) {
-                    self.sidebar.side(&session).filter = None;
+                    self.part_mut::<Sidebar>().side(&session).filter = None;
                 }
                 self.sidebar_cursor_back(&session);
             }
@@ -1845,7 +1876,7 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return false;
         };
-        if !self.sidebar.focused(&session) {
+        if !self.part::<Sidebar>().focused(&session) {
             return false;
         }
         if !self.sidebar_shown(&session) {
@@ -1862,10 +1893,10 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return false;
         };
-        if !self.sidebar.focused(&session) {
+        if !self.part::<Sidebar>().focused(&session) {
             return false;
         }
-        let side = self.sidebar.side(&session);
+        let side = self.part_mut::<Sidebar>().side(&session);
         if let Some(f) = side.filter.as_mut().filter(|f| f.is_open()) {
             f.paste(pasted);
             self.sidebar_refilter(&session);
@@ -1878,7 +1909,7 @@ impl Server {
         let first = self.sidebar_order(session).first().copied();
         let here = self.session(session).map(|s| s.current);
         if let Some(t) = first.or(here) {
-            self.sidebar.side(session).cursor = Some(Owner::Tab(t));
+            self.part_mut::<Sidebar>().side(session).cursor = Some(Owner::Tab(t));
         }
         // A cleared search folds its groups again, so the tab in front may
         // be folded away: onto its group's line, or a stop listed.
@@ -1893,14 +1924,14 @@ impl Server {
         let stops = self.sidebar_stops(session);
         let notices = self.sidebar_notice_stops(session);
         let typing = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .and_then(|s| s.filter.as_ref())
             .is_some_and(|f| f.is_open());
         if to >= stops.len() as isize && !notices.is_empty() && !typing {
             let i = ((to - stops.len() as isize) as usize).min(notices.len() - 1);
-            self.sidebar.side(session).cursor = Some(notices[i].clone());
+            self.part_mut::<Sidebar>().side(session).cursor = Some(notices[i].clone());
             // Onto a notification, the Notifications window comes to the
             // front on it, as a tab would.
             self.show_notices(session, &notices[i]);
@@ -1911,7 +1942,7 @@ impl Server {
             return;
         }
         let stop = stops[to.clamp(0, stops.len() as isize - 1) as usize].clone();
-        self.sidebar.side(session).cursor = Some(stop.clone());
+        self.part_mut::<Sidebar>().side(session).cursor = Some(stop.clone());
         if let Owner::Tab(tab) = stop
             && self.session(session).is_some_and(|s| s.current != tab)
         {
@@ -1934,8 +1965,9 @@ impl Server {
         let Some(&land) = below.chain(above).find(|t| listed.contains(t)) else {
             return;
         };
-        self.sidebar.side(session).cursor = Some(Owner::Tab(land));
-        if self.sidebar.focused(session) && self.session(session).is_some_and(|s| s.current != land)
+        self.part_mut::<Sidebar>().side(session).cursor = Some(Owner::Tab(land));
+        if self.part::<Sidebar>().focused(session)
+            && self.session(session).is_some_and(|s| s.current != land)
         {
             self.select_tab(session, land);
         }
@@ -1945,16 +1977,16 @@ impl Server {
     /// Whether up and down go round the list's ends: the keys do; the
     /// mouse, stepping as they do, never does.
     fn sidebar_wraps(&self) -> bool {
-        !self.sidebar.stepping_by_mouse
+        !self.part::<Sidebar>().stepping_by_mouse
     }
 
     /// The wheel or a press on the scroll bar stepping as Down or Up do,
     /// stopping at the list's ends.
     fn sidebar_step_by_mouse(&mut self, client: ClientId, session: &str, down: bool) {
         let code = if down { KeyCode::Down } else { KeyCode::Up };
-        self.sidebar.stepping_by_mouse = true;
+        self.part_mut::<Sidebar>().stepping_by_mouse = true;
         self.sidebar_key_in(client, session, Key::new(code, Mods::NONE), &[]);
-        self.sidebar.stepping_by_mouse = false;
+        self.part_mut::<Sidebar>().stepping_by_mouse = false;
     }
 
     /// Up or down one stop from `at` of `count` (the tabs, then the
@@ -2032,11 +2064,11 @@ impl Server {
     /// The sidebar's cursor and the Notifications window's onto one
     /// notification.
     fn sidebar_notice_to(&mut self, session: &str, owner: &Owner) {
-        let w = &mut self.sidebar.windows;
+        let w = &mut self.part_mut::<Sidebar>().windows;
         w.at.insert(session.to_string(), owner.clone());
         w.back.remove(session);
         w.menu.remove(session);
-        self.sidebar.side(session).cursor = Some(owner.clone());
+        self.part_mut::<Sidebar>().side(session).cursor = Some(owner.clone());
         self.dirty_session(session);
     }
 
@@ -2060,10 +2092,10 @@ impl Server {
             return;
         };
         // Any key puts out what the mouse lit.
-        if self.sidebar.hover.remove(&client).is_some() {
+        if self.part_mut::<Sidebar>().hover.remove(&client).is_some() {
             self.dirty_session(session);
         }
-        let side = self.sidebar.side(session).clone();
+        let side = self.part_mut::<Sidebar>().side(session).clone();
         let cursor = side.cursor.clone().unwrap_or(Owner::Tab(here));
         let cursor = self.notice_line_now(&cursor);
         // A kind's row holds the cursor while it is on any of its
@@ -2105,7 +2137,7 @@ impl Server {
                 // In select mode, Enter keeps the filter and goes back to
                 // select mode's keys, the tabs still selected.
                 KeyCode::Enter if side.select.is_some() => {
-                    if let Some(f) = self.sidebar.side(session).filter.as_mut() {
+                    if let Some(f) = self.part_mut::<Sidebar>().side(session).filter.as_mut() {
                         f.keep();
                     }
                     self.dirty_session(session);
@@ -2119,17 +2151,17 @@ impl Server {
                     if let Some(t) = go {
                         self.sidebar_go(session, t);
                     } else {
-                        self.sidebar.side(session).filter = None;
+                        self.part_mut::<Sidebar>().side(session).filter = None;
                         self.sidebar_refilter(session);
                     }
                 }
                 KeyCode::Char('c') if ctrl => {
-                    self.sidebar.side(session).filter = None;
+                    self.part_mut::<Sidebar>().side(session).filter = None;
                     self.sidebar_refilter(session);
                 }
                 // The rest type into it, as every box's text is typed.
                 _ => {
-                    let side = self.sidebar.side(session);
+                    let side = self.part_mut::<Sidebar>().side(session);
                     match side.filter.as_mut().map(|f| f.key(k)) {
                         Some(Filtered::Changed) => self.sidebar_refilter(session),
                         Some(Filtered::Closed) => {
@@ -2155,7 +2187,7 @@ impl Server {
                         if !picked.remove(&t) {
                             picked.insert(t);
                         }
-                        self.sidebar.side(session).select = Some(picked);
+                        self.part_mut::<Sidebar>().side(session).select = Some(picked);
                         self.dirty_session(session);
                     }
                     return;
@@ -2166,12 +2198,12 @@ impl Server {
                 }
                 // Esc clears a kept filter first, then leaves select mode.
                 KeyCode::Esc if none && side.filter.is_some() => {
-                    self.sidebar.side(session).filter = None;
+                    self.part_mut::<Sidebar>().side(session).filter = None;
                     self.sidebar_refilter(session);
                     return;
                 }
                 KeyCode::Esc if none => {
-                    self.sidebar.side(session).select = None;
+                    self.part_mut::<Sidebar>().side(session).select = None;
                     self.dirty_session(session);
                     return;
                 }
@@ -2240,7 +2272,7 @@ impl Server {
                 }
             }
             KeyCode::Char('/') if none => {
-                self.sidebar
+                self.part_mut::<Sidebar>()
                     .side(session)
                     .filter
                     .get_or_insert_default()
@@ -2249,7 +2281,7 @@ impl Server {
             }
             KeyCode::Esc if none && side.filter.is_some() => {
                 // Esc clears a kept filter before it backs out.
-                self.sidebar.side(session).filter = None;
+                self.part_mut::<Sidebar>().side(session).filter = None;
                 self.sidebar_refilter(session);
             }
             KeyCode::Esc | KeyCode::Left if none => self.sidebar_leave(session),
@@ -2302,7 +2334,7 @@ impl Server {
             // v: select mode, the chosen tab selected.
             KeyCode::Char('v') if none => {
                 if let Some(t) = chosen.filter(|_| on_notice.is_none()) {
-                    self.sidebar.side(session).select = Some([t].into());
+                    self.part_mut::<Sidebar>().side(session).select = Some([t].into());
                     self.dirty_session(session);
                 }
             }
@@ -2322,7 +2354,7 @@ impl Server {
                 if self.sidebar_notices().is_empty() {
                     self.say(Some(client), "No notifications");
                 } else {
-                    self.sidebar.side(session).notices_folded = false;
+                    self.part_mut::<Sidebar>().side(session).notices_folded = false;
                     self.sidebar_move(session, stops as isize);
                 }
             }
@@ -2397,7 +2429,7 @@ impl Server {
 
     /// Whether a session's sidebar is in select mode.
     fn sidebar_selecting(&self, session: &str) -> bool {
-        self.sidebar
+        self.part::<Sidebar>()
             .sides
             .get(session)
             .is_some_and(|s| s.focused && s.select.is_some())
@@ -2406,10 +2438,10 @@ impl Server {
     /// A tab selected, or unselected, by a click: the focus into the
     /// sidebar on it, starting select mode when it isn't on.
     fn sidebar_select_toggle(&mut self, session: &str, tab: TabId) {
-        if !self.sidebar.focused(session) {
+        if !self.part::<Sidebar>().focused(session) {
             self.sidebar_enter(session, Some(Owner::Tab(tab)));
         }
-        let side = self.sidebar.side(session);
+        let side = self.part_mut::<Sidebar>().side(session);
         side.cursor = Some(Owner::Tab(tab));
         // A / filter being typed is kept but no longer typed, so select
         // mode's keys reach it.
@@ -2450,7 +2482,8 @@ impl Server {
             order.first().copied()
         };
         self.sidebar_enter(&session, start.map(Owner::Tab));
-        self.sidebar.side(&session).select = Some(start.filter(|_| listed).into_iter().collect());
+        self.part_mut::<Sidebar>().side(&session).select =
+            Some(start.filter(|_| listed).into_iter().collect());
         self.dirty_session(&session);
     }
 
@@ -2458,7 +2491,7 @@ impl Server {
     /// the tabs selected, as one menu.
     fn sidebar_select_menu(&mut self, client: ClientId, session: &str) {
         let picked: Vec<TabId> = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .and_then(|s| s.select.as_ref())
@@ -2489,7 +2522,7 @@ impl Server {
     /// on into the notifications; from a notification, C-u goes back to the
     /// last tab.
     fn sidebar_half_page(&mut self, client: ClientId, session: &str, down: bool, on_notice: bool) {
-        let cursor = self.sidebar.side(session).cursor.clone();
+        let cursor = self.part_mut::<Sidebar>().side(session).cursor.clone();
         let stops = self.sidebar_stops(session);
         if stops.is_empty() {
             return;
@@ -2500,12 +2533,18 @@ impl Server {
             }
             return;
         }
-        let Some(scroll) = self.sidebar.drawn.get(&client).map(|d| d.scroll.clone()) else {
+        let Some(scroll) = self
+            .part_mut::<Sidebar>()
+            .drawn
+            .get(&client)
+            .map(|d| d.scroll.clone())
+        else {
             return;
         };
         let by = (scroll.room / 2).max(1) as isize * if down { 1 } else { -1 };
         let most = scroll.length.saturating_sub(scroll.room) as isize;
-        self.sidebar.side(session).top = Some((scroll.top as isize + by).clamp(0, most) as usize);
+        self.part_mut::<Sidebar>().side(session).top =
+            Some((scroll.top as isize + by).clamp(0, most) as usize);
         // The stop (a tab, or a folded group's line) on the line half a
         // screen on, else the nearest one past it, never the one the cursor
         // is on, which a tab taller than half the list would otherwise hold
@@ -2547,11 +2586,11 @@ impl Server {
     /// the cursor with it, as C-u and C-d, whether or not a filter is being
     /// typed, the focus coming into the sidebar as the wheel brings it.
     fn sidebar_scroll_click(&mut self, client: ClientId, session: &str, down: bool) {
-        if !self.sidebar.focused(session) {
+        if !self.part::<Sidebar>().focused(session) {
             self.sidebar_enter(session, None);
         }
         let on_notice = self
-            .sidebar
+            .part_mut::<Sidebar>()
             .side(session)
             .cursor
             .as_ref()
@@ -2577,7 +2616,7 @@ impl Server {
     /// tabs are held where the filter puts them, and a cursor left on what
     /// folded away goes back to the tab in front.
     pub(crate) fn sidebar_set_repo(&mut self, session: &str, repo: Option<std::path::PathBuf>) {
-        let side = self.sidebar.side(session);
+        let side = self.part_mut::<Sidebar>().side(session);
         if let Some(repo) = &repo {
             side.filtered_to(repo);
         }
@@ -2585,7 +2624,7 @@ impl Server {
         side.repo_open = false;
         if side.focused {
             let frozen = self.sidebar_frozen_now(session, &Rules::now());
-            self.sidebar.side(session).frozen = Some(frozen);
+            self.part_mut::<Sidebar>().side(session).frozen = Some(frozen);
         }
         self.sidebar_cursor_back(session);
         self.dirty_session(session);
@@ -2642,7 +2681,7 @@ impl Server {
                 .into_owned()
         };
         let recent = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(&session)
             .map(|s| s.repo_recent.clone())
@@ -2710,7 +2749,7 @@ impl Server {
     /// of its tabs as it unfolds under the cursor, leaving the tab in front
     /// as it was, and onto its line as it folds over the cursor.
     fn sidebar_fold(&mut self, session: &str, stage: Stage, fold: bool) {
-        let side = self.sidebar.side(session);
+        let side = self.part_mut::<Sidebar>().side(session);
         if stage == Stage::OtherRepos {
             side.repo_open = !fold;
         } else if fold {
@@ -2721,25 +2760,25 @@ impl Server {
         // Unfolded under the cursor, the cursor goes onto its first tab
         // without bringing it to the front: opening a group to look at its
         // tabs keeps you on the tab you were on until j, k or Enter moves.
-        if !fold && self.sidebar.side(session).cursor == Some(Owner::Group(stage)) {
+        if !fold && self.part_mut::<Sidebar>().side(session).cursor == Some(Owner::Group(stage)) {
             let first = self.sidebar_stops(session).into_iter().find(|o| {
                 o.tab()
                     .is_some_and(|t| self.sidebar_group_of(session, t) == Some(stage))
             });
             if let Some(first) = first {
-                self.sidebar.side(session).cursor = Some(first);
+                self.part_mut::<Sidebar>().side(session).cursor = Some(first);
             }
         }
         if fold {
             let on_folded = self
-                .sidebar
+                .part_mut::<Sidebar>()
                 .side(session)
                 .cursor
                 .as_ref()
                 .and_then(Owner::tab)
                 .is_some_and(|t| !self.sidebar_order(session).contains(&t));
             if on_folded {
-                self.sidebar.side(session).cursor = Some(Owner::Group(stage));
+                self.part_mut::<Sidebar>().side(session).cursor = Some(Owner::Group(stage));
             }
         }
         self.dirty_session(session);
@@ -2749,18 +2788,18 @@ impl Server {
     /// unfolds them; a cursor on one as they fold goes to the last stop
     /// above them, else the tab in front.
     fn sidebar_fold_notices(&mut self, session: &str, fold: bool) {
-        self.sidebar.side(session).notices_folded = fold;
+        self.part_mut::<Sidebar>().side(session).notices_folded = fold;
         let on_notice = matches!(
-            self.sidebar.side(session).cursor,
+            self.part_mut::<Sidebar>().side(session).cursor,
             Some(Owner::Notice { .. })
         );
-        if fold && on_notice && self.sidebar.focused(session) {
+        if fold && on_notice && self.part::<Sidebar>().focused(session) {
             // Onto the last stop as j and k bring it, its tab to the front.
             let stops = self.sidebar_stops(session).len();
             if stops > 0 {
                 self.sidebar_move(session, stops as isize - 1);
             } else {
-                self.sidebar.side(session).cursor =
+                self.part_mut::<Sidebar>().side(session).cursor =
                     self.session(session).map(|s| Owner::Tab(s.current));
                 self.sidebar_cursor_back(session);
             }
@@ -2775,7 +2814,7 @@ impl Server {
     /// or `None` outside the sidebar.
     pub fn sidebar_under(&self, client: ClientId, col: u16, row: u16) -> Option<Option<Owner>> {
         let d = self
-            .sidebar
+            .part::<Sidebar>()
             .drawn
             .get(&client)
             .filter(|d| col <= d.area.right() && row < d.area.bottom())?;
@@ -2818,7 +2857,7 @@ impl Server {
             return false;
         };
         let Some(owner) = self.sidebar_under(client, m.col, m.row) else {
-            if self.sidebar.hover.remove(&client).is_some()
+            if self.part_mut::<Sidebar>().hover.remove(&client).is_some()
                 && let Some(c) = self.clients.get_mut(&client)
             {
                 c.dirty = true;
@@ -2828,19 +2867,19 @@ impl Server {
             }
             return false;
         };
-        let Some(d) = self.sidebar.drawn.get(&client).cloned() else {
+        let Some(d) = self.part_mut::<Sidebar>().drawn.get(&client).cloned() else {
             return false;
         };
         match (m.kind, m.button) {
             (MouseKind::Move, _) => {
                 let lit = owner;
-                let changed = self.sidebar.hover.get(&client) != lit.as_ref();
+                let changed = self.part_mut::<Sidebar>().hover.get(&client) != lit.as_ref();
                 match lit {
                     Some(o) => {
-                        self.sidebar.hover.insert(client, o);
+                        self.part_mut::<Sidebar>().hover.insert(client, o);
                     }
                     None => {
-                        self.sidebar.hover.remove(&client);
+                        self.part_mut::<Sidebar>().hover.remove(&client);
                     }
                 }
                 if changed && let Some(c) = self.clients.get_mut(&client) {
@@ -2855,19 +2894,19 @@ impl Server {
                 // past it, it steps as j and k do, so the notifications stay
                 // in reach, one step a flick.
                 let down = m.button == MouseButton::WheelDown;
-                if !self.sidebar.focused(&session) {
+                if !self.part::<Sidebar>().focused(&session) {
                     self.sidebar_enter(&session, None);
                 }
                 let now = std::time::Instant::now();
                 let same_flick = self
-                    .sidebar
+                    .part::<Sidebar>()
                     .wheel
                     .get(&client)
                     .is_some_and(|(was, at)| *was == down && now - *at < FLICK);
                 if same_flick {
                     return true;
                 }
-                self.sidebar.wheel.insert(client, (down, now));
+                self.part_mut::<Sidebar>().wheel.insert(client, (down, now));
                 // On a stop short of the last place half a page lands, in
                 // the way it goes: at or past it (an open group's heading
                 // above the first tab), it steps on, so the notifications
@@ -2877,7 +2916,11 @@ impl Server {
                 let edge = if down { pages.last() } else { pages.first() };
                 let at_of = |o: &Owner| stops.iter().position(|s| s == o);
                 let on_tab_short_of_the_edge = match (
-                    self.sidebar.side(&session).cursor.as_ref().and_then(at_of),
+                    self.part_mut::<Sidebar>()
+                        .side(&session)
+                        .cursor
+                        .as_ref()
+                        .and_then(at_of),
                     edge.and_then(at_of),
                 ) {
                     (Some(here), Some(edge)) if down => here < edge,
@@ -2945,7 +2988,7 @@ impl Server {
                 // unfolds them.
                 Some(Owner::Notices) => {
                     let folded = self
-                        .sidebar
+                        .part::<Sidebar>()
                         .sides
                         .get(&session)
                         .is_some_and(|s| s.notices_folded);
@@ -3043,7 +3086,7 @@ impl Server {
             return;
         };
         if self.sidebar_shown(&session) {
-            self.sidebar.side(&session).filter = None;
+            self.part_mut::<Sidebar>().side(&session).filter = None;
             self.sidebar_enter(&session, Some(first.owner.clone()));
             self.show_notices(&session, &first.owner);
         } else {
@@ -3097,7 +3140,7 @@ impl Server {
     pub fn sidebar_needs_next(&self, here: TabId) -> Option<(usize, String)> {
         let all = self.sidebar_walked_tabs();
         let stops = self.sidebar_needs_stops(&all);
-        let Next::Go(i) = self.sidebar.walk.clone().next(&stops, here) else {
+        let Next::Go(i) = self.part::<Sidebar>().walk.clone().next(&stops, here) else {
             return None;
         };
         let Place::Tab(t) = stops[i].place else {
@@ -3122,12 +3165,16 @@ impl Server {
         };
         let all = self.sidebar_walked_tabs();
         let stops = self.sidebar_needs_stops(&all);
-        let side = self.sidebar.sides.get(&session).filter(|s| s.focused);
+        let side = self
+            .part_mut::<Sidebar>()
+            .sides
+            .get(&session)
+            .filter(|s| s.focused);
         let from_sidebar = side.is_some();
         let on_notices = side
             .and_then(|s| s.cursor.as_ref())
             .is_some_and(|c| matches!(c, Owner::Notice { .. }));
-        match self.sidebar.walk.next(&stops, here) {
+        match self.part_mut::<Sidebar>().walk.next(&stops, here) {
             Next::Nothing => self.say(Some(client), "Nothing needs you."),
             Next::OnlyHere => self.say(Some(client), "This is the only tab that needs you."),
             Next::Go(i) => match stops[i].place {
@@ -3173,7 +3220,7 @@ impl Server {
             .iter()
             .map(|t| t.id)
             .collect();
-        let from_sidebar = self.sidebar.focused(&session);
+        let from_sidebar = self.part_mut::<Sidebar>().focused(&session);
         match super::walk::next_idle(&idle, here) {
             Next::Nothing => self.say(Some(client), "No idle tabs."),
             Next::OnlyHere => self.say(Some(client), "This is the only idle tab."),
@@ -3230,6 +3277,10 @@ fn notice_line_in(owner: &Owner, owners: &[Owner]) -> Owner {
         .or(owners.first())
         .map_or_else(|| owner.clone(), Clone::clone)
 }
+
+crate::mux::part::core_part!(
+    Sidebar, "the sidebar", SidebarEvent => sidebar_event; tick: sidebar_tick
+);
 
 #[cfg(test)]
 mod tests {

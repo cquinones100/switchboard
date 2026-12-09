@@ -1290,7 +1290,7 @@ impl Autopilot {
     /// repos.json's `lands` for the repository, as the read last found it.
     fn way(&self, ctx: &dyn Ctx) -> Option<crate::repos::Way> {
         let repo = Path::new(&self.mode.repo);
-        ctx.sources()
+        ctx.part::<crate::sources::Sources>()
             .landing
             .repos
             .iter()

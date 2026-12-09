@@ -33,6 +33,7 @@ use super::render::Image;
 use super::views::{Group, View, ViewId};
 use super::{HitBox, Mission, MissionEvent, Spot};
 use crate::items::{Item, ViewData};
+use crate::mission::MissionState;
 use crate::mux::input::{Key, KeyCode, Mods};
 use crate::mux::server::{ClientId, Event, Server};
 use crate::photos::{Service, Who};
@@ -40,6 +41,7 @@ use crate::sidebar::history::Sidebar;
 use crate::sidebar::model;
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{self, width};
+use crate::sources::Sources;
 use crate::sources::inbox::Commit;
 use crate::ui::kit::{self, Col, Mark, Tone};
 use crate::ui::when::{self, Said};
@@ -88,7 +90,7 @@ impl MissionView for InboxView {
     }
 
     fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
-        s.sources.view(crate::sources::INBOX).cloned()
+        s.part::<Sources>().view(crate::sources::INBOX).cloned()
     }
 
     fn nav(&self, view: &View) -> (usize, Tone) {
@@ -179,7 +181,7 @@ impl MissionView for InboxView {
 /// copy it had, and the clients drawn again.
 pub(crate) fn ticket_read(s: &mut Server, ticket: String, value: Option<Value>, last: bool) {
     if last {
-        s.mission.inbox_ticket_busy = false;
+        s.part_mut::<MissionState>().inbox_ticket_busy = false;
         // A notification chosen meanwhile, whose read waited on this one,
         // is asked for as the snapshot is taken again.
         s.mission_changed();
@@ -188,15 +190,15 @@ pub(crate) fn ticket_read(s: &mut Server, ticket: String, value: Option<Value>, 
     // A failed read keeps the copy it had, but not an earlier failure,
     // which the latest replaces.
     let failed = value.as_ref().is_some_and(|v| v.get("error").is_some());
+    let tickets = &mut s.part_mut::<MissionState>().inbox_tickets;
     let kept = failed
-        && s.mission
-            .inbox_tickets
+        && tickets
             .get(&ticket)
             .is_some_and(|t| t.get("error").is_none());
     if let Some(value) = value.filter(|_| !kept)
-        && s.mission.inbox_tickets.get(&ticket) != Some(&value)
+        && tickets.get(&ticket) != Some(&value)
     {
-        s.mission.inbox_tickets.insert(ticket, value);
+        tickets.insert(ticket, value);
         s.mission_changed();
         s.mission_redraw();
     }
@@ -232,7 +234,7 @@ impl Server {
             .take(INBOX_PHOTOS)
             .filter_map(actor_of)
             .collect();
-        m.snap.inbox_links = self.sources.inbox_links().clone();
+        m.snap.inbox_links = self.part::<Sources>().inbox_links().clone();
         let item = m.chosen_item().cloned();
         let mut people = actors;
         let Some(item) = item else {
@@ -240,7 +242,9 @@ impl Server {
             return;
         };
         let ticket = ticket_of(&item).to_string();
-        let held = self.mission.inbox_tickets.get(&ticket).cloned();
+        let state = self.part::<MissionState>();
+        let held = state.inbox_tickets.get(&ticket).cloned();
+        let asked = state.inbox_asked.get(&ticket).copied();
         if let Some(t) = &held {
             people.extend(self::people(t, &item));
         }
@@ -257,18 +261,10 @@ impl Server {
             (Some(_), Some(at)) => item.time.is_some_and(|t| t > at),
             (Some(_), None) => true,
         };
-        let asked_lately = self
-            .mission
-            .inbox_asked
-            .get(&ticket)
-            .is_some_and(|at| at.elapsed() < INBOX_TICKET_AGAIN);
+        let asked_lately = asked.is_some_and(|at| at.elapsed() < INBOX_TICKET_AGAIN);
         // A copy stands only so long: the ticket may have changed since
         // with nothing new in the Inbox to say so.
-        let read_long_ago = self
-            .mission
-            .inbox_asked
-            .get(&ticket)
-            .is_none_or(|at| at.elapsed() >= INBOX_TICKET_EVERY);
+        let read_long_ago = asked.is_none_or(|at| at.elapsed() >= INBOX_TICKET_EVERY);
         // Paused while you're away, as the lookups are, the copy shown.
         if ((stale && !asked_lately) || read_long_ago) && !self.away() {
             self.read_inbox_ticket(ticket);
@@ -289,14 +285,13 @@ impl Server {
     /// first (the ticket view's), shown at once, then Linear, whose answer
     /// is kept in the cache file too.
     fn read_inbox_ticket(&mut self, ticket: String) {
-        if self.mission.inbox_ticket_busy || tokio::runtime::Handle::try_current().is_err() {
+        let state = self.part_mut::<MissionState>();
+        if state.inbox_ticket_busy || tokio::runtime::Handle::try_current().is_err() {
             return;
         }
-        self.mission.inbox_ticket_busy = true;
-        self.mission
-            .inbox_asked
-            .insert(ticket.clone(), Instant::now());
-        let cached = !self.mission.inbox_tickets.contains_key(&ticket);
+        state.inbox_ticket_busy = true;
+        state.inbox_asked.insert(ticket.clone(), Instant::now());
+        let cached = !state.inbox_tickets.contains_key(&ticket);
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let file = crate::views::ticket::cache_file(&ticket);
@@ -307,7 +302,7 @@ impl Server {
                     .ok()
                     .flatten();
                 if copy.is_some() {
-                    let _ = tx.send(Event::Mission(MissionEvent::InboxTicket {
+                    let _ = tx.send(Event::to::<MissionState>(MissionEvent::InboxTicket {
                         ticket: ticket.clone(),
                         value: copy,
                         last: false,
@@ -328,7 +323,7 @@ impl Server {
                 }
                 Err(why) => serde_json::json!({ "error": why }),
             };
-            let _ = tx.send(Event::Mission(MissionEvent::InboxTicket {
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::InboxTicket {
                 ticket,
                 value: Some(value),
                 last: true,
@@ -385,7 +380,10 @@ impl Server {
                 .await
                 .err()
                 .map(|e| format!("{e:#}"));
-            let _ = tx.send(Event::Mission(MissionEvent::InboxRead { id, error }));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::InboxRead {
+                id,
+                error,
+            }));
         });
     }
 
@@ -394,7 +392,7 @@ impl Server {
     pub(crate) fn inbox_dropped(&mut self, id: &str) {
         self.notice_history_mark("inbox", id, Sidebar::Read, true);
         self.led_to("inbox", id, None, "marked read in Linear");
-        self.sources.drop_inbox_item(id);
+        self.part_mut::<Sources>().drop_inbox_item(id);
         self.inbox_notices();
         self.refresh_sources(Some(crate::sources::INBOX));
     }

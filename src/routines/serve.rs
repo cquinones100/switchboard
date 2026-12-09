@@ -22,6 +22,7 @@ use crate::items::{Item, State as ItemState};
 use crate::mux::TabId;
 use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Opened};
+use crate::sidebar::serve::Notices;
 use crate::ui::confirm::Confirm;
 use crate::{settings, util, worktree};
 
@@ -701,7 +702,14 @@ impl Routines {
             item.data["needs"] = json!(r.map(|r| r.needs.clone()).unwrap_or_default());
         }
         items.sort_by_key(|i| std::cmp::Reverse(i.time));
-        if ctx.notices().get(SOURCE).map(Vec::as_slice).unwrap_or(&[]) == items.as_slice() {
+        if ctx
+            .part::<Notices>()
+            .list
+            .get(SOURCE)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            == items.as_slice()
+        {
             return;
         }
         ctx.set_notices(SOURCE, items);

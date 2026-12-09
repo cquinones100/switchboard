@@ -20,8 +20,8 @@
 //!
 //! It is a part of the server (`Health`), checked on its tick, which reads
 //! `connectors.json` (a file of a few lines) and GitHub's last limit and
-//! asks the core for the saves and the lookups (`Ctx::save_stopped`,
-//! `Ctx::sources`), keeping the problems the sidebar and the header draw
+//! reads the saves' and the lookups' parts (`persist::stopped`,
+//! `Sources::stuck`), keeping the problems the sidebar and the header draw
 //! from, so nothing on the drawing path reads a file or waits. With Settings' `health_light` off it
 //! checks nothing and nothing is shown; the parts keep their own records
 //! either way.
@@ -36,6 +36,8 @@ use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Server};
 use crate::settings::{self, Key as SettingKey};
 use crate::sidebar::Owner;
+use crate::sidebar::Sidebar;
+use crate::sources::Sources;
 use crate::sources::schedule;
 use crate::ui::menu::{Menu, MenuOption};
 use crate::ui::when;
@@ -190,9 +192,9 @@ impl Part for Health {
         let problems = if settings::is_on(SettingKey::HEALTH_LIGHT) {
             let now = Instant::now();
             let after = schedule::stuck_after();
-            saves(ctx.save_stopped(now))
+            saves(crate::mux::persist::stopped(ctx.part(), now))
                 .into_iter()
-                .chain(lookups(&ctx.sources().stuck(now, after), after))
+                .chain(lookups(&ctx.part::<Sources>().stuck(now, after), after))
                 .chain(connectors(&connector::read_status(), util::now_ms()))
                 .chain(github_limit(github::tightest_limit(), &jiff::Zoned::now()))
                 .collect()
@@ -277,8 +279,9 @@ impl Server {
     /// not while a / search is typed, whose Tab steps through its matches. It is no row of the list, so only Tab from the last stop and
     /// Shift-Tab from the first reach it; the list's own moves never do.
     pub(crate) fn sidebar_health_stop(&self, session: &str) -> bool {
-        let side = self.sidebar.sides.get(session);
-        let fits = self.sidebar.drawn.iter().any(|(id, d)| {
+        let sidebar = self.part::<Sidebar>();
+        let side = sidebar.sides.get(session);
+        let fits = sidebar.drawn.iter().any(|(id, d)| {
             d.health_fits && self.clients.get(id).is_some_and(|c| c.session == session)
         });
         !self.part::<Health>().problems.is_empty()
@@ -290,7 +293,7 @@ impl Server {
 
     /// The sidebar's cursor onto the health light's mark.
     pub(crate) fn sidebar_to_health(&mut self, session: &str) {
-        self.sidebar.side(session).cursor = Some(Owner::Health);
+        self.part_mut::<Sidebar>().side(session).cursor = Some(Owner::Health);
         self.dirty_session(session);
     }
 

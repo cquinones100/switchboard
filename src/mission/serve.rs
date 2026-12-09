@@ -25,7 +25,7 @@
 //! question or line to type opened over it takes them as any box does.
 //! What an option does runs here (`mission_do`); one that waits on
 //! something (a browser, Linear, git) runs in a task of its own under the
-//! busy box and answers with `Event::Mission`.
+//! busy box and answers with its part's event.
 
 use crate::mux::part::Ctx as _;
 use crate::mux::part::CtxExt;
@@ -45,11 +45,14 @@ use super::views::{self, Scope, View, ViewId};
 use super::{After, Focus, Jump, Mission, MissionEvent, Pane, Snapshot, Spot};
 use crate::agent::screen::{self, Press};
 use crate::items::{Item, ViewData};
+use crate::mission::MissionState;
 use crate::mux::input::{self, Input, Key, KeyCode, Mods, Mouse, MouseButton, MouseKind, Parsed};
 use crate::mux::server::{ClientId, Event, Server};
 use crate::mux::{PaneId, TabId};
 use crate::sidebar::model::{self, Rules};
+use crate::sidebar::serve::Notices;
 use crate::sidebar::text::SPINNER_MS;
+use crate::tabs::TabNames;
 use crate::ui::kit::nav::{self, Move};
 use crate::ui::menu::{Filter, Filtered};
 use crate::ui::{Confirm, Menu, MenuOption, Outcome, PickItem, Picker, Theme};
@@ -581,7 +584,7 @@ impl Server {
         }
         let sources = super::diagrams::sources(text, place);
         m.diagrams_asked = description;
-        let sources = self.mission.diagrams.ask(sources, light);
+        let sources = self.part_mut::<MissionState>().diagrams.ask(sources, light);
         if sources.is_empty() {
             return;
         }
@@ -593,7 +596,7 @@ impl Server {
         tokio::task::spawn_blocking(move || {
             let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
             crate::views::pictures::draw_diagrams(&sources, light, |source, drawn| {
-                let _ = tx.send(Event::Mission(MissionEvent::Diagram {
+                let _ = tx.send(Event::to::<MissionState>(MissionEvent::Diagram {
                     source: source.to_string(),
                     light,
                     image: drawn.ok().map(|img| super::diagrams::fitted(img, width)),
@@ -605,7 +608,7 @@ impl Server {
     /// Something that may change what mission control shows has happened:
     /// every snapshot taken before it is put together again.
     pub(crate) fn mission_changed(&mut self) {
-        self.mission.changes += 1;
+        self.part_mut::<MissionState>().changes += 1;
     }
 
     /// Whether a client's snapshot was taken since the last change.
@@ -613,7 +616,7 @@ impl Server {
         self.clients
             .get(&client)
             .and_then(|c| c.overlays.find::<Mission>())
-            .is_some_and(|m| m.taken_at == Some(self.mission.changes))
+            .is_some_and(|m| m.taken_at == Some(self.part::<MissionState>().changes))
     }
 
     /// What a standing snapshot takes again: the spinners' frame, and with
@@ -651,12 +654,12 @@ impl Server {
     /// memory, and the branch its directory was last named on. A pane is
     /// drawn again only when its `version` has changed since it was last.
     fn mission_screens(&mut self) -> std::collections::HashMap<TabId, super::Screen> {
-        let mut cache = std::mem::take(&mut self.mission.screens);
+        let mut cache = std::mem::take(&mut self.part_mut::<MissionState>().screens);
         let mut kept = std::collections::HashMap::new();
         let mut out = std::collections::HashMap::new();
         for (&id, tab) in &self.tabs {
             let pane = self
-                .sidebar
+                .part::<crate::sidebar::Sidebar>()
                 .panes
                 .iter()
                 .find(|(p, r)| r.claude && tab.layout.panes().contains(p))
@@ -675,7 +678,7 @@ impl Server {
             };
             let branch = self
                 .tab_path(id)
-                .and_then(|p| self.tab_names.names.branch(p))
+                .and_then(|p| self.part::<TabNames>().names.branch(p))
                 .map(str::to_string);
             // A waiting Claude's numbered options, as its screen shows them,
             // read from its own pane, parked behind a tool in its place too.
@@ -706,7 +709,7 @@ impl Server {
                 },
             );
         }
-        self.mission.screens = kept;
+        self.part_mut::<MissionState>().screens = kept;
         out
     }
 
@@ -907,10 +910,13 @@ impl Server {
                 .filter(|_| settings::is_on(settings::Key::VIEW_IMAGES))
                 .and_then(|c| self.graphics_of(c))
                 .map(|g| g.cell),
-            diagrams: self.mission.diagrams.ready(crate::status::theme::light()),
+            diagrams: self
+                .part::<MissionState>()
+                .diagrams
+                .ready(crate::status::theme::light()),
             notice_counts: Self::notice_history_on().then(|| {
                 super::history::counts(
-                    &self.notice_history.newest_first(),
+                    &self.part::<Notices>().history.newest_first(),
                     util::local_now().date(),
                     &jiff::tz::TimeZone::system(),
                 )
@@ -1002,7 +1008,7 @@ impl Server {
             .filter_map(|own| own.every_prepare(self, client, &mut m))
             .collect();
 
-        m.taken_at = Some(self.mission.changes);
+        m.taken_at = Some(self.part_mut::<MissionState>().changes);
         // The view brought to the front: counted, and its source told.
         let now_view = m.current().map(|v| (v.id, base_title(v)));
         let title = now_view
@@ -1155,13 +1161,13 @@ impl Server {
 
     /// The spinners' next turn, timed once.
     fn mission_spin_later(&mut self) {
-        if self.mission.spin_pending {
+        if self.part::<MissionState>().spin_pending {
             return;
         }
-        self.mission.spin_pending = true;
+        self.part_mut::<MissionState>().spin_pending = true;
         self.send_later(
             Duration::from_millis(SPINNER_MS),
-            Event::Mission(MissionEvent::Spin),
+            Event::to::<MissionState>(MissionEvent::Spin),
         );
     }
 
@@ -1169,7 +1175,7 @@ impl Server {
     pub fn mission_event(&mut self, event: MissionEvent) {
         match event {
             MissionEvent::Spin => {
-                self.mission.spin_pending = false;
+                self.part_mut::<MissionState>().spin_pending = false;
                 let mut again = false;
                 for c in self.clients.values_mut() {
                     let kinds = c.overlays.kinds();
@@ -1242,10 +1248,12 @@ impl Server {
                 }
             }
             MissionEvent::Worktrees(found, landings) => {
-                self.mission.worktrees_busy = false;
-                if found != self.mission.worktrees || landings != self.mission.landings {
-                    self.mission.worktrees = found;
-                    self.mission.landings = landings;
+                self.part_mut::<MissionState>().worktrees_busy = false;
+                if found != self.part::<MissionState>().worktrees
+                    || landings != self.part::<MissionState>().landings
+                {
+                    self.part_mut::<MissionState>().worktrees = found;
+                    self.part_mut::<MissionState>().landings = landings;
                     self.untabbed_prs();
                     self.mission_redraw();
                 }
@@ -1255,7 +1263,11 @@ impl Server {
                 light,
                 image,
             } => {
-                if self.mission.diagrams.got(&source, light, image) {
+                if self
+                    .part_mut::<MissionState>()
+                    .diagrams
+                    .got(&source, light, image)
+                {
                     self.mission_redraw();
                 }
             }
@@ -1268,13 +1280,13 @@ impl Server {
                 super::inbox_view::marked_read(self, id, error)
             }
             MissionEvent::CalendarNotes(id, lines) => {
-                self.mission.calendar_notes_busy = false;
+                self.part_mut::<MissionState>().calendar_notes_busy = false;
                 let changed = self
-                    .mission
+                    .part::<MissionState>()
                     .calendar_notes
                     .get(&id)
                     .is_none_or(|(_, had)| *had != lines);
-                self.mission
+                self.part_mut::<MissionState>()
                     .calendar_notes
                     .insert(id, (Instant::now(), lines));
                 if changed {
@@ -1287,7 +1299,11 @@ impl Server {
                 turn_at,
                 text,
             } => {
-                if self.mission.summaries.got(&session, turn_at, text) {
+                if self
+                    .part_mut::<MissionState>()
+                    .summaries
+                    .got(&session, turn_at, text)
+                {
                     self.mission_changed();
                     self.mission_redraw();
                 }
@@ -1298,16 +1314,16 @@ impl Server {
                 found,
             } => super::work_map_view::panes_searched(self, client, text, found),
             MissionEvent::Counted(tree, counts) => {
-                self.mission.counting = None;
-                self.mission.counts.insert(tree, counts);
+                self.part_mut::<MissionState>().counting = None;
+                self.part_mut::<MissionState>().counts.insert(tree, counts);
                 self.mission_redraw();
             }
             MissionEvent::Revived(rows) => {
-                self.mission.revived_busy = false;
+                self.part_mut::<MissionState>().revived_busy = false;
                 if let Some(rows) = rows
-                    && rows != self.mission.revived
+                    && rows != self.part::<MissionState>().revived
                 {
-                    self.mission.revived = rows;
+                    self.part_mut::<MissionState>().revived = rows;
                     self.untabbed_prs();
                     self.mission_redraw();
                 }
@@ -1491,7 +1507,7 @@ impl Server {
         if !stands {
             self.mission_prepare(client);
         }
-        if let Some(after) = self.mission.after_key.take() {
+        if let Some(after) = self.part_mut::<MissionState>().after_key.take() {
             after(self);
         }
     }
@@ -1547,9 +1563,10 @@ impl Server {
                 if let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) {
                     self.trail_view_is(&session, m.trail_view(), walked);
                 }
-                self.mission.after_key = Some(Box::new(move |server: &mut Server| {
-                    server.act(client, a);
-                }));
+                self.part_mut::<MissionState>().after_key =
+                    Some(Box::new(move |server: &mut Server| {
+                        server.act(client, a);
+                    }));
                 return;
             }
             // Its key for the notifications closes it and goes there, once
@@ -1567,15 +1584,16 @@ impl Server {
                 self.part_mut::<crate::usage::Usage>()
                     .count_key(&key.notation());
                 self.mission_close_from(client, m);
-                self.mission.after_key = Some(Box::new(move |server: &mut Server| {
-                    let action =
-                        crate::mux::keys::Action::part(crate::extras::commands::NOTIFICATIONS);
-                    if !server.sidebar_before_action(client, &action).0 {
-                        server.with(|p: &mut crate::extras::Extras, ctx| {
-                            p.go_to_notifications(ctx, client)
-                        });
-                    }
-                }));
+                self.part_mut::<MissionState>().after_key =
+                    Some(Box::new(move |server: &mut Server| {
+                        let action =
+                            crate::mux::keys::Action::part(crate::extras::commands::NOTIFICATIONS);
+                        if !server.sidebar_before_action(client, &action).0 {
+                            server.with(|p: &mut crate::extras::Extras, ctx| {
+                                p.go_to_notifications(ctx, client)
+                            });
+                        }
+                    }));
                 return;
             }
             Some(crate::mux::keys::Action::Palette) => {
@@ -2861,7 +2879,12 @@ impl Server {
             "habits" => {}
             // Kept nowhere but its list, which it leaves.
             crate::sidebar::notices::NOTIFY => {
-                let mut items = self.notices.get(source).cloned().unwrap_or_default();
+                let mut items = self
+                    .part_mut::<Notices>()
+                    .list
+                    .get(source)
+                    .cloned()
+                    .unwrap_or_default();
                 items.retain(|i| i.id != item.id);
                 self.set_notices(source, items);
             }
@@ -3655,7 +3678,7 @@ impl Server {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let (note, after) = work.await;
-            let _ = tx.send(Event::Mission(MissionEvent::Done {
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Done {
                 client,
                 note,
                 after,
@@ -3670,7 +3693,9 @@ impl Server {
             After::Worktrees => {
                 // A worktree just removed leaves the rows wt-revive gave at
                 // once, not at its next look.
-                self.mission.revived.retain(|r| r.tree.is_dir());
+                self.part_mut::<MissionState>()
+                    .revived
+                    .retain(|r| r.tree.is_dir());
                 self.mission_worktrees(true);
                 self.mission_revived(true);
             }
@@ -3869,7 +3894,7 @@ impl Server {
         if let Some(pane) = self.mission_new_tab(client, dir, None, name) {
             self.send_later(
                 TYPE_AFTER,
-                Event::Mission(MissionEvent::Press {
+                Event::to::<MissionState>(MissionEvent::Press {
                     pane,
                     presses: vec![
                         Press::Text(command.to_string()),
@@ -3943,7 +3968,7 @@ impl Server {
                     if !left.is_empty() {
                         self.send_later(
                             Duration::from_millis(screen::PASTE_SETTLE_MS),
-                            Event::Mission(MissionEvent::Press {
+                            Event::to::<MissionState>(MissionEvent::Press {
                                 pane,
                                 presses: left,
                             }),
@@ -4015,7 +4040,7 @@ impl Server {
                     self.press(pane, screen::presses(&found, &a));
                     self.send_later(
                         REANSWER_AFTER,
-                        Event::Mission(MissionEvent::Reanswer {
+                        Event::to::<MissionState>(MissionEvent::Reanswer {
                             client,
                             tab,
                             note: screen::answer_said(&a),
@@ -5648,7 +5673,10 @@ pub(crate) async fn open_under_busy(
 ) -> Option<String> {
     let opened = tokio::task::spawn_blocking(move || {
         let text = crate::links::opening_words(&url);
-        let _ = tx.send(Event::Mission(MissionEvent::Relabel { client, text }));
+        let _ = tx.send(Event::to::<MissionState>(MissionEvent::Relabel {
+            client,
+            text,
+        }));
         crate::links::open_url_watched(&url)
     })
     .await;
@@ -5659,6 +5687,10 @@ pub(crate) async fn open_under_busy(
         Err(e) => Some(format!("Couldn't open it: {e:#}")),
     }
 }
+
+crate::mux::part::core_part!(
+    MissionState, "mission control", MissionEvent => mission_event; tick: mission_tick
+);
 
 #[cfg(test)]
 mod tests {

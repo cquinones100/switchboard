@@ -63,24 +63,6 @@ const MISSION_ITEM_KEYS: &[(&str, &str, u32)] = &[("src/routines/mission_view.rs
 /// The `Action` variants with a payload that are the core's own.
 const CORE_ACTIONS: &[&str] = &["SelectPane", "SelectTab", "Split", "Resize", "Part"];
 
-/// The statements of `Event::Tick`'s arm today besides `self.parts_tick()`.
-const TICK_CALLS: &[(&str, u32)] = &[
-    ("self.reload_settings_if_changed()", 481),
-    (
-        "self.with(|p: &mut crate::extras::Extras, ctx| p.reload_keys_if_changed(ctx))",
-        481,
-    ),
-    ("self.ask_presence()", 481),
-    ("self.refresh_names()", 481),
-    ("self.sources_tick()", 481),
-    ("self.sidebar_tick()", 481),
-    ("super::persist::tick(self)", 481),
-    ("self.mission_tick()", 481),
-    ("self.statusline_tick()", 481),
-    ("self.unprompted_tick()", 481),
-    ("self.notice_history_tick()", 481),
-];
-
 /// Where times are written in words.
 const WHEN_HOME: &str = "crates/ui/src/when.rs";
 
@@ -134,14 +116,14 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("src/autopilot/serve.rs", 3287),
     ("src/autopilot/settings_box.rs", 1654),
     ("src/cmd/codex_review.rs", 3314),
-    ("src/day/serve.rs", 1683),
+    ("src/day/serve.rs", 1686),
     ("src/mission/mod.rs", 1908),
     ("src/mission/render.rs", 6459),
     ("src/mission/serve.rs", 9482),
     ("src/mission/slack_board.rs", 2176),
-    ("src/mux/commands.rs", 1561),
+    ("src/mux/commands.rs", 1564),
     ("src/mux/pane.rs", 1588),
-    ("src/mux/persist.rs", 1641),
+    ("src/mux/persist.rs", 1647),
     ("src/mux/server.rs", 5074),
     ("src/repos.rs", 1929),
     ("src/sidebar/claude.rs", 1737),
@@ -341,35 +323,42 @@ fn part_actions(files: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// The statements of `Event::Tick`'s arm in the server but `parts_tick`.
+/// The server's file when it is missing or its one `Event::Tick` arm (any `Event::Tick` but
+/// one sent) does more than call `parts_tick`, comments (nested too, and
+/// none inside a string) and whitespace aside.
 fn tick_calls(files: &[(String, String)]) -> Vec<String> {
-    let Some((_, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
-        return Vec::new();
+    let Some((name, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
+        return vec!["src/mux/server.rs".into()];
     };
-    let Some(start) = text.find("Event::Tick => {") else {
-        return Vec::new();
-    };
-    let body = &text[start + "Event::Tick => {".len()..];
-    let mut depth = 1;
-    let end = body
-        .char_indices()
-        .find(|&(_, c)| {
-            depth += match c {
-                '{' => 1,
-                '}' => -1,
-                _ => 0,
-            };
-            depth == 0
-        })
-        .map_or(body.len(), |(i, _)| i);
-    let space = Regex::new(r"\s+").unwrap();
-    let comment = Regex::new(r"//[^\n]*").unwrap();
-    comment
-        .replace_all(&body[..end], "")
-        .split(';')
-        .map(|s| space.replace_all(s.trim(), " ").into_owned())
-        .filter(|s| !s.is_empty() && s != "self.parts_tick()")
-        .collect()
+    let (mut text, mut nested, mut chars) = (String::new(), 0, text.chars().peekable());
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('"', _) if nested == 0 => (quoted, _) = (!quoted, text.push(c)),
+            ('\\', Some(_)) if quoted => text.extend([c, chars.next().unwrap()]),
+            _ if quoted => text.push(c),
+            ('/', Some('*')) => nested += usize::from(chars.next().is_some()),
+            ('*', Some('/')) if nested > 0 => nested -= usize::from(chars.next().is_some()),
+            ('/', Some('/')) if nested == 0 => while chars.next_if(|&c| c != '\n').is_some() {},
+            _ if nested == 0 && !c.is_whitespace() => text.push(c),
+            _ => {}
+        }
+    }
+    let arms = text.matches("Event::Tick").count() - text.matches("Event::Tick)").count();
+    let alone = [
+        "self.parts_tick(),",
+        "self.parts_tick()}",
+        "{self.parts_tick()}",
+        "{self.parts_tick();}",
+    ];
+    let alone = alone
+        .iter()
+        .any(|arm| text.contains(&format!("Event::Tick=>{arm}")));
+    if arms == 1 && alone {
+        Vec::new()
+    } else {
+        vec![name.clone()]
+    }
 }
 
 /// Whether a string literal is a `strftime` format for people to read: a
@@ -462,7 +451,7 @@ fn subsystems_tick_as_parts() {
     check(
         "a new call in `Event::Tick`'s arm; tick it as a part, through `parts_tick`",
         tick_calls(&sources()),
-        TICK_CALLS,
+        &[],
     );
 }
 
@@ -589,10 +578,22 @@ fn a_new_copy_fails() {
     assert_eq!(transcript_copies(&files), ["src/agent/new.rs"]);
     assert_eq!(mission_item_keys(&files), ["src/mission/new.rs new_key"]);
     assert_eq!(part_actions(&files), ["Action::Thing", "Action::Other"]);
-    assert_eq!(
-        tick_calls(&files),
-        ["self.thing_tick()", "other::tick(self)"]
-    );
+    assert_eq!(tick_calls(&files), ["src/mux/server.rs"]);
+    let arm = |arm: &str| {
+        let server = format!(
+            "/* /**/ Event::Tick => self.parts_tick(), */ \"a/* \\\" b\"\nEvent::Tick /* each */ => {arm}\nQuit => x,"
+        );
+        tick_calls(&[("src/mux/server.rs".to_string(), server)])
+    };
+    assert!(arm("self.parts_tick( /* the parts */ ), // the parts").is_empty());
+    assert!(arm("{ self.parts_tick(); }").is_empty());
+    for wrong in [
+        "self.thing_tick(), // the thing",
+        "{}",
+        "self.parts_tick(),\nEvent::Tick if x => y(),",
+    ] {
+        assert_eq!(arm(wrong), ["src/mux/server.rs"]);
+    }
     assert_eq!(
         time_formatters(&files),
         [

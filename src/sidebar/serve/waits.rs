@@ -16,7 +16,9 @@ use crate::mux::TabId;
 use crate::mux::server::{ClientId, Server};
 use crate::settings;
 use crate::settings::Key;
+use crate::sidebar::Sidebar;
 use crate::sources::PrKey;
+use crate::sources::Sources;
 use crate::tabs::prs::TabPr;
 use crate::tabs::waits::{self, Dep};
 use crate::ui::menu::{Menu, MenuOption};
@@ -66,10 +68,9 @@ impl Server {
         // for in: in a fork's clone, upstream's may be the one, so it waits
         // for the lookup to say.
         let lone_origin = |p: &std::path::Path| {
-            let repos = self.sources.repos_kept(p)?;
-            (repos.len() == 1)
-                .then(|| self.sources.origin_of(p))
-                .flatten()
+            let sources = self.part::<Sources>();
+            let repos = sources.repos_kept(p)?;
+            (repos.len() == 1).then(|| sources.origin_of(p)).flatten()
         };
         let repo = pr
             .repo
@@ -327,7 +328,7 @@ impl Server {
     /// A tab closing, before it is taken out: out of the sidebar's select
     /// mode, and out of what the other tabs wait on.
     pub(crate) fn sidebar_tab_closing(&mut self, closed: TabId) {
-        for side in self.sidebar.sides.values_mut() {
+        for side in self.part_mut::<Sidebar>().sides.values_mut() {
             if let Some(picked) = side.select.as_mut() {
                 picked.remove(&closed);
             }
@@ -369,7 +370,7 @@ impl Server {
         if !on || freed.is_empty() || by == 0 {
             return;
         }
-        match self.sidebar.waits_held.as_mut() {
+        match self.part_mut::<Sidebar>().waits_held.as_mut() {
             Some(held) => held.push((by, freed)),
             None => {
                 let said = self.let_go_said(by, &freed);
@@ -398,7 +399,7 @@ impl Server {
     /// what their closing lets go on, for the message that says so, each
     /// sentence after a space, since one message would replace another.
     pub(crate) fn kill_tabs_saying(&mut self, tabs: &[TabId]) -> (usize, String) {
-        self.sidebar.waits_held = Some(Vec::new());
+        self.part_mut::<Sidebar>().waits_held = Some(Vec::new());
         let mut closed = 0;
         for &tab in tabs {
             if self.tabs.contains_key(&tab) {
@@ -407,7 +408,11 @@ impl Server {
             }
         }
         // Only the tabs still open after the whole batch.
-        let held = self.sidebar.waits_held.take().unwrap_or_default();
+        let held = self
+            .part_mut::<Sidebar>()
+            .waits_held
+            .take()
+            .unwrap_or_default();
         let said: String = held
             .iter()
             .map(|(by, freed)| self.let_go_said(*by, freed))
@@ -421,7 +426,7 @@ impl Server {
     /// held place in a sidebar held still dropped, so each shows where it
     /// goes now, and every view drawn again.
     fn tab_waits_moved(&mut self, tabs: &[TabId]) {
-        for side in self.sidebar.sides.values_mut() {
+        for side in self.part_mut::<Sidebar>().sides.values_mut() {
             if let Some(frozen) = side.frozen.as_mut() {
                 for t in tabs {
                     frozen.remove(t);

@@ -192,7 +192,7 @@ impl Server {
         let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) else {
             return;
         };
-        if self.sidebar.focused(&session) {
+        if self.sidebar_focused(&session) {
             return;
         }
         let Some(pane) = self.current_pane(client) else {

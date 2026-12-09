@@ -10,6 +10,7 @@
 use super::super::model::{self, Rules, Stage};
 use crate::mux::TabId;
 use crate::mux::server::{ClientId, Server};
+use crate::sidebar::Sidebar;
 use crate::ui::menu::{Menu, MenuOption};
 
 /// The tab option a status set by hand is kept in.
@@ -85,7 +86,7 @@ impl Server {
         if let Some(t) = self.tabs.get_mut(&tab) {
             match kept {
                 Some((chosen, read)) => {
-                    self.sidebar.status_seen.insert(tab);
+                    self.parts.get_mut::<Sidebar>().status_seen.insert(tab);
                     t.opts
                         .insert(OPTION.into(), model::by_hand_value(chosen, read));
                 }
@@ -97,10 +98,10 @@ impl Server {
         // A sidebar held still while you browse moves the tab you just
         // filed, since you moved it yourself.
         if let Some(session) = self.session_of_tab(tab).map(|s| s.name.clone())
-            && self.sidebar.side(&session).frozen.is_some()
+            && self.side(&session).frozen.is_some()
         {
             let now = self.sidebar_frozen_now(&session, &Rules::now());
-            self.sidebar.side(&session).frozen = Some(now);
+            self.side(&session).frozen = Some(now);
         }
         self.redraw_tab(tab);
         self.mission_redraw();
@@ -115,7 +116,7 @@ impl Server {
     pub(super) fn tab_status_settle(&mut self) {
         let r = Rules::now();
         let since = *self
-            .sidebar
+            .part_mut::<Sidebar>()
             .status_since
             .get_or_insert_with(std::time::Instant::now);
         let grace_over = since.elapsed() >= SETTLE_GRACE;
@@ -125,8 +126,8 @@ impl Server {
                 continue;
             };
             if model::own_stage(&t, &r) == read {
-                self.sidebar.status_seen.insert(t.id);
-            } else if grace_over || self.sidebar.status_seen.contains(&t.id) {
+                self.part_mut::<Sidebar>().status_seen.insert(t.id);
+            } else if grace_over || self.part::<Sidebar>().status_seen.contains(&t.id) {
                 gone.push(t.id);
             }
         }
@@ -142,7 +143,7 @@ impl Server {
                 .map(|(id, _)| *id),
         );
         for tab in gone {
-            self.sidebar.status_seen.remove(&tab);
+            self.part_mut::<Sidebar>().status_seen.remove(&tab);
             if let Some(t) = self.tabs.get_mut(&tab) {
                 t.opts.remove(OPTION);
             }

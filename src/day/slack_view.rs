@@ -7,6 +7,7 @@
 //! `mission::slack_board`.
 
 use crate::items::{Item, Target, ViewData};
+use crate::mission::MissionState;
 use crate::mission::choices::{Choice, Ctx, Do, add_hand_offs, choice, handoff, text, whole};
 use crate::mission::mission_view::{Asking, Canvas, Hints, Kept, MissionView};
 use crate::mission::slack_board;
@@ -754,15 +755,15 @@ impl Server {
         let shown: String = name.chars().filter(|c| !c.is_control()).collect();
         let shown = crate::ui::draw::cut(&shown, 60);
         let (tx, row, over) = (self.tx.clone(), item.id.clone(), note.clone());
-        self.mission.slack_launches += 1;
-        let launch = self.mission.slack_launches;
+        self.part_mut::<MissionState>().slack_launches += 1;
+        let launch = self.part::<MissionState>().slack_launches;
         m.slack_launch = launch;
         tokio::task::spawn_blocking(move || {
             if let Err(why) = crate::platform::preview(&file) {
                 eprintln!(
                     "switchboard server: Slack file {id} chosen from {row}: showing {shown}: {why:#}"
                 );
-                let _ = tx.send(Event::Mission(MissionEvent::SlackUnshown {
+                let _ = tx.send(Event::to::<MissionState>(MissionEvent::SlackUnshown {
                     client,
                     launch,
                     over,
@@ -782,7 +783,11 @@ impl Server {
             Some(m) => (m, true),
             None => {
                 let mut m = Mission::new();
-                m.slack_shown = self.mission.slack_shown.get(&client).cloned();
+                m.slack_shown = self
+                    .part_mut::<MissionState>()
+                    .slack_shown
+                    .get(&client)
+                    .cloned();
                 (m, false)
             }
         };
@@ -792,7 +797,9 @@ impl Server {
             self.mission_redraw();
         } else {
             if let Some(shown) = m.slack_shown {
-                self.mission.slack_shown.insert(client, shown);
+                self.part_mut::<MissionState>()
+                    .slack_shown
+                    .insert(client, shown);
             }
             if let Some(note) = m.note {
                 self.say(Some(client), &note);
