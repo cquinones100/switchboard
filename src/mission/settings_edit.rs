@@ -13,7 +13,9 @@ use super::Mission;
 use super::ask::Ask;
 use super::choices::{self, Choice, Do};
 use crate::items::Item;
+use crate::mission::MissionState;
 use crate::mux::server::{ClientId, Server};
+use crate::sources::Sources;
 use crate::ui::{Menu, MenuOption, Outcome};
 use crate::{settings, util};
 
@@ -60,7 +62,7 @@ impl Server {
     /// Your own files' Settings rows, each repository's landing first (from
     /// repos.json), read again at most every `OWN_EVERY`.
     pub(crate) fn mission_own(&mut self) -> Vec<Item> {
-        if let Some((at, items)) = &self.mission.own
+        if let Some((at, items)) = &self.part_mut::<MissionState>().own
             && at.elapsed() < OWN_EVERY
         {
             return items.clone();
@@ -72,7 +74,7 @@ impl Server {
             .collect::<Vec<_>>();
         let mut items = crate::usage::own::landing_items(&repos);
         items.extend(crate::usage::own::own_items(&crate::usage::own::own_dir()));
-        self.mission.own = Some((Instant::now(), items.clone()));
+        self.part_mut::<MissionState>().own = Some((Instant::now(), items.clone()));
         items
     }
 
@@ -286,7 +288,7 @@ impl Server {
                             Ok(false) => format!("{device} wasn't paired."),
                             Err(e) => format!("Couldn't unpair {device}: {e:#}"),
                         };
-                        server.mission.own = None;
+                        server.part_mut::<MissionState>().own = None;
                         server.mission_note(client, said);
                     },
                 );
@@ -326,7 +328,7 @@ impl Server {
                         Ok(()) => format!("Saved {label} in {}", crate::files::shown(&file)),
                         Err(e) => format!("Not saved: {e}"),
                     };
-                    server.mission.own = None;
+                    server.part_mut::<MissionState>().own = None;
                     server.mission_note(client, said);
                 });
             }
@@ -356,7 +358,7 @@ impl Server {
                         if file == "sidebar.json" {
                             server.sidebar_load();
                         }
-                        server.mission.own = None;
+                        server.part_mut::<MissionState>().own = None;
                         // Which file of your rules' repository is read:
                         // ~/.claude/CLAUDE.md is written again to import it.
                         if file == "claude.json" && saved.is_ok() {
@@ -392,7 +394,7 @@ impl Server {
                     ),
                     Err(e) => format!("Not saved: {e}"),
                 };
-                server.mission.own = None;
+                server.part_mut::<MissionState>().own = None;
                 server.mission_note(client, said);
             };
             // Autopilot landing there without asking would start taking
@@ -407,7 +409,7 @@ impl Server {
                         if yes {
                             write(server, client);
                         } else {
-                            server.mission.own = None;
+                            server.part_mut::<MissionState>().own = None;
                             server.mission_note(client, "Not saved".to_string());
                         }
                     },
@@ -521,7 +523,7 @@ impl Server {
             })
             .collect();
         let landing_now = self
-            .sources
+            .part::<Sources>()
             .landing
             .repos
             .iter()
@@ -594,7 +596,7 @@ impl Server {
                             };
                             let comment = p.value.trim().to_string();
                             if label.is_empty() && comment.is_empty() {
-                                server.mission.own = None;
+                                server.part_mut::<MissionState>().own = None;
                                 server.mission_note(
                                     client,
                                     "Not saved: a merge service needs the label or the comment that hands it a PR",
@@ -657,7 +659,7 @@ impl Server {
             Ok(()) => format!("{repo} lands by {} from its next landing", way.label()),
             Err(e) => format!("Not saved: {e}"),
         };
-        self.mission.own = None;
+        self.part_mut::<MissionState>().own = None;
         self.mission_note(client, said);
     }
 
@@ -709,14 +711,14 @@ impl Server {
                 now - s.at < crate::repos::DAY_MS && service.as_ref().is_none_or(|v| s.knows(v))
             });
             let asked = self
-                .mission
+                .part::<MissionState>()
                 .landing_asked
                 .get(&repo)
                 .is_some_and(|at| at.elapsed() < LANDING_RETRY);
             if fresh || asked {
                 continue;
             }
-            self.mission
+            self.part_mut::<MissionState>()
                 .landing_asked
                 .insert(repo.clone(), Instant::now());
             due.push(repo);
@@ -790,7 +792,7 @@ impl Server {
     }
 
     fn save_rules(&mut self, client: ClientId, dir: &Path, repo: Option<&str>, path: Option<&str>) {
-        self.mission.own = None;
+        self.part_mut::<MissionState>().own = None;
         match crate::usage::own::write_rules(dir, repo, path) {
             Ok(()) => {
                 let (_, words) = crate::usage::own::rules_source(

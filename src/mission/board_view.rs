@@ -26,6 +26,7 @@ use crate::repos::Way;
 use crate::sidebar::model::{self, TabModel};
 use crate::sidebar::render::Line;
 use crate::sidebar::text;
+use crate::sources::Sources;
 use crate::tickets::Kept;
 use crate::ui::Theme;
 use crate::ui::kit::{self, Mark, Tone};
@@ -88,7 +89,7 @@ impl MissionView for PrsView {
 
     /// The PR source's, each with where it is landing.
     fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
-        let mut d = s.sources.view(crate::sources::PRS)?.clone();
+        let mut d = s.part::<Sources>().view(crate::sources::PRS)?.clone();
         d.items = s.landing_prs(d.items);
         Some(d)
     }
@@ -197,7 +198,7 @@ impl MissionView for TicketsView {
     }
 
     fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
-        s.sources.view(crate::sources::TICKETS).cloned()
+        s.part::<Sources>().view(crate::sources::TICKETS).cloned()
     }
 
     fn columns(&self) -> Option<&'static [&'static str]> {

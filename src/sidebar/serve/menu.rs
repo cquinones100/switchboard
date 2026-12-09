@@ -22,6 +22,7 @@ use crate::mux::keys::Action;
 use crate::mux::server::{ClientId, Server};
 use crate::sidebar::text::{self, width};
 
+use crate::sidebar::Sidebar;
 use crate::ui::kit::Mark;
 
 /// What the sidebar's own menu does.
@@ -57,7 +58,7 @@ impl Server {
         };
         // In select mode, the selection's menu, as m opens there.
         let selecting = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .is_some_and(|s| s.select.is_some());
@@ -66,7 +67,7 @@ impl Server {
             return;
         }
         let cursor = self
-            .sidebar
+            .part::<Sidebar>()
             .sides
             .get(session)
             .and_then(|s| s.cursor.clone())
@@ -75,7 +76,7 @@ impl Server {
             Owner::Tab(t) if !self.sidebar_order(session).contains(&t) => None,
             other => Some(other),
         };
-        let row = self.sidebar.drawn.get(&client).and_then(|d| {
+        let row = self.part::<Sidebar>().drawn.get(&client).and_then(|d| {
             let on = owner.as_ref()?;
             let i = d
                 .owners
@@ -135,7 +136,7 @@ impl Server {
         let cursor = self
             .clients
             .get(&client)
-            .and_then(|c| self.sidebar.sides.get(&c.session))
+            .and_then(|c| self.part::<Sidebar>().sides.get(&c.session))
             .filter(|s| s.focused)
             .and_then(|s| s.cursor.clone())
             .filter(|c| c.same_row(owner));
@@ -306,7 +307,7 @@ impl Server {
             }
             Some(Owner::Notices) => {
                 let folded = self
-                    .sidebar
+                    .part::<Sidebar>()
                     .sides
                     .get(session)
                     .is_some_and(|s| s.notices_folded);

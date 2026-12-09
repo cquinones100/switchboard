@@ -28,6 +28,8 @@ use crate::mux::input::{Input, KeyCode, Mouse, MouseButton, MouseKind, Parsed};
 use crate::mux::proto::ServerMsg;
 use crate::mux::server::{ClientId, Event, Reply, Server};
 use crate::mux::{PaneId, TabId};
+use crate::sidebar::Sidebar;
+use crate::sidebar::serve::Notices;
 use crate::{paths, settings, util};
 
 /// Where pictures shown beside a tab's pane go on a client
@@ -76,7 +78,7 @@ type ToServer = tokio::sync::mpsc::UnboundedSender<Event>;
 /// was already told it would show.
 fn open_file(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) {
     if let Err(why) = crate::platform::open(&file.to_string_lossy()) {
-        let _ = tx.send(Event::Ui(UiEvent::Said {
+        let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
             client,
             text: format!("{why:#}"),
         }));
@@ -90,7 +92,7 @@ fn open_file(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) {
 fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) -> bool {
     let held = file.parent().is_some_and(crate::trust::is_untrusted);
     if held {
-        let _ = tx.send(Event::Ui(UiEvent::Said {
+        let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
             client,
             text: format!("look: {} is in a PR's untrusted worktree", file.display()),
         }));
@@ -585,7 +587,7 @@ impl Server {
         self.sync_motion(id);
         if let Some(at) = deadline {
             let after = at.saturating_duration_since(Instant::now()) + Duration::from_millis(10);
-            self.send_later(after, Event::Ui(UiEvent::Due(id)));
+            self.send_later(after, Event::to::<Ui>(UiEvent::Due(id)));
         }
     }
 
@@ -835,7 +837,7 @@ impl Server {
                     }
                 }
             }
-            let _ = tx.send(Event::Ui(UiEvent::Look {
+            let _ = tx.send(Event::to::<Ui>(UiEvent::Look {
                 client,
                 tab,
                 shown,
@@ -929,7 +931,7 @@ impl Server {
             || self
                 .clients
                 .get(&id)
-                .is_some_and(|c| self.sidebar.focused(&c.session));
+                .is_some_and(|c| self.sidebar_focused(&c.session));
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
@@ -1000,7 +1002,7 @@ impl Server {
                     Some(0) => {
                         tokio::task::spawn_blocking(move || {
                             if let Err(e) = crate::platform::reveal(&file) {
-                                let _ = tx.send(Event::Ui(UiEvent::Said {
+                                let _ = tx.send(Event::to::<Ui>(UiEvent::Said {
                                     client: Some(client),
                                     text: format!("Couldn't show it: {e:#}"),
                                 }));
@@ -1051,7 +1053,7 @@ impl Server {
     /// draw (`looks_before_draw`).
     fn pictures_took_keys(&mut self, client: ClientId) {
         if let Some(session) = self.clients.get(&client).map(|c| c.session.clone())
-            && self.sidebar.focused(&session)
+            && self.sidebar_focused(&session)
         {
             self.sidebar_leave(&session);
         }
@@ -1129,7 +1131,7 @@ impl Server {
             if read.is_err() && crate::platform::preview(&file).is_ok() {
                 return;
             }
-            let _ = tx.send(Event::Ui(UiEvent::Picture {
+            let _ = tx.send(Event::to::<Ui>(UiEvent::Picture {
                 client,
                 pane,
                 title,
@@ -1299,12 +1301,12 @@ impl Server {
 
     /// Whether a tip has been shown.
     pub fn tip_was_seen(&mut self, name: &str) -> bool {
-        self.ui.seen().contains(name)
+        self.part_mut::<Ui>().seen().contains(name)
     }
 
     /// Marks a tip shown without showing it, as doing what it teaches does.
     pub fn tip_seen(&mut self, name: &str) {
-        if self.ui.seen().insert(name.to_string()) {
+        if self.part_mut::<Ui>().seen().insert(name.to_string()) {
             util::append_quietly(tip::seen_file(), format!("{name}\n"));
         }
     }
@@ -1312,7 +1314,7 @@ impl Server {
     /// Every tip shows again, once more ("Show the tips again" in M-p).
     pub fn reset_tips(&mut self) {
         let _ = std::fs::remove_file(tip::seen_file());
-        self.ui.tips_seen = Some(BTreeSet::new());
+        self.part_mut::<Ui>().tips_seen = Some(BTreeSet::new());
     }
 
     /// The palette's "next time, press" a moment after a pick that has a
@@ -1324,7 +1326,7 @@ impl Server {
         }
         self.send_later(
             KEY_TIP_DELAY,
-            Event::Ui(UiEvent::Tip {
+            Event::to::<Ui>(UiEvent::Tip {
                 name,
                 key: Some(shown),
                 client,
@@ -1384,7 +1386,7 @@ impl Server {
     /// sidebar nor mission control over it.
     fn notes_in_front(&mut self, client: ClientId) -> Option<std::path::PathBuf> {
         let session = self.clients.get(&client).map(|c| c.session.clone())?;
-        if self.sidebar.focused(&session) || self.mission_open(client) {
+        if self.sidebar_focused(&session) || self.mission_open(client) {
             return None;
         }
         let here = self.current_pane(client)?;
@@ -1623,7 +1625,7 @@ impl Server {
                 // Back to the pane of the tab now in front, select mode and
                 // any / filter ended, as leaving the sidebar ends them, so
                 // no cursor is left on a tab that is gone or hidden.
-                server.sidebar.side(&session).select = None;
+                server.part_mut::<Sidebar>().side(&session).select = None;
                 server.sidebar_leave(&session);
                 server.dirty_session(&session);
                 let tabs = if closed == 1 { "tab" } else { "tabs" };
@@ -1913,7 +1915,12 @@ impl Server {
             return Reply::fail("Usage: switchboard notice <text>");
         }
         let now = crate::util::now_ms();
-        let mut items = self.notices.get(NOTIFY).cloned().unwrap_or_default();
+        let mut items = self
+            .part::<Notices>()
+            .list
+            .get(NOTIFY)
+            .cloned()
+            .unwrap_or_default();
         let id = match items
             .iter()
             .filter(|i| i.id.starts_with(&now.to_string()))
@@ -2185,6 +2192,8 @@ fn is_shell(command: &str) -> bool {
     let name = name.rsplit('/').next().unwrap_or(name);
     SHELLS.contains(&name)
 }
+
+crate::mux::part::core_part!(crate::ui::Ui, "the overlays", crate::ui::UiEvent => ui_event);
 
 #[cfg(test)]
 mod tests {

@@ -25,6 +25,7 @@ use serde_json::Value;
 use super::reopen::Kind;
 use super::{Usage, ViewKind};
 use crate::items::{Item, ViewData};
+use crate::mission::MissionState;
 use crate::mission::choices::Ctx;
 use crate::mission::choices::{Choice, Do, choice};
 use crate::mission::mission_view::{Asking, Canvas, Hints, MissionView};
@@ -34,6 +35,7 @@ use crate::mission::{HitBox, Mission, MissionEvent, Spot};
 use crate::mux::server::{ClientId, Event, Server};
 use crate::sidebar::render::Line;
 use crate::sidebar::text::{self, width};
+use crate::sources::Sources;
 use crate::ui::kit::{self, Col, Tone};
 use crate::ui::when::{self, Said};
 use crate::usage::reopen;
@@ -91,14 +93,13 @@ impl MissionView for ReopenView {
             asking.work_map.get_or_init(|| s.work_map_rows()),
         ));
         // The worktrees a tab has open, with its PR's address.
+        let (trees, sources) = (&s.part::<MissionState>().worktrees, s.part::<Sources>());
         let tabbed: Vec<(PathBuf, Option<String>)> = s
             .sidebar_all_tabs()
             .into_iter()
             .filter_map(|t| {
                 let path = t.path.as_ref()?;
-                let tree = s
-                    .mission
-                    .worktrees
+                let tree = trees
                     .values()
                     .flatten()
                     .filter(|w| !w.main && path.starts_with(&w.path))
@@ -112,7 +113,7 @@ impl MissionView for ReopenView {
                 Some((tree.path.clone(), url))
             })
             .collect();
-        let pr_of = |p: &Path| s.sources.untabbed_pr(p).map(|pr| pr.url.clone());
+        let pr_of = |p: &Path| sources.untabbed_pr(p).map(|pr| pr.url.clone());
         reopen::mark_sessions(&mut d.items, &tabbed, &pr_of);
         d.at.get_or_insert(1);
         Some(d)
@@ -275,14 +276,14 @@ impl Server {
             return;
         };
         let kept = self
-            .mission
+            .part::<MissionState>()
             .reopen_shot
             .as_ref()
             .filter(|(n, _)| *n == name)
             .map(|(_, shot)| shot.clone());
         let shot = kept.or_else(|| {
             let shot = std::sync::Arc::new(crate::usage::shots::read(&paths::state_dir(), &name)?);
-            self.mission.reopen_shot = Some((name, shot.clone()));
+            self.part_mut::<MissionState>().reopen_shot = Some((name, shot.clone()));
             Some(shot)
         });
         m.snap.reopen_shot = shot;
@@ -295,7 +296,9 @@ impl Server {
     /// a row counted starts nothing), one count at a time, so the cursor
     /// running down the rows counts the one it settles on.
     pub(crate) fn reopen_count(&mut self, client: ClientId) {
-        if self.mission.counting.is_some() || tokio::runtime::Handle::try_current().is_err() {
+        if self.part::<MissionState>().counting.is_some()
+            || tokio::runtime::Handle::try_current().is_err()
+        {
             return;
         }
         let Some(m) = self
@@ -320,14 +323,17 @@ impl Server {
             return;
         };
         let upstream_at = |r: &str| watched_at(&tree, r);
-        if !views::needs_count(&self.mission.counts, &tree, &head, &upstream_at) {
+        let counts = &self.part::<MissionState>().counts;
+        if !views::needs_count(counts, &tree, &head, &upstream_at) {
             return;
         }
-        self.mission.counting = Some(tree.clone());
+        self.part_mut::<MissionState>().counting = Some(tree.clone());
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let counts = count_branch(&tree, head);
-            let _ = tx.send(Event::Mission(MissionEvent::Counted(tree, counts)));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Counted(
+                tree, counts,
+            )));
         });
     }
 }

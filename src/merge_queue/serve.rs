@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use super::train::{self, Told};
 use crate::mux::PaneId;
 use crate::mux::part::{Ctx, Part};
+use crate::sources::Sources;
 
 /// How often a repository's queue is stepped, `SWITCHBOARD_MERGE_QUEUE_POLL`
 /// seconds for the tests.
@@ -67,7 +68,8 @@ impl Part for MergeQueue {
             return;
         }
         let due: Vec<(PathBuf, String, Option<String>)> = ctx
-            .landing()
+            .part::<Sources>()
+            .landing
             .repos
             .iter()
             .filter(|r| r.prs.busy())

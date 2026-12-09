@@ -22,6 +22,7 @@ use crate::mux::server::{ClientId, Server};
 use crate::sidebar::model::{TabModel, TabState};
 use crate::sidebar::render::Line;
 use crate::sidebar::text;
+use crate::sources::Sources;
 use crate::ui::Theme;
 use crate::ui::kit::nav::{self, Move};
 use crate::ui::kit::{self, Mark, Tone};
@@ -74,7 +75,7 @@ impl MissionView for CiView {
 
     /// The CI source's PRs, each with where it is landing, by section.
     fn data(&self, s: &mut Server, _asking: &Asking<'_>) -> Option<ViewData> {
-        let mut d = s.sources.view(crate::sources::CI)?.clone();
+        let mut d = s.part::<Sources>().view(crate::sources::CI)?.clone();
         d.items = views::ci_sections(&s.ci_with_landing(d.items));
         Some(d)
     }

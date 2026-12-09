@@ -42,6 +42,7 @@ use crate::mux::part::{Ctx, CtxExt, Part};
 use crate::mux::server::{ClientId, Event};
 use crate::mux::{Direction, PaneId, TabId};
 use crate::net::{self, ErrorKind};
+use crate::tabs::TabNames;
 use crate::tickets::{self, Kept, Ticket};
 use crate::ui::{Outcome, PickItem, Picker};
 use crate::views::Views;
@@ -645,7 +646,7 @@ impl Views {
         }
         let branch = ctx
             .tab_path(tab)
-            .and_then(|d| ctx.tab_names().names.branch(d));
+            .and_then(|d| ctx.part::<TabNames>().names.branch(d));
         let on: Vec<tickets::Source> = tickets::Source::all().filter(|s| s.is_on()).collect();
         // The branch first, by each source on, then the names.
         let in_branch = || {

@@ -16,7 +16,9 @@ use super::view_acts::{Facts, Whole};
 use super::views::{self, Folds, Group, Scope, View, ViewId};
 use super::{Mission, MissionEvent};
 use crate::items::{Item, Target, ViewData};
+use crate::mission::MissionState;
 use crate::mux::server::{ClientId, Event, Server};
+use crate::sources::Sources;
 use crate::ui::kit::Tone;
 use crate::{paths, settings, util};
 
@@ -224,15 +226,16 @@ impl Server {
     /// repositories, with where its PR stands.
     pub(crate) fn work_map_rows(&self) -> Vec<Item> {
         let tabs = self.sidebar_all_tabs();
-        let trees: Vec<views::Worktree> =
-            self.mission.worktrees.values().flatten().cloned().collect();
-        let pr_of = |p: &Path| self.sources.untabbed_pr(p).cloned();
+        let state = self.part::<MissionState>();
+        let trees: Vec<views::Worktree> = state.worktrees.values().flatten().cloned().collect();
+        let sources = self.part::<Sources>();
+        let pr_of = |p: &Path| sources.untabbed_pr(p).cloned();
         let facts = views::MapFacts {
-            landings: self.mission.landings.clone(),
-            counts: self.mission.counts.clone(),
+            landings: state.landings.clone(),
+            counts: state.counts.clone(),
             now_secs: util::now_ms() / 1000,
         };
-        views::work_map(&tabs, &trees, &self.mission.revived, &pr_of, &facts)
+        views::work_map(&tabs, &trees, &state.revived, &pr_of, &facts)
     }
 
     // ── The Work map's sources ──────────────────────────────────────────────
@@ -241,10 +244,10 @@ impl Server {
     /// background, unless a read is under way or one was made within
     /// `WORKTREES_EVERY` (`now` asks regardless of the time).
     pub(crate) fn mission_worktrees(&mut self, now: bool) {
-        if self.mission.worktrees_busy
+        let state = self.part::<MissionState>();
+        if state.worktrees_busy
             || (!now
-                && self
-                    .mission
+                && state
                     .worktrees_at
                     .is_some_and(|at| at.elapsed() < WORKTREES_EVERY))
             || tokio::runtime::Handle::try_current().is_err()
@@ -268,13 +271,13 @@ impl Server {
                 mains.push(main);
             }
         }
-        self.mission.worktrees_busy = true;
-        self.mission.worktrees_at = Some(Instant::now());
+        let state = self.part_mut::<MissionState>();
+        (state.worktrees_busy, state.worktrees_at) = (true, Some(Instant::now()));
         let tx = self.tx.clone();
         // Every repository the map heads: the tabs', and those only worktrees
         // with no tab are known in.
         let mut heads = mains.clone();
-        for r in &self.mission.revived {
+        for r in &self.part::<MissionState>().revived {
             if !r.repo.as_os_str().is_empty() && !heads.contains(&r.repo) {
                 heads.push(r.repo.clone());
             }
@@ -308,7 +311,9 @@ impl Server {
                     found.insert(main.clone(), trees);
                 }
             }
-            let _ = tx.send(Event::Mission(MissionEvent::Worktrees(found, landings)));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Worktrees(
+                found, landings,
+            )));
         });
     }
 
@@ -317,10 +322,10 @@ impl Server {
     /// daemon read bin/wt-revive. Until that command gives rows, the map
     /// has the worktrees of the tabs' repositories alone.
     pub(crate) fn mission_revived(&mut self, now: bool) {
-        if self.mission.revived_busy
+        let state = self.part::<MissionState>();
+        if state.revived_busy
             || (!now
-                && self
-                    .mission
+                && state
                     .revived_at
                     .is_some_and(|at| at.elapsed() < WORKTREES_EVERY))
             || tokio::runtime::Handle::try_current().is_err()
@@ -330,8 +335,8 @@ impl Server {
         let Ok(exe) = crate::util::exe() else {
             return;
         };
-        self.mission.revived_busy = true;
-        self.mission.revived_at = Some(Instant::now());
+        let state = self.part_mut::<MissionState>();
+        (state.revived_busy, state.revived_at) = (true, Some(Instant::now()));
         let tx = self.tx.clone();
         // A look that fails keeps the rows the last one gave, and one that
         // hangs is given up (and ended) after REVIVED_TIMEOUT, as the daemon
@@ -349,7 +354,7 @@ impl Server {
                             .filter_map(|l| serde_json::from_str(l).ok())
                             .collect()
                     });
-            let _ = tx.send(Event::Mission(MissionEvent::Revived(rows)));
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::Revived(rows)));
         });
     }
 
@@ -399,7 +404,7 @@ impl Server {
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let found = super::pane_search::search(&copies, &text);
-            let _ = tx.send(Event::Mission(MissionEvent::PanesSearched {
+            let _ = tx.send(Event::to::<MissionState>(MissionEvent::PanesSearched {
                 client,
                 text,
                 found,
