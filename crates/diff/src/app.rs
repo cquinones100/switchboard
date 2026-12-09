@@ -508,14 +508,17 @@ pub const KEYS: &[(&str, &[KeyRow])] = &[
             ),
             key_row(
                 "↵",
-                "in the outline, read from there (a file left out: shown in Diff); in the column, a change's menu",
+                "in the outline, read from there (a file left out: shown in Diff); in the column, a change's menu, or a habit's place opened in the code view",
             ),
             key_row("] [", "the next chapter, the one before"),
             key_row(
                 "t",
                 "in the outline, the test covering the chosen chapter (Go to its test in its menu too)",
             ),
-            key_row("tab", "between the outline and the column"),
+            key_row(
+                "tab",
+                "between the outline and the column; in the column, the next place a habit names first (S-Tab the one before)",
+            ),
             key_row(
                 "v V",
                 "select lines of the column: y then copies their text",
