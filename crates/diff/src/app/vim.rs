@@ -91,8 +91,12 @@ impl App {
         if (row, byte) != (self.story_vim.row(), self.story_vim.col()) {
             self.story_vim.go_to(row, byte);
         }
-        self.story_vim.top = self.reader.top;
-        self.story_vim.height = usize::from(self.column_rect().height).max(1);
+        // The screen as Vim's H, M and L see it starts under the pinned rows.
+        let pinned = self.pinned_rows();
+        self.story_vim.top = self.reader.top + pinned;
+        self.story_vim.height = usize::from(self.column_rect().height)
+            .saturating_sub(pinned)
+            .max(1);
         self.story_vim.begin();
         if let Some(count) = count {
             count

@@ -1091,6 +1091,12 @@ impl App {
         self.column(cols).get(cur).cloned()
     }
 
+    /// How many rows are pinned at the column's top where it is now.
+    pub(super) fn pinned_rows(&mut self) -> usize {
+        let top = self.reader.top;
+        stuck(self.column(self.column_cols()), top).len()
+    }
+
     /// The column's lines as Vim reads them: each row's words.
     pub(super) fn column_lines(&mut self) -> Vec<String> {
         let cols = self.column_cols();
