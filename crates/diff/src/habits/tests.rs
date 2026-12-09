@@ -324,7 +324,7 @@ fn the_case_and_the_markdown_say_what_was_found_and_where_the_look_stands() {
         case_words(&placed).as_deref(),
         Some("3 habits: 1 duplicate, 1 departure, 1 could be cut")
     );
-    let md = story::markdown(&placed);
+    let md = story::markdown(&placed, &crate::git::Read::default());
     assert!(md.contains("**Habits:** 3 habits: 1 duplicate, 1 departure, 1 could be cut"));
     assert!(md.contains(
         "- **Repeats:** Repeats partition().\n  - `src/lib/array.rs:14` `fn partition(`"
