@@ -89,6 +89,8 @@ fn repository(root: &Path) -> std::path::PathBuf {
             &work.to_string_lossy(),
         ],
     );
+    // Its commits are yours, as the look for habits checks.
+    git(&work, &["config", "user.email", "t@example.com"]);
     git(&work, &["checkout", "-q", "-b", "feature"]);
     std::fs::write(work.join("src/a.js"), "export const a = 2;\n").unwrap();
     std::fs::write(work.join("src/b.js"), "export const b = 2;\n").unwrap();
@@ -692,6 +694,15 @@ fn no_look_for_habits_runs_in_an_untrusted_worktree_or_with_the_story_off() {
         story.contains("**Habits:** Not looked for: the worktree holds someone else's code."),
         "{story}"
     );
+    // A branch with commits by someone else: the same, saying so.
+    git(&work, &["config", "--unset", "switchboard.untrusted"]);
+    git(&work, &["config", "user.email", "me@example.com"]);
+    let story = String::from_utf8_lossy(&run(&["diff-story"]).stdout).into_owned();
+    assert!(
+        story.contains("**Habits:** Not looked for: the branch has commits by someone else"),
+        "{story}"
+    );
+    assert_eq!(looks_asked(&home), 0);
 }
 
 #[test]

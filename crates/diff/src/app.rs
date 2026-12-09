@@ -1613,6 +1613,9 @@ impl App {
         if tell::claude_command().is_none() {
             return self.say("No story is told: claude isn't installed.");
         }
+        // A look still running for the story told before would keep its
+        // findings again once they are cleared.
+        self.looker.stop();
         tell::forget(&key);
         self.retelling = true;
         // A new telling: an order asked when the last one failed is asked

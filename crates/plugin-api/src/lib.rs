@@ -603,9 +603,11 @@ pub mod ask {
         /// `Answer::Flag`.
         Untrusted { dir: PathBuf },
         /// Whether `dir` is code the workspace checked and found to be
-        /// yours or trusted, as opposed to one no list of whose code a
-        /// directory holds answers for (the plugin alone). `Answer::Flag`;
-        /// a host that doesn't answer is taken to say no.
+        /// yours or trusted: not someone else's PR, and every commit its
+        /// branch has beyond the default branch yours, or the directory
+        /// listed in trusted-dirs, as for starting Claude on a branch.
+        /// `Answer::Flag`; a host that doesn't answer (the plugin alone)
+        /// is taken to say no.
         Trusted { dir: PathBuf },
     }
 

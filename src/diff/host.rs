@@ -186,8 +186,11 @@ impl Host for Core {
             Action::Code(ask::Code::Untrusted { dir }) => Answer::Flag {
                 on: crate::trust::is_untrusted(&dir),
             },
+            // As for starting Claude on a branch (`wt`): every commit
+            // beyond the default branch yours, or the worktree listed.
             Action::Code(ask::Code::Trusted { dir }) => Answer::Flag {
-                on: !crate::trust::is_untrusted(&dir),
+                on: !crate::trust::is_untrusted(&dir)
+                    && crate::trust::branch_yours_or_listed(&crate::paths::home(), &dir).is_ok(),
             },
             Action::Audit(ask::Audit::Request {
                 service,

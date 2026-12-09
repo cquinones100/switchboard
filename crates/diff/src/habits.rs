@@ -36,6 +36,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use switchboard_plugin_api::Answer;
 
 use super::story::{self, Kind, Story};
 use super::tell;
@@ -56,8 +57,9 @@ const MOST_FINDINGS: usize = 24;
 const MOST_PLACES: usize = 4;
 const SAYS_CHARS: usize = 240;
 const CODE_CHARS: usize = 160;
-/// The most files git ignores that are each denied by name; past them,
-/// only the `.env` files and the folders.
+/// The most paths git ignores that are each denied by name; past them,
+/// the folders at the worktree's top that hold them are denied whole, and
+/// past that many of those, nothing is looked for.
 const MOST_IGNORED: usize = 400;
 /// A file larger than this is not read to check a place.
 const MOST_BYTES: u64 = 2 * 1024 * 1024;
@@ -411,11 +413,14 @@ pub fn check(top: &Path, habits: &mut Habits) {
             let Some(text) = read_inside(top, &place.path) else {
                 return false;
             };
-            let code = place.code.trim().trim_end_matches('…');
+            // The quote is kept with its runs of spaces made one (`line`),
+            // so each line is read the same way.
+            let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            let code = squash(place.code.trim_end_matches('…'));
             let near = text
                 .lines()
                 .enumerate()
-                .filter(|(_, l)| !code.is_empty() && l.contains(code))
+                .filter(|(_, l)| !code.is_empty() && squash(l).contains(&code))
                 .map(|(i, _)| i + 1)
                 .min_by_key(|at| at.abs_diff(place.line));
             match near {
@@ -516,8 +521,18 @@ pub fn may_look(top: &Path) -> Result<(), String> {
     if host.untrusted(top) {
         return Err("the worktree holds someone else's code".into());
     }
-    if !host.trusted(top) {
+    let trusted = host.ask(switchboard_plugin_api::Action::Code(
+        switchboard_plugin_api::ask::Code::Trusted { dir: top.into() },
+    ));
+    // Only a workspace answers, saying yes or no.
+    let Answer::Flag { on } = trusted else {
         return Err("only the workspace looks, where it checks whose code this is".into());
+    };
+    if !on {
+        return Err(
+            "the branch has commits by someone else; list the worktree in trusted-dirs to look"
+                .into(),
+        );
     }
     if super::git::unmerged(top) {
         return Err(tell::CONFLICT.into());
@@ -566,11 +581,7 @@ pub fn permissions(top: &Path, ignored: &[String]) -> Value {
         format!("Read({root}/**/.env)"),
         format!("Read({root}/**/.env.*)"),
     ];
-    for path in ignored.iter().take(MOST_IGNORED) {
-        let path = path.trim_end_matches('/');
-        if path.is_empty() {
-            continue;
-        }
+    for path in ignored {
         deny.push(format!("Read({root}/{path})"));
         deny.push(format!("Read({root}/{path}/**)"));
     }
@@ -583,8 +594,28 @@ pub fn permissions(top: &Path, ignored: &[String]) -> Value {
     })
 }
 
-/// What git ignores in the worktree, folders whole.
-fn ignored(top: &Path) -> Vec<String> {
+/// The paths to deny of what git ignores (`git ls-files`' lines, folders
+/// ending in `/`): each by name, or past `MOST_IGNORED`, the first folder
+/// of each path, a file at the top by name. None when even those are too
+/// many to deny each.
+pub fn denied(ignored: &[String]) -> Option<Vec<String>> {
+    let paths: Vec<&str> = ignored
+        .iter()
+        .map(|p| p.trim_end_matches('/'))
+        .filter(|p| !p.is_empty())
+        .collect();
+    if paths.len() <= MOST_IGNORED {
+        return Some(paths.into_iter().map(str::to_string).collect());
+    }
+    let tops: std::collections::BTreeSet<&str> = paths
+        .iter()
+        .map(|p| p.split_once('/').map_or(*p, |(first, _)| first))
+        .collect();
+    (tops.len() <= MOST_IGNORED).then(|| tops.into_iter().map(str::to_string).collect())
+}
+
+/// What git ignores in the worktree, folders whole; None when git can't say.
+fn ignored(top: &Path) -> Option<Vec<String>> {
     switchboard_plugin_api::sdk::git_as_is(
         top,
         &[
@@ -596,8 +627,8 @@ fn ignored(top: &Path) -> Vec<String> {
             "--no-empty-directory",
         ],
     )
+    .ok()
     .map(|out| out.lines().map(str::to_string).collect())
-    .unwrap_or_default()
 }
 
 /// A look to make: the worktree, the story's key and commit, what the
@@ -688,10 +719,18 @@ impl Looker {
         }
         heard(Habits::at(Look::Running));
         // Another program looking: followed until it keeps its findings,
-        // or stops with none, then looked for here.
+        // or for as long as a look takes. One that ends with none isn't
+        // made again here, so a follower's time stays a look's: the next
+        // time the story is shown looks again.
+        let following = Instant::now();
+        let mut followed = false;
         while is_looking(&asked.key, &asked.head) {
             if self.stopped() {
                 return None;
+            }
+            followed = true;
+            if following.elapsed() >= LOOK_TIMEOUT {
+                break;
             }
             std::thread::sleep(Duration::from_millis(500));
             if let Some(habits) = kept(&asked.key, &asked.head) {
@@ -701,13 +740,26 @@ impl Looker {
         if let Some(habits) = kept(&asked.key, &asked.head) {
             return Some(found(habits));
         }
+        if followed {
+            return Some(Habits::at(Look::Failed(
+                "the look made by another program found nothing to keep".into(),
+            )));
+        }
         self.look(asked).map(found)
     }
 
-    /// Looks, keeping what it found (or that it failed) beside the story.
+    /// Looks, keeping what it found beside the story.
     fn look(&self, asked: &Asked) -> Option<Habits> {
         let Some(claude) = tell::claude_command() else {
             return Some(Habits::at(Look::Skipped("claude isn't installed".into())));
+        };
+        // What git ignores is denied, so a look that can't deny it all
+        // doesn't run.
+        let Some(denied) = ignored(&asked.top).and_then(|i| denied(&i)) else {
+            return Some(Habits::at(Look::Skipped(
+                "git ignores too many paths in the worktree to deny each, or couldn't list them"
+                    .into(),
+            )));
         };
         let dir = tell::story_dir();
         let _ = std::fs::create_dir_all(&dir);
@@ -717,7 +769,7 @@ impl Looker {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(mark.clone());
-        let settings = util::json_compact(&permissions(&asked.top, &ignored(&asked.top)));
+        let settings = util::json_compact(&permissions(&asked.top, &denied));
         let mut cmd = Command::new(claude);
         cmd.args([
             "-p",
@@ -795,6 +847,7 @@ impl Looker {
         });
         let started = Instant::now();
         let mut touched = Instant::now();
+        let mut taken = false;
         let code = loop {
             if self.stopped() {
                 return None;
@@ -815,7 +868,11 @@ impl Looker {
                 break 124;
             }
             if touched.elapsed() >= TOUCH_EVERY {
-                let _ = util::write_atomic(&mark, "");
+                // Taken away under it (Tell it again, a clear): not put back.
+                taken |= !mark.exists();
+                if !taken {
+                    let _ = util::write_atomic(&mark, "");
+                }
                 touched = Instant::now();
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -832,9 +889,14 @@ impl Looker {
             },
             Err(why) => Habits::at(Look::Failed(why)),
         };
-        // Kept found or failed, so the look runs once per story; Tell it
-        // again, or a new commit, looks again.
-        let _ = util::write_atomic(file(&asked.key, &asked.head), util::json_compact(&habits));
+        // Kept once found, so the look runs once per story (Tell it again,
+        // or a new commit, looks again); a failure is tried again the next
+        // time the story is shown. Not once its looking file was taken
+        // away under it, by Tell it again or a clear, whose story it no
+        // longer is.
+        if matches!(habits.look, Look::Found) && !taken && mark.exists() {
+            let _ = util::write_atomic(file(&asked.key, &asked.head), util::json_compact(&habits));
+        }
         Some(done(habits, self))
     }
 }

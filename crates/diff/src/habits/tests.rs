@@ -224,7 +224,7 @@ fn a_place_is_kept_only_where_its_file_still_holds_its_code() {
     std::fs::create_dir_all(top.join("src")).unwrap();
     std::fs::write(
         top.join("src/array.rs"),
-        "// head\n\nfn partition(list: &[u8]) {}\n",
+        "// head\n\nfn partition(list: &[u8]) {}\nlet x = load()  // cached\n",
     )
     .unwrap();
     let place = |path: &str, line: usize, code: &str| Place {
@@ -252,6 +252,12 @@ fn a_place_is_kept_only_where_its_file_still_holds_its_code() {
                 places: vec![place("src/array.rs", 2, "useSettings()")],
             },
             Finding {
+                chapter: 1,
+                habit: Habit::Duplicate,
+                says: "Its quote's spaces made one.".into(),
+                places: vec![place("src/array.rs", 4, "load() // cached")],
+            },
+            Finding {
                 chapter: 2,
                 habit: Habit::Route,
                 says: "Needs no place.".into(),
@@ -264,15 +270,20 @@ fn a_place_is_kept_only_where_its_file_still_holds_its_code() {
     let _ = std::fs::remove_dir_all(&top);
     assert_eq!(
         habits.findings.len(),
-        2,
+        3,
         "the departure left with no place goes"
+    );
+    assert_eq!(
+        habits.findings[1].places,
+        vec![place("src/array.rs", 4, "load() // cached")],
+        "a line aligned with two spaces still holds the quote"
     );
     assert_eq!(
         habits.findings[0].places,
         vec![place("src/array.rs", 3, "fn partition(list")],
         "at the line that holds it now"
     );
-    assert_eq!(habits.findings[1].habit, Habit::Route);
+    assert_eq!(habits.findings[2].habit, Habit::Route);
 }
 
 #[test]
@@ -343,7 +354,7 @@ fn the_case_and_the_markdown_say_what_was_found_and_where_the_look_stands() {
 fn the_look_reads_the_worktree_alone_and_none_of_what_git_ignores() {
     let rules = permissions(
         Path::new("/w/repo"),
-        &["target/".into(), ".env.local".into()],
+        &denied(&["target/".into(), ".env.local".into()]).unwrap(),
     );
     let allow = rules["permissions"]["allow"].as_array().unwrap();
     assert_eq!(
@@ -370,6 +381,19 @@ fn the_look_reads_the_worktree_alone_and_none_of_what_git_ignores() {
         assert!(deny.contains(&rule), "{rule}");
     }
     assert_eq!(rules["permissions"]["defaultMode"], "dontAsk");
+
+    // Past 400, the folders at the top that hold them, whole; past 400 of
+    // those, no look.
+    let many: Vec<String> = (0..500)
+        .map(|i| format!("pkg/p{i}/dist/"))
+        .chain(["config/master.key".to_string(), ".envrc".to_string()])
+        .collect();
+    assert_eq!(
+        denied(&many).unwrap(),
+        vec![".envrc".to_string(), "config".into(), "pkg".into()]
+    );
+    let tops: Vec<String> = (0..500).map(|i| format!("p{i}/")).collect();
+    assert_eq!(denied(&tops), None);
 }
 
 #[test]
