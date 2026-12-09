@@ -7252,6 +7252,96 @@ mod tests {
         assert_eq!(story.left.files, 1);
     }
 
+    /// The story app with a schema in chapter 2, its table the counting
+    /// function's.
+    fn schema_app() -> App {
+        let answer = STORY_ANSWER.replace(
+            r#""note": "The count."}]}"#,
+            r#""note": "The count."}], "schema": [
+              {"name": "count_signups", "change": "added", "hunks": ["src/count.rs#1"], "columns": [
+                {"name": "store_outline", "change": "added", "type": "usize", "why": ""}]}]}"#,
+        );
+        story_app_told(opts(), &answer)
+    }
+
+    /// The column's lines of chapter `n`, from its heading to the next's.
+    fn chapter_lines(app: &mut App, n: usize) -> Vec<String> {
+        app.go_to_section(n);
+        let from = app.reader.cur;
+        app.go_to_section(n + 1);
+        let to = app.reader.cur;
+        app.column_lines()[from..to].to_vec()
+    }
+
+    #[test]
+    fn a_chapter_with_a_schema_draws_its_box_counted_on_its_top_edge_a_blank_row_apart() {
+        let mut app = schema_app();
+        let lines = chapter_lines(&mut app, 2);
+        let at = |text: &str| line_with(&lines, text);
+        let schema = at("─ Schema ─");
+        assert!(lines[schema].starts_with("╭─ Schema "), "{lines:#?}");
+        assert!(
+            lines[schema].contains("1 table changed  ·  1 column with no reason given ─╮"),
+            "{}",
+            lines[schema]
+        );
+        // Its claim in a box over it, a blank row between them.
+        let claim = at("─ Claim · How · Why ─");
+        assert!(lines[claim + 1].contains("Signups are counted by ZIP."));
+        assert!(lines[schema - 2].starts_with("╰"), "{lines:#?}");
+        assert!(lines[schema - 1].trim().is_empty(), "{lines:#?}");
+        // Its tables inside, between the sides.
+        let table = at("count_signups");
+        assert!(lines[table].starts_with("│ ") && lines[table].ends_with(" │"));
+        // No box inside another: one top edge open at a time.
+        let mut open = false;
+        for line in &lines {
+            if line.starts_with('╭') {
+                assert!(!open, "a box in a box: {lines:#?}");
+                open = true;
+            } else if line.starts_with('╰') {
+                open = false;
+            }
+        }
+    }
+
+    #[test]
+    fn a_chapter_with_no_notes_or_schema_draws_no_box_for_them() {
+        let mut app = story_app();
+        let two = chapter_lines(&mut app, 2).join("\n");
+        assert!(two.contains("Claim · How · Why"), "{two}");
+        assert!(!two.contains("Decided · Instead · Watch"), "{two}");
+        assert!(!two.contains("Schema"), "{two}");
+        let one = chapter_lines(&mut app, 1).join("\n");
+        assert!(one.contains("Decided · Instead · Watch"), "{one}");
+    }
+
+    #[test]
+    fn a_scrolled_box_keeps_its_top_edge_and_the_files_their_bar_and_header() {
+        let mut app = schema_app();
+        enter(&mut app);
+        let lines = app.column_lines();
+        let top = app.column_rect().y as usize;
+        // Into the Schema box, past its top edge.
+        let edge = line_with(&lines, "─ Schema ─");
+        app.reader.top = edge + 1;
+        app.reader.cur = edge + 2;
+        let shown = screen(&mut app);
+        assert!(shown[top].contains("╭─ Schema "), "{shown:#?}");
+        // Into a file's lines, past the Files bar and the file's header.
+        let line = line_with(&lines, "pub fn count_signups");
+        app.reader.top = line;
+        app.reader.cur = line + 3;
+        let shown = screen(&mut app);
+        assert!(shown[top].contains("Files") && shown[top].contains("1 file"));
+        assert!(shown[top + 1].contains("╭──"), "{shown:#?}");
+        assert!(shown[top + 2].contains("src/count.rs"), "{shown:#?}");
+        // The cursor moved up under them takes the column back.
+        app.reader.cur = line;
+        screen(&mut app);
+        assert!(app.reader.top < line, "{}", app.reader.top);
+    }
+
     #[test]
     fn a_chapter_reads_under_its_strip_and_the_brackets_step_the_chapters() {
         let mut app = story_app();

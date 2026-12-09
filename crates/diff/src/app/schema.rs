@@ -1,5 +1,7 @@
-//! A chapter's schema block in the Story view, as boards 208 to 210 draw
-//! it, before the chapter's hunks: a table per entity, headed with its
+//! A chapter's Schema box in the Story view, as boards 208 to 210 draw
+//! its tables and boards 215 and 217 its box (the box itself is
+//! reading.rs's, its count on the top edge from `schema_count`), before
+//! the chapter's files: a table per entity, headed with its
 //! name and whether the change adds, changes or drops it, each column with
 //! its type, constraints and why (added green, dropped red, what no hunk
 //! states "not shown", a column with no reason "no reason given" in the
@@ -58,8 +60,33 @@ fn padded(text: &str, w: usize) -> String {
     format!("{out}…{}", " ".repeat(w.saturating_sub(width(&out) + 1)))
 }
 
-/// The schema block of a chapter `cols` wide: its tables, then its
-/// references. `added` names the tables some chapter's schema adds.
+/// What the Schema box's top edge counts (boards 215 and 217): the tables
+/// the chapter changes, and the columns it gives no reason for in the
+/// needs-you tone.
+pub(super) fn schema_count(entities: &[Entity], theme: &Theme) -> Vec<Span<'static>> {
+    let tables = super::reading::counted(entities.len(), "table");
+    let mut out = vec![Span::styled(
+        format!("{tables} changed"),
+        Tone::Dim.style(theme),
+    )];
+    let no_reason = entities
+        .iter()
+        .flat_map(|e| &e.columns)
+        .filter(|c| c.why.is_empty())
+        .count();
+    if no_reason > 0 {
+        let columns = super::reading::counted(no_reason, "column");
+        out.push(Span::styled("  ·  ", Tone::Faint.style(theme)));
+        out.push(Span::styled(
+            format!("{columns} with {NO_REASON}"),
+            Tone::Needs.style(theme),
+        ));
+    }
+    out
+}
+
+/// The Schema box's lines in a chapter, `cols` wide: its tables, then
+/// its references. `added` names the tables some chapter's schema adds.
 pub(super) fn schema_rows(
     entities: &[Entity],
     added: &HashSet<String>,
@@ -67,31 +94,6 @@ pub(super) fn schema_rows(
     theme: &Theme,
 ) -> Vec<Vec<Span<'static>>> {
     let mut rows: Vec<Vec<Span<'static>>> = Vec::new();
-    if entities.is_empty() {
-        return rows;
-    }
-    let no_reason = entities
-        .iter()
-        .flat_map(|e| &e.columns)
-        .filter(|c| c.why.is_empty())
-        .count();
-    let mut head = vec![
-        Span::raw(" "),
-        Span::styled("SCHEMA", Tone::Dim.bold(theme)),
-    ];
-    if no_reason > 0 {
-        let said = format!(
-            "{no_reason} column{} with {NO_REASON}",
-            if no_reason == 1 { "" } else { "s" }
-        );
-        let used = kit::spans_width(&head);
-        head.push(Span::raw(
-            " ".repeat(cols.saturating_sub(used + width(&said)).max(1)),
-        ));
-        head.push(Span::styled(said, Tone::Needs.style(theme)));
-    }
-    rows.push(kit::fit(head, cols, Style::new()));
-    rows.push(Vec::new());
     for e in entities {
         rows.extend(table_rows(e, cols, theme));
         rows.push(Vec::new());
@@ -100,7 +102,9 @@ pub(super) fn schema_rows(
         rows.push(kit::label("References", Tone::Dim, None, cols, theme));
         rows.push(Vec::new());
         rows.extend(references_rows(entities, added, cols, theme));
-        rows.push(Vec::new());
+    }
+    while rows.last().is_some_and(Vec::is_empty) {
+        rows.pop();
     }
     rows
 }
@@ -593,7 +597,8 @@ mod tests {
         let added = schema::added([entities.as_slice()]);
         let rows = text(&schema_rows(&entities, &added, 160, &Theme::DARK));
         let all = rows.join("\n");
-        assert!(all.contains("1 column with no reason given"), "{all}");
+        let count = text(&[schema_count(&entities, &Theme::DARK)]).join("");
+        assert_eq!(count, "2 tables changed  ·  1 column with no reason given");
         let row = rows.iter().find(|r| r.contains("checked_in_by")).unwrap();
         assert!(row.contains(NOT_SHOWN) && row.contains(NO_REASON), "{row}");
         let event = rows.iter().find(|r| r.contains("+ event_id")).unwrap();

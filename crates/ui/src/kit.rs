@@ -1189,6 +1189,123 @@ pub fn comment(
     }
 }
 
+/// A part of a page set apart in a box of its own (boards 215 and 217):
+/// its edges `cols` wide, its title bold on the top edge at the left and
+/// its count at the edge's right, for the caller to put the part's lines
+/// between `side`s with `row`. A box never holds another.
+pub struct SectionBox {
+    /// `╭─ title ──── count ─╮`.
+    pub top: Vec<Span<'static>>,
+    /// `╰────╯`.
+    pub bottom: Vec<Span<'static>>,
+    /// `│`, at either end of a line inside.
+    pub side: Span<'static>,
+    pub cols: usize,
+}
+
+impl SectionBox {
+    /// `line` between the box's sides, `pad` columns in from each, cut to
+    /// the room and padded to it, so the right side stays in place.
+    pub fn row(&self, line: Vec<Span<'static>>, pad: usize) -> Vec<Span<'static>> {
+        let room = self.cols.saturating_sub(2 + 2 * pad);
+        let mut out = vec![self.side.clone(), Span::raw(" ".repeat(pad))];
+        out.extend(fit(line, room, Style::new()));
+        out.push(Span::raw(" ".repeat(pad)));
+        out.push(self.side.clone());
+        out
+    }
+
+    /// The columns inside, `pad` in from each side.
+    pub fn inner(&self, pad: usize) -> usize {
+        self.cols.saturating_sub(2 + 2 * pad)
+    }
+}
+
+/// A box `cols` wide titled `title`, `right` (its count) at its top edge's
+/// right; either may be empty.
+pub fn section_box(
+    cols: usize,
+    title: &str,
+    right: Vec<Span<'static>>,
+    theme: &Theme,
+) -> SectionBox {
+    let e = Style::new().fg(border(theme));
+    let mut top = vec![Span::styled("╭─", e)];
+    if !title.is_empty() {
+        top.push(Span::raw(" "));
+        top.extend(fit(
+            vec![Span::styled(title.to_string(), Tone::Text.bold(theme))],
+            width(title).min(cols.saturating_sub(6)),
+            Style::new(),
+        ));
+        top.push(Span::raw(" "));
+    }
+    // The count goes where the title leaves it room, with a dash either
+    // side of it before the corner.
+    let right_w = spans_width(&right) + 2;
+    let used = spans_width(&top) + 2;
+    let right = if right.is_empty() || used + right_w + 1 > cols {
+        Vec::new()
+    } else {
+        right
+    };
+    let right_w = if right.is_empty() { 0 } else { right_w };
+    top.push(Span::styled(
+        "─".repeat(cols.saturating_sub(used + right_w)),
+        e,
+    ));
+    if !right.is_empty() {
+        top.push(Span::raw(" "));
+        top.extend(right);
+        top.push(Span::raw(" "));
+    }
+    top.push(Span::styled("─╮", e));
+    SectionBox {
+        top: fit(top, cols, Style::new()),
+        bottom: vec![Span::styled(
+            format!("╰{}╯", "─".repeat(cols.saturating_sub(2))),
+            e,
+        )],
+        side: Span::styled("│", e),
+        cols,
+    }
+}
+
+/// A header bar `cols` wide, as a section of the page that holds boxes of
+/// its own is headed (boards 214 and 217): the Panel surface across it,
+/// `title` bold at the left and `right` (its count) at the right, a space
+/// in from each end.
+pub fn header_bar(
+    cols: usize,
+    title: Vec<Span<'static>>,
+    right: Vec<Span<'static>>,
+    theme: &Theme,
+) -> Vec<Span<'static>> {
+    let bar = Surface::Panel.color(theme);
+    let on_bar = |spans: Vec<Span<'static>>| -> Vec<Span<'static>> {
+        spans
+            .into_iter()
+            .map(|s| {
+                let style = s.style.bg(bar);
+                Span::styled(s.content, style)
+            })
+            .collect()
+    };
+    let fill = Style::new().bg(bar);
+    let right = on_bar(right);
+    let right_w = spans_width(&right);
+    let room = cols.saturating_sub(2 + if right_w > 0 { right_w + 1 } else { 0 });
+    let mut out = vec![Span::styled(" ", fill)];
+    out.extend(fit(on_bar(title), room, fill));
+    out.push(Span::styled(
+        " ".repeat(cols.saturating_sub(spans_width(&out) + right_w + 1)),
+        fill,
+    ));
+    out.extend(right);
+    out.push(Span::styled(" ", fill));
+    fit(out, cols, fill)
+}
+
 /// A folded comment's last row inside its box, between its `side`s:
 /// `▾ words` in the accent on the panel's surface, `inner` + 2 wide.
 pub fn comment_fold(words: &str, inner: usize, theme: &Theme) -> Vec<Span<'static>> {
