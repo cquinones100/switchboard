@@ -186,6 +186,9 @@ impl Host for Core {
             Action::Code(ask::Code::Untrusted { dir }) => Answer::Flag {
                 on: crate::trust::is_untrusted(&dir),
             },
+            Action::Code(ask::Code::Trusted { dir }) => Answer::Flag {
+                on: !crate::trust::is_untrusted(&dir),
+            },
             Action::Audit(ask::Audit::Request {
                 service,
                 protocol,

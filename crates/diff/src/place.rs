@@ -11,6 +11,12 @@
 //! A test covering a hunk holds only when both ends match exactly one of
 //! the diff's hunks by their lines: "Go to its test" is left out rather
 //! than land on the wrong one.
+//!
+//! A hunk the look for habits calls unneeded (habits.rs) goes in Could be
+//! cut, after Also changed (last before Tests when there is no Also
+//! changed), only where it and the hunk the story told match each other
+//! whole and only each other, and it is no test: one matched in part, or
+//! more than once, stays in its chapter, and a test stays in Tests.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -18,7 +24,7 @@ use super::git::Change;
 use super::order::{self, Kind as FileKind};
 use super::schema;
 use super::story::{
-    self, ALSO, Chapter, Count, Files, Hunk, HunkNote, Hunks, Kind, LeftOut, Story, TESTS,
+    self, ALSO, CUT, Chapter, Count, Files, Hunk, HunkNote, Hunks, Kind, LeftOut, Story, TESTS,
 };
 
 /// Where a hunk of the diff shown goes before Also changed and Tests are
@@ -27,6 +33,7 @@ use super::story::{
 enum Goes {
     Told(usize),
     Also,
+    Cut,
     Tests,
 }
 
@@ -144,8 +151,14 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
                 None => (near(), String::new()),
             };
             let test = of_tests || from.is_some_and(|t| t.test);
+            // Unneeded, by the look, where this hunk and the one told
+            // match each other whole and only each other.
+            let cut = only(matched_by.get(&hunk.id))
+                .filter(|t| only(exact.get(t)).as_deref() == Some(hunk.id.as_str()))
+                .and_then(|t| told.habits.cut.iter().find(|c| c.id == t));
             let place = match from {
                 _ if test => Goes::Tests,
+                _ if cut.is_some() => Goes::Cut,
                 Some(t) if t.chapter > 0 => Goes::Told(t.chapter),
                 _ => Goes::Also,
             };
@@ -170,10 +183,10 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
                     new_start: hunk.new_start,
                     new_count: hunk.new_count,
                     chapter: 0,
-                    note: if place == Goes::Also || test {
-                        String::new()
-                    } else {
-                        note
+                    note: match cut {
+                        _ if place == Goes::Also || test => String::new(),
+                        Some(c) if place == Goes::Cut => c.why.clone(),
+                        _ => note,
                     },
                     test,
                     tested_by,
@@ -248,10 +261,12 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
         chapters.len()
     };
     let also = number(Goes::Also, ALSO, Kind::Also);
+    let cut = number(Goes::Cut, CUT, Kind::Cut);
     let tests = number(Goes::Tests, TESTS, Kind::Tests);
     let to_n = |g: Goes| match g {
         Goes::Told(n) => n,
         Goes::Also => also,
+        Goes::Cut => cut,
         Goes::Tests => tests,
     };
 
@@ -266,6 +281,7 @@ pub fn place_split(told: &Story, change: &Change, files: &Files, hunks: &Hunks) 
         from_plan: told.from_plan,
         told_at: told.told_at,
         told_on: told.told_on.clone(),
+        habits: told.habits.clone(),
         left_out,
         left,
         ..Default::default()

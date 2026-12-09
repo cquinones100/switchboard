@@ -328,7 +328,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "press",
-        "press <action> [arg]: an action run as its key would be, by its name in keys.json (a resize moves the pane's divider, as its key does outside the sidebar)",
+        "press <action> [arg]: an action run as its key would be, by its name in keys.json (a resize moves the pane's divider, as its key does outside the sidebar); code-at <file>:<line> opens the file at that line in the code view beside the calling pane",
     ),
     (
         "sidebar-repo",

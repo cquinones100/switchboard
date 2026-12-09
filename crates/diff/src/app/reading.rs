@@ -135,6 +135,12 @@ pub(super) enum Does {
         new: Option<usize>,
         old: Option<usize>,
     },
+    /// A place a finding of the story's habits names: that file at that
+    /// line, opened in the workspace's code view beside the diff.
+    Open {
+        path: String,
+        line: usize,
+    },
 }
 
 /// A line of the column: what it shows, the section it is in (0 for the
@@ -1443,6 +1449,19 @@ impl App {
         if !labelled.is_empty() {
             rows.push(plain(Vec::new()));
         }
+        // What the look for habits found, or where it stands (habits.rs).
+        let habits = crate::habits::case_words(story);
+        let habits_tone = match &story.habits.look {
+            crate::habits::Look::Found => Tone::Needs,
+            _ => Tone::Faint,
+        };
+        let labelled: Vec<(&str, &String, Tone)> = labelled
+            .into_iter()
+            .chain(habits.as_ref().map(|h| ("Habits", h, habits_tone)))
+            .collect();
+        if labelled.len() == 1 && habits.is_some() {
+            rows.push(plain(Vec::new()));
+        }
         for (name, text, tone) in labelled {
             for (i, line) in wrap(text, prose.saturating_sub(9).max(10))
                 .into_iter()
@@ -1572,9 +1591,12 @@ impl App {
         .into_iter()
         .filter(|(_, text, _)| !text.is_empty())
         .collect();
-        if !block.is_empty() {
+        let findings: Vec<&crate::habits::Finding> = story.habits.of(n).collect();
+        if !block.is_empty() || !findings.is_empty() {
             rows.push(plain(Vec::new()));
-            let sunken = Surface::Sunken.color(theme);
+        }
+        let sunken = Surface::Sunken.color(theme);
+        if !block.is_empty() {
             for (label, text, tone) in block {
                 let label_style = if tone == Tone::Dim {
                     tone.style(theme)
@@ -1600,6 +1622,49 @@ impl App {
                         ..plain(vec![lead, Span::styled(line, text_tone.style(theme))])
                     });
                 }
+            }
+        }
+        // The habits the look found in it, under the watch line in the same
+        // block, each place a line of its own that Enter, a click and Tab
+        // reach, opening that file at that line.
+        for finding in findings {
+            for (i, line) in wrap(&finding.says, prose.saturating_sub(10).max(10))
+                .into_iter()
+                .enumerate()
+            {
+                let lead = if i == 0 {
+                    Span::styled(
+                        format!(" {:<8} ", finding.habit.label()),
+                        Tone::Needs.bold(theme),
+                    )
+                } else {
+                    Span::raw(" ".repeat(10))
+                };
+                rows.push(Row {
+                    bg: Some(sunken),
+                    ..plain(vec![lead, Span::styled(line, Tone::Text.style(theme))])
+                });
+            }
+            for place in &finding.places {
+                let at = format!("{}:{}", place.path, place.line);
+                let spans = kit::fit(
+                    vec![
+                        Span::raw(" ".repeat(10)),
+                        Span::styled("↗ ", Tone::Accent.style(theme)),
+                        Span::styled(at, Tone::Accent.bold(theme)),
+                        Span::styled(format!("   {}", place.code), Tone::Faint.style(theme)),
+                    ],
+                    cols,
+                    Style::new(),
+                );
+                rows.push(Row {
+                    bg: Some(sunken),
+                    does: Does::Open {
+                        path: place.path.clone(),
+                        line: place.line,
+                    },
+                    ..plain(spans)
+                });
             }
         }
         rows.push(plain(Vec::new()));
@@ -1810,14 +1875,72 @@ impl App {
     // ── Doing what a line does ──────────────────────────────────────────────
 
     /// Enter on the column's cursor line, or a click on it: a change's or
-    /// a file's menu.
+    /// a file's menu, or a place a habit names opened.
     fn act_on_line(&mut self, near: Option<(u16, u16)>) {
         let Some(row) = self.row_at_cur() else {
             return;
         };
-        if let target @ (Does::File { .. } | Does::Change { .. }) = row.does {
-            self.reader.target = Some(target);
-            self.open_line_menu(near);
+        match row.does {
+            target @ (Does::File { .. } | Does::Change { .. }) => {
+                self.reader.target = Some(target);
+                self.open_line_menu(near);
+            }
+            Does::Open { path, line } => self.open_place(&path, line),
+            Does::Nothing => {}
+        }
+    }
+
+    /// A place a habit names, opened at its line in the workspace's code
+    /// view beside the diff, as the worktree has it (the server's
+    /// `press code-at`); alone, with no code view, its place copied.
+    fn open_place(&mut self, path: &str, line: usize) {
+        let Some(top) = self.change.as_ref().map(|c| c.top.clone()) else {
+            return;
+        };
+        let arg = format!("{}:{line}", top.join(path).display());
+        match crate::host::host().command(&["press", "code-at", &arg]) {
+            Some((0, ..)) => {}
+            Some((_, out, err)) => {
+                let said = if err.trim().is_empty() { out } else { err };
+                self.say(format!("Couldn't open {path}:{line}: {}", said.trim()));
+            }
+            None => {
+                self.clip(&format!("{path}:{line}"));
+                self.say(format!(
+                    "Copied {path}:{line}: the code view is the workspace's"
+                ));
+            }
+        }
+    }
+
+    /// Tab in the column: the cursor on the next place a habit names after
+    /// it (`back`: before it), else the outline.
+    fn tab_to_place(&mut self, back: bool) {
+        let cols = self.column_cols();
+        let cur = self.reader.cur;
+        let rows = self.column(cols);
+        let is_place = |r: &&Row| matches!(r.does, Does::Open { .. });
+        let next = if back {
+            rows.iter()
+                .enumerate()
+                .take(cur)
+                .rev()
+                .find(|(_, r)| is_place(r))
+                .map(|(i, _)| i)
+        } else {
+            rows.iter()
+                .enumerate()
+                .skip(cur + 1)
+                .find(|(_, r)| is_place(r))
+                .map(|(i, _)| i)
+        };
+        match next {
+            Some(at) => {
+                self.reader.cur = at;
+                self.reader.col = 0;
+                self.keep_reading();
+            }
+            None => self.focus = Focus::List,
         }
     }
 
@@ -1844,6 +1967,7 @@ impl App {
                 old,
                 ..
             } => (path, run, new, old),
+            Does::Open { path, line } => return self.open_place(&path, line),
             Does::Nothing => return,
         };
         self.trail_jump();
@@ -1919,6 +2043,7 @@ impl App {
                 }
                 (None, None) => path,
             },
+            Does::Open { path, line } => format!("{path}:{line}"),
             Does::Nothing => return,
         };
         self.clip(&place);
@@ -1984,7 +2109,9 @@ impl App {
             KeyCode::Char('t') if key.modifiers.is_empty() && outline => self.test_key(),
             // The outline is the top: Esc goes no further, nor closes the diff.
             KeyCode::Esc if outline => return Some(Act::Same),
-            KeyCode::Esc | KeyCode::Tab | KeyCode::BackTab if !outline => self.focus = Focus::List,
+            KeyCode::Esc if !outline => self.focus = Focus::List,
+            KeyCode::Tab if !outline => self.tab_to_place(false),
+            KeyCode::BackTab if !outline => self.tab_to_place(true),
             KeyCode::Tab | KeyCode::BackTab => self.focus = Focus::New,
             KeyCode::Left if !outline && !ctrl => self.focus = Focus::List,
             KeyCode::Char('l') | KeyCode::Right if outline && !ctrl => self.focus = Focus::New,
@@ -2043,7 +2170,7 @@ impl App {
             ('y', 'p') => {
                 let row = self.row_at_cur();
                 match row.map(|r| r.does) {
-                    Some(target @ (Does::File { .. } | Does::Change { .. }))
+                    Some(target @ (Does::File { .. } | Does::Change { .. } | Does::Open { .. }))
                         if self.focus != Focus::List =>
                     {
                         self.reader.target = Some(target);

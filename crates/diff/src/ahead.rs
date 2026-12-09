@@ -10,12 +10,16 @@
 //! answer mostly named hunks the diff doesn't have) is told, the warning
 //! given back. The story's key told is kept per worktree, and a second run
 //! with the same key, or while one runs, does nothing.
+//!
+//! Once told, the story's habits are looked for in the same process
+//! (habits.rs), where the workspace checked whose code it is, and kept
+//! beside it, so an open diff takes them up once they are saved.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::tell::{Asked, Heard, Teller};
-use super::{git, story};
+use super::{git, habits, story};
 use crate::{paths, util};
 
 /// How long the story is given, its own wait and a bit.
@@ -128,7 +132,12 @@ pub fn tell_ahead(change: &git::Change, plan: &str) -> Result<Option<String>, St
     let heard = rx.recv_timeout(GIVE_UP);
     teller.stop();
     match heard {
-        Ok(Heard::Told(story)) => Ok(story::missed_text(&story)),
+        Ok(Heard::Told(story)) => {
+            // Its habits looked for once, unless kept or looked for
+            // elsewhere; what comes of it is kept beside the story.
+            let _ = habits::Looker::default().find(&habits::Asked::of(&story, change), &|_| {});
+            Ok(story::missed_text(&story))
+        }
         Ok(Heard::Untold(why)) => Err(why),
         Ok(Heard::Progress(_)) => Err("the story stopped".into()),
         Err(_) => Err(format!(

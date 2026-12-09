@@ -4,8 +4,8 @@
 //! order of its files (`order::order_file`), both of its commits and of the
 //! diff from the same merge base to the working tree as it is now, which
 //! M-d opens, its story's answer
-//! (`diff-story/<key>.txt`, by `story::key_of`, with the places read and the
-//! model that told it beside it) and the PR base kept for
+//! (`diff-story/<key>.txt`, by `story::key_of`, with the places read, the
+//! model that told it and the habits found of it beside it) and the PR base kept for
 //! the worktree (`git::forget_base`), each found from the same change M-d
 //! would read, by the same functions M-d's diff and the story told ahead use,
 //! so the clear always finds what they kept. Nothing is told again until
@@ -23,7 +23,7 @@
 
 use std::path::Path;
 
-use super::{git, order, story, tell};
+use super::{git, habits, order, story, tell};
 
 /// What the clear did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,6 +80,8 @@ pub fn clear(dir: &Path) -> Result<Cleared, String> {
                         let _ =
                             std::fs::remove_file(tell::story_dir().join(format!("{key}.{ext}")));
                     }
+                    // The habits found of it, whatever commit they were for.
+                    done.removed += habits::forget(&key);
                 }
             }
         }

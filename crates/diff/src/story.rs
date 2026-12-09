@@ -203,18 +203,21 @@ pub struct Case {
 }
 
 /// What a chapter is: one the story tells, the hunks no chapter explains,
-/// or the tests.
+/// the hunks the look for habits calls unneeded (habits.rs), or the tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     #[default]
     Told,
     Also,
+    Cut,
     Tests,
 }
 
 /// The name of the chapter of what no chapter explains, and of the tests'.
 pub const ALSO: &str = "Also changed";
 pub const TESTS: &str = "Tests";
+/// The name of the chapter of the hunks the look for habits calls unneeded.
+pub const CUT: &str = "Could be cut";
 
 /// A chapter: its title, its kind, what it makes true, how, why, what it
 /// decided and instead of what, and what to watch; "" where the story
@@ -344,6 +347,10 @@ pub struct Story {
     /// HEAD's commit in the change it was told from; `None` for one kept
     /// before that was.
     pub told_on: Option<String>,
+    /// What the look through the repository found of it (habits.rs),
+    /// kept beside it; unasked until the story is shown.
+    #[serde(default)]
+    pub habits: crate::habits::Habits,
 }
 
 impl Story {
@@ -1008,7 +1015,7 @@ fn cut_watch(text: &str) -> String {
 /// The JSON of an answer: the whole of it, else from its first { to its
 /// last }, which leaves words around the JSON out and keeps a brace inside
 /// one of its strings.
-fn decode(answer: &str) -> Option<Value> {
+pub(crate) fn decode(answer: &str) -> Option<Value> {
     let text = trim(answer);
     if let Ok(v) = serde_json::from_str::<Value>(text) {
         return Some(v);
@@ -1721,6 +1728,9 @@ pub fn markdown(story: &Story, read: &Read) -> String {
     if !case.watch.is_empty() {
         para(&mut out, format!("> {WATCH_MARK} Watch: {}", case.watch));
     }
+    if let Some(habits) = crate::habits::case_words(story) {
+        para(&mut out, format!("**Habits:** {habits}"));
+    }
     let added = crate::schema::added(story.chapters.iter().map(|c| c.schema.as_slice()));
     for (i, chapter) in story.chapters.iter().enumerate() {
         let n = i + 1;
@@ -1754,6 +1764,7 @@ pub fn markdown(story: &Story, read: &Read) -> String {
         if !chapter.watch.is_empty() {
             para(&mut out, format!("> {WATCH_MARK} Watch: {}", chapter.watch));
         }
+        out.extend(crate::habits::markdown_of(&story.habits, n));
         out.extend(crate::schema::markdown(&chapter.schema, &added));
         let mut last: Option<&str> = None;
         for (path, hunk) in story.hunks_of(n) {

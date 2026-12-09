@@ -219,6 +219,8 @@ pub enum Msg {
     /// What telling a story comes to, by the story's number, so an answer
     /// to one asked before the change was read again is dropped.
     Heard(u64, Heard),
+    /// What the look for the story's habits came to, by the same number.
+    Habits(u64, crate::habits::Habits),
     /// Haiku's order of the code, by path.
     Order(Vec<String>),
     /// A side of a file coloured, by the file's key (`Entry::key`).
@@ -757,6 +759,8 @@ pub struct App {
     /// Escapes to write after the frame: the clipboard's.
     pub out: Vec<u8>,
     teller: Teller,
+    /// The look for the told story's habits (habits.rs).
+    looker: crate::habits::Looker,
     /// The branch's commits one at a time, while `c` shows them; how many
     /// commits' diffs have been made, for their numbers.
     history: Option<History>,
@@ -925,6 +929,7 @@ impl App {
             pointer_tx: None,
             out: Vec::new(),
             teller: Teller::default(),
+            looker: crate::habits::Looker::default(),
             history: None,
             histories: 0,
             in_history: false,
@@ -985,6 +990,7 @@ impl App {
         if let Some(watch) = &self.watch {
             watch.stop();
         }
+        self.looker.stop();
         if let Some(h) = &mut self.history {
             h.app.stop();
         }
@@ -1061,6 +1067,7 @@ impl App {
                 | Msg::History(..)
                 | Msg::Heard(_, Heard::Progress(_))
                 | Msg::Head(..)
+                | Msg::Habits(..)
         );
         if !same_rows {
             self.selection = None;
@@ -1110,6 +1117,8 @@ impl App {
                 self.progress = Some(p);
             }
             Msg::Heard(_, Heard::Told(told)) => self.told(*told),
+            Msg::Habits(id, _) if id != self.tells => {}
+            Msg::Habits(_, habits) => self.habits_found(habits),
             Msg::Heard(_, Heard::Untold(why)) => {
                 self.telling = Telling::Untold(why);
                 self.cover = None;
@@ -1699,6 +1708,72 @@ impl App {
             self.pick_first();
         }
         self.lines.clear();
+        self.ask_habits();
+    }
+
+    /// The told story's habits asked for, once per story, off the screen's
+    /// thread (habits.rs): those kept, else another program's look followed,
+    /// else looked for here; the story shows meanwhile, and they come in
+    /// place when found. Not alone, in a commit of the history, nor where
+    /// Claude isn't asked.
+    fn ask_habits(&mut self) {
+        let (Some(change), Some(told)) = (&self.change, &self.told) else {
+            return;
+        };
+        // Alone, with no workspace to check whose code this is, there is
+        // no look, and nothing said of one.
+        let alone = crate::host::is_alone();
+        if alone || self.in_history || !self.opts.haiku || !self.opts.story {
+            return;
+        }
+        let asked = crate::habits::Asked::of(told, change.told_part());
+        self.looker.stop();
+        self.looker = crate::habits::Looker::default();
+        let looker = self.looker.clone();
+        let (tx, id) = (self.tx.clone(), self.tells);
+        std::thread::spawn(move || {
+            let heard = |habits| {
+                let _ = tx.send(Msg::Habits(id, habits));
+            };
+            if let Some(habits) = looker.find(&asked, &heard) {
+                heard(habits);
+            }
+        });
+    }
+
+    /// The story's habits come in, placed with it where the reader is: the
+    /// column's cursor kept on the line it was on, the nearest with its
+    /// words, as far from the top of the column's rows as it was.
+    fn habits_found(&mut self, habits: crate::habits::Habits) {
+        let Some(mut told) = self.told.clone() else {
+            return;
+        };
+        told.habits = habits;
+        let cols = self.column_cols();
+        let (cur, from_top) = (
+            self.reader.cur,
+            self.reader.cur.saturating_sub(self.reader.top),
+        );
+        let was = self
+            .story
+            .is_some()
+            .then(|| self.column(cols).get(cur).map(|r| r.text()))
+            .flatten();
+        self.show_story(Some(told));
+        let Some(was) = was else {
+            return;
+        };
+        let at = self
+            .column(cols)
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.text() == was)
+            .map(|(i, _)| i)
+            .min_by_key(|i| i.abs_diff(cur));
+        if let Some(at) = at {
+            self.reader.cur = at;
+            self.reader.top = at.saturating_sub(from_top);
+        }
     }
 
     // ── The file shown ──────────────────────────────────────────────────────
@@ -7187,6 +7262,67 @@ mod tests {
         // [ goes back.
         press(&mut app, "[");
         assert_eq!(app.section(), 1);
+    }
+
+    #[test]
+    fn the_habits_come_in_place_under_the_watch_line_and_tab_steps_through_their_places() {
+        use crate::habits::{Finding, Habit, Habits, Look, Place};
+        let mut app = story_app();
+        let before = app.column_lines();
+        assert!(!before.iter().any(|l| l.contains("Habits")), "unasked");
+        app.habits_found(Habits {
+            look: Look::Found,
+            findings: vec![Finding {
+                chapter: 1,
+                habit: Habit::Duplicate,
+                says: "It repeats keep() in the store.".into(),
+                places: vec![
+                    Place {
+                        path: "src/store.rs".into(),
+                        line: 2,
+                        code: "keep(zip);".into(),
+                    },
+                    Place {
+                        path: "src/lib.rs".into(),
+                        line: 7,
+                        code: "fn keep(".into(),
+                    },
+                ],
+            }],
+            cut: vec![],
+        });
+        let lines = app.column_lines();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Habits") && l.contains("1 habit: 1 duplicate"))
+        );
+        let says = lines
+            .iter()
+            .position(|l| l.contains("Repeats") && l.contains("It repeats keep()"))
+            .expect("the finding in its chapter");
+        assert!(
+            lines[says + 1].contains("↗ src/store.rs:2") && lines[says + 1].contains("keep(zip);")
+        );
+        assert!(lines[says + 2].contains("↗ src/lib.rs:7"));
+        // Tab from the column's top steps to each place, then the outline.
+        app.focus = Focus::New;
+        app.reader.cur = 0;
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.reader.cur, says + 1);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.reader.cur, says + 2);
+        key(&mut app, KeyCode::BackTab);
+        assert_eq!(app.reader.cur, says + 1);
+        // Enter alone, with no workspace, copies the place.
+        enter(&mut app);
+        assert_eq!(
+            app.message.as_ref().map(|m| m.0.as_str()),
+            Some("Copied src/store.rs:2: the code view is the workspace's")
+        );
+        app.reader.cur = says + 2;
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.focus, Focus::List);
     }
 
     #[test]

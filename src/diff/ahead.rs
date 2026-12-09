@@ -26,8 +26,9 @@ use switchboard_plugin_api::Event;
 
 use crate::{settings, util};
 
-/// How long the server gives the program.
-const PROGRAM_TIMEOUT: Duration = Duration::from_secs(360);
+/// How long the server gives the program: the story's wait, then the look
+/// for its habits (the diff's habits.rs), each with a bit to spare.
+const PROGRAM_TIMEOUT: Duration = Duration::from_secs(660);
 /// A commit whose story couldn't be told is tried again after this.
 const RETRY: Duration = Duration::from_secs(30 * 60);
 /// How often the server looks for a commit to tell.

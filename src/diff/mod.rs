@@ -29,7 +29,7 @@ pub mod host;
 pub mod in_place;
 pub mod serve;
 
-pub use switchboard_diff::{app, clear, git, highlight, order, place, sides, story, tell};
+pub use switchboard_diff::{app, clear, git, habits, highlight, order, place, sides, story, tell};
 use switchboard_plugin_api::Plugin;
 
 /// The pane option the diff keeps what its cursor is on in, as JSON

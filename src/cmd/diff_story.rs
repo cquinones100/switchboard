@@ -12,7 +12,9 @@
 //! that committed change
 //! (`place::place`), and `--html` draws it as M-d's Story view: what isn't
 //! committed yet is in neither, so nothing of it leaves the computer
-//! through them. It only reads: the base is the one M-d kept for the
+//! through them. Both carry the story's habits as the diff kept them
+//! beside it (the diff's habits.rs), each place checked against the
+//! worktree, or say that the look is still running, was skipped or failed. It only reads: the base is the one M-d kept for the
 //! branch's commit (`git::cached_base`), never fetched or asked of GitHub,
 //! and no story is ever asked of Claude, so with no base kept or no story
 //! told it says so and exits 0. `--path` prints the story's file instead,
@@ -25,7 +27,7 @@ use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::diff::{app, git, place, story, tell};
+use crate::diff::{app, git, habits, place, story, tell};
 use crate::mux::socket;
 use crate::{settings, util};
 
@@ -160,6 +162,7 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
         let mut told = story::parse(&text, &paths, &files, &hunks).ok()?;
         story::check_example(&mut told, &files, &hunks);
         tell::kept_with(&file).onto(&mut told);
+        told.habits = habits::shown(&told, change);
         Some(told)
     });
     let text = match html {
