@@ -428,3 +428,22 @@ fn a_failed_answer_says_why() {
         Err("Claude answered with error_max_turns".into())
     );
 }
+
+#[test]
+fn one_program_takes_the_looking_file_and_a_stale_one_is_taken_over() {
+    let dir = std::env::temp_dir().join(format!("sb-habits-claim-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let mark = dir.join("k.h.h1.looking");
+    let _ = std::fs::remove_file(&mark);
+    assert!(claim(&mark), "the first takes it");
+    assert!(!claim(&mark), "a second while it is fresh doesn't");
+    let stale = SystemTime::now() - LOOKING_FRESH - Duration::from_secs(1);
+    std::fs::File::options()
+        .write(true)
+        .open(&mark)
+        .unwrap()
+        .set_modified(stale)
+        .unwrap();
+    assert!(claim(&mark), "one left by a program gone is taken over");
+    let _ = std::fs::remove_dir_all(&dir);
+}

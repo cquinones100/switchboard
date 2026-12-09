@@ -1067,7 +1067,6 @@ impl App {
                 | Msg::History(..)
                 | Msg::Heard(_, Heard::Progress(_))
                 | Msg::Head(..)
-                | Msg::Habits(..)
         );
         if !same_rows {
             self.selection = None;
@@ -1745,8 +1744,9 @@ impl App {
     }
 
     /// The story's habits come in, placed with it where the reader is: the
-    /// column's cursor kept on the line it was on, the nearest with its
-    /// words, as far from the top of the column's rows as it was.
+    /// column's cursor, and a visual selection's other end, kept on the
+    /// line each was on, the nearest with its words, as far from the top of
+    /// the column's rows as it was, and the change a menu is open on kept.
     fn habits_found(&mut self, habits: crate::habits::Habits) {
         let Some(mut told) = self.told.clone() else {
             return;
@@ -1757,25 +1757,33 @@ impl App {
             self.reader.cur,
             self.reader.cur.saturating_sub(self.reader.top),
         );
-        let was = self
-            .story
-            .is_some()
-            .then(|| self.column(cols).get(cur).map(|r| r.text()))
-            .flatten();
-        self.show_story(Some(told));
-        let Some(was) = was else {
-            return;
+        let text_at = |app: &mut Self, at: usize| {
+            app.story
+                .is_some()
+                .then(|| app.column(cols).get(at).map(|r| r.text()))
+                .flatten()
         };
-        let at = self
-            .column(cols)
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.text() == was)
-            .map(|(i, _)| i)
-            .min_by_key(|i| i.abs_diff(cur));
+        let was = text_at(self, cur);
+        let anchor = self.reader.visual.map(|v| (v, text_at(self, v)));
+        let target = self.reader.target.take();
+        self.show_story(Some(told));
+        self.reader.target = target;
+        let rows = self.column(cols);
+        let find = |text: &str, near: usize| {
+            rows.iter()
+                .enumerate()
+                .filter(|(_, r)| r.text() == text)
+                .map(|(i, _)| i)
+                .min_by_key(|i| i.abs_diff(near))
+        };
+        let at = was.and_then(|w| find(&w, cur));
+        let visual = anchor.map(|(v, text)| text.and_then(|t| find(&t, v)));
         if let Some(at) = at {
             self.reader.cur = at;
             self.reader.top = at.saturating_sub(from_top);
+        }
+        if let Some(visual) = visual {
+            self.reader.visual = visual;
         }
     }
 

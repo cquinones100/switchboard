@@ -470,6 +470,33 @@ fn looking(key: &str, head: &str) -> PathBuf {
     tell::story_dir().join(format!("{key}.{head}.h{VERSION}.looking"))
 }
 
+/// Why the last look for them failed, kept until one finds them: said
+/// where the story is shown, never stopping a look from being made again.
+fn failed_file(key: &str, head: &str) -> PathBuf {
+    tell::story_dir().join(format!("{key}.{head}.h{VERSION}.failed"))
+}
+
+/// Takes the looking file for a look of this program's: made only when
+/// there is none, or the one there is stale (its program gone), so two
+/// programs telling the same story make one look.
+fn claim(mark: &Path) -> bool {
+    let make = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(mark)
+            .is_ok()
+    };
+    if make() {
+        return true;
+    }
+    if age(mark).is_some_and(|a| a >= LOOKING_FRESH) {
+        let _ = std::fs::remove_file(mark);
+        return make();
+    }
+    false
+}
+
 fn age(file: &Path) -> Option<Duration> {
     let modified = std::fs::metadata(file).and_then(|m| m.modified()).ok()?;
     Some(
@@ -502,7 +529,10 @@ pub fn forget(key: &str) -> usize {
     dir.flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.starts_with(&lead) && (name.ends_with(".habits") || name.ends_with(".looking"))
+            name.starts_with(&lead)
+                && [".habits", ".looking", ".failed"]
+                    .iter()
+                    .any(|end| name.ends_with(end))
         })
         .filter(|e| std::fs::remove_file(e.path()).is_ok())
         .count()
@@ -555,6 +585,9 @@ pub fn shown(told: &Story, change: &super::git::Change) -> Habits {
     }
     if is_looking(&key, head) {
         return Habits::at(Look::Running);
+    }
+    if let Some(why) = util::read_text(failed_file(&key, head)) {
+        return Habits::at(Look::Failed(why.trim().to_string()));
     }
     if told.told() == 0 {
         return Habits::default();
@@ -718,17 +751,24 @@ impl Looker {
             return Some(Habits::at(Look::Skipped(why)));
         }
         heard(Habits::at(Look::Running));
+        let _ = std::fs::create_dir_all(tell::story_dir());
+        let mark = looking(&asked.key, &asked.head);
+        if claim(&mark) {
+            self.owned
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(mark.clone());
+            return self.look(asked, mark).map(found);
+        }
         // Another program looking: followed until it keeps its findings,
         // or for as long as a look takes. One that ends with none isn't
         // made again here, so a follower's time stays a look's: the next
         // time the story is shown looks again.
         let following = Instant::now();
-        let mut followed = false;
         while is_looking(&asked.key, &asked.head) {
             if self.stopped() {
                 return None;
             }
-            followed = true;
             if following.elapsed() >= LOOK_TIMEOUT {
                 break;
             }
@@ -740,35 +780,41 @@ impl Looker {
         if let Some(habits) = kept(&asked.key, &asked.head) {
             return Some(found(habits));
         }
-        if followed {
-            return Some(Habits::at(Look::Failed(
-                "the look made by another program found nothing to keep".into(),
-            )));
-        }
-        self.look(asked).map(found)
+        let why = util::read_text(failed_file(&asked.key, &asked.head)).map_or_else(
+            || "the look made by another program found nothing to keep".to_string(),
+            |w| w.trim().to_string(),
+        );
+        Some(Habits::at(Look::Failed(why)))
     }
 
-    /// Looks, keeping what it found beside the story.
-    fn look(&self, asked: &Asked) -> Option<Habits> {
+    /// Looks under the looking file `mark` it holds, keeping what it found
+    /// beside the story, or why it failed.
+    fn look(&self, asked: &Asked, mark: PathBuf) -> Option<Habits> {
+        // The looking file let go of, unless another look holds it now
+        // (`taken`: Tell it again or a clear took it away under this one).
+        let done = |habits: Habits, me: &Looker, taken: bool| {
+            if !taken {
+                let _ = std::fs::remove_file(&mark);
+            }
+            me.owned
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|p| p != &mark);
+            habits
+        };
         let Some(claude) = tell::claude_command() else {
-            return Some(Habits::at(Look::Skipped("claude isn't installed".into())));
+            let skipped = Habits::at(Look::Skipped("claude isn't installed".into()));
+            return Some(done(skipped, self, false));
         };
         // What git ignores is denied, so a look that can't deny it all
         // doesn't run.
         let Some(denied) = ignored(&asked.top).and_then(|i| denied(&i)) else {
-            return Some(Habits::at(Look::Skipped(
+            let skipped = Habits::at(Look::Skipped(
                 "git ignores too many paths in the worktree to deny each, or couldn't list them"
                     .into(),
-            )));
+            ));
+            return Some(done(skipped, self, false));
         };
-        let dir = tell::story_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        let mark = looking(&asked.key, &asked.head);
-        let _ = util::write_atomic(&mark, "");
-        self.owned
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(mark.clone());
         let settings = util::json_compact(&permissions(&asked.top, &denied));
         let mut cmd = Command::new(claude);
         cmd.args([
@@ -798,14 +844,6 @@ impl Looker {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
         tell::headless(&mut cmd);
-        let done = |habits: Habits, me: &Looker| {
-            let _ = std::fs::remove_file(&mark);
-            me.owned
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .retain(|p| p != &mark);
-            habits
-        };
         if self.stopped() {
             return None;
         }
@@ -813,7 +851,7 @@ impl Looker {
             Ok(c) => c,
             Err(e) => {
                 let why = format!("claude couldn't start: {e}");
-                return Some(done(Habits::at(Look::Failed(why)), self));
+                return Some(done(Habits::at(Look::Failed(why)), self, false));
             }
         };
         requests::count("Anthropic", "claude -p", "diff story habits");
@@ -890,14 +928,29 @@ impl Looker {
             Err(why) => Habits::at(Look::Failed(why)),
         };
         // Kept once found, so the look runs once per story (Tell it again,
-        // or a new commit, looks again); a failure is tried again the next
-        // time the story is shown. Not once its looking file was taken
+        // or a new commit, looks again); a failure's why is kept until a
+        // look finds them, the look made again the next time the story is
+        // shown. Neither once its looking file was taken
         // away under it, by Tell it again or a clear, whose story it no
         // longer is.
-        if matches!(habits.look, Look::Found) && !taken && mark.exists() {
-            let _ = util::write_atomic(file(&asked.key, &asked.head), util::json_compact(&habits));
+        let taken = taken || !mark.exists();
+        if !taken {
+            let failed = failed_file(&asked.key, &asked.head);
+            match &habits.look {
+                Look::Found => {
+                    let _ = util::write_atomic(
+                        file(&asked.key, &asked.head),
+                        util::json_compact(&habits),
+                    );
+                    let _ = std::fs::remove_file(failed);
+                }
+                Look::Failed(why) => {
+                    let _ = util::write_atomic(failed, why);
+                }
+                _ => {}
+            }
         }
-        Some(done(habits, self))
+        Some(done(habits, self, taken))
     }
 }
 
