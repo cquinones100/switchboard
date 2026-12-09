@@ -868,6 +868,10 @@
     "DiffSectionsBoxedFiles.dc.html": {
       "title": "216. The comparison scrolled into its files: the Files box's top edge pinned to the column's top with its title and count, its sides down the column, and each file a box nested inside it, the file being read keeping its header under the Files edge",
       "page": "design"
+    },
+    "DiffSectionsMixed.dc.html": {
+      "title": "217. The chosen mix, scrolled to where the schema ends and the files begin: Decided, Instead and Watch and the schema each in a full box as board 215 draws them, the box's top edge pinned while it scrolls; the files under a header bar as board 214 draws them, each file's hunks in a rounded border of their own, so no box holds another",
+      "page": "design"
     }
   }
 }
