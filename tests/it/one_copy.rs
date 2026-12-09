@@ -323,12 +323,12 @@ fn part_actions(files: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// The server's file when its one `Event::Tick` arm (any `Event::Tick` but
+/// The server's file when it is missing or its one `Event::Tick` arm (any `Event::Tick` but
 /// one sent) does more than call `parts_tick`, comments (nested too, and
 /// none inside a string) and whitespace aside.
 fn tick_calls(files: &[(String, String)]) -> Vec<String> {
     let Some((name, text)) = files.iter().find(|(name, _)| name == "src/mux/server.rs") else {
-        return Vec::new();
+        return vec!["src/mux/server.rs".into()];
     };
     let (mut text, mut nested, mut chars) = (String::new(), 0, text.chars().peekable());
     let mut quoted = false;
