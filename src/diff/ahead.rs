@@ -26,11 +26,14 @@ use switchboard_plugin_api::Event;
 
 use crate::{settings, util};
 
-/// How long the server gives the program: the story's wait, then the look
-/// for its habits (the diff's habits.rs), or following another program's,
-/// never both, each with a bit to spare; the next branch's story starts
-/// once this one is told, not waiting on the look.
-const PROGRAM_TIMEOUT: Duration = Duration::from_secs(660);
+/// How long the server gives the program to tell the story, its wait and a
+/// bit; once told, the look for its habits is waited on apart (`LOOK_WAIT`),
+/// so the next branch's story starts without waiting on it.
+const PROGRAM_TIMEOUT: Duration = Duration::from_secs(360);
+/// How long the program is waited on once its story is told: the look for
+/// its habits (the diff's habits.rs `LOOK_TIMEOUT`, 300 seconds, which it
+/// keeps itself), or following another program's, and a minute to spare.
+const LOOK_WAIT: Duration = Duration::from_secs(360);
 /// A commit whose story couldn't be told is tried again after this.
 const RETRY: Duration = Duration::from_secs(30 * 60);
 /// How often the server looks for a commit to tell.
@@ -265,9 +268,12 @@ fn run_program(exe: &str, top: &Path, plan: &str) -> Result<String, String> {
     let started = Instant::now();
     let status = loop {
         if let Ok(said) = told.try_recv() {
-            // The look goes on; waited on, and ended past the time, apart.
+            // The look goes on, ending its claude itself at the look's
+            // time; waited on apart, and ended only well past that, when
+            // it hangs, since killing it mid-look would leave its claude.
+            let told_at = Instant::now();
             std::thread::spawn(move || {
-                while started.elapsed() < PROGRAM_TIMEOUT {
+                while told_at.elapsed() < LOOK_WAIT {
                     if !matches!(child.try_wait(), Ok(None)) {
                         return;
                     }
