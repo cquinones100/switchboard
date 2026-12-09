@@ -105,7 +105,7 @@ pub fn commit(dir: &Path, plan: &str) -> Result<Option<String>, String> {
     // Its habits looked for once, unless kept or looked for elsewhere;
     // what comes of it is kept beside the story.
     if let Some(story) = told {
-        let _ = habits::Looker::default().find(&habits::Asked::of(&story, &change), &|_| {});
+        let _ = habits::Looker::for_ahead().find(&habits::Asked::of(&story, &change), &|_| {});
     }
     Ok(warning)
 }

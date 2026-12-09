@@ -726,9 +726,22 @@ pub struct Looker {
     child: Arc<Mutex<Option<Child>>>,
     stopped: Arc<AtomicBool>,
     owned: Arc<Mutex<Vec<PathBuf>>>,
+    /// Ends the look once the worktree's HEAD is no longer the commit it
+    /// looks at: the ahead program's, whose next commit is told and looked
+    /// at by a run of its own.
+    until_moved: bool,
 }
 
 impl Looker {
+    /// The ahead program's looker, which gives up on a commit the branch
+    /// has moved past.
+    pub fn for_ahead() -> Looker {
+        Looker {
+            until_moved: true,
+            ..Looker::default()
+        }
+    }
+
     /// Ends the look under way and takes its looking file away.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
@@ -929,12 +942,21 @@ impl Looker {
             }
             if touched.elapsed() >= TOUCH_EVERY {
                 // Taken away under it (Tell it again, a clear): its story is
-                // gone, so the look ends.
-                if !mark.exists() {
+                // gone, so the look ends; so it does, ahead, once the branch
+                // has moved past its commit.
+                let moved = self.until_moved
+                    && super::git::head(&asked.top).is_some_and(|h| h != asked.head);
+                if !mark.exists() || moved {
                     if let Some(mut c) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take()
                     {
                         let _ = c.kill();
                         let _ = c.wait();
+                    }
+                    if moved {
+                        // Nothing kept for a commit no longer the branch's.
+                        done(Habits::default(), self, true);
+                        let _ = std::fs::remove_file(&mark);
+                        return None;
                     }
                     taken = true;
                     break -1;
