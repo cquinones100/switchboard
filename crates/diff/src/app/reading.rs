@@ -2,16 +2,20 @@
 //! diff's case and its chapters, read down one column, with the outline
 //! at the left where the Diff view's file list is.
 //!
-//! The column opens on the case (the change in a sentence, the problem
-//! today, Before and After for the person using it, the example, the plan,
-//! Why, Instead of what and what to Watch), the plan drawn as one figure
-//! where the change has a flow (plan.rs) and its chapters numbered where
-//! not. Then each chapter, outside in: its number and title with its
-//! count at the right, the strip of the chapters with this one lit (with
-//! the figure), its claim, How and Why, a block of what it Decided,
-//! Instead of what and what to Watch, its schema block where its hunks
-//! change a schema (schema.rs), then its hunks inline under their
-//! files, each with its note. Also changed and Tests come last, and the
+//! The column opens on the case (board 220: the change in a sentence and
+//! its size on a header bar, then the problem, Before and After for the
+//! person using it, the example, the plan and the Decision: Why, Instead
+//! of what and what to Watch), the plan drawn as one figure where the
+//! change has a flow (plan.rs) and its chapters numbered where not. Then
+//! each chapter, outside in (boards 217, 219 and 216): its number and
+//! title on a header bar with its count at the right, the strip of the
+//! chapters with this one lit (with the figure), its claim, How and Why,
+//! its Decision and its schema (schema.rs) each in a box of its own, then
+//! its hunks under a Files bar, each file's in a border of their own with
+//! its note. A part that draws boxes of its own goes under a header bar
+//! instead, so no box holds another, and a box's top edge (the Files bar
+//! and the file's header for the files) stays at the column's top while
+//! what is under it scrolls. Also changed and Tests come last, and the
 //! outline names the generated files under Left out, which Enter shows in
 //! the Diff view.
 //!
@@ -152,18 +156,73 @@ pub(super) struct Row {
     pub(super) does: Does,
     /// A chapter's heading, which ] and [ stop on.
     heading: bool,
-    /// Drawn on a surface of its own (the Decided block, a change's lines).
+    /// Drawn on a surface of its own (a change's lines), between the
+    /// sides of its box.
     bg: Option<ratatui::style::Color>,
     /// A line of a change's code, and whether its sides are laid side by
     /// side, the old at the left (what the cursor is on, here.rs); `None`
     /// for any other line, a hunk's note among them.
     pub(super) code: Option<bool>,
+    /// The rows kept at the column's top while this one is under them,
+    /// outermost first (a box's top edge; the Files bar, the file's top
+    /// edge and its header), each by how many rows above this one it is.
+    pins: Vec<usize>,
+    /// Inside a box, this many columns in from each side: what is copied
+    /// leaves the sides and the padding out.
+    frame: Option<usize>,
+    /// A box's top or bottom edge, which a copy leaves out.
+    edge: bool,
+}
+
+/// `row` as a box's edge.
+fn edge_of(row: Row) -> Row {
+    Row { edge: true, ..row }
 }
 
 impl Row {
     /// What the row shows, as text.
     pub(super) fn text(&self) -> String {
         self.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    /// What the row says, as Vim reads it: a box's sides as spaces and
+    /// its padding at the end left off, so each word keeps its column and
+    /// `$` ends on the line's last word.
+    fn read(&self) -> String {
+        let text = self.text();
+        let Some(pad) = self.frame else {
+            return text;
+        };
+        let chars: Vec<char> = text.chars().collect();
+        let inner: String = chars
+            .get(1 + pad..chars.len().saturating_sub(1 + pad))
+            .unwrap_or(&[])
+            .iter()
+            .collect();
+        format!("{}{}", " ".repeat(1 + pad), inner.trim_end())
+    }
+
+    /// What the row says, as copied: its text without a box's sides; a
+    /// box's edge only for the words on it (its title, its count), and
+    /// nothing for one with none.
+    fn copied(&self) -> Option<String> {
+        let text = self.text();
+        if self.edge {
+            let words: Vec<&str> = text
+                .split(|c| "╭╮╰╯─│".contains(c))
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .collect();
+            return (!words.is_empty()).then(|| words.join("  "));
+        }
+        let Some(pad) = self.frame else {
+            return Some(text.trim_end().to_string());
+        };
+        let chars: Vec<char> = text.chars().collect();
+        let inner = chars
+            .get(1 + pad..chars.len().saturating_sub(1 + pad))
+            .unwrap_or(&[]);
+        Some(inner.iter().collect::<String>().trim_end().to_string())
     }
 }
 
@@ -200,7 +259,7 @@ pub(super) struct Reader {
 type OutlineRow = (Vec<Span<'static>>, Option<usize>);
 
 /// The column's width from which a change is shown side by side: each
-/// side at least 60 columns.
+/// side about 60 columns, between the file's border.
 pub(super) const SIDE_BY_SIDE: usize = 121;
 /// The widest the case's and a chapter's prose is laid out, its changes
 /// under it taking the column's whole width.
@@ -212,6 +271,31 @@ pub(super) const NO_TEST: &str = "No test covers it";
 /// `n` of something, by its name: "1 file", "3 files".
 pub(super) fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// The rows pinned at the column's top while `top` is its first, by
+/// their places among the rows: each screen row's, from the first, while
+/// the row scrolled under it keeps one there (Row's `pins`).
+pub(super) fn stuck(rows: &[Row], top: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    while let Some(back) = rows
+        .get(top + out.len())
+        .and_then(|row| row.pins.get(out.len()))
+    {
+        out.push(top + out.len() - back);
+    }
+    // A box's pinned edge (and a file's header with it) only over a line
+    // of its own: near its end, the row under the pins holds fewer, and
+    // the pins it doesn't hold let go together, so a file's edge never
+    // stands without its header nor an edge over its bottom edge.
+    while !out.is_empty() {
+        let held = rows.get(top + out.len()).map_or(0, |row| row.pins.len());
+        if held >= out.len() {
+            break;
+        }
+        out.truncate(held);
+    }
+    out
 }
 
 /// Where the view used last is kept.
@@ -1008,16 +1092,22 @@ impl App {
         self.column(cols).get(cur).cloned()
     }
 
+    /// How many rows are pinned at the column's top where it is now.
+    pub(super) fn pinned_rows(&mut self) -> usize {
+        let top = self.reader.top;
+        stuck(self.column(self.column_cols()), top).len()
+    }
+
     /// The column's lines as Vim reads them: each row's words.
     pub(super) fn column_lines(&mut self) -> Vec<String> {
         let cols = self.column_cols();
-        self.column(cols).iter().map(Row::text).collect()
+        self.column(cols).iter().map(Row::read).collect()
     }
 
     /// The words of the column's row `i`.
     pub(super) fn column_text(&mut self, i: usize) -> String {
         let cols = self.column_cols();
-        self.column(cols).get(i).map(Row::text).unwrap_or_default()
+        self.column(cols).get(i).map(Row::read).unwrap_or_default()
     }
 
     /// The outline's entry for where the column is, after Vim moved the
@@ -1258,6 +1348,21 @@ impl App {
             r.top = r.cur + 1 - h;
         }
         r.top = r.top.min(n.saturating_sub(1));
+        // Nor under the rows pinned at the top: the column goes back
+        // until the cursor's line is under them.
+        let rows = r.laid.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
+        while r.top > 0 && r.cur >= r.top && r.cur < r.top + stuck(rows, r.top).len() {
+            r.top -= 1;
+        }
+    }
+
+    /// The cursor moved down from under the rows pinned at the column's
+    /// top, after the column scrolled.
+    fn clear_of_pins(&mut self) {
+        let r = &mut self.reader;
+        let rows = r.laid.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
+        let under = r.top + stuck(rows, r.top).len();
+        r.cur = r.cur.max(under).min(rows.len().saturating_sub(1));
     }
 
     /// A press or a drag on the column's scroll bar at `row`: its view
@@ -1274,6 +1379,7 @@ impl App {
         r.cur = r
             .cur
             .clamp(r.top, (r.top + h.max(1) - 1).min(total.saturating_sub(1)));
+        self.clear_of_pins();
         self.follow();
     }
 
@@ -1313,9 +1419,15 @@ impl App {
         rows
     }
 
-    /// The case, as board 204 draws it: the change in a sentence and its
-    /// size over a rule, the problem, Before and After for you, the
-    /// example, the plan, Why, Instead and what to Watch.
+    /// The case, as boards 204 and 220 draw it: its title on a header bar
+    /// with the whole change counted at the right, what it is against and
+    /// what was left out under it, then each of its parts that has
+    /// something in it, a blank row apart: the problem, the example and
+    /// the Decision (Why, Instead and Watch) each in a box of its own;
+    /// Before and After for you, and the plan where it is a figure, under
+    /// a header bar, since they draw boxes of their own; a plan with no
+    /// flow a numbered list in a box. A box's top edge stays at the
+    /// column's top while it scrolls, as a chapter's does.
     fn case_rows(
         &self,
         story: &Story,
@@ -1331,152 +1443,203 @@ impl App {
             heading: false,
             bg: None,
             code: None,
+            pins: Vec::new(),
+            frame: None,
+            edge: false,
         };
-        let prose = cols.min(PROSE);
         let case = &story.case;
         let title = if case.title.is_empty() {
             "The diff's story".to_string()
         } else {
             case.title.clone()
         };
-        for line in wrap(&title, prose) {
-            rows.push(plain(vec![Span::styled(line, Tone::Text.bold(theme))]));
-        }
-        if let Some(first) = rows.first_mut() {
-            first.heading = true;
-        }
         let total = story.total;
-        let against = self
-            .change
-            .as_ref()
-            .map_or(String::new(), |c| format!(" · {}", c.against()));
-        let size = format!(
-            "{} +{} −{} · all {} in the story{against}",
-            counted(total.files, "file"),
-            total.added,
-            total.deleted,
-            counted(total.hunks, "hunk"),
-        );
-        let left = if story.left_out.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "{} left out",
-                counted(story.left_out.len(), "generated file")
-            )
+        let size = vec![
+            Span::styled(counted(total.files, "file"), Tone::Dim.style(theme)),
+            Span::styled(format!("  +{}", total.added), Tone::Done.style(theme)),
+            Span::styled(format!(" −{}", total.deleted), Tone::Failed.style(theme)),
+            Span::styled("  ·  ", Tone::Faint.style(theme)),
+            Span::styled(
+                format!("all {} in the story", counted(total.hunks, "hunk")),
+                Tone::Dim.style(theme),
+            ),
+        ];
+        // A long title goes on in bars under its first, which alone
+        // holds the count.
+        // The same room header_bar leaves the title beside the count.
+        let room = cols.saturating_sub(kit::spans_width(&size) + 3);
+        let size = if room < 10 { Vec::new() } else { size };
+        let room = cols.saturating_sub(kit::spans_width(&size) + 3).max(1);
+        for (i, line) in wrap(&title, room).into_iter().enumerate() {
+            let right = if i == 0 { size.clone() } else { Vec::new() };
+            rows.push(Row {
+                heading: i == 0,
+                ..plain(kit::header_bar(
+                    cols,
+                    vec![Span::styled(line, Tone::Text.bold(theme))],
+                    right,
+                    theme,
+                ))
+            });
+        }
+        let mut under: Vec<String> = Vec::new();
+        if let Some(change) = &self.change {
+            under.push(change.against());
+        }
+        if !story.left_out.is_empty() {
+            let files = counted(story.left_out.len(), "generated file");
+            under.push(format!("{files} left out"));
+        }
+        if !under.is_empty() {
+            rows.push(plain(kit::fit(
+                vec![Span::styled(
+                    format!(" {}", under.join("  ·  ")),
+                    Tone::Faint.style(theme),
+                )],
+                cols,
+                Style::new(),
+            )));
+        }
+        let room = cols.saturating_sub(4);
+        let prose = room.min(PROSE);
+        let para = |text: &str, tone: Tone| -> Vec<Vec<Span<'static>>> {
+            wrap(text, prose)
+                .into_iter()
+                .filter(|_| !text.is_empty())
+                .map(|line| vec![Span::styled(line, tone.style(theme))])
+                .collect()
         };
-        let room = cols.saturating_sub(width(&left) + 1);
-        let mut line = kit::fit(
-            vec![Span::styled(size, Tone::Dim.style(theme))],
-            room,
-            Style::new(),
-        );
-        line.push(Span::raw(" "));
-        line.push(Span::styled(left, Tone::Faint.style(theme)));
-        rows.push(plain(line));
-        rows.push(plain(vec![kit::rule(cols, theme)]));
-        let label = |rows: &mut Vec<Row>, text: &str| {
+        let boxed =
+            |rows: &mut Vec<Row>, frame: kit::SectionBox, lines: Vec<Vec<Span<'static>>>| {
+                rows.push(plain(Vec::new()));
+                let edge = rows.len();
+                rows.push(edge_of(plain(frame.top.clone())));
+                for line in lines {
+                    let at = rows.len();
+                    rows.push(Row {
+                        pins: vec![at - edge],
+                        frame: Some(1),
+                        ..plain(frame.row(line, 1))
+                    });
+                }
+                rows.push(edge_of(plain(frame.bottom.clone())));
+            };
+        let bar = |rows: &mut Vec<Row>, title: &str, right: Vec<Span<'static>>| {
             rows.push(plain(Vec::new()));
-            rows.push(plain(vec![Span::styled(
-                text.to_string(),
-                Tone::Accent.bold(theme),
-            )]));
+            rows.push(plain(kit::header_bar(
+                cols,
+                vec![Span::styled(title.to_string(), Tone::Text.bold(theme))],
+                right,
+                theme,
+            )));
         };
-        let para = |rows: &mut Vec<Row>, text: &str, tone: Tone| {
-            for line in wrap(text, prose) {
-                rows.push(plain(vec![Span::styled(line, tone.style(theme))]));
-            }
-        };
-        if !case.problem.is_empty() {
-            label(&mut rows, "PROBLEM");
-            para(&mut rows, &case.problem, Tone::Text);
+        let problem = para(&case.problem, Tone::Text);
+        if !problem.is_empty() {
+            boxed(
+                &mut rows,
+                kit::section_box(cols, "Problem", Vec::new(), Vec::new(), theme),
+                problem,
+            );
         }
         if !(case.before.is_empty() && case.after.is_empty()) {
-            label(&mut rows, "FOR YOU");
-            for spans in sides_boxes(&case.before, &case.after, prose, 60, theme) {
+            bar(&mut rows, "For you", Vec::new());
+            // Not in a box, so as wide as the prose outside one.
+            for spans in sides_boxes(&case.before, &case.after, cols.min(PROSE), 60, theme) {
                 rows.push(plain(spans));
             }
         }
         if let Some(example) = &story.example {
-            rows.push(plain(kit::fit(
-                vec![
-                    Span::styled("Example  ", Tone::Dim.bold(theme)),
-                    Span::styled(example.name.clone(), Tone::Text.style(theme)),
-                    Span::styled(
-                        format!("  {} › {}", example.file, example.test),
-                        Tone::Faint.style(theme),
-                    ),
-                ],
-                cols,
-                Style::new(),
-            )));
+            let detail = vec![Span::styled(
+                format!(" · {}", example.name),
+                Tone::Dim.style(theme),
+            )];
+            let source = vec![Span::styled(
+                format!("{} › {}", example.file, example.test),
+                Tone::Faint.style(theme),
+            )];
             // Its values, as the Markdown tells them, so the view, the
             // page and `diff-story` tell the same example.
-            if !(example.input.is_empty() && example.output.is_empty()) {
-                let values = format!("{} Now: {}", example.input, example.output);
-                para(&mut rows, values.trim(), Tone::Text);
-            }
+            let values = format!("{} Now: {}", example.input, example.output);
+            let lines = if example.input.is_empty() && example.output.is_empty() {
+                Vec::new()
+            } else {
+                para(values.trim(), Tone::Text)
+            };
+            boxed(
+                &mut rows,
+                kit::section_box(cols, "Example", detail, source, theme),
+                lines,
+            );
         }
         let told = story.told();
         if told > 0 {
-            label(&mut rows, "THE PLAN");
-            let drawn = figure.and_then(|f| figure_rows(story, f, cols, theme));
-            match drawn {
-                Some(lines) => rows.extend(lines.into_iter().map(plain)),
+            let chapters = vec![Span::styled(
+                format!("{}, outside in", counted(told, "chapter")),
+                Tone::Dim.style(theme),
+            )];
+            match figure.and_then(|f| figure_rows(story, f, cols, theme)) {
+                Some(lines) => {
+                    bar(&mut rows, "The plan", chapters);
+                    rows.extend(lines.into_iter().map(plain));
+                }
                 None => {
-                    for n in 1..=told {
-                        let title = story.chapter(n).map_or("", |c| c.title.as_str());
-                        rows.push(plain(kit::fit(
+                    let list = (1..=told)
+                        .map(|n| {
+                            let title = story.chapter(n).map_or("", |c| c.title.as_str());
                             vec![
                                 Span::styled(format!("{n}  "), Tone::Accent.bold(theme)),
                                 Span::styled(title.to_string(), Tone::Text.style(theme)),
-                            ],
-                            prose,
-                            Style::new(),
-                        )));
-                    }
+                            ]
+                        })
+                        .collect();
+                    boxed(
+                        &mut rows,
+                        kit::section_box(cols, "The plan", Vec::new(), chapters, theme),
+                        list,
+                    );
                 }
             }
         }
-        let labelled: Vec<(&str, &String, Tone)> = [
-            ("Why", &case.why, Tone::Text),
-            ("Instead", &case.instead, Tone::Dim),
-            ("Watch", &case.watch, Tone::Needs),
-        ]
-        .into_iter()
-        .filter(|(_, text, _)| !text.is_empty())
-        .collect();
-        if !labelled.is_empty() {
-            rows.push(plain(Vec::new()));
-        }
-        // What the look for habits found, or where it stands (habits.rs).
+        // What the look for habits found, or where it stands (habits.rs),
+        // in the box after Watch.
         let habits = crate::habits::case_words(story);
         let habits_tone = match &story.habits.look {
             crate::habits::Look::Found => Tone::Needs,
             _ => Tone::Faint,
         };
-        let labelled: Vec<(&str, &String, Tone)> = labelled
-            .into_iter()
-            .chain(habits.as_ref().map(|h| ("Habits", h, habits_tone)))
-            .collect();
-        if labelled.len() == 1 && habits.is_some() {
-            rows.push(plain(Vec::new()));
-        }
-        for (name, text, tone) in labelled {
-            for (i, line) in wrap(text, prose.saturating_sub(9).max(10))
+        let decision: Vec<Vec<Span<'static>>> = [
+            ("Why", &case.why, Tone::Text),
+            ("Instead", &case.instead, Tone::Dim),
+            ("Watch", &case.watch, Tone::Needs),
+        ]
+        .into_iter()
+        .chain(habits.as_ref().map(|h| ("Habits", h, habits_tone)))
+        .flat_map(|(name, text, tone)| {
+            let (style, text_tone) = match tone {
+                Tone::Dim | Tone::Faint => (tone.style(theme), tone),
+                _ => (tone.bold(theme), Tone::Text),
+            };
+            wrap(text, prose.saturating_sub(9).max(10))
                 .into_iter()
+                .filter(|_| !text.is_empty())
                 .enumerate()
-            {
-                let lead = if i == 0 {
-                    Span::styled(format!("{name:<9}"), tone.bold(theme))
-                } else {
-                    Span::raw(" ".repeat(9))
-                };
-                rows.push(plain(vec![
-                    lead,
-                    Span::styled(line, Tone::Text.style(theme)),
-                ]));
-            }
+                .map(move |(i, line)| {
+                    let lead = if i == 0 {
+                        Span::styled(format!("{name:<9}"), style)
+                    } else {
+                        Span::raw(" ".repeat(9))
+                    };
+                    vec![lead, Span::styled(line, text_tone.style(theme))]
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+        if !decision.is_empty() {
+            boxed(
+                &mut rows,
+                kit::section_box(cols, "Decision", Vec::new(), Vec::new(), theme),
+                decision,
+            );
         }
         rows.push(plain(Vec::new()));
         // What it was told from, as kept with it; unsaid for one kept before.
@@ -1507,11 +1670,15 @@ impl App {
         rows
     }
 
-    /// Chapter `n` as a section of the column, as board 204 draws it: its
-    /// number and title with its count at the right, the strip (with the
-    /// figure), its claim, How and Why, the block of what it Decided,
-    /// Instead of what and what to Watch, then each of its files with its
-    /// hunks inline, each with its note, and a rule.
+    /// Chapter `n` as a section of the column, as boards 217, 219 and 216
+    /// draw it: its number and title on a header bar with its count at
+    /// the right, the strip (with the figure), then each of its parts that
+    /// has something in it in a box of its own, a blank row apart (its
+    /// claim, How and Why; what it Decided, Instead of what and what to
+    /// Watch; its schema), then its files under a Files bar, each file's
+    /// header and hunks, each with its note, in a border of their own.
+    /// A box's top edge, and the Files bar with the file's edge and
+    /// header, stay at the column's top while what is under them scrolls.
     fn chapter_rows(
         &self,
         story: &Story,
@@ -1532,148 +1699,164 @@ impl App {
             heading: false,
             bg: None,
             code: None,
+            pins: Vec::new(),
+            frame: None,
+            edge: false,
         };
-        let prose = cols.min(PROSE);
-        let right = story::count_words(story.count_of(n));
+        // Each row's pins by how far above it they are.
+        let pinned = |row: Row, at: usize, pins: &[usize]| Row {
+            pins: pins.iter().map(|p| at - p).collect(),
+            ..row
+        };
         let number = if chapter.kind == Kind::Told {
             format!("{n}  ")
         } else {
             String::new()
         };
-        let mut head = kit::fit(
-            vec![
-                Span::styled(number, Tone::Accent.bold(theme)),
-                Span::styled(chapter.title.clone(), Tone::Text.bold(theme)),
-            ],
-            cols.saturating_sub(width(&right) + 1),
-            Style::new(),
-        );
-        let used = kit::spans_width(&head);
-        head.push(Span::raw(
-            " ".repeat(cols.saturating_sub(used + width(&right)).max(1)),
-        ));
-        head.push(Span::styled(right, Tone::Dim.style(theme)));
         rows.push(Row {
             heading: true,
-            ..plain(head)
+            ..plain(kit::header_bar(
+                cols,
+                vec![Span::styled(
+                    format!("{number}{}", chapter.title),
+                    Tone::Text.bold(theme),
+                )],
+                vec![Span::styled(
+                    story::count_words(story.count_of(n)),
+                    Tone::Dim.style(theme),
+                )],
+                theme,
+            ))
         });
         if with_strip {
             rows.push(plain(strip_row(story, n, cols, theme)));
         }
-        for line in wrap(&chapter.claim, prose)
+        // The text parts' boxes: the lines are laid out in the box's room,
+        // a column in from each side.
+        let room = cols.saturating_sub(4);
+        let prose = room.min(PROSE);
+        let labeled = |label: &str, style: Style, text: &str, tone: Tone| {
+            wrap(text, prose.saturating_sub(9).max(10))
+                .into_iter()
+                .filter(|_| !text.is_empty())
+                .enumerate()
+                .map(|(i, line)| {
+                    let lead = if i == 0 {
+                        Span::styled(format!("{label:<9}"), style)
+                    } else {
+                        Span::raw(" ".repeat(9))
+                    };
+                    vec![lead, Span::styled(line, tone.style(theme))]
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut told: Vec<Vec<Span<'static>>> = wrap(&chapter.claim, prose)
             .into_iter()
             .filter(|_| !chapter.claim.is_empty())
-        {
-            rows.push(plain(vec![Span::styled(line, Tone::Text.bold(theme))]));
+            .map(|line| vec![Span::styled(line, Tone::Text.bold(theme))])
+            .collect();
+        let reasons: Vec<Vec<Span<'static>>> = [("How", &chapter.how), ("Why", &chapter.why)]
+            .into_iter()
+            .flat_map(|(label, text)| labeled(label, Tone::Dim.bold(theme), text, Tone::Text))
+            .collect();
+        if !told.is_empty() && !reasons.is_empty() {
+            told.push(Vec::new());
         }
-        for (label, text) in [("How  ", &chapter.how), ("Why  ", &chapter.why)] {
-            for (i, line) in wrap(text, prose.saturating_sub(5).max(10))
-                .into_iter()
-                .enumerate()
-                .filter(|_| !text.is_empty())
-            {
-                let lead = if i == 0 {
-                    Span::styled(label, Tone::Dim.bold(theme))
-                } else {
-                    Span::raw("     ")
-                };
-                rows.push(plain(vec![
-                    lead,
-                    Span::styled(line, Tone::Text.style(theme)),
-                ]));
-            }
-        }
-        let block: Vec<(&str, &String, Tone)> = [
+        told.extend(reasons);
+        let mut decided: Vec<(Vec<Span<'static>>, Does)> = [
             ("Decided", &chapter.decided, Tone::Done),
             ("Instead", &chapter.instead, Tone::Dim),
             ("Watch", &chapter.watch, Tone::Needs),
         ]
         .into_iter()
-        .filter(|(_, text, _)| !text.is_empty())
+        .flat_map(|(label, text, tone)| {
+            let (style, text_tone) = if tone == Tone::Dim {
+                (tone.style(theme), Tone::Dim)
+            } else {
+                (tone.bold(theme), Tone::Text)
+            };
+            labeled(label, style, text, text_tone)
+        })
+        .map(|line| (line, Does::Nothing))
         .collect();
-        let findings: Vec<&crate::habits::Finding> = story.habits.of(n).collect();
-        if !block.is_empty() || !findings.is_empty() {
-            rows.push(plain(Vec::new()));
-        }
-        let sunken = Surface::Sunken.color(theme);
-        if !block.is_empty() {
-            for (label, text, tone) in block {
-                let label_style = if tone == Tone::Dim {
-                    tone.style(theme)
-                } else {
-                    tone.bold(theme)
-                };
-                let text_tone = if label == "Instead" {
-                    Tone::Dim
-                } else {
-                    Tone::Text
-                };
-                for (i, line) in wrap(text, prose.saturating_sub(10).max(10))
-                    .into_iter()
-                    .enumerate()
-                {
-                    let lead = if i == 0 {
-                        Span::styled(format!(" {label:<8} "), label_style)
-                    } else {
-                        Span::raw(" ".repeat(10))
-                    };
-                    rows.push(Row {
-                        bg: Some(sunken),
-                        ..plain(vec![lead, Span::styled(line, text_tone.style(theme))])
-                    });
-                }
-            }
-        }
         // The habits the look found in it, under the watch line in the same
-        // block, each place a line of its own that Enter, a click and Tab
-        // reach, opening that file at that line.
-        for finding in findings {
-            for (i, line) in wrap(&finding.says, prose.saturating_sub(10).max(10))
+        // box, each place a line of its own that Enter, a click and Tab
+        // reach, opening that file at that line (board 213).
+        for finding in story.habits.of(n) {
+            let says = Span::styled(finding.habit.label().to_string(), Tone::Needs.bold(theme));
+            for spans in labeled("", Style::new(), &finding.says, Tone::Text)
                 .into_iter()
                 .enumerate()
+                .map(|(i, mut spans)| {
+                    if i == 0 {
+                        spans[0] = Span::styled(format!("{:<9}", says.content), says.style);
+                    }
+                    spans
+                })
             {
-                let lead = if i == 0 {
-                    Span::styled(
-                        format!(" {:<8} ", finding.habit.label()),
-                        Tone::Needs.bold(theme),
-                    )
-                } else {
-                    Span::raw(" ".repeat(10))
-                };
-                rows.push(Row {
-                    bg: Some(sunken),
-                    ..plain(vec![lead, Span::styled(line, Tone::Text.style(theme))])
-                });
+                decided.push((spans, Does::Nothing));
             }
             for place in &finding.places {
-                let at = format!("{}:{}", place.path, place.line);
-                let spans = kit::fit(
-                    vec![
-                        Span::raw(" ".repeat(10)),
-                        Span::styled("↗ ", Tone::Accent.style(theme)),
-                        Span::styled(at, Tone::Accent.bold(theme)),
-                        Span::styled(format!("   {}", place.code), Tone::Faint.style(theme)),
-                    ],
-                    cols,
-                    Style::new(),
-                );
-                rows.push(Row {
-                    bg: Some(sunken),
-                    does: Does::Open {
-                        path: place.path.clone(),
-                        line: place.line,
-                    },
-                    ..plain(spans)
-                });
+                let spans = vec![
+                    Span::raw(" ".repeat(9)),
+                    Span::styled("↗ ", Tone::Accent.style(theme)),
+                    Span::styled(
+                        format!("{}:{}", place.path, place.line),
+                        Tone::Accent.bold(theme),
+                    ),
+                    Span::styled(format!("   {}", place.code), Tone::Faint.style(theme)),
+                ];
+                let does = Does::Open {
+                    path: place.path.clone(),
+                    line: place.line,
+                };
+                decided.push((spans, does));
             }
         }
-        rows.push(plain(Vec::new()));
-        // The schema block before the hunks, outside in (schema.rs).
-        if !chapter.schema.is_empty() {
-            let made = crate::schema::added(story.chapters.iter().map(|c| c.schema.as_slice()));
-            for spans in super::schema::schema_rows(&chapter.schema, &made, cols, theme) {
-                rows.push(plain(spans));
+        let plainly = |lines: Vec<Vec<Span<'static>>>| {
+            lines
+                .into_iter()
+                .map(|line| (line, Does::Nothing))
+                .collect::<Vec<_>>()
+        };
+        let schema = super::schema::schema_rows(&chapter.schema, room, theme);
+        let schema_count = super::schema::schema_count(&chapter.schema, theme);
+        for (title, right, lines) in [
+            ("Claim · How · Why", Vec::new(), plainly(told)),
+            ("Decision", Vec::new(), decided),
+            ("Schema", schema_count, plainly(schema)),
+        ] {
+            if lines.is_empty() {
+                continue;
             }
+            let frame = kit::section_box(cols, title, Vec::new(), right, theme);
+            rows.push(plain(Vec::new()));
+            let edge = rows.len();
+            rows.push(edge_of(plain(frame.top.clone())));
+            for (line, does) in lines {
+                let at = rows.len();
+                let row = Row {
+                    frame: Some(1),
+                    does,
+                    ..plain(frame.row(line, 1))
+                };
+                rows.push(pinned(row, at, &[edge]));
+            }
+            rows.push(edge_of(plain(frame.bottom.clone())));
+        }
+        // The schema's references under a bar of their own, outside its
+        // box, since their figure draws boxes of its own.
+        let made = crate::schema::added(story.chapters.iter().map(|c| c.schema.as_slice()));
+        let references = super::schema::references_rows(&chapter.schema, &made, cols, theme);
+        if !references.is_empty() {
+            rows.push(plain(Vec::new()));
+            rows.push(plain(kit::header_bar(
+                cols,
+                vec![Span::styled("References", Tone::Text.bold(theme))],
+                Vec::new(),
+                theme,
+            )));
+            rows.extend(references.into_iter().map(plain));
         }
         let (removed, _, added, _) = self.palette();
         // Each file with its hunks, in the order hunks_of reads them; a
@@ -1688,186 +1871,271 @@ impl App {
         for path in story.whole_files_of(n) {
             shown.push((path, 1, Vec::new()));
         }
-        for (path, run, notes) in shown {
-            let entry = self.change.as_ref().and_then(|c| {
+        let entry_of = |path: &str, run: usize| {
+            self.change.as_ref().and_then(|c| {
                 c.entries
                     .iter()
                     .find(|e| e.path == path && self.run_of(e).is_none_or(|r| r == run))
+            })
+        };
+        if !shown.is_empty() {
+            // What is drawn under it: the files, and the lines of the
+            // hunks this chapter holds (a whole file's all of them), so a
+            // file split across chapters counts only its own lines here.
+            let counted_files = shown.len();
+            let (a, d) = shown.iter().fold((0, 0), |(a, d), (path, run, notes)| {
+                if notes.is_empty() {
+                    return entry_of(path, *run)
+                        .map_or((a, d), |e| (a + e.additions, d + e.deletions));
+                }
+                let text = files.get(*path).map(Vec::as_slice).unwrap_or(&[]);
+                let marks = notes
+                    .iter()
+                    .filter_map(|note| hunks.get(*path)?.iter().find(|h| h.id == note.id))
+                    .flat_map(|hunk| hunk_lines(text, hunk))
+                    .map(|(mark, ..)| mark);
+                marks.fold((a, d), |(a, d), mark| match mark {
+                    '+' => (a + 1, d),
+                    '-' => (a, d + 1),
+                    _ => (a, d),
+                })
             });
-            let status = match entry.map(|e| e.status) {
-                Some('A') => "new file",
-                Some('D') => "deleted",
-                Some('R') => "renamed",
-                _ => "",
-            };
-            let (a, d) = entry.map_or((0, 0), |e| (e.additions, e.deletions));
-            let left = vec![
-                Span::styled(path.to_string(), Tone::Text.bold(theme)),
-                Span::styled(format!("   +{a}"), Tone::Done.style(theme)),
-                Span::styled(format!(" -{d}"), Tone::Failed.style(theme)),
-            ];
-            let mut header = kit::fit(left, cols.saturating_sub(width(status) + 1), Style::new());
-            header.push(Span::raw(" "));
-            header.push(Span::styled(status, Tone::Dim.style(theme)));
-            rows.push(Row {
-                does: Does::File {
-                    path: path.to_string(),
-                    run,
-                },
-                ..plain(header)
-            });
-            let text = files.get(path).map(Vec::as_slice).unwrap_or(&[]);
-            for note in notes {
-                let Some(hunk) = hunks
-                    .get(path)
-                    .and_then(|list| list.iter().find(|h| h.id == note.id))
-                else {
-                    continue;
+            rows.push(plain(Vec::new()));
+            let bar = rows.len();
+            rows.push(plain(kit::header_bar(
+                cols,
+                vec![Span::styled("Files", Tone::Text.bold(theme))],
+                vec![
+                    Span::styled(counted(counted_files, "file"), Tone::Dim.style(theme)),
+                    Span::styled("  ·  ", Tone::Faint.style(theme)),
+                    Span::styled(format!("+{a}"), Tone::Done.style(theme)),
+                    Span::styled(format!(" −{d}"), Tone::Failed.style(theme)),
+                ],
+                theme,
+            )));
+            // The file's lines go between its border's sides, with no
+            // column between, as the Diff view draws them.
+            let frame = kit::section_box(cols, "", Vec::new(), Vec::new(), theme);
+            let inner = frame.inner(0);
+            for (k, (path, run, notes)) in shown.into_iter().enumerate() {
+                if k > 0 {
+                    let at = rows.len();
+                    rows.push(pinned(plain(Vec::new()), at, &[bar]));
+                }
+                let entry = entry_of(path, run);
+                let status = match entry.map(|e| e.status) {
+                    Some('A') => "new file",
+                    Some('D') => "deleted",
+                    Some('R') => "renamed",
+                    _ => "",
                 };
-                let target = |new: Option<usize>, old: Option<usize>| Does::Change {
-                    path: path.to_string(),
-                    run: hunk.run,
-                    hunk: hunk.id.clone(),
-                    new,
-                    old,
-                };
-                let mut over: Vec<Span<'static>> = Vec::new();
-                if !note.note.is_empty() {
-                    over.push(Span::styled(
-                        format!(" ‣ {}", note.note),
-                        Tone::Dim.style(theme),
-                    ));
-                }
-                if let Some((test_path, test)) = story.test_of(path, &note.id) {
-                    let line = if test.new_count == 0 {
-                        test.old_start
-                    } else {
-                        test.new_start
-                    };
-                    over.push(Span::styled(
-                        format!("   ↵ Go to its test: {test_path}:{line}"),
-                        Tone::Faint.style(theme),
-                    ));
-                }
-                if !over.is_empty() {
-                    // The hunk's first line on each side it has lines on,
-                    // which may be a line kept around the change.
-                    let new = (hunk.new_count > 0).then_some(hunk.new_start);
-                    let old = (hunk.old_count > 0).then_some(hunk.old_start);
-                    rows.push(Row {
-                        does: target(new, old),
-                        ..plain(kit::fit(over, cols, Style::new()))
-                    });
-                }
-                let lines = hunk_lines(text, hunk);
-                let colors = self
-                    .reader
-                    .colors
-                    .get(&hunk_key(path, &lines))
-                    .and_then(Option::as_ref);
-                // Side by side where the column has room, as the Diff view
-                // shows a change; one column, removed over added, where not.
-                let wide = self.opts.side_by_side && cols >= SIDE_BY_SIDE;
-                if wide {
-                    for (spans, new, old, _) in side_by_side(
-                        &lines,
-                        colors.map(Vec::as_slice),
-                        &[],
-                        cols,
-                        self.palette(),
-                        theme,
-                    ) {
-                        rows.push(Row {
-                            does: target(new, old),
-                            code: Some(true),
-                            ..plain(spans)
-                        });
-                    }
-                }
-                let narrow = lines.iter().enumerate().filter(|_| !wide);
-                for (i, (mark, line, old, new)) in narrow {
-                    let (mark, old, new) = (*mark, *old, *new);
-                    if mark == '\\' {
-                        rows.push(plain(vec![Span::styled(
-                            format!("      ⏎ {line}"),
-                            Tone::Faint.style(theme),
-                        )]));
-                        continue;
-                    }
-                    let number = match mark {
-                        '-' => old,
-                        _ => new,
-                    }
-                    .map_or(String::new(), |l| l.to_string());
-                    let bg = match mark {
-                        '+' => Some(added),
-                        '-' => Some(removed),
-                        _ => Some(Surface::Sunken.color(theme)),
-                    };
-                    let runs = colors
-                        .and_then(|c| c.get(i))
-                        .and_then(|(old_runs, new_runs)| {
-                            if mark == '-' {
-                                old_runs.as_ref()
-                            } else {
-                                new_runs.as_ref()
-                            }
-                        });
-                    let (text, text_colors) = with_colors(line, runs);
-                    // A long line goes on in rows of its own under it, so
-                    // a change near its end is read here too.
-                    let mut from = 0;
-                    for (k, piece) in pieces(&text, cols.saturating_sub(8))
-                        .into_iter()
-                        .enumerate()
-                    {
-                        let number = if k == 0 { number.as_str() } else { "" };
-                        let code =
-                            colored_spans(&piece, &text_colors, from, Tone::Text.style(theme));
-                        from += piece.len();
-                        rows.push(Row {
-                            bg,
-                            does: target(new, old),
-                            code: Some(false),
-                            ..plain(
-                                [
-                                    Span::styled(format!("{number:>5} "), Tone::Faint.style(theme)),
-                                    Span::styled(
-                                        format!("{} ", if k == 0 { mark } else { ' ' }),
-                                        match mark {
-                                            '+' => Tone::Done.style(theme),
-                                            '-' => Tone::Failed.style(theme),
-                                            _ => Tone::Faint.style(theme),
-                                        },
-                                    ),
-                                ]
-                                .into_iter()
-                                .chain(code)
-                                .collect(),
-                            )
-                        });
-                    }
-                }
-                // A new file the diff gives only the start of (one not
-                // yet tracked, cut for what is sent): the rest is the
-                // Diff view's to show, said rather than left out.
-                let more = a.saturating_sub(hunk.new_count);
-                if entry.is_some_and(|e| e.status == 'A') && hunk.old_count == 0 && more > 0 {
-                    rows.push(Row {
+                let (a, d) = entry.map_or((0, 0), |e| (e.additions, e.deletions));
+                let edge = rows.len();
+                rows.push(pinned(edge_of(plain(frame.top.clone())), edge, &[bar]));
+                let head = rows.len();
+                rows.push(pinned(
+                    Row {
                         does: Does::File {
                             path: path.to_string(),
-                            run: hunk.run,
+                            run,
                         },
-                        ..plain(vec![Span::styled(
-                            format!("      … {} more, shown in Diff", counted(more, "line")),
+                        frame: Some(0),
+                        ..plain(frame.row(
+                            kit::header_bar(
+                                inner,
+                                vec![
+                                    Span::styled(path.to_string(), Tone::Text.bold(theme)),
+                                    Span::styled(format!("   +{a}"), Tone::Done.style(theme)),
+                                    Span::styled(format!(" −{d}"), Tone::Failed.style(theme)),
+                                ],
+                                vec![Span::styled(status, Tone::Dim.style(theme))],
+                                theme,
+                            ),
+                            0,
+                        ))
+                    },
+                    head,
+                    &[bar, edge],
+                ));
+                let inside = |rows: &mut Vec<Row>, row: Row| {
+                    let at = rows.len();
+                    let spans = frame.row(row.spans.clone(), 0);
+                    let row = Row {
+                        spans,
+                        frame: Some(0),
+                        ..row
+                    };
+                    rows.push(pinned(row, at, &[bar, edge, head]));
+                };
+                let text = files.get(path).map(Vec::as_slice).unwrap_or(&[]);
+                for note in notes {
+                    let Some(hunk) = hunks
+                        .get(path)
+                        .and_then(|list| list.iter().find(|h| h.id == note.id))
+                    else {
+                        continue;
+                    };
+                    let target = |new: Option<usize>, old: Option<usize>| Does::Change {
+                        path: path.to_string(),
+                        run: hunk.run,
+                        hunk: hunk.id.clone(),
+                        new,
+                        old,
+                    };
+                    let mut over: Vec<Span<'static>> = Vec::new();
+                    if !note.note.is_empty() {
+                        over.push(Span::styled(
+                            format!(" ‣ {}", note.note),
+                            Tone::Dim.style(theme),
+                        ));
+                    }
+                    if let Some((test_path, test)) = story.test_of(path, &note.id) {
+                        let line = if test.new_count == 0 {
+                            test.old_start
+                        } else {
+                            test.new_start
+                        };
+                        over.push(Span::styled(
+                            format!("   ↵ Go to its test: {test_path}:{line}"),
                             Tone::Faint.style(theme),
-                        )])
-                    });
+                        ));
+                    }
+                    if !over.is_empty() {
+                        // The hunk's first line on each side it has lines on,
+                        // which may be a line kept around the change.
+                        let new = (hunk.new_count > 0).then_some(hunk.new_start);
+                        let old = (hunk.old_count > 0).then_some(hunk.old_start);
+                        inside(
+                            &mut rows,
+                            Row {
+                                does: target(new, old),
+                                ..plain(over)
+                            },
+                        );
+                    }
+                    let lines = hunk_lines(text, hunk);
+                    let colors = self
+                        .reader
+                        .colors
+                        .get(&hunk_key(path, &lines))
+                        .and_then(Option::as_ref);
+                    // Side by side where the column has room, laid out
+                    // between the border's sides, as the Diff view shows
+                    // a change; one column, removed over added, where not.
+                    let wide = self.opts.side_by_side && cols >= SIDE_BY_SIDE;
+                    if wide {
+                        for (spans, new, old, _) in side_by_side(
+                            &lines,
+                            colors.map(Vec::as_slice),
+                            &[],
+                            inner,
+                            self.palette(),
+                            theme,
+                        ) {
+                            inside(
+                                &mut rows,
+                                Row {
+                                    does: target(new, old),
+                                    code: Some(true),
+                                    ..plain(spans)
+                                },
+                            );
+                        }
+                    }
+                    let narrow = lines.iter().enumerate().filter(|_| !wide);
+                    for (i, (mark, line, old, new)) in narrow {
+                        let (mark, old, new) = (*mark, *old, *new);
+                        if mark == '\\' {
+                            inside(
+                                &mut rows,
+                                plain(vec![Span::styled(
+                                    format!("      ⏎ {line}"),
+                                    Tone::Faint.style(theme),
+                                )]),
+                            );
+                            continue;
+                        }
+                        let number = match mark {
+                            '-' => old,
+                            _ => new,
+                        }
+                        .map_or(String::new(), |l| l.to_string());
+                        let bg = match mark {
+                            '+' => Some(added),
+                            '-' => Some(removed),
+                            _ => Some(Surface::Sunken.color(theme)),
+                        };
+                        let runs =
+                            colors
+                                .and_then(|c| c.get(i))
+                                .and_then(|(old_runs, new_runs)| {
+                                    if mark == '-' {
+                                        old_runs.as_ref()
+                                    } else {
+                                        new_runs.as_ref()
+                                    }
+                                });
+                        let (text, text_colors) = with_colors(line, runs);
+                        // A long line goes on in rows of its own under it,
+                        // so a change near its end is read here too.
+                        let mut from = 0;
+                        for (k, piece) in pieces(&text, inner.saturating_sub(8))
+                            .into_iter()
+                            .enumerate()
+                        {
+                            let number = if k == 0 { number.as_str() } else { "" };
+                            let code =
+                                colored_spans(&piece, &text_colors, from, Tone::Text.style(theme));
+                            from += piece.len();
+                            let lead = [
+                                Span::styled(format!("{number:>5} "), Tone::Faint.style(theme)),
+                                Span::styled(
+                                    format!("{} ", if k == 0 { mark } else { ' ' }),
+                                    match mark {
+                                        '+' => Tone::Done.style(theme),
+                                        '-' => Tone::Failed.style(theme),
+                                        _ => Tone::Faint.style(theme),
+                                    },
+                                ),
+                            ];
+                            inside(
+                                &mut rows,
+                                Row {
+                                    bg,
+                                    does: target(new, old),
+                                    code: Some(false),
+                                    ..plain(lead.into_iter().chain(code).collect())
+                                },
+                            );
+                        }
+                    }
+                    // A new file the diff gives only the start of (one not
+                    // yet tracked, cut for what is sent): the rest is the
+                    // Diff view's to show, said rather than left out.
+                    let more = a.saturating_sub(hunk.new_count);
+                    if entry.is_some_and(|e| e.status == 'A') && hunk.old_count == 0 && more > 0 {
+                        inside(
+                            &mut rows,
+                            Row {
+                                does: Does::File {
+                                    path: path.to_string(),
+                                    run: hunk.run,
+                                },
+                                ..plain(vec![Span::styled(
+                                    format!(
+                                        "      … {} more, shown in Diff",
+                                        counted(more, "line")
+                                    ),
+                                    Tone::Faint.style(theme),
+                                )])
+                            },
+                        );
+                    }
                 }
+                let at = rows.len();
+                rows.push(pinned(edge_of(plain(frame.bottom.clone())), at, &[bar]));
             }
-            rows.push(plain(Vec::new()));
         }
-        rows.push(plain(vec![kit::rule(cols, theme)]));
         rows.push(plain(Vec::new()));
         rows
     }
@@ -2006,7 +2274,7 @@ impl App {
             .iter()
             .skip(from.min(cur))
             .take(from.abs_diff(cur) + 1)
-            .map(|r| r.text().trim_end().to_string())
+            .filter_map(Row::copied)
             .collect();
         let n = text.len();
         self.clip(&text.join("\n"));
@@ -2222,6 +2490,7 @@ impl App {
         r.cur = r
             .cur
             .clamp(r.top, (r.top + h.max(1) - 1).min(n.saturating_sub(1)));
+        self.clear_of_pins();
         self.follow();
     }
 
@@ -2270,8 +2539,14 @@ impl App {
     /// A click on the column's row `row` from its top, at screen column
     /// `x`: the cursor there.
     pub(super) fn click_reading_row(&mut self, row: usize, x: u16) {
-        let n = self.column(self.column_cols()).len();
-        let at = (self.reader.top + row).min(n.saturating_sub(1));
+        let top = self.reader.top;
+        let rows = self.column(self.column_cols());
+        // A pinned row is the row it shows, not the one under it.
+        let at = stuck(rows, top)
+            .get(row)
+            .copied()
+            .unwrap_or(top + row)
+            .min(rows.len().saturating_sub(1));
         self.reader.cur = at;
         self.reader.col = usize::from(x.saturating_sub(self.column_rect().x + 1));
         self.follow();
@@ -2453,13 +2728,20 @@ impl App {
         let h = rect.height as usize;
         let all = self.column(cols);
         let total = all.len();
-        let shown: Vec<Row> = all.iter().skip(top).take(h).cloned().collect();
-        for (k, row) in shown.iter().enumerate() {
-            let i = top + k;
+        // The rows pinned at the top take its first lines, over the rows
+        // scrolled under them.
+        let stuck = stuck(all, top);
+        let shown: Vec<(usize, Row)> = (0..h)
+            .map(|k| stuck.get(k).copied().unwrap_or(top + k))
+            .filter_map(|i| Some((i, all.get(i)?.clone())))
+            .collect();
+        for (k, (i, row)) in shown.into_iter().enumerate() {
             let y = rect.y + k as u16;
             let line = Rect::new(x0, y, cols as u16, 1);
             if let Some(bg) = row.bg {
-                buf.set_style(line, Style::new().bg(bg));
+                // Between the sides of the file's border.
+                let inside = Rect::new(x0 + 1, y, (cols as u16).saturating_sub(2), 1);
+                buf.set_style(inside, Style::new().bg(bg));
             }
             let selected = self
                 .reader
@@ -2469,16 +2751,37 @@ impl App {
                 let col = (self.reader.col as u16).min((cols as u16).saturating_sub(1));
                 self.reader.cursor_at = Some((x0 + col, y));
             }
-            if i == cur || selected {
-                buf.set_style(line, Style::new().bg(Surface::Chosen.color(theme)));
+            let highlight = if i == cur || selected {
+                Some(Surface::Chosen.color(theme))
             } else if self.lit == Some(Hit::Line(i)) {
-                buf.set_style(line, Style::new().bg(Surface::Raised.color(theme)));
+                Some(Surface::Raised.color(theme))
+            } else {
+                None
+            };
+            if let Some(bg) = highlight {
+                buf.set_style(line, Style::new().bg(bg));
             }
             put_line(buf, x0, y, cols as u16, &Spans::from(row.spans.clone()));
+            // A header bar's surface takes the highlight too, where a
+            // change's own colors stay.
+            if let Some(bg) = highlight {
+                let bar = Surface::Panel.color(theme);
+                for x in line.left()..line.right() {
+                    if buf[(x, y)].bg == bar {
+                        buf[(x, y)].set_bg(bg);
+                    }
+                }
+            }
             if row.does != Does::Nothing {
                 self.hits.push((Hit::Line(i), line));
             }
-            self.spot(Pane::Wide, line, x0, i as i64, false);
+            // What a drag of the mouse copies: a box's lines without its
+            // sides, and none of its edges.
+            if !row.edge {
+                let pad = row.frame.map_or(0, |p| 1 + p) as u16;
+                let text = Rect::new(x0 + pad, y, line.width.saturating_sub(2 * pad), 1);
+                self.spot(Pane::Wide, text, x0 + pad, i as i64, false);
+            }
         }
         if kit::has_scrollbar(total, h) {
             kit::draw_scrollbar(

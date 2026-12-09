@@ -7155,24 +7155,30 @@ mod tests {
         let mut app = story_app();
         assert!(app.on_story(), "the Story view the first time");
         retell(&mut app, |s| s.from_plan = Some(true));
-        // At 120 columns the plan is too wide for one row: numbered.
+        // At 120 columns the plan is too wide for one row: numbered, in
+        // a box with its count on the top edge.
         let shown = screen(&mut app);
-        let plan = line_with(&shown, "THE PLAN");
-        assert!(shown[plan + 1].contains("1  Wire the page"), "{shown:#?}");
+        let plan = line_with(&shown, "╭─ The plan ─");
+        assert!(shown[plan].contains("4 chapters, outside in"), "{shown:#?}");
+        assert!(shown[plan + 1].contains("│ 1  Wire the page"), "{shown:#?}");
         app.resize(160, 48);
         let shown = screen(&mut app);
         let row = |text: &str| line_with(&shown, text);
         assert!(shown[row("Signups map")].contains("Signups map"));
+        let size = row("6 files  +18");
+        assert_eq!(size, row("Signups map"), "the count on the title's bar");
         assert!(
-            shown[row("6 files +")].contains("1 generated file left out"),
+            shown[size + 1].contains("1 generated file left out"),
             "{shown:#?}"
         );
-        assert!(row("PROBLEM") < row("FOR YOU"));
+        assert!(row("╭─ Problem ─") < row("For you"));
         assert!(shown[row("╭─ Before")].contains("╭─ After"));
-        assert!(shown[row("Example  no signups")].contains("src/count.test.rs › counts"));
+        assert!(shown[row("╭─ Example · no signups")].contains("src/count.test.rs › counts"));
         // The plan: you, then the page, counting and the store in a row,
         // the topics under the page's next column.
-        let plan = row("THE PLAN");
+        // A figure holds boxes, so its title is a bar, not a box.
+        let plan = row(" The plan ");
+        assert!(!shown[plan].contains("╭"), "{shown:#?}");
         let top = plan
             + 1
             + shown[plan + 1..]
@@ -7190,7 +7196,7 @@ mod tests {
                 .any(|l| l.contains("Draw the topics")),
             "the topics under the top row: {shown:#?}"
         );
-        assert!(row("Why") > plan);
+        assert!(row("╭─ Decision ─") > plan);
         assert!(shown[row("Instead  of a chart")].contains("since ZIPs are places"));
         let told = story::said_at(TOLD_AT);
         assert!(
@@ -7250,6 +7256,148 @@ mod tests {
         assert_eq!(sum, story.total);
         assert_eq!(story.total.files, 6);
         assert_eq!(story.left.files, 1);
+    }
+
+    /// The story app with a schema in chapter 2, its table the counting
+    /// function's.
+    fn schema_app() -> App {
+        let answer = STORY_ANSWER.replace(
+            r#""note": "The count."}]}"#,
+            r#""note": "The count."}], "schema": [
+              {"name": "count_signups", "change": "added", "hunks": ["src/count.rs#1"], "columns": [
+                {"name": "store_outline", "change": "added", "type": "usize", "why": ""}]}]}"#,
+        );
+        story_app_told(opts(), &answer)
+    }
+
+    /// The column's lines of chapter `n`, from its heading to the next's.
+    fn chapter_lines(app: &mut App, n: usize) -> Vec<String> {
+        app.go_to_section(n);
+        let from = app.reader.cur;
+        app.go_to_section(n + 1);
+        let to = app.reader.cur;
+        app.column_lines()[from..to].to_vec()
+    }
+
+    #[test]
+    fn a_chapter_with_a_schema_draws_its_box_counted_on_its_top_edge_a_blank_row_apart() {
+        let mut app = schema_app();
+        let lines = chapter_lines(&mut app, 2);
+        let at = |text: &str| line_with(&lines, text);
+        let schema = at("─ Schema ─");
+        assert!(lines[schema].starts_with("╭─ Schema "), "{lines:#?}");
+        assert!(
+            lines[schema].contains("1 table changed  ·  1 column with no reason given ─╮"),
+            "{}",
+            lines[schema]
+        );
+        // Its claim in a box over it, a blank row between them.
+        let claim = at("─ Claim · How · Why ─");
+        assert!(lines[claim + 1].contains("Signups are counted by ZIP."));
+        assert!(lines[schema - 2].starts_with("╰"), "{lines:#?}");
+        assert!(lines[schema - 1].trim().is_empty(), "{lines:#?}");
+        // Its tables inside; Vim reads the sides as spaces, so a line ends
+        // on its last word.
+        let table = at("count_signups");
+        assert!(lines[table].starts_with("   ") && lines[table].ends_with("added"));
+        // No box inside another: one top edge open at a time.
+        for line in lines.iter().filter(|l| l.starts_with('│')) {
+            assert!(!line[3..].contains('╭'), "a box in a box: {lines:#?}");
+        }
+    }
+
+    #[test]
+    fn a_chapter_with_no_notes_or_schema_draws_no_box_for_them() {
+        let mut app = story_app();
+        let two = chapter_lines(&mut app, 2).join("\n");
+        assert!(two.contains("Claim · How · Why"), "{two}");
+        assert!(!two.contains("Decision"), "{two}");
+        assert!(!two.contains("Schema"), "{two}");
+        let one = chapter_lines(&mut app, 1).join("\n");
+        assert!(one.contains("Decision"), "{one}");
+    }
+
+    #[test]
+    fn lines_copied_from_a_box_leave_its_sides_out_and_a_click_on_a_pinned_row_takes_it() {
+        let mut app = story_app();
+        enter(&mut app);
+        let lines = app.column_lines();
+        let claim = line_with(&lines, "Signups are counted by ZIP.");
+        app.reader.cur = claim;
+        press(&mut app, "kvjy");
+        assert_eq!(
+            clipboard(&mut app),
+            "Claim · How · Why\nSignups are counted by ZIP."
+        );
+        // Scrolled into a file, a click on the pinned Files bar takes the
+        // bar, not the line under it.
+        let line = line_with(&lines, "pub fn count_signups");
+        app.reader.top = line;
+        app.reader.cur = line + 3;
+        screen(&mut app);
+        app.click_reading_row(0, 0);
+        assert!(app.column_lines()[app.reader.cur].contains("Files"));
+    }
+
+    #[test]
+    fn a_drag_across_a_box_copies_its_line_without_the_sides() {
+        let mut app = story_app();
+        let shown = screen(&mut app);
+        let (x, y) = place_of(&shown, "Today, the event page");
+        // From its first word to past the box's right side.
+        mouse(&mut app, DOWN, x, y);
+        mouse(&mut app, DRAG, x + 100, y);
+        draw(&mut app);
+        mouse(&mut app, UP, x + 100, y);
+        assert_eq!(
+            clipboard(&mut app),
+            "Today, the event page lists signups as a table."
+        );
+    }
+
+    #[test]
+    fn a_scrolled_box_keeps_its_top_edge_and_the_files_their_bar_and_header() {
+        let mut app = schema_app();
+        enter(&mut app);
+        let lines = app.column_lines();
+        let top = app.column_rect().y as usize;
+        // Into the Schema box, past its top edge.
+        let edge = line_with(&lines, "─ Schema ─");
+        app.reader.top = edge + 1;
+        app.reader.cur = edge + 2;
+        let shown = screen(&mut app);
+        assert!(shown[top].contains("╭─ Schema "), "{shown:#?}");
+        // Into a file's lines, past the Files bar and the file's header.
+        let line = line_with(&lines, "pub fn count_signups");
+        app.reader.top = line;
+        app.reader.cur = line + 3;
+        let shown = screen(&mut app);
+        assert!(shown[top].contains("Files") && shown[top].contains("1 file"));
+        assert!(shown[top + 1].contains("╭──"), "{shown:#?}");
+        assert!(shown[top + 2].contains("src/count.rs"), "{shown:#?}");
+        // At the file's last line its edge and header let go, the bar
+        // alone staying, rather than an edge over the bottom edge.
+        let last = line_with(&lines, "pub fn count_signups") + 3;
+        assert!(lines[last + 1].contains("╰"), "{lines:#?}");
+        app.reader.top = last;
+        app.reader.cur = last;
+        let shown = screen(&mut app);
+        assert!(shown[top].contains("Files"), "{shown:#?}");
+        assert!(shown[top + 1].contains("4 + }"), "{shown:#?}");
+        assert!(shown[top + 2].contains("╰"), "{shown:#?}");
+        // Two rows before it, the same: the header never goes alone.
+        app.reader.top = last - 2;
+        app.reader.cur = last;
+        let shown = screen(&mut app);
+        assert!(shown[top].contains("Files"), "{shown:#?}");
+        assert!(!shown[top + 1].contains("╭"), "{shown:#?}");
+        app.reader.top = line;
+        app.reader.cur = line + 3;
+        screen(&mut app);
+        // The cursor moved up under them takes the column back.
+        app.reader.cur = line;
+        screen(&mut app);
+        assert!(app.reader.top < line, "{}", app.reader.top);
     }
 
     #[test]

@@ -237,9 +237,9 @@ fn the_story_column_moves_by_vim_with_a_cursor_that_has_a_column() {
     // / finds a word further down the column.
     let want = lines
         .iter()
-        .position(|l| l.contains("THE PLAN"))
+        .position(|l| l.contains("Decision"))
         .expect("the plan");
-    press(&mut app, "gg/THE PLAN");
+    press(&mut app, "gg/Decision");
     enter(&mut app);
     assert_eq!(app.reader.cur, want);
     assert!(super::tests::screen(&mut app).len() > 1);

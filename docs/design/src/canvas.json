@@ -852,6 +852,30 @@
     "DiffCouldBeCut.dc.html": {
       "title": "214. Could be cut in the column: the hunks the look for habits calls unneeded and matched whole, after Also changed (last before Tests with none), each under its file with the look's reason as its note; a hunk matched in part or more than once stays in its chapter, a test in Tests, and nothing is changed",
       "page": "design"
+    },
+    "DiffSectionsBars.dc.html": {
+      "title": "215. A chapter's parts set apart as GitHub sets a PR's apart (recommended): each section a header bar the column's width on the raised surface, its title bold at the left and its count at the right; Decided, Instead and Watch as Markdown alerts, a bar at the left in each one's tone with its icon and title; a rounded border only round a container, here the schema's tables; a blank row between sections; the heading row, claim, How and Why as today",
+      "page": "design"
+    },
+    "DiffSectionsPinned.dc.html": {
+      "title": "216. The same chapter scrolled into its files: the Files bar pinned to the column's top while its section scrolls, and the file being read keeping its header under it inside its container, as GitHub keeps a file's header; each file's hunks in a rounded border, a blank row between files",
+      "page": "design"
+    },
+    "DiffSectionsBoxed.dc.html": {
+      "title": "217. Every section in a full box: the chapter's heading a bar on the raised surface with the strip under it, the claim, How and Why in a box of their own, Decided, Instead and Watch as today's labeled lines in the next, then the schema, each title on its box's top edge and its count at the edge's right, the boxes a blank row apart",
+      "page": "design"
+    },
+    "DiffSectionsBoxedFiles.dc.html": {
+      "title": "218. The comparison scrolled into its files: the Files box's top edge pinned to the column's top with its title and count, its sides down the column, and each file a box nested inside it, the file being read keeping its header under the Files edge",
+      "page": "design"
+    },
+    "DiffSectionsMixed.dc.html": {
+      "title": "219. The chosen mix, scrolled to where the schema ends and the files begin: Decided, Instead and Watch and the schema each in a full box as board 217 draws them, the box's top edge pinned while it scrolls; the files under a header bar as board 216 draws them, each file's hunks in a rounded border of their own, so no box holds another",
+      "page": "design"
+    },
+    "DiffCaseBoxed.dc.html": {
+      "title": "220. The case set apart as a chapter is: its title a header bar with the whole change counted at the right; Problem, Example (its test at the edge's right) and Decision (Why, Instead and Watch) each in a full box; For you and the plan's figure, which draw boxes of their own, under a header bar instead, so no box holds another; a plan with no flow a numbered list in a box titled The plan; the parts a blank row apart, each drawn only when it has something in it",
+      "page": "design"
     }
   }
 }

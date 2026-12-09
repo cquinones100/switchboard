@@ -1,5 +1,7 @@
-//! A chapter's schema block in the Story view, as boards 208 to 210 draw
-//! it, before the chapter's hunks: a table per entity, headed with its
+//! A chapter's Schema box in the Story view, as boards 208 to 210 draw
+//! its tables and boards 217 and 219 its box (the box itself is
+//! reading.rs's, its count on the top edge from `schema_count`), before
+//! the chapter's files: a table per entity, headed with its
 //! name and whether the change adds, changes or drops it, each column with
 //! its type, constraints and why (added green, dropped red, what no hunk
 //! states "not shown", a column with no reason "no reason given" in the
@@ -58,49 +60,46 @@ fn padded(text: &str, w: usize) -> String {
     format!("{out}…{}", " ".repeat(w.saturating_sub(width(&out) + 1)))
 }
 
-/// The schema block of a chapter `cols` wide: its tables, then its
-/// references. `added` names the tables some chapter's schema adds.
-pub(super) fn schema_rows(
-    entities: &[Entity],
-    added: &HashSet<String>,
-    cols: usize,
-    theme: &Theme,
-) -> Vec<Vec<Span<'static>>> {
-    let mut rows: Vec<Vec<Span<'static>>> = Vec::new();
-    if entities.is_empty() {
-        return rows;
-    }
+/// What the Schema box's top edge counts (boards 217 and 219): the tables
+/// the chapter changes, and the columns it gives no reason for in the
+/// needs-you tone.
+pub(super) fn schema_count(entities: &[Entity], theme: &Theme) -> Vec<Span<'static>> {
+    let tables = super::reading::counted(entities.len(), "table");
+    let mut out = vec![Span::styled(
+        format!("{tables} changed"),
+        Tone::Dim.style(theme),
+    )];
     let no_reason = entities
         .iter()
         .flat_map(|e| &e.columns)
         .filter(|c| c.why.is_empty())
         .count();
-    let mut head = vec![
-        Span::raw(" "),
-        Span::styled("SCHEMA", Tone::Dim.bold(theme)),
-    ];
     if no_reason > 0 {
-        let said = format!(
-            "{no_reason} column{} with {NO_REASON}",
-            if no_reason == 1 { "" } else { "s" }
-        );
-        let used = kit::spans_width(&head);
-        head.push(Span::raw(
-            " ".repeat(cols.saturating_sub(used + width(&said)).max(1)),
+        let columns = super::reading::counted(no_reason, "column");
+        out.push(Span::styled("  ·  ", Tone::Faint.style(theme)));
+        out.push(Span::styled(
+            format!("{columns} with {NO_REASON}"),
+            Tone::Needs.style(theme),
         ));
-        head.push(Span::styled(said, Tone::Needs.style(theme)));
     }
-    rows.push(kit::fit(head, cols, Style::new()));
-    rows.push(Vec::new());
+    out
+}
+
+/// The Schema box's lines in a chapter, `cols` wide: its tables. The
+/// references go under it (`references_rows`), outside the box, since
+/// their figure draws boxes of its own.
+pub(super) fn schema_rows(
+    entities: &[Entity],
+    cols: usize,
+    theme: &Theme,
+) -> Vec<Vec<Span<'static>>> {
+    let mut rows: Vec<Vec<Span<'static>>> = Vec::new();
     for e in entities {
         rows.extend(table_rows(e, cols, theme));
         rows.push(Vec::new());
     }
-    if entities.iter().any(|e| !e.references.is_empty()) {
-        rows.push(kit::label("References", Tone::Dim, None, cols, theme));
-        rows.push(Vec::new());
-        rows.extend(references_rows(entities, added, cols, theme));
-        rows.push(Vec::new());
+    while rows.last().is_some_and(Vec::is_empty) {
+        rows.pop();
     }
     rows
 }
@@ -297,14 +296,19 @@ fn table_rows(e: &Entity, cols: usize, theme: &Theme) -> Vec<Vec<Span<'static>>>
     rows
 }
 
-/// The references: the figure where they lay out and fit, else a list; a
-/// reference to a table no hunk shows listed under the figure.
-fn references_rows(
+/// The references, `cols` wide, none where no entity has any: the figure
+/// where they lay out and fit, else a list; a reference to a table no hunk
+/// shows listed under the figure. `added` names the tables some chapter's
+/// schema adds.
+pub(super) fn references_rows(
     entities: &[Entity],
     added: &HashSet<String>,
     cols: usize,
     theme: &Theme,
 ) -> Vec<Vec<Span<'static>>> {
+    if entities.iter().all(|e| e.references.is_empty()) {
+        return Vec::new();
+    }
     // A reference as a line of the list, wrapped rather than cut.
     let line = |from: &str, r: &schema::Reference| -> Vec<Vec<Span<'static>>> {
         let tone = if r.removed { Tone::Failed } else { Tone::Text };
@@ -506,6 +510,18 @@ mod tests {
     use super::*;
     use crate::schema::{Column, Index, Reference};
 
+    /// The Schema box's lines and the references under it.
+    fn both(
+        entities: &[Entity],
+        added: &HashSet<String>,
+        cols: usize,
+        theme: &Theme,
+    ) -> Vec<Vec<Span<'static>>> {
+        let mut rows = schema_rows(entities, cols, theme);
+        rows.extend(references_rows(entities, added, cols, theme));
+        rows
+    }
+
     fn text(rows: &[Vec<Span<'static>>]) -> Vec<String> {
         rows.iter()
             .map(|r| r.iter().map(|s| s.content.as_ref()).collect::<String>())
@@ -572,10 +588,21 @@ mod tests {
         let mut entities = check_ins();
         entities[0].name = "customer_billing_preferences_for_events".into();
         let added = schema::added([entities.as_slice()]);
-        let rows = text(&schema_rows(&entities, &added, 160, &Theme::DARK));
+        let rows = text(&both(&entities, &added, 160, &Theme::DARK));
         let heads = rows.iter().find(|r| r.contains("TYPE")).unwrap();
         let event = rows.iter().find(|r| r.contains("+ event_id")).unwrap();
         assert_eq!(heads.find("TYPE"), event.find("bigint"), "{heads}\n{event}");
+    }
+
+    #[test]
+    fn the_references_figure_is_left_out_of_the_schema_box() {
+        let entities = check_ins();
+        let added = schema::added([entities.as_slice()]);
+        let tables = text(&schema_rows(&entities, 160, &Theme::DARK)).join("\n");
+        assert!(!tables.contains('╭') && !tables.contains("▶"), "{tables}");
+        let references = text(&references_rows(&entities, &added, 160, &Theme::DARK)).join("\n");
+        assert!(references.contains("▶"), "{references}");
+        assert!(references_rows(&[], &added, 160, &Theme::DARK).is_empty());
     }
 
     #[test]
@@ -583,7 +610,7 @@ mod tests {
         let mut entities = check_ins();
         entities[0].columns[0].kind = Some("timestamp with time zone".into());
         let added = schema::added([entities.as_slice()]);
-        let all = text(&schema_rows(&entities, &added, 160, &Theme::DARK)).join("\n");
+        let all = text(&both(&entities, &added, 160, &Theme::DARK)).join("\n");
         assert!(all.contains("timestamp with time zone"), "{all}");
     }
 
@@ -591,9 +618,10 @@ mod tests {
     fn a_wide_column_draws_four_columns_and_the_figure() {
         let entities = check_ins();
         let added = schema::added([entities.as_slice()]);
-        let rows = text(&schema_rows(&entities, &added, 160, &Theme::DARK));
+        let rows = text(&both(&entities, &added, 160, &Theme::DARK));
         let all = rows.join("\n");
-        assert!(all.contains("1 column with no reason given"), "{all}");
+        let count = text(&[schema_count(&entities, &Theme::DARK)]).join("");
+        assert_eq!(count, "2 tables changed  ·  1 column with no reason given");
         let row = rows.iter().find(|r| r.contains("checked_in_by")).unwrap();
         assert!(row.contains(NOT_SHOWN) && row.contains(NO_REASON), "{row}");
         let event = rows.iter().find(|r| r.contains("+ event_id")).unwrap();
@@ -613,7 +641,7 @@ mod tests {
     fn a_narrow_column_wraps_each_why_under_its_row_and_lists_the_references() {
         let entities = check_ins();
         let added = schema::added([entities.as_slice()]);
-        let rows = text(&schema_rows(&entities, &added, 50, &Theme::DARK));
+        let rows = text(&both(&entities, &added, 50, &Theme::DARK));
         let all = rows.join("\n");
         let at = rows.iter().position(|r| r.contains("+ event_id")).unwrap();
         assert!(!rows[at].contains("which"), "{}", rows[at]);
@@ -634,7 +662,7 @@ mod tests {
             hunks: vec!["db/m.sql#1".into()],
             ..Default::default()
         }];
-        let rows = text(&schema_rows(&entities, &HashSet::new(), 120, &Theme::DARK));
+        let rows = text(&both(&entities, &HashSet::new(), 120, &Theme::DARK));
         let all = rows.join("\n");
         assert!(
             all.contains("legacy_rsvps") && all.contains("dropped whole"),
