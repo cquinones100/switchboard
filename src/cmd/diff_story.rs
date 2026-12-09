@@ -7,7 +7,9 @@
 //! against its PR's base, `git::read_change`), takes its key as M-d and the
 //! story told ahead do (`story::key_of`) and prints the story kept under it
 //! in the cache's `diff-story/`, as `yS` in the diff copies it
-//! (`story::markdown`), placed against that committed change
+//! (`story::markdown`, under its title when the story was told, from its
+//! `.model` file, and when this command read the change), placed against
+//! that committed change
 //! (`place::place`), and `--html` draws it as M-d's Story view: what isn't
 //! committed yet is in neither, so nothing of it leaves the computer
 //! through them. It only reads: the base is the one M-d kept for the
@@ -148,12 +150,16 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
         return Ok(Found::NoBase);
     };
     let change = &git::read_change(&facts.top, &base).map_err(|e| e.to_string())?;
+    // This read's time and commit, which the Markdown says under its title
+    // and the page in its case line, with the story's own.
+    let read = git::Read::of(change);
     let (key, paths) = story::key_of(change);
     let file = tell::story_dir().join(format!("{key}.txt"));
     let (_, files, hunks) = story::told_of(change);
     let told = util::read_text(&file).and_then(|text| {
         let mut told = story::parse(&text, &paths, &files, &hunks).ok()?;
         story::check_example(&mut told, &files, &hunks);
+        tell::kept_with(&file).onto(&mut told);
         Some(told)
     });
     let text = match html {
@@ -162,7 +168,7 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
             let title = told.case.title.clone();
             app::story_page(page_options(), cols, change.clone(), told, &title)
         }),
-        None => told.map(|told| story::markdown(&place::place(&told, change))),
+        None => told.map(|told| story::markdown(&place::place(&told, change), &read)),
     };
     Ok(Found::Change { file, story: text })
 }

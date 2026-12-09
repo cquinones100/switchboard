@@ -689,12 +689,52 @@ fn diff_story_prints_the_story_kept_for_the_branch_and_says_when_there_is_none()
         "{story}"
     );
     assert!(story.contains("## 2. Follow it"), "{story}");
+    // Under the title, when the story was told and at which commit, then
+    // when this read was and at which.
+    let head = String::from_utf8(
+        Command::new("git")
+            .args([
+                "-C",
+                &work.to_string_lossy(),
+                "rev-parse",
+                "--short=7",
+                "HEAD",
+            ])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    let provenance = story.lines().nth(2).unwrap_or("");
+    assert!(
+        provenance.starts_with("Told by ")
+            && provenance.contains(&format!(" on {head}. Read at "))
+            && provenance.ends_with(&format!(" on {head}.")),
+        "{story}"
+    );
+    // Its read line aside, which says when each was read.
+    let without_read = |story: &str| -> String {
+        story
+            .lines()
+            .filter(|l| !l.contains("Read at "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
 
     // A file changed since the last commit stays out: the story is
     // placed against the committed change it was told of.
     std::fs::write(work.join("src/c.js"), "export const c = 1;\n").unwrap();
     let with_new = text(&run(&["diff-story"]));
-    assert_eq!(with_new, story, "{with_new}");
+    assert_eq!(without_read(&with_new), without_read(&story), "{with_new}");
+
+    // The page says both in its case line, as it draws no footer.
+    let page = text(&run(&["diff-story", "--html"]));
+    assert!(
+        page.contains(&format!(" on {head}. Read at ")) && page.contains("Told by "),
+        "{page}"
+    );
 
     let file = run(&["diff-story", "--path"]);
     assert!(file.status.success(), "{file:?}");

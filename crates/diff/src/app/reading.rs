@@ -1461,12 +1461,20 @@ impl App {
             Some(false) => "From the commits and the diff. ",
             None => "",
         };
-        let model = if story.model.is_empty() {
-            String::new()
-        } else {
-            format!("Told by {}. ", story::model_name(&story.model))
-        };
-        for line in wrap(format!("{from}{model}").trim_end(), cols) {
+        // Who told it, when and at which commit: "the same change" when
+        // that isn't the one the diff was read at, as board 211 says it.
+        let read = self.read.as_ref();
+        let mut told = story::told_line(story, read.map_or("", |r| r.commit.as_str()));
+        // A page draws no footer: when the change was read goes here.
+        if self.page
+            && let Some(read) = read
+        {
+            if told.ends_with("same change") {
+                told.push('.');
+            }
+            told = format!("{told} {}", story::read_line(read));
+        }
+        for line in wrap(format!("{from}{told}").trim(), cols) {
             if !line.is_empty() {
                 rows.push(plain(vec![Span::styled(line, Tone::Faint.style(theme))]));
             }

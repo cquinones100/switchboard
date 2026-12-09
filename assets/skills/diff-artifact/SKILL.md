@@ -19,7 +19,7 @@ Make one page of the tab's change: the story `M-d` tells of it, page by page, wi
 
 ## 1. Read the story
 
-Run `switchboard diff-story` in the tab (no directory: it reads the pane's, as `M-d` does). It prints the story as Markdown, from what the diff kept. When it prints "No story told for this change yet" or that `M-d` tells no story, say so in a line, tell the user to open `M-d` (and, for the second, turn the settings it names on) and come back, and stop: never tell a story of your own, and never write a page from the diff alone.
+Run `switchboard diff-story` in the tab (no directory: it reads the pane's, as `M-d` does). It prints the story as Markdown, from what the diff kept: under its title, a line saying when the story was told, by which model and at which commit (where one is kept), and when the command read the change and at which commit, "the same change" after the story's commit when it was told at another commit than the one read, which is no warning (the story still tells this change). The page says the same in the case's last line. When it prints "No story told for this change yet" or that `M-d` tells no story, say so in a line, tell the user to open `M-d` (and, for the second, turn the settings it names on) and come back, and stop: never tell a story of your own, and never write a page from the diff alone.
 
 ## 2. Draw the page
 

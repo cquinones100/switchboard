@@ -39,6 +39,9 @@ unicode-segmentation = "1"
 similar = "3.2.1"
 # The cache keys of a story and an order: SHA-256 of the diff.
 sha2 = "0.11"
+# The time a diff was read and its story told, as the workspace writes one
+# (`switchboard_ui::when`).
+jiff = "0.2"
 
 [dev-dependencies]
 # The test of the binary alone runs it in a terminal of its own.

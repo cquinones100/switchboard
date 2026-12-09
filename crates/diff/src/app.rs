@@ -104,6 +104,7 @@ mod page;
 mod reading;
 mod schema;
 mod select;
+mod stamp;
 mod trail;
 mod vim;
 #[cfg(test)]
@@ -232,6 +233,9 @@ pub enum Msg {
     Sources(u64, Vec<goto::Source>),
     /// What a commit's diff of the history was told, by its number.
     History(u64, Box<Msg>),
+    /// HEAD now, when it is no longer the commit the change was read at,
+    /// by the watch's round (stamp.rs).
+    Head(u64, Option<String>),
 }
 
 /// What a commit's diff asks of the branch's diff it was opened from.
@@ -772,6 +776,16 @@ pub struct App {
     top_shown: String,
     settings_shown: String,
     settings_path: PathBuf,
+    /// When the change on the screen was read and at which commit, HEAD
+    /// now once the branch has moved on since, and the thread that looks,
+    /// with the round of its last read (stamp.rs).
+    read: Option<git::Read>,
+    behind: Option<String>,
+    watch: Option<stamp::Watch>,
+    watch_round: u64,
+    /// Drawn as a page (page.rs), whose case line says when the change
+    /// was read, since it draws no footer.
+    page: bool,
 }
 
 /// Whether `path` is left by the path filter `filter`: every word in it,
@@ -909,6 +923,11 @@ impl App {
             top_shown: String::new(),
             settings_shown: String::new(),
             settings_path: PathBuf::new(),
+            read: None,
+            behind: None,
+            watch: None,
+            watch_round: 0,
+            page: false,
         }
     }
 
@@ -944,6 +963,9 @@ impl App {
             host().pointer(None);
         }
         self.teller.stop();
+        if let Some(watch) = &self.watch {
+            watch.stop();
+        }
         if let Some(h) = &mut self.history {
             h.app.stop();
         }
@@ -1018,6 +1040,7 @@ impl App {
                 | Msg::HunksColored(_)
                 | Msg::History(..)
                 | Msg::Heard(_, Heard::Progress(_))
+                | Msg::Head(..)
         );
         if !same_rows {
             self.selection = None;
@@ -1049,6 +1072,7 @@ impl App {
                 }
             }
             Msg::Nothing(text) => self.nothing_to_show(text),
+            Msg::Head(round, head) => self.head_moved(round, head),
             Msg::Refreshed(id, read) if id == self.refreshes => match read {
                 Ok(change) => self.refreshed(*change),
                 Err(why) => self.say(format!("Couldn't read the change again: {why}")),
@@ -1115,6 +1139,7 @@ impl App {
         // than as it draws.
         self.top_shown = util::tilde(&change.top);
         self.change = Some(change);
+        self.note_read();
         self.order = (0..self.entries().len()).collect();
         self.show_story(None);
         self.sort();
@@ -1255,6 +1280,7 @@ impl App {
         // than as it draws.
         self.top_shown = util::tilde(&change.top);
         self.change = Some(change);
+        self.note_read();
         self.order = (0..self.entries().len()).collect();
         // A story held back by a merge left unresolved is asked again once
         // the merge is done or given up, its key the same.
@@ -1497,6 +1523,7 @@ impl App {
             plan: !context.is_empty(),
             fresh: std::mem::take(&mut self.retelling),
             conflicted: change.unmerged || change.entries.iter().any(|e| e.status == 'U'),
+            commit: told.right.clone(),
         };
         let teller = self.teller.clone();
         let tx = self.tx.clone();
@@ -3481,7 +3508,12 @@ impl App {
         let Some(story) = &self.story else {
             return self.say("No story told for this diff yet");
         };
-        let text = story::markdown(story);
+        let read = match (&self.read, &self.change) {
+            (Some(read), _) => read.clone(),
+            (None, Some(change)) => git::Read::of(change),
+            (None, None) => git::Read::default(),
+        };
+        let text = story::markdown(story, &read);
         let n = story.told();
         self.clip(&text);
         self.say(format!("Copied the story as Markdown, {n} chapters"));
@@ -4312,6 +4344,7 @@ pub fn run(
     app.round = host().draws("round");
     app.several = several && opts.server;
     app.keep_width_in(width::kept_file());
+    app.watch_head();
     // In a pane, only the keys the workspace named (none when keys.json
     // binds none, or for a diff typed there by hand, whose keys the
     // workspace keeps); alone, its defaults.
@@ -4884,9 +4917,11 @@ mod tests {
         let (settings, close) = (bar.find("Settings").unwrap(), bar.find("Close").unwrap());
         assert!(settings < close, "{bar:?}");
         assert!(
-            bar.contains("Refresh") && bar.ends_with("M-m settings"),
+            bar.contains("Refresh") && bar.contains("Close   M-m settings"),
             "{bar:?}"
         );
+        // The read stamp at its right.
+        assert!(bar.ends_with(" · R"), "{bar:?}");
 
         // Drawn as the kit draws a button: bold in the accent on the panel
         // surface, on the chosen surface under the mouse.
@@ -5278,7 +5313,12 @@ mod tests {
         assert_eq!(buf[(x + 40, first as u16)].bg, added);
         // The footer on the last row, the list's keys while it has the
         // focus, the diff's once a side has it.
-        assert_eq!(shown[23].trim(), "↑↓ move  ↵ read");
+        let stamp = format!("read {} · R", story::said_at(app.read.as_ref().unwrap().at));
+        assert_eq!(
+            shown[23].trim().strip_suffix(&stamp).map(str::trim),
+            Some("↑↓ move  ↵ read"),
+            "the keys, then the read stamp at the right"
+        );
         press(&mut app, "l");
         assert!(screen(&mut app)[23].contains("←→ sides  esc list"));
         // A click on the footer chooses nothing in the list.
@@ -5752,6 +5792,76 @@ mod tests {
             .find(|l| l.contains("a = 2"))
             .expect("the staged change");
         assert!(row.contains("a = 1"), "HEAD beside the index: {row:?}");
+    }
+
+    #[test]
+    fn the_footer_says_when_the_diff_was_read_and_when_the_branch_moved_on() {
+        let mut app = app();
+        let read = app.read.clone().expect("read as it opened");
+        assert_eq!(read.commit, "R", "HEAD's commit then");
+        let opened = format!("read {}", story::said_at(read.at));
+        let last = |app: &mut App| screen(app).last().cloned().unwrap_or_default();
+        let shown = last(&mut app);
+        assert!(
+            shown.ends_with(&format!("read {} · R", story::said_at(read.at))),
+            "{shown:?}"
+        );
+        assert!(shown.contains("move"), "the keys beside it: {shown:?}");
+        // A commit lands: the out-of-date line in the stamp's place.
+        let moved = "Out of date: now d4e5f6a · R reads it again";
+        let round = app.watch_round;
+        app.event(Msg::Head(round, Some("d4e5f6a7b8c9".into())));
+        assert!(last(&mut app).ends_with(moved), "{:?}", last(&mut app));
+        // Where R reads nothing (the filter typed into), no hint.
+        app.filtering = true;
+        assert!(last(&mut app).ends_with("Out of date: now d4e5f6a"));
+        app.filtering = false;
+        // A failed R leaves it.
+        app.event(Msg::Refreshed(app.refreshes, Err("no".into())));
+        app.message = None;
+        assert!(last(&mut app).ends_with(moved));
+        // HEAD moving back clears it, and moving on shows it again.
+        app.event(Msg::Head(round, None));
+        assert!(last(&mut app).contains("read "));
+        app.event(Msg::Head(round, Some("d4e5f6a7b8c9".into())));
+        // A successful R reads it at HEAD: the stamp, with the new commit,
+        // and what the watch said of the read before is dropped.
+        let mut change = app.change.clone().unwrap();
+        change.right = "d4e5f6a7b8c9".into();
+        app.event(Msg::Refreshed(app.refreshes, Ok(Box::new(change))));
+        let read = app.read.clone().unwrap();
+        let stamp = format!("read {} · d4e5f6a", story::said_at(read.at));
+        assert!(last(&mut app).ends_with(&stamp), "{:?}", last(&mut app));
+        app.event(Msg::Head(round, Some("0123456789".into())));
+        assert!(last(&mut app).ends_with(&stamp), "a round before");
+        // Easy mode's row of buttons, in the footer's place, holds it too.
+        app.opts.easy = true;
+        app.event(Msg::Head(app.watch_round, Some("0123456789".into())));
+        let shown = screen(&mut app);
+        assert!(
+            shown[0].ends_with("Out of date: now 0123456 · R reads it again"),
+            "{shown:#?}"
+        );
+        // A commit of the history shows neither, in its row or its footer.
+        app.open_commits(vec![("a1".repeat(20), "Return two".to_string())]);
+        app.history.as_mut().unwrap().app.loaded(Change {
+            top: PathBuf::from("/repo"),
+            left: "P".into(),
+            right: "C".into(),
+            entries: vec![entry("src/a.js", 'M', 1, 1)],
+            ..Change::default()
+        });
+        let shown = screen(&mut app).join("\n");
+        assert!(
+            !shown.contains("Out of date") && !shown.contains(&opened),
+            "{shown}"
+        );
+        app.opts.easy = false;
+        let shown = screen(&mut app).join("\n");
+        assert!(
+            !shown.contains("Out of date") && !shown.contains(&opened),
+            "{shown}"
+        );
     }
 
     #[test]
@@ -6747,9 +6857,22 @@ mod tests {
         let mut story = story::parse(answer, &paths, &files, &hunks).unwrap();
         story::check_example(&mut story, &files, &hunks);
         story.model = "sonnet".into();
+        // Told at a fixed time, at the commit the diff is read at.
+        story.told_at = Some(TOLD_AT);
+        story.told_on = Some("R".into());
         app.loaded(change);
         app.told(story);
         app
+    }
+
+    /// When the fixture's story was told.
+    const TOLD_AT: i64 = 1_700_000_000_000;
+
+    /// The story told again, changed by `change`.
+    fn retell(app: &mut App, change: impl FnOnce(&mut Story)) {
+        let mut story = app.told.clone().unwrap();
+        change(&mut story);
+        app.told(story);
     }
 
     pub(super) fn story_app() -> App {
@@ -6885,7 +7008,7 @@ mod tests {
     fn the_story_opens_on_the_case_with_its_plan_as_one_figure_and_the_outline_beside_it() {
         let mut app = story_app();
         assert!(app.on_story(), "the Story view the first time");
-        app.story.as_mut().unwrap().from_plan = Some(true);
+        retell(&mut app, |s| s.from_plan = Some(true));
         // At 120 columns the plan is too wide for one row: numbered.
         let shown = screen(&mut app);
         let plan = line_with(&shown, "THE PLAN");
@@ -6923,7 +7046,31 @@ mod tests {
         );
         assert!(row("Why") > plan);
         assert!(shown[row("Instead  of a chart")].contains("since ZIPs are places"));
-        assert!(row("From the plan note and the commits. Told by Sonnet.") > row("Watch"));
+        let told = story::said_at(TOLD_AT);
+        assert!(
+            row(&format!(
+                "From the plan note and the commits. Told by Sonnet at {told} on R."
+            )) > row("Watch")
+        );
+        // When it was told and at which commit: the one read, so no more;
+        // another, after a rebase that left the diff as it was, the same
+        // change; none kept, unsaid; no model kept, "Told at".
+        let case = |app: &mut App| {
+            let lines = screen(app);
+            lines[line_with(&lines, "From the plan note")].clone()
+        };
+        retell(&mut app, |s| s.told_on = Some("9f8e7d6c5b4a".into()));
+        let said = case(&mut app);
+        assert!(
+            said.contains(&format!(
+                "Told by Sonnet at {told} on 9f8e7d6 · the same change"
+            )),
+            "{said:?}"
+        );
+        retell(&mut app, |s| s.told_on = None);
+        assert!(case(&mut app).contains(&format!("Told by Sonnet at {told}.")));
+        retell(&mut app, |s| s.model.clear());
+        assert!(case(&mut app).contains(&format!("commits. Told at {told}.")));
         // The outline: the case, the chapters told outside in, then the
         // rest, and what was left out, at the list's own width, which
         // fits its longest path.

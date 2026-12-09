@@ -9,7 +9,10 @@
 //! A story is kept in the cache's `diff-story/` by its key (the diff, the
 //! commits' messages and the prompt's version, `story::key`), as the answer
 //! itself (`<key>.txt`), so the same diff opens as a story at once and an
-//! edit since is a new one. While it is asked for, the answer so far is kept
+//! edit since is a new one. Beside it, `<key>.model` keeps the model that
+//! told it, what it was told from, when, and HEAD's commit in the change it
+//! was told from, since a key holds no commit: a story told before a clean
+//! rebase opens unchanged after it, still telling the same change. While it is asked for, the answer so far is kept
 //! beside it as `<key>.partial`, rewritten when it grows (at most every
 //! 250ms) and every two seconds whatever, so another program asked for the
 //! same story (M-d while it is told ahead, or the other way round) follows
@@ -221,6 +224,10 @@ pub struct Asked {
     /// Whether the change as read holds a file still in conflict, its
     /// markers no one's change to tell, however the index stands now.
     pub conflicted: bool,
+    /// HEAD's commit in the change whose diff is sent, kept with the story
+    /// told, so one told in the background names the commit it was told
+    /// from rather than HEAD when it finished.
+    pub commit: String,
 }
 
 impl Asked {
@@ -243,10 +250,32 @@ pub fn model_file(file: &Path) -> PathBuf {
     file.with_extension("model")
 }
 
-/// The model that told the story kept in `file`, by its alias ("" for one
-/// kept before the model was), and whether it read the tab's plan (`None`
-/// for one kept before that was): the file's two lines.
-pub fn kept_with(file: &Path) -> (String, Option<bool>) {
+/// What is kept beside a story: the model that told it, by its alias (""
+/// for one kept before the model was), whether it read the tab's plan
+/// (`None` for one kept before that was), when it was told (the story's
+/// file's modified time for one kept before that was) and HEAD's commit
+/// in the change it was told from (`None` for one kept before).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub model: String,
+    pub plan: Option<bool>,
+    pub at: Option<i64>,
+    pub commit: Option<String>,
+}
+
+impl Kept {
+    /// Set on `story`, as told.
+    pub fn onto(self, story: &mut Story) {
+        story.model = self.model;
+        story.from_plan = self.plan;
+        story.told_at = self.at;
+        story.told_on = self.commit;
+    }
+}
+
+/// What is kept beside the story kept in `file`: its `.model` file's
+/// four lines.
+pub fn kept_with(file: &Path) -> Kept {
     let text = util::read_text(model_file(file)).unwrap_or_default();
     let mut lines = text.lines().map(str::trim);
     let model = lines.next().unwrap_or("").to_string();
@@ -255,13 +284,28 @@ pub fn kept_with(file: &Path) -> (String, Option<bool>) {
         Some("commits") => Some(false),
         _ => None,
     };
-    (model, plan)
+    let at = lines
+        .next()
+        .and_then(|t| t.parse::<i64>().ok())
+        .or_else(|| {
+            let modified = std::fs::metadata(file).and_then(|m| m.modified()).ok()?;
+            let since = modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+            i64::try_from(since.as_millis()).ok()
+        });
+    let commit = lines.next().filter(|c| !c.is_empty()).map(str::to_string);
+    Kept {
+        model,
+        plan,
+        at,
+        commit,
+    }
 }
 
-/// What `kept_with` reads: the model, and what it was told from.
-fn kept_text(asked: &Asked) -> String {
+/// What `kept_with` reads: the model, what it was told from, when (`at`)
+/// and at which commit.
+fn kept_text(asked: &Asked, at: i64) -> String {
     let from = if asked.plan { "plan" } else { "commits" };
-    format!("{}\n{from}\n", asked.model)
+    format!("{}\n{from}\n{at}\n{}\n", asked.model, asked.commit)
 }
 
 /// The story kept by `key` forgotten, so it is told again: the menu's
@@ -316,7 +360,7 @@ impl Teller {
         // doesn't tell it again.
         let kept = || -> Option<Story> {
             let mut story = asked.parse(&util::read_text(&file)?).ok()?;
-            (story.model, story.from_plan) = kept_with(&file);
+            kept_with(&file).onto(&mut story);
             Some(story)
         };
         if let Some(story) = kept() {
@@ -556,8 +600,9 @@ impl Teller {
         // The story kept before its progress goes, so a program following
         // finds one or the other.
         // Its model first, so a story found is never without it.
+        let told_at = util::now_ms();
         if let (Some(Ok(_)), Some(t)) = (&told, &text) {
-            let _ = util::write_atomic(model_file(file), kept_text(asked));
+            let _ = util::write_atomic(model_file(file), kept_text(asked, told_at));
             let _ = util::write_atomic(file, t);
         }
         let _ = std::fs::remove_file(partial);
@@ -567,8 +612,13 @@ impl Teller {
             .retain(|p| p != partial);
         match (told, why) {
             (Some(Ok(mut story)), _) => {
-                story.model = asked.model.clone();
-                story.from_plan = Some(asked.plan);
+                Kept {
+                    model: asked.model.clone(),
+                    plan: Some(asked.plan),
+                    at: Some(told_at),
+                    commit: Some(asked.commit.clone()).filter(|c| !c.is_empty()),
+                }
+                .onto(&mut story);
                 heard(Heard::Told(Box::new(story)))
             }
             (_, Some(why)) => heard(Heard::Untold(why)),
@@ -649,6 +699,7 @@ mod tests {
             plan: false,
             fresh: false,
             conflicted: false,
+            commit: String::new(),
         };
         let heard = Mutex::new(Vec::new());
         let tell = || {
@@ -685,11 +736,33 @@ mod tests {
         let key = format!("model-test-{}", std::process::id());
         let file = story_dir().join(format!("{key}.txt"));
         let _ = std::fs::create_dir_all(story_dir());
-        assert_eq!(kept_with(&file), (String::new(), None), "none kept before");
-        util::write_atomic(model_file(&file), "sonnet").unwrap();
+        assert_eq!(kept_with(&file), Kept::default(), "none kept before");
+        // A story with no `.model` file: told when its file was written.
         util::write_atomic(&file, "{}").unwrap();
+        let written = std::fs::metadata(&file)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let file_time = Kept {
+            at: Some(written),
+            ..Kept::default()
+        };
+        assert_eq!(kept_with(&file), file_time);
+        // One kept before the time and commit were: the file's time, no
+        // commit.
+        util::write_atomic(model_file(&file), "sonnet\ncommits\n").unwrap();
         assert_eq!(model_file(&file), story_dir().join(format!("{key}.model")));
-        assert_eq!(kept_with(&file), ("sonnet".into(), None));
+        assert_eq!(
+            kept_with(&file),
+            Kept {
+                model: "sonnet".into(),
+                plan: Some(false),
+                ..file_time.clone()
+            }
+        );
         let asked = Asked {
             top: PathBuf::new(),
             key: key.clone(),
@@ -701,9 +774,19 @@ mod tests {
             plan: true,
             fresh: false,
             conflicted: false,
+            commit: "a1b2c3d4e5f6".into(),
         };
-        util::write_atomic(model_file(&file), kept_text(&asked)).unwrap();
-        assert_eq!(kept_with(&file), ("haiku".into(), Some(true)));
+        util::write_atomic(model_file(&file), kept_text(&asked, 1_700_000_000_000)).unwrap();
+        assert_eq!(
+            kept_with(&file),
+            Kept {
+                model: "haiku".into(),
+                plan: Some(true),
+                at: Some(1_700_000_000_000),
+                commit: Some("a1b2c3d4e5f6".into()),
+            },
+            "the four lines read back"
+        );
         forget(&key);
         assert!(!file.exists() && !model_file(&file).exists());
     }
