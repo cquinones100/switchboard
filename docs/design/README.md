@@ -297,6 +297,7 @@ The relay's DM, threads and Home tab.
 - [214. The same chapter scrolled into its files: the Files bar pinned to the column's top while its section scrolls, and the file being read keeping its header under it inside its container, as GitHub keeps a file's header; each file's hunks in a rounded border, a blank row between files](https://cquinones100.github.io/switchboard/design/214.html)
 - [215. For comparison: every section in a full box, its title on the top edge and its count at the edge's right, Decided, Instead and Watch as today's labeled lines inside a box of their own, the boxes a blank row apart](https://cquinones100.github.io/switchboard/design/215.html)
 - [216. The comparison scrolled into its files: the Files box's top edge pinned to the column's top with its title and count, its sides down the column, and each file a box nested inside it, the file being read keeping its header under the Files edge](https://cquinones100.github.io/switchboard/design/216.html)
+- [217. The chosen mix, scrolled to where the schema ends and the files begin: Decided, Instead and Watch and the schema each in a full box as board 215 draws them, the box's top edge pinned while it scrolls; the files under a header bar as board 214 draws them, each file's hunks in a rounded border of their own, so no box holds another](https://cquinones100.github.io/switchboard/design/217.html)
 
 ## Proposal: a chapter's schema as tables
 
