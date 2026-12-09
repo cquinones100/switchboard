@@ -1241,16 +1241,21 @@ pub fn section_box(
         top.extend(fit(words, w.min(cols.saturating_sub(6)), Style::new()));
         top.push(Span::raw(" "));
     }
-    // The count goes where the title leaves it room, with a dash either
-    // side of it before the corner.
-    let right_w = spans_width(&right) + 2;
+    // The count goes in what the title leaves, cut to fit, with a dash
+    // either side of it before the corner.
     let used = spans_width(&top) + 2;
-    let right = if right.is_empty() || used + right_w + 1 > cols {
+    let room = cols.saturating_sub(used + 3);
+    let right = if right.is_empty() || room < 4 {
         Vec::new()
     } else {
-        right
+        let w = spans_width(&right).min(room);
+        fit(right, w, Style::new())
     };
-    let right_w = if right.is_empty() { 0 } else { right_w };
+    let right_w = if right.is_empty() {
+        0
+    } else {
+        spans_width(&right) + 2
+    };
     top.push(Span::styled(
         "─".repeat(cols.saturating_sub(used + right_w)),
         e,

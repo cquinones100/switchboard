@@ -7323,6 +7323,25 @@ mod tests {
     }
 
     #[test]
+    fn lines_copied_from_a_box_leave_its_sides_out_and_a_click_on_a_pinned_row_takes_it() {
+        let mut app = story_app();
+        enter(&mut app);
+        let lines = app.column_lines();
+        let claim = line_with(&lines, "Signups are counted by ZIP.");
+        app.reader.cur = claim;
+        press(&mut app, "vjy");
+        assert_eq!(clipboard(&mut app), "Signups are counted by ZIP.");
+        // Scrolled into a file, a click on the pinned Files bar takes the
+        // bar, not the line under it.
+        let line = line_with(&lines, "pub fn count_signups");
+        app.reader.top = line;
+        app.reader.cur = line + 3;
+        screen(&mut app);
+        app.click_reading_row(0, 0);
+        assert!(app.column_lines()[app.reader.cur].contains("Files"));
+    }
+
+    #[test]
     fn a_scrolled_box_keeps_its_top_edge_and_the_files_their_bar_and_header() {
         let mut app = schema_app();
         enter(&mut app);

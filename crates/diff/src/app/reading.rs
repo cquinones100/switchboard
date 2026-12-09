@@ -167,12 +167,28 @@ pub(super) struct Row {
     /// outermost first (a box's top edge; the Files bar, the file's top
     /// edge and its header), each by how many rows above this one it is.
     pins: Vec<usize>,
+    /// Inside a box, this many columns in from each side: what is copied
+    /// leaves the sides and the padding out.
+    frame: Option<usize>,
 }
 
 impl Row {
     /// What the row shows, as text.
     pub(super) fn text(&self) -> String {
         self.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    /// What the row says, as copied: its text without a box's sides.
+    fn copied(&self) -> String {
+        let text = self.text();
+        let Some(pad) = self.frame else {
+            return text.trim_end().to_string();
+        };
+        let chars: Vec<char> = text.chars().collect();
+        let inner = chars
+            .get(1 + pad..chars.len().saturating_sub(1 + pad))
+            .unwrap_or(&[]);
+        inner.iter().collect::<String>().trim_end().to_string()
     }
 }
 
@@ -209,7 +225,7 @@ pub(super) struct Reader {
 type OutlineRow = (Vec<Span<'static>>, Option<usize>);
 
 /// The column's width from which a change is shown side by side: each
-/// side at least 60 columns.
+/// side about 60 columns, between the file's border.
 pub(super) const SIDE_BY_SIDE: usize = 121;
 /// The widest the case's and a chapter's prose is laid out, its changes
 /// under it taking the column's whole width.
@@ -1377,6 +1393,7 @@ impl App {
             bg: None,
             code: None,
             pins: Vec::new(),
+            frame: None,
         };
         let case = &story.case;
         let title = if case.title.is_empty() {
@@ -1446,6 +1463,7 @@ impl App {
                     let at = rows.len();
                     rows.push(Row {
                         pins: vec![at - edge],
+                        frame: Some(1),
                         ..plain(frame.row(line, 1))
                     });
                 }
@@ -1626,6 +1644,7 @@ impl App {
             bg: None,
             code: None,
             pins: Vec::new(),
+            frame: None,
         };
         // Each row's pins by how far above it they are.
         let pinned = |row: Row, at: usize, pins: &[usize]| Row {
@@ -1723,7 +1742,11 @@ impl App {
             rows.push(plain(frame.top.clone()));
             for line in lines {
                 let at = rows.len();
-                rows.push(pinned(plain(frame.row(line, 1)), at, &[edge]));
+                let row = Row {
+                    frame: Some(1),
+                    ..plain(frame.row(line, 1))
+                };
+                rows.push(pinned(row, at, &[edge]));
             }
             rows.push(plain(frame.bottom.clone()));
         }
@@ -1811,7 +1834,12 @@ impl App {
                 let inside = |rows: &mut Vec<Row>, row: Row| {
                     let at = rows.len();
                     let spans = frame.row(row.spans.clone(), 0);
-                    rows.push(pinned(Row { spans, ..row }, at, &[bar, edge, head]));
+                    let row = Row {
+                        spans,
+                        frame: Some(0),
+                        ..row
+                    };
+                    rows.push(pinned(row, at, &[bar, edge, head]));
                 };
                 let text = files.get(path).map(Vec::as_slice).unwrap_or(&[]);
                 for note in notes {
@@ -1865,10 +1893,10 @@ impl App {
                         .colors
                         .get(&hunk_key(path, &lines))
                         .and_then(Option::as_ref);
-                    // Side by side where the border leaves room, as the
-                    // Diff view shows a change; one column, removed over
-                    // added, where not.
-                    let wide = self.opts.side_by_side && inner >= SIDE_BY_SIDE;
+                    // Side by side where the column has room, laid out
+                    // between the border's sides, as the Diff view shows
+                    // a change; one column, removed over added, where not.
+                    let wide = self.opts.side_by_side && cols >= SIDE_BY_SIDE;
                     if wide {
                         for (spans, new, old, _) in side_by_side(
                             &lines,
@@ -2120,7 +2148,9 @@ impl App {
             .iter()
             .skip(from.min(cur))
             .take(from.abs_diff(cur) + 1)
-            .map(|r| r.text().trim_end().to_string())
+            .map(Row::copied)
+            // A box's edges say nothing of their own.
+            .filter(|t| !(t.contains('─') && t.chars().all(|c| "╭╮╰╯─│ ".contains(c))))
             .collect();
         let n = text.len();
         self.clip(&text.join("\n"));
@@ -2385,8 +2415,14 @@ impl App {
     /// A click on the column's row `row` from its top, at screen column
     /// `x`: the cursor there.
     pub(super) fn click_reading_row(&mut self, row: usize, x: u16) {
-        let n = self.column(self.column_cols()).len();
-        let at = (self.reader.top + row).min(n.saturating_sub(1));
+        let top = self.reader.top;
+        let rows = self.column(self.column_cols());
+        // A pinned row is the row it shows, not the one under it.
+        let at = stuck(rows, top)
+            .get(row)
+            .copied()
+            .unwrap_or(top + row)
+            .min(rows.len().saturating_sub(1));
         self.reader.cur = at;
         self.reader.col = usize::from(x.saturating_sub(self.column_rect().x + 1));
         self.follow();
@@ -2591,12 +2627,14 @@ impl App {
                 let col = (self.reader.col as u16).min((cols as u16).saturating_sub(1));
                 self.reader.cursor_at = Some((x0 + col, y));
             }
+            put_line(buf, x0, y, cols as u16, &Spans::from(row.spans.clone()));
+            // After the row, so the highlight wins over a header bar's
+            // surface.
             if i == cur || selected {
                 buf.set_style(line, Style::new().bg(Surface::Chosen.color(theme)));
             } else if self.lit == Some(Hit::Line(i)) {
                 buf.set_style(line, Style::new().bg(Surface::Raised.color(theme)));
             }
-            put_line(buf, x0, y, cols as u16, &Spans::from(row.spans.clone()));
             if row.does != Does::Nothing {
                 self.hits.push((Hit::Line(i), line));
             }
