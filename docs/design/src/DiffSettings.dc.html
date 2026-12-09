@@ -271,11 +271,10 @@ R(158, 0, '0.1.4', 'd', '', '3');
 
 // THE DIFF'S SETTINGS VIEW (M-m, or the Settings button): in the diff's place, its options as Switchboard's Settings
 // rows draw them (name, its key dim at the right, a switch; the chosen one opened with its whole description and default),
-// kept in switchboard-diff's own settings file. An update shows as a dim line under the title and a row of its own.
+// kept in switchboard-diff's own settings file.
 fill(35, 4, 125, 40, '0');
 put(37, 5, 'Settings', 't', 'b');
 T(37, 6, ['switchboard-diff 0.1.4 · ~/.config/switchboard-diff/settings.json · 1 changed from its default', 'd']);
-put(37, 7, '0.2.0 is out · switchboard-diff update', 'd');
 rule(35, 8, 125);
 const sw = (x, y, on) => { K(x, y + 0.18, 3.6, 0.64, 'background:' + (on ? '#7fd18b' : '#3a3f52') + ';border-radius:6px'); K(x + (on ? 2.15 : 0.25), y + 0.26, 1.2, 0.48, 'background:' + (on ? '#11131a' : '#8d93a8') + ';border-radius:50%'); };
 const OPTS = [
@@ -301,11 +300,6 @@ OPTS.forEach(([name, key, on, desc, changed, sel], i) => {
     T(39, y + 3, ['default ', 'd', '', '4'], ['on', 't', '', '4'], ['  ·  Enter: on or off, or back to the default', 'd', '', '4']);
   } else put(39, y + 1, clip(desc, 104), 'd', '', bg);
 });
-label(37, 31, 'Updates', 'd');
-T(37, 32, ['Check for updates', 't', 'b']); R(147, 32, 'update_check', 'd'); sw(151.5, 32, true);
-put(39, 33, 'Once a day, asks GitHub for switchboard-diff\'s newest release; nothing else is sent', 'd');
-T(37, 35, ['Update to 0.2.0', 't', 'b'], ['  ', 'd']); chip(55, 35, '0.2.0 is out', 'g'); R(157, 35, 'released 2d ago', 'd');
-put(39, 36, 'Runs switchboard-diff update: downloads 0.2.0, checks its signature, and puts it in place of this one', 'd');
 
 // The terminal is the diff's alone: 125 columns, nothing left of it.
 for (const r of g) r.splice(0, 35);
