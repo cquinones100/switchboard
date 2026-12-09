@@ -13,7 +13,10 @@
 //!
 //! Once told, the story's habits are looked for in the same process
 //! (habits.rs), where the workspace checked whose code it is, and kept
-//! beside it, so an open diff takes them up once they are saved.
+//! beside it, so an open diff takes them up once they are saved. Before
+//! the look, it says `told` on a line of its stdout (`told: <warning>`
+//! with one), so the workspace can tell the next branch's story while
+//! this one's habits are looked for.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,6 +24,9 @@ use std::time::Duration;
 use super::tell::{Asked, Heard, Teller};
 use super::{git, habits, story};
 use crate::{paths, util};
+
+/// What the program says on stdout once the story is told and kept.
+pub const TOLD: &str = "told";
 
 /// How long the story is given, its own wait and a bit.
 const GIVE_UP: Duration = Duration::from_secs(330);
@@ -133,10 +139,20 @@ pub fn tell_ahead(change: &git::Change, plan: &str) -> Result<Option<String>, St
     teller.stop();
     match heard {
         Ok(Heard::Told(story)) => {
+            let warning = story::missed_text(&story);
+            {
+                use std::io::Write;
+                let mut out = std::io::stdout().lock();
+                let _ = match &warning {
+                    Some(w) => writeln!(out, "{TOLD}: {w}"),
+                    None => writeln!(out, "{TOLD}"),
+                };
+                let _ = out.flush();
+            }
             // Its habits looked for once, unless kept or looked for
             // elsewhere; what comes of it is kept beside the story.
             let _ = habits::Looker::default().find(&habits::Asked::of(&story, change), &|_| {});
-            Ok(story::missed_text(&story))
+            Ok(warning)
         }
         Ok(Heard::Untold(why)) => Err(why),
         Ok(Heard::Progress(_)) => Err("the story stopped".into()),

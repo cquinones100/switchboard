@@ -14,7 +14,9 @@
 //! committed yet is in neither, so nothing of it leaves the computer
 //! through them. Both carry the story's habits as the diff kept them
 //! beside it (the diff's habits.rs), each place checked against the
-//! commit told, never the worktree, or say that the look is still
+//! commit told, never the worktree, so no line they quote is uncommitted
+//! (a habit's sentence and a reason to cut are the look's own words, from
+//! the worktree as it read it), or say that the look is still
 //! running, was skipped or failed. It only reads: the base is the one M-d kept for the
 //! branch's commit (`git::cached_base`), never fetched or asked of GitHub,
 //! and no story is ever asked of Claude, so with no base kept or no story

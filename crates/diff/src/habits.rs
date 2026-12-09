@@ -485,10 +485,17 @@ fn looking(key: &str, head: &str) -> PathBuf {
     tell::story_dir().join(format!("{key}.{head}.h{VERSION}.looking"))
 }
 
-/// Why the last look for them failed, kept until one finds them: said
-/// where the story is shown, never stopping a look from being made again.
+/// Why the last look for them failed or wasn't made (a `Look`), kept
+/// until one finds them: said where the story is shown, never stopping a
+/// look from being made again.
 fn failed_file(key: &str, head: &str) -> PathBuf {
     tell::story_dir().join(format!("{key}.{head}.h{VERSION}.failed"))
+}
+
+/// The last look's failure or skip kept for the story by `key` at `head`.
+fn unfound(key: &str, head: &str) -> Option<Look> {
+    let text = util::read_text(failed_file(key, head))?;
+    serde_json::from_str(&text).ok()
 }
 
 /// Takes the looking file for a look of this program's: made only when
@@ -603,8 +610,8 @@ pub fn shown(told: &Story, change: &super::git::Change) -> Habits {
     if is_looking(&key, head) {
         return Habits::at(Look::Running);
     }
-    if let Some(why) = util::read_text(failed_file(&key, head)) {
-        return Habits::at(Look::Failed(why.trim().to_string()));
+    if let Some(look) = unfound(&key, head) {
+        return Habits::at(look);
     }
     if told.told() == 0 {
         return Habits::default();
@@ -791,20 +798,24 @@ impl Looker {
         if let Some(habits) = kept(&asked.key, &asked.head) {
             return Some(found(habits));
         }
-        let why = util::read_text(failed_file(&asked.key, &asked.head)).map_or_else(
-            || "the look made by another program found nothing to keep".to_string(),
-            |w| w.trim().to_string(),
-        );
-        Some(Habits::at(Look::Failed(why)))
+        let look = unfound(&asked.key, &asked.head).unwrap_or_else(|| {
+            Look::Failed("the look made by another program found nothing to keep".into())
+        });
+        Some(Habits::at(look))
     }
 
     /// Looks under the looking file `mark` it holds, keeping what it found
     /// beside the story, or why it failed.
     fn look(&self, asked: &Asked, mark: PathBuf) -> Option<Habits> {
         // The looking file let go of, unless another look holds it now
-        // (`taken`: Tell it again or a clear took it away under this one).
+        // (`taken`: Tell it again or a clear took it away under this one),
+        // a failure or a skip kept for the copies of the story to say.
+        let failed = failed_file(&asked.key, &asked.head);
         let done = |habits: Habits, me: &Looker, taken: bool| {
             if !taken {
+                if matches!(habits.look, Look::Failed(_) | Look::Skipped(_)) {
+                    let _ = util::write_atomic(&failed, util::json_compact(&habits.look));
+                }
                 let _ = std::fs::remove_file(&mark);
             }
             me.owned
@@ -917,11 +928,18 @@ impl Looker {
                 break 124;
             }
             if touched.elapsed() >= TOUCH_EVERY {
-                // Taken away under it (Tell it again, a clear): not put back.
-                taken |= !mark.exists();
-                if !taken {
-                    let _ = util::write_atomic(&mark, "");
+                // Taken away under it (Tell it again, a clear): its story is
+                // gone, so the look ends.
+                if !mark.exists() {
+                    if let Some(mut c) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take()
+                    {
+                        let _ = c.kill();
+                        let _ = c.wait();
+                    }
+                    taken = true;
+                    break -1;
                 }
+                let _ = util::write_atomic(&mark, "");
                 touched = Instant::now();
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -945,21 +963,9 @@ impl Looker {
         // away under it, by Tell it again or a clear, whose story it no
         // longer is.
         let taken = taken || !mark.exists();
-        if !taken {
-            let failed = failed_file(&asked.key, &asked.head);
-            match &habits.look {
-                Look::Found => {
-                    let _ = util::write_atomic(
-                        file(&asked.key, &asked.head),
-                        util::json_compact(&habits),
-                    );
-                    let _ = std::fs::remove_file(failed);
-                }
-                Look::Failed(why) => {
-                    let _ = util::write_atomic(failed, why);
-                }
-                _ => {}
-            }
+        if !taken && matches!(habits.look, Look::Found) {
+            let _ = util::write_atomic(file(&asked.key, &asked.head), util::json_compact(&habits));
+            let _ = std::fs::remove_file(&failed);
         }
         Some(done(habits, self, taken))
     }
