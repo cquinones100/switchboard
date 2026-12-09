@@ -1240,7 +1240,7 @@ Under the cover, `Esc` or `q` shows the diff and `t` switches between the chapte
 
 ### Handing Claude what the cursor is on
 
-In the workspace, `M-c` (the header's Claude button, or the palette's command) from the diff pastes a reference to what the cursor is on into the tab's Claude, at its prompt's cursor and unsent, after whatever is typed there, then goes to Claude, closing a diff that stands in Claude's place. For example:
+In the workspace, `M-c` (the header's Claude button, or the palette's command) from the diff pastes a reference to what the cursor is on into the tab's Claude, unsent, at its prompt's cursor (in Vim's insert mode when Claude Code's vim mode is on), on a line of its own after a draft, then goes to Claude, closing a diff that stands in Claude's place. For example:
 
 ```
 In the diff of my-branch against origin/main, chapter 2 "Hand Claude the cursor": M-c pastes what the diff shows

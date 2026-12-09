@@ -891,7 +891,14 @@ impl Server {
         if working || asking || !slot.pane.modes().bracketed_paste {
             return None;
         }
-        Some(here.text(slot.pane.cwd().as_deref()))
+        // On a line of its own after a draft, never joined to its last word.
+        let draft = super::screen::draft_in(&slot.pane.text(0), &slot.pane.typed_text(0));
+        let lead = if draft.is_some_and(|d| !d.trim().is_empty()) {
+            "\n"
+        } else {
+            ""
+        };
+        Some(format!("{lead}{}", here.text(slot.pane.cwd().as_deref())))
     }
 
     /// M-y: the latest reply of the tab's Claude to the clipboard

@@ -128,7 +128,7 @@ impl App {
         Place {
             path: if new_side { &entry.path } else { entry.old() }.to_string(),
             lines,
-            rev: lines.and_then(|_| self.rev_of(entry, new_side)),
+            rev: self.rev_of(entry, new_side),
             within: None,
             name: None,
         }
@@ -202,7 +202,8 @@ impl App {
             };
             let places = (from..=to)
                 .filter_map(|k| self.order.get(k).and_then(|&i| self.entry(i)).cloned())
-                .map(|e| self.place_of(&e, true, None))
+                // A file deleted is named as it was, on its old side.
+                .map(|e| self.place_of(&e, e.status != 'D', None))
                 .collect();
             let chapter = (from == to)
                 .then(|| self.told_story()?.home.get(&entry.path).copied())
@@ -437,6 +438,7 @@ mod tests {
             here.places,
             vec![Place {
                 path: "src/new.js".into(),
+                rev: Some("R".into()),
                 ..Place::default()
             }]
         );

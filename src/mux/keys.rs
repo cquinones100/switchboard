@@ -566,7 +566,7 @@ impl Action {
                 "Pressed again, it walks on through the idle tabs of every session, coming round. A tab with no Claude isn't on the list.".into()
             }
             Action::FocusClaude => {
-                "From any pane of the tab, or the sidebar. It says so when the tab has no Claude. With the diff in front, a reference to what its cursor is on (the file and line as an @ mention, the definition and name there, the story's chapter) is pasted into Claude's prompt first, unsent and after what is typed there, while Claude is at its prompt; a diff in Claude's place closes.".into()
+                "From any pane of the tab, or the sidebar. It says so when the tab has no Claude. With the diff in front, a reference to what its cursor is on (the file and line as an @ mention, the definition and name there, the story's chapter) is pasted into Claude's prompt first, unsent, at its cursor and on a line of its own after a draft, while Claude is at its prompt; a diff in Claude's place closes.".into()
             }
             Action::CopyReply => {
                 "The last message Claude wrote text in, from its session's transcript, onto the clipboard; a box says how many lines, or that there is no reply yet.".into()
