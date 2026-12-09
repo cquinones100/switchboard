@@ -20,8 +20,8 @@
 //! replace itself, and so can a server that keeps running the old code
 //! until it restarts.
 //!
-//! The checks and the swap are the plugin API's `release`, shared with the
-//! diff's own update; these are Switchboard's, by its binary's name.
+//! The checks and the swap are the plugin API's `release`; these are
+//! Switchboard's, by its binary's name.
 
 use std::fs;
 use std::path::{Path, PathBuf};

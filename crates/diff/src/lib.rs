@@ -74,7 +74,7 @@ pub struct Diff;
 /// the workspace's Settings, drawn from that file, and the diff's own
 /// settings view, alone, drawn from this, say the same. One only the
 /// workspace has a use for (a pane beside) is left out of that view, and
-/// the one that is the diff alone's is in no list of the workspace's.
+/// one that would be the diff alone's is in no list of the workspace's.
 pub fn manifest() -> Manifest {
     Manifest::new("diff", env!("CARGO_PKG_VERSION"))
         .command(

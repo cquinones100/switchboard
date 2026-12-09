@@ -5,8 +5,7 @@
 //! its SHA-256 beside it in `<archive>.sha256` and its signature in
 //! `<archive>.sig`, as `.github/workflows/release.yml` publishes them. What a
 //! release is (`Version`, `Release`, which archive is a target's) is the
-//! plugin API's `release`, shared with the diff's own update; this module
-//! keeps how Switchboard reaches GitHub for one.
+//! plugin API's `release`; this module keeps how Switchboard reaches GitHub for one.
 //!
 //! A release's files are downloaded over HTTPS alone, every redirect
 //! included (`download`), with plain HTTP only to this computer's own
