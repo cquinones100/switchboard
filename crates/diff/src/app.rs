@@ -7296,9 +7296,10 @@ mod tests {
         assert!(lines[claim + 1].contains("Signups are counted by ZIP."));
         assert!(lines[schema - 2].starts_with("╰"), "{lines:#?}");
         assert!(lines[schema - 1].trim().is_empty(), "{lines:#?}");
-        // Its tables inside, between the sides.
+        // Its tables inside; Vim reads the sides as spaces, so a line ends
+        // on its last word.
         let table = at("count_signups");
-        assert!(lines[table].starts_with("│ ") && lines[table].ends_with(" │"));
+        assert!(lines[table].starts_with("   ") && lines[table].ends_with("added"));
         // No box inside another: one top edge open at a time.
         for line in lines.iter().filter(|l| l.starts_with('│')) {
             assert!(!line[3..].contains('╭'), "a box in a box: {lines:#?}");
@@ -7374,6 +7375,19 @@ mod tests {
         assert!(shown[top].contains("Files") && shown[top].contains("1 file"));
         assert!(shown[top + 1].contains("╭──"), "{shown:#?}");
         assert!(shown[top + 2].contains("src/count.rs"), "{shown:#?}");
+        // At the file's last line its edge and header let go, the bar
+        // alone staying, rather than an edge over the bottom edge.
+        let last = line_with(&lines, "pub fn count_signups") + 3;
+        assert!(lines[last + 1].contains("╰"), "{lines:#?}");
+        app.reader.top = last;
+        app.reader.cur = last;
+        let shown = screen(&mut app);
+        assert!(shown[top].contains("Files"), "{shown:#?}");
+        assert!(shown[top + 1].contains("4 + }"), "{shown:#?}");
+        assert!(shown[top + 2].contains("╰"), "{shown:#?}");
+        app.reader.top = line;
+        app.reader.cur = line + 3;
+        screen(&mut app);
         // The cursor moved up under them takes the column back.
         app.reader.cur = line;
         screen(&mut app);

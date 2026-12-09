@@ -185,6 +185,23 @@ impl Row {
         self.spans.iter().map(|s| s.content.as_ref()).collect()
     }
 
+    /// What the row says, as Vim reads it: a box's sides as spaces and
+    /// its padding at the end left off, so each word keeps its column and
+    /// `$` ends on the line's last word.
+    fn read(&self) -> String {
+        let text = self.text();
+        let Some(pad) = self.frame else {
+            return text;
+        };
+        let chars: Vec<char> = text.chars().collect();
+        let inner: String = chars
+            .get(1 + pad..chars.len().saturating_sub(1 + pad))
+            .unwrap_or(&[])
+            .iter()
+            .collect();
+        format!("{}{}", " ".repeat(1 + pad), inner.trim_end())
+    }
+
     /// What the row says, as copied: its text without a box's sides; a
     /// box's edge only for the words on it (its title, its count), and
     /// nothing for one with none.
@@ -266,6 +283,16 @@ pub(super) fn stuck(rows: &[Row], top: usize) -> Vec<usize> {
         .and_then(|row| row.pins.get(out.len()))
     {
         out.push(top + out.len() - back);
+    }
+    // A box's pinned edge (and a file's header) only over a line of its
+    // own: near its end, the pins it no longer holds lines under let go,
+    // so no edge stands over its bottom edge without its header.
+    while !out.is_empty()
+        && rows
+            .get(top + out.len())
+            .is_none_or(|row| row.pins.len() < out.len())
+    {
+        out.pop();
     }
     out
 }
@@ -1067,13 +1094,13 @@ impl App {
     /// The column's lines as Vim reads them: each row's words.
     pub(super) fn column_lines(&mut self) -> Vec<String> {
         let cols = self.column_cols();
-        self.column(cols).iter().map(Row::text).collect()
+        self.column(cols).iter().map(Row::read).collect()
     }
 
     /// The words of the column's row `i`.
     pub(super) fn column_text(&mut self, i: usize) -> String {
         let cols = self.column_cols();
-        self.column(cols).get(i).map(Row::text).unwrap_or_default()
+        self.column(cols).get(i).map(Row::read).unwrap_or_default()
     }
 
     /// The outline's entry for where the column is, after Vim moved the
@@ -1509,7 +1536,8 @@ impl App {
         }
         if !(case.before.is_empty() && case.after.is_empty()) {
             bar(&mut rows, "For you", Vec::new());
-            for spans in sides_boxes(&case.before, &case.after, prose, 60, theme) {
+            // Not in a box, so as wide as the prose outside one.
+            for spans in sides_boxes(&case.before, &case.after, cols.min(PROSE), 60, theme) {
                 rows.push(plain(spans));
             }
         }
@@ -1802,11 +1830,27 @@ impl App {
             })
         };
         if !shown.is_empty() {
-            // The chapter's own count, as its heading gives it (board 217):
-            // a file split across chapters counts in the one holding most
-            // of its lines (place.rs).
-            let count = story.count_of(n);
-            let (counted_files, a, d) = (count.files, count.added, count.deleted);
+            // What is drawn under it: the files, and the lines of the
+            // hunks this chapter holds (a whole file's all of them), so a
+            // file split across chapters counts only its own lines here.
+            let counted_files = shown.len();
+            let (a, d) = shown.iter().fold((0, 0), |(a, d), (path, run, notes)| {
+                if notes.is_empty() {
+                    return entry_of(path, *run)
+                        .map_or((a, d), |e| (a + e.additions, d + e.deletions));
+                }
+                let text = files.get(*path).map(Vec::as_slice).unwrap_or(&[]);
+                let marks = notes
+                    .iter()
+                    .filter_map(|note| hunks.get(*path)?.iter().find(|h| h.id == note.id))
+                    .flat_map(|hunk| hunk_lines(text, hunk))
+                    .map(|(mark, ..)| mark);
+                marks.fold((a, d), |(a, d), mark| match mark {
+                    '+' => (a + 1, d),
+                    '-' => (a, d + 1),
+                    _ => (a, d),
+                })
+            });
             rows.push(plain(Vec::new()));
             let bar = rows.len();
             rows.push(plain(kit::header_bar(
