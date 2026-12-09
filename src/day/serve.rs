@@ -534,9 +534,12 @@ impl Day {
                     if moved {
                         log(&dirs.state, &format!("slack: marked {channel} read"));
                     }
-                    let of_channel = format!("{channel}:");
-                    self.slack_mark_failed
-                        .retain(|key, _| !key.starts_with(&of_channel));
+                    // Slack has it read up to `ts`: a failure past it stands.
+                    let read_to = ts.parse::<f64>().unwrap_or(0.0);
+                    self.slack_mark_failed.retain(|key, _| {
+                        key.strip_prefix(&format!("{channel}:"))
+                            .is_none_or(|t| t.parse::<f64>().unwrap_or(0.0) > read_to)
+                    });
                 }
                 Err(why) => {
                     log(&dirs.state, &format!("slack: marking {channel}: {why}"));
