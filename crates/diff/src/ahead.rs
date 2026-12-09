@@ -14,7 +14,7 @@
 //! Once told, the story's habits are looked for in the same process
 //! (habits.rs), where the workspace checked whose code it is, and kept
 //! beside it, so an open diff takes them up once they are saved. Before
-//! the look, it says `told` on a line of its stdout (`told: <warning>`
+//! the look, it lets go of the worktree's lock and says `told` on a line of its stdout (`told: <warning>`
 //! with one), so the workspace can tell the next branch's story while
 //! this one's habits are looked for.
 
@@ -87,18 +87,39 @@ pub fn commit(dir: &Path, plan: &str) -> Result<Option<String>, String> {
     if util::read_text(&state).is_some_and(|t| t.trim() == key) {
         return Ok(None);
     }
-    let warning = tell_ahead(&change, plan)?;
+    let (warning, told) = tell_ahead(&change, plan)?;
     let _ = util::write_atomic(&state, format!("{key}\n"));
+    // Told and kept: the worktree's lock let go of before the look, so a
+    // commit made meanwhile is told by the next run, and the workspace
+    // told so it can tell the next branch's story.
+    drop(_lock);
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = match &warning {
+            Some(w) => writeln!(out, "{TOLD}: {w}"),
+            None => writeln!(out, "{TOLD}"),
+        };
+        let _ = out.flush();
+    }
+    // Its habits looked for once, unless kept or looked for elsewhere;
+    // what comes of it is kept beside the story.
+    if let Some(story) = told {
+        let _ = habits::Looker::default().find(&habits::Asked::of(&story, &change), &|_| {});
+    }
     Ok(warning)
 }
 
 /// Tells the story of the change against `base`, as M-d would, the tab's
 /// plan note `plan` ("" for none) its context; gives any warning it was
-/// told with, or why it couldn't be told.
-pub fn tell_ahead(change: &git::Change, plan: &str) -> Result<Option<String>, String> {
+/// told with and the story told, or why it couldn't be told.
+pub fn tell_ahead(
+    change: &git::Change,
+    plan: &str,
+) -> Result<(Option<String>, Option<story::Story>), String> {
     // Nothing to tell: told, as far as the next commit is concerned.
     if story::worth_telling(change).is_err() {
-        return Ok(None);
+        return Ok((None, None));
     }
     // Its generated files left out, decided once, as M-d decides it.
     let (key, paths) = story::key_of(change);
@@ -138,22 +159,7 @@ pub fn tell_ahead(change: &git::Change, plan: &str) -> Result<Option<String>, St
     let heard = rx.recv_timeout(GIVE_UP);
     teller.stop();
     match heard {
-        Ok(Heard::Told(story)) => {
-            let warning = story::missed_text(&story);
-            {
-                use std::io::Write;
-                let mut out = std::io::stdout().lock();
-                let _ = match &warning {
-                    Some(w) => writeln!(out, "{TOLD}: {w}"),
-                    None => writeln!(out, "{TOLD}"),
-                };
-                let _ = out.flush();
-            }
-            // Its habits looked for once, unless kept or looked for
-            // elsewhere; what comes of it is kept beside the story.
-            let _ = habits::Looker::default().find(&habits::Asked::of(&story, change), &|_| {});
-            Ok(warning)
-        }
+        Ok(Heard::Told(story)) => Ok((story::missed_text(&story), Some(*story))),
         Ok(Heard::Untold(why)) => Err(why),
         Ok(Heard::Progress(_)) => Err("the story stopped".into()),
         Err(_) => Err(format!(
