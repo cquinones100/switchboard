@@ -382,18 +382,10 @@ fn the_look_reads_the_worktree_alone_and_none_of_what_git_ignores() {
     }
     assert_eq!(rules["permissions"]["defaultMode"], "dontAsk");
 
-    // Past 400, the folders at the top that hold them, whole; past 400 of
-    // those, no look.
-    let many: Vec<String> = (0..500)
-        .map(|i| format!("pkg/p{i}/dist/"))
-        .chain(["config/master.key".to_string(), ".envrc".to_string()])
-        .collect();
-    assert_eq!(
-        denied(&many).unwrap(),
-        vec![".envrc".to_string(), "config".into(), "pkg".into()]
-    );
-    let tops: Vec<String> = (0..500).map(|i| format!("p{i}/")).collect();
-    assert_eq!(denied(&tops), None);
+    // Past 1,000, no look, rather than deny the code it reads.
+    let many: Vec<String> = (0..1001).map(|i| format!("pkg/p{i}/dist/")).collect();
+    assert_eq!(denied(&many), None);
+    assert_eq!(denied(&many[..1000]).map(|d| d.len()), Some(1000));
 }
 
 #[test]

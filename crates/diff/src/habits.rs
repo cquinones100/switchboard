@@ -58,9 +58,8 @@ const MOST_PLACES: usize = 4;
 const SAYS_CHARS: usize = 240;
 const CODE_CHARS: usize = 160;
 /// The most paths git ignores that are each denied by name; past them,
-/// the folders at the worktree's top that hold them are denied whole, and
-/// past that many of those, nothing is looked for.
-const MOST_IGNORED: usize = 400;
+/// nothing is looked for.
+const MOST_IGNORED: usize = 1000;
 /// A file larger than this is not read to check a place.
 const MOST_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -408,9 +407,25 @@ fn read_inside(top: &Path, path: &str) -> Option<String> {
 /// line nearest the one it named; a finding that needs a place and is left
 /// with none dropped. Reads files: off the screen's thread.
 pub fn check(top: &Path, habits: &mut Habits) {
+    check_in(habits, |path| read_inside(top, path));
+}
+
+/// `check` against the commit `rev` of the repository at `top` rather
+/// than the worktree, so a copy of the story that leaves the computer
+/// (`switchboard diff-story`, its page) quotes only committed files, never
+/// an edit or a file not yet committed. Runs git.
+pub fn check_committed(top: &Path, rev: &str, habits: &mut Habits) {
+    check_in(habits, |path| {
+        switchboard_plugin_api::sdk::git_as_is(top, &["cat-file", "blob", &format!("{rev}:{path}")])
+            .ok()
+            .filter(|text| text.len() as u64 <= MOST_BYTES)
+    });
+}
+
+fn check_in(habits: &mut Habits, read: impl Fn(&str) -> Option<String>) {
     for finding in &mut habits.findings {
         finding.places.retain_mut(|place| {
-            let Some(text) = read_inside(top, &place.path) else {
+            let Some(text) = read(&place.path) else {
                 return false;
             };
             // The quote is kept with its runs of spaces made one (`line`),
@@ -574,13 +589,15 @@ pub fn may_look(top: &Path) -> Result<(), String> {
 }
 
 /// The findings to show of the story `told` of `change`, without looking:
-/// those kept, checked against the worktree; else Running while a look
-/// runs, else why none will be looked for, else Unasked. Reads files.
+/// those kept, checked against the commit told (`check_committed`), for
+/// the copies of the story that leave the computer; else Running while a
+/// look runs, else why the last one failed, else why none will be looked
+/// for, else Unasked. Runs git.
 pub fn shown(told: &Story, change: &super::git::Change) -> Habits {
     let (key, _) = story::key_of(change);
     let head = &change.right;
     if let Some(mut habits) = kept(&key, head) {
-        check(&change.top, &mut habits);
+        check_committed(&change.top, head, &mut habits);
         return habits;
     }
     if is_looking(&key, head) {
@@ -628,23 +645,17 @@ pub fn permissions(top: &Path, ignored: &[String]) -> Value {
 }
 
 /// The paths to deny of what git ignores (`git ls-files`' lines, folders
-/// ending in `/`): each by name, or past `MOST_IGNORED`, the first folder
-/// of each path, a file at the top by name. None when even those are too
-/// many to deny each.
+/// ending in `/`), each by name; None past `MOST_IGNORED`, too many to
+/// deny each, since denying the folders that hold them would hide the
+/// code the look reads.
 pub fn denied(ignored: &[String]) -> Option<Vec<String>> {
-    let paths: Vec<&str> = ignored
+    let paths: Vec<String> = ignored
         .iter()
         .map(|p| p.trim_end_matches('/'))
         .filter(|p| !p.is_empty())
+        .map(str::to_string)
         .collect();
-    if paths.len() <= MOST_IGNORED {
-        return Some(paths.into_iter().map(str::to_string).collect());
-    }
-    let tops: std::collections::BTreeSet<&str> = paths
-        .iter()
-        .map(|p| p.split_once('/').map_or(*p, |(first, _)| first))
-        .collect();
-    (tops.len() <= MOST_IGNORED).then(|| tops.into_iter().map(str::to_string).collect())
+    (paths.len() <= MOST_IGNORED).then_some(paths)
 }
 
 /// What git ignores in the worktree, folders whole; None when git can't say.
@@ -810,7 +821,7 @@ impl Looker {
         // doesn't run.
         let Some(denied) = ignored(&asked.top).and_then(|i| denied(&i)) else {
             let skipped = Habits::at(Look::Skipped(
-                "git ignores too many paths in the worktree to deny each, or couldn't list them"
+                "git ignores more than 1,000 paths in the worktree, too many to deny each, or couldn't list them"
                     .into(),
             ));
             return Some(done(skipped, self, false));
