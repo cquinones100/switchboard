@@ -11,10 +11,11 @@
 
 use std::time::{Duration, Instant};
 
+use crossterm::event::{KeyCode, KeyEvent};
 use switchboard_ui::{Menu, MenuOption};
 
 use super::own::Choice;
-use super::{App, Msg};
+use super::{Act, App, Msg};
 use crate::habits::{self, Asked, Habits, Look};
 use crate::{trusted, util};
 
@@ -150,7 +151,28 @@ impl App {
         let choices = OPTIONS.iter().map(|(_, s)| Choice::Habits(*s)).collect();
         self.open_box(menu, choices);
         self.question_opened = Some(Instant::now());
+        self.question_at = no;
         true
+    }
+
+    /// A key to the question: `/` opens no search in it, since a search
+    /// chooses its first match, Yes; and its keys move from the option
+    /// they chose, never from one the pointer lit, so Enter takes only
+    /// what keys chose. None where the question isn't up.
+    pub(super) fn question_key(&mut self, key: KeyEvent) -> Option<Act> {
+        let open = self.menu.as_mut().filter(|m| m.asks_habits())?;
+        if key.code == KeyCode::Char('/') {
+            return Some(Act::Same);
+        }
+        if open.menu.cursor() != self.question_at {
+            let menu = std::mem::replace(&mut open.menu, Menu::new("", Vec::new()));
+            open.menu = menu.at(self.question_at);
+        }
+        let act = self.menu_key(key);
+        if let Some(open) = self.menu.as_ref().filter(|m| m.asks_habits()) {
+            self.question_at = open.menu.cursor();
+        }
+        Some(act)
     }
 
     /// Whether the question opened too short a while ago to be answered
@@ -309,6 +331,19 @@ mod tests {
         assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
         assert!(app.looks.is_empty());
         app.question_opened = None;
+        // Nor does a search typed into it, which would choose Yes.
+        for c in ['/', 'y', 'e', 's'] {
+            key(&mut app, KeyCode::Char(c));
+        }
+        assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
+        // Nor a hover onto Yes, which Enter doesn't take.
+        if let Some(open) = app.menu.as_mut() {
+            open.menu = std::mem::replace(&mut open.menu, Menu::new("", Vec::new())).at(0);
+        }
+        key(&mut app, KeyCode::Enter);
+        assert!(app.menu.is_none() && app.looks.is_empty());
+        assert_eq!(said(&rx), Some(Look::Skipped(SAID_NO.into())));
+        ask(&mut app, &rx);
         // A digit typed to read on answers nothing.
         key(&mut app, KeyCode::Char('2'));
         assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));

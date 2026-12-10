@@ -62,6 +62,11 @@ pub fn listed(top: &Path) -> bool {
 /// once.
 pub fn keep(top: &Path) -> Result<(), String> {
     let want = repository(top).ok_or_else(|| format!("couldn't find {}", util::tilde(top)))?;
+    // One answer kept at a time, so two never drop each other's line.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if listed(top) {
         return Ok(());
     }

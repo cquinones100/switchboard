@@ -702,6 +702,8 @@ pub struct App {
     /// When the habits question last opened, whose first moment takes no
     /// keys (question.rs).
     question_opened: Option<std::time::Instant>,
+    /// The question's option its keys chose, which a hover doesn't move.
+    question_at: usize,
     /// In a unit test, the looks it would have made.
     #[cfg(test)]
     looks: Vec<crate::habits::Asked>,
@@ -880,6 +882,7 @@ impl App {
             looker: crate::habits::Looker::default(),
             asking: None,
             question_opened: None,
+            question_at: 0,
             #[cfg(test)]
             looks: Vec::new(),
             history: None,
@@ -2351,6 +2354,9 @@ impl App {
                 if self.question_settling() {
                     return Act::Same;
                 }
+                if let Some(act) = self.question_key(key) {
+                    return act;
+                }
                 self.menu_key(key)
             } else {
                 self.settings_key(key)
@@ -3624,6 +3630,9 @@ impl App {
     pub fn paste(&mut self, text: &str) -> Act {
         // Pasted into the menu's search; nothing else is typed into under
         // the menu or the settings view.
+        if self.menu.as_ref().is_some_and(|m| m.asks_habits()) {
+            return Act::Same;
+        }
         if self.menu.is_some() {
             return self.menu_paste(text);
         }
@@ -3941,13 +3950,14 @@ impl App {
         if self.question_settling() {
             return Act::Same;
         }
-        // The pointer resting over the question chooses nothing in it, so
-        // an Enter pressed to read on stays No; a click still answers.
+        // The wheel over the question chooses nothing in it, and a hover
+        // only lights an option (`question_key`), so an Enter pressed to
+        // read on stays No; a click still answers.
         let asks = self.menu.as_ref().is_some_and(|m| m.asks_habits());
         if asks
             && matches!(
                 m.kind,
-                MouseEventKind::Moved | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
             )
         {
             return Act::Same;

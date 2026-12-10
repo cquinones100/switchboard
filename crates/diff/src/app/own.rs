@@ -91,7 +91,7 @@ pub(super) enum Choice {
 
 /// The diff's menu, and what each of its options does.
 pub(super) struct Open {
-    menu: Menu,
+    pub(super) menu: Menu,
     choices: Vec<Choice>,
     /// The look it opened with, read once: drawing reads no settings.
     look: switchboard_ui::Look,
