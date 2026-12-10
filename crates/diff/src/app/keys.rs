@@ -41,6 +41,14 @@ impl App {
     /// taken before every other key, trail.rs).
     pub(super) fn table_key(&mut self, key: &KeyEvent) -> Option<Act> {
         match actions::bound(key, self.keys_at())? {
+            // With no views to step, { and } stay Vim's paragraph
+            // motions in a side and the column.
+            Do::ViewBefore | Do::ViewAfter
+                if !self.has_story_view()
+                    && matches!(self.keys_at(), Where::Side | Where::Column) =>
+            {
+                return None;
+            }
             Do::ViewBefore => self.step_view(-1),
             Do::ViewAfter => self.step_view(1),
             Do::ChapterBefore => self.chapter_key(-1),
@@ -78,11 +86,13 @@ impl App {
         if !self.has_story_view() {
             return self.no_story_view();
         }
-        self.trail_jump();
-        if self.on_story() {
-            return self.chapter_step(step);
-        }
-        self.diff_chapter_step(step);
+        self.trail_jump_moved(|app| {
+            if app.on_story() {
+                app.chapter_step(step);
+            } else {
+                app.diff_chapter_step(step);
+            }
+        });
     }
 
     /// The Diff view's `[` and `]`: the cursor on the first change of the
@@ -272,6 +282,27 @@ mod tests {
         assert!(said(&mut plain).contains("No story"));
         press(&mut plain, "c");
         assert_eq!(said(&mut plain), "");
+        // There, { and } in a side are Vim's paragraphs, saying nothing.
+        press(&mut plain, "l");
+        assert_ne!(plain.focus, Focus::List);
+        press(&mut plain, "}");
+        assert_eq!(said(&mut plain), "");
+        // Past the last chapter, ] leaves the trail as it was: L still
+        // goes forward after H.
+        let mut trail = story_app();
+        trail.show_files();
+        press(&mut trail, "]");
+        trail.message = None;
+        press(&mut trail, "H");
+        for _ in 0..10 {
+            press(&mut trail, "]");
+        }
+        trail.message = None;
+        let end = (trail.mode, trail.at);
+        press(&mut trail, "]");
+        assert_eq!((trail.mode, trail.at), end);
+        press(&mut trail, "H");
+        assert_ne!((trail.mode, trail.at), end, "H goes back at once");
     }
 
     #[test]

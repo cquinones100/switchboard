@@ -133,6 +133,24 @@ impl App {
         self.jumped = true;
     }
 
+    /// A jump `step` makes kept on the trail as `trail_jump` keeps one,
+    /// only when it moved: a `[` or `]` past the last chapter, which
+    /// only says so, leaves the trail as it was.
+    pub(super) fn trail_jump_moved(&mut self, step: impl FnOnce(&mut Self)) {
+        if self.change.is_none() {
+            return step(self);
+        }
+        // A spot holds no type to compare by, so its whole printed form
+        // tells whether anything moved.
+        let spot = format!("{:?}", self.trail_spot());
+        let (back, ahead) = (self.back.clone(), self.ahead.clone());
+        self.trail_jump();
+        step(self);
+        if format!("{:?}", self.trail_spot()) == spot {
+            (self.back, self.ahead) = (back, ahead);
+        }
+    }
+
     /// `H` and `L` on the diff itself, not typed into a box or a filter,
     /// and Ctrl-O, back as `H`.
     pub(super) fn trail_key(&self, key: &KeyEvent) -> Option<bool> {
