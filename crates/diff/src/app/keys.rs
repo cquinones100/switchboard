@@ -77,7 +77,9 @@ impl App {
             .position(|(_, mode)| *mode == self.mode)
             .unwrap_or(0);
         let to = (at as isize + step).rem_euclid(views.len() as isize) as usize;
-        self.choose_mode(views[to].1);
+        // A view switched is a jump wherever the keys are, the column's
+        // Vim steps included.
+        self.trail_jump_moved(|app| app.choose_mode(views[to].1));
     }
 
     /// `[` and `]`: the chapter before or after, in either view.
@@ -226,7 +228,7 @@ impl App {
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    use super::super::tests::{app, choose, press, screen, story_app};
+    use super::super::tests::{app, choose, enter, press, screen, story_app};
     use super::super::{Act, App, Focus, Mode};
 
     fn key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Act {
@@ -305,6 +307,14 @@ mod tests {
         assert_ne!(plain.focus, Focus::List);
         press(&mut plain, "}");
         assert_eq!(said(&mut plain), "");
+        // } from the Story view's column is a jump H comes back from.
+        let mut column = story_app();
+        enter(&mut column);
+        assert!(column.on_story() && column.focus != Focus::List);
+        press(&mut column, "}");
+        assert!(!column.on_story());
+        press(&mut column, "H");
+        assert!(column.on_story() && column.focus != Focus::List);
         // Past the last chapter, ] leaves the trail as it was: L still
         // goes forward after H.
         let mut trail = story_app();
