@@ -90,6 +90,9 @@ const MIDWAY: &[&str] = &[
 /// whoever pressed the button.
 const GITHUB_WEB: &str = "noreply@github.com";
 
+/// What the habits' state says of someone else's pull request.
+pub const UNTRUSTED: &str = "the worktree holds someone else's pull request";
+
 /// What the habits' state says when the branch isn't all yours.
 pub const OTHERS: &str = "the branch has someone else's commits";
 
@@ -100,6 +103,19 @@ pub const OTHERS: &str = "the branch has someone else's commits";
 /// Why not, else.
 pub fn branch_yours(top: &Path) -> Result<(), String> {
     let git = |args: &[&str]| sdk::git(top, args).ok();
+    // Someone else's pull request checked out by `wtpr`, in Switchboard's
+    // review folder or marked so in its worktree's config, whatever email
+    // its commits carry, as `trust::is_untrusted` has it.
+    let review = sdk::home_join(".cache/switchboard/pr-review");
+    let in_review = |p: &Path| {
+        p.starts_with(&review) || std::fs::canonicalize(&review).is_ok_and(|r| p.starts_with(r))
+    };
+    let real = std::fs::canonicalize(top).unwrap_or_else(|_| top.to_path_buf());
+    let marked = git(&["config", "--type=bool", "--get", "switchboard.untrusted"])
+        .is_some_and(|v| v == "true");
+    if in_review(top) || in_review(&real) || marked {
+        return Err(UNTRUSTED.into());
+    }
     let midway = MIDWAY.iter().any(|op| {
         git(&["rev-parse", "--git-path", op]).is_some_and(|path| top.join(path).exists())
     });
@@ -216,7 +232,14 @@ mod tests {
             ],
         );
         assert_eq!(branch_yours(&top), Err(OTHERS.to_string()));
+
+        // A worktree marked as someone else's pull request, whatever its
+        // commits say.
+        let mine = repository("marked");
+        run(&mine, &["config", "switchboard.untrusted", "true"]);
+        assert_eq!(branch_yours(&mine), Err(UNTRUSTED.to_string()));
         let _ = std::fs::remove_dir_all(&top);
+        let _ = std::fs::remove_dir_all(&mine);
     }
 
     #[test]

@@ -67,6 +67,11 @@ impl App {
     /// commits, a look in a repository answered "Always", and the question
     /// for any other (`decided`).
     pub(super) fn decide_alone(&mut self, asked: Asked) {
+        // A story with no chapter told has nothing to look for, as
+        // `Looker::find` has it, so nothing to ask about.
+        if asked.told.told() == 0 {
+            return;
+        }
         let (tx, id) = (self.tx.clone(), self.tells);
         std::thread::spawn(move || {
             let have = habits::kept(&asked.key, &asked.head).is_some()

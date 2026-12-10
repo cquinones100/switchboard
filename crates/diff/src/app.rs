@@ -3937,6 +3937,11 @@ impl App {
     }
 
     fn mouse_now(&mut self, m: MouseEvent) -> Act {
+        // The wheel or a hover moves the question's choice as a key
+        // does, so it waits out the question's first moment as keys do.
+        if self.question_settling() {
+            return Act::Same;
+        }
         if self.menu.is_some() {
             return self.menu_mouse(m);
         }
