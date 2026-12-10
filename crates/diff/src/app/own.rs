@@ -84,6 +84,9 @@ pub(super) enum Choice {
     Commit(i32),
     /// A row of the box of every key, which only closes it.
     Nothing,
+    /// An answer to the standalone diff's question before it looks for
+    /// habits (question.rs).
+    Habits(super::question::Said),
 }
 
 /// The diff's menu, and what each of its options does.
@@ -92,6 +95,13 @@ pub(super) struct Open {
     choices: Vec<Choice>,
     /// The look it opened with, read once: drawing reads no settings.
     look: switchboard_ui::Look,
+}
+
+impl Open {
+    /// Whether it is the question before a look for habits.
+    pub(super) fn asks_habits(&self) -> bool {
+        matches!(self.choices.first(), Some(Choice::Habits(_)))
+    }
 }
 
 impl App {
@@ -754,10 +764,15 @@ impl App {
                     .menu
                     .take()
                     .and_then(|open| open.choices.get(i).copied());
-                self.take_choice(choice)
+                let act = self.take_choice(choice);
+                self.ask_again();
+                act
             }
             Step::Close(_) | Step::Pass => {
-                self.menu = None;
+                // The question closed unanswered (Esc, a click outside) is
+                // a No, as a closed input is.
+                self.close_menu();
+                self.ask_again();
                 Act::Redraw
             }
         }
@@ -808,6 +823,7 @@ impl App {
             Some(Choice::CopyLink) => self.copy_link(),
             Some(Choice::CopyStory) => self.copy_story(),
             Some(Choice::Commit(step)) => self.step_commits(step),
+            Some(Choice::Habits(said)) => self.answer_habits(said),
             Some(Choice::Nothing) | None => {}
         }
         Act::Redraw

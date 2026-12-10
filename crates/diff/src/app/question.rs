@@ -1,0 +1,315 @@
+//! The standalone diff's question before it looks for a story's habits:
+//! `switchboard-diff`, and `switchboard diff` run outside the workspace,
+//! which has no trusted-dirs to decide by, as the workspace decides
+//! through `habits::may_look`. Once a story is told, while the story is on,
+//! it asks in the diff's own box what habits are and whether the
+//! repository is code you trust: "Yes, this once" looks, "Always for this
+//! repository" keeps the repository in the diff's own list
+//! (`crate::trusted`) and looks, now and from then on without asking, and
+//! "No" looks for nothing. A branch with someone else's commits is never
+//! asked about, looked in or kept, and its habits say why.
+
+use switchboard_ui::{Menu, MenuOption};
+
+use super::own::Choice;
+use super::{App, Msg};
+use crate::habits::{self, Asked, Habits, Look};
+use crate::{trusted, util};
+
+/// An answer to the question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Said {
+    Once,
+    Always,
+    No,
+}
+
+/// The question's options, in its order, and what each answers.
+const OPTIONS: &[(&str, Said)] = &[
+    ("Yes, this once", Said::Once),
+    ("Always for this repository", Said::Always),
+    ("No", Said::No),
+];
+
+/// What the habits say after a No.
+pub(super) const SAID_NO: &str = "you said no";
+
+impl App {
+    /// Whether this is the standalone diff, which asks before it looks:
+    /// `switchboard-diff`, or `switchboard diff` with no workspace around it.
+    pub(super) fn standalone(&self) -> bool {
+        crate::host::is_alone() || !self.opts.server
+    }
+
+    /// The standalone diff's look at `asked`, once decided: the habits
+    /// kept, or a look another program has under way, followed without
+    /// asking, since neither sends anything; else none on a branch with
+    /// someone else's commits, a look in a repository answered "Always",
+    /// and the question for any other. Gives the look to make now.
+    pub(super) fn decide_alone(&mut self, mut asked: Asked) -> Option<Asked> {
+        let have = habits::kept(&asked.key, &asked.head).is_some()
+            || habits::is_looking(&asked.key, &asked.head);
+        if !have {
+            if let Err(why) = trusted::branch_yours(&asked.top) {
+                self.habits_said(Look::Skipped(why));
+                return None;
+            }
+            if !trusted::listed(&asked.top) {
+                self.asking = Some((self.tells, asked));
+                self.ask_again();
+                return None;
+            }
+        }
+        asked.yes = true;
+        Some(asked)
+    }
+
+    /// The question opened while one waits and no other box is up: it
+    /// waits for a menu opened before the story was told to close.
+    pub(super) fn ask_again(&mut self) {
+        let Some((_, asked)) = &self.asking else {
+            return;
+        };
+        if self.menu.as_ref().is_some_and(|m| !m.asks_habits()) {
+            return;
+        }
+        let repo = util::tilde(&asked.top);
+        let body = format!(
+            "After telling the story, Claude can read the rest of {repo} to find what an AI-written change tends to get wrong: code that repeats code already there, a much shorter way to the same result, a feature done differently from a similar one. It reads the repository's files with Read, Grep and Glob, and nothing outside it. Is {repo} code you trust?"
+        );
+        let options = OPTIONS.iter().map(|(l, _)| MenuOption::new(*l)).collect();
+        // No is chosen as it opens, so Enter is No: an exception to Enter
+        // being yes, since yes sends the repository's files to Claude,
+        // which an Enter pressed to read on shouldn't do. Esc, a click
+        // outside and a closed input are No as well (`menu_closed`).
+        let no = OPTIONS.len() - 1;
+        let menu = Menu::new("Look for habits?", options).body(body).at(no);
+        let choices = OPTIONS.iter().map(|(_, s)| Choice::Habits(*s)).collect();
+        self.open_box(menu, choices);
+    }
+
+    /// The question answered: looked for this once, kept and looked for,
+    /// or not. One asked of a story since told again is dropped, its own
+    /// question asked in its place.
+    pub(super) fn answer_habits(&mut self, said: Said) {
+        let Some((tells, mut asked)) = self.asking.take() else {
+            return;
+        };
+        if tells != self.tells {
+            return;
+        }
+        match said {
+            Said::No => {
+                self.habits_said(Look::Skipped(SAID_NO.into()));
+                return;
+            }
+            Said::Always => {
+                if let Err(why) = trusted::keep(&asked.top) {
+                    self.say(why);
+                }
+            }
+            Said::Once => {}
+        }
+        asked.yes = true;
+        self.look_for_habits(asked);
+    }
+
+    /// The box up closed with no choice taken: the question's a No.
+    pub(super) fn close_menu(&mut self) {
+        if self.menu.take().is_some_and(|open| open.asks_habits()) {
+            self.answer_habits(Said::No);
+        }
+    }
+
+    /// Where the habits stand, said as a look would say it.
+    fn habits_said(&mut self, look: Look) {
+        let _ = self.tx.send(Msg::Habits(self.tells, Habits::at(look)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::channel;
+
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    use super::super::Options;
+    use super::super::tests::{STORY_ANSWER, opts, screen, story_app_told};
+    use super::*;
+
+    fn git_in(top: &Path, args: &[&str]) {
+        let ok = switchboard_plugin_api::sdk::git_command(top)
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// A repository on a branch of your own commits beyond main.
+    fn repository(name: &str) -> PathBuf {
+        let top = std::env::temp_dir().join(format!("diff-question-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        git_in(&top, &["init", "-q", "-b", "main"]);
+        git_in(&top, &["config", "user.name", "Me"]);
+        git_in(&top, &["config", "user.email", "me@example.com"]);
+        git_in(&top, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        git_in(&top, &["checkout", "-q", "-b", "work"]);
+        git_in(&top, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        top
+    }
+
+    /// The story app, its story told of the change in `top` in the diff
+    /// alone, with what it says of the habits heard.
+    fn told_in(top: &Path) -> (App, std::sync::mpsc::Receiver<Msg>) {
+        let mut app = story_app_told(
+            Options {
+                haiku: true,
+                ..opts()
+            },
+            STORY_ANSWER,
+        );
+        let (tx, rx) = channel();
+        app.tx = tx;
+        app.change.as_mut().unwrap().top = top.to_path_buf();
+        app.looks.clear();
+        app.asking = None;
+        app.menu = None;
+        app.ask_habits();
+        (app, rx)
+    }
+
+    fn key(app: &mut App, code: KeyCode) {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    /// What the habits were last said to be.
+    fn said(rx: &std::sync::mpsc::Receiver<Msg>) -> Option<Look> {
+        rx.try_iter()
+            .filter_map(|m| match m {
+                Msg::Habits(_, habits) => Some(habits.look),
+                _ => None,
+            })
+            .last()
+    }
+
+    #[test]
+    fn the_question_says_what_habits_are_and_enter_and_esc_are_no() {
+        let top = repository("no");
+        let (mut app, rx) = told_in(&top);
+        let shown = screen(&mut app).join("\n");
+        assert!(shown.contains("Look for habits?"), "{shown}");
+        assert!(shown.contains("repeats code already there"), "{shown}");
+        assert!(shown.contains("Read, Grep and Glob"), "{shown}");
+        assert!(shown.contains("› No"), "No is chosen as it opens: {shown}");
+
+        key(&mut app, KeyCode::Enter);
+        assert!(app.menu.is_none() && app.asking.is_none());
+        assert!(app.looks.is_empty(), "nothing looked for");
+        assert_eq!(said(&rx), Some(Look::Skipped(SAID_NO.into())));
+        assert!(!trusted::listed(&top));
+
+        // Asked again of the next story, Esc closing it is a No too.
+        app.ask_habits();
+        assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
+        key(&mut app, KeyCode::Esc);
+        assert!(app.menu.is_none() && app.looks.is_empty());
+        assert_eq!(said(&rx), Some(Look::Skipped(SAID_NO.into())));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn yes_this_once_looks_and_keeps_nothing() {
+        let top = repository("once");
+        let (mut app, _rx) = told_in(&top);
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.looks.len(), 1);
+        assert!(app.looks[0].yes);
+        assert!(!trusted::listed(&top));
+        // The next story is asked about again.
+        app.ask_habits();
+        assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn always_keeps_the_repository_and_looks_from_then_on_without_asking() {
+        let top = repository("always");
+        let (mut app, _rx) = told_in(&top);
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.looks.len(), 1);
+        assert!(trusted::listed(&top));
+
+        app.ask_habits();
+        assert!(app.menu.is_none(), "not asked again");
+        assert_eq!(app.looks.len(), 2);
+        assert!(app.looks[1].yes);
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_branch_with_someone_elses_commits_is_neither_asked_about_looked_in_nor_kept() {
+        let top = repository("others");
+        git_in(
+            &top,
+            &[
+                "-c",
+                "user.email=alex@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "theirs",
+            ],
+        );
+        let (mut app, rx) = told_in(&top);
+        assert!(app.menu.is_none() && app.asking.is_none());
+        assert!(app.looks.is_empty());
+        assert!(!trusted::listed(&top));
+        let look = said(&rx).unwrap();
+        assert_eq!(look, Look::Skipped(trusted::OTHERS.into()));
+        let mut placed = app.told.clone().unwrap();
+        placed.habits = Habits::at(look);
+        assert_eq!(
+            habits::case_words(&placed).as_deref(),
+            Some("Not looked for: the branch has someone else's commits.")
+        );
+        // Even once answered "Always", while the branch is that way.
+        trusted::keep(&top).unwrap();
+        app.ask_habits();
+        assert!(app.menu.is_none() && app.looks.is_empty());
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn in_the_workspace_nothing_is_asked() {
+        let top = repository("workspace");
+        let mut app = story_app_told(
+            Options {
+                haiku: true,
+                server: true,
+                ..opts()
+            },
+            STORY_ANSWER,
+        );
+        app.change.as_mut().unwrap().top = top.clone();
+        app.looks.clear();
+        app.ask_habits();
+        assert!(app.menu.is_none() && app.asking.is_none());
+        assert_eq!(app.looks.len(), 1);
+        assert!(!app.looks[0].yes, "the workspace decides through may_look");
+        let _ = std::fs::remove_dir_all(&top);
+    }
+}

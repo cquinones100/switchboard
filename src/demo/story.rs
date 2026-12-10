@@ -8,7 +8,11 @@
 //! keeps `STORY` in the cache's `diff-story/` under the key M-d gives that
 //! change (the diff's `story::key_of`), with its `.model` file and the
 //! habits beside it (the diff's `habits::file`), as the diff keeps a story
-//! it told. The key holds the diff git prints, which your own git config
+//! it told, in the workspace's cache and the standalone diff's own
+//! (`~/.cache/switchboard-diff`), and lists the worktree as answered
+//! "Always" in the standalone diff's own `trusted` file, so the diff run
+//! alone there shows the story and its habits and asks nothing. The key
+//! holds the diff git prints, which your own git config
 //! could change, so `seed` runs in the services' process (`serve_services`),
 //! whose git reads the demo's home and none of yours, as M-d's does.
 
@@ -236,8 +240,28 @@ pub fn seed(home: &Path) -> Result<()> {
     let wt = super::worktree(home, BRANCH);
     let change = git::read_change(&wt, "main").context("reading the branch's change")?;
     let (key, _) = story::key_of(&change);
-    // The cache M-d reads in the demo: `paths::cache_dir()` under its home.
-    let dir = home.join(".cache/switchboard/diff-story");
+    // The caches M-d reads in the demo, `paths::cache_dir()` under its
+    // home, and `switchboard-diff`'s own.
+    for cache in [".cache/switchboard", ".cache/switchboard-diff"] {
+        seed_in(&home.join(cache).join("diff-story"), &key, &change)?;
+    }
+    // The repository answered "Always" in the standalone diff's own list,
+    // by its real path (`switchboard_diff::trusted`), so it shows the
+    // habits kept with no question, as the workspace's diff does.
+    let trusted = home.join(".local/state/switchboard-diff/trusted");
+    let real = std::fs::canonicalize(&wt)?;
+    let line = format!("{}\n", real.display());
+    let mut text = util::read_text(&trusted).unwrap_or_default();
+    if !text.lines().any(|l| Path::new(l) == real) {
+        text.push_str(&line);
+        util::write_atomic(&trusted, text)?;
+    }
+    Ok(())
+}
+
+/// Keeps `STORY`, its `.model` file and its habits in the story cache
+/// `dir` under `key`, each unless it is kept already.
+fn seed_in(dir: &Path, key: &str, change: &git::Change) -> Result<()> {
     let file = dir.join(format!("{key}.txt"));
     let named =
         |path: std::path::PathBuf| dir.join(path.file_name().expect("a file of the story's cache"));
@@ -249,7 +273,7 @@ pub fn seed(home: &Path) -> Result<()> {
         let at = util::now_ms();
         util::write_atomic(model, format!("haiku\ncommits\n{at}\n{}\n", change.right))?;
     }
-    let found_file = named(habits::file(&key, &change.right));
+    let found_file = named(habits::file(key, &change.right));
     if !found_file.is_file() {
         util::write_atomic(found_file, serde_json::to_string(&found())?)?;
     }

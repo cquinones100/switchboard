@@ -1,0 +1,224 @@
+//! Whose code the standalone diff looks in for habits: `switchboard-diff`,
+//! and `switchboard diff` run outside the workspace, which has no
+//! trusted-dirs of its own to go by and never reads or writes Switchboard's
+//! (`~/.config/switchboard/trusted-dirs`, which `src/trust.rs` keeps for the
+//! workspace). So it asks before a look, and keeps the repositories
+//! answered "Always" in a file of its own, `trusted` in its state folder
+//! (`~/.local/state/switchboard-diff/trusted`), one real path a line.
+//!
+//! Neither is asked when the branch has a commit beyond the default branch
+//! that someone else wrote or committed (`branch_yours`), as Switchboard's
+//! `trust::branch_yours_or_listed` decides before it starts Claude on a
+//! branch, mirrored here since the diff never depends on `switchboard`: a
+//! repository answered "Always" isn't looked in then either, since that
+//! answer was given of your own code.
+
+use std::path::{Path, PathBuf};
+
+use switchboard_plugin_api::sdk;
+
+use crate::util;
+
+/// The file of repositories answered "Always": the standalone diff's own
+/// state folder, whichever binary runs it, so `switchboard diff` outside
+/// the workspace and `switchboard-diff` share it.
+pub fn file() -> PathBuf {
+    crate::host::folders_alone().state.join("trusted")
+}
+
+/// A directory's real path, as the file keeps it.
+fn real(dir: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(dir).ok()
+}
+
+/// Whether the repository at `top` was answered "Always".
+pub fn listed(top: &Path) -> bool {
+    let Some(want) = real(top) else {
+        return false;
+    };
+    util::read_text(file()).is_some_and(|text| {
+        text.lines()
+            .map(str::trim)
+            .any(|l| !l.is_empty() && Path::new(l) == want)
+    })
+}
+
+/// Keeps the repository at `top` as answered "Always", once.
+pub fn keep(top: &Path) -> Result<(), String> {
+    let want = real(top).ok_or_else(|| format!("couldn't find {}", util::tilde(top)))?;
+    if listed(top) {
+        return Ok(());
+    }
+    let file = file();
+    let mut text = util::read_text(&file).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("{}\n", want.display()));
+    util::write_atomic(&file, text)
+        .map_err(|e| format!("couldn't keep {}: {e}", util::tilde(&file)))
+}
+
+/// What git leaves in its folder while it brings in other commits, whose
+/// files HEAD's commits don't account for.
+const MIDWAY: &[&str] = &[
+    "MERGE_HEAD",
+    "SQUASH_MSG",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+];
+
+/// The committer GitHub names on what it commits for you on the web,
+/// whoever pressed the button.
+const GITHUB_WEB: &str = "noreply@github.com";
+
+/// What the habits' state says when the branch isn't all yours.
+pub const OTHERS: &str = "the branch has someone else's commits";
+
+/// Whether the branch checked out at `top` is all yours: every commit it
+/// has beyond the default branch (origin's, or the first remote's; the
+/// local main or master only with no remote) written and committed under
+/// your git email, and git not partway through bringing in other commits.
+/// Why not, else.
+pub fn branch_yours(top: &Path) -> Result<(), String> {
+    let git = |args: &[&str]| sdk::git(top, args).ok();
+    let midway = MIDWAY.iter().any(|op| {
+        git(&["rev-parse", "--git-path", op]).is_some_and(|path| top.join(path).exists())
+    });
+    if midway {
+        return Err("git is partway through bringing in other commits".into());
+    }
+    let email = |var: &str| {
+        git(&["var", var]).and_then(|ident| {
+            let (_, rest) = ident.split_once('<')?;
+            Some(rest.split_once('>')?.0.to_string())
+        })
+    };
+    let me: Vec<String> = ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]
+        .iter()
+        .filter_map(|v| email(v))
+        .chain(git(&["config", "user.email"]))
+        .filter(|e| !e.is_empty())
+        .collect();
+    let remotes = git(&["remote"]).unwrap_or_default();
+    let remote = remotes
+        .lines()
+        .find(|r| *r == "origin")
+        .or_else(|| remotes.lines().next())
+        .map(str::to_string);
+    let candidates: Vec<String> = match &remote {
+        Some(r) => ["HEAD", "main", "master"]
+            .map(|b| format!("refs/remotes/{r}/{b}"))
+            .to_vec(),
+        None => ["refs/heads/main", "refs/heads/master"]
+            .map(str::to_string)
+            .to_vec(),
+    };
+    let base = candidates
+        .into_iter()
+        .find(|r| git(&["rev-parse", "--verify", "--quiet", r]).is_some());
+    if base.is_none() && remote.is_some() {
+        return Err("the remote's default branch isn't here, so whose commits the branch holds can't be told".into());
+    }
+    let mut args = vec![
+        "log",
+        "--no-show-signature",
+        "--format=%ae %ce",
+        "HEAD",
+        "--not",
+    ];
+    args.extend(base.as_deref());
+    args.push("--");
+    let emails = git(&args).ok_or("git couldn't list the branch's commits")?;
+    let mine = |e: &str| me.iter().any(|m| m == e);
+    let others = emails
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .any(|(author, committer)| {
+            let ok = |e: &str| mine(e) || (e == GITHUB_WEB && mine(author));
+            !ok(author) || !ok(committer)
+        });
+    if others {
+        return Err(OTHERS.into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A repository on main with one commit, its email yours.
+    fn repository(name: &str) -> PathBuf {
+        let top = std::env::temp_dir().join(format!("diff-trusted-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        run(&top, &["init", "-q", "-b", "main"]);
+        run(&top, &["config", "user.name", "Me"]);
+        run(&top, &["config", "user.email", "me@example.com"]);
+        run(&top, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        run(&top, &["checkout", "-q", "-b", "work"]);
+        top
+    }
+
+    fn run(top: &Path, args: &[&str]) {
+        let ok = sdk::git_command(top)
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .env_remove("GIT_AUTHOR_EMAIL")
+            .env_remove("GIT_COMMITTER_EMAIL")
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn a_branch_of_your_own_commits_is_yours_and_one_with_anothers_is_not() {
+        let top = repository("branch");
+        run(&top, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        assert_eq!(branch_yours(&top), Ok(()));
+
+        run(
+            &top,
+            &[
+                "-c",
+                "user.email=alex@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "theirs",
+            ],
+        );
+        assert_eq!(branch_yours(&top), Err(OTHERS.to_string()));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_repository_answered_always_is_kept_once_by_its_real_path() {
+        let top = repository("kept");
+        assert!(!listed(&top));
+        keep(&top).unwrap();
+        keep(&top).unwrap();
+        assert!(listed(&top));
+        let real = std::fs::canonicalize(&top).unwrap();
+        let lines = util::read_text(file()).unwrap();
+        assert_eq!(
+            lines.lines().filter(|l| Path::new(l) == real).count(),
+            1,
+            "{lines}"
+        );
+        // Another directory isn't, nor one under it.
+        assert!(!listed(&top.join(".git")));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+}

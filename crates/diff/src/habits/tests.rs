@@ -390,10 +390,10 @@ fn the_look_reads_the_worktree_alone_and_none_of_what_git_ignores() {
 
 #[test]
 fn alone_the_look_is_skipped() {
-    // The diff alone (no workspace answering for trust) never looks.
+    // The diff alone (no workspace answering for trust) asks first.
     assert_eq!(
-        may_look(Path::new("/")),
-        Err("only the workspace looks, where it checks whose code this is".into())
+        may_look(Path::new("/"), false),
+        Err("the diff alone asks before it looks".into())
     );
 }
 

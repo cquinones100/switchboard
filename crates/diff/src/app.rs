@@ -109,6 +109,7 @@ mod hunk_sides;
 mod keys;
 mod own;
 mod page;
+mod question;
 mod reading;
 mod schema;
 mod select;
@@ -691,6 +692,12 @@ pub struct App {
     teller: Teller,
     /// The look for the told story's habits (habits.rs).
     looker: crate::habits::Looker,
+    /// The look the standalone diff asks about before it looks, by the
+    /// story's number, until it is answered (question.rs).
+    asking: Option<(u64, crate::habits::Asked)>,
+    /// In a unit test, the looks it would have made.
+    #[cfg(test)]
+    looks: Vec<crate::habits::Asked>,
     /// The branch's commits one at a time, while `c` shows them; how many
     /// commits' diffs have been made, for their numbers.
     history: Option<History>,
@@ -864,6 +871,9 @@ impl App {
             out: Vec::new(),
             teller: Teller::default(),
             looker: crate::habits::Looker::default(),
+            asking: None,
+            #[cfg(test)]
+            looks: Vec::new(),
             history: None,
             histories: 0,
             in_history: false,
@@ -1650,20 +1660,45 @@ impl App {
     /// The told story's habits asked for, once per story, off the screen's
     /// thread (habits.rs): those kept, else another program's look followed,
     /// else looked for here; the story shows meanwhile, and they come in
-    /// place when found. Not alone, in a commit of the history, nor where
-    /// Claude isn't asked.
+    /// place when found. Not in a commit of the history, nor where Claude
+    /// isn't asked; the standalone diff asks first (question.rs).
     fn ask_habits(&mut self) {
         let (Some(change), Some(told)) = (&self.change, &self.told) else {
             return;
         };
-        // Alone, with no workspace to check whose code this is, or run
-        // outside the workspace (`switchboard diff` in a terminal of its
-        // own), there is no look, and nothing said of one.
-        let alone = crate::host::is_alone() || !self.opts.server;
-        if alone || self.in_history || !self.opts.haiku || !self.opts.story {
+        if self.in_history || !self.opts.haiku || !self.opts.story {
             return;
         }
         let asked = crate::habits::Asked::of(told, change.told_part());
+        if self.standalone() {
+            // A question about a story before this one is dropped.
+            self.asking = None;
+            if self.menu.as_ref().is_some_and(|m| m.asks_habits()) {
+                self.menu = None;
+            }
+            if let Some(asked) = self.decide_alone(asked) {
+                self.look_for_habits(asked);
+            }
+            return;
+        }
+        self.look_for_habits(asked);
+    }
+
+    /// The look at `asked` made off the screen's thread, its findings
+    /// coming in as `Msg::Habits`.
+    fn look_for_habits(&mut self, asked: crate::habits::Asked) {
+        // A unit test keeps the look it would make, never starting the
+        // computer's own claude.
+        #[cfg(test)]
+        {
+            self.looks.push(asked);
+        }
+        #[cfg(not(test))]
+        self.start_look(asked);
+    }
+
+    #[cfg(not(test))]
+    fn start_look(&mut self, asked: crate::habits::Asked) {
         self.looker.stop();
         self.looker = crate::habits::Looker::default();
         let looker = self.looker.clone();
@@ -2282,7 +2317,7 @@ impl App {
         if (self.menu.is_some() || self.settings.is_some()) && reset {
             // C-\ C-n, which the palette's commands press first: the menu
             // and the settings view close, so the keys after reach the diff.
-            self.menu = None;
+            self.close_menu();
             self.settings = None;
         } else if self.menu.is_some() || self.settings.is_some() {
             if ctrl && key.code == KeyCode::Char('c') {
@@ -2311,7 +2346,7 @@ impl App {
             self.pending = None;
             self.message = None;
             self.filtering = false;
-            self.menu = None;
+            self.close_menu();
             self.vim = switchboard_vim::Editor::reader(switchboard_vim::Text::default());
             self.story_vim = switchboard_vim::Editor::reader(switchboard_vim::Text::default());
             return Act::Redraw;
@@ -6959,7 +6994,7 @@ mod tests {
     /// is one figure (counting and the topics feed the page, the store
     /// feeds counting), and the test of counting. The formatting of
     /// src/fmt.rs is in no chapter, and Cargo.lock is generated.
-    const STORY_ANSWER: &str = r#"{"title": "Signups map", "problem": "Today, the event page lists signups as a table.",
+    pub(super) const STORY_ANSWER: &str = r#"{"title": "Signups map", "problem": "Today, the event page lists signups as a table.",
       "before": "The event page lists signups as a table.", "after": "A map shows signups by ZIP code.",
       "why": "Organizers asked where people come from.", "instead": "of a chart, since ZIPs are places.", "watch": "ZIPs with few signups.",
       "example": {"file": "src/count.test.rs", "test": "counts", "name": "no signups", "input": "None.", "output": "0."},
@@ -6976,7 +7011,7 @@ mod tests {
 
     /// A change of seven files told as `answer`, on a screen large enough
     /// for the Story view.
-    fn story_app_told(opts: Options, answer: &str) -> App {
+    pub(super) fn story_app_told(opts: Options, answer: &str) -> App {
         let (tx, _rx) = channel();
         let mut app = App::new(opts, 120, 40, tx);
         let added = [

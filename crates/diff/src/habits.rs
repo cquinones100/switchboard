@@ -15,9 +15,11 @@
 //! rules and denied anywhere else without asking, the files git ignores
 //! (`.env` among them) and `.git` denied, with no setting sources,
 //! plugins, MCP servers, slash commands or `CLAUDE.md` of anyone's. It
-//! runs only where the workspace checked whose code the worktree holds and
-//! found it trusted (`may_look`), never in the diff alone, and while the
-//! story is on.
+//! runs only while the story is on, and, in the workspace, where it checked
+//! whose code the worktree holds and found it trusted (`may_look`); the
+//! standalone diff asks you first instead, unless you answered "Always" for
+//! the repository, and never looks where the branch has someone else's
+//! commits (`crate::trusted`).
 //!
 //! Its answer (`parse`) is kept beside the story, by the story's key, the
 //! commit the story was told of and `VERSION` (`file`), with a file
@@ -154,7 +156,7 @@ pub struct Habits {
 }
 
 impl Habits {
-    fn at(look: Look) -> Habits {
+    pub(crate) fn at(look: Look) -> Habits {
         Habits {
             look,
             ..Habits::default()
@@ -561,10 +563,10 @@ pub fn forget(key: &str) -> usize {
 }
 
 /// Whether the look may run for the worktree at `top`, or why not: the
-/// story on, the worktree checked by the workspace and trusted (never in
-/// the diff alone, which has no notion of whose code a directory holds),
+/// story on, the worktree checked by the workspace and trusted, or `yes`
+/// said to it in the standalone diff, which asked you (`crate::trusted`),
 /// no merge left unresolved, and a claude to ask.
-pub fn may_look(top: &Path) -> Result<(), String> {
+pub fn may_look(top: &Path, yes: bool) -> Result<(), String> {
     crate::host::reread_settings();
     if !crate::host::settings::is_on("diff_story") {
         return Err("the story is off in Settings".into());
@@ -573,12 +575,21 @@ pub fn may_look(top: &Path) -> Result<(), String> {
     if host.untrusted(top) {
         return Err("the worktree holds someone else's code".into());
     }
+    if yes {
+        return ready(top);
+    }
     let trusted = host.ask(switchboard_plugin_api::Action::Code(
         switchboard_plugin_api::ask::Code::Trusted { dir: top.into() },
     ));
-    // Only a workspace answers, saying yes or no.
+    // Only a workspace answers, saying yes or no. Without one, a
+    // repository answered "Always" in the standalone diff may be looked in
+    // while the branch is all yours; any other was asked about there.
     let Answer::Flag { on } = trusted else {
-        return Err("only the workspace looks, where it checks whose code this is".into());
+        if !crate::trusted::listed(top) {
+            return Err("the diff alone asks before it looks".into());
+        }
+        crate::trusted::branch_yours(top)?;
+        return ready(top);
     };
     if !on {
         return Err(
@@ -586,6 +597,12 @@ pub fn may_look(top: &Path) -> Result<(), String> {
                 .into(),
         );
     }
+    ready(top)
+}
+
+/// Whether a look could run once it may: no merge left unresolved, and a
+/// claude to ask.
+fn ready(top: &Path) -> Result<(), String> {
     if super::git::unmerged(top) {
         return Err(tell::CONFLICT.into());
     }
@@ -616,7 +633,7 @@ pub fn shown(told: &Story, change: &super::git::Change) -> Habits {
     if told.told() == 0 {
         return Habits::default();
     }
-    match may_look(&change.top) {
+    match may_look(&change.top, false) {
         Err(why) => Habits::at(Look::Skipped(why)),
         Ok(()) => Habits::default(),
     }
@@ -693,6 +710,9 @@ pub struct Asked {
     pub input: String,
     pub model: String,
     pub told: Story,
+    /// Said yes to in the standalone diff, which asked you, in place of
+    /// the workspace's check of whose code this is.
+    pub yes: bool,
 }
 
 impl Asked {
@@ -716,6 +736,7 @@ impl Asked {
             input: input(told, change),
             model,
             told: told.clone(),
+            yes: false,
         }
     }
 }
@@ -778,7 +799,7 @@ impl Looker {
         if asked.told.told() == 0 {
             return Some(Habits::default());
         }
-        if let Err(why) = may_look(&asked.top) {
+        if let Err(why) = may_look(&asked.top, asked.yes) {
             return Some(Habits::at(Look::Skipped(why)));
         }
         heard(Habits::at(Look::Running));

@@ -77,7 +77,7 @@ impl Default for Alone {
 
 /// The diff's own folders, alone. In this crate's unit tests, whose home
 /// is yours, a folder of the system's temporary directory.
-fn folders_alone() -> Folders {
+pub(crate) fn folders_alone() -> Folders {
     if cfg!(test) {
         let tmp = std::env::temp_dir().join("switchboard-diff-unit-tests");
         return Folders {
