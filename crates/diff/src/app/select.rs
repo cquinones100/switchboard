@@ -495,8 +495,7 @@ impl App {
 
     /// `y` on the lines `v` or `V` selected: their text copied, the list's
     /// rows as they read (a file's path) and a side's
-    /// lines whole. The selection stays for the key after it, since `yp`
-    /// and `yl` copy its place instead.
+    /// lines whole. The selection ends once copied.
     pub(super) fn copy_visual(&mut self) {
         let list = self.focus == Focus::List;
         let Some(from) = (if list { self.list_visual } else { self.visual }) else {
@@ -542,7 +541,9 @@ impl App {
                 .unwrap_or_default()
                 .join("\n")
         };
-        self.yanked = true;
+        // Copied, the selection ends, as Vim's y leaves Visual mode.
+        self.visual = None;
+        self.list_visual = None;
         self.copy_text(&text);
     }
 
@@ -558,7 +559,7 @@ impl App {
             ListRow::Heading(text, _) => Some(text.trim().to_string()),
             ListRow::Label(text, ..) => Some(text.clone()),
             ListRow::Header(section) => Some(section.heading().to_string()),
-            ListRow::Loading | ListRow::Blank | ListRow::Totals | ListRow::Hint(_) => None,
+            ListRow::Loading | ListRow::Blank | ListRow::Totals => None,
         }
     }
 }

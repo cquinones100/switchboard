@@ -133,10 +133,27 @@ impl App {
         self.jumped = true;
     }
 
+    /// A jump `step` makes kept on the trail as `trail_jump` keeps one,
+    /// only when it moved: a `[` or `]` past the last chapter, which
+    /// only says so, leaves the trail as it was.
+    pub(super) fn trail_jump_moved(&mut self, step: impl FnOnce(&mut Self)) {
+        if self.change.is_none() {
+            return step(self);
+        }
+        // A spot holds no type to compare by, so its whole printed form
+        // tells whether anything moved.
+        let spot = format!("{:?}", self.trail_spot());
+        let (back, ahead) = (self.back.clone(), self.ahead.clone());
+        self.trail_jump();
+        step(self);
+        if format!("{:?}", self.trail_spot()) == spot {
+            (self.back, self.ahead) = (back, ahead);
+        }
+    }
+
     /// `H` and `L` on the diff itself, not typed into a box or a filter,
     /// and Ctrl-O, back as `H`.
     pub(super) fn trail_key(&self, key: &KeyEvent) -> Option<bool> {
-        let plain = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
         let free = self.menu.is_none()
             && self.settings.is_none()
             && self.history.is_none()
@@ -144,11 +161,12 @@ impl App {
             && self.pending.is_none()
             && self.prompt.is_none()
             && !self.vim_waiting();
-        let ctrl_o = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('o');
-        match key.code {
-            _ if ctrl_o && free => Some(false),
-            KeyCode::Char('H') if plain && free => Some(false),
-            KeyCode::Char('L') if plain && free => Some(true),
+        if !free {
+            return None;
+        }
+        match super::actions::bound(key, self.keys_at())? {
+            super::actions::Do::Back => Some(false),
+            super::actions::Do::Forward => Some(true),
             _ => None,
         }
     }

@@ -40,7 +40,7 @@ use ratatui::text::{Line as Spans, Span};
 
 use super::hunk_sides::side_by_side;
 use super::select::Pane;
-use super::{Act, App, Button, Cell, Focus, Line, Msg};
+use super::{Act, App, Cell, Focus, Line, Msg};
 use crate::git::Entry;
 use crate::highlight::{self, Hl};
 use crate::plan::{self, Figure};
@@ -243,9 +243,6 @@ pub(super) struct Reader {
     pub(super) cursor_at: Option<(u16, u16)>,
     /// Where a selection of the column's lines started (`v`).
     pub(super) visual: Option<usize>,
-    /// The last key was ] (1) or [ (-1) alone, so a c after it adds
-    /// nothing and a p steps the commits, as ]p and [p do.
-    pub(super) after_bracket: Option<i32>,
     laid: Option<(u16, Vec<Row>)>,
     /// Each hunk's colors by `hunk_key`, `None` while they are asked
     /// for or where no grammar knows the file.
@@ -781,7 +778,7 @@ impl App {
     /// The cursor on a hunk's first changed line, on the side that has it:
     /// the old for a line only taken out, whatever context is around it.
     /// Whether a row of the hunk was found to stand on.
-    fn at_hunk(&mut self, new_line: (usize, usize), old_line: (usize, usize)) -> bool {
+    pub(super) fn at_hunk(&mut self, new_line: (usize, usize), old_line: (usize, usize)) -> bool {
         self.at_hunk_changed(new_line, old_line, false)
     }
 
@@ -888,34 +885,6 @@ impl App {
         MENU.into_iter()
             .filter(|(_, mode)| *mode == Mode::Diff || self.has_story_view())
             .collect()
-    }
-
-    /// The switch between the views at the head of easy mode's row of
-    /// buttons; gives the column after it.
-    pub(super) fn draw_switch(&mut self, buf: &mut Buffer, x: u16, y: u16) -> u16 {
-        if !self.has_story_view() {
-            return x;
-        }
-        let theme = self.theme();
-        let views = self.views();
-        let chosen = views.iter().position(|(_, mode)| *mode == self.mode);
-        let lit = views
-            .iter()
-            .position(|(_, mode)| self.hover == Some(Button::Mode(*mode)));
-        let parts: Vec<&str> = views.iter().map(|(label, _)| *label).collect();
-        let (spans, places) = kit::choice_switch(&parts, chosen, lit, &[], false, &theme);
-        let w = kit::spans_width(&spans) as u16;
-        if x + w >= self.cols {
-            return x;
-        }
-        put_line(buf, x, y, w, &Spans::from(spans));
-        for ((_, mode), (at, pw)) in views.iter().zip(places) {
-            self.bar.push((
-                Button::Mode(*mode),
-                Rect::new(x + at as u16, y, pw as u16, 1),
-            ));
-        }
-        x + w + 1
     }
 
     /// The first file someone wrote among those listed, else the first.
@@ -2182,7 +2151,7 @@ impl App {
     }
 
     /// Tab in the column: the cursor on the next place a habit names after
-    /// it (`back`: before it), else the outline.
+    /// it (`back`: before it), else the view switcher.
     fn tab_to_place(&mut self, back: bool) {
         let cols = self.column_cols();
         let cur = self.reader.cur;
@@ -2208,6 +2177,9 @@ impl App {
                 self.reader.col = 0;
                 self.keep_reading();
             }
+            // Past the last place, the switcher, the next stop; before
+            // the first, the outline.
+            None if !back => self.switch_to(),
             None => self.focus = Focus::List,
         }
     }
@@ -2329,31 +2301,7 @@ impl App {
         let outline = self.focus == Focus::List;
         let page = self.column_rect().height.max(1) as isize;
         let count = count as isize;
-        // ] and [ alone move chapter to chapter: a c typed after one from
-        // the habit of ]c adds nothing (c would open the commits), and a p
-        // makes it ]p or [p.
-        let after_bracket = std::mem::take(&mut self.reader.after_bracket);
-        if let Some(step) = after_bracket.filter(|_| !ctrl) {
-            match key.code {
-                KeyCode::Char('p') => {
-                    self.step_commits(step);
-                    return Some(Act::Same);
-                }
-                KeyCode::Char('c') => return Some(Act::Same),
-                _ => {}
-            }
-        }
         match key.code {
-            KeyCode::Char(']') if !ctrl => {
-                self.reader.after_bracket = Some(1);
-                self.trail_jump();
-                self.chapter_step(1);
-            }
-            KeyCode::Char('[') if !ctrl => {
-                self.reader.after_bracket = Some(-1);
-                self.trail_jump();
-                self.chapter_step(-1);
-            }
             // v and V select the column's lines, y copies their text, as
             // a drag of the mouse does.
             KeyCode::Char('v' | 'V') if !outline && !ctrl => {
@@ -2366,21 +2314,24 @@ impl App {
                 self.copy_reading();
             }
             KeyCode::Esc if !outline && self.reader.visual.is_some() => self.reader.visual = None,
-            KeyCode::Char('q' | 'y' | 'g' | 'R' | 'c' | 'E') if !ctrl => return None,
+            KeyCode::Char('g' | 'E') if !ctrl => return None,
             KeyCode::Char('w') if ctrl => return None,
-            KeyCode::F(10) if key.modifiers == KeyModifiers::SHIFT => return None,
-            // In the column m sets Vim's mark; the outline's opens the menu,
-            // as the file list's does.
-            KeyCode::Char('m') if key.modifiers.is_empty() && outline => self.open_menu(None),
             // t in the outline, where Vim reads no keys: the chosen
             // chapter's test.
             KeyCode::Char('t') if key.modifiers.is_empty() && outline => self.test_key(),
             // The outline is the top: Esc goes no further, nor closes the diff.
             KeyCode::Esc if outline => return Some(Act::Same),
+            KeyCode::Char('y') if !ctrl && outline => {
+                self.habit = "plS";
+                return Some(Act::Same);
+            }
             KeyCode::Esc if !outline => self.focus = Focus::List,
             KeyCode::Tab if !outline => self.tab_to_place(false),
             KeyCode::BackTab if !outline => self.tab_to_place(true),
-            KeyCode::Tab | KeyCode::BackTab => self.focus = Focus::New,
+            // Shift-Tab from the outline reaches the switcher, the stop
+            // before it.
+            KeyCode::BackTab => self.switch_to(),
+            KeyCode::Tab => self.focus = Focus::New,
             KeyCode::Left if !outline && !ctrl => self.focus = Focus::List,
             KeyCode::Char('l') | KeyCode::Right if outline && !ctrl => self.focus = Focus::New,
             // J and K scroll the column from anywhere in the Story view, as
@@ -2420,6 +2371,23 @@ impl App {
         Some(Act::Redraw)
     }
 
+    /// The menu's Copy path:line in the column: the place of the change
+    /// under the cursor.
+    pub(super) fn copy_column_place(&mut self) {
+        let row = self.row_at_cur();
+        match row.map(|r| r.does) {
+            Some(target @ (Does::File { .. } | Does::Change { .. } | Does::Open { .. }))
+                if self.focus != Focus::List =>
+            {
+                self.reader.target = Some(target);
+                self.copy_target();
+            }
+            _ => {
+                self.say("No change under the cursor: Enter on one in the column copies its place.")
+            }
+        }
+    }
+
     /// The second key of a pair in the Story view.
     pub(super) fn story_pair(&mut self, first: char, c: char) {
         match (first, c) {
@@ -2430,25 +2398,6 @@ impl App {
             }
             ('g', 'd') if self.focus != Focus::List => self.go_to_name(true),
             ('g', 'r') if self.focus != Focus::List => self.go_to_name(false),
-            ('g', 'f') => self.show_files(),
-            ('y', 'S') => self.copy_story(),
-            ('y', 'l') => self.say(
-                "A link to a line is the Diff view's to copy: Enter on the change, Show it in Diff, then yl.",
-            ),
-            ('y', 'p') => {
-                let row = self.row_at_cur();
-                match row.map(|r| r.does) {
-                    Some(target @ (Does::File { .. } | Does::Change { .. } | Does::Open { .. }))
-                        if self.focus != Focus::List =>
-                    {
-                        self.reader.target = Some(target);
-                        self.copy_target();
-                    }
-                    _ => self.say(
-                        "No change under the cursor: Enter on one in the column copies its place.",
-                    ),
-                }
-            }
             ('w', 'w') => {
                 self.focus = if self.focus == Focus::List {
                     Focus::New
@@ -2737,7 +2686,9 @@ impl App {
             .collect();
         for (k, (i, row)) in shown.into_iter().enumerate() {
             let y = rect.y + k as u16;
-            let line = Rect::new(x0, y, cols as u16, 1);
+            // In a pane too narrow for the column's least width, what is
+            // on the screen of it.
+            let line = Rect::new(x0, y, cols as u16, 1).intersection(buf.area);
             if let Some(bg) = row.bg {
                 // Between the sides of the file's border.
                 let inside = Rect::new(x0 + 1, y, (cols as u16).saturating_sub(2), 1);

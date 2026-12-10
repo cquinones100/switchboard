@@ -6,7 +6,7 @@
 //! It reads the same change M-d's story is told of (the branch's commits
 //! against its PR's base, `git::read_change`), takes its key as M-d and the
 //! story told ahead do (`story::key_of`) and prints the story kept under it
-//! in the cache's `diff-story/`, as `yS` in the diff copies it
+//! in the cache's `diff-story/`, as the diff menu's Copy the story as Markdown copies it
 //! (`story::markdown`, under its title when the story was told, from its
 //! `.model` file, and when this command read the change), placed against
 //! that committed change
@@ -56,7 +56,7 @@ fn page_options() -> app::Options {
 }
 
 /// What is said when the change has no story kept.
-pub const UNTOLD: &str = "No story told for this change yet: open M-d and press its story key.";
+pub const UNTOLD: &str = "No story told for this change yet: open M-d, which tells it.";
 /// What is said while M-d tells no story (Settings' diff_story off).
 pub const STORY_OFF: &str =
     "M-d tells no story while Settings' \"Diff told as a story\" (diff_story) is off.";

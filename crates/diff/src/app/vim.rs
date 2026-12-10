@@ -1,8 +1,10 @@
 //! The file's sides read with the shared Vim (`switchboard_vim`), read-only,
 //! as the code viewer reads: its motions, counts and marks over the shown
 //! file's screen lines on the side with the focus; a key that would change
-//! the text says Vim's E21. The diff's own keys come first: its pairs (`]c`,
-//! `gt`, `zo`, `y`...), `v` and `V`, Left and Right, Enter, Ctrl-E and Ctrl-Y.
+//! the text says Vim's E21. The diff's own keys come first: the table's
+//! (actions.rs: `{` `}` `[` `]`, `^]`, `R`, `c`, `q`...), the pairs `gd`,
+//! `gr` and `zo`, `y` on a selection, `v` and `V`, Left and Right, Enter,
+//! Ctrl-E and Ctrl-Y.
 //!
 //! The Story view's column reads with a Vim of its own the same way, over
 //! the column's lines (`story_vim_keys`). `/` and `?` open the shared
@@ -201,7 +203,7 @@ impl App {
             self.said_end = true;
             let path = self.current().map(|e| e.path.clone()).unwrap_or_default();
             let name = path.rsplit('/').next().unwrap_or_default();
-            self.say(format!("End of {name} · ]f for the next file"));
+            self.say(format!("End of {name} · esc, then ↓ for the next file"));
         }
         self.adrift = false;
         self.cur = to;

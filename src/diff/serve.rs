@@ -82,8 +82,9 @@ impl Diff {
             TOOL_ALONE => ctx.tool_beside(client, false),
             // Pressed in the diff after C-\ C-n, which takes it back to its
             // own keys from a box being typed in, as tmux.conf's palette
-            // entries pressed them in Neovim.
-            COPY_STORY => self.press_in_diff(ctx, client, b"\x1c\x0eyS"),
+            // entries pressed them in Neovim: S-F10 opens its menu, whose
+            // search finds Copy the story as Markdown.
+            COPY_STORY => self.press_in_diff(ctx, client, b"\x1c\x0e\x1b[21;2~/markdown\r"),
             LAZYGIT => self.toggle_lazygit(ctx, client),
             CLEAR_CACHE => self.clear_diff_cache(ctx, client),
             _ => {}

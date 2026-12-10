@@ -79,7 +79,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             COPY_STORY,
             "Copy the diff's story (M-d) as Markdown, to share it",
-            "It presses yS in the diff: each page's number, title and why, its files, and each change's note as path:line. Listed only while the diff is open; with no story told yet, it says so.",
+            "It takes the diff menu's Copy the story as Markdown: each page's number, title and why, its files, and each change's note as path:line. Listed only while the diff is open; with no story told yet, it says so.",
             &["git", "diff", "review", "story", "diffview"],
             None,
         )

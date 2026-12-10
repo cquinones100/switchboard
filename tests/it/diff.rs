@@ -985,7 +985,7 @@ fn c_in_the_diff_goes_through_the_branchs_commits_one_at_a_time() {
         row.contains("export const a = 1;"),
         "the first commit's own change: {row:?}"
     );
-    client.type_text("]p");
+    client.type_text("m/next commit\r");
     client.wait_text("Commit 2 of 2");
     client.wait_text("Bump b again");
     let screen = client.wait_text("export const b = 3;");
