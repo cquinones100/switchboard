@@ -9,6 +9,8 @@
 //! "No" looks for nothing. A branch with someone else's commits is never
 //! asked about, looked in or kept, and its habits say why.
 
+use std::time::{Duration, Instant};
+
 use switchboard_ui::{Menu, MenuOption};
 
 use super::own::Choice;
@@ -44,6 +46,9 @@ fn branch_yours(top: &std::path::Path) -> Result<(), String> {
         _ => trusted::branch_yours(top),
     }
 }
+
+/// How long the question takes no keys once it opens.
+const SETTLING: Duration = Duration::from_millis(800);
 
 /// What the habits say after a No.
 pub(super) const SAID_NO: &str = "you said no";
@@ -133,7 +138,19 @@ impl App {
             .keys_first();
         let choices = OPTIONS.iter().map(|(_, s)| Choice::Habits(*s)).collect();
         self.open_box(menu, choices);
+        self.question_opened = Some(Instant::now());
         true
+    }
+
+    /// Whether the question opened too short a while ago to be answered
+    /// by a key: it opens on its own while the story is read, so a key
+    /// pressed to read on (j and Enter, gg) is meant for the story, not
+    /// for moving onto Yes and taking it.
+    pub(super) fn question_settling(&self) -> bool {
+        self.menu.as_ref().is_some_and(|m| m.asks_habits())
+            && self
+                .question_opened
+                .is_some_and(|at| at.elapsed() < SETTLING)
     }
 
     /// The question answered: looked for this once, kept and looked for,
@@ -179,7 +196,6 @@ impl App {
 mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::mpsc::{Receiver, channel};
-    use std::time::Duration;
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -245,6 +261,8 @@ mod tests {
             let msg = rx.recv_timeout(Duration::from_secs(30)).expect("decided");
             if let Msg::Decided(..) = msg {
                 app.event(msg);
+                // Answered as if after a while.
+                app.question_opened = None;
                 return;
             }
         }
@@ -273,6 +291,13 @@ mod tests {
         assert!(shown.contains("repeats code already there"), "{shown}");
         assert!(shown.contains("Read, Grep and Glob"), "{shown}");
         assert!(shown.contains("› No"), "No is chosen as it opens: {shown}");
+        // A key pressed as it opens is taken by nothing.
+        app.question_opened = Some(Instant::now());
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
+        assert!(app.looks.is_empty());
+        app.question_opened = None;
         // A digit typed to read on answers nothing.
         key(&mut app, KeyCode::Char('2'));
         assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));

@@ -246,10 +246,10 @@ pub fn seed(home: &Path) -> Result<()> {
         seed_in(&home.join(cache).join("diff-story"), &key, &change)?;
     }
     // The repository answered "Always" in the standalone diff's own list,
-    // by its real path (`switchboard_diff::trusted`), so it shows the
+    // by its main clone's real path (`switchboard_diff::trusted`), so it shows the
     // habits kept with no question, as the workspace's diff does.
     let trusted = home.join(".local/state/switchboard-diff/trusted");
-    let real = std::fs::canonicalize(&wt)?;
+    let real = switchboard_diff::trusted::repository(&wt).context("the worktree's repository")?;
     let line = format!("{}\n", real.display());
     let mut text = util::read_text(&trusted).unwrap_or_default();
     if !text.lines().any(|l| Path::new(l) == real) {

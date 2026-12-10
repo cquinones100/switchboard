@@ -4,7 +4,8 @@
 //! (`~/.config/switchboard/trusted-dirs`, which `src/trust.rs` keeps for the
 //! workspace). So it asks before a look, and keeps the repositories
 //! answered "Always" in a file of its own, `trusted` in its state folder
-//! (`~/.local/state/switchboard-diff/trusted`), one real path a line.
+//! (`~/.local/state/switchboard-diff/trusted`), one real path a line, each a
+//! repository's main clone, which its worktrees share (`repository`).
 //!
 //! Neither is asked when the branch has a commit beyond the default branch
 //! that someone else wrote or committed. Where Switchboard answers for the
@@ -28,14 +29,26 @@ pub fn file() -> PathBuf {
     crate::host::folders_alone().state.join("trusted")
 }
 
-/// A directory's real path, as the file keeps it.
-fn real(dir: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(dir).ok()
+/// The repository a worktree at `top` belongs to, by its real path, as the
+/// file keeps it: the main clone, whose `.git` every worktree of it shares,
+/// so "Always" holds for each of its branches' worktrees; a repository
+/// git can't name, `top` itself.
+pub fn repository(top: &Path) -> Option<PathBuf> {
+    let common = sdk::git(top, &["rev-parse", "--git-common-dir"])
+        .ok()
+        .and_then(|dir| std::fs::canonicalize(top.join(dir)).ok());
+    match common {
+        Some(dir) if dir.file_name().is_some_and(|n| n == ".git") => {
+            dir.parent().map(Path::to_path_buf)
+        }
+        Some(dir) => Some(dir),
+        None => std::fs::canonicalize(top).ok(),
+    }
 }
 
-/// Whether the repository at `top` was answered "Always".
+/// Whether the repository of the worktree at `top` was answered "Always".
 pub fn listed(top: &Path) -> bool {
-    let Some(want) = real(top) else {
+    let Some(want) = repository(top) else {
         return false;
     };
     util::read_text(file()).is_some_and(|text| {
@@ -45,9 +58,10 @@ pub fn listed(top: &Path) -> bool {
     })
 }
 
-/// Keeps the repository at `top` as answered "Always", once.
+/// Keeps the repository of the worktree at `top` as answered "Always",
+/// once.
 pub fn keep(top: &Path) -> Result<(), String> {
-    let want = real(top).ok_or_else(|| format!("couldn't find {}", util::tilde(top)))?;
+    let want = repository(top).ok_or_else(|| format!("couldn't find {}", util::tilde(top)))?;
     if listed(top) {
         return Ok(());
     }
@@ -219,8 +233,29 @@ mod tests {
             1,
             "{lines}"
         );
-        // Another directory isn't, nor one under it.
-        assert!(!listed(&top.join(".git")));
+        // A worktree of it is, its repository being the same.
+        let tree = top.with_file_name(format!(
+            "{}-tree",
+            top.file_name().unwrap().to_string_lossy()
+        ));
+        let _ = std::fs::remove_dir_all(&tree);
+        run(
+            &top,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "other",
+                &tree.to_string_lossy(),
+            ],
+        );
+        assert!(listed(&tree));
+        // Another repository isn't.
+        let other = repository("kept-other");
+        assert!(!listed(&other));
         let _ = std::fs::remove_dir_all(&top);
+        let _ = std::fs::remove_dir_all(&tree);
+        let _ = std::fs::remove_dir_all(&other);
     }
 }

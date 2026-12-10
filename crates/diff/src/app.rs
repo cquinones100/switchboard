@@ -699,6 +699,9 @@ pub struct App {
     /// The look the standalone diff asks about before it looks, by the
     /// story's number, until it is answered (question.rs).
     asking: Option<(u64, crate::habits::Asked)>,
+    /// When the habits question last opened, whose first moment takes no
+    /// keys (question.rs).
+    question_opened: Option<std::time::Instant>,
     /// In a unit test, the looks it would have made.
     #[cfg(test)]
     looks: Vec<crate::habits::Asked>,
@@ -876,6 +879,7 @@ impl App {
             teller: Teller::default(),
             looker: crate::habits::Looker::default(),
             asking: None,
+            question_opened: None,
             #[cfg(test)]
             looks: Vec::new(),
             history: None,
@@ -2344,6 +2348,9 @@ impl App {
                 return Act::Quit;
             }
             return if self.menu.is_some() {
+                if self.question_settling() {
+                    return Act::Same;
+                }
                 self.menu_key(key)
             } else {
                 self.settings_key(key)
