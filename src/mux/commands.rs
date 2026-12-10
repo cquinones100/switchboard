@@ -1481,7 +1481,8 @@ impl Server {
                 .tabs
                 .get(&t)
                 .and_then(|tab| tab.opts.get(name))
-                .cloned(),
+                .cloned()
+                .or_else(|| self.tab_pr_option(t, name)),
         };
         Ok(Reply::ok(
             value.map(|v| format!("{v}\n")).unwrap_or_default(),

@@ -366,6 +366,16 @@ impl Server {
         self.tab_current_pr(tab).map(|p| p.number)
     }
 
+    /// What `show @tab_pr` prints when it wasn't set by hand: the tab's
+    /// current PR, `<owner>/<name>#<n>` (`#<n>` while its repository isn't
+    /// known), which /approve-pr reads.
+    pub fn tab_pr_option(&self, tab: TabId, name: &str) -> Option<String> {
+        (name == "@tab_pr")
+            .then(|| self.tab_current_pr(tab))
+            .flatten()
+            .map(|pr| pr.key())
+    }
+
     /// The title of the tab's current PR, once known: its branch's as the
     /// tab names last found it, another's as the PR lookups hold it.
     pub fn tab_pr_title(&self, tab: TabId) -> Option<String> {
