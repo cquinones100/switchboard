@@ -103,6 +103,10 @@ impl App {
             .is_some_and(|(id, _)| *id != self.tells);
         if stale || !self.opts.story {
             self.asking = None;
+            // An open one too, whose answer would be dropped.
+            if self.menu.as_ref().is_some_and(|m| m.asks_habits()) {
+                self.menu = None;
+            }
             return false;
         }
         let Some((_, asked)) = &self.asking else {
@@ -119,9 +123,14 @@ impl App {
         // No is chosen as it opens, so Enter is No: an exception to Enter
         // being yes, since yes sends the repository's files to Claude,
         // which an Enter pressed to read on shouldn't do. Esc, a click
-        // outside and a closed input are No as well (`close_menu`).
+        // outside and a closed input are No as well (`close_menu`). Its
+        // options have no keys, and a digit takes none of them, so a count
+        // typed to read on (`2j`) doesn't answer it.
         let no = OPTIONS.len() - 1;
-        let menu = Menu::new("Look for habits?", options).body(body).at(no);
+        let menu = Menu::new("Look for habits?", options)
+            .body(body)
+            .at(no)
+            .keys_first();
         let choices = OPTIONS.iter().map(|(_, s)| Choice::Habits(*s)).collect();
         self.open_box(menu, choices);
         true
@@ -264,6 +273,10 @@ mod tests {
         assert!(shown.contains("repeats code already there"), "{shown}");
         assert!(shown.contains("Read, Grep and Glob"), "{shown}");
         assert!(shown.contains("› No"), "No is chosen as it opens: {shown}");
+        // A digit typed to read on answers nothing.
+        key(&mut app, KeyCode::Char('2'));
+        assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
+        assert!(!trusted::listed(&top));
 
         key(&mut app, KeyCode::Enter);
         assert!(app.menu.is_none() && app.asking.is_none());
@@ -301,6 +314,11 @@ mod tests {
         // The next story is asked about again.
         ask(&mut app, &rx);
         assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
+        // A story told anew (a commit read while the question is up)
+        // closes the question of the one before.
+        app.tells += 1;
+        app.ask_again();
+        assert!(app.menu.is_none() && app.asking.is_none());
         let _ = std::fs::remove_dir_all(&top);
     }
 
