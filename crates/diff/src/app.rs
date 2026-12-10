@@ -2488,7 +2488,7 @@ impl App {
             KeyCode::BackTab => self.focus = Focus::List,
             KeyCode::Esc if list && self.list_visual.is_some() => self.list_visual = None,
             // A filter kept is cleared first.
-            KeyCode::Esc if list && !self.path_filter.is_empty() => {
+            KeyCode::Esc if list && self.filter_hides().is_some() => {
                 self.path_filter.clear();
                 self.refilter();
             }
@@ -4781,6 +4781,11 @@ mod tests {
             footer.starts_with(" 1 hidden  esc clears  ↑↓ move"),
             "{footer:?}"
         );
+        // In a narrow pane it is kept, the keys after it dropped first.
+        app.resize(60, 24);
+        let footer = screen(&mut app).pop().unwrap();
+        assert!(footer.starts_with(" 1 hidden  esc clears"), "{footer:?}");
+        app.resize(100, 24);
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         let shown = screen(&mut app);
         line_with(&list(&shown), "3 files  +20 −3");
@@ -5417,11 +5422,11 @@ mod tests {
         assert_eq!(buf[(x + 1, first as u16)].bg, added);
         assert_eq!(buf[(x + 40, first as u16)].bg, added);
         // The footer on the last row, the list's keys while it has the
-        // focus, the diff's once a side has it.
+        // focus (no chapters with no story), the diff's once a side has it.
         let stamp = format!("read {} · R", story::said_at(app.read.as_ref().unwrap().at));
         assert_eq!(
             shown[23].trim().strip_suffix(&stamp).map(str::trim),
-            Some("↑↓ move  ↵ read  / filter  [ ] chapter  m menu  ? keys"),
+            Some("↑↓ move  ↵ read  / filter  m menu  ? keys"),
             "the keys, then the read stamp at the right"
         );
         press(&mut app, "l");

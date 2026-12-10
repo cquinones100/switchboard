@@ -56,7 +56,7 @@ fn page_options() -> app::Options {
 }
 
 /// What is said when the change has no story kept.
-pub const UNTOLD: &str = "No story told for this change yet: open M-d and press its story key.";
+pub const UNTOLD: &str = "No story told for this change yet: open M-d, which tells it.";
 /// What is said while M-d tells no story (Settings' diff_story off).
 pub const STORY_OFF: &str =
     "M-d tells no story while Settings' \"Diff told as a story\" (diff_story) is off.";

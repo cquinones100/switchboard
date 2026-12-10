@@ -177,14 +177,19 @@ impl App {
             let theme = self.theme();
             // The read stamp at the right (board 211), the keys fitted
             // into what is left, dropped from the start but the last two
-            // (the box's key and M-c, board 208).
+            // (the box's key and M-c, board 208), and after what the
+            // filter hides, which leads.
             let right = self.put_stamp(buf, y, 0);
             let keys = self.footer_keys();
+            let lead = keys
+                .iter()
+                .take_while(|(_, w)| w == "hidden" || w == "clears")
+                .count();
             let mut keys: Vec<(&str, &str)> =
                 keys.iter().map(|(k, w)| (k.as_str(), w.as_str())).collect();
             let mut hints = kit::hints(&keys, &theme);
-            while keys.len() > 2 && kit::spans_width(&hints) as u16 + 1 > right {
-                keys.remove(0);
+            while keys.len() > lead + 2 && kit::spans_width(&hints) as u16 + 1 > right {
+                keys.remove(lead);
                 hints = kit::hints(&keys, &theme);
             }
             put_line(buf, 1, y, right.saturating_sub(1), &Spans::from(hints));
@@ -231,7 +236,7 @@ impl App {
 
     /// How many files the path filter hides from the Diff view's list,
     /// while it hides any.
-    fn filter_hides(&self) -> Option<usize> {
+    pub(super) fn filter_hides(&self) -> Option<usize> {
         let hidden = self.listed_files.saturating_sub(self.left.files);
         (!self.on_story() && !self.path_filter.trim().is_empty() && hidden > 0).then_some(hidden)
     }
@@ -275,7 +280,13 @@ impl App {
                 keys.push((hidden.to_string(), "hidden".into()));
                 keys.push(pair(("esc", "clears")));
             }
-            keys.extend(actions::footer(self.keys_at()).into_iter().map(pair));
+            let story = self.has_story_view();
+            keys.extend(
+                actions::footer(self.keys_at())
+                    .into_iter()
+                    .filter(|(_, w)| story || *w != "chapter")
+                    .map(pair),
+            );
         }
         if self.opts.server {
             keys.push(pair(("M-c", "Claude")));
@@ -1162,9 +1173,16 @@ impl App {
         let help = if self.settings.is_some() {
             "Esc back to the diff".to_string()
         } else if let Some(hidden) = self.filter_hides() {
-            // With no footer, the row says what the filter hides and how
-            // to clear it.
-            format!("{hidden} hidden · esc clears")
+            // With no footer, the row says what the filter hides, and how
+            // to clear it where Esc does.
+            if self.focus == Focus::List {
+                format!("{hidden} hidden · esc clears")
+            } else {
+                format!("{hidden} hidden")
+            }
+        } else if self.filtering {
+            // No box key while ? is a letter of the filter.
+            "↑↓ move · Enter keep · Esc clear".to_string()
         } else if self.opts.easy && self.opts.key_help {
             let mut help =
                 "↑↓ choose a file · Enter open it · E widen · R refresh · ? every key".to_string();

@@ -123,12 +123,14 @@ impl App {
         }
         changes.sort_by_key(|c| (c.chapter, c.k, c.new, c.old));
         let in_side = self.focus != Focus::List;
-        let new_side = self.focus == Focus::New;
-        let line = if in_side {
-            self.line_under(new_side)
+        // From the list, the diff's cursor on its main side.
+        let side = if in_side {
+            self.focus
         } else {
-            None
+            self.main_side()
         };
+        let new_side = side == Focus::New;
+        let line = self.line_under(new_side);
         // A change's lines on the side the cursor is in.
         let lines = |c: &Placed| if new_side { c.new } else { c.old };
         // Whether the cursor is on a change: its file, and in a side its
@@ -193,10 +195,10 @@ impl App {
         };
         self.moved = true;
         self.show_at(k);
-        let side = self.focus;
+        let was = self.focus;
         self.at_hunk(new, old);
         self.chapter_landed = self.current().map(|e| (e.path.clone(), chapter, self.cur));
-        self.focus = if in_side { side } else { Focus::List };
+        self.focus = if in_side { was } else { Focus::List };
         if in_side {
             self.keep_side();
         }
