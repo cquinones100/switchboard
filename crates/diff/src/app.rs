@@ -3937,9 +3937,19 @@ impl App {
     }
 
     fn mouse_now(&mut self, m: MouseEvent) -> Act {
-        // The wheel or a hover moves the question's choice as a key
-        // does, so it waits out the question's first moment as keys do.
+        // A click waits out the question's first moment as keys do.
         if self.question_settling() {
+            return Act::Same;
+        }
+        // The pointer resting over the question chooses nothing in it, so
+        // an Enter pressed to read on stays No; a click still answers.
+        let asks = self.menu.as_ref().is_some_and(|m| m.asks_habits());
+        if asks
+            && matches!(
+                m.kind,
+                MouseEventKind::Moved | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            )
+        {
             return Act::Same;
         }
         if self.menu.is_some() {

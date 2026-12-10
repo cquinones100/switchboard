@@ -106,7 +106,8 @@ impl App {
 
     /// The question opened while one waits and nothing else is in front:
     /// no other box, the settings view or a commit of the history, which
-    /// it waits for to close. One of a story since told again, or with the
+    /// it waits for to close, or a line being typed. One of a story since
+    /// told again, or with the
     /// story turned off since, is forgotten. Whether it opened.
     pub(super) fn ask_again(&mut self) -> bool {
         let stale = self
@@ -124,7 +125,10 @@ impl App {
         let Some((_, asked)) = &self.asking else {
             return false;
         };
-        if self.menu.is_some() || self.settings.is_some() || self.history.is_some() {
+        // Nor while something is being typed (a search, the list's
+        // filter, a key's second half), whose keys it would take.
+        let typing = self.prompt.is_some() || self.filtering || self.pending.is_some();
+        if self.menu.is_some() || self.settings.is_some() || self.history.is_some() || typing {
             return false;
         }
         let repo = util::tilde(&asked.top);
