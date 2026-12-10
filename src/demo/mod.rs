@@ -36,6 +36,9 @@
 //!   server's images in it.
 //! - `usage`: a made-up week of spend by tab, the rate limits and the
 //!   request audit, for the Usage view.
+//! - `story`: the billing history CSV export's change and the story M-d
+//!   tells of it, with its habits, kept as told so the diff never asks
+//!   Claude, whose `claude -p` the stand-in refuses.
 //! - `phone`: the made-up Claude tabs and turns `switchboard phone
 //!   preview` serves the phone app (`phone::preview`).
 //!
@@ -52,6 +55,7 @@ pub mod fixtures;
 pub mod phone;
 pub mod services;
 pub mod stand_in;
+pub mod story;
 pub mod tour;
 pub mod usage;
 mod views;
@@ -91,7 +95,6 @@ pub const SETTINGS: &[(crate::settings::Key, &str)] = &[
     (crate::settings::Key::STANDUP_NOTE, "false"),
     (crate::settings::Key::STANDUP_SUMMARY, "false"),
     (crate::settings::Key::TURN_SUMMARIES, "false"),
-    (crate::settings::Key::DIFF_STORY, "false"),
     (crate::settings::Key::PHOTOS, "false"),
     (crate::settings::Key::IMAGE_CACHE, "false"),
     // Its count fetches the clone the binary was built from from GitHub.
@@ -209,7 +212,7 @@ pub fn laid_out(home: &Path) -> bool {
 /// laid out before can't be run as (where the worktrees are), so such a
 /// home is laid out again rather than its tabs opened in folders it lacks.
 /// A marker from before the layout was written is empty.
-pub const LAYOUT: &str = "2";
+pub const LAYOUT: &str = "3";
 
 /// Whether the demo's home is laid out in this build's layout.
 pub fn laid_out_now(home: &Path) -> bool {
@@ -416,6 +419,17 @@ fn make_repo(home: &Path, repo: &fixtures::Repo) -> Result<()> {
                 "main",
             ],
         )?;
+        // The billing export's change is one worth a story (`story`),
+        // committed whole, so the diff tells it with nothing beside it.
+        if branch == story::BRANCH {
+            for (path, text) in story::FILES {
+                util::write_atomic(wt.join(path), text)?;
+            }
+            git(&wt, &["add", "-A"])?;
+            git(&wt, &["commit", "-q", "-m", title])?;
+            git(&wt, &["push", "-q", "-u", "origin", branch])?;
+            continue;
+        }
         let file = wt.join("src/feature.ts");
         util::write_atomic(&file, file_of(repo.name, title, "enabled = true"))?;
         git(&wt, &["add", "-A"])?;
@@ -559,6 +573,7 @@ impl Services {
             util::json_pretty(&json!({
                 "github": self.github, "linear": self.linear, "slack": self.slack,
                 "pid": std::process::id(),
+                "build": crate::update::version_line(),
             })),
         )?;
         Ok(())
@@ -640,12 +655,20 @@ pub fn command(program: &Path, env: &[(String, String)]) -> Command {
 }
 
 /// Starts `demo-services` unless they answer, on the ports they had before
-/// when there were some, and gives their addresses.
+/// when there were some, and gives their addresses. Ones another build
+/// started (a demo left running while you rebuilt) are ended first, as
+/// `start_server` ends its server, since what they seed is that build's:
+/// the diff's story under that build's key (`story::seed`).
 pub fn start_services(home: &Path, bin: &Path) -> Result<Services> {
     if let Some(known) = Services::read(home)
         && known.answer()
     {
-        return Ok(known);
+        let build = util::read_json(Services::file(home))
+            .and_then(|v| v.get("build").and_then(Value::as_str).map(str::to_string));
+        if build.as_deref() == Some(crate::update::version_line().as_str()) {
+            return Ok(known);
+        }
+        stop_services(home)?;
     }
     let log = fs::OpenOptions::new()
         .create(true)
@@ -732,6 +755,11 @@ pub fn serve_services(home: &Path) -> Result<()> {
     // Fresh before the services say they are ready, so a demo reopened
     // after a while never shows its server a stale day.
     refresh_day(home);
+    // Here rather than as the home is laid out: its key holds the diff git
+    // prints, read with the demo's config, as M-d reads it.
+    if let Err(e) = story::seed(home) {
+        eprintln!("switchboard demo-services: the diff's story: {e:#}");
+    }
     Services {
         github: github.url.clone(),
         linear: linear.url.clone(),

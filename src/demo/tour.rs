@@ -75,6 +75,47 @@ pub const STEPS: &[Step] = &[
         wait: "feature.ts",
         leave: &["q"],
     },
+    // The billing export's tab (8), whose diff opens on the story the demo
+    // keeps as told (`super::story`): the case beside the outline. The
+    // diff opens in the view used last, which a demo explored by hand, or
+    // a tour stopped at `diff-view`, may have left on Diff, so the Story
+    // view is chosen from the view's menu (Story, Diff) whichever it is,
+    // and the outline taken to its top (Vim's gg), the case, wherever it was
+    // left.
+    Step {
+        name: "diff-story",
+        keys: &[
+            "M-8",
+            // Tab 8's own header: tab 2, in front before, shows Demo model too.
+            "@wait:#345 Billing",
+            "@wait:Demo model",
+            "M-d",
+            "@wait:4 files",
+            "m",
+            "@wait:Tell it again",
+            "1",
+            "g",
+            "g",
+        ],
+        wait: "Today, the billing page",
+        leave: &[],
+    },
+    // Its second chapter read in the column, its habits under it.
+    Step {
+        name: "diff-chapter",
+        keys: &["j", "j", "Enter"],
+        wait: "Repeats",
+        leave: &[],
+    },
+    // The Diff view of the same change, from the view's menu; left by
+    // going back to the Story view, which the diff keeps as the view used
+    // last, so M-d in the demo opens on the story again.
+    Step {
+        name: "diff-view",
+        keys: &["Escape", "m", "@wait:Tell it again", "2"],
+        wait: "CHANGES",
+        leave: &["m", "@wait:Tell it again", "1", "q"],
+    },
     Step {
         name: "history",
         keys: &["M-2", "M-h"],
