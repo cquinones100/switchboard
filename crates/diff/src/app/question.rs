@@ -31,6 +31,20 @@ const OPTIONS: &[(&str, Said)] = &[
     ("No", Said::No),
 ];
 
+/// Whether the branch at `top` may be asked about: where Switchboard
+/// answers for the diff (`switchboard diff` outside the workspace), its
+/// own check (`src/trust.rs`, trusted-dirs honored); for `switchboard-diff`,
+/// which nothing answers, the diff's mirror of it (`trusted::branch_yours`).
+fn branch_yours(top: &std::path::Path) -> Result<(), String> {
+    use switchboard_plugin_api::{Action, Answer, ask};
+    let answer = crate::host::host().ask(Action::Code(ask::Code::Trusted { dir: top.into() }));
+    match answer {
+        Answer::Flag { on: true } => Ok(()),
+        Answer::Flag { on: false } => Err(trusted::OTHERS.into()),
+        _ => trusted::branch_yours(top),
+    }
+}
+
 /// What the habits say after a No.
 pub(super) const SAID_NO: &str = "you said no";
 
@@ -50,7 +64,7 @@ impl App {
         let have = habits::kept(&asked.key, &asked.head).is_some()
             || habits::is_looking(&asked.key, &asked.head);
         if !have {
-            if let Err(why) = trusted::branch_yours(&asked.top) {
+            if let Err(why) = branch_yours(&asked.top) {
                 self.habits_said(Look::Skipped(why));
                 return None;
             }
@@ -115,10 +129,12 @@ impl App {
     }
 
     /// The box up closed with no choice taken: the question's a No.
+    /// A question that waited behind another box is asked once it closes.
     pub(super) fn close_menu(&mut self) {
         if self.menu.take().is_some_and(|open| open.asks_habits()) {
             self.answer_habits(Said::No);
         }
+        self.ask_again();
     }
 
     /// Where the habits stand, said as a look would say it.

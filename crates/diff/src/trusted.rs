@@ -7,11 +7,13 @@
 //! (`~/.local/state/switchboard-diff/trusted`), one real path a line.
 //!
 //! Neither is asked when the branch has a commit beyond the default branch
-//! that someone else wrote or committed (`branch_yours`), as Switchboard's
-//! `trust::branch_yours_or_listed` decides before it starts Claude on a
-//! branch, mirrored here since the diff never depends on `switchboard`: a
-//! repository answered "Always" isn't looked in then either, since that
-//! answer was given of your own code.
+//! that someone else wrote or committed. Where Switchboard answers for the
+//! diff (`switchboard diff` outside the workspace), its own check decides
+//! that (`src/trust.rs`, asked through the host); `switchboard-diff`, which
+//! nothing answers, decides it with `branch_yours`, Switchboard's
+//! `trust::branch_yours_or_listed` mirrored here since the diff never
+//! depends on `switchboard`. A repository answered "Always" isn't looked in
+//! then either, since that answer was given of your own code.
 
 use std::path::{Path, PathBuf};
 

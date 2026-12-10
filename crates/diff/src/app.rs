@@ -3688,7 +3688,7 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 // A click ends typing the filter, the filter kept, as one
                 // anywhere does.
-                self.menu = None;
+                self.close_menu();
                 self.filtering = false;
                 let Some(button) = hit else {
                     return Act::Redraw;
