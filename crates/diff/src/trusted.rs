@@ -90,6 +90,10 @@ const MIDWAY: &[&str] = &[
 /// whoever pressed the button.
 const GITHUB_WEB: &str = "noreply@github.com";
 
+/// What the habits' state says when Switchboard's check says no for a
+/// reason the diff's mirror doesn't find.
+pub const REFUSED: &str = "Switchboard doesn't trust this worktree";
+
 /// What the habits' state says of someone else's pull request.
 pub const UNTRUSTED: &str = "the worktree holds someone else's pull request";
 

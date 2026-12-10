@@ -42,7 +42,9 @@ fn branch_yours(top: &std::path::Path) -> Result<(), String> {
     let answer = crate::host::host().ask(Action::Code(ask::Code::Trusted { dir: top.into() }));
     match answer {
         Answer::Flag { on: true } => Ok(()),
-        Answer::Flag { on: false } => Err(trusted::OTHERS.into()),
+        // Switchboard says only no, so the diff's mirror says why, or
+        // that Switchboard's own check said no where the mirror finds none.
+        Answer::Flag { on: false } => trusted::branch_yours(top).and(Err(trusted::REFUSED.into())),
         _ => trusted::branch_yours(top),
     }
 }
