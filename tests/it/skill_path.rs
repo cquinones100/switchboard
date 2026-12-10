@@ -1238,7 +1238,7 @@ fn approve_pr_asks_before_approving_and_only_you_start_it() {
         "`gh search prs --review-requested=@me --state=open",
         "[Y/n]",
         "`gh pr review <pr> --approve`",
-        "adding `--body '<review text>'` only when review text was given",
+        "`--body-file <that file>`",
     ] {
         assert!(text.contains(said), "{said}");
     }
