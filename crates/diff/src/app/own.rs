@@ -772,6 +772,7 @@ impl App {
                 // The question closed unanswered (Esc, a click outside) is
                 // a No, as a closed input is.
                 self.close_menu();
+                self.ask_again();
                 Act::Redraw
             }
         }

@@ -57,7 +57,7 @@ The look for habits reads more than the change: Claude reads the rest of the rep
 
 "Yes, this once" looks for this story. "Always for this repository" looks, and keeps the repository's real path in `~/.local/state/switchboard-diff/trusted`, one a line, so it looks from then on without asking; remove its line to be asked again. "No" looks for nothing, and the case says so. `Enter`, `Esc`, a click outside and a closed input are No, so nothing reflexive sends your repository anywhere.
 
-A branch with a commit beyond the default branch that someone else wrote or committed is never asked about, looked in or kept, even in a repository answered Always: the case says "Not looked for: the branch has someone else's commits". Findings already kept for a story show without a question.
+A branch with a commit beyond the default branch that someone else wrote or committed is never asked about, looked in or kept, even in a repository answered Always, unless Switchboard's `~/.config/switchboard/trusted-dirs` lists the worktree (`switchboard diff` reads it; `switchboard-diff` reads none of Switchboard's files): the case says "Not looked for: the branch has someone else's commits". Findings already kept for a story show without a question.
 
 ## What it sends
 

@@ -230,6 +230,10 @@ pub enum Msg {
     Heard(u64, Heard),
     /// What the look for the story's habits came to, by the same number.
     Habits(u64, crate::habits::Habits),
+    /// Whether the standalone diff may ask about the look at a story's
+    /// habits, by the story's number: why not, or whether its repository
+    /// was answered "Always" (question.rs).
+    Decided(u64, Box<crate::habits::Asked>, Result<bool, String>),
     /// Haiku's order of the code, by path.
     Order(Vec<String>),
     /// A side of a file coloured, by the file's key (`Entry::key`).
@@ -1062,6 +1066,7 @@ impl App {
             Msg::Heard(_, Heard::Told(told)) => self.told(*told),
             Msg::Habits(id, _) if id != self.tells => {}
             Msg::Habits(_, habits) => self.habits_found(habits),
+            Msg::Decided(id, asked, verdict) => self.decided(id, *asked, verdict),
             Msg::Heard(_, Heard::Untold(why)) => {
                 self.telling = Telling::Untold(why);
                 self.cover = None;
@@ -1661,7 +1666,8 @@ impl App {
     /// thread (habits.rs): those kept, else another program's look followed,
     /// else looked for here; the story shows meanwhile, and they come in
     /// place when found. Not in a commit of the history, nor where Claude
-    /// isn't asked; the standalone diff asks first (question.rs).
+    /// isn't asked; the standalone diff decides, off the screen's thread
+    /// too, and asks first (question.rs).
     fn ask_habits(&mut self) {
         let (Some(change), Some(told)) = (&self.change, &self.told) else {
             return;
@@ -1676,9 +1682,7 @@ impl App {
             if self.menu.as_ref().is_some_and(|m| m.asks_habits()) {
                 self.menu = None;
             }
-            if let Some(asked) = self.decide_alone(asked) {
-                self.look_for_habits(asked);
-            }
+            self.decide_alone(asked);
             return;
         }
         self.look_for_habits(asked);
@@ -3691,6 +3695,7 @@ impl App {
                 self.close_menu();
                 self.filtering = false;
                 let Some(button) = hit else {
+                    self.ask_again();
                     return Act::Redraw;
                 };
                 let before = self.before_click(&m);
@@ -3698,6 +3703,9 @@ impl App {
                 if !matches!(button, Button::Back | Button::Forward) {
                     self.after(before);
                 }
+                // A question that waited behind the box the click closed
+                // is asked once what the click does is done.
+                self.ask_again();
                 act
             }
             _ => Act::Same,

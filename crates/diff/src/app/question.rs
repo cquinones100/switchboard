@@ -55,27 +55,44 @@ impl App {
         crate::host::is_alone() || !self.opts.server
     }
 
-    /// The standalone diff's look at `asked`, once decided: the habits
-    /// kept, or a look another program has under way, followed without
-    /// asking, since neither sends anything; else none on a branch with
-    /// someone else's commits, a look in a repository answered "Always",
-    /// and the question for any other. Gives the look to make now.
-    pub(super) fn decide_alone(&mut self, mut asked: Asked) -> Option<Asked> {
-        let have = habits::kept(&asked.key, &asked.head).is_some()
-            || habits::is_looking(&asked.key, &asked.head);
-        if !have {
-            if let Err(why) = branch_yours(&asked.top) {
-                self.habits_said(Look::Skipped(why));
-                return None;
+    /// The standalone diff's look at `asked`, decided off the screen's
+    /// thread, since whose branch it is takes git: the habits kept, or a
+    /// look another program has under way, followed without asking, since
+    /// neither sends anything; else none on a branch with someone else's
+    /// commits, a look in a repository answered "Always", and the question
+    /// for any other (`decided`).
+    pub(super) fn decide_alone(&mut self, asked: Asked) {
+        let (tx, id) = (self.tx.clone(), self.tells);
+        std::thread::spawn(move || {
+            let have = habits::kept(&asked.key, &asked.head).is_some()
+                || habits::is_looking(&asked.key, &asked.head);
+            let verdict = if have {
+                Ok(true)
+            } else {
+                branch_yours(&asked.top).map(|()| trusted::listed(&asked.top))
+            };
+            let _ = tx.send(Msg::Decided(id, Box::new(asked), verdict));
+        });
+    }
+
+    /// What `decide_alone` found of the story by `id`: why there is no
+    /// look, a look, or the question. One of a story since told again is
+    /// dropped, its own decided in its place.
+    pub(super) fn decided(&mut self, id: u64, mut asked: Asked, verdict: Result<bool, String>) {
+        if id != self.tells || !self.opts.story {
+            return;
+        }
+        match verdict {
+            Err(why) => self.habits_said(Look::Skipped(why)),
+            Ok(true) => {
+                asked.yes = true;
+                self.look_for_habits(asked);
             }
-            if !trusted::listed(&asked.top) {
-                self.asking = Some((self.tells, asked));
+            Ok(false) => {
+                self.asking = Some((id, asked));
                 self.ask_again();
-                return None;
             }
         }
-        asked.yes = true;
-        Some(asked)
     }
 
     /// The question opened while one waits and no other box is up: it
@@ -129,12 +146,10 @@ impl App {
     }
 
     /// The box up closed with no choice taken: the question's a No.
-    /// A question that waited behind another box is asked once it closes.
     pub(super) fn close_menu(&mut self) {
         if self.menu.take().is_some_and(|open| open.asks_habits()) {
             self.answer_habits(Said::No);
         }
-        self.ask_again();
     }
 
     /// Where the habits stand, said as a look would say it.
@@ -146,7 +161,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Duration;
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -200,8 +216,21 @@ mod tests {
         app.looks.clear();
         app.asking = None;
         app.menu = None;
-        app.ask_habits();
+        ask(&mut app, &rx);
         (app, rx)
+    }
+
+    /// The habits asked for, and what was decided of them taken in.
+    fn ask(app: &mut App, rx: &Receiver<Msg>) {
+        app.ask_habits();
+        // What was said before it is passed over.
+        loop {
+            let msg = rx.recv_timeout(Duration::from_secs(30)).expect("decided");
+            if let Msg::Decided(..) = msg {
+                app.event(msg);
+                return;
+            }
+        }
     }
 
     fn key(app: &mut App, code: KeyCode) {
@@ -235,7 +264,7 @@ mod tests {
         assert!(!trusted::listed(&top));
 
         // Asked again of the next story, Esc closing it is a No too.
-        app.ask_habits();
+        ask(&mut app, &rx);
         assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
         key(&mut app, KeyCode::Esc);
         assert!(app.menu.is_none() && app.looks.is_empty());
@@ -246,7 +275,7 @@ mod tests {
     #[test]
     fn yes_this_once_looks_and_keeps_nothing() {
         let top = repository("once");
-        let (mut app, _rx) = told_in(&top);
+        let (mut app, rx) = told_in(&top);
         key(&mut app, KeyCode::Up);
         key(&mut app, KeyCode::Up);
         key(&mut app, KeyCode::Enter);
@@ -254,7 +283,7 @@ mod tests {
         assert!(app.looks[0].yes);
         assert!(!trusted::listed(&top));
         // The next story is asked about again.
-        app.ask_habits();
+        ask(&mut app, &rx);
         assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
         let _ = std::fs::remove_dir_all(&top);
     }
@@ -262,13 +291,13 @@ mod tests {
     #[test]
     fn always_keeps_the_repository_and_looks_from_then_on_without_asking() {
         let top = repository("always");
-        let (mut app, _rx) = told_in(&top);
+        let (mut app, rx) = told_in(&top);
         key(&mut app, KeyCode::Up);
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.looks.len(), 1);
         assert!(trusted::listed(&top));
 
-        app.ask_habits();
+        ask(&mut app, &rx);
         assert!(app.menu.is_none(), "not asked again");
         assert_eq!(app.looks.len(), 2);
         assert!(app.looks[1].yes);
@@ -304,7 +333,7 @@ mod tests {
         );
         // Even once answered "Always", while the branch is that way.
         trusted::keep(&top).unwrap();
-        app.ask_habits();
+        ask(&mut app, &rx);
         assert!(app.menu.is_none() && app.looks.is_empty());
         let _ = std::fs::remove_dir_all(&top);
     }
