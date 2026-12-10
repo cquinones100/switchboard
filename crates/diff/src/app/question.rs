@@ -156,17 +156,20 @@ impl App {
     }
 
     /// A key to the question: `/` opens no search in it, since a search
-    /// chooses its first match, Yes; and its keys move from the option
-    /// they chose, never from one the pointer lit, so Enter takes only
-    /// what keys chose. None where the question isn't up.
+    /// chooses its first match, Yes. An option the pointer lit and keys
+    /// didn't choose is let go for No before the key moves or takes, so
+    /// Enter never takes a yes that only the pointer rested on, and
+    /// otherwise takes what is drawn as chosen. None where the question
+    /// isn't up.
     pub(super) fn question_key(&mut self, key: KeyEvent) -> Option<Act> {
         let open = self.menu.as_mut().filter(|m| m.asks_habits())?;
         if key.code == KeyCode::Char('/') {
             return Some(Act::Same);
         }
         if open.menu.cursor() != self.question_at {
+            let no = OPTIONS.len() - 1;
             let menu = std::mem::replace(&mut open.menu, Menu::new("", Vec::new()));
-            open.menu = menu.at(self.question_at);
+            open.menu = menu.at(no);
         }
         let act = self.menu_key(key);
         if let Some(open) = self.menu.as_ref().filter(|m| m.asks_habits()) {
