@@ -612,10 +612,11 @@ impl App {
             choices.push(Choice::CopyPath);
             options.push(MenuOption::new("Copy path:line"));
         }
-        if !self.in_history && self.opts.story {
-            choices.push(Choice::CopyStory);
-            options.push(MenuOption::new("Copy the story as Markdown"));
-        }
+        // Listed with no story too, where copying says why there is none,
+        // since the palette's copy of the story takes this option by its
+        // words.
+        choices.push(Choice::CopyStory);
+        options.push(MenuOption::new("Copy the story as Markdown"));
         if self.in_history {
             choices.extend([Choice::Commit(1), Choice::Commit(-1)]);
             options.extend([

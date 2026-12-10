@@ -200,7 +200,7 @@ pub const REMOVED: &[(&str, &str)] = &[
     ),
     (
         "diff_story_pages",
-        "M-d's story is read in its Story view, ]p and [p stepping through the branch's commits",
+        "M-d's story is read in its Story view, the menu's The next commit and The commit before stepping through the branch's commits",
     ),
     (
         "diff_story_map",

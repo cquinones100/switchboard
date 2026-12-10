@@ -129,18 +129,30 @@ impl App {
                     l >= start && l < start + count.max(1)
                 })
         };
-        let here = changes.iter().find(holds).map_or(0, |c| c.chapter);
+        let landed = self
+            .chapter_landed
+            .filter(|&(k, chapter)| {
+                !in_side && k == self.at && changes.iter().any(|c| c.k == k && c.chapter == chapter)
+            })
+            .map(|(_, chapter)| chapter);
+        let here = landed.unwrap_or_else(|| changes.iter().find(holds).map_or(0, |c| c.chapter));
         let first_of = |chapter: usize| changes.iter().find(|c| c.chapter == chapter);
         let to = if step > 0 {
             changes.iter().find(|c| c.chapter > here)
         } else {
-            let own = first_of(here).filter(|c| here > 0 && !holds(c));
+            let own = first_of(here).filter(|c| here > 0 && landed.is_none() && !holds(c));
             own.or_else(|| {
                 let before = changes.iter().rev().find(|c| c.chapter < here)?.chapter;
                 first_of(before)
             })
         };
-        let Some(&Placed { k, new, old, .. }) = to else {
+        let Some(&Placed {
+            chapter,
+            k,
+            new,
+            old,
+        }) = to
+        else {
             return self.say(if step > 0 {
                 "No chapter after this one among the files listed."
             } else {
@@ -148,6 +160,7 @@ impl App {
             });
         };
         self.moved = true;
+        self.chapter_landed = Some((k, chapter));
         self.show_at(k);
         let side = self.focus;
         self.at_hunk(new, old);
@@ -237,6 +250,56 @@ mod tests {
         let mut plain = super::super::tests::app();
         press(&mut plain, "]");
         assert!(said(&mut plain).contains("No story"));
+    }
+
+    #[test]
+    fn the_brackets_step_on_from_the_list_past_a_file_in_several_chapters() {
+        let mut app = story_app();
+        app.show_files();
+        app.focus = Focus::List;
+        // The file holding the first chapter holds the second as well.
+        let story = app.story.as_mut().unwrap();
+        let (path, first) = story
+            .hunks
+            .iter()
+            .find_map(|(p, hs)| {
+                hs.iter()
+                    .find(|h| h.chapter == 1)
+                    .map(|h| (p.clone(), h.clone()))
+            })
+            .unwrap();
+        let mut second = first;
+        second.chapter = 2;
+        story.hunks.get_mut(&path).unwrap().push(second);
+        let last = story
+            .hunks
+            .values()
+            .flatten()
+            .map(|h| h.chapter)
+            .max()
+            .unwrap();
+        assert!(last > 2);
+        let mut landed = Vec::new();
+        for _ in 0..10 {
+            press(&mut app, "]");
+            if app.message.take().is_some() {
+                break;
+            }
+            landed.push(app.chapter_landed.unwrap().1);
+        }
+        assert!(landed.windows(2).all(|w| w[0] < w[1]), "{landed:?}");
+        assert_eq!(landed.last(), Some(&last), "{landed:?}");
+        // And back down the same way.
+        let mut back = Vec::new();
+        for _ in 0..10 {
+            press(&mut app, "[");
+            if app.message.take().is_some() {
+                break;
+            }
+            back.push(app.chapter_landed.unwrap().1);
+        }
+        assert!(back.windows(2).all(|w| w[0] > w[1]), "{back:?}");
+        assert_eq!(back.last(), Some(&1), "{back:?}");
     }
 
     #[test]

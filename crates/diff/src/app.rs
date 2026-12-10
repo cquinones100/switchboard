@@ -611,6 +611,11 @@ pub struct App {
     /// The view the switcher's cursor is on while the switcher has the
     /// keys (Tab reaches it), by its place among the views.
     switching: Option<usize>,
+    /// The chapter `[` or `]` last landed on in the Diff view, with the
+    /// place in the list of the file it landed in, so the list, which has
+    /// no line of its own, steps on from it rather than from the file's
+    /// first chapter.
+    chapter_landed: Option<(usize, usize)>,
     /// The shared Vim the file's sides move by (vim.rs).
     vim: switchboard_vim::Editor,
     /// The one the Story view's column moves by.
@@ -814,6 +819,7 @@ impl App {
             visual: None,
             list_visual: None,
             switching: None,
+            chapter_landed: None,
             vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
             story_vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
             prompt: None,
