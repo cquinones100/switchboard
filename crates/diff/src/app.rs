@@ -15,20 +15,21 @@
 //! its chapters, then each chapter down one column, every hunk of the
 //! diff placed in one of them (place.rs). The plain Diff is the other view,
 //! the files in the kinds' order and Haiku's order of the code by its
-//! paths (order.rs), and `m` asks which; yS copies the story as Markdown.
+//! paths (order.rs), and the switcher at the top (switcher.rs), `{` and
+//! `}` step between them; the menu copies the story as Markdown.
 //!
 //! `c` goes through the branch's commits one at a time, oldest first, as
 //! diffview's `:DiffviewFileHistory --reverse` did: each commit's own diff,
-//! a diff of its own (`History`) drawn in this one's place, `]p` and `[p`
-//! moving to the next commit and the one before (from the whole branch,
-//! opening its first or last), and `c`, `q` or `Esc` back to the whole
-//! branch.
+//! a diff of its own (`History`) drawn in this one's place, the menu's
+//! The next commit and The commit before moving between them, and `c`,
+//! `q` or `Esc` back to the whole branch.
 //!
 //! M-d's change runs from the merge
 //! base to the working tree (git.rs's `read_to_work_tree`, diffview.lua's
 //! `uncommitted_mode` as upstream's 7b85aa7 added it): each file with
 //! changes not yet committed is marked ● in the list and "uncommitted" in
-//! its bar, and `yl` gives no link from its working-tree side; the files
+//! its bar, and Copy a link on GitHub gives none from its working-tree
+//! side; the files
 //! only uncommitted are listed last under "Not committed yet". The story
 //! stays the commits' own, the one told ahead, placed against the whole
 //! diff without asking Haiku again: a hunk is matched to the one told by
@@ -42,11 +43,14 @@
 //! diffview's plain `:DiffviewOpen` listed them (git.rs's `read_working`),
 //! a file both staged and changed since in both.
 //!
-//! `yp` copies the cursor's `path:line` and `yl` a GitHub link to it; `v`
-//! or `V` in a side of the diff selects lines, as Visual mode did in
-//! diffview's buffers, and then `yp` and `yl` copy the lines selected
-//! (`path:12-20`, `#L12-L20`), and `y` their text. A drag of the mouse
-//! selects any text on the screen and copies it (select.rs).
+//! The menu's Copy path:line copies the cursor's `path:line` and Copy a
+//! link on GitHub a link to it; `v` or `V` in a side of the diff selects
+//! lines, as Visual mode did in diffview's buffers, and then those copy
+//! the lines selected (`path:12-20`, `#L12-L20`), and `y` their text. A
+//! drag of the mouse selects any text on the screen and copies it
+//! (select.rs). Every key is in one table (actions.rs), which drives the
+//! keys taken, each focus's footer and the box of every key (`?`, `F1`,
+//! keys.rs).
 //!
 //! Alone (`switchboard-diff`), it heads its screen with a line of its own,
 //! keeps the row of buttons at the bottom with a Settings button before
@@ -95,17 +99,21 @@ use switchboard_ui::screen::Screen;
 
 use crate::host::host;
 use crate::{settings, util};
+use actions::{Do, Where};
 
+pub mod actions;
 mod draw;
 mod goto;
 mod here;
 mod hunk_sides;
+mod keys;
 mod own;
 mod page;
 mod reading;
 mod schema;
 mod select;
 mod stamp;
+mod switcher;
 mod trail;
 mod vim;
 #[cfg(test)]
@@ -352,8 +360,6 @@ enum ListRow {
     /// The whole change's files and lines added and deleted, with their
     /// bar, as GitHub's PR header shows them; filtered, the files left's.
     Totals,
-    /// A faint line under the list, saying what the path filter hides.
-    Hint(String),
 }
 
 /// The whole change's files, lines added and lines deleted, summed once
@@ -403,157 +409,62 @@ enum Button {
     Settings,
     /// A row of the settings view.
     Option(usize),
-    /// One of the two modes, in the switch at the head of the row.
+    /// One of the views, in the switcher.
     Mode(Mode),
+    /// The switcher's `{` (false) and `}` (true).
+    ViewStep(bool),
 }
 
-/// The row's buttons (easy mode's, and the diff alone's): each presses its
-/// keys in the list.
-const BUTTONS: [(&str, &str); 6] = [
-    ("◀ Change", "[c"),
-    ("Change ▶", "]c"),
-    ("Widen", "E"),
-    ("Copy link", "yl"),
-    ("Refresh", "R"),
-    ("Close", "q"),
-];
-
-/// One of the diff's keys for mission control's Keys view: the keys that do
-/// it, apart by spaces and written as the views write keys (`esc`, `↵`,
-/// `^c`), and what it does.
-pub struct KeyRow {
-    pub keys: &'static str,
-    pub does: &'static str,
+/// What a button of the row does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Press {
+    /// The change before or after the cursor; in the Story view, the
+    /// chapter.
+    ChangeBefore,
+    ChangeAfter,
+    Widen,
+    CopyLink,
+    Refresh,
+    Close,
 }
 
-const fn key_row(keys: &'static str, does: &'static str) -> KeyRow {
-    KeyRow { keys, does }
-}
-
-/// The diff's own keys where each works, for mission control's Keys view
-/// (M-/; the tmux version's lib/sidebar/app-keys.json), under a heading for
-/// each place. `the_keys_view_lists_keys_the_diff_takes` presses each where
-/// it is listed, so one the diff stops taking fails it.
-pub const KEYS: &[(&str, &[KeyRow])] = &[
-    (
-        "M-d's diff",
-        &[
-            key_row(
-                "]p [p",
-                "the branch's next commit, the one before (from the whole diff, its first or last)",
-            ),
-            key_row(
-                "t",
-                "in the file list, the test covering the chosen file (Go to its test in its menu too)",
-            ),
-            key_row("]f [f", "next, last file, opened at its first change"),
-            key_row("J K", "scroll the chosen file down, up from the file list"),
-            key_row("E", "widen the file list, or narrow it again"),
-            key_row(
-                "C-M-S-h C-M-S-l",
-                "narrow, widen the file list, kept for the next diff (a drag of its edge too)",
-            ),
-            key_row(
-                "/",
-                "filter the file list by path (!word leaves it out); ↵ keeps it, esc clears it. In a side of the diff, Vim's search (? back, n N the next)",
-            ),
-            key_row(
-                "gd gr",
-                "in a side of the diff, where a file of the diff defines the name under the cursor, and its uses across the diff's files",
-            ),
-            key_row(
-                "^o",
-                "back to where you were before a jump (gd, a pick from gr), as H",
-            ),
-            key_row(
-                "c",
-                "the branch's commits, one at a time; c again goes back",
-            ),
-            key_row(
-                "R",
-                "read the change again, edits made since it opened included",
-            ),
-            key_row(
-                "v V",
-                "select lines in the file list or a side of the diff: y then copies their text",
-            ),
-            key_row("yp", "copy path:line"),
-            key_row(
-                "yl",
-                "copy a link to the line on GitHub (the lines selected)",
-            ),
-            key_row("yS", "copy the story as Markdown"),
-            key_row("m", "the view's menu: Story or Diff, Tell it again"),
-            key_row("gs gf", "the Story view, the Diff view"),
-            key_row(
-                "m",
-                "the diff's menu, in the file list: its settings, and what its buttons do",
-            ),
-            key_row("S-F10", "the diff's menu, from the list or the diff"),
-            key_row(
-                "H L",
-                "back to where you were before a jump, and forward again",
-            ),
-            key_row("q", "close the diff"),
-            key_row("^c", "close the diff and go back to the pane"),
-        ],
-    ),
-    (
-        "M-d: the story view",
-        &[
-            key_row("j k", "move in the outline, or down and up the column"),
-            key_row(
-                "J K",
-                "scroll the column down, up, from the outline or the column",
-            ),
-            key_row(
-                "↵",
-                "in the outline, read from there (a file left out: shown in Diff); in the column, a change's menu, or a habit's place opened in the code view",
-            ),
-            key_row("] [", "the next chapter, the one before"),
-            key_row(
-                "t",
-                "in the outline, the test covering the chosen chapter (Go to its test in its menu too)",
-            ),
-            key_row(
-                "tab",
-                "between the outline and the column; in the column, the next place a habit names first (S-Tab the one before)",
-            ),
-            key_row(
-                "v V",
-                "select lines of the column: y then copies their text",
-            ),
-            key_row(
-                "/ ? n N w $",
-                "in the column, Vim's search and motions, with a cursor that has a column",
-            ),
-            key_row(
-                "gd gr",
-                "in the column, the name's definition and uses in the diff",
-            ),
-        ],
-    ),
-    (
-        "M-d: the cover while the story is told",
-        &[
-            key_row("esc q", "show the diff now, without waiting for the story"),
-            key_row("t", "show Haiku's answer so far, or the chapters again"),
-        ],
-    ),
+/// The row's buttons (easy mode's, and the diff alone's).
+const BUTTONS: [(&str, Press); 6] = [
+    ("◀ Change", Press::ChangeBefore),
+    ("Change ▶", Press::ChangeAfter),
+    ("Widen", Press::Widen),
+    ("Copy link", Press::CopyLink),
+    ("Refresh", Press::Refresh),
+    ("Close", Press::Close),
 ];
 
 /// The diff's keys as mission control's Keys view lists them, a group
-/// each.
+/// each, from the table of its actions (actions.rs), with the cover's
+/// keys while the story is told last.
 pub fn key_groups() -> Vec<(&'static str, Vec<(String, String)>)> {
-    KEYS.iter()
-        .map(|(title, rows)| {
-            let rows: Vec<(String, String)> = rows
-                .iter()
-                .map(|r| (r.keys.to_string(), r.does.to_string()))
-                .collect();
-            (*title, rows)
+    let owned = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(k, d)| (k.to_string(), d.to_string()))
+            .collect()
+    };
+    let mut out: Vec<(&'static str, Vec<(String, String)>)> = actions::groups()
+        .into_iter()
+        .map(|(group, rows)| {
+            let title = match group {
+                actions::Group::Everywhere => "M-d's diff",
+                actions::Group::FileList => "M-d: the file list",
+                actions::Group::ASide => "M-d: a side of the diff",
+                actions::Group::StoryView => "M-d: the story view",
+                actions::Group::Copying => "M-d: copying",
+            };
+            (title, owned(&rows))
         })
-        .collect()
+        .collect();
+    out.push((
+        "M-d: the cover while the story is told",
+        owned(actions::COVER),
+    ));
+    out
 }
 
 /// What came of a key or the mouse.
@@ -692,13 +603,14 @@ pub struct App {
     /// The first key of a pair (y, g, ], [, z, C-w as w), and a count typed.
     pending: Option<char>,
     /// Where a selection of lines started (`v`, `V`), as a screen line of
-    /// the diff, on the side with the focus; where one started in the list,
-    /// as the file the cursor was on, kept only while the list has the
-    /// focus; and whether `y` has just copied its text, so the key after it
-    /// ends it.
+    /// the diff, on the side with the focus; and where one started in the
+    /// list, as the file the cursor was on, kept only while the list has
+    /// the focus.
     visual: Option<usize>,
     list_visual: Option<usize>,
-    yanked: bool,
+    /// The view the switcher's cursor is on while the switcher has the
+    /// keys (Tab reaches it), by its place among the views.
+    switching: Option<usize>,
     /// The shared Vim the file's sides move by (vim.rs).
     vim: switchboard_vim::Editor,
     /// The one the Story view's column moves by.
@@ -901,7 +813,7 @@ impl App {
             pending: None,
             visual: None,
             list_visual: None,
-            yanked: false,
+            switching: None,
             vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
             story_vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
             prompt: None,
@@ -2124,7 +2036,7 @@ impl App {
             return head;
         }
         // An empty file, added or deleted, gets a line saying so, for the
-        // cursor and ]c to stop on.
+        // cursor and the change buttons to stop on.
         if s.rows.is_empty() {
             let faint = Tone::Faint.style(&self.theme());
             head.push(Line::Card(vec![Span::styled(" An empty file.", faint)]));
@@ -2283,23 +2195,20 @@ impl App {
         if self.focus != Focus::List {
             self.list_visual = None;
         }
-        // What the mouse selected: Esc clears it, y copies it again (and
-        // goes on, so yp and yl still copy the place), any other key ends it,
-        // but a pane resize key, which lets it go itself when the list's
-        // width changes.
+        // What the mouse selected: Esc clears it, y copies it again, any
+        // other key ends it, but a pane resize key, which lets it go itself
+        // when the list's width changes.
         if self.selection.is_some() && self.resize_step(&key).is_none() {
             match key.code {
                 KeyCode::Esc => {
-                    // With the y that copied it, were it the key before.
                     self.selection = None;
                     self.pending = None;
                     self.count = None;
-                    self.yanked = false;
                     return Act::Redraw;
                 }
                 KeyCode::Char('y') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.copy_selection();
-                    self.yanked = true;
+                    return Act::Redraw;
                 }
                 _ => self.selection = None,
             }
@@ -2308,11 +2217,6 @@ impl App {
             return Act::Redraw;
         }
         let act = self.key_on(key);
-        // A y that copied waits for its second key, or it was no pair's
-        // first (typed into a box).
-        if self.pending.is_none() {
-            self.yanked = false;
-        }
         match act {
             Act::Same if closed => Act::Redraw,
             act => act,
@@ -2464,6 +2368,10 @@ impl App {
             }
             return self.filter_key(key);
         }
+        // The switcher, reached by Tab, has the keys.
+        if self.switching.is_some() {
+            return self.switch_key(key);
+        }
         let before = self.focus;
         let act = self.normal_key(key);
         if self.focus != before {
@@ -2475,18 +2383,16 @@ impl App {
     fn normal_key(&mut self, key: KeyEvent) -> Act {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // While a refreshed story is told, its place takes only q, closing,
-        // and g f, back to the files: nothing acts on files out of sight.
+        // and { and }, back to the files: nothing acts on files out of
+        // sight.
         if self.mode != Mode::Diff && !self.has_story_view() && self.telling == Telling::Waiting {
-            return match (self.pending.take(), key.code) {
-                (Some('g'), KeyCode::Char('f')) => {
+            self.pending = None;
+            return match actions::bound(&key, Where::List) {
+                Some(Do::ViewBefore | Do::ViewAfter) => {
                     self.show_files();
                     Act::Redraw
                 }
-                (None, KeyCode::Char('g')) => {
-                    self.pending = Some('g');
-                    Act::Same
-                }
-                (None, KeyCode::Char('q')) => Act::Quit,
+                Some(Do::Close) => Act::Quit,
                 _ => Act::Same,
             };
         }
@@ -2512,6 +2418,11 @@ impl App {
         }
         let counted = self.count.is_some();
         let count = self.count.take().unwrap_or(1).max(1);
+        // The keys of the table of actions, wherever they work.
+        if let Some(act) = self.table_key(&key) {
+            self.read_if_reading();
+            return act;
+        }
         // The Story view has the keys while it is on the screen.
         if self.on_story()
             && let Some(act) = self.story_key(key, count, counted)
@@ -2521,17 +2432,15 @@ impl App {
         }
         let list = self.focus == Focus::List;
         let page = self.body_height().max(1);
+        let selected = if list { self.list_visual } else { self.visual };
         match key.code {
-            KeyCode::Char('q') => return Act::Quit,
-            KeyCode::Char(c @ ('y' | 'g' | ']' | '[' | 'z')) if !ctrl => {
+            // y on the lines selected copies their text; in a side with
+            // none it is Vim's.
+            KeyCode::Char('y') if !ctrl && selected.is_some() => self.copy_visual(),
+            KeyCode::Char('y') if !ctrl && list => return Act::Same,
+            KeyCode::Char(c @ ('g' | 'z')) if !ctrl => {
                 self.pending = Some(c);
                 self.count = Some(count).filter(|n| *n > 1);
-                // y on the lines selected copies their text.
-                let selected = if list { self.list_visual } else { self.visual };
-                if c == 'y' && selected.is_some() {
-                    self.copy_visual();
-                    return Act::Redraw;
-                }
                 return Act::Same;
             }
             KeyCode::Char('w') if ctrl => {
@@ -2539,23 +2448,24 @@ impl App {
                 return Act::Same;
             }
             KeyCode::Char('E') => self.widen(),
-            KeyCode::Char('m') if list && key.modifiers.is_empty() => self.open_menu(None),
-            // S-F10, anywhere: the menu a right click opens.
-            KeyCode::F(10) if key.modifiers == KeyModifiers::SHIFT => self.open_menu(None),
             KeyCode::Char('/') if list && !ctrl => {
                 self.filtering = true;
                 self.list_visual = None;
             }
-            KeyCode::Char('R') if !ctrl => self.refresh(),
-            KeyCode::Char('c') if !ctrl && self.in_history => self.wants = Some(Wants::Leave),
-            KeyCode::Char('c') if !ctrl => self.open_history(),
-            KeyCode::Tab => {
-                self.focus = if list { self.main_side() } else { Focus::List };
-            }
-            KeyCode::BackTab => {
-                self.focus = if list { self.main_side() } else { Focus::List };
-            }
+            // Tab goes from the list to the side, then the switcher while
+            // there is one, then the list again; Shift-Tab the other way.
+            KeyCode::Tab if list => self.focus = self.main_side(),
+            KeyCode::Tab if self.has_switcher() => self.switch_to(),
+            KeyCode::Tab => self.focus = Focus::List,
+            KeyCode::BackTab if list && self.has_switcher() => self.switch_to(),
+            KeyCode::BackTab if list => self.focus = self.main_side(),
+            KeyCode::BackTab => self.focus = Focus::List,
             KeyCode::Esc if list && self.list_visual.is_some() => self.list_visual = None,
+            // A filter kept is cleared first.
+            KeyCode::Esc if list && !self.path_filter.is_empty() => {
+                self.path_filter.clear();
+                self.refilter();
+            }
             // A commit's list goes back to the whole branch; the branch's
             // goes to the Story view, never closing the diff.
             KeyCode::Esc if list && self.in_history => return Act::Quit,
@@ -2618,24 +2528,8 @@ impl App {
         Act::Redraw
     }
 
-    /// The second key of a pair: y, g, ], [, z and C-w's.
+    /// The second key of a pair: Vim's g, z and C-w.
     fn second_key(&mut self, first: char, key: KeyEvent) -> Act {
-        // After a y that copied the lines selected, only yp and yl go on
-        // with the selection, which is still lit: Esc and v end it and do
-        // nothing more, as they end any selection, and any other key ends
-        // it and does its own work.
-        let yanked = std::mem::take(&mut self.yanked);
-        let ends = matches!(key.code, KeyCode::Esc | KeyCode::Char('v' | 'V'));
-        if yanked && !matches!(key.code, KeyCode::Char('p' | 'l')) {
-            self.visual = None;
-            self.list_visual = None;
-            if ends {
-                return Act::Redraw;
-            }
-            if key.code != KeyCode::Char('S') {
-                return self.normal_key(key);
-            }
-        }
         let KeyCode::Char(c) = key.code else {
             return Act::Redraw;
         };
@@ -2651,22 +2545,12 @@ impl App {
             return Act::Redraw;
         }
         match (first, c) {
-            ('y', 'p') => self.copy_path(),
-            ('y', 'l') => self.copy_link(),
-            ('y', 'S') => self.copy_story(),
             ('g', 'g') if self.focus == Focus::List => self.move_list(isize::MIN / 2),
             ('g', 'g') => {
                 return self.vim_keys(&[ch('g'), ch('g')], counted.then_some(count));
             }
             ('g', 'd') if self.focus != Focus::List => self.go_to_name(true),
             ('g', 'r') if self.focus != Focus::List => self.go_to_name(false),
-            ('g', 's') => self.open_story_view(),
-            (']', 'c') => self.change_jump(count, true),
-            ('[', 'c') => self.change_jump(count, false),
-            (']', 'f') => self.file_jump(count as isize),
-            ('[', 'f') => self.file_jump(-(count as isize)),
-            (']', 'p') => self.step_commits(1),
-            ('[', 'p') => self.step_commits(-1),
             ('z', 'o' | 'a' | 'v') => self.open_fold(),
             ('z', 'R') => self.all_folds(true),
             ('z', 'M') => self.all_folds(false),
@@ -2753,15 +2637,6 @@ impl App {
         if to != self.at {
             self.moved = true;
             self.show_at(to);
-        }
-    }
-
-    /// ]f and [f: the next file or the one before, opened at its first
-    /// change as the list opens it, from the list or a side of the diff.
-    fn file_jump(&mut self, by: isize) {
-        self.move_list(by);
-        if self.focus != Focus::List {
-            self.keep_side();
         }
     }
 
@@ -3054,7 +2929,8 @@ impl App {
         self.moved = true;
     }
 
-    /// ]c and [c in the diff: the start of the next change or the one before.
+    /// Easy mode's change buttons: the start of the next change or the one
+    /// before.
     /// While the files read as one scroll, one past the last change goes on
     /// to the next file's first, and one before the first to the last of
     /// the file before.
@@ -3283,7 +3159,7 @@ impl App {
                 rows.push(ListRow::Heading(line, StoryLook::Title));
             }
             rows.push(ListRow::Heading(
-                "]p [p other commits · c back".into(),
+                "the menu steps the commits · c back".into(),
                 StoryLook::Comment,
             ));
         }
@@ -3338,23 +3214,6 @@ impl App {
             }
             rows.push(ListRow::File(k));
         }
-        // What the filter hides, under the list, and how to clear it.
-        let hidden = self.listed_files.saturating_sub(self.left.files);
-        if !self.path_filter.trim().is_empty() && hidden > 0 {
-            let clears = if self.filtering {
-                "Esc clears it"
-            } else {
-                "/ then Esc clears it"
-            };
-            rows.extend([
-                ListRow::Blank,
-                ListRow::Hint(format!(
-                    "{hidden} file{} hidden by the filter",
-                    if hidden == 1 { "" } else { "s" }
-                )),
-                ListRow::Hint(clears.into()),
-            ]);
-        }
         rows
     }
 
@@ -3382,8 +3241,9 @@ impl App {
             .collect()
     }
 
-    /// ]p and [p: in a commit of the history, the next commit or the one
-    /// before; on the branch, its commits from the first, or from the last.
+    /// The menu's next commit and the one before: in a commit of the
+    /// history, the next commit or the one before; on the branch, its
+    /// commits from the first, or from the last.
     fn step_commits(&mut self, step: i32) {
         if self.in_history {
             self.wants = Some(Wants::Step(step));
@@ -3687,6 +3547,7 @@ impl App {
         // A click anywhere closes Vim's search line, as Esc does.
         if matches!(m.kind, MouseEventKind::Down(_)) {
             self.prompt = None;
+            self.switching = None;
         }
         // The header's row, alone, takes no click, and the row of buttons
         // under it its own; the rest is the diff's, counted from under
@@ -3697,7 +3558,8 @@ impl App {
             // first row, so a selection started under them ends.
             let held = matches!(m.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_));
             if m.row < lead && !held {
-                if self.has_buttons() && m.row == u16::from(self.has_header()) {
+                let on_switcher = self.has_switcher() && m.row == self.switcher_row();
+                if on_switcher || (self.has_buttons() && m.row == u16::from(self.has_header())) {
                     let act = self.bar_mouse(m);
                     self.read_view();
                     return act;
@@ -3713,9 +3575,12 @@ impl App {
         act
     }
 
-    /// The rows over the diff: the header, alone, and the row of buttons.
+    /// The rows over the diff: the header, alone, the row of buttons,
+    /// and the view switcher.
     pub(super) fn lead(&self) -> u16 {
-        u16::from(self.has_header()) + u16::from(self.has_buttons())
+        u16::from(self.has_header())
+            + u16::from(self.has_buttons())
+            + u16::from(self.has_switcher())
     }
 
     /// The mouse on the row of buttons: the one under it lit, and pressed
@@ -3724,7 +3589,7 @@ impl App {
         let hit = self
             .bar
             .iter()
-            .find(|(_, r)| m.column >= r.x && m.column < r.right())
+            .find(|(_, r)| m.row == r.y && m.column >= r.x && m.column < r.right())
             .map(|(b, _)| *b);
         match m.kind {
             MouseEventKind::Moved => {
@@ -3825,9 +3690,11 @@ impl App {
         // rest is counted from under them, as the mouse is (`mouse`).
         let lead = self.lead();
         if y < lead {
-            let on_bar = self.has_buttons() && y == u16::from(self.has_header());
-            let button = self.bar.iter().any(|(_, r)| x >= r.x && x < r.right());
-            return if on_bar && button {
+            let button = self
+                .bar
+                .iter()
+                .any(|(_, r)| y == r.y && x >= r.x && x < r.right());
+            return if button {
                 Pointer::Hand
             } else {
                 Pointer::Arrow
@@ -3874,7 +3741,8 @@ impl App {
         let map_told =
             self.mode != Mode::Diff && !self.has_story_view() && self.telling == Telling::Waiting;
         if let Some(button) = self.hit(x, y) {
-            let inert = map_told && matches!(button, Button::Bar(i) if self.bar_keys(i) != "q");
+            let inert = map_told
+                && matches!(button, Button::Bar(i) if self.bar_press(i) != Some(Press::Close));
             return if inert { Pointer::Arrow } else { Pointer::Hand };
         }
         // As a click: the cover, and a refreshed story still being told,
@@ -4243,9 +4111,9 @@ impl App {
         Act::Redraw
     }
 
-    /// The keys easy mode's `i`th button presses, as the row is drawn.
-    fn bar_keys(&self, i: usize) -> &'static str {
-        BUTTONS.get(i).map_or("", |(_, k)| *k)
+    /// What easy mode's `i`th button does, as the row is drawn.
+    fn bar_press(&self, i: usize) -> Option<Press> {
+        BUTTONS.get(i).map(|(_, p)| *p)
     }
 
     /// A button pressed, as its keys would be.
@@ -4254,7 +4122,6 @@ impl App {
         // a copy made before the click.
         self.pending = None;
         self.count = None;
-        self.yanked = false;
         match button {
             Button::Back | Button::Forward => {
                 self.settings = None;
@@ -4262,41 +4129,62 @@ impl App {
                 return Act::Redraw;
             }
             Button::Bar(i) => {
-                let keys = self.bar_keys(i);
+                let Some(press) = self.bar_press(i) else {
+                    return Act::Redraw;
+                };
                 // Over the settings view, a button goes back to the diff
                 // and does its work there; Close only closes the view.
                 let over_view = self.settings.take().is_some();
-                if over_view && keys == "q" {
+                if over_view && press == Press::Close {
                     return Act::Redraw;
                 }
-                // Its keys may go on to a commit's diff of the history,
-                // which they reach as its own: no pair, count or copy of
-                // its own finishes them, and typing in its filter ends,
-                // the filter kept, as a click ends it here.
-                if let Some(h) = &mut self.history {
-                    h.app.pending = None;
-                    h.app.count = None;
-                    h.app.yanked = false;
-                    h.app.filtering = false;
-                }
-                self.focus = Focus::List;
-                // In the Story view the change buttons step the chapters.
-                if self.on_story() && matches!(keys, "]c" | "[c") {
-                    self.chapter_step(if keys == "]c" { 1 } else { -1 });
-                    self.read_if_reading();
-                    return Act::Redraw;
-                }
-                let mut act = Act::Same;
-                for c in keys.chars() {
-                    act = self.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
-                }
-                if act == Act::Quit {
-                    return Act::Quit;
-                }
+                return self.press_bar(press);
             }
             Button::Settings => self.toggle_settings(),
             Button::Option(_) => {}
-            Button::Mode(mode) => self.choose_mode(mode),
+            Button::Mode(mode) => {
+                self.settings = None;
+                self.switching = None;
+                self.choose_mode(mode);
+            }
+            Button::ViewStep(forward) => {
+                self.settings = None;
+                self.step_view(if forward { 1 } else { -1 });
+            }
+        }
+        Act::Redraw
+    }
+
+    /// What a button of the row does, from the file list: on a commit's
+    /// diff of the history while one is open, which takes it as its own,
+    /// typing in its filter ended, the filter kept, as a click ends it
+    /// here.
+    fn press_bar(&mut self, press: Press) -> Act {
+        if let Some(h) = &mut self.history {
+            h.app.pending = None;
+            h.app.count = None;
+            h.app.filtering = false;
+            let act = h.app.press_bar(press);
+            return self.after_history(act);
+        }
+        self.filtering = false;
+        self.focus = Focus::List;
+        match press {
+            // In the Story view the change buttons step the chapters.
+            Press::ChangeBefore | Press::ChangeAfter if self.on_story() => {
+                self.trail_jump();
+                self.chapter_step(if press == Press::ChangeAfter { 1 } else { -1 });
+                self.read_if_reading();
+            }
+            Press::ChangeBefore => self.change_jump(1, false),
+            Press::ChangeAfter => self.change_jump(1, true),
+            Press::Widen => self.widen(),
+            Press::CopyLink if self.on_story() => self.say(
+                "A link to a line is the Diff view's to copy: Enter on the change, Show it in Diff, then Copy link.",
+            ),
+            Press::CopyLink => self.copy_link(),
+            Press::Refresh => self.refresh(),
+            Press::Close => return Act::Quit,
         }
         Act::Redraw
     }
@@ -4354,7 +4242,7 @@ pub fn uncommitted_orders(change: &Change) -> (Vec<String>, Vec<String>) {
     )
 }
 
-/// Lines as `yp` and `yl` name them: one line alone, else the first and
+/// Lines as the menu's copies of a place name them: one line alone, else the first and
 /// the last, the last after `mark` (GitHub's `#L12-L20`).
 fn span(first: usize, last: usize, mark: &str) -> String {
     if last > first {
@@ -4725,6 +4613,30 @@ mod tests {
         }
     }
 
+    /// The menu (S-F10) opened and its option `label` taken.
+    pub(super) fn choose(app: &mut App, label: &str) {
+        app.key(KeyEvent::new(KeyCode::F(10), KeyModifiers::SHIFT));
+        for _ in 0..40 {
+            if screen(app)
+                .iter()
+                .any(|l| l.contains('›') && l.contains(label))
+            {
+                app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                return;
+            }
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        panic!("no {label} in the menu: {:?}", screen(app));
+    }
+
+    /// From a side of the diff, Esc to the list, `keys` moving there,
+    /// and `l` back into the side, as ]f and [f once did.
+    fn by_list(app: &mut App, keys: &str) {
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        press(app, keys);
+        press(app, "l");
+    }
+
     /// The first line holding `text`.
     fn line_with(lines: &[String], text: &str) -> usize {
         lines
@@ -4818,16 +4730,29 @@ mod tests {
         ]);
         line_with(&screen(&mut app), "3 files  +20 −3");
         press(&mut app, "/src");
-        let shown = list(&screen(&mut app));
-        line_with(&shown, "2 of 3 files  +13 −2");
-        line_with(&shown, "1 file hidden by the filter");
-        line_with(&shown, "Esc clears it");
+        let shown = screen(&mut app);
+        line_with(&list(&shown), "2 of 3 files  +13 −2");
+        // What the filter hides is the footer's first word, never a row
+        // of the list, with no box key while ? is a letter of the filter
+        // (board 203).
+        let footer = shown.last().unwrap();
+        assert!(
+            footer.starts_with(" 1 hidden  ↑↓ move  ↵ keep  esc clear  S-F10 menu"),
+            "{footer:?}"
+        );
+        assert!(!footer.contains("keys"), "{footer:?}");
+        let rows = list(&shown[..shown.len() - 1]);
+        assert!(!rows.iter().any(|l| l.contains("hidden")), "{shown:?}");
+        // Kept, the list's footer leads with it and that Esc clears it.
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        line_with(&list(&screen(&mut app)), "/ then Esc clears it");
-        press(&mut app, "/");
+        let footer = screen(&mut app).pop().unwrap();
+        assert!(
+            footer.starts_with(" 1 hidden  esc clears  ↑↓ move"),
+            "{footer:?}"
+        );
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        let shown = list(&screen(&mut app));
-        line_with(&shown, "3 files  +20 −3");
+        let shown = screen(&mut app);
+        line_with(&list(&shown), "3 files  +20 −3");
         assert!(!shown.iter().any(|l| l.contains("hidden")), "{shown:?}");
     }
 
@@ -4842,7 +4767,7 @@ mod tests {
         press(&mut app, "/a.txt");
         let shown = list(&screen(&mut app));
         line_with(&shown, "1 of 2 files  +3 −1");
-        line_with(&shown, "1 file hidden by the filter");
+        assert!(screen(&mut app).last().unwrap().starts_with(" 1 hidden"));
     }
 
     #[test]
@@ -5459,11 +5384,24 @@ mod tests {
         let stamp = format!("read {} · R", story::said_at(app.read.as_ref().unwrap().at));
         assert_eq!(
             shown[23].trim().strip_suffix(&stamp).map(str::trim),
-            Some("↑↓ move  ↵ read"),
+            Some("↑↓ move  ↵ read  / filter  [ ] chapter  m menu  ? keys"),
             "the keys, then the read stamp at the right"
         );
         press(&mut app, "l");
-        assert!(screen(&mut app)[23].contains("←→ sides  esc list"));
+        assert!(
+            screen(&mut app)[23].contains(
+                "/ search  ^] definition  gr uses  ^o back  esc the list  S-F10 menu  F1 keys"
+            ),
+            "{:?}",
+            screen(&mut app)[23]
+        );
+        // In the workspace M-c is last; in a narrow pane the keys go from
+        // the start, the box's and M-c kept (board 208).
+        app.opts.server = true;
+        app.resize(50, 24);
+        let footer = screen(&mut app).pop().unwrap();
+        assert!(footer.starts_with(" F1 keys  M-c Claude"), "{footer:?}");
+        assert!(!footer.contains("search"), "{footer:?}");
         // A click on the footer chooses nothing in the list.
         let at_before = app.at;
         app.mouse(MouseEvent {
@@ -5584,22 +5522,26 @@ mod tests {
         press(&mut app, "j");
         assert_eq!((app.at, app.cur), (1, n - 1));
         let said = app.message.clone().map(|(t, _)| t);
-        assert_eq!(said.as_deref(), Some("End of b.js · ]f for the next file"));
+        assert_eq!(
+            said.as_deref(),
+            Some("End of b.js · esc, then ↓ for the next file")
+        );
         press(&mut app, "j");
         press(&mut app, "j");
         assert_eq!((app.at, app.cur), (1, n - 1));
         assert!(app.message.is_none());
-        // ]f goes to the next file's first change and [f back, the focus
-        // still in the diff.
-        press(&mut app, "]f");
+        // By the list, the next file's first change and back, the focus
+        // in the diff again.
+        app.message = None;
+        by_list(&mut app, "j");
         assert_eq!((app.at, app.cur, app.focus), (2, 0, Focus::New));
-        press(&mut app, "]f");
+        by_list(&mut app, "j");
         assert_eq!(app.at, 2);
-        press(&mut app, "[f");
+        by_list(&mut app, "k");
         assert_eq!((app.at, app.cur), (1, 0));
-        press(&mut app, "2[f");
+        by_list(&mut app, "2k");
         assert_eq!(app.at, 0);
-        press(&mut app, "]f");
+        by_list(&mut app, "j");
         // The wheel scrolls into the next file, the cursor on its file's
         // last line in sight and the list's file unchanged.
         app.scroll_diff(n - 3, true);
@@ -5678,9 +5620,11 @@ mod tests {
         assert!(names[at(&names, "new.js")].contains('●'));
         assert!(!names[at(&names, "a.js")].contains('●'));
         assert!(!shown.iter().any(|l| l.contains("1/2")), "{shown:?}");
-        // Over the diff, the file's bar alone: no chapter, no note.
-        assert!(shown[0].contains("src/a.js   +1 −1"), "{:?}", shown[0]);
-        assert!(shown[0].contains("origin/main  ⟷  HEAD"), "{:?}", shown[0]);
+        // Over the diff, under the switcher, the file's bar alone: no
+        // chapter, no note.
+        assert!(shown[0].contains("{   Story  Diff   }"), "{:?}", shown[0]);
+        assert!(shown[1].contains("src/a.js   +1 −1"), "{:?}", shown[1]);
+        assert!(shown[1].contains("origin/main  ⟷  HEAD"), "{:?}", shown[1]);
         assert!(!shown.iter().any(|l| l.contains("Check a.")), "{shown:?}");
         // The next file follows, its bar under a rule.
         let next = at(&shown, "src/b.js   +1 −1");
@@ -5705,17 +5649,17 @@ mod tests {
                 .any(|l| l.contains("src/new.js   +1 −0  added")),
             "{shown:?}"
         );
-        // Moving on past a.js's last line stays in a.js; ]f goes into
-        // b.js.
+        // Moving on past a.js's last line stays in a.js; the list goes
+        // into b.js.
         press(&mut app, "l");
         for _ in 0..8 {
             press(&mut app, "j");
         }
         assert_eq!(app.current().unwrap().path, "src/a.js");
-        press(&mut app, "]f");
+        by_list(&mut app, "j");
         assert_eq!(app.current().unwrap().path, "src/b.js");
         // And back into a.js.
-        press(&mut app, "[f");
+        by_list(&mut app, "k");
         assert_eq!(app.current().unwrap().path, "src/a.js");
         // The wheel scrolls through the files as one, as far as the last
         // file's end at the bottom, the cursor left in its file.
@@ -5728,7 +5672,7 @@ mod tests {
         let shown = screen(&mut app);
         assert!(shown[10].contains("more"), "{shown:?}");
         assert!(
-            shown[11].contains("↑↓ move"),
+            shown[11].contains("/ search"),
             "the footer under it: {shown:?}"
         );
         // Not committed yet on its file's bar.
@@ -5739,7 +5683,7 @@ mod tests {
             .unwrap();
         app.show_at(fresh);
         let shown = screen(&mut app);
-        assert!(shown[0].contains("src/new.js"), "{:?}", shown[0]);
+        assert!(shown[1].contains("src/new.js"), "{:?}", shown[1]);
         // Read again with a file more, the view past the end of what its
         // file now holds: kept within it, the shown file still shown.
         app.view = 0;
@@ -5815,7 +5759,7 @@ mod tests {
     }
 
     #[test]
-    fn v_selects_lines_on_a_side_and_yp_copies_them_as_a_range() {
+    fn v_selects_lines_on_a_side_and_the_menu_copies_them_as_a_range() {
         let mut app = app();
         press(&mut app, "j");
         assert_eq!(app.current().unwrap().path, "src/a.js");
@@ -5831,12 +5775,23 @@ mod tests {
                 .contains(ratatui::style::Modifier::REVERSED),
             "the lines selected lit"
         );
-        press(&mut app, "yp");
+        // The menu's copy takes the lines selected.
+        choose(&mut app, "Copy path:line");
         assert_eq!(app.message.as_ref().unwrap().0, "Copied src/a.js:1-3");
         assert_eq!(app.visual, None, "the selection ends once copied");
         app.message = None;
-        press(&mut app, "yp");
+        choose(&mut app, "Copy path:line");
         assert_eq!(app.message.as_ref().unwrap().0, "Copied src/a.js:3");
+        // yp is no copy: y is Vim's with nothing selected.
+        app.message = None;
+        press(&mut app, "yp");
+        assert!(
+            app.message
+                .as_ref()
+                .is_none_or(|(m, _)| !m.starts_with("Copied")),
+            "{:?}",
+            app.message
+        );
         // Esc ends a selection before it leaves the side.
         app.message = None;
         press(&mut app, "v");
@@ -6046,7 +6001,12 @@ mod tests {
                 .any(|l| l.contains("return 1;") && l.contains("return 2;")),
             "the commit's own change: {shown:?}"
         );
-        press(&mut app, "]p");
+        // [ and ] are the chapters', which a commit has none of: the
+        // menu steps the commits.
+        press(&mut app, "]");
+        assert_eq!(app.history.as_ref().unwrap().at, 0);
+        app.history.as_mut().unwrap().app.message = None;
+        choose(&mut app, "The next commit");
         assert_eq!(app.history.as_ref().unwrap().at, 1);
         let title = app.history.as_ref().unwrap().app.title.clone().unwrap();
         assert_eq!(title.0, " Commit 2 of 2 · b2b2b2b");
@@ -6058,7 +6018,7 @@ mod tests {
         );
         // Read, it takes the keys: none after the last commit.
         app.history.as_mut().unwrap().app.loaded(Change::default());
-        press(&mut app, "]p");
+        choose(&mut app, "The next commit");
         assert_eq!(
             app.history.as_ref().unwrap().at,
             1,
@@ -6066,7 +6026,7 @@ mod tests {
         );
         let h = app.history.as_mut().unwrap();
         assert!(h.app.message.take().unwrap().0.contains("last commit"));
-        press(&mut app, "[p");
+        choose(&mut app, "The commit before");
         assert_eq!(app.history.as_ref().unwrap().at, 0);
         // c goes back to the whole branch, and so does q, rather than close.
         press(&mut app, "c");
@@ -6297,13 +6257,13 @@ mod tests {
     fn a_message_closes_on_the_next_key_which_goes_on_to_do_its_work() {
         let mut app = app();
         screen(&mut app);
-        press(&mut app, "yp");
+        choose(&mut app, "Copy path:line");
         assert!(app.message.is_some(), "Copied said");
         press(&mut app, "j");
         assert!(app.message.is_none());
         assert_eq!(app.current().unwrap().path, "src/a.js", "and j moved");
         // Esc only closes it, rather than closing the diff from the list.
-        press(&mut app, "yp");
+        choose(&mut app, "Copy path:line");
         let esc = app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(esc, Act::Redraw);
         assert!(app.message.is_none());
@@ -6477,7 +6437,10 @@ mod tests {
         app.resize(220, 16);
         press(&mut app, "/src");
         screen(&mut app);
-        let close = BUTTONS.iter().position(|(_, k)| *k == "q").unwrap();
+        let close = BUTTONS
+            .iter()
+            .position(|(_, p)| *p == Press::Close)
+            .unwrap();
         let (_, at) = *app
             .bar
             .iter()
@@ -6495,9 +6458,15 @@ mod tests {
 
     #[test]
     fn every_key_is_safe_while_the_filter_leaves_no_files() {
-        for (_, rows) in KEYS {
-            for row in *rows {
-                for token in row.keys.split(' ') {
+        for action in actions::ACTIONS {
+            let mut presses: Vec<Vec<KeyEvent>> = action
+                .binds
+                .iter()
+                .map(|(bind, _)| vec![bind.event()])
+                .collect();
+            presses.extend(action.keys.split(' ').map(events));
+            {
+                for keys in presses {
                     let mut app = five();
                     let paths = [
                         "src/a.rs",
@@ -6527,10 +6496,10 @@ mod tests {
                         if start == "\t" {
                             app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
                         }
-                        for event in events(token) {
-                            app.key(event);
+                        for event in &keys {
+                            app.key(*event);
                         }
-                        for keys in ["[c", "]c", "[p", "]p", "jkGJK"] {
+                        for keys in ["[", "]", "{", "}", "jkGJK"] {
                             press(&mut app, keys);
                         }
                         screen(&mut app);
@@ -6579,49 +6548,40 @@ mod tests {
 
     #[test]
     fn the_keys_view_lists_keys_the_diff_takes() {
-        // Each place a group is listed for, made from a fresh diff.
-        let place = |title: &str| -> App {
-            let mut app = app();
-            match title {
-                "M-d's diff" => {}
-                "M-d: the story view" => app = story_app(),
-                "M-d: the cover while the story is told" => {
-                    app.telling = Telling::Waiting;
-                    app.cover = Some(Instant::now());
-                }
-                other => panic!("no place for {other}"),
+        // Each key of the table does something wherever its row says it
+        // works, in a fresh diff with that part having the keys.
+        let place = |here: Where| -> App {
+            let mut app = match here {
+                Where::List | Where::Side => app(),
+                Where::Outline | Where::Column => story_app(),
+            };
+            if matches!(here, Where::Side | Where::Column) {
+                app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
             }
+            assert_eq!(app.keys_at(), here);
             app
         };
-        for (title, rows) in KEYS {
-            for row in *rows {
-                for token in row.keys.split(' ') {
-                    let mut app = place(title);
-                    // Selecting is in a side of the diff, and Vim.s keys in
-                    // the Story view's column.
-                    let in_column = *title == "M-d: the story view"
-                        && ["/", "?", "n", "N", "w", "$", "gd", "gr"].contains(&token);
-                    if token == "v" || token == "V" || in_column {
-                        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-                    }
-                    let mut act = Act::Same;
-                    for event in events(token) {
-                        act = app.key(event);
-                    }
-                    assert_ne!(act, Act::Same, "{token} in {title} does nothing");
+        for action in actions::ACTIONS {
+            for here in action.works {
+                for (bind, does) in action.binds {
+                    let mut app = place(*here);
+                    let act = app.key(bind.event());
+                    assert_ne!(act, Act::Same, "{} ({does:?}) in {here:?}", action.keys);
                 }
             }
         }
-        // ga is none of them.
-        let keys: Vec<String> = key_groups()
-            .into_iter()
-            .flat_map(|(_, rows)| rows.into_iter().map(|(k, _)| k))
+        // ga is none of them, and the groups are the box's and the cover.
+        let groups = key_groups();
+        let keys: Vec<String> = groups
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|(k, _)| k.clone()))
             .collect();
         assert!(
             !keys.iter().any(|k| k.split(' ').any(|t| t == "ga")),
             "{keys:?}"
         );
-        assert_eq!(key_groups().len(), 3);
+        assert_eq!(groups.len(), 6);
+        assert_eq!(groups[0].0, "M-d's diff");
     }
 
     fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) -> Act {
@@ -6746,43 +6706,33 @@ mod tests {
     }
 
     #[test]
-    fn v_then_y_copies_the_lines_text_and_yp_still_their_place() {
+    fn v_then_y_copies_the_lines_text_and_ends_the_selection() {
         let mut app = app();
         press(&mut app, "j");
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         press(&mut app, "ggVjy");
         assert_eq!(clipboard(&mut app), "function f() {\n  return 2;");
         assert_eq!(app.message.as_ref().unwrap().0, "Copied 2 lines");
-        press(&mut app, "p");
-        assert_eq!(app.message.as_ref().unwrap().0, "Copied src/a.js:1-2");
-        assert_eq!(app.visual, None);
+        assert_eq!(app.visual, None, "y ends it, as Vim's leaves Visual mode");
         // The file's own text, a tab a tab, though the screen shows spaces.
         app.give_text("R", "src/a.js", Some("if (x) {\n\treturn 2;\n}\n".into()));
         app.files.clear();
         app.lines.clear();
         press(&mut app, "ggVjy");
         assert_eq!(clipboard(&mut app), "if (x) {\n\treturn 2;");
-        press(&mut app, "j");
-        // Any other key after y ends the selection and does its own work.
+        // The key after y does its own work.
         press(&mut app, "ggVjy");
         let at = app.cur;
         press(&mut app, "j");
         assert_eq!((app.visual, app.cur), (None, at + 1));
-        // An arrow too, which is no character.
-        press(&mut app, "ggVy");
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert_eq!((app.visual, app.cur), (None, 1));
         // In the list, v selects files and y copies their paths.
         app.focus = Focus::List;
         press(&mut app, "ggvjy");
         assert_eq!(clipboard(&mut app), "README.md\nsrc/a.js");
-        // Esc closes the message, then ends the selection, still lit after
-        // y, and then, with no story, does nothing.
+        assert_eq!(app.list_visual, None);
+        // Esc closes the message, and then, with no story, does nothing.
         let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
         assert_eq!(app.key(esc), Act::Redraw);
-        assert!(app.list_visual.is_some());
-        assert_eq!(app.key(esc), Act::Redraw);
-        assert_eq!(app.list_visual, None);
         assert_eq!(app.key(esc), Act::Same);
         // A side's selection is none of the list's: easy mode's buttons
         // move to the list with it left behind.
@@ -7119,15 +7069,13 @@ mod tests {
             &screen(&mut app),
             "No file's path matches “nothing”. / edits it.",
         );
-        assert_ne!(
-            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
-            Act::Quit
-        );
+        // Esc clears the filter kept, then reaches the Story view.
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.key(esc), Act::Redraw);
+        assert_eq!(app.path_filter, "");
+        assert!(!app.on_story());
+        assert_ne!(app.key(esc), Act::Quit);
         assert!(app.on_story());
-        assert_eq!(app.reader.item, 0);
-        // The Diff view gets its filter back.
-        app.show_files();
-        assert_eq!(app.path_filter, "nothing");
     }
 
     #[test]
@@ -7360,7 +7308,8 @@ mod tests {
         let mut app = schema_app();
         enter(&mut app);
         let lines = app.column_lines();
-        let top = app.column_rect().y as usize;
+        // Under the switcher.
+        let top = app.column_rect().y as usize + app.lead() as usize;
         // Into the Schema box, past its top edge.
         let edge = line_with(&lines, "─ Schema ─");
         app.reader.top = edge + 1;
@@ -7483,9 +7432,12 @@ mod tests {
             app.message.as_ref().map(|m| m.0.as_str()),
             Some("Copied src/store.rs:2: the code view is the workspace's")
         );
+        // Past the last, the switcher, then the outline.
         app.reader.cur = says + 2;
         key(&mut app, KeyCode::Tab);
-        assert_eq!(app.focus, Focus::List);
+        assert_eq!(app.switching, Some(0));
+        key(&mut app, KeyCode::Tab);
+        assert_eq!((app.switching, app.focus), (None, Focus::List));
     }
 
     #[test]

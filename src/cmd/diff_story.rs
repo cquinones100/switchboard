@@ -6,7 +6,7 @@
 //! It reads the same change M-d's story is told of (the branch's commits
 //! against its PR's base, `git::read_change`), takes its key as M-d and the
 //! story told ahead do (`story::key_of`) and prints the story kept under it
-//! in the cache's `diff-story/`, as `yS` in the diff copies it
+//! in the cache's `diff-story/`, as the diff menu's Copy the story as Markdown copies it
 //! (`story::markdown`, under its title when the story was told, from its
 //! `.model` file, and when this command read the change), placed against
 //! that committed change

@@ -5,7 +5,8 @@
 //! first of its tags, the biggest group first; then the sidebar's and
 //! mission control's own (the lists their `?` shows), the keys of a box
 //! that takes typing (`ui::field::KEYS`), M-d's diff's
-//! (`diff::app::KEYS`, its cover and its views) and Notes'
+//! (`diff::app::key_groups`, its table of actions by group and its
+//! cover) and Notes'
 //! (`notes::app::key_groups`: a note's, with its leader keys and, while
 //! easy_keys is on, easy mode's Cmd keys, then the list's), each from the
 //! table its own code keeps; last the commands no key is bound to, reached
@@ -610,8 +611,8 @@ mod tests {
                     .find(|(k, _)| k.starts_with("C-M-S-h"))
                     .unwrap()
                     .1,
-                "M-d's diff",
-                "narrow, widen the file list, kept for the next diff (a drag of its edge too)",
+                "M-d: the file list",
+                "narrow, widen the list, kept for the next diff (a drag of its edge too)",
             ]
         );
         let by_tag = views::shown(&view, "#split", None, &views::Folds::default());

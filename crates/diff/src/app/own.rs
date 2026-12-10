@@ -15,7 +15,7 @@
 //! file at once (`host::write_setting`) and followed at once
 //! (`settings_changed`).
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -27,7 +27,7 @@ use switchboard_ui::input::{Key, Mouse};
 use switchboard_ui::kit::{self, Surface, Tone, nav};
 use switchboard_ui::{Menu, MenuOption, Outcome, Overlay, Step};
 
-use super::{Act, App, BUTTONS, Button, Focus, Options, Telling};
+use super::{Act, App, BUTTONS, Button, Focus, Options, Press, Telling};
 use crate::tell::Teller;
 use crate::{host, settings, util};
 
@@ -71,6 +71,19 @@ pub(super) enum Choice {
     TabPrs,
     /// A place gd's or gr's picker lists, by its place in `App::picks`.
     Go(usize),
+    /// Where the name under the cursor is defined (^], gd), and its uses
+    /// (gr).
+    Definition,
+    Uses,
+    /// The cursor's place (the lines selected) copied as path:line, a
+    /// link to it on GitHub, and the story as Markdown.
+    CopyPath,
+    CopyLink,
+    CopyStory,
+    /// In a commit of the history, the next commit and the one before.
+    Commit(i32),
+    /// A row of the box of every key, which only closes it.
+    Nothing,
 }
 
 /// The diff's menu, and what each of its options does.
@@ -118,7 +131,7 @@ impl App {
         // A commit of the history doesn't change: no Refresh.
         if self.history.is_some() || self.in_history {
             bar.retain(|(b, _)| match b {
-                Button::Bar(i) => BUTTONS.get(*i).map(|(_, k)| *k) != Some("R"),
+                Button::Bar(i) => BUTTONS.get(*i).map(|(_, p)| *p) != Some(Press::Refresh),
                 _ => true,
             });
         }
@@ -531,11 +544,11 @@ impl App {
     pub(super) fn open_menu(&mut self, near: Option<(u16, u16)>) {
         // The first key of a pair typed before it isn't waited on, and a
         // selection of the diff's text ends: the keys are the menu's.
+        // The lines selected stay, for the copies of their place.
         self.pending = None;
         self.selection = None;
-        self.visual = None;
-        self.list_visual = None;
         self.count = None;
+        self.switching = None;
         let mut choices = Vec::new();
         let mut options = Vec::new();
         // With a story told, its two views first, the one shown chosen
@@ -553,6 +566,15 @@ impl App {
             choices.push(Choice::GoTest);
             options.push(MenuOption::new("Go to its test"));
         }
+        // In a side of the diff and the Story view's column, the name
+        // under the cursor's definition and uses.
+        if self.focus != Focus::List {
+            choices.extend([Choice::Definition, Choice::Uses]);
+            options.extend([
+                MenuOption::new("Go to its definition"),
+                MenuOption::new("List its uses"),
+            ]);
+        }
         // Only a story told, never the page of what isn't committed yet
         // drawn without asking.
         if self.told.is_some() && !self.in_history && self.telling != super::Telling::Waiting {
@@ -569,13 +591,37 @@ impl App {
         } else {
             "Settings are in Switchboard's Settings (Diff)"
         }));
-        for (i, (label, keys)) in BUTTONS.iter().enumerate() {
-            // In a commit of the history, which doesn't change, no Refresh.
-            if *keys == "R" && self.in_history {
+        for (i, (label, press)) in BUTTONS.iter().enumerate() {
+            // In a commit of the history, which doesn't change, no Refresh;
+            // the link is among the copies.
+            if (*press == Press::Refresh && self.in_history) || *press == Press::CopyLink {
                 continue;
             }
             choices.push(Choice::Keys(i));
             options.push(MenuOption::new(*label));
+        }
+        // The copies: the place, in the Diff view, a link to it, and the
+        // story once told.
+        if !self.on_story() && self.current().is_some() {
+            choices.extend([Choice::CopyPath, Choice::CopyLink]);
+            options.extend([
+                MenuOption::new("Copy path:line"),
+                MenuOption::new("Copy a link on GitHub"),
+            ]);
+        } else if self.on_story() && self.focus != Focus::List {
+            choices.push(Choice::CopyPath);
+            options.push(MenuOption::new("Copy path:line"));
+        }
+        if !self.in_history && self.opts.story {
+            choices.push(Choice::CopyStory);
+            options.push(MenuOption::new("Copy the story as Markdown"));
+        }
+        if self.in_history {
+            choices.extend([Choice::Commit(1), Choice::Commit(-1)]);
+            options.extend([
+                MenuOption::new("The next commit"),
+                MenuOption::new("The commit before"),
+            ]);
         }
         if self.several {
             choices.push(Choice::TabPrs);
@@ -743,15 +789,18 @@ impl App {
                 }
             }
             Some(Choice::Keys(i)) => {
-                let keys = BUTTONS.get(i).map_or("", |(_, keys)| *keys);
-                self.focus = Focus::List;
-                for c in keys.chars() {
-                    if self.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)) == Act::Quit {
-                        return Act::Quit;
-                    }
+                if let Some((_, press)) = BUTTONS.get(i) {
+                    return self.press_bar(*press);
                 }
             }
-            None => {}
+            Some(Choice::Definition) => self.go_to_name(true),
+            Some(Choice::Uses) => self.go_to_name(false),
+            Some(Choice::CopyPath) if self.on_story() => self.copy_column_place(),
+            Some(Choice::CopyPath) => self.copy_path(),
+            Some(Choice::CopyLink) => self.copy_link(),
+            Some(Choice::CopyStory) => self.copy_story(),
+            Some(Choice::Commit(step)) => self.step_commits(step),
+            Some(Choice::Nothing) | None => {}
         }
         Act::Redraw
     }

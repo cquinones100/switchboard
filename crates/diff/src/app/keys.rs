@@ -1,0 +1,418 @@
+//! The keys of the table of actions (actions.rs) as the diff takes them,
+//! and the box of every key (boards 209 and 210): `?` in the file list and
+//! the outline, `F1` anywhere, every row of the table under its group,
+//! drawn as every menu is, its keys dim at the end of each row, `/`
+//! filtering it and the box scrolling while it is taller than the pane.
+//!
+//! `[` and `]` step the story's chapters in both views: the Story view's
+//! column to the chapter's heading, the Diff view's cursor to the
+//! chapter's first change, as the outline orders them.
+
+use crossterm::event::KeyEvent;
+use switchboard_ui::{Menu, MenuOption};
+
+use super::actions::{self, Do, Where};
+use super::own::Choice;
+use super::{Act, App, Focus, Wants};
+
+/// A change the story places in a chapter: the chapter, its file's place
+/// in the list, and its new lines and old, each a start and a count.
+#[derive(Clone, Copy)]
+struct Placed {
+    chapter: usize,
+    k: usize,
+    new: (usize, usize),
+    old: (usize, usize),
+}
+
+impl App {
+    /// Which part of the diff has the keys, as the table names it.
+    pub(super) fn keys_at(&self) -> Where {
+        match (self.on_story(), self.focus) {
+            (true, Focus::List) => Where::Outline,
+            (true, _) => Where::Column,
+            (false, Focus::List) => Where::List,
+            (false, _) => Where::Side,
+        }
+    }
+
+    /// A key of the table done where it works; `None` for any other, or
+    /// one the code of its place does (the trail's H, L, ^o and ^t are
+    /// taken before every other key, trail.rs).
+    pub(super) fn table_key(&mut self, key: &KeyEvent) -> Option<Act> {
+        match actions::bound(key, self.keys_at())? {
+            Do::ViewBefore => self.step_view(-1),
+            Do::ViewAfter => self.step_view(1),
+            Do::ChapterBefore => self.chapter_key(-1),
+            Do::ChapterAfter => self.chapter_key(1),
+            Do::Back | Do::Forward => return None,
+            Do::Menu => self.open_menu(None),
+            Do::Keys => self.open_keys(),
+            Do::Refresh => self.refresh(),
+            Do::Commits if self.in_history => self.wants = Some(Wants::Leave),
+            Do::Commits => self.open_history(),
+            Do::Close => return Some(Act::Quit),
+            Do::Definition => self.go_to_name(true),
+        }
+        Some(Act::Redraw)
+    }
+
+    /// `{` and `}`: the view before the one in front, or after it, coming
+    /// round; with no story told, the Diff view is the only one.
+    pub(super) fn step_view(&mut self, step: isize) {
+        if !self.has_story_view() {
+            return self.no_story_view();
+        }
+        let views = self.views();
+        let at = views
+            .iter()
+            .position(|(_, mode)| *mode == self.mode)
+            .unwrap_or(0);
+        let to = (at as isize + step).rem_euclid(views.len() as isize) as usize;
+        self.choose_mode(views[to].1);
+    }
+
+    /// `[` and `]`: the chapter before or after, in either view.
+    fn chapter_key(&mut self, step: i32) {
+        if !self.has_story_view() {
+            return self.no_story_view();
+        }
+        self.trail_jump();
+        if self.on_story() {
+            return self.chapter_step(step);
+        }
+        self.diff_chapter_step(step);
+    }
+
+    /// The Diff view's `[` and `]`: the cursor on the first change of the
+    /// next chapter after the one it is in, or of its own chapter when it
+    /// is past that, else the one before's, among the files listed.
+    fn diff_chapter_step(&mut self, step: i32) {
+        let Some(story) = self.told_story() else {
+            return;
+        };
+        // Each change the story places in a chapter, in the chapters'
+        // order and the list's within each.
+        let mut changes: Vec<Placed> = Vec::new();
+        for (k, &i) in self.order.iter().enumerate() {
+            let entry = &self.entries()[i];
+            let run = self.run_of(entry);
+            for h in story.hunks.get(&entry.path).into_iter().flatten() {
+                if h.chapter > 0 && run.is_none_or(|r| h.run == r) {
+                    changes.push(Placed {
+                        chapter: h.chapter,
+                        k,
+                        new: (h.new_start, h.new_count),
+                        old: (h.old_start, h.old_count),
+                    });
+                }
+            }
+        }
+        changes.sort_by_key(|c| (c.chapter, c.k, c.new, c.old));
+        let in_side = self.focus != Focus::List;
+        let new_side = self.focus == Focus::New;
+        let line = if in_side {
+            self.line_under(new_side)
+        } else {
+            None
+        };
+        // Whether the cursor is on a change: its file, and in a side its
+        // lines on that side (the old ones for a change only taking out).
+        let holds = |c: &&Placed| {
+            c.k == self.at
+                && line.is_none_or(|l| {
+                    let (start, count) = if new_side || c.new.1 > 0 {
+                        c.new
+                    } else {
+                        c.old
+                    };
+                    l >= start && l < start + count.max(1)
+                })
+        };
+        let here = changes.iter().find(holds).map_or(0, |c| c.chapter);
+        let first_of = |chapter: usize| changes.iter().find(|c| c.chapter == chapter);
+        let to = if step > 0 {
+            changes.iter().find(|c| c.chapter > here)
+        } else {
+            let own = first_of(here).filter(|c| here > 0 && !holds(c));
+            own.or_else(|| {
+                let before = changes.iter().rev().find(|c| c.chapter < here)?.chapter;
+                first_of(before)
+            })
+        };
+        let Some(&Placed { k, new, old, .. }) = to else {
+            return self.say(if step > 0 {
+                "No chapter after this one among the files listed."
+            } else {
+                "No chapter before this one among the files listed."
+            });
+        };
+        self.moved = true;
+        self.show_at(k);
+        let side = self.focus;
+        self.at_hunk(new, old);
+        self.focus = if in_side { side } else { Focus::List };
+        if in_side {
+            self.keep_side();
+        }
+        self.keep_cursor();
+    }
+
+    /// `?` or `F1`: every key of the diff in one box, under the table's
+    /// groups, `/` filtering it.
+    pub(super) fn open_keys(&mut self) {
+        self.pending = None;
+        self.selection = None;
+        self.count = None;
+        let sections: Vec<(String, Vec<MenuOption>)> = actions::groups()
+            .into_iter()
+            .map(|(group, rows)| {
+                let options = rows
+                    .into_iter()
+                    .map(|(keys, words)| MenuOption::new(words).aside(keys))
+                    .collect();
+                (group.title().to_string(), options)
+            })
+            .collect();
+        let n = sections.iter().map(|(_, o)| o.len()).sum();
+        let menu = Menu::sections("Keys in the diff", sections);
+        self.open_box(menu, vec![Choice::Nothing; n]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    use super::super::tests::{app, choose, press, screen, story_app};
+    use super::super::{Act, App, Focus, Mode};
+
+    fn key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Act {
+        app.key(KeyEvent::new(code, mods))
+    }
+
+    fn said(app: &mut App) -> String {
+        app.message.take().map(|(t, _)| t).unwrap_or_default()
+    }
+
+    /// The lowest chapter the story places the chosen file's changes in.
+    fn chapter_of(app: &App) -> usize {
+        let path = &app.current().unwrap().path;
+        app.story.as_ref().unwrap().hunks[path]
+            .iter()
+            .map(|h| h.chapter)
+            .filter(|c| *c > 0)
+            .min()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn the_two_press_keys_are_gone_and_the_brackets_step_the_chapters_in_diff() {
+        let mut app = story_app();
+        app.show_files();
+        let start = (app.mode, app.at);
+        for keys in ["gs", "gf", "yS"] {
+            press(&mut app, keys);
+            app.message = None;
+            assert_eq!((app.mode, app.at), start, "{keys}");
+        }
+        // ] and [ step the story's chapters among the files.
+        let first = chapter_of(&app);
+        press(&mut app, "]");
+        let next = chapter_of(&app);
+        assert!(next > first, "{first} then {next}");
+        press(&mut app, "[");
+        assert!(chapter_of(&app) < next);
+        // Past the last, it says so.
+        for _ in 0..10 {
+            press(&mut app, "]");
+        }
+        assert!(said(&mut app).contains("No chapter after"));
+        // In a side too, the focus staying there.
+        key(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        let side = app.focus;
+        press(&mut app, "[");
+        assert_eq!(app.focus, side);
+        // With no story, they say why.
+        let mut plain = super::super::tests::app();
+        press(&mut plain, "]");
+        assert!(said(&mut plain).contains("No story"));
+    }
+
+    #[test]
+    fn ctrl_bracket_goes_to_a_definition_and_ctrl_t_back() {
+        let mut app = app();
+        press(&mut app, "j");
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_ne!(app.focus, Focus::List);
+        let act = key(&mut app, KeyCode::Char(']'), KeyModifiers::CONTROL);
+        assert_eq!(act, Act::Redraw);
+        let first = said(&mut app);
+        assert!(
+            first.contains("Reading the diff's files") || first.contains("name"),
+            "{first:?}"
+        );
+        // A terminal without the kitty protocol sends it as C-5.
+        key(&mut app, KeyCode::Char('5'), KeyModifiers::CONTROL);
+        assert!(app.message.is_some());
+        app.message = None;
+        // C-t is back along the trail, as C-o.
+        assert_eq!(
+            key(&mut app, KeyCode::Char('t'), KeyModifiers::CONTROL),
+            Act::Redraw
+        );
+        // From the list, C-] is nothing of the diff's.
+        let mut list = super::super::tests::app();
+        assert_eq!(
+            key(&mut list, KeyCode::Char(']'), KeyModifiers::CONTROL),
+            Act::Same
+        );
+    }
+
+    #[test]
+    fn the_menu_lists_the_copies_and_takes_them() {
+        let mut app = app();
+        press(&mut app, "m");
+        let text = screen(&mut app).join("\n");
+        for label in [
+            "Copy path:line",
+            "Copy a link on GitHub",
+            "Copy the story as Markdown",
+        ] {
+            assert!(text.contains(label), "{label}: {text}");
+        }
+        key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        choose(&mut app, "Copy path:line");
+        assert!(said(&mut app).starts_with("Copied README.md"));
+        // From a side, its definition and uses too.
+        key(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        key(&mut app, KeyCode::F(10), KeyModifiers::SHIFT);
+        let text = screen(&mut app).join("\n");
+        assert!(text.contains("Go to its definition") && text.contains("List its uses"));
+    }
+
+    #[test]
+    fn the_palettes_copy_of_the_story_finds_it_in_the_menu() {
+        // What the workspace's copy-diff-story types: S-F10, then the
+        // menu's search for markdown, then Enter.
+        let mut app = story_app();
+        key(&mut app, KeyCode::F(10), KeyModifiers::SHIFT);
+        press(&mut app, "/markdown");
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.menu.is_none());
+        assert!(
+            said(&mut app).starts_with("Copied the story as Markdown"),
+            "copied"
+        );
+    }
+
+    #[test]
+    fn the_box_opens_on_question_mark_and_f1_and_its_slash_filters_it() {
+        // ? from the list and the outline, F1 from a side and the column,
+        // where ? is Vim's search back.
+        let opens = |app: &mut App, code: KeyCode| {
+            key(app, code, KeyModifiers::NONE);
+            let open = screen(app).join("\n").contains("Keys in the diff");
+            key(app, KeyCode::Esc, KeyModifiers::NONE);
+            open
+        };
+        let mut list = app();
+        assert!(opens(&mut list, KeyCode::Char('?')));
+        let mut outline = story_app();
+        assert!(opens(&mut outline, KeyCode::Char('?')));
+        let mut side = app();
+        key(&mut side, KeyCode::Tab, KeyModifiers::NONE);
+        assert!(!opens(&mut side, KeyCode::Char('?')));
+        side.prompt = None;
+        assert!(opens(&mut side, KeyCode::F(1)));
+        let mut column = story_app();
+        key(&mut column, KeyCode::Tab, KeyModifiers::NONE);
+        assert!(opens(&mut column, KeyCode::F(1)));
+        // Its groups, the keys at the end of each row.
+        let mut app = app();
+        app.resize(120, 80);
+        press(&mut app, "?");
+        let text = screen(&mut app).join("\n");
+        for group in [
+            "EVERYWHERE",
+            "FILE LIST",
+            "A SIDE OF THE DIFF",
+            "STORY VIEW",
+            "COPYING",
+        ] {
+            assert!(text.to_uppercase().contains(group), "{group}: {text}");
+        }
+        // / filters it to the rows whose words match.
+        press(&mut app, "/copy");
+        let shown = screen(&mut app);
+        let text = shown.join("\n");
+        assert!(text.contains("copy what is selected"), "{text}");
+        assert!(!text.contains("close the diff"), "{text}");
+    }
+
+    #[test]
+    fn the_switcher_heads_every_view_and_braces_a_click_and_tab_reach_another() {
+        let mut app = story_app();
+        let top = screen(&mut app).remove(0);
+        assert!(
+            top.contains("{") && top.contains("Story  Diff") && top.contains("}"),
+            "{top:?}"
+        );
+        // { and } step the views, from the outline and from a side.
+        press(&mut app, "}");
+        assert_eq!(app.mode, Mode::Diff);
+        assert!(screen(&mut app)[0].contains("Story  Diff"));
+        key(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        press(&mut app, "{");
+        assert_eq!(app.mode, Mode::Story);
+        // A click on Diff.
+        screen(&mut app);
+        let (_, at) = *app
+            .bar
+            .iter()
+            .find(|(b, _)| *b == super::super::Button::Mode(Mode::Diff))
+            .unwrap();
+        let click = crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: at.x + 1,
+            row: at.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        app.mouse(click);
+        assert_eq!(app.mode, Mode::Diff);
+        // Tab from the list to the side, then the switcher, where → and
+        // Enter show the other view.
+        app.focus = Focus::List;
+        key(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        key(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(app.switching, Some(1));
+        key(&mut app, KeyCode::Left, KeyModifiers::NONE);
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!((app.mode, app.switching), (Mode::Story, None));
+        // Below 42 columns, the view in front alone between its braces.
+        app.resize(40, 30);
+        let top = screen(&mut app).remove(0);
+        assert!(top.contains("Story") && !top.contains("Diff"), "{top:?}");
+        // With no story, no switcher.
+        let mut plain = super::super::tests::app();
+        assert!(!screen(&mut plain)[0].contains("Story"));
+    }
+
+    #[test]
+    fn each_focus_s_footer_names_its_keys_then_the_box_and_claude() {
+        let footer = |app: &mut App| screen(app).pop().unwrap();
+        let mut outline = story_app();
+        outline.opts.server = true;
+        let f = footer(&mut outline);
+        assert!(
+            f.contains("↑↓ outline  ↵ read from here  [ ] chapter  tab the column  m menu  ? keys  M-c Claude"),
+            "{f:?}"
+        );
+        key(&mut outline, KeyCode::Tab, KeyModifiers::NONE);
+        let f = footer(&mut outline);
+        assert!(
+            f.contains("[ ] chapter  ↵ a change's menu  / search  tab the outline  S-F10 menu  F1 keys  M-c Claude"),
+            "{f:?}"
+        );
+    }
+}

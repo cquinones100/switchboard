@@ -136,7 +136,6 @@ impl App {
     /// `H` and `L` on the diff itself, not typed into a box or a filter,
     /// and Ctrl-O, back as `H`.
     pub(super) fn trail_key(&self, key: &KeyEvent) -> Option<bool> {
-        let plain = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
         let free = self.menu.is_none()
             && self.settings.is_none()
             && self.history.is_none()
@@ -144,11 +143,12 @@ impl App {
             && self.pending.is_none()
             && self.prompt.is_none()
             && !self.vim_waiting();
-        let ctrl_o = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('o');
-        match key.code {
-            _ if ctrl_o && free => Some(false),
-            KeyCode::Char('H') if plain && free => Some(false),
-            KeyCode::Char('L') if plain && free => Some(true),
+        if !free {
+            return None;
+        }
+        match super::actions::bound(key, self.keys_at())? {
+            super::actions::Do::Back => Some(false),
+            super::actions::Do::Forward => Some(true),
             _ => None,
         }
     }

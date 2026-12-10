@@ -10,6 +10,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line as Spans, Span};
 
 use super::StoryLook;
+use super::actions;
 use super::select::{Pane, Spot};
 use super::{
     ADDED, App, Button, COVER_BLANK, Cell, Focus, Line, ListRow, REMOVED, Telling, blend, own,
@@ -46,6 +47,9 @@ impl App {
             }
             if self.has_buttons() {
                 self.draw_buttons(buf, u16::from(self.has_header()));
+            }
+            if self.has_switcher() {
+                self.draw_switcher(buf, self.switcher_row());
             }
             cursor.map(|(x, y)| (x, y + lead))
         } else {
@@ -172,12 +176,15 @@ impl App {
             let y = self.rows - 1;
             let theme = self.theme();
             // The read stamp at the right (board 211), the keys fitted
-            // into what is left, dropped from the right.
+            // into what is left, dropped from the start but the last two
+            // (the box's key and M-c, board 208).
             let right = self.put_stamp(buf, y, 0);
-            let mut keys = self.footer_keys();
+            let keys = self.footer_keys();
+            let mut keys: Vec<(&str, &str)> =
+                keys.iter().map(|(k, w)| (k.as_str(), w.as_str())).collect();
             let mut hints = kit::hints(&keys, &theme);
-            while !keys.is_empty() && kit::spans_width(&hints) as u16 + 1 > right {
-                keys.pop();
+            while keys.len() > 2 && kit::spans_width(&hints) as u16 + 1 > right {
+                keys.remove(0);
                 hints = kit::hints(&keys, &theme);
             }
             put_line(buf, 1, y, right.saturating_sub(1), &Spans::from(hints));
@@ -222,48 +229,49 @@ impl App {
         x - 2
     }
 
-    /// The footer's keys, as board 12 lists them but with no letter key,
-    /// as every footer: those of the list or of the diff, whichever has
-    /// the focus, then M-c back to Claude in the workspace.
-    pub(super) fn footer_keys(&self) -> Vec<(&'static str, &'static str)> {
-        let mut keys = if self.filtering {
-            vec![("↑↓", "move"), ("↵", "keep"), ("esc", "clear")]
-        } else if self.on_story() && self.focus == Focus::List {
-            vec![
-                ("↑↓", "outline"),
-                ("↵", "read from here"),
-                ("] [", "chapter"),
-                ("m", "view actions"),
-            ]
-        } else if self.on_story() {
-            let mut keys = vec![
-                ("↑↓", "read"),
-                ("] [", "chapter"),
-                ("↵", "menu: Go to its test, Diff"),
-            ];
-            // In the column m sets Vim's mark; the outline's opens the menu.
-            if self.focus == Focus::List {
-                keys.push(("m", "view actions"));
+    /// The footer's keys: those the table of actions gives the focus
+    /// (actions.rs), the menu key that works there among them and the
+    /// box's last, then M-c back to Claude in the workspace (boards 201,
+    /// 202, 204 and 205). While the path filter hides files, how many it
+    /// hides leads (board 203); while it is typed, its own keys, and no
+    /// box key, `?` being a letter of the filter.
+    pub(super) fn footer_keys(&self) -> Vec<(String, String)> {
+        let pair = |(k, w): (&str, &str)| (k.to_string(), w.to_string());
+        let hidden = self.listed_files.saturating_sub(self.left.files);
+        let hides = !self.on_story() && !self.path_filter.trim().is_empty() && hidden > 0;
+        let mut keys: Vec<(String, String)> = Vec::new();
+        if self.filtering {
+            if hides {
+                keys.push((hidden.to_string(), "hidden".into()));
             }
-            // Tab steps through the places the story's habits name first.
-            let places = self
-                .story
-                .as_ref()
-                .is_some_and(|s| s.habits.findings.iter().any(|f| !f.places.is_empty()));
-            let tab = if places && self.focus != Focus::List {
-                "next place, outline"
-            } else {
-                "outline"
-            };
-            keys.push(("tab", tab));
-            keys
-        } else if self.focus == Focus::List {
-            vec![("↑↓", "move"), ("↵", "read")]
+            keys.extend(
+                [
+                    ("↑↓", "move"),
+                    ("↵", "keep"),
+                    ("esc", "clear"),
+                    ("S-F10", "menu"),
+                ]
+                .map(pair),
+            );
+        } else if self.switching.is_some() {
+            keys.extend(
+                [
+                    ("←→", "view"),
+                    ("↵", "show"),
+                    ("tab", "the list"),
+                    ("?", "keys"),
+                ]
+                .map(pair),
+            );
         } else {
-            vec![("↑↓", "move"), ("←→", "sides"), ("esc", "list")]
-        };
+            if hides && self.focus == Focus::List {
+                keys.push((hidden.to_string(), "hidden".into()));
+                keys.push(pair(("esc", "clears")));
+            }
+            keys.extend(actions::footer(self.keys_at()).into_iter().map(pair));
+        }
         if self.opts.server {
-            keys.push(("M-c", "Claude"));
+            keys.push(pair(("M-c", "Claude")));
         }
         keys
     }
@@ -522,19 +530,6 @@ impl App {
                 ListRow::Totals => {
                     let spans = self.totals_row(w as usize);
                     put_line(buf, 0, y, w, &Spans::from(spans));
-                }
-                ListRow::Hint(text) => {
-                    let spans = vec![
-                        Span::raw(" "),
-                        Span::styled(text.clone(), Tone::Faint.style(&theme)),
-                    ];
-                    put_line(
-                        buf,
-                        0,
-                        y,
-                        w,
-                        &Spans::from(kit::fit(spans, w as usize, Style::new())),
-                    );
                 }
                 ListRow::File(k) => {
                     let Some(e) = self.order.get(*k).and_then(|&i| entries.get(i)) else {
@@ -1139,19 +1134,7 @@ impl App {
             .sum();
         // The read stamp gives way to them too.
         let right = self.put_stamp(buf, y, if kept > 0 { lead_x + tail } else { 0 });
-        // The Map / Files switch leads the row (board 125) only where every
-        // button still fits after it; else m and a right click switch.
-        let buttons: u16 = bar.iter().map(|(_, label)| width(label) as u16 + 3).sum();
-        let switch = {
-            let parts: Vec<&str> = self.views().into_iter().map(|(label, _)| label).collect();
-            let (spans, _) = kit::choice_switch(&parts, None, None, &[], false, &theme);
-            kit::spans_width(&spans) as u16 + 1
-        };
-        let mut x = if self.settings.is_none() && lead_x + switch + buttons < right {
-            self.draw_switch(buf, lead_x, y)
-        } else {
-            lead_x
-        };
+        let mut x = lead_x;
         let mut full = false;
         for (i, (button, label)) in bar.iter().copied().enumerate() {
             let w = width(label) as u16 + 2;
@@ -1172,7 +1155,8 @@ impl App {
         let help = if self.settings.is_some() {
             "Esc back to the diff".to_string()
         } else if self.opts.easy && self.opts.key_help {
-            let mut help = "↑↓ choose a file · Enter open it · ]c [c changes · ]p [p commits · E widen · yl copy a link · R refresh".to_string();
+            let mut help =
+                "↑↓ choose a file · Enter open it · E widen · R refresh · ? every key".to_string();
             if self.opts.alone {
                 help.push_str(" · M-m settings");
             }
