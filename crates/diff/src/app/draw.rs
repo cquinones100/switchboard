@@ -10,7 +10,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line as Spans, Span};
 
 use super::StoryLook;
-use super::actions;
+use super::actions::{self, Where};
 use super::select::{Pane, Spot};
 use super::{
     ADDED, App, Button, COVER_BLANK, Cell, Focus, Line, ListRow, REMOVED, Telling, blend, own,
@@ -1184,8 +1184,15 @@ impl App {
             // No box key while ? is a letter of the filter.
             "↑↓ move · Enter keep · Esc clear".to_string()
         } else if self.opts.easy && self.opts.key_help {
-            let mut help =
-                "↑↓ choose a file · Enter open it · E widen · R refresh · ? every key".to_string();
+            // The box's key where the keys are: ? in the lists, F1 where
+            // ? is Vim's search.
+            let every = match self.keys_at() {
+                Where::Side | Where::Column => "F1",
+                Where::List | Where::Outline => "?",
+            };
+            let mut help = format!(
+                "↑↓ choose a file · Enter open it · E widen · R refresh · {every} every key"
+            );
             if self.opts.alone {
                 help.push_str(" · M-m settings");
             }

@@ -4176,7 +4176,7 @@ impl App {
             Button::Mode(mode) => {
                 self.settings = None;
                 self.switching = None;
-                self.choose_mode(mode);
+                self.trail_around(|app| app.choose_mode(mode));
             }
             Button::ViewStep(forward) => {
                 self.settings = None;
@@ -4207,8 +4207,8 @@ impl App {
                 self.trail_jump_moved(|app| app.chapter_step(step));
                 self.read_if_reading();
             }
-            Press::ChangeBefore => self.change_jump(1, false),
-            Press::ChangeAfter => self.change_jump(1, true),
+            Press::ChangeBefore => self.trail_around(|app| app.change_jump(1, false)),
+            Press::ChangeAfter => self.trail_around(|app| app.change_jump(1, true)),
             Press::Widen => self.widen(),
             Press::CopyLink if self.on_story() => self.say(
                 "A link to a line is the Diff view's to copy: Enter on the change, Show it in Diff, then Copy link.",
