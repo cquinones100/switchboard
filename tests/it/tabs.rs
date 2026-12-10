@@ -544,6 +544,10 @@ mod from_the_services {
             server.ok(&["show", "-t", &id, "@tab_pr"]).trim(),
             "acme/widgets#12345"
         );
+        // One set by hand still reads back.
+        server.ok(&["set", "-t", &id, "@tab_pr", "by-hand"]);
+        assert_eq!(server.ok(&["show", "-t", &id, "@tab_pr"]).trim(), "by-hand");
+        server.ok(&["set", "-t", &id, "-u", "@tab_pr"]);
 
         // wt-jump still finds it by the PR's number at the front of its
         // label, from another tab.

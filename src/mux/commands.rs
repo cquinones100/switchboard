@@ -1461,7 +1461,6 @@ impl Server {
             Target::Tab(t) if name == "@tab_label_without_pr_title" => {
                 Some(self.tab_label_without_pr_title(t))
             }
-            Target::Tab(t) if name == "@tab_pr" => self.tab_current_pr(t).map(|pr| pr.key()),
             Target::Tab(t) if name == "@tab_age" => self
                 .tabs
                 .get(&t)
@@ -1482,7 +1481,8 @@ impl Server {
                 .tabs
                 .get(&t)
                 .and_then(|tab| tab.opts.get(name))
-                .cloned(),
+                .cloned()
+                .or_else(|| self.tab_pr_option(t, name)),
         };
         Ok(Reply::ok(
             value.map(|v| format!("{v}\n")).unwrap_or_default(),
