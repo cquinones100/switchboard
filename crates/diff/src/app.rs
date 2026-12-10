@@ -612,10 +612,10 @@ pub struct App {
     /// keys (Tab reaches it), by its place among the views.
     switching: Option<usize>,
     /// The chapter `[` or `]` last landed on in the Diff view, with the
-    /// path of the file it landed in, so the list, which has no line of
-    /// its own, steps on from it rather than from the file's first
-    /// chapter.
-    chapter_landed: Option<(String, usize)>,
+    /// path of the file it landed in and the diff's cursor there, so the
+    /// list, which has no line of its own, steps on from it rather than
+    /// from the file's first chapter, while the cursor hasn't moved since.
+    chapter_landed: Option<(String, usize, usize)>,
     /// The keys that do nothing as the next key, the second keys of the
     /// pairs the diff no longer takes, typed from habit: a `c`, `p` or `f`
     /// after `[` or `]` (`]c`, `]p`, `]f`), which would open the commits

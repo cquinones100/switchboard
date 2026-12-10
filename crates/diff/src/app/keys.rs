@@ -155,14 +155,15 @@ impl App {
         let landed = self
             .chapter_landed
             .clone()
-            .filter(|(p, chapter)| {
+            .filter(|(p, chapter, cur)| {
                 !in_side
+                    && *cur == self.cur
                     && Some(p) == path.as_ref()
                     && changes
                         .iter()
                         .any(|c| c.k == self.at && c.chapter == *chapter)
             })
-            .map(|(_, chapter)| chapter);
+            .map(|(_, chapter, _)| chapter);
         let here = landed
             .or_else(|| changes.iter().find(holds).map(|c| c.chapter))
             .or_else(before_cursor)
@@ -192,9 +193,9 @@ impl App {
         };
         self.moved = true;
         self.show_at(k);
-        self.chapter_landed = self.current().map(|e| (e.path.clone(), chapter));
         let side = self.focus;
         self.at_hunk(new, old);
+        self.chapter_landed = self.current().map(|e| (e.path.clone(), chapter, self.cur));
         self.focus = if in_side { side } else { Focus::List };
         if in_side {
             self.keep_side();

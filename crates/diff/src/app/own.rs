@@ -623,6 +623,13 @@ impl App {
                 MenuOption::new("The next commit"),
                 MenuOption::new("The commit before"),
             ]);
+        } else if self.change.as_ref().is_some_and(|c| !c.working()) {
+            // From the whole branch, its first commit or its last.
+            choices.extend([Choice::Commit(1), Choice::Commit(-1)]);
+            options.extend([
+                MenuOption::new("The branch's first commit"),
+                MenuOption::new("The branch's last commit"),
+            ]);
         }
         if self.several {
             choices.push(Choice::TabPrs);
