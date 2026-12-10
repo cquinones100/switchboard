@@ -86,6 +86,8 @@ pub const STEPS: &[Step] = &[
         name: "diff-story",
         keys: &[
             "M-8",
+            // Tab 8's own header: tab 2, in front before, shows Demo model too.
+            "@wait:#345 Billing",
             "@wait:Demo model",
             "M-d",
             "@wait:4 files",

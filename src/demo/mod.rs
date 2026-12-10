@@ -573,6 +573,7 @@ impl Services {
             util::json_pretty(&json!({
                 "github": self.github, "linear": self.linear, "slack": self.slack,
                 "pid": std::process::id(),
+                "build": crate::update::version_line(),
             })),
         )?;
         Ok(())
@@ -654,12 +655,20 @@ pub fn command(program: &Path, env: &[(String, String)]) -> Command {
 }
 
 /// Starts `demo-services` unless they answer, on the ports they had before
-/// when there were some, and gives their addresses.
+/// when there were some, and gives their addresses. Ones another build
+/// started (a demo left running while you rebuilt) are ended first, as
+/// `start_server` ends its server, since what they seed is that build's:
+/// the diff's story under that build's key (`story::seed`).
 pub fn start_services(home: &Path, bin: &Path) -> Result<Services> {
     if let Some(known) = Services::read(home)
         && known.answer()
     {
-        return Ok(known);
+        let build = util::read_json(Services::file(home))
+            .and_then(|v| v.get("build").and_then(Value::as_str).map(str::to_string));
+        if build.as_deref() == Some(crate::update::version_line().as_str()) {
+            return Ok(known);
+        }
+        stop_services(home)?;
     }
     let log = fs::OpenOptions::new()
         .create(true)
