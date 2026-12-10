@@ -88,26 +88,28 @@ impl App {
                 asked.yes = true;
                 self.look_for_habits(asked);
             }
-            Ok(false) => {
-                self.asking = Some((id, asked));
-                self.ask_again();
-            }
+            Ok(false) => self.asking = Some((id, asked)),
         }
     }
 
-    /// The question opened while one waits and no other box is up: it
-    /// waits for a menu opened before the story was told to close.
-    /// With the story turned off since, there is nothing to ask about.
-    pub(super) fn ask_again(&mut self) {
-        if !self.opts.story {
+    /// The question opened while one waits and nothing else is in front:
+    /// no other box, the settings view or a commit of the history, which
+    /// it waits for to close. One of a story since told again, or with the
+    /// story turned off since, is forgotten. Whether it opened.
+    pub(super) fn ask_again(&mut self) -> bool {
+        let stale = self
+            .asking
+            .as_ref()
+            .is_some_and(|(id, _)| *id != self.tells);
+        if stale || !self.opts.story {
             self.asking = None;
-            return;
+            return false;
         }
         let Some((_, asked)) = &self.asking else {
-            return;
+            return false;
         };
-        if self.menu.as_ref().is_some_and(|m| !m.asks_habits()) {
-            return;
+        if self.menu.is_some() || self.settings.is_some() || self.history.is_some() {
+            return false;
         }
         let repo = util::tilde(&asked.top);
         let body = format!(
@@ -117,11 +119,12 @@ impl App {
         // No is chosen as it opens, so Enter is No: an exception to Enter
         // being yes, since yes sends the repository's files to Claude,
         // which an Enter pressed to read on shouldn't do. Esc, a click
-        // outside and a closed input are No as well (`menu_closed`).
+        // outside and a closed input are No as well (`close_menu`).
         let no = OPTIONS.len() - 1;
         let menu = Menu::new("Look for habits?", options).body(body).at(no);
         let choices = OPTIONS.iter().map(|(_, s)| Choice::Habits(*s)).collect();
         self.open_box(menu, choices);
+        true
     }
 
     /// The question answered: looked for this once, kept and looked for,

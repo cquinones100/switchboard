@@ -764,15 +764,12 @@ impl App {
                     .menu
                     .take()
                     .and_then(|open| open.choices.get(i).copied());
-                let act = self.take_choice(choice);
-                self.ask_again();
-                act
+                self.take_choice(choice)
             }
             Step::Close(_) | Step::Pass => {
                 // The question closed unanswered (Esc, a click outside) is
                 // a No, as a closed input is.
                 self.close_menu();
-                self.ask_again();
                 Act::Redraw
             }
         }

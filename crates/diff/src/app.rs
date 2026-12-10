@@ -1000,6 +1000,7 @@ impl App {
 
     pub fn event(&mut self, msg: Msg) {
         self.event_apply(msg);
+        self.ask_again();
         self.read_view();
     }
 
@@ -2226,6 +2227,21 @@ impl App {
     /// A key pressed, the files the view then reaches read (`read_view`),
     /// as are those after the mouse, an event or a resize.
     pub fn key(&mut self, key: KeyEvent) -> Act {
+        let act = self.key_taken(key);
+        self.asked_after(act)
+    }
+
+    /// A habits question that waits, asked once what a key or a click
+    /// did leaves the diff in front with no other box up (question.rs).
+    fn asked_after(&mut self, act: Act) -> Act {
+        match act {
+            Act::Quit => Act::Quit,
+            _ if self.ask_again() => Act::Redraw,
+            act => act,
+        }
+    }
+
+    fn key_taken(&mut self, key: KeyEvent) -> Act {
         if key.kind == KeyEventKind::Release {
             return Act::Same;
         }
@@ -3626,7 +3642,12 @@ impl App {
 
     // ── The mouse ───────────────────────────────────────────────────────────
 
-    pub fn mouse(&mut self, mut m: MouseEvent) -> Act {
+    pub fn mouse(&mut self, m: MouseEvent) -> Act {
+        let act = self.mouse_taken(m);
+        self.asked_after(act)
+    }
+
+    fn mouse_taken(&mut self, mut m: MouseEvent) -> Act {
         // A click comes between a bracket and the key after it.
         if matches!(m.kind, MouseEventKind::Down(_)) {
             self.habit = "";
@@ -3695,7 +3716,6 @@ impl App {
                 self.close_menu();
                 self.filtering = false;
                 let Some(button) = hit else {
-                    self.ask_again();
                     return Act::Redraw;
                 };
                 let before = self.before_click(&m);
@@ -3703,9 +3723,6 @@ impl App {
                 if !matches!(button, Button::Back | Button::Forward) {
                     self.after(before);
                 }
-                // A question that waited behind the box the click closed
-                // is asked once what the click does is done.
-                self.ask_again();
                 act
             }
             _ => Act::Same,
