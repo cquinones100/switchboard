@@ -77,6 +77,7 @@ impl App {
         if !self.has_story_view() {
             return self.no_story_view();
         }
+        self.after_bracket = true;
         self.trail_jump();
         if self.on_story() {
             return self.chapter_step(step);
@@ -246,6 +247,17 @@ mod tests {
         let side = app.focus;
         press(&mut app, "[");
         assert_eq!(app.focus, side);
+        // A c, p or f after a bracket, from the habit of ]c, ]p and ]f,
+        // does nothing: it opens no commits.
+        let mut habit = story_app();
+        habit.show_files();
+        press(&mut habit, "]");
+        habit.message = None;
+        press(&mut habit, "c");
+        assert_eq!(said(&mut habit), "");
+        // A c alone goes to the commits (this fixture has none).
+        press(&mut habit, "c");
+        assert!(said(&mut habit).contains("commits"));
         // With no story, they say why.
         let mut plain = super::super::tests::app();
         press(&mut plain, "]");

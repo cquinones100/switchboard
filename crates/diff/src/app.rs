@@ -616,6 +616,10 @@ pub struct App {
     /// no line of its own, steps on from it rather than from the file's
     /// first chapter.
     chapter_landed: Option<(usize, usize)>,
+    /// The last key was `[` or `]`, so a `c`, `p` or `f` typed after it
+    /// from the habit of the pairs they made (`]c`, `]p`, `]f`) does
+    /// nothing rather than open the commits or wait for Vim's `f`.
+    after_bracket: bool,
     /// The shared Vim the file's sides move by (vim.rs).
     vim: switchboard_vim::Editor,
     /// The one the Story view's column moves by.
@@ -820,6 +824,7 @@ impl App {
             list_visual: None,
             switching: None,
             chapter_landed: None,
+            after_bracket: false,
             vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
             story_vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
             prompt: None,
@@ -2174,9 +2179,15 @@ impl App {
     /// A key pressed, the files the view then reaches read (`read_view`),
     /// as are those after the mouse, an event or a resize.
     pub fn key(&mut self, key: KeyEvent) -> Act {
-        if key.kind != KeyEventKind::Release
-            && let Some(forward) = self.trail_key(&key)
-        {
+        if key.kind == KeyEventKind::Release {
+            return Act::Same;
+        }
+        let after_bracket = std::mem::take(&mut self.after_bracket);
+        let plain = key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        if after_bracket && plain && matches!(key.code, KeyCode::Char('c' | 'p' | 'f')) {
+            return Act::Same;
+        }
+        if let Some(forward) = self.trail_key(&key) {
             self.message = None;
             self.go_along(forward);
             self.read_view();
@@ -4760,6 +4771,12 @@ mod tests {
         let shown = screen(&mut app);
         line_with(&list(&shown), "3 files  +20 −3");
         assert!(!shown.iter().any(|l| l.contains("hidden")), "{shown:?}");
+        // In easy mode, with no footer, the row of buttons says it.
+        app.opts.easy = true;
+        app.resize(160, 30);
+        press(&mut app, "/src");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        line_with(&screen(&mut app), "1 hidden · esc clears");
     }
 
     #[test]

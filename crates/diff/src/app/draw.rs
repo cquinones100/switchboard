@@ -235,10 +235,17 @@ impl App {
     /// 202, 204 and 205). While the path filter hides files, how many it
     /// hides leads (board 203); while it is typed, its own keys, and no
     /// box key, `?` being a letter of the filter.
+    /// How many files the path filter hides from the Diff view's list,
+    /// while it hides any.
+    fn filter_hides(&self) -> Option<usize> {
+        let hidden = self.listed_files.saturating_sub(self.left.files);
+        (!self.on_story() && !self.path_filter.trim().is_empty() && hidden > 0).then_some(hidden)
+    }
+
     pub(super) fn footer_keys(&self) -> Vec<(String, String)> {
         let pair = |(k, w): (&str, &str)| (k.to_string(), w.to_string());
-        let hidden = self.listed_files.saturating_sub(self.left.files);
-        let hides = !self.on_story() && !self.path_filter.trim().is_empty() && hidden > 0;
+        let hidden = self.filter_hides().unwrap_or(0);
+        let hides = hidden > 0;
         let mut keys: Vec<(String, String)> = Vec::new();
         if self.filtering {
             if hides {
@@ -1154,6 +1161,10 @@ impl App {
         }
         let help = if self.settings.is_some() {
             "Esc back to the diff".to_string()
+        } else if let Some(hidden) = self.filter_hides() {
+            // With no footer, the row says what the filter hides and how
+            // to clear it.
+            format!("{hidden} hidden · esc clears")
         } else if self.opts.easy && self.opts.key_help {
             let mut help =
                 "↑↓ choose a file · Enter open it · E widen · R refresh · ? every key".to_string();
