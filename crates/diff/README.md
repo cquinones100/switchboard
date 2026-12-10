@@ -27,7 +27,7 @@ In Switchboard, `M-d` opens the tab's branch against its pull request's base in 
 
 ## Installing
 
-It comes with Switchboard: [install Switchboard](../../README.md#install) and `M-d` opens it, or run `switchboard diff [--base <ref> | --working] [dir]` in any terminal and any git repository ([the diff alone](../../docs/guide.md#the-diff-alone)).
+It comes with Switchboard: [install Switchboard](../../README.md#install) and `M-d` opens it, or run `switchboard diff [--base <ref> | --working] [dir]` in any terminal and any git repository ([the diff alone](../../docs/guide.md#the-diff-alone)), which leaves out what needs the workspace: `M-c`, the tab's plan note, the story told ahead and the look for habits.
 
 ### Running it alone, for development
 
