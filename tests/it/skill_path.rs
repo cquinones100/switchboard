@@ -1237,6 +1237,7 @@ fn approve_pr_asks_before_approving_and_only_you_start_it() {
         "`switchboard show @tab_pr`",
         "`gh search prs --review-requested=@me --state=open",
         "[Y/n]",
+        "its header `[always ask]`",
         "`gh pr review <pr> --approve`",
         "`--body-file <that file>`",
     ] {

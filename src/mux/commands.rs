@@ -1461,8 +1461,6 @@ impl Server {
             Target::Tab(t) if name == "@tab_label_without_pr_title" => {
                 Some(self.tab_label_without_pr_title(t))
             }
-            // The tab's current PR, `<owner>/<name>#<n>` (`#<n>` when its
-            // repository isn't known), as its label picks it (src/tabs/prs.rs).
             Target::Tab(t) if name == "@tab_pr" => self.tab_current_pr(t).map(|pr| pr.key()),
             Target::Tab(t) if name == "@tab_age" => self
                 .tabs

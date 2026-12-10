@@ -21,14 +21,14 @@ Arguments: the PR first, when the first word is one (a number, `#<number>`, or a
 ## 1. Settle the PR
 
 - **Given:** the PR named. A URL names its own repository; a number or `#<number>` is in the repository of the tab's directory.
-- **Else the tab's:** run `switchboard show @tab_pr`. It prints the tab's current PR as `<owner>/<name>#<n>` (`#<n>` when the repository isn't known, then the directory's), or nothing.
+- **Else the tab's:** run `switchboard show @tab_pr`. It prints the tab's current PR as `<owner>/<name>#<n>`, or nothing. When it prints only `#<n>` (its repository not yet known), run `gh pr view --json number,url` with no PR, which finds the checked-out branch's PR, and take its `url` when its number is `<n>`; otherwise ask for the PR's URL and stop.
 - **Else ask:** run `gh search prs --review-requested=@me --state=open --json number,title,repository,url,author --limit 4`. With none, say no PR is waiting on your review and stop. Otherwise ask one `AskUserQuestion`, its header `[always ask]` (so a hands-free tab still asks you), with each as an option (`<owner>/<name>#<n>` as its label, its title and author as its description), and **None of these** as the last option when there is only one, since a question takes two options at least. Take the one picked; on **None of these**, say nothing was posted and stop.
 
 Below, `<pr>` is the PR's URL, or its number with `-R <owner>/<name>` when the repository is known.
 
 ## 2. Show it and ask
 
-Run `gh pr view <pr> --json number,title,author,url,state,statusCheckRollup` (add `-R <owner>/<name>` as above). When it fails, reply with what `gh` printed and stop. Then show two lines:
+Run `gh pr view <pr> --json number,title,author,url,state,headRefOid,statusCheckRollup` (add `-R <owner>/<name>` as above). When it fails, reply with what `gh` printed and stop. Then show two lines:
 
 ```
 #<n> <title>
@@ -37,11 +37,11 @@ Run `gh pr view <pr> --json number,title,author,url,state,statusCheckRollup` (ad
 
 The repository is the one in its `url`. `statusCheckRollup` holds check runs (a `status` and, once completed, a `conclusion`) and status contexts (a `state`). Checks are none when the list is empty; passing when every check run completed as `SUCCESS`, `NEUTRAL` or `SKIPPED` and every status context's state is `SUCCESS`; running when none has failed but some check run isn't completed or some state is `PENDING` or `EXPECTED`; failing otherwise (any other conclusion or state, `ACTION_REQUIRED` and `ERROR` among them). When the PR isn't `OPEN`, say so on the second line too.
 
-Then ask `Approve #<n>? [Y/n]` as a plain question in the reply (with the review text under it when there is some) and wait for the answer. Enter or an empty answer, `y` or `yes` is yes; anything else is no: say nothing was posted and stop.
+Then ask with one `AskUserQuestion`, its header `[always ask]` (so a hands-free tab still asks you), the question `Approve #<n>? [Y/n]` (with the review text after it when there is some), and two options: **Approve it** first, so Enter takes it, then **Don't approve**. **Approve it** is yes; **Don't approve**, a dismissed question or any other answer is no: say nothing was posted and stop.
 
 ## 3. Approve it
 
-Run `gh pr review <pr> --approve`. Only when review text was given, write it, exactly as given, to `approve-pr-body.md` in the session's scratchpad directory with the Write tool and add `--body-file <that file>`, so no quoting in the shell can change it. With none, pass no body, so the review has none.
+First run `gh pr view <pr> --json headRefOid` again: when the head moved since step 2, someone pushed while you were asked, so say so and go back to step 2 with the new head. Then run `gh pr review <pr> --approve`. Only when review text was given, write it, exactly as given, to `approve-pr-body.md` in the session's scratchpad directory with the Write tool and add `--body-file <that file>`, so no quoting in the shell can change it. With none, pass no body, so the review has none.
 
 ## 4. Reply
 
