@@ -229,7 +229,7 @@ pub fn found() -> Habits {
 }
 
 /// Keeps `STORY` and its habits in the demo's cache for the change of
-/// `BRANCH`'s worktree in `home`, unless it is kept already. Run in the
+/// `BRANCH`'s worktree in `home`, each file of it unless it is kept already. Run in the
 /// demo's environment (`serve_services`), so its git reads the demo's
 /// config, as M-d's does.
 pub fn seed(home: &Path) -> Result<()> {
@@ -239,20 +239,23 @@ pub fn seed(home: &Path) -> Result<()> {
     // The cache M-d reads in the demo: `paths::cache_dir()` under its home.
     let dir = home.join(".cache/switchboard/diff-story");
     let file = dir.join(format!("{key}.txt"));
-    if file.is_file() {
-        return Ok(());
-    }
     let named =
         |path: std::path::PathBuf| dir.join(path.file_name().expect("a file of the story's cache"));
-    util::write_atomic(
-        named(tell::model_file(&file)),
-        format!("haiku\ncommits\n{}\n{}\n", util::now_ms(), change.right),
-    )?;
-    util::write_atomic(
-        named(habits::file(&key, &change.right)),
-        serde_json::to_string(&found())?,
-    )?;
-    util::write_atomic(&file, STORY)?;
+    // Each written where it is missing, so a build whose habits' `VERSION`
+    // names another file finds them kept too; the story last, which M-d
+    // reads its `.model` beside.
+    let model = named(tell::model_file(&file));
+    if !model.is_file() {
+        let at = util::now_ms();
+        util::write_atomic(model, format!("haiku\ncommits\n{at}\n{}\n", change.right))?;
+    }
+    let found_file = named(habits::file(&key, &change.right));
+    if !found_file.is_file() {
+        util::write_atomic(found_file, serde_json::to_string(&found())?)?;
+    }
+    if !file.is_file() {
+        util::write_atomic(&file, STORY)?;
+    }
     Ok(())
 }
 
