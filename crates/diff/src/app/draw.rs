@@ -229,12 +229,6 @@ impl App {
         x - 2
     }
 
-    /// The footer's keys: those the table of actions gives the focus
-    /// (actions.rs), the menu key that works there among them and the
-    /// box's last, then M-c back to Claude in the workspace (boards 201,
-    /// 202, 204 and 205). While the path filter hides files, how many it
-    /// hides leads (board 203); while it is typed, its own keys, and no
-    /// box key, `?` being a letter of the filter.
     /// How many files the path filter hides from the Diff view's list,
     /// while it hides any.
     fn filter_hides(&self) -> Option<usize> {
@@ -242,6 +236,12 @@ impl App {
         (!self.on_story() && !self.path_filter.trim().is_empty() && hidden > 0).then_some(hidden)
     }
 
+    /// The footer's keys: those the table of actions gives the focus
+    /// (actions.rs), the menu key that works there among them and the
+    /// box's last, then M-c back to Claude in the workspace (boards 201,
+    /// 202, 204 and 205). While the path filter hides files, how many it
+    /// hides leads (board 203); while it is typed, its own keys, and no
+    /// box key, `?` being a letter of the filter.
     pub(super) fn footer_keys(&self) -> Vec<(String, String)> {
         let pair = |(k, w): (&str, &str)| (k.to_string(), w.to_string());
         let hidden = self.filter_hides().unwrap_or(0);

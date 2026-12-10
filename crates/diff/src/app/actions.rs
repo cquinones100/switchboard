@@ -511,7 +511,7 @@ pub const ACTIONS: &[Action] = &[
         "copies",
         Copying,
         "m S-F10",
-        "the menu: Copy path:line, Copy a link on GitHub, Copy the story as Markdown",
+        "the menu: Copy the story as Markdown, and in the Diff view Copy path:line and Copy a link on GitHub (in the column, Copy path:line)",
         ANYWHERE,
         &[],
         ("m", "copy"),

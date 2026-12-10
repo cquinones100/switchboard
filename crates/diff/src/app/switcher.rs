@@ -78,8 +78,12 @@ impl App {
                 };
             }
             _ => {
+                // The table's keys as the list has them; the focus stays
+                // where it was for a key the table doesn't take.
+                let was = self.focus;
                 self.focus = Focus::List;
                 let Some(act) = self.table_key(&key) else {
+                    self.focus = was;
                     return Act::Same;
                 };
                 // A view stepped to keeps the switcher's cursor on it.

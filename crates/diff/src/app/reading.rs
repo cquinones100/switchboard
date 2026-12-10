@@ -2151,7 +2151,7 @@ impl App {
     }
 
     /// Tab in the column: the cursor on the next place a habit names after
-    /// it (`back`: before it), else the outline.
+    /// it (`back`: before it), else the view switcher.
     fn tab_to_place(&mut self, back: bool) {
         let cols = self.column_cols();
         let cur = self.reader.cur;

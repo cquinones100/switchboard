@@ -612,10 +612,10 @@ pub struct App {
     /// keys (Tab reaches it), by its place among the views.
     switching: Option<usize>,
     /// The chapter `[` or `]` last landed on in the Diff view, with the
-    /// place in the list of the file it landed in, so the list, which has
-    /// no line of its own, steps on from it rather than from the file's
-    /// first chapter.
-    chapter_landed: Option<(usize, usize)>,
+    /// path of the file it landed in, so the list, which has no line of
+    /// its own, steps on from it rather than from the file's first
+    /// chapter.
+    chapter_landed: Option<(String, usize)>,
     /// The keys that do nothing as the next key, the second keys of the
     /// pairs the diff no longer takes, typed from habit: a `c`, `p` or `f`
     /// after `[` or `]` (`]c`, `]p`, `]f`), which would open the commits
@@ -2194,6 +2194,7 @@ impl App {
         }
         if let Some(forward) = self.trail_key(&key) {
             self.message = None;
+            self.switching = None;
             self.go_along(forward);
             self.read_view();
             return Act::Redraw;
@@ -2597,6 +2598,7 @@ impl App {
     /// moved between diffview's windows and handed off to tmux at the
     /// edges.
     fn window_move(&mut self, dir: char) {
+        self.switching = None;
         // The Story view's two panes: the outline and the column, then
         // the panes beside.
         if self.on_story() {
@@ -3566,6 +3568,10 @@ impl App {
     // ── The mouse ───────────────────────────────────────────────────────────
 
     pub fn mouse(&mut self, mut m: MouseEvent) -> Act {
+        // A click comes between a bracket and the key after it.
+        if matches!(m.kind, MouseEventKind::Down(_)) {
+            self.habit = "";
+        }
         // Where the mouse is on the screen, header and all, for the
         // pointer's shape (`shape_at`).
         self.mouse_at = Some((m.column, m.row));

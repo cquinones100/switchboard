@@ -139,19 +139,26 @@ impl App {
                 })
         };
         // Off a change in a side, the chapter of the change before the
-        // cursor in its file.
+        // cursor in its file, else of its file's first change.
         let before_cursor = || {
             let l = line?;
-            changes
-                .iter()
-                .filter(|c| c.k == self.at && lines(c).0 <= l)
+            let file = changes.iter().filter(|c| c.k == self.at);
+            file.clone()
+                .filter(|c| lines(c).0 <= l)
                 .max_by_key(|c| lines(c).0)
+                .or_else(|| file.min_by_key(|c| lines(c).0))
                 .map(|c| c.chapter)
         };
+        let path = self.current().map(|e| e.path.clone());
         let landed = self
             .chapter_landed
-            .filter(|&(k, chapter)| {
-                !in_side && k == self.at && changes.iter().any(|c| c.k == k && c.chapter == chapter)
+            .clone()
+            .filter(|(p, chapter)| {
+                !in_side
+                    && Some(p) == path.as_ref()
+                    && changes
+                        .iter()
+                        .any(|c| c.k == self.at && c.chapter == *chapter)
             })
             .map(|(_, chapter)| chapter);
         let here = landed
@@ -182,8 +189,8 @@ impl App {
             });
         };
         self.moved = true;
-        self.chapter_landed = Some((k, chapter));
         self.show_at(k);
+        self.chapter_landed = self.current().map(|e| (e.path.clone(), chapter));
         let side = self.focus;
         self.at_hunk(new, old);
         self.focus = if in_side { side } else { Focus::List };
@@ -349,7 +356,7 @@ mod tests {
             if app.message.take().is_some() {
                 break;
             }
-            landed.push(app.chapter_landed.unwrap().1);
+            landed.push(app.chapter_landed.as_ref().unwrap().1);
         }
         assert!(landed.windows(2).all(|w| w[0] < w[1]), "{landed:?}");
         assert_eq!(landed.last(), Some(&last), "{landed:?}");
@@ -360,10 +367,26 @@ mod tests {
             if app.message.take().is_some() {
                 break;
             }
-            back.push(app.chapter_landed.unwrap().1);
+            back.push(app.chapter_landed.as_ref().unwrap().1);
         }
         assert!(back.windows(2).all(|w| w[0] > w[1]), "{back:?}");
         assert_eq!(back.last(), Some(&1), "{back:?}");
+    }
+
+    #[test]
+    fn leaving_the_switcher_by_a_window_key_gives_the_keys_back() {
+        let mut app = story_app();
+        app.show_files();
+        app.focus = Focus::List;
+        key(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        key(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        assert!(app.switching.is_some());
+        // A key the switcher doesn't take leaves the focus where it was.
+        let side = app.focus;
+        press(&mut app, "j");
+        assert_eq!(app.focus, side);
+        key(&mut app, KeyCode::Left, KeyModifiers::ALT);
+        assert!(app.switching.is_none());
     }
 
     #[test]
