@@ -133,18 +133,6 @@ impl App {
         self.jumped = true;
     }
 
-    /// What `step` does kept on the trail as a key's is: a jump when it
-    /// leaves the file, the section or the view, for a button pressed by
-    /// a click, which skips the click's own check.
-    pub(super) fn trail_around(&mut self, step: impl FnOnce(&mut Self)) {
-        let before = self
-            .change
-            .is_some()
-            .then(|| (self.where_now(), self.trail_spot()));
-        step(self);
-        self.after(before);
-    }
-
     /// A jump `step` makes kept on the trail as `trail_jump` keeps one,
     /// only when it moved: a `[` or `]` past the last chapter, which
     /// only says so, leaves the trail as it was.
