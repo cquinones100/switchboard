@@ -74,10 +74,10 @@ impl App {
 
     /// `[` and `]`: the chapter before or after, in either view.
     fn chapter_key(&mut self, step: i32) {
+        self.habit = "cpf";
         if !self.has_story_view() {
             return self.no_story_view();
         }
-        self.after_bracket = true;
         self.trail_jump();
         if self.on_story() {
             return self.chapter_step(step);
@@ -223,12 +223,20 @@ mod tests {
     #[test]
     fn the_two_press_keys_are_gone_and_the_brackets_step_the_chapters_in_diff() {
         let mut app = story_app();
+        // In the outline, a habitual yl leaves the keys there.
+        assert!(app.on_story() && app.focus == Focus::List);
+        press(&mut app, "yl");
+        assert_eq!(app.focus, Focus::List);
         app.show_files();
         let start = (app.mode, app.at);
-        for keys in ["gs", "gf", "yS"] {
+        for keys in ["gs", "gf", "yS", "yp", "yl"] {
             press(&mut app, keys);
             app.message = None;
-            assert_eq!((app.mode, app.at), start, "{keys}");
+            assert_eq!(
+                (app.mode, app.at, app.focus),
+                (start.0, start.1, Focus::List),
+                "{keys}"
+            );
         }
         // ] and [ step the story's chapters among the files.
         let first = chapter_of(&app);
@@ -258,10 +266,12 @@ mod tests {
         // A c alone goes to the commits (this fixture has none).
         press(&mut habit, "c");
         assert!(said(&mut habit).contains("commits"));
-        // With no story, they say why.
+        // With no story, they say why, and the c after one does nothing.
         let mut plain = super::super::tests::app();
         press(&mut plain, "]");
         assert!(said(&mut plain).contains("No story"));
+        press(&mut plain, "c");
+        assert_eq!(said(&mut plain), "");
     }
 
     #[test]
@@ -486,7 +496,7 @@ mod tests {
         key(&mut outline, KeyCode::Tab, KeyModifiers::NONE);
         let f = footer(&mut outline);
         assert!(
-            f.contains("[ ] chapter  ↵ a change's menu  / search  tab the outline  S-F10 menu  F1 keys  M-c Claude"),
+            f.contains("[ ] chapter  ↵ a change's menu  / search  tab views  S-F10 menu  F1 keys  M-c Claude"),
             "{f:?}"
         );
     }

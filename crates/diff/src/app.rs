@@ -616,10 +616,12 @@ pub struct App {
     /// no line of its own, steps on from it rather than from the file's
     /// first chapter.
     chapter_landed: Option<(usize, usize)>,
-    /// The last key was `[` or `]`, so a `c`, `p` or `f` typed after it
-    /// from the habit of the pairs they made (`]c`, `]p`, `]f`) does
-    /// nothing rather than open the commits or wait for Vim's `f`.
-    after_bracket: bool,
+    /// The keys that do nothing as the next key, the second keys of the
+    /// pairs the diff no longer takes, typed from habit: a `c`, `p` or `f`
+    /// after `[` or `]` (`]c`, `]p`, `]f`), which would open the commits
+    /// or wait for Vim's `f`, and a `p`, `l` or `S` after a `y` copying
+    /// nothing (`yp`, `yl`, `yS`), which would move the keys.
+    habit: &'static str,
     /// The shared Vim the file's sides move by (vim.rs).
     vim: switchboard_vim::Editor,
     /// The one the Story view's column moves by.
@@ -824,7 +826,7 @@ impl App {
             list_visual: None,
             switching: None,
             chapter_landed: None,
-            after_bracket: false,
+            habit: "",
             vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
             story_vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
             prompt: None,
@@ -2182,9 +2184,12 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return Act::Same;
         }
-        let after_bracket = std::mem::take(&mut self.after_bracket);
+        let habit = std::mem::take(&mut self.habit);
         let plain = key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
-        if after_bracket && plain && matches!(key.code, KeyCode::Char('c' | 'p' | 'f')) {
+        if let KeyCode::Char(c) = key.code
+            && plain
+            && habit.contains(c)
+        {
             return Act::Same;
         }
         if let Some(forward) = self.trail_key(&key) {
@@ -2454,7 +2459,10 @@ impl App {
             // y on the lines selected copies their text; in a side with
             // none it is Vim's.
             KeyCode::Char('y') if !ctrl && selected.is_some() => self.copy_visual(),
-            KeyCode::Char('y') if !ctrl && list => return Act::Same,
+            KeyCode::Char('y') if !ctrl && list => {
+                self.habit = "plS";
+                return Act::Same;
+            }
             KeyCode::Char(c @ ('g' | 'z')) if !ctrl => {
                 self.pending = Some(c);
                 self.count = Some(count).filter(|n| *n > 1);

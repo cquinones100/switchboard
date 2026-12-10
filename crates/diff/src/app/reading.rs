@@ -2321,6 +2321,10 @@ impl App {
             KeyCode::Char('t') if key.modifiers.is_empty() && outline => self.test_key(),
             // The outline is the top: Esc goes no further, nor closes the diff.
             KeyCode::Esc if outline => return Some(Act::Same),
+            KeyCode::Char('y') if !ctrl && outline => {
+                self.habit = "plS";
+                return Some(Act::Same);
+            }
             KeyCode::Esc if !outline => self.focus = Focus::List,
             KeyCode::Tab if !outline => self.tab_to_place(false),
             KeyCode::BackTab if !outline => self.tab_to_place(true),

@@ -478,7 +478,7 @@ pub const ACTIONS: &[Action] = &[
         "in the column, the next place a habit names, then the views (S-tab the one before)",
         &[Column],
         &[],
-        ("tab", "the outline"),
+        ("tab", "views"),
     ),
     row(
         "column-esc",
