@@ -231,7 +231,7 @@ impl App {
                 Some(View::default())
             }
         };
-        self.menu = None;
+        self.close_menu();
         self.filtering = false;
         self.pending = None;
     }

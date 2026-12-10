@@ -97,7 +97,12 @@ impl App {
 
     /// The question opened while one waits and no other box is up: it
     /// waits for a menu opened before the story was told to close.
+    /// With the story turned off since, there is nothing to ask about.
     pub(super) fn ask_again(&mut self) {
+        if !self.opts.story {
+            self.asking = None;
+            return;
+        }
         let Some((_, asked)) = &self.asking else {
             return;
         };
@@ -268,6 +273,14 @@ mod tests {
         assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
         key(&mut app, KeyCode::Esc);
         assert!(app.menu.is_none() && app.looks.is_empty());
+        assert_eq!(said(&rx), Some(Look::Skipped(SAID_NO.into())));
+
+        // So is M-m opening the settings view over it, alone.
+        app.opts.alone = true;
+        ask(&mut app, &rx);
+        assert!(app.menu.as_ref().is_some_and(|m| m.asks_habits()));
+        app.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT));
+        assert!(app.in_settings() && app.menu.is_none() && app.asking.is_none());
         assert_eq!(said(&rx), Some(Look::Skipped(SAID_NO.into())));
         let _ = std::fs::remove_dir_all(&top);
     }
