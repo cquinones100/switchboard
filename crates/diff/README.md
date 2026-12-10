@@ -11,10 +11,16 @@ It is [Switchboard](../../README.md)'s diff, `M-d` there, and the first plugin o
 ## What it shows
 
 - **The case**, so you know what the change is for before reading any of it: the problem, Before and After for the person using it, an example from its own tests, the plan as one figure of its chapters and what each hands on to the next, then why, what instead and what to watch.
+
+  ![The Story view of a change that exports a billing history as CSV: the outline of its three chapters beside the case, with its problem, Before and After, an example from its test, the plan and the habits found](../../docs/images/diff-story.png)
 - **The chapters**, so a long change reads as a few steps in the order the case gives them, outside in: each with its claim, How and Why, what it decided and instead of what, what to watch, and its changes inline beneath it. Every change is in exactly one chapter, and the chapters' counts add up to the whole, so nothing hides between them.
 - **The habits**, for what an AI's change takes at its word: once the story is told, a second look reads the change against the rest of the repository and names, under each chapter, code that repeats code already there (Repeats), a much shorter way to the same result (Shorter), and a similar feature done another way (Departs), each with the places it found; the hunks no claim needs move to Could be cut.
+
+  ![A chapter read in the column, its claim, how and why, its decision and what to watch, and under them Repeats naming the two places that work out the same date, above the route's code](../../docs/images/diff-chapter.png)
 - **Also changed and Tests**, so the story's claims can't quietly leave work out: what no chapter explains is listed under Also changed, and the tests under Tests, with Go to its test from any change they cover. Generated files (lockfiles, built output, what `.gitattributes` marks `linguist-generated`) are left out and counted apart, and never in the diff Claude is given to tell the story.
 - **The Diff view**, for when you want the change plain: the files in the order a reviewer reads them, each with its two sides side by side, syntax colors and the changed words marked, and no story over them.
+
+  ![The Diff view of the same change: its four files listed, and the CSV helper's new code with syntax colors](../../docs/images/diff-view.png)
 - **`M-c` to Claude**, so a question about the change starts where you are in it: in the workspace, `M-c` pastes into the tab's Claude, unsent, what the cursor is on, with the chapter and claim it belongs to and the file and line as an `@path:line` mention.
 
 A change of more than 20 files or 1,500 changed lines is told by Sonnet, any other by Haiku (Settings' "Model that tells the diff's story" picks another). The story needs Claude Code; without it, or with Settings' "Diff told as a story" off, the diff shows the Diff view alone and sends nothing to Claude.
