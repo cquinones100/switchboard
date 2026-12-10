@@ -1307,7 +1307,7 @@ fn ready_of(server: &TestServer, tab: &str) -> String {
 }
 
 #[test]
-fn the_workspaces_keys_reach_it_while_the_diffs_story_cover_is_up_and_esc_and_t_reach_the_cover() {
+fn the_workspaces_keys_and_c_w_reach_past_the_diffs_story_cover_and_esc_and_t_reach_the_cover() {
     let (server, mut client, _release) = diff_under_its_cover(json!({}));
     server.ok(&["new-tab", "-d"]);
     // M-2, as a terminal speaking the kitty keyboard protocol sends it, and
@@ -1329,6 +1329,25 @@ fn the_workspaces_keys_reach_it_while_the_diffs_story_cover_is_up_and_esc_and_t_
         s[0].contains(" Map ") && s[0].contains("/▏")
     });
     client.type_text("\x1b");
+    client.wait_text("telling the change as a story");
+    // C-w l, the diff's own pair, reaches the pane beside the diff.
+    let active = || {
+        panes(&server)
+            .into_iter()
+            .find(|p| p["active"] == true)
+            .and_then(|p| p["id"].as_str().map(str::to_string))
+    };
+    let diff = active().expect("the diff's pane in front");
+    let beside = server.ok(&["split", "-d"]).trim().to_string();
+    client.send(b"\x17l");
+    wait_until("the pane beside in front", || {
+        active().as_deref() == Some(beside.as_str())
+    });
+    // Closed again, so the diff has its width back for what follows.
+    server.ok(&["kill-pane", "-t", &beside]);
+    wait_until("the diff in front again", || {
+        active().as_deref() == Some(diff.as_str())
+    });
     client.wait_text("telling the change as a story");
     // The cover's own keys still reach it: t shows the answer so far, and
     // Esc the diff.

@@ -602,6 +602,10 @@ pub struct App {
     message: Option<(String, Instant)>,
     /// The first key of a pair (y, g, ], [, z, C-w as w), and a count typed.
     pending: Option<char>,
+    /// The sides the workspace's pane was last asked for (`beside`), for
+    /// the tests, which have no server to move.
+    #[cfg(test)]
+    asked_beside: std::cell::Cell<Option<char>>,
     /// Where a selection of lines started (`v`, `V`), as a screen line of
     /// the diff, on the side with the focus; and where one started in the
     /// list, as the file the cursor was on, kept only while the list has
@@ -822,6 +826,8 @@ impl App {
             files_place: None,
             message: None,
             pending: None,
+            #[cfg(test)]
+            asked_beside: Default::default(),
             visual: None,
             list_visual: None,
             switching: None,
@@ -2364,7 +2370,19 @@ impl App {
             };
         }
         if self.cover.is_some() && self.telling == Telling::Waiting {
+            // C-w and a direction: the workspace's pane on that side, as the
+            // M-arrows go there; any other second key ends the pair.
+            if self.pending.take() == Some('w') {
+                if let KeyCode::Char(dir @ ('h' | 'j' | 'k' | 'l')) = key.code {
+                    self.beside(dir);
+                }
+                return Act::Same;
+            }
             return match key.code {
+                KeyCode::Char('w') if ctrl => {
+                    self.pending = Some('w');
+                    Act::Same
+                }
                 KeyCode::Esc | KeyCode::Char('q') => {
                     self.cover = None;
                     // Told again from the Story view: the files now, as the
@@ -2622,6 +2640,8 @@ impl App {
     /// The workspace's pane on a side of the diff's (`select-pane -L`),
     /// off the screen's thread; nothing outside the workspace.
     fn beside(&self, dir: char) {
+        #[cfg(test)]
+        self.asked_beside.set(Some(dir));
         if !self.opts.server {
             return;
         }
@@ -6135,6 +6155,26 @@ mod tests {
         // server), and the focus stays.
         app.key(alt(KeyCode::Left));
         assert_eq!(app.focus, Focus::List);
+    }
+
+    #[test]
+    fn c_w_and_a_direction_under_the_story_cover_asks_for_the_workspaces_pane_beside() {
+        let mut app = app();
+        app.telling = Telling::Waiting;
+        app.cover = Some(Instant::now());
+        app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        assert_eq!(app.asked_beside.get(), Some('l'));
+        assert!(app.cover.is_some(), "the cover stays up");
+        // A key after C-w that is no direction ends the pair, and Esc after
+        // it still shows the diff.
+        app.asked_beside.set(None);
+        app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert_eq!(app.asked_beside.get(), None);
+        assert!(app.pending.is_none());
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.cover.is_none());
     }
 
     #[test]
