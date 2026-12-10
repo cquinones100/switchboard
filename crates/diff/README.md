@@ -1,76 +1,50 @@
 # switchboard-diff
 
-A branch's changes as GitHub's "Files changed" shows them, side by side in your terminal: the changed files in reading order on the left, the chosen file's two sides on the right, with syntax colors and the changed words marked. With Claude Code installed, the change is told as a story, in chapters of pages, each page with why it is there, and as a map of which page builds on which, read from the page the change exists for down.
+## Why it exists
 
-It is [Switchboard](../../README.md)'s diff (`M-d` there) as an app of its own. It runs in any terminal and any git repository, with no Switchboard running. It is also the first plugin on Switchboard's plugin API ([`switchboard-plugin-api`](../plugin-api/src/lib.rs)), which is how the workspace loads it.
+The diff is for understanding a change someone else wrote, and today that someone is mostly an AI. An AI's change runs long and says little about itself: it takes circuitous routes to its result, repeats code the repository already has, and does things its own way where the codebase has one. Read file by file, top to bottom, such a change asks you to rebuild its purpose from its parts.
 
-## Build
+So the diff tells the change as a story, outside in: it starts from what the person using the feature meets, and works down to the code that does it, every change of the diff placed in the one part of the story that explains it. What doesn't fit the story, and what an AI's change tends to get wrong, is shown apart rather than left for you to notice.
 
-The diff isn't released on its own: to use it outside Switchboard's workspace, run `switchboard diff [--base <ref> | --working] [dir]` ([Switchboard's guide](../../docs/guide.md#the-diff-alone)). `switchboard-diff` is built from a clone of Switchboard, for developing and testing the diff, with [rustup](https://rustup.rs):
+It is [Switchboard](../../README.md)'s diff, `M-d` there, and the first plugin on Switchboard's plugin API ([`switchboard-plugin-api`](../plugin-api/src/lib.rs)), which is how the workspace loads it.
 
-```
-cargo build --release -p switchboard-diff
-install -m 755 target/release/switchboard-diff ~/.local/bin/
-```
+## What it shows
 
-## Requirements
+- **The case**, so you know what the change is for before reading any of it: the problem, Before and After for the person using it, an example from its own tests, the plan as one figure of its chapters and what each hands on to the next, then why, what instead and what to watch.
+- **The chapters**, so a long change reads as a few steps in the order the case gives them, outside in: each with its claim, How and Why, what it decided and instead of what, what to watch, and its changes inline beneath it. Every change is in exactly one chapter, and the chapters' counts add up to the whole, so nothing hides between them.
+- **The habits**, for what an AI's change takes at its word: once the story is told, a second look reads the change against the rest of the repository and names, under each chapter, code that repeats code already there (Repeats), a much shorter way to the same result (Shorter), and a similar feature done another way (Departs), each with the places it found; the hunks no claim needs move to Could be cut.
+- **Also changed and Tests**, so the story's claims can't quietly leave work out: what no chapter explains is listed under Also changed, and the tests under Tests, with Go to its test from any change they cover. Generated files (lockfiles, built output, what `.gitattributes` marks `linguist-generated`) are left out and counted apart, and never in the diff Claude is given to tell the story.
+- **The Diff view**, for when you want the change plain: the files in the order a reviewer reads them, each with its two sides side by side, syntax colors and the changed words marked, and no story over them.
+- **`M-c` to Claude**, so a question about the change starts where you are in it: in the workspace, `M-c` pastes into the tab's Claude, unsent, what the cursor is on, with the chapter and claim it belongs to and the file and line as an `@path:line` mention.
 
-- git.
-- A terminal that draws 256 colors. One that reports the mouse lets you click, scroll and select text.
-- Claude Code (`claude` on your PATH, or in `~/.local/bin`), only for the story and the reading order of the files. Without it the files are listed by kind and nothing of the change is sent to Claude.
+A change of more than 20 files or 1,500 changed lines is told by Sonnet, any other by Haiku (Settings' "Model that tells the diff's story" picks another). The story needs Claude Code; without it, or with Settings' "Diff told as a story" off, the diff shows the Diff view alone and sends nothing to Claude.
 
 ## Using it
 
+In Switchboard, `M-d` opens the tab's branch against its pull request's base in the pane's place, in the view used last, the Story view the first time a story is told: the case beside an outline of its chapters. In the outline `j` and `k` move and `Enter` reads from there down one column; `]` and `[` go chapter to chapter, `Tab` between the outline and the column, and `Enter` on a change opens its menu (Go to its test, Show it in Diff, Copy its place). `m` in the outline or the file list (where `m` in the column sets a Vim mark) opens a menu of the two views, Story and Diff, with Tell it again, `Esc` goes back one level, `H` and `L` back and forward over a jump, `R` reads the change again, `yS` copies the story as Markdown, and `q` closes it.
+
+[The diff](../../docs/guide.md#the-diff) in Switchboard's guide describes the rest, and [Keys in the diff](../../docs/guide.md#keys-in-the-diff) lists every key.
+
+## Installing
+
+It comes with Switchboard: [install Switchboard](../../README.md#install) and `M-d` opens it, or run `switchboard diff [--base <ref> | --working] [dir]` in any terminal and any git repository ([the diff alone](../../docs/guide.md#the-diff-alone)), which leaves out what needs the workspace: `M-c`, the tab's plan note, the story told ahead and the look for habits.
+
+### Running it alone, for development
+
+`switchboard-diff` is the same program with no workspace around it, built from a clone of Switchboard for developing and testing the diff, with [rustup](https://rustup.rs):
+
 ```
-switchboard-diff [dir]                  # the branch in dir (else here) against the default branch, or the branch it was cut from
-switchboard-diff --base origin/develop  # against another branch or commit, used as given, nothing fetched
-switchboard-diff --working [dir]        # the changes not yet committed, staged and not
+cargo build --release -p switchboard-diff
+target/release/switchboard-diff [dir]                  # the branch against the default branch, or the branch it was cut from
+target/release/switchboard-diff --base origin/develop  # against another branch or commit, used as given, nothing fetched
+target/release/switchboard-diff --working [dir]        # the changes not yet committed, staged and not
 ```
 
-The keys are Vim's, and the same as in Switchboard: [Keys in the diff](../../docs/guide.md#keys-in-the-diff) lists them. The cursor stays in the file it is in, stopping at its first and last lines: `]f` and `[f` go to the next file and the one before. `q` closes it; `Esc` never does, going back one level instead: from a side to the file list, and from the list to the Story view at the chosen file's chapter. A drag of the mouse selects text in the part of the screen it starts in and copies it when the button is let go, a side of the diff without its line numbers or the other side; a double click takes a word and a triple click a line. With the keys, `v` selects lines and `y` copies their text.
-
-A change is told as a story and opens in the Story view: the case for it (the problem, Before and After, an example from its own tests, the plan as one figure of its chapters, why, what instead and what to watch) beside an outline of its chapters at the left, the chapters told first, then Also changed (what no chapter explains) and Tests, then the generated files left out. Every change is in one chapter, and the chapters' counts add up to the whole. `Enter` in the outline reads from there down one column: each chapter with its claim, How and Why, what it decided and instead of what, what to watch, and its changes inline, side by side where the column is at least 121 columns wide and `diff_side_by_side` is on, removed over added otherwise. `]` and `[` move chapter to chapter, `Tab` between the outline and the column, and `Enter` on a change opens its menu: Go to its test, Show it in Diff, or Copy its place. `t` on a chapter in the outline, or on a file in the Diff's list, goes to the test covering it. The Diff view is the change plain, the files in reading order; `m` opens a menu of the two views with Tell it again. Generated files (lockfiles, built output, and what `.gitattributes` marks `linguist-generated`) are never sent to Claude. A change of more than 20 files or 1,500 changed lines is told by Sonnet, any other by Haiku (`"diff_story_model": "haiku"` or `"sonnet"` in the settings picks one).
-
-The first line of the screen is its header: its name, the repository and what the branch is compared with, and its version. Under it is a row of buttons, `←` and `→` first, back to where you were before a jump and forward again (`H` and `L`), then each pressing its keys in the file list, with Settings before Close, and at its right when the change was read and HEAD's commit then (`read 2:32 PM · a1b2c3d`), or, once a commit has moved the branch on since, "Out of date: now d4e5f6a · R reads it again". `m` in the file list, or a right click, opens a menu of the same.
-
-## Settings
-
-`M-m` (Alt-m), the Settings button, or "Settings" in the menu shows the diff's settings in its place: each option with its name, its key and whether it is on, the chosen one with its whole description and its default. `j` `k` or the arrows move, `Enter`, `Space` or a click on the chosen row turns it on or off, and `Esc`, `q` or `M-m` goes back to the diff.
-
-| Option | Key | Default |
-|---|---|---|
-| Diff told as a story | `diff_story` | on |
-| Diff side by side | `diff_side_by_side` | on |
-
-A change is kept in `~/.config/switchboard-diff/settings.json`, the diff's own file, apart from Switchboard's (`SWITCHBOARD_DIFF_SETTINGS` names another): only what differs from its default is written, the version before is kept as `settings.json.bak`, and a file that doesn't read as JSON is never written over. The diff follows a change at once. You can edit the file by hand too. In Switchboard the same options are rows of its own Settings, kept in its own file.
+Alone, it knows no pull request, tells its story through `claude -p` directly, keeps its own settings in `~/.config/switchboard-diff/settings.json` (`M-m` shows them; `SWITCHBOARD_DIFF_SETTINGS` names another file) and its files in `~/.cache/switchboard-diff` and `~/.local/state/switchboard-diff`, and leaves out what needs the workspace: `M-c`, the tab's plan note and the look for habits. It has no list of trusted directories either, so it reads any repository as your own code: to read a pull request from someone you don't know, open it in Switchboard (`wtpr`, then `M-d`), which reads it untrusted. The story is asked for as a change opens, so to send Claude nothing from the first run, write `{ "diff_story": false }` to that settings file before opening a repository.
 
 ## What it sends
 
-With Claude Code installed, the committed diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to tell the story, the uncommitted changes going too only in a diff opened on them alone with `--working`; when no story could be told, ordering the files sends their paths and line counts alone. To keep the diff on your computer, turn off "Diff told as a story" in its [settings](#settings). The story is asked for as a change opens, so to send Claude nothing from the first run, write them to `~/.config/switchboard-diff/settings.json` before opening a repository (comparing with a base it hasn't kept yet still fetches it from `origin`; `--base <ref>` or `--working` fetch nothing):
-
-```json
-{ "diff_story": false }
-```
-
-A `switchboard-diff` built from a clone before it had settings of its own read them from Switchboard's `~/.config/switchboard/settings.json`; it reads only its own file now, so write any of these you had set there into `~/.config/switchboard-diff/settings.json` before running it again, and `"diff_story": false` if you had turned off "Files in reading order" there, which kept it from asking Claude for an order.
-
-## Alone and in Switchboard
-
-It is the same program in both. Alone, it answers for the workspace itself:
-
-| | Alone | In Switchboard |
-|---|---|---|
-| Compared with | The branch it tracks when that is another branch than its own (one cut from a feature branch), else the repository's default branch on `origin`, fetched first (else `main` or `master`) | The base of the branch's pull request, then the same |
-| The story | Told by `claude -p` directly | The same, counted in the request audit, with the tab's plan note as context when you turn that on |
-| Settings | Its own settings view (`M-m`), kept in `~/.config/switchboard-diff/settings.json` | Mission control's Settings, under Diff; `M-m` is the workspace's |
-| The header and the Settings button | Its own | The workspace's tab header; no Settings button |
-| Its files | `~/.cache/switchboard-diff` and `~/.local/state/switchboard-diff` | Switchboard's own cache and state |
-| Copying | Through the terminal (OSC 52) | The desktop's clipboard too |
-| The mouse pointer (a hand over what a click presses, the text beam over text, as the workspace does) | Set by the diff, in Ghostty and kitty | Shown by the workspace over the diff's pane |
-| The pane beside it, a file opened below, a message in a box | Not there | The workspace's |
-| Someone else's pull request | Read as your own code | A worktree opened untrusted is read as one: binary files as text, and no Claude started in it |
-
-That last row matters: to read a pull request from someone you don't know, open it in Switchboard (`wtpr`, then `M-d`), not with `switchboard-diff` in its checkout.
+With "Diff told as a story" on, the committed diff and the commits' messages go to Claude (Haiku, or Sonnet for a large change, through `claude -p`) to tell the story, the uncommitted changes too only in a diff opened on them alone with `--working`, and the look for habits reads the repository's files from the worktree as they are on disk, uncommitted edits and generated files included, with Read, Grep and Glob alone and `.git`, `.env` files and what git ignores denied. With Settings' "Diff story reads the tab's plan" on (off by default), the tab's plan note goes to Haiku too. When no story could be told, ordering the files sends their paths and line counts alone. With Settings' "Diff story told ahead" on (the default), the workspace tells each tab's story as its branch gets a new commit and looks for its habits, sending the same without `M-d` being opened. Turn "Diff told as a story" off to keep the diff on your computer.
 
 ## How it is built
 
