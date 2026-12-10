@@ -21,7 +21,7 @@ A change of more than 20 files or 1,500 changed lines is told by Sonnet, any oth
 
 ## Using it
 
-In Switchboard, `M-d` opens the tab's branch against its pull request's base in the pane's place, on the Story view: the case beside an outline of its chapters. In the outline `j` and `k` move and `Enter` reads from there down one column; `]` and `[` go chapter to chapter, `Tab` between the outline and the column, and `Enter` on a change opens its menu (Go to its test, Show it in Diff, Copy its place). `m` switches between Story and Diff and holds Tell it again, `Esc` goes back one level, `H` and `L` back and forward over a jump, `R` reads the change again, `yS` copies the story as Markdown, and `q` closes it.
+In Switchboard, `M-d` opens the tab's branch against its pull request's base in the pane's place, in the view used last, the Story view the first time a story is told: the case beside an outline of its chapters. In the outline `j` and `k` move and `Enter` reads from there down one column; `]` and `[` go chapter to chapter, `Tab` between the outline and the column, and `Enter` on a change opens its menu (Go to its test, Show it in Diff, Copy its place). `m` opens a menu of the two views, Story and Diff, with Tell it again, `Esc` goes back one level, `H` and `L` back and forward over a jump, `R` reads the change again, `yS` copies the story as Markdown, and `q` closes it.
 
 [The diff](../../docs/guide.md#the-diff) in Switchboard's guide describes the rest, and [Keys in the diff](../../docs/guide.md#keys-in-the-diff) lists every key.
 
