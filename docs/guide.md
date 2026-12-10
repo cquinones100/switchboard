@@ -1533,7 +1533,7 @@ The ones marked "you" run only when you type them; Claude may also pick up the o
 
 | Skill | What it does | Started by |
 |---|---|---|
-| `/approve-pr` | Approves a PR: the one given (`/approve-pr [<pr>] [<review text>]`, a number, `#<number>` or its URL), else the tab's (`switchboard show @tab_pr`), else one of the PRs waiting on your review that you pick; shows its title, author, repository and checks and asks `[Y/n]` before `gh pr review --approve`, with the review text as its body only when given | you |
+| `/approve-pr` | Approves a PR: the one given (`/approve-pr [<pr>] [<review text>]`, a number, `#<number>` or its URL), else the tab's (`switchboard show @tab_pr`), else one of the PRs waiting on your review that you pick; shows its title, author, repository and checks and asks `[Y/n]` before approving the head it showed (`gh api` on the PR's reviews), with the review text as its body only when given | you |
 | `/behavior-map` | Keeps a behavior map of the work (test first only with Settings' `behavior_map_tdd` on or when asked for), which Claude follows for every change to code while Settings' `behavior_map` is on, one behavior at a time, recording each meaningful moment with `switchboard behavior-map event` and opening the map beside the pane ([The behavior map](#the-behavior-map)) | you or Claude |
 | `/ci-loop` | Watches the branch's PR checks in the background and fixes what fails, pushing each fix, until every check passes; stops and asks when a fix isn't the branch's to make | you |
 | `/clean-worktree` | Removes a worktree and its local branch once nothing in them would be lost (no uncommitted changes, every commit on GitHub), then prunes deleted remote branches | you |

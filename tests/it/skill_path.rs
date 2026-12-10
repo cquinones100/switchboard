@@ -1238,8 +1238,9 @@ fn approve_pr_asks_before_approving_and_only_you_start_it() {
         "`gh search prs --review-requested=@me --state=open",
         "[Y/n]",
         "its header `[always ask]`",
-        "`gh pr review <pr> --approve`",
-        "`--body-file <that file>`",
+        "-f event=APPROVE -f commit_id=<head>",
+        "when it fails or prints no head, say so and stop",
+        "`-F body=@<that file>`",
     ] {
         assert!(text.contains(said), "{said}");
     }
