@@ -4197,8 +4197,8 @@ impl App {
         match press {
             // In the Story view the change buttons step the chapters.
             Press::ChangeBefore | Press::ChangeAfter if self.on_story() => {
-                self.trail_jump();
-                self.chapter_step(if press == Press::ChangeAfter { 1 } else { -1 });
+                let step = if press == Press::ChangeAfter { 1 } else { -1 };
+                self.trail_jump_moved(|app| app.chapter_step(step));
                 self.read_if_reading();
             }
             Press::ChangeBefore => self.change_jump(1, false),

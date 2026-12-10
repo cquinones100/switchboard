@@ -127,18 +127,26 @@ impl App {
         } else {
             None
         };
+        // A change's lines on the side the cursor is in.
+        let lines = |c: &Placed| if new_side { c.new } else { c.old };
         // Whether the cursor is on a change: its file, and in a side its
-        // lines on that side (the old ones for a change only taking out).
+        // lines on that side.
         let holds = |c: &&Placed| {
             c.k == self.at
                 && line.is_none_or(|l| {
-                    let (start, count) = if new_side || c.new.1 > 0 {
-                        c.new
-                    } else {
-                        c.old
-                    };
+                    let (start, count) = lines(c);
                     l >= start && l < start + count.max(1)
                 })
+        };
+        // Off a change in a side, the chapter of the change before the
+        // cursor in its file.
+        let before_cursor = || {
+            let l = line?;
+            changes
+                .iter()
+                .filter(|c| c.k == self.at && lines(c).0 <= l)
+                .max_by_key(|c| lines(c).0)
+                .map(|c| c.chapter)
         };
         let landed = self
             .chapter_landed
@@ -146,7 +154,10 @@ impl App {
                 !in_side && k == self.at && changes.iter().any(|c| c.k == k && c.chapter == chapter)
             })
             .map(|(_, chapter)| chapter);
-        let here = landed.unwrap_or_else(|| changes.iter().find(holds).map_or(0, |c| c.chapter));
+        let here = landed
+            .or_else(|| changes.iter().find(holds).map(|c| c.chapter))
+            .or_else(before_cursor)
+            .unwrap_or(0);
         let first_of = |chapter: usize| changes.iter().find(|c| c.chapter == chapter);
         let to = if step > 0 {
             changes.iter().find(|c| c.chapter > here)
