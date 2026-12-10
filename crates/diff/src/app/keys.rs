@@ -142,15 +142,14 @@ impl App {
                     l >= start && l < start + count.max(1)
                 })
         };
-        // Off a change in a side, the chapter of the change before the
-        // cursor in its file, else of its file's first change.
+        let file = || changes.iter().filter(|c| c.k == self.at);
+        // Off a change, the chapter of the change before the cursor in its
+        // file.
         let before_cursor = || {
             let l = line?;
-            let file = changes.iter().filter(|c| c.k == self.at);
-            file.clone()
+            file()
                 .filter(|c| lines(c).0 <= l)
                 .max_by_key(|c| lines(c).0)
-                .or_else(|| file.min_by_key(|c| lines(c).0))
                 .map(|c| c.chapter)
         };
         let path = self.current().map(|e| e.path.clone());
@@ -168,12 +167,24 @@ impl App {
             .map(|(_, chapter, _)| chapter);
         let here = landed
             .or_else(|| changes.iter().find(holds).map(|c| c.chapter))
-            .or_else(before_cursor)
-            .unwrap_or(0);
+            .or_else(before_cursor);
+        // Above the file's first change, the cursor is just before it:
+        // ] goes to that change, [ to the chapter before its chapter.
+        let above = here
+            .is_none()
+            .then(|| file().min_by_key(|c| lines(c).0))
+            .flatten();
         let first_of = |chapter: usize| changes.iter().find(|c| c.chapter == chapter);
-        let to = if step > 0 {
+        let to = if let Some(next) = above.filter(|_| step > 0) {
+            Some(next)
+        } else if let Some(c) = above {
+            let before = changes.iter().rev().find(|b| b.chapter < c.chapter);
+            before.and_then(|b| first_of(b.chapter))
+        } else if step > 0 {
+            let here = here.unwrap_or(0);
             changes.iter().find(|c| c.chapter > here)
         } else {
+            let here = here.unwrap_or(0);
             let own = first_of(here).filter(|c| here > 0 && landed.is_none() && !holds(c));
             own.or_else(|| {
                 let before = changes.iter().rev().find(|c| c.chapter < here)?.chapter;
