@@ -203,7 +203,7 @@ fn losses(main: &Path, tree: &Path) -> Option<(Vec<Kept>, usize, usize, usize)> 
             }
             let here = tree.join(rel.trim_end_matches('/'));
             if rel.ends_with('/') {
-                for file in files_under(main, tree, &here) {
+                for file in files_under(main, tree, &here)? {
                     ignored += 1;
                     let inner = file.strip_prefix(tree).unwrap_or(&file).to_path_buf();
                     kept.push(Kept {
@@ -236,8 +236,10 @@ fn losses(main: &Path, tree: &Path) -> Option<(Vec<Kept>, usize, usize, usize)> 
 }
 
 /// Every file under `dir`, links not followed, but what the sweep takes
-/// as tool output or a cache (`disposable`), whose files are its own.
-fn files_under(main: &Path, tree: &Path, dir: &Path) -> Vec<PathBuf> {
+/// as tool output or a cache (`disposable`), whose files are its own;
+/// none when a repository of its own is anywhere inside, whose commits
+/// can't be counted as files.
+fn files_under(main: &Path, tree: &Path, dir: &Path) -> Option<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -250,6 +252,9 @@ fn files_under(main: &Path, tree: &Path, dir: &Path) -> Vec<PathBuf> {
             if disposable(main, tree, &rel) {
                 continue;
             }
+            if e.file_name() == ".git" {
+                return None;
+            }
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 stack.push(p);
             } else {
@@ -258,7 +263,7 @@ fn files_under(main: &Path, tree: &Path, dir: &Path) -> Vec<PathBuf> {
         }
     }
     out.sort();
-    out
+    Some(out)
 }
 
 fn head_of(tree: &Path) -> Option<String> {
@@ -493,6 +498,14 @@ mod tests {
         let (_dir, _main, tree) = setup();
         std::fs::create_dir_all(tree.join("nested")).unwrap();
         run(&tree.join("nested"), &["init", "-q"]);
+        assert!(read(&ask(std::slice::from_ref(&tree), &[])).is_none());
+    }
+
+    #[test]
+    fn a_repository_cloned_inside_an_ignored_folder_is_never_offered() {
+        let (_dir, _main, tree) = setup();
+        std::fs::create_dir_all(tree.join("deps.local/lib")).unwrap();
+        run(&tree.join("deps.local/lib"), &["init", "-q"]);
         assert!(read(&ask(std::slice::from_ref(&tree), &[])).is_none());
     }
 
