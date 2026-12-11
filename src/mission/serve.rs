@@ -431,6 +431,33 @@ impl Server {
         self.mission_prepare(client);
     }
 
+    /// Mission control, just opened on a view by `go_to_place`, put back as
+    /// the view was left (`Mission::take_up_left`): its filter, then the
+    /// chosen item, the pane with the keys and the pane beside's scroll.
+    /// Opened fresh, its filter let go, when the item is no longer listed.
+    pub(crate) fn mission_take_up(&mut self, client: ClientId, left: &crate::mux::trail::Left) {
+        let Some(m) = self.mission_mut(client) else {
+            return;
+        };
+        if m.picker || m.grid.is_some() {
+            return;
+        }
+        let filtered = left.filter.is_some();
+        if let Some(text) = &left.filter {
+            m.filter = Some(Filter::of(text, false));
+            self.mission_prepare(client);
+        }
+        let Some(m) = self.mission_mut(client) else {
+            return;
+        };
+        if m.take_up_left(left) {
+            self.mission_prepare(client);
+        } else if filtered {
+            m.filter = None;
+            self.mission_prepare(client);
+        }
+    }
+
     /// Closes mission control on a client, and whatever is open over it.
     pub fn mission_close(&mut self, client: ClientId) {
         let Some(c) = self.clients.get(&client) else {
@@ -864,7 +891,20 @@ impl Server {
         if let Some(id) = was
             && views.get(m.view.wrapping_sub(1)).map(|v| &v.id) != Some(&id)
         {
+            let before = m.view;
             m.view = views.iter().position(|v| v.id == id).map_or(0, |i| i + 1);
+            // The pane with the keys and the pane beside's scroll, kept by
+            // the view's place, move with it.
+            if let Some((view, _)) = m.pane.as_mut()
+                && *view == before
+            {
+                *view = m.view;
+            }
+            if let Some((view, _, _)) = m.side.as_mut()
+                && *view == before
+            {
+                *view = m.view;
+            }
         }
         if let Some(Focus::View(at)) = m.focus
             && at > 0
@@ -1562,6 +1602,13 @@ impl Server {
                 let walked = m.nav_held.take().is_some();
                 if let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) {
                     self.trail_view_is(&session, m.trail_view(), walked);
+                    // What the view has as the key comes, rather than as it
+                    // was last drawn.
+                    if let Some(left) = m.left_with()
+                        && let Some(s) = self.session_mut(&session)
+                    {
+                        s.trail.keep_left(&m.view_shown(), left);
+                    }
                 }
                 self.part_mut::<MissionState>().after_key =
                     Some(Box::new(move |server: &mut Server| {

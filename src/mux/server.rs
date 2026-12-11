@@ -1918,7 +1918,7 @@ impl Server {
         if opened == Opened::Front {
             s.last = Some(s.current);
             s.trail.visited_now(s.trail.here(s.current));
-            s.trail.view = None;
+            s.trail.set_view(None);
             s.current = tab;
             // As `select_tab_as`: a mission control still open puts its
             // view back on the trail over the new tab.
@@ -2293,13 +2293,13 @@ impl Server {
         }
         match place {
             Place::Tab(tab) => {
-                s.trail.view = None;
+                s.trail.set_view(None);
                 if self.mission_open(client) {
                     self.mission_close(client);
                 }
                 self.select_tab_as(session, tab, true);
             }
-            Place::View { view, over } => {
+            Place::View { view, over, left } => {
                 let over = if s.tabs.contains(&over) {
                     over
                 } else {
@@ -2307,7 +2307,7 @@ impl Server {
                 };
                 self.select_tab_as(session, over, true);
                 if let Some(s) = self.session_mut(session) {
-                    s.trail.view = Some(view.clone());
+                    s.trail.set_view(Some(view.clone()));
                 }
                 let how = if view == crate::mission::grid::TABS {
                     crate::mission::Opening::Tabs
@@ -2315,6 +2315,10 @@ impl Server {
                     crate::mission::Opening::View(view)
                 };
                 self.open_mission(client, how);
+                // Back where it was left, rather than fresh as by name.
+                if let Some(left) = left {
+                    self.mission_take_up(client, &left);
+                }
             }
         }
     }
@@ -2350,12 +2354,19 @@ impl Server {
             }
         }
         let now = mission.and_then(crate::mission::Mission::trail_view);
-        if c.trail_view == now {
-            return;
-        }
-        c.trail_view = now.clone();
+        let left = mission.and_then(|m| Some((m.view_shown(), m.left_with()?)));
         let session = c.session.clone();
-        self.trail_view_is(&session, now, walked);
+        if c.trail_view != now {
+            c.trail_view = now.clone();
+            self.trail_view_is(&session, now, walked);
+        }
+        // What the view on the screen has now, which its place carries once
+        // it is left.
+        if let Some((view, left)) = left
+            && let Some(s) = self.session_mut(&session)
+        {
+            s.trail.keep_left(&view, left);
+        }
     }
 
     /// A client's mission control just closed for a question that leads to
@@ -2402,7 +2413,7 @@ impl Server {
         }
         let left = s.trail.here(s.current);
         s.trail.visited_now(left);
-        s.trail.view = now;
+        s.trail.set_view(now);
         if walked {
             s.trail.since = None;
         }
@@ -2423,7 +2434,7 @@ impl Server {
             if !stepping {
                 s.trail.visited_now(s.trail.here(s.current));
             }
-            s.trail.view = None;
+            s.trail.set_view(None);
             s.current = tab;
             // A mission control still open on the session (a command chose
             // the tab under it) puts its view back on the trail, over this

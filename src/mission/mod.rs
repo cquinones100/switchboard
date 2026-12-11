@@ -42,6 +42,8 @@
 //! - `views`: a view's data and what the views share (the Work map's rows,
 //!   the Settings rows, the filter).
 //! - `pane_search`: M-j's picker finding tabs by what their panes show.
+//! - `left`: what a view was left with, which its place on the trail
+//!   brings back (M-Tab, M-{, M-}).
 //! - `keymap`: the Keys view, every key Switchboard binds (M-/).
 //! - `keys_view`: the Keys view as a board: the groups, the
 //!   keyboard as a heatmap of the week's presses, the chosen key, the
@@ -97,6 +99,7 @@ pub mod inbox_view;
 pub mod keymap;
 pub mod keys_view;
 pub mod landing_view;
+pub mod left;
 pub mod mission_view;
 pub mod nav;
 pub mod notifications_view;
@@ -578,9 +581,11 @@ pub struct Mission {
 /// Settings board's categories, the Slack board's sections), the list or board, and a pane beside it
 /// (a ticket's, a PR's, a Slack thread). `C-w h` and `C-w l` move the focus
 /// between them, and the focused one takes `j` and `k`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Pane {
     Panel,
+    #[default]
     List,
     Beside,
 }
