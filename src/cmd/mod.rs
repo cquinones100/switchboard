@@ -350,7 +350,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "view",
         run: crate::views::view_main,
-        about: "Page a Markdown file, drawn as the PR view draws one, or any file from a line (+N)",
+        about: "Page a Markdown file, drawn as the PR view draws one and followed as it changes, beside this pane with --beside, or any file from a line (+N)",
     },
     Command {
         name: "behavior-map",
