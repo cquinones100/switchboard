@@ -95,7 +95,7 @@ pub use mode::Mode;
 pub use pilot::Pilot;
 pub use serve::{
     AUTOLAND, CLAIMED, FAILED, HANDS_FREE, ISSUE, ITEM, LAND, LANDED_AT, LEFT, MERGED, NOTE,
-    NUDGED, OPENED, PUSHED, REFUSED, START_LIMIT, YOURS, landed_at, landed_something,
+    NUDGED, OPENED, PUSHED, REFUSED, START_LIMIT, YOURS, landed_at, landed_something, made_yours,
     marked_merged, said_by,
 };
 
