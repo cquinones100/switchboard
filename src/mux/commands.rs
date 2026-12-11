@@ -178,7 +178,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "new-tab",
-        "new-tab [-s session] [-c dir] [-n name] [-d] [-E] [-- command...]: prints the new tab's and pane's ids; -d leaves it in the background, -E puts it at the end of the tabs",
+        "new-tab [-s session] [-c dir] [-n name] [-d] [-E] [-- command...]: prints the new tab's and pane's ids; -n sets its @tab_name, -d leaves it in the background, -E puts it at the end of the tabs",
     ),
     (
         "split",
@@ -1110,7 +1110,7 @@ impl Server {
                 &session,
                 Some(dir),
                 command,
-                a.value('n').map(str::to_string),
+                None,
                 if a.has('d') {
                     Opened::Background
                 } else {
@@ -1118,6 +1118,14 @@ impl Server {
                 },
             )
             .map_err(|e| format!("{e:#}"))?;
+        // Its `@tab_name`, not the fixed name `rename-tab` gives, so `/wt`
+        // and `/shape` replace it with the work's own as they do any other.
+        if let Some(name) = a.value('n')
+            && let Some(t) = self.tabs.get_mut(&tab)
+        {
+            t.opts.insert("@tab_name".into(), name.to_string());
+            self.dirty_tab(tab);
+        }
         if a.has('E') {
             self.tab_to_end(tab);
         }

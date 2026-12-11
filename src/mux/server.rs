@@ -330,12 +330,16 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// Its own name, as `tab_own_name` reads it (its `@tab_name`, else the
+    /// one `rename-tab` gave), else its directory's.
     pub fn display_name(&self) -> &str {
-        if self.name.is_empty() {
-            &self.auto_name
-        } else {
-            &self.name
-        }
+        [
+            self.opts.get("@tab_name").map(String::as_str).unwrap_or(""),
+            &self.name,
+        ]
+        .into_iter()
+        .find(|n| !n.is_empty())
+        .unwrap_or(&self.auto_name)
     }
 }
 

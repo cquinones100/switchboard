@@ -2516,6 +2516,8 @@ switchboard list                         sessions, tabs and panes, as JSON;
                                          group's rank, its place in it)
 switchboard new-tab [-s session] [-c dir] [-n name] [-d] [-E] [-- command...]
                                          prints the new tab's and pane's ids;
+                                         -n sets its @tab_name, which /wt and
+                                         /shape replace with the work's name,
                                          -d leaves the current tab in front,
                                          -E puts the tab at the end
 switchboard split [-t pane] [-L|-R|-U|-D] [-c dir] [-p percent] [-d] [-- command...]
