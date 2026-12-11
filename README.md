@@ -101,6 +101,7 @@ sh install.sh --notes)
 | `M-s` | Into the sidebar and back out |
 | `M-S` | Turn the sidebar off in every tab, or back on |
 | `M-c` | Into the pane running the tab's agent; from the diff, with what its cursor is on pasted into Claude's prompt |
+| `C-M-u` `C-M-d` | Scroll Claude's conversation back or forward a page |
 | `M-C` | Talk to the coordinator, a Claude of its own outside the tabs (Settings' Coordinator) |
 | `M-Left` `M-Down` `M-Up` `M-Right` | To the pane on that side |
 | `M-H` `M-J` `M-K` `M-L` | Split the pane to that side |

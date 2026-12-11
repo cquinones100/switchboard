@@ -3049,6 +3049,45 @@ impl Server {
         });
     }
 
+    /// The Claude that C-M-u and C-M-d page for a client: the
+    /// coordinator's while it has the keys, else the pane in front when the
+    /// sidebar reads it as running Claude (`agent::sessions`), never while
+    /// the sidebar has the keys.
+    fn claude_to_page(&self, id: ClientId) -> Option<PaneId> {
+        let session = &self.clients.get(&id)?.session;
+        if self.sidebar_focused(session) {
+            return None;
+        }
+        #[cfg(feature = "coordinator")]
+        {
+            let coordinator = self.part::<crate::coordinator::Coordinator>();
+            if coordinator.focused(id) {
+                return coordinator.pane;
+            }
+        }
+        self.current_pane(id).filter(|p| {
+            self.part::<Sidebar>()
+                .panes
+                .get(p)
+                .is_some_and(|r| r.claude)
+        })
+    }
+
+    /// PageUp or PageDown for `ClaudePageUp` or `ClaudePageDown`, encoded
+    /// as the Claude `claude_to_page` finds asked for keys.
+    fn page_claude(&mut self, id: ClientId, action: &Action) {
+        let code = match action {
+            Action::ClaudePageUp => KeyCode::PageUp,
+            _ => KeyCode::PageDown,
+        };
+        let Some(slot) = self.claude_to_page(id).and_then(|p| self.panes.get_mut(&p)) else {
+            self.say(Some(id), "The pane in front doesn't run Claude.");
+            return;
+        };
+        let bytes = input::encode_key(&Key::plain(code), &slot.pane.modes());
+        let _ = slot.pane.write(&bytes);
+    }
+
     /// The current pane of a client's session.
     pub fn current_pane(&self, id: ClientId) -> Option<PaneId> {
         let c = self.clients.get(&id)?;
@@ -3393,6 +3432,12 @@ impl Server {
                     .get(&id)
                     .is_some_and(|c| s.sidebar_focused(&c.session))
         };
+        // C-M-u and C-M-d page a Claude's conversation; anywhere else they
+        // are the program's in front, the coordinator's or the sidebar's.
+        let page_key_for_a_pane = |s: &Self, action: &Action| {
+            matches!(action, Action::ClaudePageUp | Action::ClaudePageDown)
+                && s.claude_to_page(id).is_none()
+        };
         // A resize key pressed with the sidebar's keys moves its edge.
         if fate == crate::extras::KeyFate::Bindings
             && let Some(action) = self.bindings.root.get(&key).cloned()
@@ -3405,12 +3450,18 @@ impl Server {
         if fate == crate::extras::KeyFate::Bindings
             && let Some(action) = self.bindings.root.get(&key).cloned()
             && !menu_key_for_a_pane(self, &action)
+            && !page_key_for_a_pane(self, &action)
         {
             // C-w, pressed all the time in shells and editors, isn't one of
             // the habits' keys, as tmux.conf counted it nowhere.
             if action != Action::part(crate::extras::commands::PANE_NAV) {
                 self.part_mut::<crate::usage::Usage>()
                     .count_key(&key.notation());
+            }
+            // Paged where the keys are, the coordinator keeping them.
+            if matches!(action, Action::ClaudePageUp | Action::ClaudePageDown) {
+                self.page_claude(id, &action);
+                return;
             }
             #[cfg(feature = "coordinator")]
             self.with(|c: &mut crate::coordinator::Coordinator, ctx| c.action(ctx, id, &action));
@@ -3668,6 +3719,7 @@ impl Server {
             Action::NextIdle => self.next_idle(id),
             Action::FocusClaude => self.focus_claude(current_tab),
             Action::CopyReply => self.copy_reply(id, current_tab),
+            Action::ClaudePageUp | Action::ClaudePageDown => self.page_claude(id, &action),
             Action::History => {
                 self.with(|h: &mut crate::history::Histories, ctx| h.open_history(ctx, id))
             }

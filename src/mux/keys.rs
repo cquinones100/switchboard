@@ -82,6 +82,12 @@ pub enum Action {
     FocusClaude,
     /// The latest reply of this tab's Claude, copied (M-y).
     CopyReply,
+    /// A page back or forward through the conversation of the Claude in
+    /// front, sent to it as PageUp or PageDown, since its fullscreen view
+    /// keeps no history for copy mode (C-M-u, C-M-d); in any other pane the
+    /// key goes on to the pane's program.
+    ClaudePageUp,
+    ClaudePageDown,
     /// The tab's history: a timeline of its Claude session under its
     /// screen as it was at the moment chosen (M-h, src/history).
     History,
@@ -212,7 +218,8 @@ impl Action {
     /// `prev-tab`, `next-tab`, `last-tab`, `select-tab-3`, `new-tab`,
     /// `split-right`, `close-pane`, `zoom`, `resize-left-5`, `detach`,
     /// `copy-mode`, `send-prefix`, `list-keys`, `next-needs-you`,
-    /// `next-idle`, `focus-claude`, `copy-reply`, `toggle-pin`, `palette`,
+    /// `next-idle`, `focus-claude`, `copy-reply`, `claude-page-up`,
+    /// `claude-page-down`, `toggle-pin`, `palette`,
     /// `choose-picture`,
     /// `reset-tips`, `toggle-theme`, `focus-sidebar`, `toggle-sidebar`,
     /// `new-claude-tab`,
@@ -255,6 +262,8 @@ impl Action {
             "next-idle" => Action::NextIdle,
             "focus-claude" => Action::FocusClaude,
             "copy-reply" => Action::CopyReply,
+            "claude-page-up" => Action::ClaudePageUp,
+            "claude-page-down" => Action::ClaudePageDown,
             "history" => Action::History,
             "toggle-pin" => Action::TogglePin,
             "palette" => Action::Palette,
@@ -343,6 +352,8 @@ impl Action {
             Action::NextIdle => "next-idle".into(),
             Action::FocusClaude => "focus-claude".into(),
             Action::CopyReply => "copy-reply".into(),
+            Action::ClaudePageUp => "claude-page-up".into(),
+            Action::ClaudePageDown => "claude-page-down".into(),
             Action::History => "history".into(),
             Action::TogglePin => "toggle-pin".into(),
             Action::Palette => "palette".into(),
@@ -434,6 +445,12 @@ impl Action {
                 "Jump to the pane running Claude in this tab, pasting what the diff's cursor is on while the diff is in front".into()
             }
             Action::CopyReply => "Copy the latest reply of this tab's Claude".into(),
+            Action::ClaudePageUp => {
+                "Scroll Claude's conversation back a page, in a pane running Claude (elsewhere the key goes on to the pane)".into()
+            }
+            Action::ClaudePageDown => {
+                "Scroll Claude's conversation forward a page, in a pane running Claude (elsewhere the key goes on to the pane)".into()
+            }
             Action::History => {
                 "Show this tab's history: its Claude session on a timeline, and the screen as it was"
                     .into()
@@ -570,6 +587,9 @@ impl Action {
             }
             Action::CopyReply => {
                 "The last message Claude wrote text in, from its session's transcript, onto the clipboard; a box says how many lines, or that there is no reply yet.".into()
+            }
+            Action::ClaudePageUp | Action::ClaudePageDown => {
+                "Claude Code's fullscreen view keeps no history for copy mode, so this sends it PageUp or PageDown, as fn+↑ and fn+↓ do, which scroll its conversation itself. In a pane not running Claude the key goes on to the pane's program unchanged, and C-u and C-d stay the prompt's in Claude's Vim mode.".into()
             }
             Action::History => {
                 "A timeline under the screen of the session's state, your turns, commits, review rounds and context; h/l move through time and the screen shows the pane as it was, [ ] go by turns, c to a commit, w to a wait, Esc back to now.".into()
@@ -724,6 +744,7 @@ impl Action {
                 &["claude", "tabs", "navigate"]
             }
             Action::CopyReply => &["claude", "copy"],
+            Action::ClaudePageUp | Action::ClaudePageDown => &["claude", "panes", "scroll"],
             Action::History => &["claude", "tabs", "history"],
             Action::TogglePin => &["tabs", "pin"],
             Action::Palette => &["palette"],
@@ -930,6 +951,8 @@ impl Default for Bindings {
         #[cfg(feature = "coordinator")]
         bind("M-C", Coordinator);
         bind("M-y", CopyReply);
+        bind("C-M-u", ClaudePageUp);
+        bind("C-M-d", ClaudePageDown);
         bind("M-h", History);
         bind("M-f", TogglePin);
         bind("M-p", Palette);
@@ -1084,6 +1107,22 @@ impl Bindings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn c_m_u_and_c_m_d_page_claude_s_conversation_and_keys_json_can_unbind_them() {
+        let mut b = Bindings::default();
+        assert_eq!(b.root.get(&key("C-M-u")), Some(&Action::ClaudePageUp));
+        assert_eq!(b.root.get(&key("C-M-d")), Some(&Action::ClaudePageDown));
+        for a in [Action::ClaudePageUp, Action::ClaudePageDown] {
+            assert_eq!(Action::parse(&a.name()), Some(a.clone()));
+            assert!(a.tags().contains(&"claude"), "{a:?}");
+        }
+        assert!(
+            b.apply(&serde_json::json!({"root": {"C-M-u": null}}))
+                .is_empty()
+        );
+        assert_eq!(b.root.get(&key("C-M-u")), None);
+    }
 
     #[test]
     fn m_esc_is_free_so_it_reaches_the_tab_or_closes_the_restarts_steps() {
