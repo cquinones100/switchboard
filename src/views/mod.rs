@@ -403,11 +403,11 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             TICKET_VIEW_OPEN,
             "Open it in Linear or on GitHub",
-            "The ticket view in front opens its ticket's page (a GitHub issue's, a Linear ticket's or project's), as its menu's entry does, in the Chrome profile browser.json gives the site. Listed first in M-p while the ticket view is in front.",
+            "The ticket view in front opens its ticket's page (a GitHub issue's, a Linear ticket's or project's), as o does, in the Chrome profile browser.json gives the site. Listed first in M-p while the ticket view is in front.",
             &["linear", "github", "ticket", "browser"],
             None,
         )
-        .in_front(TICKET_VIEW, None)
+        .in_front(TICKET_VIEW, Some("o"))
         .palette(
             CLEAR_IMAGE_CACHE,
             "Clear the PR and ticket image cache: the pictures, stylesheet and pages the image views keep",

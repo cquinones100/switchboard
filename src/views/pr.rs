@@ -575,6 +575,7 @@ pub fn board(pr: &Value, now: jiff::Timestamp) -> Board {
         .to_vec(),
         actions: actions(str_at(pr, "/url"), verdict.as_ref()),
         title: format!("PR #{number}"),
+        page: None,
     }
 }
 
@@ -713,6 +714,7 @@ pub fn branch_board(copy: &Value) -> Board {
         .to_vec(),
         actions,
         title: branch.into(),
+        page: None,
     }
 }
 

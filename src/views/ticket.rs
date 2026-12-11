@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::board::{self, Board, Comment, Do, Part, Piece, Reply};
+use super::board::{self, Board, Comment, Part, Piece, Reply};
 use super::follow;
 use super::pager::{self, Content};
 use crate::integrations::linear;
@@ -364,14 +364,9 @@ pub fn board(issue: &Value, now: jiff::Timestamp) -> Board {
         ]
         .map(|(k, w)| (k.to_string(), w.to_string()))
         .to_vec(),
-        // Its page, which M-p's "Ticket: Open it in Linear or on GitHub"
-        // opens too (`Pager::offered`).
-        actions: name_at(issue, "/url")
-            .filter(|u| !u.is_empty())
-            .map(|url| ("Open it in Linear".to_string(), Do::Open(url)))
-            .into_iter()
-            .collect(),
-        title: name_at(issue, "/identifier").unwrap_or_default(),
+        actions: Vec::new(),
+        title: String::new(),
+        page: name_at(issue, "/url").filter(|u| !u.is_empty()),
     }
 }
 
@@ -426,6 +421,19 @@ pub fn main_at(id: Option<String>, url: Option<String>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn its_page_opens_on_o_and_from_m_p_with_m_left_to_vim() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut view = pager::Pager::new(content(&issue()), 120, 30).following(None);
+        assert_eq!(view.offered(), [pager::OFFER_AGAIN, pager::OFFER_OPEN]);
+        let page = pager::Act::Open("https://linear.app/x/issue/AB-1".into());
+        assert_eq!(view.run_offered(pager::OFFER_OPEN), Some(page.clone()));
+        let o = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE);
+        assert_eq!(view.key(o), page);
+        view.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        assert!(!view.menu_open(), "m stays Vim's mark");
+    }
 
     fn issue() -> Value {
         json!({

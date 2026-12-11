@@ -20,7 +20,7 @@ impl Pager {
             names.push(OFFER_AGAIN.to_string());
         }
         let actions = self.menu_of().map_or(&[][..], |(_, actions)| actions);
-        if self.url.is_some() || actions.iter().any(|(_, d)| matches!(d, board::Do::Open(_))) {
+        if self.page().is_some() || actions.iter().any(|(_, d)| matches!(d, board::Do::Open(_))) {
             names.push(OFFER_OPEN.to_string());
         }
         for (_, does) in actions {
@@ -31,6 +31,15 @@ impl Pager {
             }
         }
         names
+    }
+
+    /// The page `o` opens: the view's own (the link reader's), else the
+    /// board's (a ticket's in Linear, an issue's on GitHub).
+    pub(super) fn page(&self) -> Option<String> {
+        self.url.clone().or_else(|| match &self.content {
+            super::Content::Board(b) => b.page.clone(),
+            _ => None,
+        })
     }
 
     /// One of `offered` run as its key or its menu's entry would: `None`
@@ -47,7 +56,7 @@ impl Pager {
         });
         Some(match name {
             OFFER_AGAIN => self.read_again(),
-            OFFER_OPEN => Act::Open(open.or_else(|| self.url.clone())?),
+            OFFER_OPEN => Act::Open(open.or_else(|| self.page())?),
             press => Act::Press(press.to_string()),
         })
     }

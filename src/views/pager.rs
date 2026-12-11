@@ -1267,8 +1267,8 @@ impl Pager {
                 self.unfold_for_search();
                 self.find(self.place(), false)
             }
-            KeyCode::Char('o') => match &self.url {
-                Some(url) => Act::Open(url.clone()),
+            KeyCode::Char('o') => match self.page() {
+                Some(url) => Act::Open(url),
                 None => Act::Same,
             },
             KeyCode::Char('r') if self.follows => self.read_again(),
@@ -1489,8 +1489,8 @@ impl Pager {
                     return Some(self.open_menu(None));
                 }
                 KeyCode::Char('o') if !ctrl => {
-                    return Some(match &self.url {
-                        Some(url) => Act::Open(url.clone()),
+                    return Some(match self.page() {
+                        Some(url) => Act::Open(url),
                         None => Act::Same,
                     });
                 }

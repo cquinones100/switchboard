@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-use super::board::{Board, Do, Part, Piece};
+use super::board::{Board, Part, Piece};
 use super::follow;
 use super::pager::{self, Content};
 use crate::integrations::linear;
@@ -139,14 +139,9 @@ pub fn board(project: &Value) -> Board {
         ]
         .map(|(k, w)| (k.to_string(), w.to_string()))
         .to_vec(),
-        // Its page, which M-p's "Ticket: Open it in Linear or on GitHub"
-        // opens too (`Pager::offered`).
-        actions: Some(text(project, "/url"))
-            .filter(|u| !u.is_empty())
-            .map(|url| ("Open it in Linear".to_string(), Do::Open(url)))
-            .into_iter()
-            .collect(),
-        title: text(project, "/name"),
+        actions: Vec::new(),
+        title: String::new(),
+        page: Some(text(project, "/url")).filter(|u| !u.is_empty()),
     }
 }
 
