@@ -8,6 +8,7 @@ allowed-tools:
   - Bash(switchboard tickets)
   - Bash(switchboard tabs)
   - Bash(switchboard show *)
+  - Bash(switchboard view --beside *)
   - Bash(gh issue view *)
   - mcp__claude_ai_Linear__get_issue
   - mcp__claude_ai_Linear__list_issues
