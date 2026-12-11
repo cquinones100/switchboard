@@ -153,6 +153,8 @@ pub struct Found {
     /// search everything's preview; only through your own token.
     pub before: Vec<String>,
     pub after: Vec<String>,
+    /// The names of the files it shares; only through your own token.
+    pub files: Vec<String>,
 }
 
 static HEADER: LazyLock<Regex> =
@@ -412,6 +414,9 @@ pub fn sort_look(
         let links = linked(&m.text);
         if !links.is_empty() {
             item["links"] = json!(links);
+        }
+        if !m.files.is_empty() {
+            item["files"] = json!(m.files);
         }
         if let Some(t) = reply {
             item["thread"] = json!(t);

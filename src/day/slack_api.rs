@@ -529,8 +529,27 @@ pub async fn found_of_event(
         link: permalink(&who.url, channel, ts, thread.as_deref()),
         thread,
         text: labeled(client, text("text").trim(), source).await?,
+        files: file_names(event),
         ..Found::default()
     }))
+}
+
+/// The names of the files a message shares (its `files`), a file with no
+/// name going by its title.
+fn file_names(m: &Value) -> Vec<String> {
+    m.get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            ["name", "title"]
+                .iter()
+                .filter_map(|k| f.get(k).and_then(Value::as_str))
+                .map(str::trim)
+                .find(|n| !n.is_empty())
+                .map(str::to_string)
+        })
+        .collect()
 }
 
 /// A message's thread, from its permalink's `thread_ts`.
@@ -695,6 +714,7 @@ async fn found_of(
         text: labeled(client, text("/text").trim(), source).await?,
         before,
         after,
+        files: file_names(m),
     }))
 }
 
@@ -1254,6 +1274,98 @@ mod tests {
             .filter(|r| r.path() == "/api/users.info")
             .count();
         assert_eq!(asked, 2);
+    }
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn a_message_that_only_shares_a_file_shows_its_file() {
+        use crate::fake_http::{Fake, Reply, Service};
+        let fake = Fake::start(
+            Service::Slack {
+                token: "xoxp-test".into(),
+            },
+            |request| {
+                let body = match request.path().trim_start_matches("/api/") {
+                    "users.info" => {
+                        json!({ "ok": true, "user": { "name": "dee", "real_name": "Dee" } })
+                    }
+                    "search.messages" => json!({ "ok": true, "messages": {
+                        "paging": { "pages": 1 },
+                        "matches": [
+                            { "channel": { "id": "DDEE", "is_im": true, "name": "UDEE" },
+                              "user": "UDEE", "ts": "1793282136.000100", "text": "",
+                              "files": [{ "id": "F1", "name": "report.pdf" }],
+                              "permalink": "https://x.slack.com/archives/DDEE/p1793282136000100" },
+                            { "channel": { "id": "DDEE", "is_im": true, "name": "UDEE" },
+                              "user": "UDEE", "ts": "1793282137.000100", "text": "the numbers",
+                              "files": [{ "id": "F2", "name": "q3.csv" }],
+                              "permalink": "https://x.slack.com/archives/DDEE/p1793282137000100" },
+                        ] } }),
+                    _ => return None,
+                };
+                Some(Reply::json(200, body))
+            },
+        );
+        let client = Client::new(format!("{}/api/", fake.url), "xoxp-test".into());
+        let who = slack_user::SignIn {
+            url: "https://x.slack.com/".into(),
+            user: "U0ME".into(),
+            ..Default::default()
+        };
+        let event = json!({
+            "type": "message", "subtype": "file_share", "channel": "DDEE",
+            "channel_type": "im", "user": "UDEE", "ts": "1793282138.000100", "text": "",
+            "files": [{ "id": "F3", "name": "shot.png" }],
+        });
+        let found = util::block_on(async {
+            let mut found = search(
+                &client,
+                "x",
+                "U0ME",
+                How {
+                    count: 10,
+                    pages: 1,
+                    back_to: None,
+                    context: false,
+                },
+                "test",
+            )
+            .await
+            .unwrap();
+            found.extend(found_of_event(&client, &event, &who, "test").await.unwrap());
+            found
+        });
+        assert_eq!(found[0].files, ["report.pdf"]);
+        assert_eq!(found[2].files, ["shot.png"], "a file_share event's");
+        // Saved as a look saves them, then listed by the view.
+        let (items, _) = super::super::slack_look::sort_look(&found, "U0ME", &mut Vec::new(), &[]);
+        let state = std::env::temp_dir().join(format!(
+            "sb-slack-files-{}-{}",
+            std::process::id(),
+            util::now_ms()
+        ));
+        std::fs::create_dir_all(&state).unwrap();
+        let now = 1_793_282_200_000;
+        super::super::slack::save(&state, &json!({ "items": items }), now).unwrap();
+        let view = super::super::slack::slack_view(&super::super::slack::Look {
+            state: &state,
+            background: true,
+            looping: false,
+            down: None,
+            threads: &Default::default(),
+            now,
+            yours: Default::default(),
+        });
+        let lines: Vec<Vec<String>> = view.items.iter().map(|i| i.lines.clone()).collect();
+        assert_eq!(
+            lines,
+            [
+                vec!["📎 shot.png".to_string()],
+                vec!["the numbers".to_string(), "📎 q3.csv".to_string()],
+                vec!["📎 report.pdf".to_string()],
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[cfg(feature = "net")]
