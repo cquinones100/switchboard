@@ -12,15 +12,17 @@
 //! conversations you are in, a page (`SEARCH_PAGE`) to a call, at most
 //! `MAX_PAGES`. Each result is sorted into what the view shows, as
 //! /slack-updates sorts them: a DM or group DM ("dm"), one that mentions you
-//! ("mention"), a reply by someone else in a thread you started ("thread"),
+//! ("mention", by `<@you>` or, while Settings' `slack_name_mentions` is on,
+//! by one of your names as a whole word: `mention_names`), a reply by someone else in a thread you started ("thread"),
 //! or anything in the channels listed in
 //! `~/.config/switchboard/slack-updates.json` ("channel"); and what you wrote
 //! yourself ("replied", which tells the view that what came before it in
 //! that DM or thread was read). The rest is dropped. What it found is saved
 //! as the skill's save does (`slack::save`).
 //!
-//! Your member ID and the threads you started in the last day are kept in
-//! `slack-look.json` in the state directory. The connector answers in text,
+//! Your member ID, your names as `users.info` gives them (read once a
+//! sign-in through your token) and the threads you started in the last day
+//! are kept in `slack-look.json` in the state directory. The connector answers in text,
 //! which `results_from` parses, so a change to its layout belongs there.
 
 use std::sync::LazyLock;
@@ -30,6 +32,7 @@ use serde_json::{Value, json};
 
 use super::slack_user::{self, Client};
 use super::{Connector, Dirs, slack, slack_api};
+use crate::settings::{self, Key};
 use crate::util;
 
 /// How often the look runs when Settings' `slack_look_every` can't be
@@ -358,6 +361,7 @@ pub fn sort_look(
     me: &str,
     mine: &mut Vec<String>,
     channels: &[String],
+    names: &[String],
 ) -> (Vec<Value>, Vec<Value>) {
     static DM_NAME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^(DM|Group DM|Multi-party DM)\b").unwrap());
@@ -382,7 +386,7 @@ pub fn sort_look(
             || (!m.r#where.starts_with('#') && m.channel.starts_with(['D', 'G']));
         let kind = if dm {
             "dm"
-        } else if m.text.contains(&format!("<@{me}")) {
+        } else if m.text.contains(&format!("<@{me}")) || names_mention(&m.text, names) {
             "mention"
         } else if reply.is_some_and(|t| mine.iter().any(|x| x == t)) {
             "thread"
@@ -429,6 +433,67 @@ pub fn sort_look(
     (items, replied)
 }
 
+/// Whether `text` names one of `names` as a whole word, ignoring case:
+/// "for you Ada" names Ada, "Adaline" doesn't.
+pub fn names_mention(text: &str, names: &[String]) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+    let any = names
+        .iter()
+        .map(|n| regex::escape(n))
+        .collect::<Vec<_>>()
+        .join("|");
+    Regex::new(&format!(r"(?i)(?:^|[^\w])(?:{any})(?:[^\w]|$)"))
+        .is_ok_and(|named| named.is_match(text))
+}
+
+/// The names a message may call you by to mention you: yours as
+/// `users.info` gave them for `me` (kept in `slack-look.json`) and the
+/// `names` `~/.config/switchboard/slack-updates.json` lists, each of two
+/// letters or more; none while `on` (Settings' `slack_name_mentions`) is
+/// off.
+fn mention_names(
+    dirs: &Dirs,
+    state: &serde_json::Map<String, Value>,
+    me: &str,
+    on: bool,
+) -> Vec<String> {
+    if !on {
+        return Vec::new();
+    }
+    let strings = |v: Option<&Value>| -> Vec<String> {
+        v.and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let kept_for_me = state.get("names_of").and_then(Value::as_str) == Some(me);
+    let mut names = if kept_for_me {
+        strings(state.get("names"))
+    } else {
+        Vec::new()
+    };
+    names.extend(strings(
+        util::read_json(dirs.config.join("slack-updates.json"))
+            .as_ref()
+            .and_then(|v| v.get("names")),
+    ));
+    let mut seen = Vec::new();
+    names.retain(|n| {
+        let lower = n.to_lowercase();
+        let keep = n.chars().count() >= 2 && !seen.contains(&lower);
+        seen.push(lower);
+        keep
+    });
+    names
+}
+
 /// Looks at Slack once and saves what it found; gives a line for the log.
 /// `token` is `slack_api::client`'s answer: with one, the search goes
 /// through your own token, and through the connector when that fails.
@@ -458,6 +523,17 @@ pub async fn look_slack(
                 .filter(|u| slack::is_channel(u));
             match me {
                 Some(me) => {
+                    let kept_for_me =
+                        state.get("names_of").and_then(Value::as_str) == Some(me.as_str());
+                    if !kept_for_me && settings::is_on(Key::SLACK_NAME_MENTIONS) {
+                        // Asked again on the next look when Slack doesn't say.
+                        if let Ok(names) =
+                            slack_api::own_names(&client, &me, "Slack view: your names").await
+                        {
+                            state.insert("names".into(), json!(names));
+                            state.insert("names_of".into(), json!(me));
+                        }
+                    }
                     let found = token_search(&client, &me, since, mine_since).await;
                     match found {
                         Ok(found) => {
@@ -520,7 +596,8 @@ pub async fn look_slack(
         .into_iter()
         .filter(|m| m.user == me || m.ts.parse::<f64>().unwrap_or(0.0) >= since as f64)
         .collect();
-    let (items, replied) = sort_look(&wanted, &me, &mut mine, &channels);
+    let names = mention_names(dirs, &state, &me, settings::is_on(Key::SLACK_NAME_MENTIONS));
+    let (items, replied) = sort_look(&wanted, &me, &mut mine, &channels, &names);
     let (n_items, n_replied) = (items.len(), replied.len());
     {
         let _saving = slack::saving();
@@ -585,17 +662,15 @@ fn keep_mine(
 pub fn would_show(dirs: &Dirs, me: &str, event: &Value, now: i64) -> bool {
     let text = |k: &str| event.get(k).and_then(Value::as_str).unwrap_or("");
     let (ts, thread) = (text("ts"), text("thread_ts"));
+    let state = || util::read_json_object(dirs.state.join("slack-look.json"));
+    let on = settings::is_on(Key::SLACK_NAME_MENTIONS);
     text("user") == me
         || matches!(text("channel_type"), "im" | "mpim")
         || text("text").contains(&format!("<@{me}"))
+        || names_mention(text("text"), &mention_names(dirs, &state(), me, on))
         || (!thread.is_empty()
             && thread != ts
-            && kept_mine(
-                &util::read_json_object(dirs.state.join("slack-look.json")),
-                now,
-            )
-            .iter()
-            .any(|t| t == thread))
+            && kept_mine(&state(), now).iter().any(|t| t == thread))
         || chosen_channels(dirs).iter().any(|c| c == text("channel"))
 }
 
@@ -609,7 +684,8 @@ pub fn take_live(dirs: &Dirs, me: &str, found: Found, now: i64) -> std::io::Resu
     let state = util::read_json_object(&file);
     let mut mine = kept_mine(&state, now);
     let before = mine.len();
-    let (items, replied) = sort_look(&[found], me, &mut mine, &chosen_channels(dirs));
+    let names = mention_names(dirs, &state, me, settings::is_on(Key::SLACK_NAME_MENTIONS));
+    let (items, replied) = sort_look(&[found], me, &mut mine, &chosen_channels(dirs), &names);
     if items.is_empty() && replied.is_empty() {
         return Ok(0);
     }
@@ -845,13 +921,13 @@ mod tests {
             text: "chatter".into(),
             ..Default::default()
         };
-        let (items, _) = sort_look(std::slice::from_ref(&m), "U1", &mut Vec::new(), &[]);
+        let (items, _) = sort_look(std::slice::from_ref(&m), "U1", &mut Vec::new(), &[], &[]);
         assert!(items.is_empty(), "{items:?}");
         let dm = Found {
             r#where: "Group DM".into(),
             ..m
         };
-        let (items, _) = sort_look(&[dm], "U1", &mut Vec::new(), &[]);
+        let (items, _) = sort_look(&[dm], "U1", &mut Vec::new(), &[], &[]);
         assert_eq!(items[0]["kind"], "dm");
     }
 
@@ -866,7 +942,7 @@ mod tests {
             text: "see <https://docs.example/spec?a=1&amp;b=2|the spec> and https://x.example, <https://w.example/Foo_(bar)|[RFC] auth>".into(),
             ..Default::default()
         };
-        let (items, _) = sort_look(&[dm], "U1", &mut Vec::new(), &[]);
+        let (items, _) = sort_look(&[dm], "U1", &mut Vec::new(), &[], &[]);
         assert_eq!(
             items[0]["text"],
             "see the spec and https://x.example, [RFC] auth"
@@ -901,5 +977,119 @@ mod tests {
             page_of(r#"{"results":"hits","pagination_info":"Use cursor `abc=` for more"}"#);
         assert_eq!((text.as_str(), cursor.as_deref()), ("hits", Some("abc=")));
         assert_eq!(page_of("plain").0, "plain");
+    }
+
+    fn naming(text: &str, user: &str) -> Found {
+        Found {
+            channel: "CQUIET".into(),
+            r#where: "#quiet".into(),
+            user: user.into(),
+            from: "Bo".into(),
+            ts: "1.0".into(),
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    fn kind_of(m: Found, names: &[String]) -> Option<String> {
+        let (items, _) = sort_look(&[m], "U1", &mut Vec::new(), &[], names);
+        items
+            .first()
+            .map(|i| i["kind"].as_str().unwrap().to_string())
+    }
+
+    fn names_dirs(
+        name: &str,
+        config: Value,
+        state: Value,
+    ) -> (Dirs, serde_json::Map<String, Value>) {
+        let root = std::env::temp_dir().join(format!(
+            "sb-slack-names-{name}-{}-{}",
+            std::process::id(),
+            util::now_ms()
+        ));
+        let dirs = Dirs {
+            state: root.join("state"),
+            notes: root.join("notes"),
+            config: root.join("config"),
+        };
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::write(dirs.config.join("slack-updates.json"), config.to_string()).unwrap();
+        (dirs, state.as_object().unwrap().clone())
+    }
+
+    #[test]
+    fn a_message_naming_your_first_or_display_name_mentions_you() {
+        let (dirs, state) = names_dirs(
+            "yours",
+            json!({}),
+            json!({ "names_of": "U1", "names": ["Ada", "ada.l", "Ada Lovelace"] }),
+        );
+        let names = mention_names(&dirs, &state, "U1", true);
+        assert_eq!(names, ["Ada", "ada.l", "Ada Lovelace"]);
+        assert_eq!(
+            kind_of(naming("Another thing for you ada", "U2"), &names).as_deref(),
+            Some("mention")
+        );
+        assert_eq!(
+            kind_of(naming("ping ADA.L, please", "U2"), &names).as_deref(),
+            Some("mention")
+        );
+        assert_eq!(
+            kind_of(naming("Adaline's back", "U2"), &names),
+            None,
+            "a name inside a word"
+        );
+        assert_eq!(kind_of(naming("chatter", "U2"), &names), None);
+        let (items, replied) = sort_look(
+            &[naming("for you Ada", "U1")],
+            "U1",
+            &mut Vec::new(),
+            &[],
+            &names,
+        );
+        assert!(items.is_empty() && replied.len() == 1, "your own message");
+        let dm = Found {
+            channel: "D1".into(),
+            r#where: "DM".into(),
+            ..naming("for you Ada", "U2")
+        };
+        assert_eq!(
+            kind_of(dm, &names).as_deref(),
+            Some("dm"),
+            "a DM stays a DM"
+        );
+        let other = mention_names(&dirs, &state, "U9", true);
+        assert!(
+            other.is_empty(),
+            "names kept for another sign-in: {other:?}"
+        );
+    }
+
+    #[test]
+    fn a_name_slack_updates_lists_mentions_you() {
+        let (dirs, state) = names_dirs("listed", json!({ "names": ["Addie", "A"] }), json!({}));
+        let names = mention_names(&dirs, &state, "U1", true);
+        assert_eq!(names, ["Addie"], "a name of one letter is left out");
+        assert_eq!(
+            kind_of(naming("Addie: look at this", "U2"), &names).as_deref(),
+            Some("mention")
+        );
+    }
+
+    #[test]
+    fn with_names_off_only_an_at_mention_mentions_you() {
+        let (dirs, state) = names_dirs(
+            "off",
+            json!({ "names": ["Addie"] }),
+            json!({ "names_of": "U1", "names": ["Ada"] }),
+        );
+        let names = mention_names(&dirs, &state, "U1", false);
+        assert!(names.is_empty());
+        assert_eq!(kind_of(naming("for you Ada", "U2"), &names), None);
+        assert_eq!(
+            kind_of(naming("for you <@U1>", "U2"), &names).as_deref(),
+            Some("mention")
+        );
     }
 }

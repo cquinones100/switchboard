@@ -347,6 +347,13 @@
     "default": "30"
   },
   {
+    "key": "slack_name_mentions",
+    "category": "Mission control: Slack",
+    "label": "Count a message naming you as a mention",
+    "description": "A Slack message that names you as a whole word, ignoring case, counts as a mention in the Slack view, as one with @you does: your first name, display name and full name, which the look reads once from Slack through your own sign-in (switchboard setup slack-user), and any names listed in slack-updates.json. Off, only @you makes a mention",
+    "default": true
+  },
+  {
     "key": "slack_threads",
     "category": "Mission control: Slack",
     "label": "Slack threads and pictures",

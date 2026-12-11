@@ -350,6 +350,23 @@ fn note_of(state: &Path, threads: bool, look: bool, search: bool, slowed: bool) 
     (!out.is_empty()).then(|| out.join(" · "))
 }
 
+/// Your first name, display name and full name, as `users.info` gives
+/// them for `user`, your sign-in, for the look's mentions by name
+/// (`slack_look::names_mention`).
+pub async fn own_names(client: &Client, user: &str, source: &str) -> Result<Vec<String>, String> {
+    let said = api(client, true, "users.info", &json!({ "user": user }), source).await?;
+    Ok([
+        "/user/profile/first_name",
+        "/user/profile/display_name",
+        "/user/real_name",
+    ]
+    .iter()
+    .filter_map(|p| said.pointer(p).and_then(Value::as_str))
+    .map(|name| name.trim().to_string())
+    .filter(|name| !name.is_empty())
+    .collect())
+}
+
 /// What a person is called, and their handle, by member ID, as
 /// `users.info` said, for the server's life. Slack refusing the token or a
 /// scope (`users:read`), or out of reach, fails the read, so it goes
@@ -1551,7 +1568,8 @@ mod tests {
         assert_eq!(found[0].files, ["report.pdf"]);
         assert_eq!(found[2].files, ["shot.png"], "a file_share event's");
         // Saved as a look saves them, then listed by the view.
-        let (items, _) = super::super::slack_look::sort_look(&found, "U0ME", &mut Vec::new(), &[]);
+        let (items, _) =
+            super::super::slack_look::sort_look(&found, "U0ME", &mut Vec::new(), &[], &[]);
         let state = std::env::temp_dir().join(format!(
             "sb-slack-files-{}-{}",
             std::process::id(),
