@@ -490,7 +490,7 @@ fn a_picture_shown_full_size_stays_over_its_pane_while_another_pane_has_the_keys
             .ok(&["capture-pane", "-t", &claude])
             .contains("echo reached")
     });
-    client.wait_text("diagram.png  Esc back");
+    client.wait_text("diagram.png  Click its keys");
     // Esc there is Claude's pane's, never the picture's: once the
     // typing after it has reached Claude's pane, the picture is still up.
     client.type_text("\x1b");
@@ -505,7 +505,9 @@ fn a_picture_shown_full_size_stays_over_its_pane_while_another_pane_has_the_keys
     });
     let screen = client.screen();
     assert!(
-        screen.iter().any(|l| l.contains("diagram.png  Esc back")),
+        screen
+            .iter()
+            .any(|l| l.contains("diagram.png  Click its keys")),
         "the picture stayed up:\n{}",
         screen.join("\n")
     );
@@ -525,7 +527,7 @@ fn a_picture_shown_full_size_stays_over_its_pane_while_another_pane_has_the_keys
     // A click on Claude's pane does what the key did.
     click_at(&mut client, picture_x - 4, hints - 2);
     client.wait_for("Claude's pane clicked", |_| pane_active(&server, &claude));
-    client.wait_text("diagram.png  Esc back");
+    client.wait_text("diagram.png  Click its keys");
 
     // Back by the key, Esc closes it.
     client.type_text("\x1b[1;3C");

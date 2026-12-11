@@ -438,8 +438,17 @@ impl Server {
                     if now != Some(let_through) {
                         c.dirty = true;
                     }
-                    if now == Some(false) && matches!(parsed.input, Input::Key(_)) {
+                    // A box passing keys on over a picture shown full size
+                    // that has its pane's keys (the restart's steps)
+                    // passes them to the bindings alone, never to the pane
+                    // under the picture, and a paste nowhere.
+                    let held_under = !c.overlays.lets_through()
+                        && c.overlays.find::<Picture>().is_some_and(|p| p.focused);
+                    if (now == Some(false) || held_under) && matches!(parsed.input, Input::Key(_)) {
                         return Handed::Held(parsed);
+                    }
+                    if held_under && matches!(parsed.input, Input::Paste(_)) {
+                        return Handed::Took { only_itself: true };
                     }
                     return Handed::Left(parsed);
                 }

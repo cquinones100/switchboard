@@ -138,13 +138,19 @@ fn is_wheel(button: MouseButton) -> bool {
 }
 
 /// The row of key hints under the picture: its name, then the key in the
-/// accent color and what it does dim.
-fn hints(title: &str, look: &Look) -> Line<'static> {
+/// accent color and what it does dim; while another pane has the keys, that
+/// a click gives them back.
+fn hints(title: &str, focused: bool, look: &Look) -> Line<'static> {
     let mut spans = vec![
         Span::styled(format!(" {title}"), look.text()),
         Span::raw("  "),
     ];
-    spans.extend(kit::hints(&[("Esc", "back")], &look.theme));
+    let hint = if focused {
+        ("Esc", "back")
+    } else {
+        ("Click", "its keys")
+    };
+    spans.extend(kit::hints(&[hint], &look.theme));
     Line::from(spans)
 }
 
@@ -196,7 +202,7 @@ impl Overlay for Picture {
             area.x,
             area.bottom() - 1,
             area.width,
-            &hints(&self.title, look),
+            &hints(&self.title, self.focused, look),
         );
         if !self.focused {
             kit::unfocused(&mut frame.buf, area, &look.theme);
@@ -245,7 +251,7 @@ impl Overlay for Picture {
             MouseKind::Press if inside => {
                 let left = mouse.button == MouseButton::Left;
                 self.pressed = Some(left && self.focused);
-                if left && !self.focused {
+                if !self.focused {
                     self.asked_focus = true;
                     return Step::Redraw;
                 }

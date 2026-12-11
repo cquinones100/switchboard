@@ -4280,11 +4280,15 @@ impl Server {
     /// Whether nothing is over a client's sidebar's edge: no box is up, or
     /// mission control alone, whose list of views is drawn up to it, or the
     /// pictures beside a narrow pane, drawn right of it and passing on what
-    /// isn't on them.
+    /// isn't on them, or a picture shown full size, drawn over its pane
+    /// alone.
     fn sidebar_edge_free(&self, id: ClientId) -> bool {
-        self.clients
-            .get(&id)
-            .is_some_and(|c| matches!(c.overlays.top(), None | Some("mission" | "pictures")))
+        self.clients.get(&id).is_some_and(|c| {
+            matches!(
+                c.overlays.top(),
+                None | Some("mission" | "pictures" | "picture")
+            )
+        })
     }
 
     /// A mouse event for the sidebar's edge: a left press on it begins a
