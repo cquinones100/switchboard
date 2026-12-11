@@ -64,7 +64,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if !settings::is_on(Key::SLACK_SEND) {
+    // On only when Settings says so: a schema without the key (an older
+    // clone's) is off, never on.
+    if settings::cached(Key::SLACK_SEND) != Some(serde_json::Value::Bool(true)) {
         eprintln!("{OFF}");
         return ExitCode::FAILURE;
     }
@@ -112,10 +114,17 @@ async fn send(
     }
     // A draft to an ID or a link touches no token; a name needs it to be
     // looked up.
+    let lookup = slack_send::needs_lookup(&args.to);
+    if let (true, Some(Err(why))) = (lookup, &token) {
+        return Err(format!(
+            "Couldn't look up {} in Slack: {why}.",
+            args.to.trim()
+        ));
+    }
     let client = token
         .as_ref()
         .and_then(|t| t.as_ref().ok())
-        .filter(|_| !args.draft || slack_send::needs_lookup(&args.to));
+        .filter(|_| !args.draft || lookup);
     let to = slack_send::resolve(client, &args.to).await?;
     let reply = to.reply;
     let token = if args.draft { None } else { token };
@@ -129,9 +138,12 @@ async fn send(
     let place = describe(&reply);
     let mut lines = match result {
         Ok(Delivered::Sent(ts)) => {
-            let link = ts.and_then(|ts| {
-                slack_send::link_of(to.site.as_deref().or(site.as_deref())?, &reply, &ts)
-            });
+            // A DM named by the member's ID has no conversation to link to.
+            let link = ts
+                .filter(|_| !slack_send::is_member(&reply.channel))
+                .and_then(|ts| {
+                    slack_send::link_of(to.site.as_deref().or(site.as_deref())?, &reply, &ts)
+                });
             let mut out = vec![format!("Sent as you to {place}.")];
             out.extend(link);
             out
@@ -243,6 +255,12 @@ mod tests {
         let why = crate::util::block_on(send(&slack, None, None, &args("#general", false), "hi"))
             .unwrap_err();
         assert!(why.contains("#general"), "{why}");
+        // A sign-in that can't be read says why, rather than that there is
+        // none.
+        let gone = Some(Err("your Slack sign-in isn't stored any more".to_string()));
+        let why = crate::util::block_on(send(&slack, gone, None, &args("#general", false), "hi"))
+            .unwrap_err();
+        assert!(why.contains("isn't stored any more"), "{why}");
         assert!(slack.1.lock().unwrap().is_empty());
     }
 

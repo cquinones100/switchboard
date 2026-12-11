@@ -39,7 +39,7 @@ Note who can read it: for a channel, its member count, from what the search or t
 
 ## 3. Draft it
 
-Write the message the user asked for, in their voice: take the tone, length, formality, capitalization and punctuation of the user's own recent messages in that conversation (the user's member ID is in the search tool's description, and `slack_read_user_profile` with no user); when they have none there, from their recent messages elsewhere (`slack_read_channel` on another conversation they wrote in that step 2's search showed). Keep to what was asked for: add no greeting, sign-off or emoji they don't use. Write it with Slack's own markup (`*bold*`, `_italic_`, `<url|text>`), no Markdown headers.
+Write the message the user asked for, in their voice: take the tone, length, formality, capitalization and punctuation of the user's own recent messages in that conversation (the user's member ID is in the search tool's description, and `slack_read_user_profile` with no user); when they have none there, from their recent messages elsewhere (`slack_read_channel` on another conversation they wrote in that step 2's search showed). Keep to what was asked for: add no greeting, sign-off or emoji they don't use. Write it as plain text, which is sent as typed: Slack's `*bold*` and `_italic_` work, a link is its bare address, and no `<...>` markup (a `<url|text>` link or a `<@U…>` mention), which arrives as those characters; no Markdown headers.
 
 Write it, exactly, to a file of this run's own in the session's scratchpad directory, `slack-send-<the time as YYYYMMDDHHMMSS>.txt`, with the Write tool, so no quoting in the shell can change it. When the write fails, say so and stop.
 

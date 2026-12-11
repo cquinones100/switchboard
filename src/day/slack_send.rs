@@ -61,6 +61,11 @@ pub fn needs_lookup(where_: &str) -> bool {
     )
 }
 
+/// Whether `id` is a member's ID, which Slack takes for your DM with them.
+pub fn is_member(id: &str) -> bool {
+    is_id(id) && matches!(id.as_bytes()[0], b'U' | b'W')
+}
+
 /// Whether `text` is shaped as a Slack ID.
 fn is_id(text: &str) -> bool {
     text.len() >= 8 && super::slack::is_channel(text)
@@ -122,7 +127,7 @@ pub struct Target {
 }
 
 fn target(channel: String, thread: Option<String>, place: String, site: Option<String>) -> Target {
-    let dm = channel.starts_with('D');
+    let dm = channel.starts_with('D') || is_member(&channel);
     Target {
         reply: Reply {
             channel,
