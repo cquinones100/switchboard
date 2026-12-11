@@ -542,21 +542,24 @@ pub async fn look_slack(
                         && now.saturating_sub(tried) >= NAMES_RETRY_MS
                         && settings::is_on(Key::SLACK_NAME_MENTIONS)
                     {
+                        // Out of reach, it is asked again on the next look;
+                        // asked to wait, after Slack's wait.
                         match slack_api::own_names(&client, &me, "Slack view: your names").await {
-                            Ok(names) => {
+                            Ok(Ok(names)) => {
                                 state.insert("names".into(), json!(names));
                                 state.insert("names_of".into(), json!(me));
                                 state.remove("names_tried");
                             }
-                            Err(why) => {
-                                state.insert("names_tried".into(), json!(now));
-                                if let Some(wait) = slack_user::retry_after_ms(&why) {
-                                    slack_api::look_waits_until(
-                                        &dirs.state,
-                                        util::now_ms().saturating_add(wait),
-                                    );
+                            Ok(Err(why)) => match slack_user::retry_after_ms(&why) {
+                                Some(wait) => slack_api::look_waits_until(
+                                    &dirs.state,
+                                    util::now_ms().saturating_add(wait),
+                                ),
+                                None => {
+                                    state.insert("names_tried".into(), json!(now));
                                 }
-                            }
+                            },
+                            Err(_) => {}
                         }
                         // Kept now, so a look failing after it doesn't ask again.
                         let _saving = slack::saving();

@@ -352,10 +352,27 @@ fn note_of(state: &Path, threads: bool, look: bool, search: bool, slowed: bool) 
 
 /// Your first name, display name and full name, as `users.info` gives
 /// them for `user`, your sign-in, for the look's mentions by name
-/// (`slack_look::names_mention`).
-pub async fn own_names(client: &Client, user: &str, source: &str) -> Result<Vec<String>, String> {
-    let said = api(client, true, "users.info", &json!({ "user": user }), source).await?;
-    Ok([
+/// (`slack_look::names_mention`). The outer error is a call that never got
+/// Slack's answer, the inner one Slack refusing it (`api_answer`).
+pub async fn own_names(
+    client: &Client,
+    user: &str,
+    source: &str,
+) -> Result<Result<Vec<String>, String>, String> {
+    let said = match api_answer(
+        client,
+        true,
+        "users.info",
+        &json!({ "user": user }),
+        source,
+        false,
+    )
+    .await?
+    {
+        Ok(said) => said,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    Ok(Ok([
         "/user/profile/first_name",
         "/user/profile/display_name",
         "/user/real_name",
@@ -364,7 +381,7 @@ pub async fn own_names(client: &Client, user: &str, source: &str) -> Result<Vec<
     .filter_map(|p| said.pointer(p).and_then(Value::as_str))
     .map(|name| name.trim().to_string())
     .filter(|name| !name.is_empty())
-    .collect())
+    .collect()))
 }
 
 /// What a person is called, and their handle, by member ID, as
