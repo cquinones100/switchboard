@@ -916,7 +916,13 @@ impl Server {
                 Ok(Delivered::Drafted(link)) => {
                     let opening = match link.clone() {
                         Some(link) => {
-                            crate::mission::serve::open_under_busy(tx, client, link).await
+                            crate::mission::serve::open_under_busy(
+                                tx,
+                                client,
+                                link,
+                                crate::links::Via::Link,
+                            )
+                            .await
                         }
                         None => None,
                     };

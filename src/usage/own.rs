@@ -175,6 +175,12 @@ pub const OWN_FILES: &[OwnFile] = &[
                 Kind::Profile,
                 "The Chrome profile a link opens in when Chrome profiles names none for its site; unset, the default browser",
             ),
+            row(
+                "calendar",
+                "Calendar's Chrome profile",
+                Kind::Profile,
+                "The Chrome profile the Calendar view's joins and \"Open in Google Calendar\" open in, whatever the link's site, and a meeting's notification's; unset, the profile of the link's site",
+            ),
         ],
     },
     OwnFile {
@@ -1124,7 +1130,7 @@ mod tests {
         fs::write(dir.join("oncall.json"), "not json").unwrap();
         fs::write(
             dir.join("browser.json"),
-            "{\"hosts\":{\"a.com\":\"Profile 2\"},\"default\":\"Profile 1\"}",
+            "{\"hosts\":{\"a.com\":\"Profile 2\"},\"default\":\"Profile 1\",\"calendar\":\"Profile 3\"}",
         )
         .unwrap();
         let profiles = Some(vec![Profile {
@@ -1152,6 +1158,26 @@ mod tests {
             row(&items, "own:browser.json:default").data["value"],
             "Work",
             "a profile by the name Chrome shows"
+        );
+        let calendar = row(&items, "own:browser.json:calendar");
+        assert_eq!(calendar.title, "Calendar's Chrome profile");
+        assert_eq!(
+            calendar.data["value"], "Profile 3",
+            "one Local State doesn't list, by its folder"
+        );
+        write_own(
+            &dir,
+            "browser.json",
+            "calendar",
+            Kind::Profile,
+            "Profile 1",
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            util::read_json(dir.join("browser.json")).unwrap()["calendar"],
+            "Profile 1",
+            "a profile chosen there is saved to browser.json"
         );
         assert_eq!(row(&items, "own:trusted-dirs:").data["value"], "not there");
         assert_eq!(

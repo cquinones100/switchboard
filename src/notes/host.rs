@@ -87,11 +87,11 @@ impl Host for Core {
                 Err(_) => Answer::None,
             },
             Action::Desktop(ask::Desktop::LinkWords { url }) => Answer::Text {
-                text: links::opening_words(&url),
+                text: links::opening_words(&url, &links::Via::Link),
             },
             Action::Desktop(ask::Desktop::OpenLink { url, watched }) => {
                 let opened = if watched {
-                    links::open_url_watched(&url)
+                    links::open_url_watched(&url, &links::Via::Link)
                 } else {
                     links::open_url(&url).map(|_| false)
                 };

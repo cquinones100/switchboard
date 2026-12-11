@@ -4,11 +4,12 @@
 //! never the links of the tab's pane under it.
 
 use crate::common;
-use crate::mission::{all_settings, open};
+use crate::mission::{all_settings, open, pick};
 
-use common::TestServer;
 use common::http::{Fake, Reply};
+use common::{TestServer, stand_in};
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 /// Copies a link from M-p with mission control open, waits for the list,
 /// and returns it, closing it after.
@@ -199,4 +200,92 @@ fn copy_a_link_on_the_prs_view_lists_the_chosen_prs_links_first() {
         list.contains("PR #12  https://github.com/acme/widgets/pull/12"),
         "then the PR's own:\n{list}"
     );
+}
+
+#[test]
+fn the_calendar_views_join_and_event_open_in_the_calendars_chrome_profile() {
+    let server = TestServer::start_with_settings(
+        &all_settings(json!({ "view_calendar": true })).to_string(),
+    );
+    let did = server.dir.path().join("did");
+    let tools: Vec<&str> = stand_in::OPENERS
+        .iter()
+        .chain(stand_in::CLIPBOARD)
+        .chain(stand_in::CHROMES)
+        .copied()
+        .collect();
+    stand_in::desktop(
+        &server.home.join("bin"),
+        &tools,
+        &did,
+        &server.home.join("clipboard"),
+    );
+    let local_state = json!({"profile": {"info_cache": {
+        "Profile 2": {"name": "Work"}, "Profile 3": {"name": "Calendar"}
+    }}});
+    for at in [
+        ".config/google-chrome/Local State",
+        "Library/Application Support/Google/Chrome/Local State",
+    ] {
+        let file = server.home.join(at);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, local_state.to_string()).unwrap();
+    }
+    let config = server.home.join(".config/switchboard");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("browser.json"),
+        json!({"hosts": {"zoom.us": "Profile 2"}, "calendar": "Profile 3"}).to_string(),
+    )
+    .unwrap();
+    let now = jiff::Zoned::now();
+    let date = format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day());
+    let hour = now.hour();
+    let join = "https://acme.zoom.us/j/1";
+    let event = "https://calendar.example/1";
+    std::fs::create_dir_all(&server.state).unwrap();
+    std::fs::write(
+        server.state.join("calendar.json"),
+        json!({
+            "date": date,
+            "updated": now.timestamp().as_millisecond(),
+            "events": [{ "title": "Planning", "start": format!("{date}T{hour:02}:00:00"),
+                "end": format!("{date}T{hour:02}:59:00"), "you": "going",
+                "join": join, "link": event }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let opened_in_calendar = |url: &str| {
+        let wanted = format!("--profile-directory=Profile 3 {url}");
+        let deadline = common::deadline(Duration::from_secs(10));
+        loop {
+            let did = std::fs::read_to_string(&did).unwrap_or_default();
+            if did.lines().any(|l| l.contains(&wanted)) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{url} not opened in Profile 3:\n{did}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    let mut client = server.attach(140, 40);
+    client.wait_text("$");
+    open(&mut client);
+    client.type_text("vcalendar\r");
+    client.wait_text("Planning");
+    client.type_text("\r");
+    pick(&mut client, "Join its call");
+    opened_in_calendar(join);
+
+    // Mission control stays open on the view once the link has opened.
+    client.wait_for("the busy box gone", |s| {
+        !s.iter().any(|l| l.contains("Opening "))
+    });
+    client.type_text("\r");
+    pick(&mut client, "Open in Google Calendar");
+    opened_in_calendar(event);
 }
