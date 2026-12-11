@@ -37,7 +37,7 @@
 //! - `agent`: what each Claude session is doing, from its hooks.
 //! - `tabs`: what each tab is called and the color it wears.
 //! - `history`: a tab's history (M-h), its Claude session on a timeline
-//!   under the screen as it was.
+//!   under its conversation at the moment chosen, and its earlier sessions.
 //! - `sources`: what the sidebar and mission control know from GitHub and
 //!   Linear, looked up in the background.
 //! - `day`: your day: the calendar, Slack, the notes written for you.

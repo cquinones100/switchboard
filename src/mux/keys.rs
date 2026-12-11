@@ -89,7 +89,7 @@ pub enum Action {
     ClaudePageUp,
     ClaudePageDown,
     /// The tab's history: a timeline of its Claude session under its
-    /// screen as it was at the moment chosen (M-h, src/history).
+    /// conversation at the moment chosen (M-h, src/history).
     History,
     /// Flag the tab, filing it under Flagged, or unflag it.
     TogglePin,
@@ -452,7 +452,7 @@ impl Action {
                 "Scroll Claude's conversation forward a page, in a pane running Claude (elsewhere the key goes on to the pane)".into()
             }
             Action::History => {
-                "Show this tab's history: its Claude session on a timeline, and the screen as it was"
+                "Show this tab's history: its Claude session on a timeline, under its conversation then"
                     .into()
             }
             Action::TogglePin => "Flag or unflag this tab, filing it under Flagged".into(),
@@ -592,7 +592,7 @@ impl Action {
                 "Claude Code's fullscreen view keeps no history for copy mode, so this sends it PageUp or PageDown, as fn+↑ and fn+↓ do, which scroll its conversation itself. In a pane not running Claude the key goes on to the pane's program unchanged, and C-u and C-d stay the prompt's in Claude's Vim mode.".into()
             }
             Action::History => {
-                "A timeline under the screen of the session's state, your turns, commits, review rounds and context; h/l move through time and the screen shows the pane as it was, [ ] go by turns, c to a commit, w to a wait, Esc back to now.".into()
+                "A timeline of the session's state, your turns, commits, review rounds and context under its conversation at the moment shown; h/l move through time, [ ] go by turns, c to a commit, w to a wait, s shows the screen as it was, / searches the turns (n N to the matches), { } go to the tab's earlier sessions, Esc back to now.".into()
             }
             Action::TogglePin => {
                 "A flagged tab stays under Flagged, below Needs you, whatever its Claude is doing, until unflagged; going to it doesn't clear it.".into()

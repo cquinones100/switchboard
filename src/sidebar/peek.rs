@@ -31,6 +31,22 @@ pub enum Mode {
     Screen,
 }
 
+/// Your prompt as a turn shows it, `cols` wide: `› ` before its first
+/// line, its Markdown read as plain text. The history (M-h) draws its
+/// turns with this and `reply_lines` too.
+pub fn prompt_lines(prompt: &str, cols: usize) -> Vec<String> {
+    text::wrap(&text::plain(prompt), cols.saturating_sub(2))
+        .into_iter()
+        .enumerate()
+        .map(|(i, l)| format!("{}{l}", if i > 0 { "  " } else { "› " }))
+        .collect()
+}
+
+/// What Claude said as a turn shows it, `cols` wide.
+pub fn reply_lines(reply: &str, cols: usize) -> Vec<String> {
+    text::layout(&text::plain(reply), cols)
+}
+
 pub struct Peek {
     /// `<number> <name>` of the tab.
     title: String,
@@ -90,15 +106,9 @@ impl Peek {
                 look.dim(),
             )];
         };
-        let mut body: Vec<BoxLine> = text::wrap(&text::plain(&turn.prompt), cols.saturating_sub(2))
+        let mut body: Vec<BoxLine> = prompt_lines(&turn.prompt, cols)
             .into_iter()
-            .enumerate()
-            .map(|(i, l)| {
-                BoxLine::text(
-                    format!("{}{l}", if i > 0 { "  " } else { "› " }),
-                    look.dim(),
-                )
-            })
+            .map(|l| BoxLine::text(l, look.dim()))
             .collect();
         body.push(BoxLine::blank());
         let reply = turn.reply.clone().unwrap_or_else(|| {
@@ -109,7 +119,7 @@ impl Peek {
             }
         });
         body.extend(
-            text::layout(&text::plain(&reply), cols)
+            reply_lines(&reply, cols)
                 .into_iter()
                 .map(|l| BoxLine::text(l, look.text())),
         );
