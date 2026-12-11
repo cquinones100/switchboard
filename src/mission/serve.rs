@@ -81,7 +81,7 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ("g G", "first, last"),
     (
         "C-d C-u",
-        "half a page down, up: the pane beside scrolled, from the list or itself, while it runs past its rows (as a detail in the list's place), else the chosen row by its own steps",
+        "half a page down, up: the pane beside scrolled while it has the focus, or from the list while it runs past its rows, as a detail in the list's place is; else the chosen row by its own steps",
     ),
     (
         "J K",
