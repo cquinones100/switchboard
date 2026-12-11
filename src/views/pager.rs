@@ -484,6 +484,9 @@ impl Pager {
             if matches!(self.vim.mode, Mode::Visual { .. }) {
                 self.vim.leave_visual();
             }
+            // A drag held meanwhile names a place in the old layout too.
+            self.drag_from = None;
+            self.drag_at = None;
             self.vim.change_outside(|doc| doc.text = text);
         }
         if first || self.vim.row() != self.cursor || col != self.vim.col() {
@@ -1888,10 +1891,14 @@ impl Pager {
         let body = self.body();
         let selecting = matches!(self.vim.mode, Mode::Visual { .. });
         let last_at = self.drag_at.replace((col, row));
-        let held_at_top = row == 0 && last_at == Some((col, 0)) && self.vim.row() == self.top;
-        let line = if row >= body && self.top + body <= last {
+        // Past an edge, where the multiplexer holds a mouse that left the
+        // pane, a drag reported again at the same cell scrolls a line; a
+        // move along the edge's row selects there.
+        let held = last_at == Some((col, row));
+        let at_bottom = self.vim.row() + 1 >= self.top + body;
+        let line = if row >= body && held && at_bottom {
             self.top + body
-        } else if held_at_top {
+        } else if row == 0 && held && self.vim.row() == self.top {
             self.top.saturating_sub(1)
         } else {
             self.top + row.min(body.saturating_sub(1))
@@ -3216,33 +3223,45 @@ mod tests {
     #[test]
     fn a_drag_past_the_bottom_edge_scrolls_and_extends_the_selection() {
         let mut pager = Pager::new(markdown(&long_text()), 60, 12);
+        let bottom = pager.body() as u16;
+        let drag = |pager: &mut Pager, col: u16, row: u16| {
+            pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), col, row));
+            (pager.top, pager.vim.row())
+        };
         let body = pager.body();
         pager.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 4, 2));
-        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 5));
-        assert_eq!((pager.top, pager.vim.row()), (0, 5));
-        pager.mouse(mouse(
-            MouseEventKind::Drag(MouseButton::Left),
-            10,
-            body as u16,
-        ));
-        assert_eq!((pager.top, pager.vim.row()), (1, body));
-        pager.mouse(mouse(
-            MouseEventKind::Drag(MouseButton::Left),
-            10,
-            body as u16 + 1,
-        ));
-        assert_eq!((pager.top, pager.vim.row()), (2, body + 1));
+        assert_eq!(drag(&mut pager, 10, 5), (0, 5));
+        // Onto the prompt line, the last line's text; held past it, as the
+        // multiplexer reports a mouse below the pane, a line at a time.
+        assert_eq!(drag(&mut pager, 10, bottom), (0, body - 1));
+        assert_eq!(drag(&mut pager, 10, bottom), (1, body));
+        assert_eq!(drag(&mut pager, 10, bottom), (2, body + 1));
+        // Moved along that row, it selects there without scrolling.
+        assert_eq!(drag(&mut pager, 14, bottom), (2, body + 1));
+        assert_eq!(drag(&mut pager, 18, bottom), (2, body + 1));
         let selection = pager.vim.selection().expect("still selecting");
         assert_eq!(selection.start.0, 2, "from the press, a blank line");
-        // Held at the top edge it scrolls back up.
-        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 0));
-        assert_eq!((pager.top, pager.vim.row()), (2, 2));
-        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 0));
-        assert_eq!((pager.top, pager.vim.row()), (1, 1));
-        // Moved along the top row, it selects there without scrolling.
-        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 14, 0));
-        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 18, 0));
-        assert_eq!((pager.top, pager.vim.row()), (1, 1));
+        // Held at the top edge it scrolls back up, and not along it.
+        assert_eq!(drag(&mut pager, 10, 0), (2, 2));
+        assert_eq!(drag(&mut pager, 10, 0), (1, 1));
+        assert_eq!(drag(&mut pager, 14, 0), (1, 1));
+        assert_eq!(drag(&mut pager, 18, 0), (1, 1));
+    }
+
+    #[test]
+    fn a_drag_held_as_the_text_is_laid_out_again_ends() {
+        let mut pager = Pager::new(markdown(&long_text()), 60, 12);
+        pager.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 4, 3));
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 5));
+        assert!(matches!(pager.vim.mode, Mode::Visual { .. }));
+        pager.resize(40, 12);
+        assert_eq!(pager.vim.mode, Mode::Normal);
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 6));
+        assert_eq!(
+            pager.vim.mode,
+            Mode::Normal,
+            "no anchor from the old layout"
+        );
     }
 
     #[test]
