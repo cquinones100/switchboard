@@ -74,7 +74,10 @@ use super::board::{self, Board};
 use super::follow::{self, Follow, Update};
 use super::markdown::{Doc, Markdown, Span, Style, expand_tabs};
 use super::pictures::{Got, Pictures};
+
+mod offers;
 use crate::ui::draw::wrap;
+pub use offers::{OFFER_AGAIN, OFFER_OPEN};
 use switchboard_ui::input::Key;
 use switchboard_vim::{Effect, Folding, Mode, Note, Text};
 
@@ -1264,8 +1267,8 @@ impl Pager {
                 self.unfold_for_search();
                 self.find(self.place(), false)
             }
-            KeyCode::Char('o') => match &self.url {
-                Some(url) => Act::Open(url.clone()),
+            KeyCode::Char('o') => match self.page() {
+                Some(url) => Act::Open(url),
                 None => Act::Same,
             },
             KeyCode::Char('r') if self.follows => self.read_again(),
@@ -1486,8 +1489,8 @@ impl Pager {
                     return Some(self.open_menu(None));
                 }
                 KeyCode::Char('o') if !ctrl => {
-                    return Some(match &self.url {
-                        Some(url) => Act::Open(url.clone()),
+                    return Some(match self.page() {
+                        Some(url) => Act::Open(url),
                         None => Act::Same,
                     });
                 }
@@ -2266,6 +2269,7 @@ fn run_with(
                 pager.update(update, SystemTime::now());
                 redraw = true;
             }
+            follow.offers.set(pager.offered());
         }
         let age_now = pager.age(SystemTime::now());
         if age_now != age {
@@ -2301,24 +2305,38 @@ fn run_with(
         {
             pager.ask_pictures();
         }
-        let act = match event::poll(Duration::from_millis(100)) {
-            Ok(true) => match event::read() {
-                Ok(Event::Key(key)) => pager.key(key),
-                Ok(Event::Mouse(mouse)) => pager.mouse(mouse),
-                Ok(Event::Resize(c, r)) => {
-                    pager.resize(c as usize, r as usize);
+        // A command M-p ran in the view, as its key or menu would.
+        let asked = follow
+            .as_ref()
+            .and_then(|f| f.runs.try_recv().ok())
+            .map(|name| match pager.run_offered(&name) {
+                Some(act) => act,
+                None => {
+                    pager.note = Some("That isn't in this view now.".into());
                     Act::Redraw
                 }
-                Ok(Event::FocusGained) if pager.focus(true, Instant::now()) => Act::Again,
-                Ok(Event::FocusLost) => {
-                    pager.focus(false, Instant::now());
-                    Act::Same
-                }
-                Ok(_) => Act::Same,
+            });
+        let act = match asked {
+            Some(act) => act,
+            None => match event::poll(Duration::from_millis(100)) {
+                Ok(true) => match event::read() {
+                    Ok(Event::Key(key)) => pager.key(key),
+                    Ok(Event::Mouse(mouse)) => pager.mouse(mouse),
+                    Ok(Event::Resize(c, r)) => {
+                        pager.resize(c as usize, r as usize);
+                        Act::Redraw
+                    }
+                    Ok(Event::FocusGained) if pager.focus(true, Instant::now()) => Act::Again,
+                    Ok(Event::FocusLost) => {
+                        pager.focus(false, Instant::now());
+                        Act::Same
+                    }
+                    Ok(_) => Act::Same,
+                    Err(_) => Act::Quit,
+                },
+                Ok(false) => Act::Same,
                 Err(_) => Act::Quit,
             },
-            Ok(false) => Act::Same,
-            Err(_) => Act::Quit,
         };
         match act {
             Act::Quit => break,

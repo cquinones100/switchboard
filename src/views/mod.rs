@@ -112,7 +112,23 @@ pub mod commands {
     pub const COPY_PR_URL: &str = "copy-pr-url";
     pub const CLEAR_IMAGE_CACHE: &str = "clear-image-cache";
     pub const REFRESH_VIEW: &str = "refresh-view";
+    /// The PR view's and the ticket view's own, which M-p lists first while
+    /// the view is in front: each the view's name, then what the view
+    /// offers on its socket (`pager::Pager::offered`).
+    pub const PR_VIEW_READ_AGAIN: &str = "pr-view-read-again";
+    pub const PR_VIEW_OPEN: &str = "pr-view-open";
+    pub const PR_VIEW_RESOLVE_CONFLICTS: &str = "pr-view-resolve-conflicts";
+    pub const PR_VIEW_FAILING_CHECKS: &str = "pr-view-failing-checks";
+    pub const PR_VIEW_TAB_PRS: &str = "pr-view-tab-prs";
+    pub const TICKET_VIEW_READ_AGAIN: &str = "ticket-view-read-again";
+    pub const TICKET_VIEW_OPEN: &str = "ticket-view-open";
 }
+
+/// The apps whose own commands M-p lists while one is in front, by the
+/// name their commands start with, which `When::InFront` names, and the
+/// words M-p puts before each command's (`PR: Read it again`).
+pub const IN_FRONT: [(&str, &str); 2] =
+    [(commands::PR_VIEW, "PR"), (commands::TICKET_VIEW, "Ticket")];
 
 /// Its commands, for the palette and keys.json, each with its key by
 /// default.
@@ -336,6 +352,62 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
             &["views", "refresh", "reload", "reread"],
             None,
         )
+        .palette(
+            PR_VIEW_READ_AGAIN,
+            "Read it again",
+            "The PR view in front reads its PR from GitHub again, as r does, saying so as it reads and why when it can't, the copy shown staying until the new one is read. Listed first in M-p while the PR view is in front.",
+            &["github", "pr", "refresh"],
+            None,
+        )
+        .in_front(PR_VIEW, Some("r"))
+        .palette(
+            PR_VIEW_OPEN,
+            "Open it on GitHub",
+            "The PR view in front opens its PR's page (a branch with no PR, the branch's) in the Chrome profile browser.json gives GitHub, as its menu's first entry does. Listed first in M-p while the PR view is in front.",
+            &["github", "pr", "browser"],
+            None,
+        )
+        .in_front(PR_VIEW, None)
+        .palette(
+            PR_VIEW_RESOLVE_CONFLICTS,
+            "Type /resolve-conflicts into this tab's Claude",
+            "As the PR view's menu offers it while its PR has merge conflicts: typed into the tab's Claude, and you are moved there to press Enter. Listed first in M-p while the PR view in front shows conflicts.",
+            &["github", "pr", "merge"],
+            None,
+        )
+        .in_front(PR_VIEW, None)
+        .palette(
+            PR_VIEW_FAILING_CHECKS,
+            "See the failing checks",
+            "As the PR view's menu offers it while a check fails: each failing check in a pane beside, with a GitHub Actions job's last lines of log. Listed first in M-p while the PR view in front shows a failing check.",
+            &["github", "pr", "checks"],
+            None,
+        )
+        .in_front(PR_VIEW, None)
+        .palette(
+            PR_VIEW_TAB_PRS,
+            "Show another of this tab's PRs",
+            "As the PR view's menu offers it while the tab has opened several PRs: the picker of them, the one picked shown. Listed first in M-p while such a PR view is in front.",
+            &["github", "pr", "tabs"],
+            None,
+        )
+        .in_front(PR_VIEW, None)
+        .palette(
+            TICKET_VIEW_READ_AGAIN,
+            "Read it again",
+            "The ticket view in front reads its ticket again from Linear or GitHub, as r does, saying so as it reads and why when it can't, the copy shown staying until the new one is read. Listed first in M-p while the ticket view is in front.",
+            &["linear", "github", "ticket", "refresh"],
+            None,
+        )
+        .in_front(TICKET_VIEW, Some("r"))
+        .palette(
+            TICKET_VIEW_OPEN,
+            "Open it in Linear or on GitHub",
+            "The ticket view in front opens its ticket's page (a GitHub issue's, a Linear ticket's or project's), as o does, in the Chrome profile browser.json gives the site. Listed first in M-p while the ticket view is in front.",
+            &["linear", "github", "ticket", "browser"],
+            None,
+        )
+        .in_front(TICKET_VIEW, Some("o"))
         .palette(
             CLEAR_IMAGE_CACHE,
             "Clear the PR and ticket image cache: the pictures, stylesheet and pages the image views keep",

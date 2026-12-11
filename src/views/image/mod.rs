@@ -802,7 +802,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     // Asked on its socket as the PR view is: `reread` alone says how it
     // went, the lookups' word (never sent to it) quiet.
     let (asks_tx, asks) = channel();
-    let _listening = crate::views::follow::listen_here(asks_tx);
+    let _listening = crate::views::follow::listen_here(asks_tx, None);
     loop {
         while let Ok(ask) = asks.try_recv() {
             use crate::views::follow::Ask;

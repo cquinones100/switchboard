@@ -63,6 +63,10 @@ pub struct Board {
     pub actions: Vec<(String, Do)>,
     /// The menu's title: what the board shows ("PR #41").
     pub title: String,
+    /// The page of what it shows, which `o` opens when the view has no
+    /// page of its own, and M-p's command opening it (a ticket's in Linear,
+    /// an issue's on GitHub), without giving the board a menu.
+    pub page: Option<String>,
 }
 
 /// What an option of a board's menu does.
@@ -1178,6 +1182,7 @@ mod tests {
             keys: Vec::new(),
             actions: Vec::new(),
             title: String::new(),
+            page: None,
         };
         assert_eq!(board.wanted(""), vec![Wanted::Photo(who.clone())]);
         let before = lay_out(&parts, 40, "", None, &Look::default());

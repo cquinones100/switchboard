@@ -30,6 +30,11 @@
 //!   server tells a pane of the focus: between panes, tabs and apps, and
 //!   not where a tool takes the view's place or a split closes beside it.
 //!
+//! The same socket answers M-p with the view in front: `palette`, the
+//! names of what the view offers now (`Offers`, which the pager keeps up
+//! to date), and `run <name>`, one of them handed to the pager to run as
+//! its key or menu would.
+//!
 //! One thread does the reading, a request at a time, those that came while
 //! it read answered by one read. A copy that reads the same changes
 //! nothing on the screen but when it was read; one that can't be read
@@ -41,6 +46,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
@@ -59,6 +65,57 @@ const WAIT: Duration = Duration::from_secs(2);
 /// What the socket takes, alone (a read asked for, as r asks one) or
 /// followed by the server's word for what the lookups know.
 pub const REREAD: &str = "reread";
+
+/// M-p's ask for the commands the view offers now, answered `ok` and
+/// the JSON Notes' `palette` answers with (`notes::socket::InFront`),
+/// each command by its name alone; and its ask to run one, `run <name>`.
+pub const PALETTE: &str = "palette";
+pub const RUN: &str = "run ";
+
+/// What M-p reads of a view in front on its socket: the names of the
+/// commands it offers now (`pr-view`'s `read-again`, `open`, the
+/// workspace commands its menu presses), which the view keeps as what it
+/// shows changes, and the runs asked for, which it takes as its keys and
+/// its menu would.
+#[derive(Clone)]
+pub struct Offers {
+    offered: Arc<Mutex<Vec<String>>>,
+    runs: Sender<String>,
+}
+
+impl Offers {
+    /// The offers, and where the runs asked for arrive.
+    pub fn new() -> (Offers, Receiver<String>) {
+        let (runs, asked) = channel();
+        let offers = Offers {
+            offered: Arc::default(),
+            runs,
+        };
+        (offers, asked)
+    }
+
+    /// What the view offers now.
+    pub fn set(&self, names: Vec<String>) {
+        *self.offered.lock().unwrap_or_else(|p| p.into_inner()) = names;
+    }
+
+    /// The reply to `palette`, after its `ok `.
+    fn reply(&self) -> String {
+        let names = self.offered.lock().unwrap_or_else(|p| p.into_inner());
+        crate::notes::socket::InFront {
+            note: None,
+            commands: names
+                .iter()
+                .map(|name| crate::notes::socket::Listed {
+                    name: name.clone(),
+                    key: String::new(),
+                    tag: String::new(),
+                })
+                .collect(),
+        }
+        .reply()
+    }
+}
 
 /// A request for a read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +153,9 @@ pub enum Update {
 /// one.
 pub struct Follow {
     pub updates: Receiver<Update>,
+    /// What the view offers M-p, and the runs M-p asks of it.
+    pub offers: Offers,
+    pub runs: Receiver<String>,
     asks: Sender<Ask>,
     /// When the copy first shown was read: its file's modified time.
     pub read_at: Option<SystemTime>,
@@ -227,9 +287,12 @@ fn begin(
     if read_first {
         let _ = asks.send(Ask::Now);
     }
-    let socket = listen_here(asks.clone());
+    let (offers, runs) = Offers::new();
+    let socket = listen_here(asks.clone(), Some(offers.clone()));
     Follow {
         updates,
+        offers,
+        runs,
         asks,
         read_at,
         on_focus,
@@ -237,18 +300,19 @@ fn begin(
     }
 }
 
-/// Listens on the socket of the pane this view runs in, each request
-/// sent to `asks`; none outside the workspace.
-pub fn listen_here(asks: Sender<Ask>) -> Option<Listening> {
+/// Listens on the socket of the pane this view runs in, each read asked
+/// for sent to `asks`, and M-p's asks answered from `offers` (with
+/// none, it is offered nothing); none outside the workspace.
+pub fn listen_here(asks: Sender<Ask>, offers: Option<Offers>) -> Option<Listening> {
     std::env::var("SWITCHBOARD_PANE")
         .ok()
         .filter(|pane| !pane.is_empty())
-        .and_then(|pane| listen(&socket_for(&pane), asks))
+        .and_then(|pane| listen(&socket_for(&pane), asks, offers))
 }
 
 /// Listens on `at`, each `reread` asking for a read (`request`). A socket left there
 /// by a view that has gone is taken over, since a pane has one view.
-fn listen(at: &Path, asks: Sender<Ask>) -> Option<Listening> {
+fn listen(at: &Path, asks: Sender<Ask>, offers: Option<Offers>) -> Option<Listening> {
     let _ = std::fs::remove_file(at);
     if let Some(dir) = at.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -257,7 +321,7 @@ fn listen(at: &Path, asks: Sender<Ask>) -> Option<Listening> {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
-            serve(stream, &asks);
+            serve(stream, &asks, offers.as_ref());
         }
     });
     Some(Listening(at.to_path_buf()))
@@ -275,7 +339,7 @@ fn request(line: &str) -> Option<Ask> {
     }
 }
 
-fn serve(stream: UnixStream, asks: &Sender<Ask>) {
+fn serve(stream: UnixStream, asks: &Sender<Ask>, offers: Option<&Offers>) {
     let _ = stream.set_read_timeout(Some(WAIT));
     let _ = stream.set_write_timeout(Some(WAIT));
     let mut line = String::new();
@@ -285,12 +349,22 @@ fn serve(stream: UnixStream, asks: &Sender<Ask>) {
     if BufReader::new(reader).read_line(&mut line).is_err() {
         return;
     }
-    let reply = match request(&line) {
-        Some(ask) => {
+    let bare = line.trim_end_matches(['\n', '\r']);
+    let run = bare.strip_prefix(RUN).filter(|name| !name.is_empty());
+    let reply = match (request(&line), run) {
+        (Some(ask), _) => {
             let _ = asks.send(ask);
-            "ok"
+            "ok".to_string()
         }
-        None => "error not a request",
+        _ if bare == PALETTE => match offers {
+            Some(offers) => format!("ok {}", offers.reply()),
+            None => format!("ok {}", crate::notes::socket::InFront::default().reply()),
+        },
+        (None, Some(name)) => match offers {
+            Some(offers) if offers.runs.send(name.to_string()).is_ok() => "ok".to_string(),
+            _ => "error the view offers nothing to run".to_string(),
+        },
+        (None, None) => "error not a request".to_string(),
     };
     let mut stream = stream;
     let _ = stream.write_all(format!("{reply}\n").as_bytes());
@@ -478,16 +552,31 @@ mod tests {
     fn reread_on_the_socket_asks_for_a_read() {
         let at = std::env::temp_dir().join(format!("vsock-{}.sock", std::process::id()));
         let (asks, asked) = channel();
-        let listening = listen(&at, asks).expect("listening");
+        let (offers, runs) = Offers::new();
+        let listening = listen(&at, asks, Some(offers.clone())).expect("listening");
         let send = |request: &str| crate::notes::socket::send(&at, request);
         let asked = || asked.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(send(REREAD).is_ok());
         assert_eq!(asked(), Ask::Asked);
         assert!(send("reread 1f3a").is_ok());
         assert_eq!(asked(), Ask::Told("1f3a".into()));
-        for not_one in ["rm -rf", "rereads", "reread "] {
+        for not_one in ["rm -rf", "rereads", "reread ", "run "] {
             assert!(send(not_one).is_err(), "{not_one:?}");
         }
+        // M-p's asks: what the view offers now, and a run of one.
+        let offered = |reply: String| -> Vec<String> {
+            crate::notes::socket::InFront::read(&reply)
+                .unwrap()
+                .commands
+                .into_iter()
+                .map(|c| c.name)
+                .collect()
+        };
+        assert_eq!(offered(send(PALETTE).unwrap()), Vec::<String>::new());
+        offers.set(vec!["read-again".into(), "open".into()]);
+        assert_eq!(offered(send(PALETTE).unwrap()), ["read-again", "open"]);
+        assert!(send("run open").is_ok());
+        assert_eq!(runs.recv_timeout(Duration::from_secs(10)).unwrap(), "open");
         drop(listening);
         assert!(!at.exists(), "the socket goes with the view");
     }

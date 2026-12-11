@@ -18,7 +18,8 @@
 //! story's chapters (Also changed where none explains it), edits made while the diff is open come in on R, and a branch with
 //! nothing to show gets a box saying so in place of the diff. On the default
 //! branch M-d shows its commits not yet pushed, and its heading names the
-//! base and what it is to the branch.
+//! base and what it is to the branch. M-p with the diff in front lists the
+//! diff's own commands first, and a pick runs in the diff.
 
 use crate::common;
 
@@ -954,6 +955,58 @@ fn the_working_trees_changes_show_staged_and_not_in_their_own_lists() {
     client.send(b"\x1bd");
     wait_until("the pane back", || {
         panes(&server)[0]["options"].get("@in_place").is_none()
+    });
+}
+
+#[test]
+fn m_p_with_the_diff_in_front_lists_its_commands_first_and_a_pick_runs_in_it() {
+    let server = TestServer::start();
+    settings(&server);
+    stand_in_claude(&server.home);
+    let work = repository(server.dir.path());
+    let mut client = server.attach(140, 36);
+    client.wait_text("$");
+    client.type_text(&format!("cd {}\r", work.display()));
+    wait_until("the shell to cd", || {
+        panes(&server)[0]["cwd"]
+            .as_str()
+            .is_some_and(|d| d.ends_with("work"))
+    });
+    client.send(b"\x1bd");
+    client.wait_text(" 1 Change the core");
+    // To the Diff view, from which the palette's pick goes back.
+    client.type_text("}");
+    client.wait_text("CHANGES");
+
+    client.send(b"\x1bp");
+    let screen = client.wait_text("Diff: The Story view");
+    let row = |words: &str| screen.iter().position(|l| l.contains(words));
+    let story = row("Diff: The Story view").unwrap();
+    assert!(
+        screen[story].contains(" { } "),
+        "the table's key: {:?}",
+        screen[story]
+    );
+    assert_eq!(
+        row("Diff: The Diff view"),
+        Some(story + 1),
+        "the menu's order: {screen:#?}"
+    );
+    let workspace = screen
+        .iter()
+        .position(|l| l.contains("Split pane to the right"));
+    assert!(
+        workspace.is_none_or(|w| story < w),
+        "the diff's rows lead: {screen:#?}"
+    );
+    client.type_text("story view");
+    client.wait_for("the pick chosen", |s| {
+        s.iter()
+            .any(|l| l.contains('›') && l.contains("Diff: The Story view"))
+    });
+    client.type_text("\r");
+    client.wait_for("the Story view", |s| {
+        s.iter().any(|l| l.contains("The case")) && !s.iter().any(|l| l.contains("CHANGES"))
     });
 }
 

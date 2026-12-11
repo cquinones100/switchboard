@@ -202,6 +202,7 @@ pub fn board(issue: &Value, now: jiff::Timestamp) -> Board {
         .to_vec(),
         actions: Vec::new(),
         title: String::new(),
+        page: Some(text(issue, "/html_url")).filter(|u| !u.is_empty()),
     }
 }
 

@@ -3,7 +3,8 @@
 //! its own are found here (`bound`), each focus's footer names the keys
 //! its row lists (`FOOTERS`), the box of every key (`?`, `F1`) and
 //! mission control's Keys view list the table by group, and M-p reads it
-//! too. A key is one press or a chord; the pairs left are Vim's own
+//! too: each key that does something where the diff is now, by its words
+//! (`Do::words`), with the diff's menu (palette.rs). A key is one press or a chord; the pairs left are Vim's own
 //! (`gg`, `gd`, `gr`, the folds' `z`, `C-w`), which the table names
 //! without taking.
 
@@ -74,6 +75,26 @@ pub enum Do {
     Definition,
 }
 
+impl Do {
+    /// What it does, as M-p lists it ("Diff: The chapter after").
+    pub fn words(self) -> &'static str {
+        match self {
+            Do::ViewBefore => "The view before",
+            Do::ViewAfter => "The view after",
+            Do::ChapterBefore => "The chapter before",
+            Do::ChapterAfter => "The chapter after",
+            Do::Back => "Back to before the jump",
+            Do::Forward => "Forward again after going back",
+            Do::Menu => "The diff's menu",
+            Do::Keys => "Every key of the diff",
+            Do::Refresh => "Read the change again",
+            Do::Commits => "The branch's commits, one at a time",
+            Do::Close => "Close the diff",
+            Do::Definition => "Go to its definition",
+        }
+    }
+}
+
 /// A key: its code and the modifiers held with it (Shift aside for a
 /// character, which the character already says).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +144,25 @@ impl Bind {
     /// The key as a key event, for pressing it.
     pub fn event(&self) -> KeyEvent {
         KeyEvent::new(self.code, self.mods)
+    }
+
+    /// The key as the box writes it: `[`, `^o`, `S-F10`.
+    pub fn shown(&self) -> String {
+        let code = match self.code {
+            KeyCode::Char(c) => c.to_string(),
+            KeyCode::F(n) => format!("F{n}"),
+            KeyCode::Enter => "↵".into(),
+            KeyCode::Esc => "esc".into(),
+            KeyCode::Tab => "tab".into(),
+            other => format!("{other:?}").to_lowercase(),
+        };
+        if self.mods.contains(KeyModifiers::CONTROL) {
+            format!("^{code}")
+        } else if self.mods.contains(KeyModifiers::SHIFT) {
+            format!("S-{code}")
+        } else {
+            code
+        }
     }
 }
 

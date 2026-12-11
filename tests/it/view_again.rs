@@ -1,7 +1,9 @@
 //! M-p's "Read this view again" (src/views/again.rs): the PR view beside
 //! the pane asked on its socket, the link reader and the CI log reading
 //! again on it with their place kept, and the palette listing it only with
-//! one view to act on whose service is on.
+//! one view to act on whose service is on. And M-p with the PR view in
+//! front: the view asked on the same socket what it offers, its rows
+//! first, and a pick run in the view.
 
 use crate::common::{self, TestServer};
 use serde_json::{Value, json};
@@ -96,6 +98,85 @@ fn it_asks_the_pr_view_beside_claude_to_read_again_keeping_the_focus() {
     assert_eq!(line.trim_end(), "reread");
     (&stream).write_all(b"ok\n").unwrap();
     assert_eq!(pane(&server, &first)["active"], true, "the focus stays");
+}
+
+#[test]
+fn m_p_with_the_pr_view_in_front_lists_its_commands_first_and_runs_a_pick_in_it() {
+    let server = start();
+    let mut client = server.attach(140, 36);
+    client.wait_text("$");
+    let (_, view) = two_panes(&server, &[]);
+    mark(&server, &view, &[("@pr_view", "1")]);
+    server.ok(&["select-pane", "-t", &view]);
+    let digits: String = view.chars().filter(char::is_ascii_digit).collect();
+    let socket = server.state.join(format!("view-{digits}.sock"));
+    let _ = std::fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket).unwrap();
+    // A view whose PR has conflicts: it offers reading it again and the
+    // conflicts' command, as the pager does (`Pager::offered`).
+    let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+    std::thread::spawn({
+        let heard = heard.clone();
+        move || {
+            for stream in listener.incoming().flatten() {
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let line = line.trim_end().to_string();
+                let reply = if line == "palette" {
+                    r#"ok {"note":null,"commands":[{"name":"read-again","key":"","tag":""},{"name":"resolve-conflicts","key":"","tag":""}]}"#
+                } else {
+                    "ok"
+                };
+                let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
+                heard.lock().unwrap().push(line);
+            }
+        }
+    });
+
+    client.type_text("\x1bp");
+    let screen = client.wait_text("PR: Read it again");
+    assert!(
+        screen
+            .iter()
+            .any(|l| l.contains("PR: Type /resolve-conflicts")),
+        "{screen:#?}"
+    );
+    let row = |screen: &[String], words: &str| screen.iter().position(|l| l.contains(words));
+    let read = row(&screen, "PR: Read it again").unwrap();
+    assert!(
+        screen[read].split_whitespace().any(|w| w == "r"),
+        "its key in the view: {:?}",
+        screen[read]
+    );
+    assert!(
+        !screen
+            .iter()
+            .any(|l| l.contains("PR: See the failing checks")),
+        "only what the view offers"
+    );
+
+    // Typed, the view's match stays above the workspace's.
+    client.type_text("read");
+    let screen = client.wait_for("the matches", |s| {
+        s.iter().any(|l| l.contains("Read this view again"))
+            && s.iter().any(|l| l.contains("PR: Read it again"))
+    });
+    assert!(
+        row(&screen, "PR: Read it again") < row(&screen, "Read this view again"),
+        "{screen:#?}"
+    );
+    client.type_text("\r");
+    let deadline = common::deadline(Duration::from_secs(10));
+    while !heard.lock().unwrap().iter().any(|l| l == "run read-again") {
+        assert!(
+            Instant::now() < deadline,
+            "the pick never reached the view: {:?}",
+            heard.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Sixty numbered paragraphs, each with `word`.

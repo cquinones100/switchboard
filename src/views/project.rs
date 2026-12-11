@@ -141,6 +141,7 @@ pub fn board(project: &Value) -> Board {
         .to_vec(),
         actions: Vec::new(),
         title: String::new(),
+        page: Some(text(project, "/url")).filter(|u| !u.is_empty()),
     }
 }
 

@@ -287,6 +287,17 @@ impl Host for Core {
                     _ => Answer::None,
                 }
             }
+            // M-p with the diff in front (front.rs).
+            Action::Workspace(ask::Workspace::Wanted) => Answer::Wanted {
+                wanted: super::front::wanted(),
+            },
+            Action::Workspace(ask::Workspace::Offers { commands }) => {
+                if super::front::offers(commands) {
+                    Answer::Done
+                } else {
+                    Answer::None
+                }
+            }
             Action::Workspace(ask::Workspace::Here { here, wait }) => {
                 let Some(pane) = std::env::var("SWITCHBOARD_PANE")
                     .ok()

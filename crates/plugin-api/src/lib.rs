@@ -238,7 +238,10 @@ pub struct Key {
 /// default in the root table and in the prefix table, when the palette
 /// lists it, when it runs inside mission control rather than closing it
 /// first, whether it reads the mission control view in front rather than
-/// the pane under it, and the former names keys.json may still bind it by.
+/// the pane under it, the former names keys.json may still bind it by, and,
+/// for one of an app's own listed while the app is in front
+/// (`When::InFront`), the app's key for it (`r`), which no table of the
+/// workspace's binds.
 /// A name ending in `:` is a prefix: the command takes whatever follows it
 /// (`mission-plugin:` for each plugin's view, found at run time).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,11 +264,15 @@ pub struct PaletteCommand {
     pub reads_view: bool,
     #[serde(default)]
     pub formerly: Vec<String>,
+    #[serde(default)]
+    pub in_app_key: Option<String>,
 }
 
 /// When something holds, read each time it is asked: always, never, while
-/// every setting named is on, or while mission control shows the view with
-/// this slug.
+/// every setting named is on, while mission control shows the view with
+/// this slug, or while the app named (`pr-view`, `ticket-view`) is the pane
+/// in front, which M-p asks the app about as it opens, listing what it
+/// offers first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum When {
@@ -273,6 +280,7 @@ pub enum When {
     Never,
     Settings(Vec<String>),
     View(String),
+    InFront(String),
 }
 
 impl When {
@@ -364,6 +372,7 @@ impl Manifest {
             in_mission: When::Never,
             reads_view: false,
             formerly: Vec::new(),
+            in_app_key: None,
         });
         self
     }
@@ -394,6 +403,15 @@ impl Manifest {
     /// Reading the mission control view in front, when one is.
     pub fn reads_view(self) -> Manifest {
         self.last(|c| c.reads_view = true)
+    }
+
+    /// One of an app's own, listed only while the app named is in front,
+    /// with the app's key for it, if any.
+    pub fn in_front(self, app: &str, key: Option<&str>) -> Manifest {
+        self.last(|c| {
+            c.listed = When::InFront(app.into());
+            c.in_app_key = key.map(str::to_string);
+        })
     }
 
     /// Bound by these former names too.
@@ -528,6 +546,14 @@ pub mod ask {
             #[serde(default)]
             wait: bool,
         },
+        /// What the workspace's M-p wants of the plugin in its pane since
+        /// the last ask, without waiting. `Answer::Wanted`, with none when
+        /// nothing is wanted or there is no workspace.
+        Wanted,
+        /// The commands M-p lists for the plugin's pane where it is now, in
+        /// answer to `Wanted::Palette`. `Answer::Done`, or `Answer::None`
+        /// with no workspace to tell.
+        Offers { commands: Vec<super::Offered> },
     }
 
     /// The terminal the plugin draws in.
@@ -675,6 +701,28 @@ pub struct Here {
     pub dir: PathBuf,
     pub about: String,
     pub places: Vec<Place>,
+}
+
+/// What the workspace's M-p wants of a plugin in front: the commands it
+/// lists for where the plugin is now (answered with `Workspace::Offers`),
+/// or one of them, by its words, run as its key or menu entry would.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "wants", rename_all = "snake_case")]
+pub enum Wanted {
+    Palette,
+    Run { words: String },
+}
+
+/// A command a plugin in front offers M-p: its words, its key in the
+/// plugin ("" for none, as for a menu entry) and a tag saying what it is
+/// about.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offered {
+    pub words: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub tag: String,
 }
 
 /// A place of a `Here`: a file, its lines when it is more than the file
@@ -826,6 +874,9 @@ pub enum Answer {
         out: String,
         err: String,
     },
+    Wanted {
+        wanted: Option<Wanted>,
+    },
 }
 
 /// Whoever answers a plugin: the workspace, or the plugin's own stand-in
@@ -952,6 +1003,19 @@ pub trait Host: Send + Sync {
     /// workspace keeps it.
     fn here(&self, here: Option<Here>, wait: bool) -> bool {
         self.ask(Action::Workspace(ask::Workspace::Here { here, wait })) == Answer::Done
+    }
+
+    /// What M-p wants of the plugin in its pane, if anything.
+    fn wanted(&self) -> Option<Wanted> {
+        match self.ask(Action::Workspace(ask::Workspace::Wanted)) {
+            Answer::Wanted { wanted } => wanted,
+            _ => None,
+        }
+    }
+
+    /// The commands M-p lists for the plugin's pane where it is now.
+    fn offer(&self, commands: Vec<Offered>) {
+        self.ask(Action::Workspace(ask::Workspace::Offers { commands }));
     }
 
     /// Says what the plugin's pane was loading (`what`) is ready.
