@@ -147,11 +147,13 @@ impl Server {
         let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
-        let on_top = c
-            .overlays
-            .layers
-            .last()
-            .is_some_and(|l| l.overlay.kind() == PLAIN);
+        let on_top = c.overlays.layers.last().is_some_and(|l| {
+            l.overlay.kind() == PLAIN
+                && l.overlay
+                    .as_any()
+                    .downcast_ref::<Confirm>()
+                    .is_some_and(Confirm::untouched)
+        });
         if !unanswered || !on_top || !self.tabs.contains_key(&tab) {
             return;
         }

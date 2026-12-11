@@ -102,7 +102,9 @@ pub fn proven(main: &Path, tree: &Path, branch: &str) -> Option<String> {
 /// GitHub asked about every worktree of `main` under `UNDER` whose branch
 /// has an upstream on origin, open or not and however recently used, but
 /// for one whose `HEAD` is already known merged into the current default
-/// branch. Runs off the server's task; a failed ask leaves it unknown.
+/// branch. Runs off the server's task; a failed ask makes the answer
+/// unknown, an earlier one that found no merged PR dropped (one that found
+/// it stays: a merged PR stays merged).
 pub fn look(main: &Path, listed: &[Listed]) {
     let Some(repo) = origin_repo(main) else {
         return;
@@ -127,6 +129,10 @@ pub fn look(main: &Path, listed: &[Listed]) {
     }
     let Ok(base) = crate::autopilot::issues::wait_for(github::default_branch(&repo, "sweep"))
     else {
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = known.get_mut(&repo) {
+            entry.heads.retain(|_, merged| *merged);
+        }
         return;
     };
     {
@@ -150,6 +156,10 @@ pub fn look(main: &Path, listed: &[Listed]) {
             "sweep",
         ));
         let Ok(merged) = asked else {
+            let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = known.get_mut(&repo) {
+                entry.heads.remove(&(name, head));
+            }
             continue;
         };
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());

@@ -71,6 +71,12 @@ impl Confirm {
         self
     }
 
+    /// Whether it is as it opened: Yes chosen and Tab not pressed, so a box
+    /// put in its place loses no choice made in it.
+    pub fn untouched(&self) -> bool {
+        matches!(self.chosen, Button::Yes) && !self.tabbed
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
