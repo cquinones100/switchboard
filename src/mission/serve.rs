@@ -81,7 +81,7 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ("g G", "first, last"),
     (
         "C-d C-u",
-        "half a page down, up: the chosen row by its own steps in a list, the pane beside with the focus (or a detail in the list's place) scrolled",
+        "half a page down, up: the pane beside scrolled while it has the focus, or from the list while it runs past its rows, as a detail in the list's place is; else the chosen row by its own steps",
     ),
     (
         "J K",
@@ -6970,6 +6970,44 @@ mod tests {
             half_page(&mut m, -1, none);
         }
         assert_eq!((m.cursor, m.side_top()), (cursor, 0), "and at its top");
+    }
+
+    #[test]
+    fn c_d_and_c_u_from_the_list_scroll_the_pane_beside_leaving_the_list() {
+        let mut m = ci_mission();
+        side_rows(&mut m, 2..10, 10);
+        assert_eq!(m.pane_now(), Pane::List);
+        let cursor = m.cursor;
+        let still = |_: &mut Mission, _| -> bool { panic!("the list stays") };
+        half_page(&mut m, 1, still);
+        assert_eq!((m.cursor, m.side_top()), (cursor, 4), "half its 8 rows");
+        half_page(&mut m, -1, still);
+        assert_eq!((m.cursor, m.side_top()), (cursor, 0), "and back");
+    }
+
+    #[test]
+    fn c_d_pages_the_list_when_the_pane_beside_it_fits() {
+        let mut m = ci_mission();
+        side_rows(&mut m, 2..10, 0);
+        let mut steps = 0;
+        half_page(&mut m, 1, |_, _| {
+            steps += 1;
+            true
+        });
+        assert!(steps > 0, "the list took its own steps");
+    }
+
+    #[test]
+    fn c_d_steps_a_focused_panel_over_the_list_whatever_pane_is_beside() {
+        let key = |k: &str| Key::parse(k).unwrap();
+        let mut m = settings_mission();
+        side_rows(&mut m, 2..10, 10);
+        window_key(&mut m, key("h"));
+        assert_eq!(m.pane_now(), Pane::Panel);
+        let cursor = m.cursor;
+        half_page(&mut m, 1, |_, _| false);
+        assert!(m.cursor > cursor, "the next category");
+        assert_eq!(m.side_top(), 0, "the pane beside stays");
     }
 
     #[test]
