@@ -25,7 +25,7 @@ impl Mission {
             occurrence: self.chosen_item().and_then(super::history::occurrence_of),
             check: self
                 .chosen_check()
-                .and_then(|_| self.ci_check.as_ref())
+                .and(self.ci_check.as_ref())
                 .map(|(_, key)| key.clone()),
             // The pane given the keys in this view, rather than `pane_now`,
             // which waits on a draw that shows it.
