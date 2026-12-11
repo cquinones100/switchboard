@@ -526,7 +526,7 @@ impl App {
                 return false;
             };
             return self
-                .list_file_at(y)
+                .list_file_on(y)
                 .is_some_and(|k| between(k, from, self.at));
         }
         let Some(from) = self.visual else {
@@ -592,7 +592,7 @@ impl App {
         if sel.pane == Pane::List && !self.on_story() {
             // The list's files it covers, as `v` there selects them.
             let files: Vec<usize> = (top..=bottom)
-                .filter_map(|y| self.list_file_at(y))
+                .filter_map(|y| self.list_file_on(y))
                 .collect();
             if let (Some(&first), Some(&last)) = (files.first(), files.last()) {
                 self.focus = Focus::List;

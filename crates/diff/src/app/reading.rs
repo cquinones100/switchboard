@@ -2314,7 +2314,9 @@ impl App {
                 self.copy_reading();
             }
             KeyCode::Esc if !outline && self.reader.visual.is_some() => self.reader.visual = None,
-            KeyCode::Char('g' | 'E') if !ctrl => return None,
+            KeyCode::Char('g') if !ctrl => return None,
+            // E widens the list from the outline; in the column it is Vim's.
+            KeyCode::Char('E') if !ctrl && outline => return None,
             KeyCode::Char('w') if ctrl => return None,
             // t in the outline, where Vim reads no keys: the chosen
             // chapter's test.

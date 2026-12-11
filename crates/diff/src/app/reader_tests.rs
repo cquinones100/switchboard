@@ -419,3 +419,17 @@ fn long_file() -> App {
     press(&mut app, "gg");
     app
 }
+
+#[test]
+fn e_in_a_side_and_the_column_is_vim_s_and_widens_no_list() {
+    for column in [false, true] {
+        let mut app = reading(column);
+        let widened = app.list_widened;
+        press(&mut app, "ggE");
+        assert_eq!(app.list_widened, widened, "column {column}");
+        assert!(
+            app.col > 0 || app.reader.col > 0,
+            "E moves (column {column})"
+        );
+    }
+}

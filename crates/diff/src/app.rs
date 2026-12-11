@@ -2562,7 +2562,7 @@ impl App {
                 self.pending = Some('w');
                 return Act::Same;
             }
-            KeyCode::Char('E') => self.widen(),
+            KeyCode::Char('E') if list => self.widen(),
             KeyCode::Char('/') if list && !ctrl => {
                 self.filtering = true;
                 self.list_visual = None;
@@ -4286,6 +4286,17 @@ impl App {
             ListRow::File(k) => Some(*k),
             _ => None,
         })
+    }
+
+    /// The file of the list on row `y` itself, none on a row that isn't
+    /// one (a heading, a label, a blank).
+    fn list_file_on(&mut self, y: u16) -> Option<usize> {
+        let pinned = self.list_pinned();
+        let at = self.list_top + y.checked_sub(pinned)? as usize;
+        match self.list_rows().get(at)? {
+            ListRow::File(k) => Some(*k),
+            _ => None,
+        }
     }
 
     /// The file and screen line of the diff on row `y`, while the files

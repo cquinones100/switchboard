@@ -1249,7 +1249,7 @@ These work wherever the cursor is:
 | `Ctrl-w w` | The next window of the diff |
 | `c` | The branch's commits one at a time, and back to the whole branch |
 | `R` | Read the change again, edits made since it opened included |
-| `E` | Widen or narrow the list |
+| `E` | From the list (or the outline), widen or narrow it |
 | `C-M-S-h` `C-M-S-l` | From the list, narrow or widen it five columns, kept for the next diff (a drag of its edge too); from a side of the diff, the pane's divider |
 | `y` | Copy the text selected, by `v` or with the mouse; with none, Vim's `yy` and `y` with a motion |
 | `M-c` | In the workspace, paste what the cursor is on into the tab's Claude and go there |
