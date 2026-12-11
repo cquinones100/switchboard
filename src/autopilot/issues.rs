@@ -1188,8 +1188,9 @@ pub fn claim_note(repo: &str) -> String {
     format!("github:{repo}")
 }
 
-/// The issues no worktree is working on, nor wt started in the last half
-/// hour, nor skipped (`skip`, by their items' first lines), nor claimed on
+/// The issues no worktree is working on (its checked-out branch recording
+/// the issue in `wtnIssue`, or named `issue/<number>-…` for it), nor wt
+/// started in the last half hour, nor skipped (`skip`, by their items' first lines), nor claimed on
 /// GitHub by another computer than `own` (this one's claim ID, empty
 /// before it has one) while that claim holds. `dir` is any directory of
 /// the repository, `claims` wt's claims file's text.
@@ -1218,6 +1219,12 @@ pub fn unclaimed(
                 .then(|| value.trim().to_lowercase())
         })
         .collect();
+    // A branch `wt --issue` named for an issue holds it even when its
+    // `wtnIssue` entry is missing; the issues are all of `dir`'s repository.
+    let named: HashSet<u64> = checked_out
+        .iter()
+        .filter_map(|b| crate::tickets::github::issue_number_of_branch(b))
+        .collect();
     issues
         .into_iter()
         .filter(|i| {
@@ -1227,6 +1234,7 @@ pub fn unclaimed(
             let skipped_as = format!("{}: ", i.reference());
             let elsewhere = i.claim.as_ref().is_some_and(|c| !c.stale && c.id != own);
             !worked.contains(&i.reference().to_lowercase())
+                && !named.contains(&i.number)
                 && !elsewhere
                 && !lately.contains(&format!("#{}", i.number))
                 && !skip.iter().any(|t| t.starts_with(&skipped_as))
@@ -1824,6 +1832,71 @@ mod tests {
             vec![1, 5, 6],
             "another computer's live claim passed over"
         );
+    }
+
+    #[test]
+    fn a_checked_out_branch_named_for_an_issue_holds_it_without_its_record() {
+        let dir = std::env::temp_dir().join(format!("sb-issue-branches-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let main = dir.join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |at: &Path, args: &[&str]| worktree::git_scratch(at, args);
+        git(&main, &["init", "-q", "-b", "main"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        let side = dir.join("side");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "issue/481-some-slug",
+                side.to_str().unwrap(),
+            ],
+        );
+        git(&main, &["branch", "issue/482-not-checked-out"]);
+        let other = dir.join("other");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "fix-the-thing",
+                other.to_str().unwrap(),
+            ],
+        );
+        git(
+            &main,
+            &[
+                "config",
+                "branch.fix-the-thing.wtnIssue",
+                "acme/widgets#483",
+            ],
+        );
+        let issue = |n: u64| Issue {
+            repo: "acme/widgets".into(),
+            number: n,
+            title: format!("t{n}"),
+            body: String::new(),
+            url: String::new(),
+            claim: None,
+            priority: DEFAULT_PRIORITY,
+            blocked_by: Vec::new(),
+        };
+        let left = unclaimed(
+            &main,
+            vec![issue(481), issue(482), issue(483), issue(484)],
+            "",
+            &HashSet::new(),
+            "",
+            1_000_000,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let numbers: Vec<u64> = left.iter().map(|i| i.number).collect();
+        assert_eq!(numbers, vec![482, 484]);
     }
 
     #[test]
