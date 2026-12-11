@@ -29,6 +29,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::draw;
+use super::pointer::Pointer;
 use super::{Look, Outcome, Overlay, Step};
 use super::{images, kit};
 use crate::mux::PaneId;
@@ -124,6 +125,16 @@ impl Picture {
         self.area
             .is_some_and(|a| col >= a.x && col < a.right() && row >= a.y && row < a.bottom())
     }
+}
+
+fn is_wheel(button: MouseButton) -> bool {
+    matches!(
+        button,
+        MouseButton::WheelUp
+            | MouseButton::WheelDown
+            | MouseButton::WheelLeft
+            | MouseButton::WheelRight
+    )
 }
 
 /// The row of key hints under the picture: its name, then the key in the
@@ -230,6 +241,7 @@ impl Overlay for Picture {
     fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let inside = self.inside(mouse.col, mouse.row);
         match mouse.kind {
+            MouseKind::Press if inside && is_wheel(mouse.button) => Step::Same,
             MouseKind::Press if inside => {
                 let left = mouse.button == MouseButton::Left;
                 self.pressed = Some(left && self.focused);
@@ -253,6 +265,12 @@ impl Overlay for Picture {
             MouseKind::Move if inside => Step::Same,
             _ => Step::Through,
         }
+    }
+
+    /// The hand over it, which a click gives the focus or closes, and
+    /// whatever is under the mouse anywhere else.
+    fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<Pointer> {
+        self.inside(col, row).then_some(Pointer::Hand)
     }
 }
 
@@ -353,6 +371,8 @@ mod tests {
             Step::Close(Outcome::Dismissed)
         );
         p.focused = false;
+        assert_eq!(p.pointer(12, 5, &look), Some(Pointer::Hand));
+        assert_eq!(p.pointer(2, 5, &look), None, "the pane's own there");
         // A drag begun on another pane goes on across it to its release.
         assert_eq!(p.mouse(click(2, MouseKind::Press), &look), Step::Through);
         assert_eq!(p.mouse(click(12, MouseKind::Drag), &look), Step::Through);
