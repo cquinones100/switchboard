@@ -330,12 +330,16 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// Its own name, as `tab_own_name` reads it (its `@tab_name`, else the
+    /// one `rename-tab` gave), else its directory's.
     pub fn display_name(&self) -> &str {
-        if self.name.is_empty() {
-            &self.auto_name
-        } else {
-            &self.name
-        }
+        [
+            self.opts.get("@tab_name").map(String::as_str).unwrap_or(""),
+            &self.name,
+        ]
+        .into_iter()
+        .find(|n| !n.is_empty())
+        .unwrap_or(&self.auto_name)
     }
 }
 
@@ -1846,6 +1850,27 @@ impl Server {
                 t.opts.remove(LAND);
             }
         }
+    }
+
+    /// `new-tab -n`'s name: the tab's `@tab_name`, not the fixed name
+    /// `rename-tab` gives, so `/wt` and `/shape` replace it with the work's
+    /// own as they do any other.
+    pub fn set_tab_name(&mut self, tab: TabId, name: &str) {
+        if let Some(t) = self.tabs.get_mut(&tab) {
+            t.opts.insert("@tab_name".into(), name.to_string());
+            self.dirty_tab(tab);
+        }
+    }
+
+    /// `rename-tab`'s fixed name, taking away the `@tab_name` (`new-tab
+    /// -n`'s, `/wt`'s) that would win over it, as M-p's "Rename the tab"
+    /// clears the fixed name when it sets `@tab_name`.
+    pub fn set_fixed_name(&mut self, tab: TabId, name: String) {
+        if let Some(t) = self.tabs.get_mut(&tab) {
+            t.name = name;
+            t.opts.remove("@tab_name");
+        }
+        self.dirty_tab(tab);
     }
 
     /// A new tab in a session, after its current one, made current when

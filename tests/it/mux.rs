@@ -481,6 +481,42 @@ fn options_are_set_on_panes_and_tabs() {
     assert_eq!(server.ok(&["show", "-t", &pane, "@agent_state"]), "");
 }
 
+/// `new-tab -n` names the tab through its `@tab_name`, so clearing it (as
+/// `/wt` does to hand the tab its work's name) gives the tab its directory's
+/// name; `rename-tab`'s name stays.
+#[test]
+fn a_tab_named_as_it_opens_gives_its_name_up_with_its_tab_name() {
+    let server = TestServer::start();
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let dir = server.dir.path().join("plainly");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = server.ok(&["new-tab", "-d", "-n", "wt 7", "-c", dir.to_str().unwrap()]);
+    let tab = out.split_whitespace().next().unwrap().to_string();
+    assert_eq!(server.ok(&["show", "-t", &tab, "@tab_name"]).trim(), "wt 7");
+    let named = |list: &serde_json::Value| {
+        list["sessions"][0]["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == tab.as_str())
+            .map(|t| (t["name"].clone(), t["label"].clone()))
+            .unwrap()
+    };
+    assert_eq!(named(&server.list()).0, "wt 7");
+    server.ok(&["set", "-u", "-t", &tab, "@tab_name"]);
+    client.wait_for("the tab named after its directory", |_| {
+        named(&server.list()) == ("plainly".into(), "plainly".into())
+    });
+    server.ok(&["set", "-t", &tab, "@tab_name", "wt 8"]);
+    server.ok(&["rename-tab", "-t", &tab, "fixed"]);
+    assert_eq!(named(&server.list()).0, "fixed");
+    server.ok(&["set", "-u", "-t", &tab, "@tab_name"]);
+    assert_eq!(named(&server.list()).0, "fixed", "rename-tab's name stays");
+    server.ok(&["rename-tab", "-t", &tab, ""]);
+    assert_eq!(named(&server.list()).0, "plainly");
+}
+
 #[test]
 fn killing_the_server_ends_its_clients() {
     let mut server = TestServer::start();

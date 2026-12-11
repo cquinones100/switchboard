@@ -178,7 +178,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "new-tab",
-        "new-tab [-s session] [-c dir] [-n name] [-d] [-E] [-- command...]: prints the new tab's and pane's ids; -d leaves it in the background, -E puts it at the end of the tabs",
+        "new-tab [-s session] [-c dir] [-n name] [-d] [-E] [-- command...]: prints the new tab's and pane's ids; -n sets its @tab_name, -d leaves it in the background, -E puts it at the end of the tabs",
     ),
     (
         "split",
@@ -1110,7 +1110,7 @@ impl Server {
                 &session,
                 Some(dir),
                 command,
-                a.value('n').map(str::to_string),
+                None,
                 if a.has('d') {
                     Opened::Background
                 } else {
@@ -1118,6 +1118,9 @@ impl Server {
                 },
             )
             .map_err(|e| format!("{e:#}"))?;
+        if let Some(name) = a.value('n') {
+            self.set_tab_name(tab, name);
+        }
         if a.has('E') {
             self.tab_to_end(tab);
         }
@@ -1366,11 +1369,7 @@ impl Server {
     fn cmd_rename(&mut self, rest: &[String], caller: Option<PaneId>) -> Result<Reply, String> {
         let a = Args::parse(rest, "t")?;
         let tab = self.tab_from(&a, caller)?;
-        let name = a.rest.join(" ");
-        if let Some(t) = self.tabs.get_mut(&tab) {
-            t.name = name;
-        }
-        self.dirty_tab(tab);
+        self.set_fixed_name(tab, a.rest.join(" "));
         Ok(Reply::ok(""))
     }
 

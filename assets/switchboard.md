@@ -32,7 +32,7 @@ To reach another tab's Claude, use `ListAgents` and `SendMessage`, never `switch
 
 ## Opening a tab
 
-To open a tab for me, use `switchboard new-tab -d`, so it opens in the background and I stay where I am, unless I ask to go there.
+To open a tab for me, use `switchboard new-tab -d`, so it opens in the background and I stay where I am, unless I ask to go there. Leave out `-n` for a tab that runs `/wt` or `/shape`, which name it themselves.
 
 ## Naming a tab
 
