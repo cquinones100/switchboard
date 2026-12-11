@@ -192,7 +192,7 @@ fn losses(main: &Path, tree: &Path) -> Option<(Vec<Kept>, usize, usize, usize)> 
             }
             let here = tree.join(rel.trim_end_matches('/'));
             if rel.ends_with('/') {
-                for file in files_under(&here) {
+                for file in files_under(main, tree, &here) {
                     ignored += 1;
                     let inner = file.strip_prefix(tree).unwrap_or(&file).to_path_buf();
                     kept.push(Kept {
@@ -224,8 +224,9 @@ fn losses(main: &Path, tree: &Path) -> Option<(Vec<Kept>, usize, usize, usize)> 
     Some((kept, uncommitted, untracked, ignored))
 }
 
-/// Every file under `dir`, links not followed.
-fn files_under(dir: &Path) -> Vec<PathBuf> {
+/// Every file under `dir`, links not followed, but what the sweep takes
+/// as tool output or a cache (`disposable`), whose files are its own.
+fn files_under(main: &Path, tree: &Path, dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -234,6 +235,10 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
         };
         for e in entries.flatten() {
             let p = e.path();
+            let rel = p.strip_prefix(tree).unwrap_or(&p).to_string_lossy();
+            if disposable(main, tree, &rel) {
+                continue;
+            }
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 stack.push(p);
             } else {
@@ -432,6 +437,10 @@ mod tests {
         )
         .unwrap();
         std::fs::write(tree.join("target/debug/app"), "bin").unwrap();
+        // A cache inside an ignored folder of its own is that cache's.
+        std::fs::create_dir_all(tree.join("env.local/lib/__pycache__")).unwrap();
+        std::fs::write(tree.join("env.local/lib/__pycache__/m.pyc"), "c").unwrap();
+        std::fs::write(tree.join("env.local/lib/m.py"), "m").unwrap();
         let offer = read(&ask(&[tree.join("notes")], &[])).unwrap();
         assert_eq!(
             (
@@ -440,14 +449,14 @@ mod tests {
                 offer.ignored,
                 offer.unpushed
             ),
-            (1, 2, 1, 1)
+            (1, 2, 2, 1)
         );
         assert!(offer.loses());
         // Never pushed: there is no PR for GitHub to be asked about.
         assert!(!offer.github_unknown);
         let words: Vec<String> = offer.lines().into_iter().map(|(l, t)| l + &t).collect();
         assert!(words.contains(
-            &"Removing it loses 1 uncommitted file, 2 untracked files, 1 ignored file".to_string()
+            &"Removing it loses 1 uncommitted file, 2 untracked files, 2 ignored files".to_string()
         ));
         assert!(
             words.contains(&"Its branch keeps 1 commit on no remote (as last fetched)".to_string())

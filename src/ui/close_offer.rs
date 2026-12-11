@@ -155,7 +155,6 @@ impl Server {
         if !unanswered || !on_top || !self.tabs.contains_key(&tab) {
             return;
         }
-        c.overlays.layers.pop();
         let mut under = Vec::new();
         if !programs.is_empty() {
             under.push(("Running: ".to_string(), programs.join(", ")));
@@ -193,7 +192,18 @@ impl Server {
                 _ => {}
             }
         });
-        self.open(client, menu, Some(then));
+        // In the plain question's place, keeping where it came from, so Esc
+        // still goes back to the palette or menu that asked.
+        let Some(layer) = self
+            .clients
+            .get_mut(&client)
+            .and_then(|c| c.overlays.layers.last_mut())
+        else {
+            return;
+        };
+        layer.overlay = menu;
+        layer.then = Some(then);
+        self.overlays_changed(client);
     }
 
     /// The tab closed as its question's yes closes it; whether it was

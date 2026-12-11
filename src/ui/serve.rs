@@ -578,7 +578,7 @@ impl Server {
     /// After overlays open or close: the client is drawn again, its terminal
     /// reports every mouse movement while one is up (for hover), and the
     /// soonest that closes by itself is timed.
-    fn overlays_changed(&mut self, id: ClientId) {
+    pub(crate) fn overlays_changed(&mut self, id: ClientId) {
         let Some(c) = self.clients.get_mut(&id) else {
             return;
         };
