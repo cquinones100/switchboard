@@ -1766,14 +1766,14 @@ fn hand_to_a_tab(choice: &str, title: &str, says: &str, before: Before) -> Strin
     wait_list(&server, "the second tab in front", |l| {
         tabs(l)[1]["current"] == true
     });
-    assert_eq!(
-        server.ok(&["show", "-t", &second, "@tab_slack"]).trim(),
-        "https://slack.example/m",
-        "the tab keeps the message's link"
-    );
     match before {
         Before::Asking | Before::AskingInAutoMode | Before::Dialog => {
             client.wait_text("is asking something");
+            assert_eq!(
+                server.ok(&["show", "-t", &second, "@tab_slack"]).trim(),
+                "",
+                "a tab that got nothing keeps no link"
+            );
             return std::fs::read_to_string(&got).unwrap_or_default();
         }
         Before::Draft => {
@@ -1781,6 +1781,11 @@ fn hand_to_a_tab(choice: &str, title: &str, says: &str, before: Before) -> Strin
         }
         Before::Reply => {}
     }
+    assert_eq!(
+        server.ok(&["show", "-t", &second, "@tab_slack"]).trim(),
+        "https://slack.example/m",
+        "the tab keeps the message's link"
+    );
     // Enter follows the paste after a moment, so the file is read once it
     // has the whole message and has stopped growing.
     let deadline = common::deadline(Duration::from_secs(10));
