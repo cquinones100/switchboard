@@ -49,6 +49,9 @@ const MAX_PAGES: usize = 10;
 /// posted; read only as far as the window reaches.
 const TOKEN_PAGES: usize = 20;
 const DAY_MS: i64 = 24 * 60 * 60_000;
+/// How long after Slack didn't give your names they are asked for again,
+/// so a token without `users:read` isn't refused on every look.
+const NAMES_RETRY_MS: i64 = 60 * 60_000;
 const SLACK: &str = "mcp__claude_ai_Slack__";
 
 /// How often the look runs: Settings' `slack_look_every` (`chosen`, a
@@ -531,13 +534,29 @@ pub async fn look_slack(
                 Some(me) => {
                     let kept_for_me =
                         state.get("names_of").and_then(Value::as_str) == Some(me.as_str());
-                    if !kept_for_me && settings::is_on(Key::SLACK_NAME_MENTIONS) {
-                        // Asked again on the next look when Slack doesn't say.
-                        if let Ok(names) =
-                            slack_api::own_names(&client, &me, "Slack view: your names").await
-                        {
-                            state.insert("names".into(), json!(names));
-                            state.insert("names_of".into(), json!(me));
+                    let tried = state
+                        .get("names_tried")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    if !kept_for_me
+                        && now.saturating_sub(tried) >= NAMES_RETRY_MS
+                        && settings::is_on(Key::SLACK_NAME_MENTIONS)
+                    {
+                        match slack_api::own_names(&client, &me, "Slack view: your names").await {
+                            Ok(names) => {
+                                state.insert("names".into(), json!(names));
+                                state.insert("names_of".into(), json!(me));
+                                state.remove("names_tried");
+                            }
+                            Err(why) => {
+                                state.insert("names_tried".into(), json!(now));
+                                if let Some(wait) = slack_user::retry_after_ms(&why) {
+                                    slack_api::look_waits_until(
+                                        &dirs.state,
+                                        util::now_ms().saturating_add(wait),
+                                    );
+                                }
+                            }
                         }
                     }
                     let found = token_search(&client, &me, since, mine_since).await;
