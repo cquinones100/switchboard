@@ -355,7 +355,11 @@ fn note_of(state: &Path, threads: bool, look: bool, search: bool, slowed: bool) 
 /// scope (`users:read`), or out of reach, fails the read, so it goes
 /// through the connector and says why; a person Slack doesn't know is
 /// named by their ID.
-async fn person(client: &Client, user: &str, source: &str) -> Result<(String, String), String> {
+pub(super) async fn person(
+    client: &Client,
+    user: &str,
+    source: &str,
+) -> Result<(String, String), String> {
     static KNOWN: LazyLock<Mutex<HashMap<String, (String, String)>>> =
         LazyLock::new(Mutex::default);
     let key = format!("{}:{user}", client.base);
@@ -431,7 +435,11 @@ fn group_people(name: &str, my_handle: &str) -> Vec<(String, String)> {
 
 /// A channel's name (a group DM's `mpdm-…` one), as `conversations.info`
 /// said, for the server's life; one Slack doesn't show is named by its ID.
-async fn conversation(client: &Client, channel: &str, source: &str) -> Result<String, String> {
+pub(super) async fn conversation(
+    client: &Client,
+    channel: &str,
+    source: &str,
+) -> Result<String, String> {
     static KNOWN: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
     let key = format!("{}:{channel}", client.base);
     if let Some(known) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
@@ -467,7 +475,12 @@ async fn conversation(client: &Client, channel: &str, source: &str) -> Result<St
 
 /// A message's link in the workspace at `url` (`https://<name>.slack.com/`),
 /// as Slack writes a permalink: a reply's names its thread.
-fn permalink(url: &str, channel: &str, ts: &str, thread: Option<&str>) -> Option<String> {
+pub(super) fn permalink(
+    url: &str,
+    channel: &str,
+    ts: &str,
+    thread: Option<&str>,
+) -> Option<String> {
     if !url.starts_with("https://") {
         return None;
     }

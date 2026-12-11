@@ -378,6 +378,13 @@
     "default": "draft"
   },
   {
+    "key": "slack_send",
+    "category": "Mission control: Slack",
+    "label": "Let Claude send Slack messages as you",
+    "description": "Lets switchboard slack-send, which the /switchboard:slack-send skill runs after asking you, send a Slack message as you the way the Slack view's reply box does: with your Slack sign-in (switchboard setup slack-user) posted as you through its token, with no Sent using Claude line; without one, a draft in that conversation through Claude's Slack connector, which you send from Slack. Claude Code asks before each run too. Off, the command sends nothing",
+    "default": false
+  },
+  {
     "key": "slack_reminders",
     "category": "Mission control: Slack",
     "label": "Slack reminders in the Slack view",
