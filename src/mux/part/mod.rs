@@ -368,6 +368,8 @@ pub trait Ctx {
     -> anyhow::Result<()>;
     /// The directory a pane is in, as its tab follows it.
     fn pane_dir(&self, pane: PaneId) -> Option<PathBuf>;
+    /// The directories of a tab's panes, its Claude's first (`Server::tab_dirs`).
+    fn tab_dirs(&self, tab: TabId) -> Vec<PathBuf>;
 
     /// A tab's Claude pane.
     fn tab_claude_pane(&self, tab: TabId) -> Option<PaneId>;

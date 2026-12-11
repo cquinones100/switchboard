@@ -973,6 +973,50 @@ fn wt_alone_asks_in_its_own_terminal_for_the_work_and_starts_the_one_picked() {
     }
 }
 
+/// `wt` alone in a pane outside a repository, beside a pane in one, offers
+/// the tab's repository first, ahead of another picked more recently.
+#[test]
+fn wt_alone_outside_a_repository_offers_the_tabs_repository_first() {
+    let (server, repo, _client) = world();
+    let other = server.home.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    let other = other.canonicalize().unwrap();
+    std::fs::create_dir_all(&server.state).unwrap();
+    std::fs::write(
+        server.state.join("work-recent.json"),
+        serde_json::json!({ "dirs": [{ "path": other, "at": 1 }] }).to_string(),
+    )
+    .unwrap();
+    let out = server.ok(&["new-tab", "-d", "-c", repo.to_str().unwrap()]);
+    let beside = out.split_whitespace().nth(1).unwrap().to_string();
+    let home = server.home.to_str().unwrap();
+    let out = server.ok(&[
+        "split",
+        "-t",
+        &beside,
+        "-c",
+        home,
+        "--",
+        common::BIN,
+        "worktree-from-ticket",
+        "--no-claude",
+    ]);
+    let pane = out.trim().to_string();
+    let screen = |server: &TestServer| server.ok(&["capture-pane", "-t", &pane]);
+    wait("the repository asked", || {
+        screen(&server).contains("Repository >")
+    });
+    let shown = screen(&server);
+    let at = |name: &str| {
+        shown
+            .lines()
+            .position(|l| l.contains(name))
+            .unwrap_or_else(|| panic!("{name} listed: {shown}"))
+    };
+    assert!(at("~/repo") < at("~/other"), "the tab's first: {shown}");
+}
+
 /// The palette's "Try this tab's branch": in a tab with no Switchboard
 /// worktree it says there's nothing to try; in one, it opens a tab behind,
 /// named after the tab, running `switchboard try --print` for the worktree,

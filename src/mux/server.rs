@@ -3119,6 +3119,22 @@ impl Server {
         crate::util::nearest_existing(&self.pane_dir_as_said(pane)?)
     }
 
+    /// The directories of a tab's panes as `pane_dir` has them, its Claude's
+    /// first: where `wt` and M-W, in a pane outside a repository, find the
+    /// tab's repository to offer first.
+    pub fn tab_dirs(&self, tab: TabId) -> Vec<PathBuf> {
+        let claude = self.tab_claude_pane(tab);
+        let others = self
+            .tab_panes(tab)
+            .into_iter()
+            .filter(|p| Some(*p) != claude);
+        claude
+            .into_iter()
+            .chain(others)
+            .filter_map(|p| self.pane_dir(p))
+            .collect()
+    }
+
     /// The directory a program started from the pane starts in (a split, a
     /// new tab, a respawn): the pane's own, never the tab's `@tab_dir`, so
     /// nothing starts in a worktree of someone else's PR.
