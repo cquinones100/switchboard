@@ -272,6 +272,67 @@ fn paste_into_claude_s_prompt_on_a_drag_names_the_lines_it_covers() {
 }
 
 #[test]
+fn yy_copies_the_file_s_lines_a_tab_a_tab() {
+    let mut app = app();
+    press(&mut app, "j");
+    enter(&mut app);
+    app.give_text("R", "src/a.js", Some("if (x) {\n\treturn 2;\n}\n".into()));
+    app.files.clear();
+    app.lines.clear();
+    press(&mut app, "ggyj");
+    assert_eq!(clipboard(&mut app), "if (x) {\n\treturn 2;");
+    assert_eq!(app.visual, None);
+}
+
+#[test]
+fn a_right_click_on_v_s_lines_offers_their_place_and_a_list_drag_pastes_its_files() {
+    let mut app = app();
+    app.opts.server = true;
+    press(&mut app, "j");
+    enter(&mut app);
+    press(&mut app, "ggVj");
+    let shown = screen(&mut app);
+    let (_, y) = place_of(&shown, "function f() {");
+    let x = app.diff_area().x + app.side_widths().0 + 8;
+    mouse(&mut app, RIGHT, x, y);
+    let text = menu_text(&mut app);
+    for label in [
+        "Selection",
+        "Copy its place (path:line)",
+        "Copy a link on GitHub",
+        "Paste into Claude's prompt",
+    ] {
+        assert!(text.contains(label), "{label}: {text}");
+    }
+    press(&mut app, "/place");
+    enter(&mut app);
+    assert_eq!(said(&app), "Copied src/a.js:1-2");
+
+    // A drag over the list's files: Paste names them as v there would.
+    let mut app = app_listed();
+    let shown = screen(&mut app);
+    let (x, y) = place_of(&shown, "  README.md   ");
+    let x = x + 3;
+    let (_, y2) = place_of(&shown, "   src/new.js");
+    mouse(&mut app, DOWN, x, y);
+    mouse(&mut app, DRAG, x + 4, y2);
+    mouse(&mut app, UP, x + 4, y2);
+    mouse(&mut app, RIGHT, x + 1, y + 1);
+    press(&mut app, "/paste");
+    enter(&mut app);
+    assert!(app.selection.is_none());
+    assert_eq!(app.focus, Focus::List);
+    assert!(app.list_visual.is_some(), "the files dragged over, as v's");
+}
+
+/// The diff in the workspace, the file list with the keys.
+fn app_listed() -> App {
+    let mut app = app();
+    app.opts.server = true;
+    app
+}
+
+#[test]
 fn a_drag_lights_what_it_covers_in_the_column_and_the_outline() {
     for (x, column) in [(40, true), (2, false)] {
         let mut app = story_app();

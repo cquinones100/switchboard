@@ -43,11 +43,11 @@ impl App {
         host().here(here, false);
     }
 
-    /// The menus' Paste into Claude's prompt: what M-c would paste, the
-    /// lines a drag selected named as `v`'s are, told to the workspace
-    /// and waited on, then pasted as M-c pastes it (`press focus-claude`).
+    /// The menus' Paste into Claude's prompt: what M-c would paste (a
+    /// drag's lines named as `v`'s are, `take_choice`), told to the
+    /// workspace and waited on, then pasted as M-c pastes it (`press
+    /// focus-claude`).
     pub(super) fn paste_into_claude(&mut self) {
-        self.selection_to_lines();
         let Some(here) = self.here_now() else {
             return self.say("Nothing under the cursor to paste into Claude's prompt.");
         };

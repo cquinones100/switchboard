@@ -110,11 +110,12 @@ impl App {
         }
         keys(&mut self.story_vim);
         self.story_vim.end();
+        let mut yanked = None;
         for effect in self.story_vim.effects() {
             match effect {
                 Effect::Message(words) => self.say(words),
                 Effect::Prompt(c) => self.prompt = Some((Prompt::new(c), true)),
-                Effect::Copy(text) => self.copy_text(text.trim_end_matches('\n')),
+                Effect::Copy(text) => yanked = Some(text),
                 _ => {}
             }
         }
@@ -128,6 +129,9 @@ impl App {
         self.reader.cur = to;
         self.reader.col = width(&line[..byte.min(line.len())]);
         self.follow_column();
+        if let Some(text) = yanked {
+            self.copy_yanked(&text, true);
+        }
         Act::Redraw
     }
 
@@ -183,11 +187,12 @@ impl App {
         }
         keys(&mut self.vim);
         self.vim.end();
+        let mut yanked = None;
         for effect in self.vim.effects() {
             match effect {
                 Effect::Message(words) => self.say(words),
                 Effect::Prompt(c) => self.prompt = Some((Prompt::new(c), false)),
-                Effect::Copy(text) => self.copy_text(text.trim_end_matches('\n')),
+                Effect::Copy(text) => yanked = Some(text),
                 _ => {}
             }
         }
@@ -214,7 +219,28 @@ impl App {
         self.col = width(&line[..byte.min(line.len())]);
         self.moved = true;
         self.keep_cursor();
+        if let Some(text) = yanked {
+            self.copy_yanked(&text, false);
+        }
         Act::Redraw
+    }
+
+    /// A yank copied as `v` and `y` copy: a linewise one (`yy`, `yj`) the
+    /// lines its screen lines cover, from the cursor's down, as the file
+    /// has them (a wrapped line whole, a tab a tab) or the column's
+    /// lines copy; any other its text.
+    fn copy_yanked(&mut self, text: &str, story: bool) {
+        if !text.ends_with('\n') {
+            return self.copy_text(text);
+        }
+        let n = text.lines().count().max(1);
+        if story {
+            self.reader.visual = Some(self.reader.cur + n - 1);
+            self.copy_reading();
+        } else {
+            self.visual = Some(self.cur + n - 1);
+            self.copy_visual();
+        }
     }
 }
 

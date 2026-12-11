@@ -536,6 +536,29 @@ impl App {
             .is_some_and(|(k, t)| k == self.at && between(t, from, self.cur))
     }
 
+    /// Whether what is selected is a side's lines: a drag in a side of the
+    /// Diff view, or `v`'s there.
+    pub(super) fn selection_in_a_side(&self) -> bool {
+        if self.on_story() {
+            return false;
+        }
+        match &self.selection {
+            Some(sel) => matches!(sel.pane, Pane::Old | Pane::New | Pane::Wide),
+            None => self.visual.is_some(),
+        }
+    }
+
+    /// Whether what is selected names lines or files M-c can paste: a
+    /// side's, the column's or the list's, never the outline's or a
+    /// heading's.
+    pub(super) fn selection_names_lines(&self) -> bool {
+        match &self.selection {
+            Some(sel) if self.on_story() => sel.pane == Pane::Wide,
+            Some(sel) => sel.pane != Pane::Head,
+            None => true,
+        }
+    }
+
     /// The selection's menu's Copy: what a drag selected, else the lines
     /// `v` did.
     pub(super) fn copy_selected(&mut self) {
@@ -566,6 +589,19 @@ impl App {
         let (Some(&top), Some(&bottom)) = (rows.iter().min(), rows.iter().max()) else {
             return;
         };
+        if sel.pane == Pane::List && !self.on_story() {
+            // The list's files it covers, as `v` there selects them.
+            let files: Vec<usize> = (top..=bottom)
+                .filter_map(|y| self.list_file_at(y))
+                .collect();
+            if let (Some(&first), Some(&last)) = (files.first(), files.last()) {
+                self.focus = Focus::List;
+                self.moved = true;
+                self.show_at(last);
+                self.list_visual = Some(first);
+            }
+            return;
+        }
         if self.on_story() {
             let column = self.column_rect();
             if sel.pane != Pane::Wide || top < column.y {
@@ -582,7 +618,8 @@ impl App {
             Pane::Wide => self.main_side(),
             Pane::List | Pane::Head => return,
         };
-        let Some((k, last)) = self.diff_line_at(bottom) else {
+        // Its last row on a line, past a rule or a bar between two files.
+        let Some((k, last)) = (top..=bottom).rev().find_map(|y| self.diff_line_at(y)) else {
             return;
         };
         let first = (top..=bottom)

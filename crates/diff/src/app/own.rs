@@ -755,7 +755,19 @@ impl App {
         self.count = None;
         let mut choices = vec![Choice::CopySelected];
         let mut options = vec![MenuOption::new("Copy")];
-        self.claude_option(&mut choices, &mut options);
+        // A side's lines, also their place and a link to them.
+        if self.selection_in_a_side() {
+            choices.extend([Choice::CopyPath, Choice::CopyLink]);
+            options.extend([
+                MenuOption::new("Copy its place (path:line)"),
+                MenuOption::new("Copy a link on GitHub"),
+            ]);
+        }
+        // Only what M-c can name: a side's or the column's lines, the
+        // list's files.
+        if self.selection_names_lines() {
+            self.claude_option(&mut choices, &mut options);
+        }
         self.open_titled("Selection", near, choices, options);
     }
 
@@ -861,6 +873,13 @@ impl App {
     }
 
     pub(super) fn take_choice(&mut self, choice: Option<Choice>) -> Act {
+        // From the selection's menu, a drag's lines named as `v`'s are.
+        if matches!(
+            choice,
+            Some(Choice::CopyPath | Choice::CopyLink | Choice::Claude)
+        ) {
+            self.selection_to_lines();
+        }
         match choice {
             Some(Choice::Settings) => self.toggle_settings(),
             Some(Choice::Mode(mode)) => self.choose_mode(mode),
