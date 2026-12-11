@@ -382,7 +382,10 @@ pub fn draw_timeline(
                 .unwrap_or(plot.right());
             put(frame, x, y, 1, vec![mark]);
             let room = next.saturating_sub(x + 3);
-            if words.is_empty() || room == 0 {
+            // Marks sharing a column: only the one at the moment shown says
+            // its words, so no two labels write over each other.
+            let shared = xs.iter().filter(|n| **n == x).count() > 1;
+            if words.is_empty() || room == 0 || (shared && Some(i) != chosen) {
                 continue;
             }
             if Some(i) == chosen {
@@ -776,6 +779,25 @@ mod tests {
         assert!(you.contains("▸ Ship it"), "{you}");
         assert!(!you.contains("Rename"), "{you}");
         assert!(text(&frame, 6).contains("◆ round 1 · 3 findings"));
+    }
+
+    #[test]
+    fn marks_in_one_column_say_only_the_chosen_ones_words() {
+        let mut m = model();
+        m.lanes.commits[1].at = 1901;
+        let mut frame = Frame::new(112, ROWS);
+        draw_timeline(
+            &mut frame,
+            Rect::new(0, 0, 112, ROWS),
+            &m,
+            Some(1900),
+            &Theme::DARK,
+            &[],
+            None,
+        );
+        let commits = text(&frame, 5);
+        assert!(commits.contains("• a1c3e52 Fix the bug"), "{commits}");
+        assert!(!commits.contains("9c41e07"), "{commits}");
     }
 
     #[test]
