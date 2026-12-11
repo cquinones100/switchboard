@@ -710,9 +710,12 @@ impl Server {
             e.slack_emoji(ctx, emoji_names)
         });
         // With no pane beside the list, only the chosen message's own
-        // pictures are drawn, on its row, so only they are held to step.
+        // pictures are drawn, on its row, and with no graphics none, so only
+        // those drawn are held to step.
         let mut pictures = pictures;
-        if !pane_shown {
+        if m.snap.cell.is_none() {
+            pictures.clear();
+        } else if !pane_shown {
             let ts = m
                 .chosen_item()
                 .and_then(|i| i.data.get("ts"))
