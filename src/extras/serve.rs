@@ -392,9 +392,6 @@ impl Extras {
         );
     }
 
-    /// Whether the pane in front takes `C-w` itself (Vim, the diff, Notes),
-    /// or with `vim` false the M-arrows (the diff, Notes), with the sidebar
-    /// not holding the focus.
     /// Whether a picture shown full size over the pane has the client's
     /// keys (src/ui/picture.rs).
     fn picture_has_keys(ctx: &dyn Ctx, client: ClientId, pane: PaneId) -> bool {
@@ -403,6 +400,9 @@ impl Extras {
             .is_some_and(|c| c.overlays.picture_has_keys(pane))
     }
 
+    /// Whether the pane in front takes `C-w` itself (Vim, the diff, Notes),
+    /// or with `vim` false the M-arrows (the diff, Notes), with the sidebar
+    /// not holding the focus.
     fn pane_takes_keys(ctx: &dyn Ctx, client: ClientId, pane: Option<PaneId>, vim: bool) -> bool {
         let sidebar = ctx
             .clients()

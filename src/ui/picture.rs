@@ -87,6 +87,9 @@ pub struct Picture {
     /// A click on it while another pane had the focus, for the server to
     /// give its pane the focus back (`Server::picture_focus_asked`).
     asked_focus: bool,
+    /// A press on it, whose drag and release are its too; a drag begun
+    /// elsewhere goes on to the workspace across it.
+    pressed: bool,
     title: String,
     img: Arc<RgbaImage>,
     key: u64,
@@ -99,6 +102,7 @@ impl Picture {
             area: None,
             focused: true,
             asked_focus: false,
+            pressed: false,
             title: title.to_string(),
             key: images::picture_key(&img),
             img: Arc::new(img),
@@ -215,19 +219,35 @@ impl Overlay for Picture {
         Step::Through
     }
 
-    /// The mouse over it never reaches the pane under it, a click giving
-    /// that pane the focus back; anywhere else it is the workspace's, a
-    /// click on another pane giving that one the focus.
+    /// A press over it, its drag and its release, and the wheel and the
+    /// pointer moving over it, never reach the pane under it, a click giving
+    /// that pane the focus back; the rest is the workspace's, a click on
+    /// another pane giving that one the focus, and a drag begun there (a
+    /// selection, an edge) going on across the picture to its release.
     fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
-        if !self.inside(mouse.col, mouse.row) {
-            return Step::Through;
+        let inside = self.inside(mouse.col, mouse.row);
+        match mouse.kind {
+            MouseKind::Press if inside => {
+                self.pressed = true;
+                if mouse.button == MouseButton::Left && !self.focused {
+                    self.asked_focus = true;
+                    return Step::Redraw;
+                }
+                Step::Same
+            }
+            MouseKind::Press => {
+                self.pressed = false;
+                Step::Through
+            }
+            MouseKind::Drag | MouseKind::Release if self.pressed => {
+                if mouse.kind == MouseKind::Release {
+                    self.pressed = false;
+                }
+                Step::Same
+            }
+            MouseKind::Move if inside => Step::Same,
+            _ => Step::Through,
         }
-        let pressed = mouse.kind == MouseKind::Press && mouse.button == MouseButton::Left;
-        if pressed && !self.focused {
-            self.asked_focus = true;
-            return Step::Redraw;
-        }
-        Step::Same
     }
 }
 
@@ -320,6 +340,10 @@ mod tests {
             Step::Same,
             "never the view's under it"
         );
+        // A drag begun on another pane goes on across it to its release.
+        assert_eq!(p.mouse(click(2, MouseKind::Press), &look), Step::Through);
+        assert_eq!(p.mouse(click(12, MouseKind::Drag), &look), Step::Through);
+        assert_eq!(p.mouse(click(12, MouseKind::Release), &look), Step::Through);
     }
 
     #[test]
