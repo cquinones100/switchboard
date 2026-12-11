@@ -102,7 +102,7 @@ impl Server {
                 {
                     continue;
                 }
-                if let Ok(img) = picture::decode(&file) {
+                if let Ok(img) = picture::decode(&file).map(pictures::scaled_to_side) {
                     shown.push(pictures::Shown {
                         title: file
                             .file_name()

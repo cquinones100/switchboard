@@ -71,6 +71,24 @@ pub const LOOKS: &str = "@tab_looks";
 /// The most files a tab keeps.
 pub const MOST_KEPT: usize = 30;
 
+/// The largest a picture M-g brings back is kept either way, about what
+/// the side panel draws: up to `MOST_KEPT` of them are held at once.
+pub const SIDE_LARGEST: u32 = 1200;
+
+/// A picture no larger than `SIDE_LARGEST` either way.
+pub fn scaled_to_side(img: RgbaImage) -> RgbaImage {
+    if img.width() <= SIDE_LARGEST && img.height() <= SIDE_LARGEST {
+        return img;
+    }
+    image::DynamicImage::ImageRgba8(img)
+        .resize(
+            SIDE_LARGEST,
+            SIDE_LARGEST,
+            image::imageops::FilterType::Triangle,
+        )
+        .to_rgba8()
+}
+
 /// The files a tab kept, newest first, from its `LOOKS` option.
 pub fn kept(option: Option<&str>) -> Vec<PathBuf> {
     option
@@ -1026,6 +1044,17 @@ mod tests {
         p.bring_back();
         assert_eq!(p.title(), "3 pictures shown in this tab");
         assert_eq!(p.chosen_file(), Some(Path::new("/tmp/c.png")));
+    }
+
+    #[test]
+    fn a_picture_brought_back_is_scaled_to_the_side_panel_keeping_its_shape() {
+        let big = scaled_to_side(RgbaImage::new(3000, 1500));
+        assert_eq!(
+            (big.width(), big.height()),
+            (SIDE_LARGEST, SIDE_LARGEST / 2)
+        );
+        let small = scaled_to_side(RgbaImage::new(40, 20));
+        assert_eq!((small.width(), small.height()), (40, 20));
     }
 
     #[test]
