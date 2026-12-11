@@ -442,9 +442,12 @@ impl Server {
         if m.picker || m.grid.is_some() {
             return;
         }
+        // Its own filter, or none: one another view was given stays on
+        // mission control otherwise.
         let filtered = left.filter.is_some();
-        if let Some(text) = &left.filter {
-            m.filter = Some(Filter::of(text, false));
+        let filter = left.filter.as_deref().map(|text| Filter::of(text, false));
+        if m.filter != filter {
+            m.filter = filter;
             self.mission_prepare(client);
         }
         let Some(m) = self.mission_mut(client) else {
@@ -1604,10 +1607,8 @@ impl Server {
                     self.trail_view_is(&session, m.trail_view(), walked);
                     // What the view has as the key comes, rather than as it
                     // was last drawn.
-                    if let Some(left) = m.left_with()
-                        && let Some(s) = self.session_mut(&session)
-                    {
-                        s.trail.keep_left(&m.view_shown(), left);
+                    if let Some(s) = self.session_mut(&session) {
+                        s.trail.keep_left(&m.view_shown(), m.left_with());
                     }
                 }
                 self.part_mut::<MissionState>().after_key =

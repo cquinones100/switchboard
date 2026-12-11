@@ -34,13 +34,16 @@ pub enum Place {
 }
 
 /// What a mission control view was left with, for going back to it on the
-/// trail: the chosen item by its id, wherever it now sits, which of the
+/// trail: the chosen item by its id (and which occurrence of it, for a
+/// notification kept more than once under one id), wherever it now sits, which of the
 /// view's panes had the keys, how far the pane beside was scrolled while it
 /// showed that item, and the filter's text. The Slack board's section is
 /// the chosen item's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Left {
     pub item: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence: Option<i64>,
     pub pane: crate::mission::Pane,
     pub side_top: Option<usize>,
     pub filter: Option<String>,
@@ -203,10 +206,11 @@ impl Trail {
     }
 
     /// What view `view` on the screen has now: kept while the session is on
-    /// that view, for the place left to carry.
-    pub fn keep_left(&mut self, view: &str, left: Left) {
+    /// that view, for the place left to carry; none when the view shows
+    /// among several or is walked past, which leaves the place no state.
+    pub fn keep_left(&mut self, view: &str, left: Option<Left>) {
         if self.view.as_deref() == Some(view) {
-            self.view_left = Some(left);
+            self.view_left = left;
         }
     }
 
@@ -496,13 +500,16 @@ mod tests {
         };
         let mut t = Trail::default();
         t.set_view(Some("slack".into()));
-        t.keep_left("slack", left("first").unwrap());
+        t.keep_left("slack", left("first"));
         t.visited(t.here(TabId(1)));
         // Kept only for the view the session is on.
-        t.keep_left("prs", left("other").unwrap());
+        t.keep_left("prs", left("other"));
         t.set_view(Some("slack".into()));
         assert_eq!(t.view_left, None, "a view come to has no state yet");
-        t.keep_left("slack", left("second").unwrap());
+        // Shown among several views, it carries none.
+        t.keep_left("slack", None);
+        assert_eq!(t.view_left, None);
+        t.keep_left("slack", left("second"));
         t.visited(t.here(TabId(2)));
         assert_eq!(
             t.back,

@@ -22,6 +22,7 @@ impl Mission {
         };
         Some(Left {
             item,
+            occurrence: self.chosen_item().and_then(super::history::occurrence_of),
             pane: self.pane_now(),
             side_top,
             filter: self
@@ -41,7 +42,19 @@ impl Mission {
         let Some(id) = left.item.as_deref() else {
             return true;
         };
-        let Some(at) = self.place_of_id(id) else {
+        // A notification kept more than once under one id: the same
+        // occurrence of it.
+        let occurrence = left.occurrence.and_then(|at| {
+            self.current()?
+                .data
+                .items
+                .iter()
+                .position(|i| i.id == id && super::history::occurrence_of(i) == Some(at))
+        });
+        let Some(at) = occurrence
+            .map(|i| i as isize)
+            .or_else(|| self.place_of_id(id))
+        else {
             return false;
         };
         self.cursor = at;

@@ -2354,7 +2354,9 @@ impl Server {
             }
         }
         let now = mission.and_then(crate::mission::Mission::trail_view);
-        let left = mission.and_then(|m| Some((m.view_shown(), m.left_with()?)));
+        let left = mission
+            .filter(|m| !m.picker)
+            .map(|m| (m.view_shown(), m.left_with()));
         let session = c.session.clone();
         if c.trail_view != now {
             c.trail_view = now.clone();
