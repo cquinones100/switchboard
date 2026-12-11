@@ -6,7 +6,7 @@
 //! as sixel over its cells with Settings' "Image protocol" on sixel.
 //!
 //! It belongs to its pane, not the screen: while the pane has the focus,
-//! Esc, q or Enter go back and every other key the pane would have had is
+//! Esc, q, Enter or a click on it go back and every other key the pane would have had is
 //! kept from it, the workspace's own keys (moving between panes, switching
 //! tabs, M-p) still acting; once another pane has the focus, the keys and
 //! the mouse are that pane's, the picture staying up over its own pane,
@@ -87,9 +87,11 @@ pub struct Picture {
     /// A click on it while another pane had the focus, for the server to
     /// give its pane the focus back (`Server::picture_focus_asked`).
     asked_focus: bool,
-    /// A press on it, whose drag and release are its too; a drag begun
-    /// elsewhere goes on to the workspace across it.
-    pressed: bool,
+    /// A press on it, whose drag and release are its too (a drag begun
+    /// elsewhere goes on to the workspace across it): `Some(true)` for a
+    /// left press while its pane had the focus, whose release over it
+    /// closes it, as Esc does.
+    pressed: Option<bool>,
     title: String,
     img: Arc<RgbaImage>,
     key: u64,
@@ -102,7 +104,7 @@ impl Picture {
             area: None,
             focused: true,
             asked_focus: false,
-            pressed: false,
+            pressed: None,
             title: title.to_string(),
             key: images::picture_key(&img),
             img: Arc::new(img),
@@ -220,31 +222,34 @@ impl Overlay for Picture {
     }
 
     /// A press over it, its drag and its release, and the wheel and the
-    /// pointer moving over it, never reach the pane under it, a click giving
-    /// that pane the focus back; the rest is the workspace's, a click on
+    /// pointer moving over it, never reach the pane under it: a click on it
+    /// gives that pane the focus back, or, while the pane has it, closes
+    /// the picture, as Esc does; the rest is the workspace's, a click on
     /// another pane giving that one the focus, and a drag begun there (a
     /// selection, an edge) going on across the picture to its release.
     fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
         let inside = self.inside(mouse.col, mouse.row);
         match mouse.kind {
             MouseKind::Press if inside => {
-                self.pressed = true;
-                if mouse.button == MouseButton::Left && !self.focused {
+                let left = mouse.button == MouseButton::Left;
+                self.pressed = Some(left && self.focused);
+                if left && !self.focused {
                     self.asked_focus = true;
                     return Step::Redraw;
                 }
                 Step::Same
             }
             MouseKind::Press => {
-                self.pressed = false;
+                self.pressed = None;
                 Step::Through
             }
-            MouseKind::Drag | MouseKind::Release if self.pressed => {
-                if mouse.kind == MouseKind::Release {
-                    self.pressed = false;
+            MouseKind::Release if self.pressed.is_some() => {
+                if self.pressed.take() == Some(true) && inside {
+                    return Step::Close(Outcome::Dismissed);
                 }
                 Step::Same
             }
+            MouseKind::Drag if self.pressed.is_some() => Step::Same,
             MouseKind::Move if inside => Step::Same,
             _ => Step::Through,
         }
@@ -338,8 +343,16 @@ mod tests {
         assert_eq!(
             p.mouse(click(12, MouseKind::Release), &look),
             Step::Same,
-            "never the view's under it"
+            "never the view's under it, nor closing it"
         );
+        // With its pane's focus, a click on it closes it, as Esc does.
+        p.focused = true;
+        assert_eq!(p.mouse(click(12, MouseKind::Press), &look), Step::Same);
+        assert_eq!(
+            p.mouse(click(12, MouseKind::Release), &look),
+            Step::Close(Outcome::Dismissed)
+        );
+        p.focused = false;
         // A drag begun on another pane goes on across it to its release.
         assert_eq!(p.mouse(click(2, MouseKind::Press), &look), Step::Through);
         assert_eq!(p.mouse(click(12, MouseKind::Drag), &look), Step::Through);

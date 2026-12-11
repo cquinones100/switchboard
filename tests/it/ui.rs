@@ -520,4 +520,12 @@ fn a_picture_shown_full_size_stays_over_its_pane_while_another_pane_has_the_keys
     client.wait_for("the picture gone", |s| {
         !s.iter().any(|l| l.contains("Esc back"))
     });
+
+    // Shown again, a click on it while its pane has the keys closes it.
+    server.ok(&["picture", "-t", &view, file.to_str().unwrap()]);
+    client.wait_text("diagram.png  Esc back");
+    click_at(&mut client, picture_x + 2, hints - 2);
+    client.wait_for("the picture closed by a click", |s| {
+        !s.iter().any(|l| l.contains("Esc back"))
+    });
 }
