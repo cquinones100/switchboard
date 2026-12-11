@@ -180,6 +180,12 @@ fn losses(main: &Path, tree: &Path) -> Option<(Vec<Kept>, usize, usize, usize)> 
     let mut kept = Vec::new();
     for line in status.lines().filter(|l| l.len() > 3) {
         let rel = line[3..].trim_matches('"').to_string();
+        // A repository of its own inside, which git lists as one folder: its
+        // files and commits can't be counted here, so nothing is offered.
+        let is_a_repository = rel.ends_with('/') && tree.join(&rel).join(".git").exists();
+        if is_a_repository {
+            return None;
+        }
         let stat_of = |p: &Path| {
             std::fs::symlink_metadata(p)
                 .ok()
@@ -480,6 +486,14 @@ mod tests {
         assert_eq!(changed(&offer, &[]), None);
         std::fs::write(tree.join("a.txt"), "edited again, longer\n").unwrap();
         assert!(changed(&offer, &[]).is_some());
+    }
+
+    #[test]
+    fn a_repository_cloned_inside_is_never_offered() {
+        let (_dir, _main, tree) = setup();
+        std::fs::create_dir_all(tree.join("nested")).unwrap();
+        run(&tree.join("nested"), &["init", "-q"]);
+        assert!(read(&ask(std::slice::from_ref(&tree), &[])).is_none());
     }
 
     #[test]

@@ -292,7 +292,7 @@ pub struct Menu {
     headings: Vec<(usize, String)>,
     /// Its options' keys come before the keys that move and close it.
     keys_first: bool,
-    /// Any key but moving, Tab, Enter, Esc and `y` (its first option, as a
+    /// Any key but ↑↓, Tab, Enter, Esc and `y` (its first option, as a
     /// [Y/n] question's yes) dismisses it, as that question takes any other
     /// key as no.
     strict: bool,
@@ -372,7 +372,7 @@ impl Menu {
     }
 
     /// Takes the place of a [Y/n] question: `y` takes its first option, as
-    /// the question's yes, and any key but moving, Tab, Enter and Esc
+    /// the question's yes, and any key but ↑↓, Tab, Enter and Esc
     /// dismisses it, so a key meant as no is never an option.
     pub fn strict(mut self) -> Menu {
         self.strict = true;
@@ -858,10 +858,15 @@ impl Overlay for Menu {
         if self.options.is_empty() {
             return Step::Close(Outcome::Dismissed);
         }
-        let answers_or_moves = crate::kit::nav::step(key).is_some()
-            || matches!(
+        let answers_or_moves = key.mods == Mods::NONE
+            && matches!(
                 key.code,
-                KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter | KeyCode::Esc
+                KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Tab
+                    | KeyCode::BackTab
+                    | KeyCode::Enter
+                    | KeyCode::Esc
             );
         let yes = (key.mods == Mods::NONE || key.mods == Mods::SHIFT)
             && matches!(key.code, KeyCode::Char('y' | 'Y'));
@@ -1037,7 +1042,13 @@ mod tests {
             vec![MenuOption::new("Close"), MenuOption::new("Cancel")],
         )
         .strict();
-        for code in [KeyCode::Char(' '), KeyCode::Char('1'), KeyCode::Char('n')] {
+        for code in [
+            KeyCode::Char(' '),
+            KeyCode::Char('1'),
+            KeyCode::Char('n'),
+            KeyCode::Char('j'),
+            KeyCode::Char('G'),
+        ] {
             assert!(matches!(
                 menu.key(Key::new(code, Mods::NONE), &look),
                 Step::Close(Outcome::Dismissed)
