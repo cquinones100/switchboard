@@ -67,6 +67,11 @@ pub struct HistoryView {
     /// The search being typed (/), and the one taken, which n and N follow.
     typing: Option<Field>,
     pub find: String,
+    /// The turns the search found, and what they were worked out for (the
+    /// words, the session, the turns' count and the last turn's copy), so
+    /// a draw doesn't search the whole session again.
+    found: Vec<usize>,
+    found_for: (String, Option<usize>, usize, usize),
     /// The keys bound to opening it, which close it too.
     toggles: Vec<Key>,
     /// Where the lanes went, for a click.
@@ -97,6 +102,8 @@ impl HistoryView {
             unreadable: false,
             typing: None,
             find: String::new(),
+            found: Vec::new(),
+            found_for: (String::new(), None, 0, 0),
             toggles,
             plot: Rect::default(),
             keys: Vec::new(),
@@ -149,7 +156,7 @@ impl HistoryView {
 
     /// The search just taken: the first match from the turn shown on.
     fn next_match_from_here(&mut self) {
-        let found = self.model.lanes.find(&self.find);
+        let found = self.matches().to_vec();
         let here = self
             .model
             .lanes
@@ -160,9 +167,27 @@ impl HistoryView {
         self.next_match(true);
     }
 
+    /// The turns the search finds, worked out again only when the words
+    /// or the session's turns changed.
+    fn matches(&mut self) -> &[usize] {
+        let talk = &self.model.lanes.talk;
+        let key = (
+            self.find.clone(),
+            self.session,
+            talk.len(),
+            talk.last()
+                .map_or(0, |t| std::sync::Arc::as_ptr(t) as usize),
+        );
+        if key != self.found_for {
+            self.found = self.model.lanes.find(&self.find);
+            self.found_for = key;
+        }
+        &self.found
+    }
+
     /// n (`on`) and N: the turn of the next or last match.
     fn next_match(&mut self, on: bool) -> Step {
-        let found = self.model.lanes.find(&self.find);
+        let found = self.matches().to_vec();
         let talk = &self.model.lanes.talk;
         let here = self
             .model
@@ -302,7 +327,7 @@ impl HistoryView {
         if self.find.is_empty() {
             return None;
         }
-        let found = self.model.lanes.find(&self.find);
+        let found = &self.found;
         let here = self
             .model
             .lanes
@@ -376,9 +401,11 @@ impl HistoryView {
                 }
             }
             if i == from && !find.is_empty() {
-                hit = lines
-                    .iter()
-                    .position(|(l, _)| l.to_lowercase().contains(&find));
+                // The words, else their first word, where wrapping split
+                // them over two lines.
+                let first = find.split_whitespace().next().unwrap_or("");
+                let at = |w: &str| lines.iter().position(|(l, _)| l.to_lowercase().contains(w));
+                hit = at(&find).or_else(|| at(first).filter(|_| !first.is_empty()));
             }
         }
         // The match in sight, a few lines of what led to it above.
@@ -434,6 +461,9 @@ impl Overlay for HistoryView {
         let Some(area) = self.area.map(|a| a.intersection(frame.buf.area)) else {
             return;
         };
+        if !self.find.is_empty() {
+            self.matches();
+        }
         let rows = self.model.rows();
         if area.height < rows || area.width == 0 {
             return;
@@ -513,8 +543,12 @@ impl Overlay for HistoryView {
         }
         let plain = !key.mods.alt && !key.mods.ctrl;
         match key.code {
-            KeyCode::Esc if self.shown.is_some() => {
+            // An earlier session's Esc comes back to now, the session in
+            // front.
+            KeyCode::Esc if self.shown.is_some() || self.session.is_some() => {
                 self.shown = None;
+                self.session = None;
+                self.from_first = false;
                 Step::Redraw
             }
             KeyCode::Esc => Step::Close(Outcome::Dismissed),
@@ -604,6 +638,9 @@ impl Overlay for HistoryView {
                     code,
                     mods: crate::mux::input::Mods::NONE,
                 };
+                // A click on a key does what it says, never typing it
+                // into a search being typed.
+                self.typing = None;
                 self.key(key, look)
             }
             Gesture::Click
@@ -769,6 +806,13 @@ mod tests {
             (None, None),
             "the session now, at now"
         );
+        assert_eq!(v.key(key('{'), &look), Step::Redraw);
+        let esc = Key {
+            code: KeyCode::Esc,
+            mods: Mods::NONE,
+        };
+        assert_eq!(v.key(esc, &look), Step::Redraw);
+        assert_eq!((v.session, v.shown), (None, None), "Esc comes back to now");
         assert_eq!(v.key(key('}'), &look), Step::Same);
     }
 

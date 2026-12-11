@@ -283,8 +283,8 @@ impl Lanes {
                 }
                 Pending::Round(number) => {
                     if let Some(round) = self.rounds.iter_mut().find(|r| r.number == number) {
-                        round.findings = findings(&text);
-                        round.clean = !failed && round.findings == Some(0);
+                        round.findings = findings(&text).filter(|_| !failed);
+                        round.clean = round.findings == Some(0);
                     }
                 }
                 Pending::Ask(asked) if !failed => {
