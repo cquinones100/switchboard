@@ -1803,3 +1803,62 @@ fn a_tool_calls_hooks_reach_the_server_over_http_without_a_process() {
     // The socket still serves its own protocol after an HTTP request.
     assert!(server.list()["sessions"].is_array());
 }
+
+/// What the pane's program was handed, as `cat -v` shows it: the shell
+/// turned into `cat -v` in place (`exec`), so its pid, and a session file
+/// written for it, stay in front, with the line discipline's own editing
+/// off, so C-u is no line kill.
+fn cat_in_place(server: &TestServer, pane: &str) {
+    // Printed once the line discipline is set, as `cat ready`, which the
+    // command's own echo doesn't hold.
+    let ready = "stty -icanon; printf 'cat%s\\n' ' ready'; exec cat -v";
+    server.ok(&["send-keys", "-t", pane, "-l", ready]);
+    server.ok(&["send-keys", "-t", pane, "Enter"]);
+    wait_pane(server, pane, "cat ready");
+}
+
+/// Waits until the pane shows `text`.
+fn wait_pane(server: &TestServer, pane: &str, text: &str) -> String {
+    let deadline = common::deadline(Duration::from_secs(10));
+    loop {
+        let shown = server.ok(&["capture-pane", "-t", pane]);
+        if shown.contains(text) {
+            return shown;
+        }
+        assert!(Instant::now() < deadline, "no {text}: {shown}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn c_m_u_and_c_m_d_page_a_claude_pane_and_reach_any_other_pane_as_they_are() {
+    let server = start(json!({}));
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let (pane, pid) = first_pane(&server);
+    cat_in_place(&server, &pane);
+    session_file(&server.home, pid, json!({"sessionId": "s"}));
+    wait_list(&server, "the pane read as Claude's", |l| {
+        pane_of(l, &pane)["runs_claude"] == true
+    });
+    // PageUp's and PageDown's own bytes, never the keys pressed.
+    client.type_text(&format!("{ALT}\x15"));
+    wait_pane(&server, &pane, "^[[5~");
+    client.type_text(&format!("{ALT}\x04"));
+    let shown = wait_pane(&server, &pane, "^[[5~^[[6~");
+    assert!(
+        !shown.contains("^[^U") && !shown.contains("^[^D"),
+        "{shown}"
+    );
+
+    // A pane not running Claude gets the keys themselves.
+    let shell = server.ok(&["split", "-t", &pane]).trim().to_string();
+    wait_list(&server, "the shell focused", |l| {
+        pane_of(l, &shell)["active"] == true
+    });
+    client.wait_text("$");
+    cat_in_place(&server, &shell);
+    client.type_text(&format!("{ALT}\x15{ALT}\x04"));
+    let shown = wait_pane(&server, &shell, "^[^U^[^D");
+    assert!(!shown.contains("^[[5~"), "{shown}");
+}

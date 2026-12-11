@@ -3025,6 +3025,14 @@ impl Server {
     }
 
     /// The current pane of a client's session.
+    /// Whether a pane runs Claude, as the sidebar reads it (`agent::sessions`).
+    fn read_as_claude(&self, pane: PaneId) -> bool {
+        self.part::<Sidebar>()
+            .panes
+            .get(&pane)
+            .is_some_and(|r| r.claude)
+    }
+
     pub fn current_pane(&self, id: ClientId) -> Option<PaneId> {
         let c = self.clients.get(&id)?;
         let s = self.session(&c.session)?;
@@ -3368,6 +3376,16 @@ impl Server {
                     .get(&id)
                     .is_some_and(|c| s.sidebar_focused(&c.session))
         };
+        // C-M-u and C-M-d page a Claude pane's conversation; anywhere else
+        // they are the program's in front, or the sidebar's.
+        let page_key_for_a_pane = |s: &Self, action: &Action| {
+            let claude_in_front = s
+                .clients
+                .get(&id)
+                .is_some_and(|c| !s.sidebar_focused(&c.session))
+                && s.current_pane(id).is_some_and(|p| s.read_as_claude(p));
+            matches!(action, Action::ClaudePageUp | Action::ClaudePageDown) && !claude_in_front
+        };
         // A resize key pressed with the sidebar's keys moves its edge.
         if fate == crate::extras::KeyFate::Bindings
             && let Some(action) = self.bindings.root.get(&key).cloned()
@@ -3380,6 +3398,7 @@ impl Server {
         if fate == crate::extras::KeyFate::Bindings
             && let Some(action) = self.bindings.root.get(&key).cloned()
             && !menu_key_for_a_pane(self, &action)
+            && !page_key_for_a_pane(self, &action)
         {
             // C-w, pressed all the time in shells and editors, isn't one of
             // the habits' keys, as tmux.conf counted it nowhere.
@@ -3643,6 +3662,21 @@ impl Server {
             Action::NextIdle => self.next_idle(id),
             Action::FocusClaude => self.focus_claude(current_tab),
             Action::CopyReply => self.copy_reply(id, current_tab),
+            Action::ClaudePageUp | Action::ClaudePageDown => {
+                let code = match action {
+                    Action::ClaudePageUp => KeyCode::PageUp,
+                    _ => KeyCode::PageDown,
+                };
+                match pane.filter(|p| self.read_as_claude(*p)) {
+                    Some(p) => {
+                        if let Some(slot) = self.panes.get_mut(&p) {
+                            let bytes = input::encode_key(&Key::plain(code), &slot.pane.modes());
+                            let _ = slot.pane.write(&bytes);
+                        }
+                    }
+                    None => self.say(Some(id), "The pane in front doesn't run Claude."),
+                }
+            }
             Action::History => {
                 self.with(|h: &mut crate::history::Histories, ctx| h.open_history(ctx, id))
             }

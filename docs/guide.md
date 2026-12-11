@@ -117,6 +117,8 @@ Whatever the workspace types into a tab's Claude (the PR view's `/resolve-confli
 
 `M-y` copies the latest reply of the tab's Claude to the clipboard, from any pane of the tab or its sidebar: the last message Claude wrote text in, read from its session's transcript, its parts joined as written, reaching back past a prompt not answered yet and passing over subagents, API errors and Claude Code's own stand-in messages. A Claude parked behind the diff or lazygit in its pane's place counts. A box says how many lines were copied, and that Claude is still working when it is, or that the tab has no Claude or no reply yet.
 
+`C-M-u` and `C-M-d` scroll a Claude pane's conversation back and forward a page. Claude Code's fullscreen view draws on the terminal's alternate screen, so the pane keeps no history for the wheel's scrolling or copy mode; these keys send it PageUp and PageDown, as `fn+↑` and `fn+↓` do on a Mac laptop, and Claude Code scrolls the conversation itself. `C-u` and `C-d` can't, since with Claude Code's Vim mode on they edit the prompt. In a pane not running Claude, the keys go on to its program unchanged; `keys.json` can unbind them.
+
 ### Keeping the computer awake
 
 While a tab's Claude is working, the workspace keeps the computer from sleeping when it is left idle, so autopilot's tabs, a review loop or a long test run carry on while you're away. A tab counts while its Claude works in the foreground, and while background work or watches it started run (a review loop, a CI watch, a Monitor), between turns or while it waits on you; a `/loop` waiting for its next run doesn't, since it may wait for hours. While autopilot is on and not paused, each of its tabs open and not yet landed counts too, waiting on you or not. Once nothing counts, the workspace lets go two minutes later, so the moment between one tool call and the next doesn't let go and take it again.
@@ -176,6 +178,7 @@ Each notification Claude Code sends (it waits on your permission or an answer, o
 | `M-c` | Go to the pane running Claude in this tab; from the diff, with what its cursor is on pasted into Claude's prompt |
 | `M-C` | Talk to the coordinator: its conversation beside the tab in front, or hidden again (see "The coordinator") |
 | `M-y` | Copy the latest reply of this tab's Claude |
+| `C-M-u` `C-M-d` | Scroll Claude's conversation back or forward a page, in a pane running Claude; in any other pane the key goes on to its program |
 | `M-h` | This tab's history: its Claude session on a timeline under its screen as it was then (see "A tab's history") |
 | `M-f` | Flag or unflag the tab, filing it under Flagged |
 | `M-T` | Reopen the tab closed most recently, as a browser's Cmd-Shift-T does: in its directory, with its name and its Claude resumed, in front, as the Reopen view reopens one, and taken out of that list, so pressed again it reopens the one closed before; with nothing closed it says "No closed tab to reopen." |
