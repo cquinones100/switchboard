@@ -292,8 +292,9 @@ pub struct Menu {
     headings: Vec<(usize, String)>,
     /// Its options' keys come before the keys that move and close it.
     keys_first: bool,
-    /// Any key but moving, Tab, Enter and Esc dismisses it, as a [Y/n]
-    /// question takes any other key as no.
+    /// Any key but moving, Tab, Enter, Esc and `y` (its first option, as a
+    /// [Y/n] question's yes) dismisses it, as that question takes any other
+    /// key as no.
     strict: bool,
     body: String,
     /// A heading and text under the options and what the chosen one is.
@@ -370,8 +371,9 @@ impl Menu {
         self
     }
 
-    /// Takes the place of a [Y/n] question: any key but moving, Tab, Enter
-    /// and Esc dismisses it, so a key meant as no is never an option.
+    /// Takes the place of a [Y/n] question: `y` takes its first option, as
+    /// the question's yes, and any key but moving, Tab, Enter and Esc
+    /// dismisses it, so a key meant as no is never an option.
     pub fn strict(mut self) -> Menu {
         self.strict = true;
         self
@@ -861,6 +863,11 @@ impl Overlay for Menu {
                 key.code,
                 KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter | KeyCode::Esc
             );
+        let yes = (key.mods == Mods::NONE || key.mods == Mods::SHIFT)
+            && matches!(key.code, KeyCode::Char('y' | 'Y'));
+        if self.strict && yes {
+            return Step::Close(Outcome::Chose(0));
+        }
         if self.strict && !answers_or_moves {
             return Step::Close(Outcome::Dismissed);
         }
@@ -1036,6 +1043,10 @@ mod tests {
                 Step::Close(Outcome::Dismissed)
             ));
         }
+        assert!(matches!(
+            menu.key(Key::new(KeyCode::Char('y'), Mods::NONE), &look),
+            Step::Close(Outcome::Chose(0))
+        ));
         assert!(matches!(
             menu.key(Key::new(KeyCode::Down, Mods::NONE), &look),
             Step::Redraw

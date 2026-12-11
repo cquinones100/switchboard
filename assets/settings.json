@@ -94,7 +94,7 @@
     "key": "close_tab_offers_worktree_removal",
     "category": "Sessions",
     "label": "Offer to remove a worktree when its tab closes",
-    "description": "When a tab closes whose panes are all in one worktree under a repository's .claude/worktrees whose commits haven't landed, and no other tab is in it, its close question offers Close and remove the worktree beside Close the tab, saying what removing it would lose (uncommitted, untracked and ignored files of its own, and the commits on no remote its kept branch still holds). Its branch is kept. Off, closing a tab asks as before; with Ask before closing a pane off, a tab closes at once with no offer",
+    "description": "When a tab closes whose panes are all in one worktree under a repository's .claude/worktrees whose commits haven't landed, and no other tab is in it, its close question offers Close and remove the worktree beside Close the tab, saying what removing it would lose (uncommitted, untracked and ignored files of its own, and the commits on no remote its kept branch still holds). Its branch is kept. Off, closing a tab asks as before; with Ask before closing a pane off, M-w closes a tab at once with no offer",
     "default": true
   },
   {

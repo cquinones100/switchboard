@@ -161,16 +161,19 @@ fn has_submodule(tree: &Path) -> bool {
 /// The paths removing `tree` would lose, read now: the uncommitted, the
 /// untracked and the ignored files of its own, in that order of kind.
 fn losses(main: &Path, tree: &Path) -> Option<(Vec<Kept>, usize, usize, usize)> {
-    let status = git_safe(
-        tree,
-        &[
-            "-c",
-            "core.quotePath=false",
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            "--ignored=matching",
-        ],
+    // As git printed it: a trimmed first line would lose the space that
+    // starts an unstaged change's status, and the path's first letter.
+    let status = util::run_command(
+        crate::worktree::git_command(tree)
+            .args(crate::worktree::GIT_SAFE)
+            .args([
+                "-c",
+                "core.quotePath=false",
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignored=matching",
+            ]),
     )
     .ok()?;
     let (mut uncommitted, mut untracked, mut ignored) = (0, 0, 0);
@@ -465,6 +468,17 @@ mod tests {
         );
         assert_eq!(changed(&offer, &[]), None);
         std::fs::write(tree.join("notes/one.md"), "edited").unwrap();
+        assert!(changed(&offer, &[]).is_some());
+    }
+
+    #[test]
+    fn an_unstaged_edit_made_again_after_the_offer_keeps_the_worktree() {
+        let (_dir, _main, tree) = setup();
+        std::fs::write(tree.join("a.txt"), "edited\n").unwrap();
+        let offer = read(&ask(std::slice::from_ref(&tree), &[])).unwrap();
+        assert_eq!(offer.uncommitted, 1);
+        assert_eq!(changed(&offer, &[]), None);
+        std::fs::write(tree.join("a.txt"), "edited again, longer\n").unwrap();
         assert!(changed(&offer, &[]).is_some());
     }
 
