@@ -17,8 +17,14 @@
 //! and a click on one chooses it and gives the pictures the keys, the
 //! tab's pane greyed as any pane without them: `j`/`k`, the arrows and
 //! Tab move the choice, paging to keep it in view, Enter, Space or a right
-//! click ask the server for its menu (`take_asked`), and Esc gives the
-//! keys back with the pictures still up. The
+//! click ask the server for its menu (`take_asked`), and `h`, Esc or M-g
+//! give the keys back with the pictures still up (the pane is to their
+//! left), `l` doing nothing.
+//!
+//! Each tab keeps the files shown in it, newest first, at most
+//! `MOST_KEPT`, as its `@tab_looks` option (`LOOKS`, saved with the
+//! layout), which M-g shows again once they have closed (board 221,
+//! `Server::choose_picture`), the newest chosen. The
 //! server keeps `area` on the
 //! spare columns before each draw (`Server::looks_before_draw`): hidden
 //! while another tab or mission control is in front, closed once the
@@ -59,6 +65,37 @@ const LEAST_ROWS: u16 = 8;
 /// The most pictures shown there at once; more open in the desktop's
 /// viewer, as they did.
 pub const MOST: usize = 6;
+/// The tab option keeping the files shown in a tab, a line each, newest
+/// first.
+pub const LOOKS: &str = "@tab_looks";
+/// The most files a tab keeps.
+pub const MOST_KEPT: usize = 30;
+
+/// The files a tab kept, newest first, from its `LOOKS` option.
+pub fn kept(option: Option<&str>) -> Vec<PathBuf> {
+    option
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// `LOOKS` with `shown` added in the order shown, each moved to the front,
+/// so the last shown is the newest, and cut to `MOST_KEPT`.
+pub fn keep<'a>(option: Option<&str>, shown: impl Iterator<Item = &'a Path>) -> String {
+    let mut files = kept(option);
+    for file in shown {
+        files.retain(|f| f != file);
+        files.insert(0, file.to_path_buf());
+    }
+    files.truncate(MOST_KEPT);
+    files
+        .iter()
+        .map(|f| f.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// A picture read for showing: its file, its name and its pixels.
 #[derive(Debug)]
@@ -85,6 +122,8 @@ pub struct Pictures {
     items: Vec<Item>,
     /// Whether `look --before-after` named the two a before and after.
     before_after: bool,
+    /// Whether M-g brought them back from what the tab kept.
+    brought_back: bool,
     /// The first picture shown, while more are up than fit.
     first: usize,
     /// How many fit when last drawn.
@@ -122,6 +161,7 @@ impl Pictures {
             fit: items.len(),
             items,
             before_after,
+            brought_back: false,
             first: 0,
             drawn: None,
             close_lit: false,
@@ -157,6 +197,13 @@ impl Pictures {
         }
         self.choose(self.first);
         true
+    }
+
+    /// Brought back by M-g from what the tab kept: headed so, with the
+    /// newest, the first, chosen and holding the keys.
+    pub fn bring_back(&mut self) {
+        self.brought_back = true;
+        self.choose(0);
     }
 
     /// Gives the keys back to the tab, the pictures staying up (the sidebar
@@ -202,16 +249,18 @@ impl Pictures {
     }
 
     /// The keys while the pictures have them: moving the choice, its menu,
-    /// Esc giving them back, paging and closing; the rest go on to the
-    /// workspace's bindings alone.
+    /// `h` and Esc giving them back (the pane is to their left, so `l` does
+    /// nothing), paging and closing; the rest go on to the workspace's
+    /// bindings alone, M-g among them, which gives them back too.
     fn chosen_key(&mut self, key: Key) -> Step {
         let plain = key.mods == Mods::NONE;
         let shift = key.mods == Mods::SHIFT;
         match key.code {
-            KeyCode::Esc if plain => {
+            KeyCode::Esc | KeyCode::Char('h') if plain => {
                 self.chosen = None;
                 Step::Redraw
             }
+            KeyCode::Char('l') if plain => Step::Same,
             _ if nav::step(key) == Some(Move::Down) => self.step_choice(true, false),
             _ if nav::step(key) == Some(Move::Up) => self.step_choice(false, false),
             KeyCode::Tab if plain => self.step_choice(true, true),
@@ -241,6 +290,7 @@ impl Pictures {
         match self.items.as_slice() {
             [one] => one.title.clone(),
             [_, _] if self.before_after => "Before and after".to_string(),
+            many if self.brought_back => format!("{} pictures shown in this tab", many.len()),
             many => format!("{} pictures", many.len()),
         }
     }
@@ -362,11 +412,11 @@ impl Overlay for Pictures {
         );
         let keys = match (self.chosen.is_some(), self.pages()) {
             (true, true) => {
-                "j/k ↑↓ Tab choose  ↵ Space its menu  Esc keys back to the tab  \
+                "j/k ↑↓ Tab choose  ↵ Space its menu  h Esc M-g keys back to the tab  \
                              M-PgUp/PgDn page  M-Esc close"
             }
             (true, false) => {
-                "j/k ↑↓ Tab choose  ↵ Space its menu  Esc keys back to the tab  M-Esc close"
+                "j/k ↑↓ Tab choose  ↵ Space its menu  h Esc M-g keys back to the tab  M-Esc close"
             }
             (false, true) => "M-PgUp/PgDn more  M-Esc close",
             (false, false) => "M-Esc close",
@@ -823,7 +873,10 @@ mod tests {
         );
         let frame = drawn(&mut p, area);
         let bottom = row(&frame, 29);
-        assert!(bottom.contains("Esc keys back to the tab"), "{bottom}");
+        assert!(
+            bottom.contains("h Esc M-g keys back to the tab"),
+            "{bottom}"
+        );
         let second = card_of(&p, 1);
         assert_eq!(
             frame.buf[(second.x - 2, second.y + 2)].symbol(),
@@ -937,5 +990,57 @@ mod tests {
         assert!(p.choose_first());
         assert_eq!(p.chosen_file(), Some(Path::new("/tmp/a.png")));
         assert!(!p.lets_through());
+    }
+
+    #[test]
+    fn h_gives_the_keys_back_to_the_pane_at_their_left_and_l_does_nothing() {
+        let (mut p, area) = chooseable();
+        let look = Look::default();
+        assert!(p.choose_first());
+        assert_eq!(p.key(Key::plain(KeyCode::Char('l')), &look), Step::Same);
+        assert!(p.chosen_file().is_some(), "l keeps the choice");
+        let bottom = row(&drawn(&mut p, area), 29);
+        assert!(
+            bottom.contains("h Esc M-g keys back to the tab"),
+            "{bottom}"
+        );
+        assert_eq!(p.key(Key::plain(KeyCode::Char('h')), &look), Step::Redraw);
+        assert_eq!(p.chosen_file(), None);
+        assert!(p.lets_through());
+        assert_eq!(p.key(Key::plain(KeyCode::Char('h')), &look), Step::Through);
+        assert_eq!(drawn(&mut p, area).images.len(), 2, "still shown");
+    }
+
+    #[test]
+    fn brought_back_they_are_headed_as_the_tab_s_with_the_newest_chosen() {
+        let mut p = Pictures::new(
+            TabId(1),
+            "tab 1",
+            shown(&["c.png", "b.png", "a.png"]),
+            false,
+        );
+        p.bring_back();
+        assert_eq!(p.title(), "3 pictures shown in this tab");
+        assert_eq!(p.chosen_file(), Some(Path::new("/tmp/c.png")));
+    }
+
+    #[test]
+    fn a_tab_keeps_its_files_newest_first_one_shown_again_moved_up_at_most_thirty() {
+        let files = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let one = keep(None, files(&["/a.png"]).iter().map(PathBuf::as_path));
+        let two = keep(
+            Some(&one),
+            files(&["/b.png", "/c.png"]).iter().map(PathBuf::as_path),
+        );
+        assert_eq!(kept(Some(&two)), files(&["/c.png", "/b.png", "/a.png"]));
+        let again = keep(Some(&two), files(&["/a.png"]).iter().map(PathBuf::as_path));
+        assert_eq!(kept(Some(&again)), files(&["/a.png", "/c.png", "/b.png"]));
+        let many: Vec<PathBuf> = (0..40)
+            .map(|i| PathBuf::from(format!("/{i}.png")))
+            .collect();
+        let full = kept(Some(&keep(Some(&again), many.iter().map(PathBuf::as_path))));
+        assert_eq!(full.len(), MOST_KEPT);
+        assert_eq!(full[0], PathBuf::from("/39.png"));
+        assert!(kept(None).is_empty());
     }
 }

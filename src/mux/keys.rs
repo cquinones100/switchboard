@@ -10,7 +10,7 @@
 //! `~/.config/switchboard/keys.json` adds to or changes them:
 //!
 //! ```json
-//! { "root": { "M-g": "new-tab", "M-w": null }, "prefix": { "y": "copy-mode" } }
+//! { "root": { "M-z": "new-tab", "M-w": null }, "prefix": { "y": "copy-mode" } }
 //! ```
 //!
 //! A binding names an action, as docs/guide.md lists them, or `null` to
@@ -458,7 +458,7 @@ impl Action {
             Action::TogglePin => "Flag or unflag this tab, filing it under Flagged".into(),
             Action::Palette => "Find a command and run it (the palette)".into(),
             Action::ResetTips => "Show the tips again, each once more".into(),
-            Action::ChoosePicture => "Choose a picture shown beside the pane".into(),
+            Action::ChoosePicture => "Show this tab's pictures and move into them".into(),
             Action::ToggleTheme => "Toggle light and dark theme".into(),
             Action::FocusSidebar => "Jump into the sidebar, or back out of it".into(),
             Action::ToggleSidebar => "Turn the sidebar on or off".into(),
@@ -604,7 +604,7 @@ impl Action {
                 "Each tip comes back once more, in the top-right corner, the next time what it teaches would help.".into()
             }
             Action::ChoosePicture => {
-                "The first picture switchboard look shows beside the pane is chosen and the pictures take the keys, as a click on one does: j and k move the choice, Enter opens its menu, Esc gives the keys back. With no pictures shown, it says so.".into()
+                "With none beside the pane, the pictures switchboard look showed in this tab come back, newest first, the newest chosen; with them up, the first is chosen, as a click on one does. Either way the pictures take the keys: j and k move the choice, Enter opens its menu, h, Esc or M-g again give the keys back. With none kept, or no room beside the pane, it says so.".into()
             }
             Action::ToggleTheme => {
                 "Sets the theme setting to the other one. The programs in your panes keep your terminal's own colors.".into()
@@ -858,7 +858,6 @@ impl Action {
     pub fn palette_only() -> Vec<Action> {
         [
             Action::ResetTips,
-            Action::ChoosePicture,
             Action::ToggleTheme,
             Action::WorkOnTask,
             Action::WorkOnPr,
@@ -954,6 +953,7 @@ impl Default for Bindings {
         bind("C-M-u", ClaudePageUp);
         bind("C-M-d", ClaudePageDown);
         bind("M-h", History);
+        bind("M-g", ChoosePicture);
         bind("M-f", TogglePin);
         bind("M-p", Palette);
         bind("M-s", FocusSidebar);
@@ -1249,12 +1249,12 @@ mod tests {
     fn the_keys_keys_json_binds_are_yours_and_the_defaults_are_not() {
         let mut b = Bindings::default();
         let problems = b.apply(&serde_json::json!({
-            "root": { "M-g": "new-tab", "M-j": "find-tab", "M-w": null },
+            "root": { "M-z": "new-tab", "M-j": "find-tab", "M-w": null },
             "prefix": { "y": "copy-mode" },
         }));
         assert!(problems.is_empty(), "{problems:?}");
         let k = |n: &str| Key::parse(n).unwrap();
-        assert!(b.yours.contains(&k("M-g")));
+        assert!(b.yours.contains(&k("M-z")));
         assert!(
             !b.yours.contains(&k("M-j")),
             "bound to what it already does"

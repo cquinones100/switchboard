@@ -48,6 +48,8 @@ enum Spare {
 /// Why pictures can't go beside a tab no client shows.
 const NO_TAB: &str = "no workspace on screen shows the tab";
 
+mod looks;
+
 /// What `switchboard look` does with a file, by its name's ending.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -659,14 +661,22 @@ impl Server {
                 tab,
                 shown,
                 before_after,
+                brought_back,
             } => {
                 if shown.is_empty() {
                     return;
                 }
+                if !brought_back {
+                    self.keep_looks(tab, shown.iter().map(|s| s.file.as_path()));
+                }
                 // The columns may have gone while the pictures were read.
                 // Ones behind another tab or mission control keep them,
-                // hidden until the tab is in front again.
+                // hidden until the tab is in front again; ones M-g brings
+                // back say so instead of opening outside.
                 if matches!(self.look_spare(client, tab), Spare::Gone(_)) {
+                    if brought_back {
+                        return self.say(Some(client), looks::NO_ROOM);
+                    }
                     let files = shown.into_iter().map(|s| s.file).collect();
                     open_outside(files, self.tx.clone(), Some(client), true);
                     return;
@@ -675,7 +685,10 @@ impl Server {
                 // never take those beside the tab in front.
                 self.close_pictures(client, |p| p.tab == tab);
                 let about = format!("tab {} · {}", self.tab_number(tab), self.tab_label(tab));
-                let pictures = Pictures::new(tab, &about, shown, before_after);
+                let mut pictures = Pictures::new(tab, &about, shown, before_after);
+                if brought_back {
+                    pictures.bring_back();
+                }
                 // Under every box already up: they pass keys on to the tab,
                 // which would take them from a menu or a question open
                 // when Claude shows them, were they on top of it.
@@ -690,6 +703,9 @@ impl Server {
                             came: Came::default(),
                         },
                     );
+                }
+                if brought_back {
+                    self.pictures_took_keys(client);
                 }
                 self.overlays_changed(client);
             }
@@ -842,6 +858,7 @@ impl Server {
                 tab,
                 shown,
                 before_after,
+                brought_back: false,
             }));
         });
         Reply::ok("")
@@ -1023,29 +1040,6 @@ impl Server {
             },
         );
         true
-    }
-
-    /// The palette's "Choose a picture shown beside the pane": the first
-    /// picture shown is chosen and the pictures take the keys, as a click on
-    /// one does; said when none are shown.
-    pub fn choose_picture(&mut self, client: ClientId) {
-        let chosen = self.clients.get_mut(&client).is_some_and(|c| {
-            c.overlays
-                .layers
-                .iter_mut()
-                .rev()
-                .filter_map(|l| l.overlay.as_any_mut().downcast_mut::<Pictures>())
-                .any(Pictures::choose_first)
-        });
-        if chosen {
-            self.pictures_took_keys(client);
-        } else {
-            return self.say(
-                Some(client),
-                "No pictures are shown beside the pane to choose",
-            );
-        }
-        self.overlays_changed(client);
     }
 
     /// A picture chosen beside the pane takes the keys from the sidebar
