@@ -386,10 +386,12 @@ pub fn sort_look(
             || (!m.r#where.starts_with('#') && m.channel.starts_with(['D', 'G']));
         let kind = if dm {
             "dm"
-        } else if m.text.contains(&format!("<@{me}")) || names_mention(&m.text, names) {
+        } else if m.text.contains(&format!("<@{me}")) {
             "mention"
         } else if reply.is_some_and(|t| mine.iter().any(|x| x == t)) {
             "thread"
+        } else if !m.bot && names_mention(&m.text, names) {
+            "mention"
         } else if channels.contains(&m.channel) {
             "channel"
         } else {
@@ -434,18 +436,22 @@ pub fn sort_look(
 }
 
 /// Whether `text` names one of `names` as a whole word, ignoring case:
-/// "for you Ada" names Ada, "Adaline" doesn't.
+/// "for you Ada" names Ada, "Adaline" doesn't. What Slack writes in `<…>`
+/// (a link, an address, a channel, a person) names no one, so a handle in
+/// a link's address isn't taken for a name.
 pub fn names_mention(text: &str, names: &[String]) -> bool {
+    static MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").unwrap());
     if names.is_empty() {
         return false;
     }
+    let text = MARKUP.replace_all(text, " ");
     let any = names
         .iter()
         .map(|n| regex::escape(n))
         .collect::<Vec<_>>()
         .join("|");
     Regex::new(&format!(r"(?i)(?:^|[^\w])(?:{any})(?:[^\w]|$)"))
-        .is_ok_and(|named| named.is_match(text))
+        .is_ok_and(|named| named.is_match(&text))
 }
 
 /// The names a message may call you by to mention you: yours as
@@ -667,7 +673,8 @@ pub fn would_show(dirs: &Dirs, me: &str, event: &Value, now: i64) -> bool {
     text("user") == me
         || matches!(text("channel_type"), "im" | "mpim")
         || text("text").contains(&format!("<@{me}"))
-        || names_mention(text("text"), &mention_names(dirs, &state(), me, on))
+        || (text("bot_id").is_empty()
+            && names_mention(text("text"), &mention_names(dirs, &state(), me, on)))
         || (!thread.is_empty()
             && thread != ts
             && kept_mine(&state(), now).iter().any(|t| t == thread))
@@ -1058,6 +1065,32 @@ mod tests {
             kind_of(dm, &names).as_deref(),
             Some("dm"),
             "a DM stays a DM"
+        );
+        let mine = vec!["9.0".to_string()];
+        let reply = Found {
+            thread: Some("9.0".into()),
+            ..naming("thanks Ada", "U2")
+        };
+        let (items, _) = sort_look(&[reply], "U1", &mut mine.clone(), &[], &names);
+        assert_eq!(
+            items[0]["kind"], "thread",
+            "a reply in your thread stays a thread"
+        );
+        let bot = Found {
+            bot: true,
+            ..naming("Deployed by Ada Lovelace", "B1")
+        };
+        assert_eq!(kind_of(bot, &names), None, "a bot naming you");
+        assert_eq!(
+            kind_of(
+                naming(
+                    "see <https://github.com/ada.l/repo|the repo> and <#C1|ada-oncall>",
+                    "U2"
+                ),
+                &names
+            ),
+            None,
+            "a name in Slack's markup"
         );
         let other = mention_names(&dirs, &state, "U9", true);
         assert!(
