@@ -676,6 +676,111 @@ fn a_merged_pr_whose_branch_the_remote_deleted_opens_from_the_commits_github_kee
 }
 
 #[test]
+fn in_place_hands_the_tab_over_to_the_prs_worktree_and_refuses_a_reused_one_a_claude_runs_in() {
+    let (w, _fake) = github_world("wtpr-in-place");
+    let origin = w.path("origin.git");
+    std::fs::write(
+        w.path(".gitconfig"),
+        format!(
+            "[url \"{}\"]\n\tinsteadOf = git@github.com:o/r.git\n",
+            origin.display()
+        ),
+    )
+    .unwrap();
+    let clone = w.path("clone");
+    w.init(&origin, true);
+    w.clone_into("git@github.com:o/r.git", &clone);
+    w.git(&clone, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    w.git(&clone, &["push", "-q", "origin", "main"]);
+    w.git(&clone, &["checkout", "-q", "-b", "feat"]);
+    w.git(&clone, &["commit", "-q", "--allow-empty", "-m", "feature"]);
+    let last = w.git(&clone, &["rev-parse", "HEAD"]);
+    w.git(&clone, &["push", "-q", "origin", "feat"]);
+    w.git(&origin, &["update-ref", "refs/pull/7/head", &last]);
+    w.git(&clone, &["checkout", "-q", "main"]);
+    w.git(&clone, &["branch", "-q", "-D", "feat"]);
+
+    let server = common::TestServer::start();
+    let mut client = server.attach(80, 24);
+    client.wait_text("$");
+    let tab = &server.list()["sessions"][0]["tabs"][0];
+    let (tab_id, pane) = (
+        tab["id"].as_str().unwrap().to_string(),
+        tab["panes"][0]["id"].as_str().unwrap().to_string(),
+    );
+    let marks = [
+        ("@tab_name", "Old work"),
+        ("@tab_dir", "/somewhere/else"),
+        ("@tab_ticket", "ABC-1"),
+        ("@tab_pr_current", "3"),
+        ("@land", "1"),
+        ("@land_work", "1"),
+        ("@autopilot", "1"),
+        ("@autopilot_handsfree", "1"),
+    ];
+    for (option, value) in marks {
+        server.ok(&["set", "-t", &tab_id, option, value]);
+    }
+    let mut in_tab = World {
+        dir: TempDir::new("wtpr-in-place-tab"),
+        env: w.env.clone(),
+    };
+    in_tab.set("SWITCHBOARD", server.socket().to_str().unwrap());
+    in_tab.set("SWITCHBOARD_PANE", &pane);
+    let cd = w.path("cd");
+    let args = [
+        "worktree-from-pr",
+        "--in-place",
+        "--no-claude",
+        "--cd-file",
+        cd.to_str().unwrap(),
+        "7",
+    ];
+
+    let alone = in_tab.run(&clone, &["worktree-from-pr", "--in-place", "7"]);
+    assert_eq!(alone.status.code(), Some(1), "{}", stderr(&alone));
+    assert!(stderr(&alone).contains("--in-place goes with --no-claude and --cd-file"));
+
+    let moved = in_tab.run(&clone, &args);
+    assert!(moved.status.success(), "{}", stderr(&moved));
+    let worktree = PathBuf::from(read(&cd).lines().next().unwrap());
+    assert_eq!(w.git(&worktree, &["branch", "--show-current"]), "feat");
+    for (option, _) in marks {
+        assert_eq!(
+            server.ok(&["show", "-t", &tab_id, option]).trim(),
+            "",
+            "{option} is taken off the tab"
+        );
+    }
+
+    // A Claude now working in the worktree: a second move there is refused,
+    // while wtpr's own start, which passes --cd-file too, still reopens it.
+    let sessions = w.path(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(
+        sessions.join("1.json"),
+        json!({ "sessionId": "s1", "pid": std::process::id(), "cwd": worktree }).to_string(),
+    )
+    .unwrap();
+    let plain: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| *a != "--in-place")
+        .collect();
+    let reopened = in_tab.run(&clone, &plain);
+    assert!(reopened.status.success(), "{}", stderr(&reopened));
+    std::fs::write(&cd, "").unwrap();
+    let refused = in_tab.run(&clone, &args);
+    assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));
+    assert!(
+        stderr(&refused).contains("Claude is already working on this PR"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(read(&cd), "", "nothing handed back");
+}
+
+#[test]
 fn a_pr_url_from_another_repository_opens_in_a_clone_of_that_one_found_among_yours_or_is_refused() {
     let (w, _fake) = github_world("wtpr");
     // Where you are: a clone of acme/widgets, away from your home's top level.

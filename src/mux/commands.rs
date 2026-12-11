@@ -529,6 +529,7 @@ impl Server {
             "split" => self.cmd_split(rest, cwd, caller),
             "respawn-pane" => self.cmd_respawn(rest, cwd, caller),
             "respawn-program" => self.cmd_respawn_program(rest, cwd, caller),
+            "move-in-place" => self.cmd_move_in_place(caller),
             "send-keys" => self.cmd_send_keys(rest, caller),
             "capture-pane" => self.cmd_capture(rest, caller),
             "select-pane" => self.cmd_select_pane(rest, caller),
@@ -1259,11 +1260,10 @@ impl Server {
             // `answer` presses a prompt's option for whoever asks, so it
             // isn't one more way for a Claude to approve what it asked
             // permission for; send-keys typed in a pane still reaches any
-            // pane, as before.
-            "answer" => Err(
-                "switchboard answer is asked by Switchboard's own programs, not typed in a pane"
-                    .into(),
-            ),
+            // pane, as before. `move-in-place` takes off marks a pane may not.
+            "answer" | "move-in-place" => Err(format!(
+                "switchboard {name} is asked by Switchboard's own programs, not typed in a pane"
+            )),
             "set" => {
                 let Ok(a) = Args::parse(rest, "t") else {
                     return Ok(());

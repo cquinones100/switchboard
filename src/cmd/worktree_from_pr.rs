@@ -46,6 +46,15 @@
 //! review it from your main clone. Run again, it moves the worktree to the
 //! PR's newest commit. Its title isn't printed: the author wrote it, and a
 //! terminal reads escape sequences in it.
+//!
+//! With `--in-place`, which /wtpr passes with `--no-claude --cd-file`, the
+//! Claude that runs it moves itself into the worktree (Claude Code's
+//! `EnterWorktree`), keeping its conversation, so once the worktree is
+//! ready the tab it runs in is handed over here (the server's
+//! `move-in-place`, src/mux/respawn.rs): its name, PR, ticket, directory,
+//! marks to land and autopilot's hold on it taken off, which a pane can't
+//! take off itself. A worktree it reuses then is refused when a Claude
+//! runs in it or it is on another branch, as `make_worktree` refuses one.
 
 use std::collections::BTreeSet;
 use std::io::IsTerminal;
@@ -65,6 +74,7 @@ const FETCH: &str = "wtpr: fetch the branch";
 fn usage() -> ExitCode {
     eprintln!(
         "Usage: worktree-from-pr [--untrusted | --trusted] [path] <pr-number-or-url>\n       \
+         worktree-from-pr [--untrusted | --trusted] --in-place --no-claude --cd-file <file> <pr-number-or-url>\n       \
          worktree-from-pr [--untrusted | --trusted]     pick one of the open PRs\n       \
          worktree-from-pr init <zsh|bash>\n\n\
          Examples:\n  \
@@ -73,7 +83,8 @@ fn usage() -> ExitCode {
          worktree-from-pr .worktrees 123\n  \
          worktree-from-pr --untrusted 123     a worktree that runs none of its code (a fork's PR's default)\n  \
          worktree-from-pr --trusted 123       a fork's PR as your own\n\n\
-         Path defaults to {} under the repo root.",
+         Path defaults to {} under the repo root. --in-place hands the tab it runs in\n\
+         to the worktree, for the Claude in it to move there itself (/wtpr).",
         worktree::DEFAULT_WORKTREE_DIR
     );
     ExitCode::from(1)
@@ -301,6 +312,15 @@ pub fn main(args: Vec<String>) -> ExitCode {
         return usage();
     }
     let flag = |name: &str| given.positional.iter().any(|a| a == name);
+    let in_place = flag("--in-place");
+    if in_place && (!given.no_claude || given.cd_file.is_none()) {
+        return worktree::fail("--in-place goes with --no-claude and --cd-file");
+    }
+    if in_place && !std::env::var("SWITCHBOARD_PANE").is_ok_and(|p| !p.is_empty()) {
+        return worktree::fail(
+            "--in-place hands over the tab it runs in: run it in a Switchboard pane",
+        );
+    }
     let asked = match (flag("--untrusted"), flag("--trusted")) {
         (true, true) => return worktree::fail("--untrusted and --trusted can't go together"),
         (true, false) => Asked::Untrusted,
@@ -310,7 +330,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     let positional: Vec<&String> = given
         .positional
         .iter()
-        .filter(|a| *a != "--untrusted" && *a != "--trusted")
+        .filter(|a| !["--untrusted", "--trusted", "--in-place"].contains(&a.as_str()))
         .collect();
     let picked;
     let (target, input) = match positional.as_slice() {
@@ -330,7 +350,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     if !worktree::looks_like_pr(input) {
         return usage();
     }
-    match run(&given, asked, target, input) {
+    match run(&given, asked, in_place, target, input) {
         Ok(code) => code,
         Err(e) => worktree::fail(&e),
     }
@@ -380,7 +400,13 @@ enum Asked {
     Trusted,
 }
 
-fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCode, String> {
+fn run(
+    given: &Given,
+    asked: Asked,
+    in_place: bool,
+    target: &str,
+    input: &str,
+) -> Result<ExitCode, String> {
     let Some((number, named)) = worktree::pr_from(input) else {
         return Err(format!(
             "could not parse a pull request number or URL from \"{input}\""
@@ -489,7 +515,10 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
     // branch check comes second because a worktree at our own path is
     // already holding the branch.
     let existing = if path.exists() {
-        eprintln!("Worktree already exists, reusing it.");
+        // make_worktree says it below when it checks the one moved into.
+        if !in_place {
+            eprintln!("Worktree already exists, reusing it.");
+        }
         Some(path.clone())
     } else {
         worktree::holding_branch(&root, &branch)
@@ -511,6 +540,15 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
     }
     let finished = existing.clone().unwrap_or_else(|| path.clone());
     say_facts(&[("Worktree", finished.display().to_string())]);
+    // Moved into by the Claude already running (/wtpr), a worktree reused
+    // is checked as a new one's path is.
+    if let Some(reused) = existing.as_deref().filter(|_| in_place) {
+        let start = worktree::Start {
+            at: None,
+            tracks: None,
+        };
+        crate::work::tab::make_worktree(&root, reused, &branch, "PR", "wtpr", start)?;
+    }
     if existing.is_none() {
         // The PR's own branch, and refs/pull/<n>/head, are on the remote
         // that points at the PR's repository, which in a fork's clone is
@@ -581,7 +619,12 @@ fn run(given: &Given, asked: Asked, target: &str, input: &str) -> Result<ExitCod
         }
     }
     let prompt = start_prompt(&pr, me.as_deref());
-    crate::work::tab::hand_over(given, &root, &finished, &prompt, None)
+    let code = crate::work::tab::hand_over(given, &root, &finished, &prompt, None)?;
+    if in_place {
+        socket::ask_ok(&["move-in-place"])
+            .map_err(|e| format!("couldn't hand this tab over to the worktree: {e:#}"))?;
+    }
+    Ok(code)
 }
 
 // ── Someone else's PR ───────────────────────────────────────────────────────

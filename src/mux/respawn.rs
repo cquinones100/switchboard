@@ -78,6 +78,16 @@ pub const HANDED_OVER: &[&str] = &[
     crate::usage::serve::SEALED_REVIEW_FETCH,
 ];
 
+/// The tab options a move in place takes off besides `HANDED_OVER`: the
+/// name it was given, the PR picked for it, and its marks to land without
+/// asking.
+pub const MOVED_IN_PLACE: &[&str] = &[
+    "@tab_name",
+    crate::tabs::prs::CURRENT,
+    super::server::LAND,
+    super::server::LAND_WORK,
+];
+
 impl Server {
     /// Ends `pane`'s program (with `kill`; without, one still running is
     /// refused) and starts `command` in its place (the login shell when
@@ -130,17 +140,34 @@ impl Server {
         self.part_mut::<super::sixel::Sixel>().forget_images(pane);
         // The tab is handed to other work (/wt, queue-and-clean's
         // resume): the directory it was about goes with what it was doing.
-        // A sealed review's try isn't the new work's either.
-        if handed_over && let Some(t) = self.tabs.get_mut(&tab) {
+        if handed_over {
+            self.hand_over_tab(tab, pane);
+        }
+        // Handed a worktree's work (/wt), it lands without asking as
+        // Settings' land_without_asking says.
+        if work {
+            self.land_as_set(tab);
+        }
+        self.agents.restarted(pane);
+        self.part_mut::<Sidebar>().panes.remove(&pane);
+        self.part_mut::<Sidebar>().stale = true;
+        self.name_tab(tab);
+        self.dirty_tab(tab);
+        Ok(())
+    }
+
+    /// The tab handed to other work: the options about what it was doing
+    /// (`HANDED_OVER`) taken off, and a ticket view beside `keep`, showing
+    /// the old work's ticket, closed.
+    pub(crate) fn hand_over_tab(&mut self, tab: super::TabId, keep: PaneId) {
+        if let Some(t) = self.tabs.get_mut(&tab) {
             for name in HANDED_OVER {
                 t.opts.remove(*name);
             }
         }
-        // So does a ticket view beside it, showing the old work's ticket.
         let views: Vec<PaneId> = crate::views::Views::ticket_views_shown(self, tab)
             .into_iter()
-            .filter(|_| handed_over)
-            .filter(|v| *v != pane)
+            .filter(|v| *v != keep)
             // A live view, not a shell a restart brought back in its place.
             .filter(|v| {
                 self.panes
@@ -176,13 +203,48 @@ impl Server {
                 }
             }
         }
-        // Handed a worktree's work (/wt), it lands without asking as
-        // Settings' land_without_asking says.
-        if work {
-            self.land_as_set(tab);
+    }
+
+    /// The server's `move-in-place`, which `worktree-from-pr --in-place`
+    /// alone asks, for the tab it runs in.
+    pub(crate) fn cmd_move_in_place(
+        &mut self,
+        caller: Option<PaneId>,
+    ) -> std::result::Result<super::server::Reply, String> {
+        let pane = caller.ok_or("move-in-place: run it in a Switchboard pane")?;
+        self.move_in_place(pane).map_err(|e| format!("{e:#}"))?;
+        Ok(super::server::Reply::ok(""))
+    }
+
+    /// The tab of `pane` handed to a worktree its Claude moves into itself
+    /// (/wtpr, through `worktree-from-pr --in-place`), keeping its program:
+    /// handed over as a respawn hands it (`hand_over_tab`), and its name,
+    /// its PR picked from those its session opened and its marks to land
+    /// taken off too, so it takes the new branch's PR, name and directory,
+    /// and no landing authorization into it. A tab of autopilot's is let go
+    /// as one closed before it landed: autopilot told so (its issue's claim
+    /// released, its item free to take again) and every mark of its taken
+    /// off, so the move is never counted as the item's work.
+    pub fn move_in_place(&mut self, pane: PaneId) -> Result<()> {
+        let tab = self
+            .panes
+            .get(&pane)
+            .map(|slot| slot.tab)
+            .ok_or_else(|| anyhow!("no pane {pane}"))?;
+        self.hand_over_tab(tab, pane);
+        if let Some(opts) = self
+            .tabs
+            .get(&tab)
+            .map(|t| t.opts.clone())
+            .filter(|opts| opts.contains_key(crate::autopilot::OPENED))
+        {
+            self.notify(move |this: &mut crate::autopilot::Autopilot, _| this.tab_closing(&opts));
         }
-        self.agents.restarted(pane);
-        self.part_mut::<Sidebar>().panes.remove(&pane);
+        if let Some(t) = self.tabs.get_mut(&tab) {
+            t.opts.retain(|name, _| {
+                !MOVED_IN_PLACE.contains(&name.as_str()) && !name.starts_with("@autopilot")
+            });
+        }
         self.part_mut::<Sidebar>().stale = true;
         self.name_tab(tab);
         self.dirty_tab(tab);
