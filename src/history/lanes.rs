@@ -1,7 +1,9 @@
 //! What a tab's history reads from its Claude session's transcript: the
 //! moments the timeline marks (your turns, commits, review rounds, the
-//! answers you gave at questions, compactions) and the context the session
-//! used over time. New with UX 2.0's board 6, with no tmux-version file
+//! answers you gave at questions, compactions), the context the session
+//! used over time, and the conversation itself, each turn's prompt with
+//! what Claude said and the tools it called in a few words (`Talk`), which
+//! the history shows at the moment chosen and searches. New with UX 2.0's board 6, with no tmux-version file
 //! behind it.
 //!
 //! The transcript is read through `agent::transcript`, off the server's
@@ -15,20 +17,22 @@
 //! session (its used share against the last reply's tokens), else taken as
 //! 200k tokens, or a million once a reply used more than that.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 use serde_json::Value;
 
 use crate::agent::transcript::{Entry, Kind, by_you, result_text, str_of};
+use crate::sidebar::claude::tool_text;
 
 /// A commit made in the session, by the `git commit` that made it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
     pub at: i64,
-    /// Its short hash, from git's `[branch abc1234] subject`; empty when the
-    /// output didn't say.
+    /// Its short hash and subject, from git's `[branch abc1234] subject`;
+    /// empty when the output didn't say.
     pub hash: String,
+    pub subject: String,
 }
 
 /// A round of `switchboard codex-review`.
@@ -39,6 +43,37 @@ pub struct Round {
     pub number: usize,
     /// It found nothing, when its JSON came back in the call's result.
     pub clean: bool,
+    /// How many findings its JSON listed; `None` until its result came, or
+    /// when it held none.
+    pub findings: Option<usize>,
+}
+
+/// One of your turns as the history shows it: your prompt, then what
+/// Claude said and the tools it called, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Talk {
+    pub at: i64,
+    pub prompt: String,
+    pub said: Vec<Said>,
+}
+
+/// A part of Claude's reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    Text(String),
+    /// A tool call in a few words (`Bash: cargo test`).
+    Tool(String),
+}
+
+/// The most of one text kept: a turn is read for what it says, and a
+/// pasted log shouldn't hold megabytes in the server.
+const KEEP: usize = 8000;
+
+fn kept(text: &str) -> String {
+    match text.char_indices().nth(KEEP) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
 }
 
 /// A question asked with AskUserQuestion and what you chose.
@@ -62,8 +97,10 @@ pub struct Compaction {
 /// since the epoch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lanes {
-    /// The transcript's first entry with a time: where the span starts.
+    /// The transcript's first entry with a time: where the span starts,
+    /// and its last, where an earlier session's ends.
     pub first: Option<i64>,
+    pub last: Option<i64>,
     pub turns: Vec<i64>,
     pub commits: Vec<Commit>,
     pub rounds: Vec<Round>,
@@ -71,6 +108,9 @@ pub struct Lanes {
     pub compactions: Vec<Compaction>,
     /// Each reply's prompt tokens, as it came.
     pub context: Vec<(i64, u64)>,
+    /// The conversation, a turn each, shared so a draw's copy of the lanes
+    /// copies no text; only the last turn grows.
+    pub talk: Vec<Arc<Talk>>,
     /// The calls not answered yet, by id: (tool, asked at, round number),
     /// for a result that comes in a later read.
     pending: Vec<(String, Pending)>,
@@ -126,6 +166,7 @@ impl Lanes {
             return;
         }
         self.first.get_or_insert(at);
+        self.last = Some(self.last.map_or(at, |l| l.max(at)));
         if entry.meta() {
             return;
         }
@@ -149,7 +190,8 @@ impl Lanes {
                         .and_then(Value::as_str)
                         .is_none_or(|m| m == "prompt") =>
             {
-                self.turns.push(at);
+                let prompt = str_of(entry.pointer("/attachment/prompt"));
+                self.turn(at, prompt);
             }
             Kind::Assistant => self.reply(entry, at),
             Kind::User => self.user(entry, at),
@@ -168,6 +210,24 @@ impl Lanes {
                 self.context.push((at, tokens));
             }
         }
+        for part in entry.parts() {
+            let said = match str_of(part.get("type")) {
+                "text" => Some(Said::Text(kept(str_of(part.get("text")).trim()))),
+                "tool_use" => Some(Said::Tool(kept(&tool_text(part)))),
+                _ => None,
+            };
+            if let Some(said) = said.filter(|s| !matches!(s, Said::Text(t) if t.is_empty())) {
+                if self.talk.is_empty() {
+                    self.talk.push(Arc::new(Talk {
+                        at,
+                        prompt: String::new(),
+                        said: Vec::new(),
+                    }));
+                }
+                let last = self.talk.last_mut().expect("one is there");
+                Arc::make_mut(last).said.push(said);
+            }
+        }
         for part in entry.parts_of("tool_use") {
             let id = str_of(part.get("id")).to_string();
             let name = str_of(part.get("name"));
@@ -183,6 +243,7 @@ impl Lanes {
                     at,
                     number,
                     clean: false,
+                    findings: None,
                 });
                 Pending::Round(number)
             } else if name == "Bash" && is_commit(command) {
@@ -197,8 +258,10 @@ impl Lanes {
     fn user(&mut self, entry: &Entry, at: i64) {
         let results: Vec<&Value> = entry.parts_of("tool_result").collect();
         if results.is_empty() {
-            if by_you(entry.pointer("/origin/kind")) && entry.prompt_text().is_some() {
-                self.turns.push(at);
+            if by_you(entry.pointer("/origin/kind"))
+                && let Some(prompt) = entry.prompt_text()
+            {
+                self.turn(at, &prompt);
             }
             return;
         }
@@ -214,13 +277,14 @@ impl Lanes {
                 // git's summary line says the commit was made, whatever came
                 // after it in the same call (a push refused).
                 Pending::Commit => {
-                    if let Some(hash) = commit_hash(&text) {
-                        self.commits.push(Commit { at, hash });
+                    if let Some((hash, subject)) = commit_line(&text) {
+                        self.commits.push(Commit { at, hash, subject });
                     }
                 }
                 Pending::Round(number) => {
                     if let Some(round) = self.rounds.iter_mut().find(|r| r.number == number) {
-                        round.clean = !failed && review_clean(&text);
+                        round.findings = findings(&text);
+                        round.clean = !failed && round.findings == Some(0);
                     }
                 }
                 Pending::Ask(asked) if !failed => {
@@ -232,6 +296,46 @@ impl Lanes {
                 _ => {}
             }
         }
+    }
+}
+
+impl Lanes {
+    /// A turn of yours begins.
+    fn turn(&mut self, at: i64, prompt: &str) {
+        self.turns.push(at);
+        self.talk.push(Arc::new(Talk {
+            at,
+            prompt: kept(prompt.trim()),
+            said: Vec::new(),
+        }));
+    }
+
+    /// The turn `at` falls in: the last begun by then, else the first.
+    pub fn talk_at(&self, at: i64) -> Option<usize> {
+        if self.talk.is_empty() {
+            return None;
+        }
+        Some(self.talk.partition_point(|t| t.at <= at).saturating_sub(1))
+    }
+
+    /// The turns whose prompt or reply holds `words`, case aside.
+    pub fn find(&self, words: &str) -> Vec<usize> {
+        let words = words.to_lowercase();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let holds = |t: &str| t.to_lowercase().contains(&words);
+        self.talk
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                holds(&t.prompt)
+                    || t.said.iter().any(|s| match s {
+                        Said::Text(x) | Said::Tool(x) => holds(x),
+                    })
+            })
+            .map(|(i, _)| i)
+            .collect()
     }
 }
 
@@ -259,25 +363,22 @@ fn is_review(command: &str) -> bool {
             .any(|flag| command.contains(flag))
 }
 
-/// The hash in git commit's first line, `[main abc1234] subject`.
-fn commit_hash(text: &str) -> Option<String> {
-    static HASH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^\[[^\]\n]*?\b([0-9a-f]{7,40})\]").expect("a regex"));
-    HASH.captures(text).map(|c| c[1].to_string())
+/// The hash and subject in git commit's first line, `[main abc1234] subject`.
+fn commit_line(text: &str) -> Option<(String, String)> {
+    static HASH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^\[[^\]\n]*?\b([0-9a-f]{7,40})\][ \t]*(.*)$").expect("a regex")
+    });
+    HASH.captures(text)
+        .map(|c| (c[1].to_string(), c[2].trim().to_string()))
 }
 
-/// Whether a round's JSON says it found nothing.
-fn review_clean(text: &str) -> bool {
-    let Some(start) = text.find('{') else {
-        return false;
-    };
-    let Some(end) = text.rfind('}') else {
-        return false;
-    };
-    serde_json::from_str::<Value>(&text[start..=end])
+/// How many findings a round's JSON lists.
+fn findings(text: &str) -> Option<usize> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    serde_json::from_str::<Value>(text.get(start..=end)?)
         .ok()
         .and_then(|v| v.get("findings").and_then(Value::as_array).map(Vec::len))
-        == Some(0)
 }
 
 /// What you chose at a question, from AskUserQuestion's result
@@ -366,7 +467,8 @@ mod tests {
             lanes.commits,
             vec![Commit {
                 at: secs(3),
-                hash: "3f2a91c".into()
+                hash: "3f2a91c".into(),
+                subject: "Fix it".into(),
             }]
         );
         assert_eq!(
@@ -375,12 +477,14 @@ mod tests {
                 Round {
                     at: secs(4),
                     number: 1,
-                    clean: false
+                    clean: false,
+                    findings: Some(1),
                 },
                 Round {
                     at: secs(10),
                     number: 2,
-                    clean: true
+                    clean: true,
+                    findings: Some(0),
                 },
             ]
         );
@@ -396,6 +500,68 @@ mod tests {
             lanes.context.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
             vec![20_000, 30_000, 40_000, 41_000]
         );
+    }
+
+    #[test]
+    fn keeps_each_turns_prompt_reply_and_calls_and_finds_words_in_them() {
+        let mut text = String::new();
+        text += &line(json!({
+            "type": "assistant", "timestamp": at(0),
+            "message": {"content": [{"type": "text", "text": "Ready."}]}
+        }));
+        text += &line(
+            json!({"type": "user", "timestamp": at(1), "message": {"content": "Rename the Widget type"}}),
+        );
+        text += &line(json!({
+            "type": "assistant", "timestamp": at(2),
+            "message": {"content": [
+                {"type": "text", "text": "Renaming it."},
+                {"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "cargo check\nmore"}}
+            ]}
+        }));
+        text += &line(json!({
+            "type": "assistant", "timestamp": at(3),
+            "message": {"content": [{"type": "text", "text": "Done: it is Gadget now."}]}
+        }));
+        text += &line(
+            json!({"type": "attachment", "timestamp": at(4), "attachment": {
+            "type": "queued_command", "prompt": "and the docs"}}),
+        );
+        let mut lanes = Lanes::default();
+        take(&mut lanes, &text);
+        assert_eq!(lanes.talk.len(), 3, "what came before your first turn too");
+        assert_eq!(lanes.talk[0].prompt, "");
+        let turn = &lanes.talk[1];
+        assert_eq!(
+            (turn.at, turn.prompt.as_str()),
+            (secs(1), "Rename the Widget type")
+        );
+        assert_eq!(
+            turn.said,
+            vec![
+                Said::Text("Renaming it.".into()),
+                Said::Tool("Bash: cargo check".into()),
+                Said::Text("Done: it is Gadget now.".into()),
+            ]
+        );
+        assert_eq!(lanes.talk[2].prompt, "and the docs");
+        assert_eq!(lanes.last, Some(secs(4)));
+        assert_eq!(lanes.talk_at(secs(2)), Some(1));
+        assert_eq!(lanes.talk_at(secs(0) - 60), Some(0));
+        assert_eq!(lanes.find("gadget"), vec![1]);
+        assert_eq!(lanes.find("CARGO"), vec![1]);
+        assert_eq!(lanes.find("docs"), vec![2]);
+        assert!(lanes.find("").is_empty());
+    }
+
+    #[test]
+    fn labels_a_commit_by_its_subject_and_a_round_by_its_findings() {
+        assert_eq!(
+            commit_line("[issue/5 3f2a91c] Fix the bug\n 1 file changed"),
+            Some(("3f2a91c".into(), "Fix the bug".into()))
+        );
+        assert_eq!(findings(r#"{"findings":[{"a":1},{"b":2}]}"#), Some(2));
+        assert_eq!(findings("no JSON"), None);
     }
 
     #[test]

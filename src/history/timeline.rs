@@ -3,7 +3,10 @@
 //! and under it the lanes: the state (an image at pixel resolution), your
 //! turns (▸), commits (•), review rounds (◆) and the context (a chart, an
 //! image too, compactions marked by a dashed line), the moment shown marked
-//! by a line through them all, and the keys. Drawn from a `Model` the
+//! by a line through them all, and the keys. A lane with nothing in the
+//! span is left out, its rows given to the conversation above (`Model::rows`),
+//! and the marks at the moment shown say what they are: your prompt's first
+//! words, the commit's subject, the round's findings. Drawn from a `Model` the
 //! server gives the view, with no file read here.
 //!
 //! The span fills the timeline's width, so a column is the span over the
@@ -20,14 +23,18 @@ use ratatui::text::{Line, Span};
 use super::lanes::{Answer, Lanes};
 use crate::agent::State;
 use crate::mux::compose::Frame;
+use crate::sidebar::text;
 use crate::ui::Theme;
 use crate::ui::draw;
 use crate::ui::images::{self, Rule, Segment};
 use crate::ui::kit::{self, Tone};
 
-/// The rows the timeline takes: a rule, the axis, a gap, the four lanes,
-/// the context's labels and its chart (two rows), and the keys.
+/// The most rows the timeline takes: a rule, the axis, a gap, the four
+/// lanes, the context's labels and its chart (two rows), and the keys.
 pub const ROWS: u16 = 11;
+/// The rows it takes with no lane at all: the rule, the axis, the gap and
+/// the keys.
+const FRAME_ROWS: u16 = 4;
 /// The columns of the lanes' names, at the left.
 pub const LABELS: u16 = 10;
 /// The columns kept free at the keys row's right end, for easy mode's ×.
@@ -59,7 +66,39 @@ pub enum Move {
     NextWait,
 }
 
+/// Which lanes have something in the span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub state: bool,
+    pub you: bool,
+    pub commits: bool,
+    pub review: bool,
+    pub context: bool,
+}
+
 impl Model {
+    /// The lanes with something to show.
+    pub fn shown_lanes(&self) -> Shown {
+        Shown {
+            state: !self.states.is_empty(),
+            you: !self.lanes.turns.is_empty(),
+            commits: !self.lanes.commits.is_empty(),
+            review: !self.lanes.rounds.is_empty(),
+            context: !self.lanes.context.is_empty() || !self.lanes.compactions.is_empty(),
+        }
+    }
+
+    /// The rows the timeline takes, its empty lanes left out.
+    pub fn rows(&self) -> u16 {
+        let s = self.shown_lanes();
+        FRAME_ROWS
+            + u16::from(s.state)
+            + u16::from(s.you)
+            + u16::from(s.commits)
+            + u16::from(s.review)
+            + if s.context { 3 } else { 0 }
+    }
+
     /// The seconds a column stands for, the span over `cols` columns.
     pub fn per_col(&self, cols: u16) -> f64 {
         ((self.now - self.start).max(1) as f64 / f64::from(cols.max(1))).max(1.0)
@@ -220,17 +259,18 @@ fn put(frame: &mut Frame, x: u16, y: u16, room: u16, spans: Vec<Span<'static>>) 
     draw::put_line(&mut frame.buf, x, y, room, &Line::from(spans))
 }
 
-/// Draws the timeline into `area` (`ROWS` high), the moment shown at
-/// `shown` (`None` being now). `viewing`: say which moment is shown at the
-/// keys row's end, where no header says it. Gives the lanes' columns, for
-/// a click.
+/// Draws the timeline into `area` (`Model::rows` high), the moment shown
+/// at `shown` (`None` being now). `more`: the view's keys after board
+/// 6's. `viewing_here`: which moment is shown, said at the keys row's end
+/// where no header says it. Gives the lanes' columns, for a click.
 pub fn draw_timeline(
     frame: &mut Frame,
     area: Rect,
     model: &Model,
     shown: Option<i64>,
     theme: &Theme,
-    viewing_here: bool,
+    more: &[(&str, &str)],
+    viewing_here: Option<String>,
 ) -> Rect {
     let area = area.intersection(frame.buf.area);
     for y in area.top()..area.bottom() {
@@ -239,7 +279,7 @@ pub fn draw_timeline(
         }
     }
     frame.links.clear_area(area);
-    if area.height < ROWS || area.width <= LABELS + 4 {
+    if area.height < model.rows() || area.width <= LABELS + 4 {
         return Rect::default();
     }
     let plot = Rect::new(
@@ -294,125 +334,193 @@ pub fn draw_timeline(
         dashed: false,
     };
 
-    lane_name(frame, row(3), "state");
-    images::lane(
-        frame,
-        "history:state",
-        Rect::new(plot.x, row(3), cols, 1),
-        &model.segments(theme),
-        &[cursor],
-    );
+    let lanes = model.shown_lanes();
+    // The rows below the gap, a lane's taken only when it has something.
+    let mut next = 3;
+    let mut take = |on: bool, rows: u16| {
+        let y = on.then(|| row(next));
+        if on {
+            next += rows;
+        }
+        y
+    };
+    let state_y = take(lanes.state, 1);
+    let you_y = take(lanes.you, 1);
+    let commits_y = take(lanes.commits, 1);
+    let review_y = take(lanes.review, 1);
+    let context_y = take(lanes.context, 3);
+    let keys_y = row(next);
 
-    lane_name(frame, row(4), "you");
-    for turn in &model.lanes.turns {
-        let x = plot.x + model.col(*turn, cols);
-        put(
+    if let Some(y) = state_y {
+        lane_name(frame, y, "state");
+        images::lane(
             frame,
-            x,
-            row(4),
-            1,
-            vec![Span::styled("▸", Tone::Accent.style(theme))],
+            "history:state",
+            Rect::new(plot.x, y, cols, 1),
+            &model.segments(theme),
+            &[cursor],
         );
     }
 
-    // A mark, with its words after it while they fit before the next.
-    let marks = |frame: &mut Frame, y: u16, items: Vec<(i64, Span<'static>, String)>| {
+    // A mark, with its words after it while they fit before the next; the
+    // one at the moment shown (`chosen`) says its words cut to the room.
+    let marks = |frame: &mut Frame,
+                 y: u16,
+                 items: Vec<(i64, Span<'static>, String)>,
+                 chosen: Option<usize>| {
         let xs: Vec<u16> = items
             .iter()
             .map(|(t, _, _)| plot.x + model.col(*t, cols))
             .collect();
         for (i, (_, mark, words)) in items.into_iter().enumerate() {
             let x = xs[i];
-            let next = xs.get(i + 1).copied().unwrap_or(plot.right());
+            let next = xs[i + 1..]
+                .iter()
+                .copied()
+                .find(|n| *n > x)
+                .unwrap_or(plot.right());
             put(frame, x, y, 1, vec![mark]);
             let room = next.saturating_sub(x + 3);
-            if !words.is_empty() && draw::width(&words) as u16 <= room {
+            if words.is_empty() || room == 0 {
+                continue;
+            }
+            if Some(i) == chosen {
+                let words = text::cut(&words, usize::from(room));
+                put(
+                    frame,
+                    x + 2,
+                    y,
+                    room,
+                    vec![Span::styled(words, Tone::Needs.style(theme))],
+                );
+            } else if draw::width(&words) as u16 <= room {
                 put(frame, x + 2, y, room, vec![Span::styled(words, dim)]);
             }
         }
     };
-    lane_name(frame, row(5), "commits");
-    let done = Tone::Done.style(theme);
-    marks(
-        frame,
-        row(5),
-        model
+    // The mark at the moment shown: the last by then.
+    let chosen = |times: &mut dyn Iterator<Item = i64>| -> Option<usize> {
+        times.take_while(|t| *t <= at).count().checked_sub(1)
+    };
+
+    if let Some(y) = you_y {
+        lane_name(frame, y, "you");
+        let accent = Tone::Accent.style(theme);
+        let pick = chosen(&mut model.lanes.turns.iter().copied());
+        let items = model
+            .lanes
+            .turns
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let words = if Some(i) == pick {
+                    model
+                        .lanes
+                        .talk
+                        .iter()
+                        .find(|k| k.at == *t)
+                        .map(|k| k.prompt.lines().next().unwrap_or("").to_string())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                (*t, Span::styled("▸", accent), words)
+            })
+            .collect();
+        marks(frame, y, items, pick);
+    }
+
+    if let Some(y) = commits_y {
+        lane_name(frame, y, "commits");
+        let done = Tone::Done.style(theme);
+        let pick = chosen(&mut model.lanes.commits.iter().map(|c| c.at));
+        let items = model
             .lanes
             .commits
             .iter()
-            .map(|c| {
-                (
-                    c.at,
-                    Span::styled("•", done),
-                    c.hash.chars().take(7).collect(),
-                )
+            .enumerate()
+            .map(|(i, c)| {
+                let hash: String = c.hash.chars().take(7).collect();
+                let words = if Some(i) == pick && !c.subject.is_empty() {
+                    format!("{hash} {}", c.subject)
+                } else {
+                    hash
+                };
+                (c.at, Span::styled("•", done), words)
             })
-            .collect(),
-    );
-    lane_name(frame, row(6), "review");
+            .collect();
+        marks(frame, y, items, pick);
+    }
+
     let landing = Tone::Landing.style(theme);
-    marks(
-        frame,
-        row(6),
-        model
+    if let Some(y) = review_y {
+        lane_name(frame, y, "review");
+        let pick = chosen(&mut model.lanes.rounds.iter().map(|r| r.at));
+        let items = model
             .lanes
             .rounds
             .iter()
-            .map(|r| {
-                let words = if r.clean {
-                    format!("round {} clean", r.number)
-                } else {
-                    format!("round {}", r.number)
+            .enumerate()
+            .map(|(i, r)| {
+                let words = match (Some(i) == pick, r.findings) {
+                    (true, Some(0)) => format!("round {} · clean", r.number),
+                    (true, Some(1)) => format!("round {} · 1 finding", r.number),
+                    (true, Some(n)) => format!("round {} · {n} findings", r.number),
+                    _ if r.clean => format!("round {} clean", r.number),
+                    _ => format!("round {}", r.number),
                 };
                 (r.at, Span::styled("◆", landing), words)
             })
-            .collect(),
-    );
+            .collect();
+        marks(frame, y, items, pick);
+    }
 
     // The context: compactions said over the chart, where it is now at the
     // end, the chart under them.
-    for c in &model.lanes.compactions {
-        let x = plot.x + model.col(c.at, cols);
-        let before = c.before * 100 / model.window.max(1);
-        // The first reply after it says what the compaction left.
-        let after = model.lanes.context.iter().find(|(t, _)| *t > c.at);
-        let words = match after.map(|(_, tokens)| tokens * 100 / model.window.max(1)) {
-            Some(after) => format!("compacted {before}% → {after}%"),
-            None => format!("compacted at {before}%"),
-        };
-        put(
+    if let Some(y) = context_y {
+        for c in &model.lanes.compactions {
+            let x = plot.x + model.col(c.at, cols);
+            let before = c.before * 100 / model.window.max(1);
+            // The first reply after it says what the compaction left.
+            let after = model.lanes.context.iter().find(|(t, _)| *t > c.at);
+            let words = match after.map(|(_, tokens)| tokens * 100 / model.window.max(1)) {
+                Some(after) => format!("compacted {before}% → {after}%"),
+                None => format!("compacted at {before}%"),
+            };
+            put(
+                frame,
+                x + 1,
+                y,
+                plot.right().saturating_sub(x + 1),
+                vec![Span::styled(words, landing)],
+            );
+        }
+        if let Some(p) = model.percent_at(model.now) {
+            let words = format!("{p}% now");
+            let x = plot.right().saturating_sub(draw::width(&words) as u16);
+            put(frame, x, y, cols, vec![Span::styled(words, dim)]);
+        }
+        let mut rules: Vec<Rule> = model
+            .lanes
+            .compactions
+            .iter()
+            .map(|c| Rule {
+                at: (f32::from(model.col(c.at, cols)) + 0.5) / f32::from(cols),
+                color: Tone::Landing.fg(theme),
+                dashed: true,
+            })
+            .collect();
+        rules.push(cursor);
+        lane_name(frame, y + 2, "context");
+        images::chart(
             frame,
-            x + 1,
-            row(7),
-            plot.right().saturating_sub(x + 1),
-            vec![Span::styled(words, landing)],
+            "history:context",
+            Rect::new(plot.x, y + 1, cols, 2),
+            &model.context(usize::from(cols) * 4),
+            Tone::Working.fg(theme),
+            &rules,
         );
     }
-    if let Some(p) = model.percent_at(model.now) {
-        let words = format!("{p}% now");
-        let x = plot.right().saturating_sub(draw::width(&words) as u16);
-        put(frame, x, row(7), cols, vec![Span::styled(words, dim)]);
-    }
-    let mut rules: Vec<Rule> = model
-        .lanes
-        .compactions
-        .iter()
-        .map(|c| Rule {
-            at: (f32::from(model.col(c.at, cols)) + 0.5) / f32::from(cols),
-            color: Tone::Landing.fg(theme),
-            dashed: true,
-        })
-        .collect();
-    rules.push(cursor);
-    lane_name(frame, row(9), "context");
-    images::chart(
-        frame,
-        "history:context",
-        Rect::new(plot.x, row(8), cols, 2),
-        &model.context(usize::from(cols) * 4),
-        Tone::Working.fg(theme),
-        &rules,
-    );
 
     // The moment shown, through the text lanes where nothing is drawn.
     let x = plot.x
@@ -421,7 +529,10 @@ pub fn draw_timeline(
         } else {
             cols - 1
         };
-    for y in [row(2), row(4), row(5), row(6), row(7)] {
+    for y in [Some(row(2)), you_y, commits_y, review_y, context_y]
+        .into_iter()
+        .flatten()
+    {
         let cell = &mut frame.buf[(x, y)];
         if cell.symbol() == " " {
             cell.set_symbol("│")
@@ -434,15 +545,14 @@ pub fn draw_timeline(
     } else {
         "close"
     };
-    // No letter keys (board 6): `c` and `w` still go to the next commit
-    // and wait, unshown.
-    let hints = kit::hints(
-        &[("h/l", "move in time"), ("[ ]", "turns"), ("Esc", back)],
-        theme,
-    );
-    let end = put(frame, area.x + 1, row(10), area.width - 1, hints);
-    if viewing_here && let Some(at) = shown {
-        let words = viewing(at, model.now);
+    // Board 6's keys, then the view's own (`more`); `c`, `w` and `s`
+    // still go to the next commit, wait and the screen, unshown.
+    let mut keys = vec![("h/l", "move in time"), ("[ ]", "turns")];
+    keys.extend_from_slice(more);
+    keys.push(("Esc", back));
+    let hints = kit::hints(&keys, theme);
+    let end = put(frame, area.x + 1, keys_y, area.width - 1, hints);
+    if let Some(words) = viewing_here {
         let x = area
             .right()
             .saturating_sub(draw::width(&words) as u16 + CLOSE_ROOM);
@@ -450,7 +560,7 @@ pub fn draw_timeline(
             put(
                 frame,
                 x,
-                row(10),
+                keys_y,
                 area.width,
                 vec![Span::styled(words, Tone::Needs.bold(theme))],
             );
@@ -471,16 +581,19 @@ mod tests {
             Commit {
                 at: 1900,
                 hash: "a1c3e52".into(),
+                subject: "Fix the bug".into(),
             },
             Commit {
                 at: 3400,
                 hash: "9c41e07".into(),
+                subject: "Add docs".into(),
             },
         ];
         lanes.rounds = vec![Round {
             at: 2400,
             number: 1,
             clean: true,
+            findings: Some(0),
         }];
         lanes.answers = vec![Answer {
             asked: 2000,
@@ -569,7 +682,8 @@ mod tests {
             &m,
             Some(2100),
             &Theme::DARK,
-            true,
+            &[],
+            Some(viewing(2100, 4000)),
         );
         assert_eq!(plot, Rect::new(LABELS, 0, 100, ROWS));
         assert!(text(&frame, 0).starts_with("───"));
@@ -579,7 +693,8 @@ mod tests {
         let you = text(&frame, 4);
         assert_eq!(you.matches('▸').count(), 3);
         let commits = text(&frame, 5);
-        assert!(commits.contains("• a1c3e52"), "{commits}");
+        assert!(commits.contains("• a1c3e52 Fix the bug"), "{commits}");
+        assert!(commits.contains("• 9c41e07") && !commits.contains("Add docs"));
         assert!(text(&frame, 6).contains("◆ round 1 clean"));
         assert!(text(&frame, 7).contains("compacted 66% → 18%"));
         assert!(text(&frame, 7).ends_with("18% now"));
@@ -606,10 +721,73 @@ mod tests {
             &m,
             None,
             &Theme::DARK,
-            false,
+            &[],
+            None,
         );
         let sizes: Vec<(u16, u16)> = frame.images.iter().map(|i| (i.cols, i.rows)).collect();
         assert_eq!(sizes, vec![(100, 1), (100, 2)]);
         assert!(text(&frame, 10).contains("Esc close"));
+    }
+
+    #[test]
+    fn labels_the_marks_at_the_moment_shown() {
+        let mut m = model();
+        m.lanes.turns = vec![1000, 2200];
+        m.lanes.talk = [
+            (1000, "Rename the Widget type\nand more"),
+            (2200, "Ship it"),
+        ]
+        .into_iter()
+        .map(|(at, p)| {
+            std::sync::Arc::new(crate::history::lanes::Talk {
+                at,
+                prompt: p.into(),
+                said: Vec::new(),
+            })
+        })
+        .collect();
+        m.lanes.rounds[0].findings = Some(3);
+        m.lanes.rounds[0].clean = false;
+        let mut frame = Frame::new(112, ROWS);
+        draw_timeline(
+            &mut frame,
+            Rect::new(0, 0, 112, ROWS),
+            &m,
+            Some(2500),
+            &Theme::DARK,
+            &[],
+            None,
+        );
+        let you = text(&frame, 4);
+        assert!(you.contains("▸ Ship it"), "{you}");
+        assert!(!you.contains("Rename"), "{you}");
+        assert!(text(&frame, 6).contains("◆ round 1 · 3 findings"));
+    }
+
+    #[test]
+    fn leaves_out_a_lane_with_nothing_in_it() {
+        let mut m = model();
+        assert_eq!(m.rows(), ROWS);
+        m.lanes.commits.clear();
+        m.lanes.rounds.clear();
+        assert_eq!(m.rows(), ROWS - 2);
+        let rows = m.rows();
+        let mut frame = Frame::new(112, rows);
+        draw_timeline(
+            &mut frame,
+            Rect::new(0, 0, 112, rows),
+            &m,
+            None,
+            &Theme::DARK,
+            &[],
+            None,
+        );
+        let all: Vec<String> = (0..rows).map(|y| text(&frame, y)).collect();
+        assert!(
+            !all.iter()
+                .any(|l| l.contains("commits") || l.contains("review"))
+        );
+        assert!(all[5].contains("compacted"), "{all:?}");
+        assert!(all[usize::from(rows) - 1].contains("Esc close"));
     }
 }

@@ -464,11 +464,108 @@ fn m_h_opens_the_history_of_a_claude_that_has_run_no_hook() {
         s.iter().any(|l| l.contains("• a1c3e52"))
     });
     assert!(screen.iter().any(|l| l.contains("h/l move in time")));
-    // A moment before the history opened kept no screen.
+    // A moment from before the server started shows its turn, read from
+    // the transcript; its screen wasn't kept.
     client.send(b"[");
+    client.wait_for("the turn then", |s| {
+        s.iter().any(|l| l.contains("› fix it"))
+    });
+    client.send(b"s");
     client.wait_for("no screen from then", |s| {
         s.iter().any(|l| l.contains("No screen was kept from then"))
     });
+}
+
+/// Writes a transcript of one turn, `ago` seconds back, to `name` in the
+/// test's home.
+fn one_turn(server: &TestServer, name: &str, ago: i64, prompt: &str) -> std::path::PathBuf {
+    let now = jiff::Timestamp::now().as_second();
+    let at = |ago: i64| jiff::Timestamp::from_second(now - ago).unwrap().to_string();
+    let lines = [
+        json!({"type": "user", "timestamp": at(ago), "message": {"content": prompt}}),
+        json!({"type": "assistant", "timestamp": at(ago - 30), "message": {
+            "content": [{"type": "text", "text": format!("Answered: {prompt}")}]}}),
+    ];
+    let file = server.home.join(name);
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+/// A pane whose Claude session `/wt` replaced: s1 in the clone, then s2 in
+/// a worktree.
+fn replaced_session(server: &TestServer, pane: &str) {
+    let first = one_turn(server, "s1.jsonl", 3000, "the first session's prompt");
+    let second = one_turn(server, "s2.jsonl", 600, "the second session's prompt");
+    let payload = json!({"session_id": "s1", "transcript_path": first, "cwd": server.home});
+    hook(server, pane, "SessionStart", payload.clone());
+    hook(server, pane, "UserPromptSubmit", payload);
+    let worktree = server.home.join("wt");
+    let payload = json!({"session_id": "s2", "transcript_path": second, "cwd": worktree, "source": "startup"});
+    hook(server, pane, "SessionStart", payload.clone());
+    hook(server, pane, "UserPromptSubmit", payload);
+}
+
+/// M-h, then `{`: the session before, from its first turn.
+fn reach_the_session_before(client: &mut TestClient) {
+    client.send(b"\x1bh");
+    client.wait_for("the session now", |s| {
+        s.iter()
+            .any(|l| l.contains("› the second session's prompt"))
+    });
+    client.send(b"{");
+    let screen = client.wait_for("the session before", |s| {
+        s.iter().any(|l| l.contains("› the first session's prompt"))
+    });
+    assert!(
+        screen[0].contains("session 1 of 2 · before /wt"),
+        "{screen:#?}"
+    );
+    assert!(
+        screen
+            .iter()
+            .any(|l| l.contains("Answered: the first session's prompt"))
+    );
+}
+
+#[test]
+fn m_h_reaches_the_session_a_new_one_replaced_in_the_pane() {
+    let server = start(json!({}));
+    let mut client = server.attach(120, 40);
+    client.wait_for("the header", |s| s[2].contains("M-h  History"));
+    let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    replaced_session(&server, &pane);
+    reach_the_session_before(&mut client);
+    // `/` and a word from the session's prompt, then back to the session now.
+    client.send(b"}");
+    client.wait_for("the session now", |s| {
+        s.iter()
+            .any(|l| l.contains("› the second session's prompt"))
+    });
+    client.send(b"/second\r");
+    client.wait_for("the match", |s| {
+        s.iter().any(|l| l.contains("/second turn 1 of 1 found"))
+    });
+}
+
+#[test]
+fn a_panes_earlier_sessions_survive_a_restart_in_place() {
+    let server = start(json!({}));
+    let mut client = server.attach(120, 40);
+    client.wait_for("the header", |s| s[2].contains("M-h  History"));
+    let pane = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    replaced_session(&server, &pane);
+    let (code, out, err) = server.run(&["upgrade"]);
+    assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    let mut client = server.attach(120, 40);
+    client.wait_for("the header", |s| s[2].contains("M-h  History"));
+    reach_the_session_before(&mut client);
 }
 
 #[test]

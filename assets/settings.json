@@ -604,7 +604,7 @@
     "key": "tab_history",
     "category": "Tabs and header",
     "label": "Tab history",
-    "description": "M-h shows a tab's history: its Claude session on a timeline (its state, your turns, commits, review rounds and context) under its screen as it was at the moment you move to, the screens kept in the server's memory only, never on disk, and the rest read from the session's transcript; off, nothing is kept, M-h says it is off and the header has no History key",
+    "description": "M-h shows a tab's history: its Claude session on a timeline (its state, your turns, commits, review rounds and context) under its conversation (or its screen) as it was at the moment you move to, with its earlier sessions, the screens kept in the server's memory only, never on disk, and the rest read from the session's transcript; off, nothing is kept, M-h says it is off and the header has no History key",
     "default": true
   },
   {

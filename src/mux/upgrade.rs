@@ -196,6 +196,10 @@ pub struct Handover {
     #[cfg(feature = "coordinator")]
     #[serde(default)]
     pub coordinator_state: crate::coordinator::Handed,
+    /// Each Claude pane's session and the sessions it had before, for
+    /// its history (src/history), with no screen.
+    #[serde(default)]
+    pub history: Vec<(PaneId, crate::history::Handed)>,
     /// The pictures each Claude pane's Claude showed with `look`, for
     /// its channel on the phone (src/phone/looks.rs).
     #[cfg(feature = "phone")]
@@ -1049,6 +1053,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
     }
     let given_links = server.part_mut::<crate::views::Views>().given.records();
     let mut handover = Handover {
+        history: Vec::new(),
         version: VERSION,
         from: crate::update::version_line(),
         from_commit: super::behind::built_from().unwrap_or_default(),
@@ -1471,6 +1476,7 @@ mod tests {
 
     fn sample() -> Handover {
         Handover {
+            history: Vec::new(),
             version: VERSION,
             from: "0.1.0 (abc)".into(),
             from_commit: "0123456789ab".into(),

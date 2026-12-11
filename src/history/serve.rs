@@ -1,18 +1,19 @@
 //! A tab's history on the server, as the `Histories` part: what the hooks and
 //! the panes' output keep (`Histories::hook`, `Histories::touched`), the
 //! snapshots taken on its tick, M-h opening the view (`open_history`), the
-//! view kept current as it is drawn (`before_draw`), and the transcript read
-//! off the server's task (`HistoryEvent`).
+//! view kept current as it is drawn (`before_draw`), the transcript of the
+//! session it shows read off the server's task (`HistoryEvent`), and each
+//! pane's sessions handed over through a restart in place.
 
 use crate::settings::Key;
 use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::Histories;
 use super::lanes::Lanes;
-use super::timeline::{self, Model};
+use super::timeline::Model;
 use super::view::HistoryView;
+use super::{Histories, Reading};
 use crate::agent::Hook;
 use crate::agent::transcript::Cursor;
 use crate::mux::keys::Action;
@@ -57,6 +58,22 @@ impl Part for Histories {
     fn pane_closed(&mut self, pane: PaneId) {
         self.forget(pane);
     }
+
+    fn hand_over(&self, handover: &mut crate::mux::upgrade::Handover) {
+        handover.history = self.handed();
+    }
+
+    fn take_up(&mut self, ctx: &mut dyn Ctx, handover: &crate::mux::upgrade::Handover) {
+        if !on() {
+            return;
+        }
+        let now = util::now_secs();
+        for (pane, handed) in &handover.history {
+            if ctx.pane(*pane).is_some() {
+                Histories::take_up(self, *pane, handed, now);
+            }
+        }
+    }
 }
 
 impl Histories {
@@ -76,8 +93,9 @@ impl Histories {
             .and_then(Value::as_str)
             .filter(|t| !t.is_empty())
             .map(PathBuf::from);
-        let fresh = hook.event == "SessionStart" && hook.source != "compact";
-        self.session(pane, session, transcript, fresh, now);
+        let start = (hook.event == "SessionStart").then_some(hook.source.as_str());
+        let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or("");
+        self.session(pane, session, transcript, start, cwd, now);
         let state = ctx.agents().state(pane);
         self.state(pane, state, now);
         // A commit shows on the screen as its call ends, which is no change
@@ -111,6 +129,7 @@ impl Histories {
         // history with it.
         let alive = &ctx.panes();
         self.records.retain(|p, _| alive.contains_key(p));
+        self.earlier.retain(|p, _| alive.contains_key(p));
         let panes: Vec<PaneId> = self.records.keys().copied().collect();
         for pane in panes {
             let agent = ctx.agents().get(pane);
@@ -127,38 +146,60 @@ impl Histories {
                 None => self.forget(pane),
             }
         }
-        for pane in Self::open_panes(ctx) {
-            self.read(ctx, pane);
+        for (pane, session) in Self::open_panes(ctx) {
+            self.read(ctx, pane, session);
         }
     }
 
-    /// The panes a client shows the history of.
-    fn open_panes(ctx: &dyn Ctx) -> Vec<PaneId> {
-        let mut panes: Vec<PaneId> = ctx
+    /// The panes a client shows the history of, with the earlier session
+    /// it shows, if one.
+    fn open_panes(ctx: &dyn Ctx) -> Vec<(PaneId, Option<usize>)> {
+        let mut panes: Vec<(PaneId, Option<usize>)> = ctx
             .clients()
             .values()
-            .filter_map(|c| c.overlays.find::<HistoryView>().map(|v| v.pane))
+            .filter_map(|c| {
+                c.overlays
+                    .find::<HistoryView>()
+                    .map(|v| (v.pane, v.session))
+            })
             .collect();
         panes.sort();
         panes.dedup();
         panes
     }
 
-    /// Reads on in a pane's transcript, off the server's task, unless a
-    /// read is under way.
-    fn read(&mut self, ctx: &mut dyn Ctx, pane: PaneId) {
-        let Some(record) = self.get_mut(pane) else {
+    /// A pane's session `which` (an earlier one's place, `None` being
+    /// the one it has): its ID, transcript and what has been read of it.
+    fn reading_mut(
+        &mut self,
+        pane: PaneId,
+        which: Option<usize>,
+    ) -> Option<(String, Option<PathBuf>, &mut Reading)> {
+        match which {
+            None => self
+                .records
+                .get_mut(&pane)
+                .map(|r| (r.session.clone(), r.transcript.clone(), &mut r.read)),
+            Some(i) => self
+                .earlier
+                .get_mut(&pane)
+                .and_then(|e| e.get_mut(i))
+                .map(|e| (e.session.clone(), e.transcript.clone(), &mut e.read)),
+        }
+    }
+
+    /// Reads on in a pane's transcript (of the earlier session `which`,
+    /// else its own), off the server's task, unless a read is under way.
+    fn read(&mut self, ctx: &mut dyn Ctx, pane: PaneId, which: Option<usize>) {
+        let Some((session, Some(file), read)) = self.reading_mut(pane, which) else {
             return;
         };
-        let Some(file) = record.transcript.clone() else {
-            return;
-        };
-        if record.reading {
+        if read.reading {
             return;
         }
-        record.reading = true;
-        let (session, offset) = (record.session.clone(), record.offset);
-        let mut lanes = record.lanes.clone();
+        read.reading = true;
+        let offset = read.offset;
+        let mut lanes = read.lanes.clone();
         let tx = ctx.queue();
         let state = paths::state_dir();
         // Read and parsed here, off the server's task: a transcript read
@@ -193,7 +234,19 @@ impl Histories {
                 session,
                 read,
             } => {
-                let Some(record) = self.get_mut(pane).filter(|r| r.session == session) else {
+                let at = self
+                    .records
+                    .get_mut(&pane)
+                    .filter(|r| r.session == session)
+                    .map(|r| &mut r.read)
+                    .or_else(|| {
+                        self.earlier
+                            .get_mut(&pane)?
+                            .iter_mut()
+                            .find(|e| e.session == session)
+                            .map(|e| &mut e.read)
+                    });
+                let Some(record) = at else {
                     return;
                 };
                 record.reading = false;
@@ -276,7 +329,7 @@ impl Histories {
         // Out of copy mode too, which would take the typing.
         ctx.leave_copy(pane);
         ctx.open(client, Box::new(HistoryView::new(tab, pane, toggles)), None);
-        self.read(ctx, pane);
+        self.read(ctx, pane, None);
     }
 
     /// Search everything's tab found in its conversation: the tab, with its
@@ -325,7 +378,7 @@ impl Histories {
             })
             .max_by_key(|(p, _, _)| Some(*p) == active)?;
         let now = util::now_secs();
-        self.session(pane, &session, transcript, false, now);
+        self.session(pane, &session, transcript, None, "", now);
         let agent = ctx.agents().get(pane);
         let state = agent.and_then(|a| a.state);
         let since = agent.map(|a| a.since).filter(|s| *s > 0 && state.is_some());
@@ -344,7 +397,7 @@ impl Histories {
         let Some(view) = c.overlays.find::<HistoryView>() else {
             return;
         };
-        let (tab, pane, shown) = (view.tab, view.pane, view.shown);
+        let (tab, pane, shown, which) = (view.tab, view.pane, view.shown, view.session);
         let session = ctx.session(&c.session);
         let place = session
             .filter(|s| s.current == tab)
@@ -354,17 +407,48 @@ impl Histories {
             return;
         };
         let now = util::now_secs();
-        let model = Model {
-            start: record.start(),
-            now,
-            states: record.states.clone(),
-            lanes: record.lanes.clone(),
-            window: record.window,
-        };
-        let screen = match shown {
-            None => Some(slot.pane.styled_lines()),
-            Some(at) => record.shot_settled(at).map(|s| s.lines.clone()),
-        };
+        let earlier = self.earlier(pane);
+        // An earlier session shows from its transcript alone: its span is
+        // its first entry to its last, with no state seen and no screen.
+        let (model, screen, label, unread) =
+            match which.and_then(|i| earlier.get(i).map(|e| (i, e))) {
+                Some((i, e)) => {
+                    let lanes = &e.read.lanes;
+                    let start = lanes.first.unwrap_or(now);
+                    let model = Model {
+                        start,
+                        now: lanes.last.unwrap_or(start).max(start) + 1,
+                        states: Vec::new(),
+                        lanes: lanes.clone(),
+                        window: e.read.window,
+                    };
+                    let label = format!(
+                        "session {} of {} · before {}",
+                        i + 1,
+                        earlier.len() + 1,
+                        e.before
+                    );
+                    let unread = e.read.offset == 0 && !e.read.reading;
+                    (model, None, Some(label), unread)
+                }
+                None => {
+                    let model = Model {
+                        start: record.start(),
+                        now,
+                        states: record.states.clone(),
+                        lanes: record.read.lanes.clone(),
+                        window: record.read.window,
+                    };
+                    let screen = match shown {
+                        None => Some(slot.pane.styled_lines()),
+                        Some(at) => record.shot_settled(at).map(|s| s.lines.clone()),
+                    };
+                    let label = (!earlier.is_empty())
+                        .then(|| format!("session {} of {}", earlier.len() + 1, earlier.len() + 1));
+                    (model, screen, label, false)
+                }
+            };
+        let sessions = earlier.len() + 1;
         let header = !ctx
             .tab(tab)
             .is_some_and(|t| t.zoomed || session.is_some_and(|s| s.headerless(t)));
@@ -374,8 +458,16 @@ impl Histories {
             view.area = Some(area);
             view.model = model;
             view.screen = screen;
+            view.sessions = sessions;
+            view.label = label;
+            view.settle();
             view.header = header;
             view.caps = caps;
+        }
+        // An earlier session switched to is read at once, not on the next
+        // tick.
+        if unread {
+            self.read(ctx, pane, which);
         }
     }
 
@@ -389,10 +481,7 @@ impl Histories {
             .filter(|v| v.tab == tab);
         match view {
             None => (false, None),
-            Some(v) => (
-                true,
-                v.shown.map(|at| timeline::viewing(at, util::now_secs())),
-            ),
+            Some(v) => (true, v.viewing(util::now_secs())),
         }
     }
 }
