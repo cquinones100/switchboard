@@ -49,13 +49,13 @@ Then follow that source's section: "Linear" for `linear`, "GitHub issues" for `g
 
 A draft is a file in your scratchpad directory from its first version: `ticket.md` for a Linear ticket, `issue.md` and `title.txt` for a GitHub issue. The file starts with the title as its first `# ` heading, a blank line, then the body; `title.txt` holds the title alone. Each revision rewrites the file whole.
 
-When `$SWITCHBOARD_PANE` is set, open it beside the pane once, as it is first written:
+When `$SWITCHBOARD_PANE` is set, show it beside the pane each time the file is written:
 
 ```
 switchboard view --beside <the file>
 ```
 
-The view follows the file, so it shows each revision as it is written, and a second call for the same file leaves it as it is. While it shows, the reply says in a line what the draft is or what changed, never the draft again. Outside Switchboard's panes, or when the command fails (no room beside the pane, which it says), show the whole draft in the reply instead, each revision in full.
+The view follows the file, so it shows each revision as it is written; a call for the file it already shows leaves it as it is, and one after you closed it opens it again. While it shows, the reply says in a line what the draft is or what changed, never the draft again. Outside Switchboard's panes, or when the command fails (no room beside the pane, which it says), show the whole draft in the reply instead, each revision in full.
 
 ## Name the tab
 
