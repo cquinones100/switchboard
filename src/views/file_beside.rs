@@ -4,8 +4,10 @@
 //! such as `/shape`'s. Claude runs it, so it takes only an empty side
 //! panel, never closing a view you may be reading there, and leaves the
 //! keys in its pane, saying so where there is no room. The view's pane is
-//! marked `@view_file` with the file it reads, so a second call for the same
-//! file leaves it be, and one for another file reads that one in its place.
+//! marked `@view_file`, a view that takes the side panel as the others do
+//! (`diff::in_place`'s view marks), with the file it reads in
+//! `@view_file_path`, so a second call for the same file leaves it be, and
+//! one for another file reads that one in its place.
 //!
 //! The view follows its file itself (`follow_file`): a thread reads the
 //! file's size and modified time twice a second and sends the pager the
@@ -21,8 +23,10 @@ use crate::mux::part::Ctx;
 use crate::mux::server::{Reply, Server};
 use crate::mux::{PaneId, TabId};
 
-/// The option marking the view's pane, holding the file it reads.
+/// The option marking the view's pane.
 pub const VIEW_FILE: &str = "@view_file";
+/// The file the view's pane reads.
+pub const VIEW_FILE_PATH: &str = "@view_file_path";
 
 /// How often the view looks at its file.
 const EVERY: Duration = Duration::from_millis(500);
@@ -33,16 +37,16 @@ fn open(ctx: &mut dyn Ctx, tab: TabId, pane: PaneId, file: &str) -> Result<(), S
     let pane = crate::views::Views::work_pane(ctx, tab, pane);
     let command = vec![crate::views::exe(), "view".into(), file.into()];
     let marked = ctx.tab(tab).and_then(|t| {
-        t.layout
-            .panes()
-            .into_iter()
-            .find(|p| ctx.pane(*p).is_some_and(|s| s.opts.contains_key(VIEW_FILE)))
+        t.layout.panes().into_iter().find(|p| {
+            ctx.pane(*p)
+                .is_some_and(|s| s.opts.get(VIEW_FILE).is_some_and(|v| v == "1"))
+        })
     });
     let view = match marked {
         Some(old)
             if ctx
                 .pane(old)
-                .and_then(|s| s.opts.get(VIEW_FILE))
+                .and_then(|s| s.opts.get(VIEW_FILE_PATH))
                 .map(String::as_str)
                 == Some(file) =>
         {
@@ -64,7 +68,8 @@ fn open(ctx: &mut dyn Ctx, tab: TabId, pane: PaneId, file: &str) -> Result<(), S
         }
     };
     if let Some(slot) = ctx.pane_mut(view) {
-        slot.opts.insert(VIEW_FILE.into(), file.into());
+        slot.opts.insert(VIEW_FILE.into(), "1".into());
+        slot.opts.insert(VIEW_FILE_PATH.into(), file.into());
     }
     ctx.focus_pane(pane);
     Ok(())
