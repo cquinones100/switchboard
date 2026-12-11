@@ -214,8 +214,14 @@ fn section_key(item: &Item) -> (Kind, String) {
     }
 }
 
+/// When a row came: a reaction's time, else its message's.
 fn when(item: &Item) -> f64 {
-    get(item, "ts").parse::<f64>().unwrap_or(0.0)
+    item.data
+        .pointer("/reaction/at")
+        .and_then(Value::as_str)
+        .unwrap_or(get(item, "ts"))
+        .parse::<f64>()
+        .unwrap_or(0.0)
 }
 
 /// The board's rows in the order it draws them: by section (Mentions,
@@ -1603,7 +1609,7 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
     }
     let facts = facts.join(" · ");
     let wide = look.cols >= NAMES_AT;
-    let when = when::ago(Some(secs(get(item, "ts"))), look.now_ms / 1000, Ago::Short);
+    let when = when::ago(Some(when(item) as i64), look.now_ms / 1000, Ago::Short);
     // The bar's column, the avatar, who started it, where and when it
     // started, when it last moved.
     let inner = w.saturating_sub(1);

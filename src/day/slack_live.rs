@@ -188,7 +188,13 @@ async fn take(
     } else if !slack_look::would_show(dirs, &who.user, event, now) {
         return None;
     }
-    let look_waits = slack_api::look_slowed(&dirs.state).unwrap_or(0);
+    // The look's own wait is for its search, which a reaction never asks,
+    // and a reaction no look brings back.
+    let look_waits = if reaction {
+        0
+    } else {
+        slack_api::look_slowed(&dirs.state).unwrap_or(0)
+    };
     if now < WAIT_UNTIL.load(Ordering::SeqCst).max(look_waits) {
         return Some(Err("Slack asked to wait".to_string()));
     }
