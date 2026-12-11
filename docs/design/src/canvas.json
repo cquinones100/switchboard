@@ -878,7 +878,7 @@
       "page": "design"
     },
     "CloseTabWorktree.dc.html": {
-      "title": "221. Closing a tab in a worktree whose work hasn't landed: the close question offers Close the tab (chosen as it opens), Close and remove the worktree, and Cancel, then lists the programs running in its panes, the worktree's path and what removing it would lose, its branch kept",
+      "title": "221. Closing a tab in a worktree whose work hasn't landed: the close question offers Close the tab (chosen as it opens), Close and remove the worktree, and Cancel, then lists the programs running in its panes, the worktree's path and what removing it would lose, its branch kept; drawn with the cursor moved down to the removal",
       "page": "design"
     },
     "CloseTabWorktreeUnchecked.dc.html": {

@@ -415,7 +415,7 @@ The relay's DM, threads and Home tab.
 
 ## Proposal: removing a worktree as its tab closes
 
-- [221. Closing a tab in a worktree whose work hasn't landed: the close question offers Close the tab (chosen as it opens), Close and remove the worktree, and Cancel, then lists the programs running in its panes, the worktree's path and what removing it would lose, its branch kept](https://cquinones100.github.io/switchboard/design/221.html)
+- [221. Closing a tab in a worktree whose work hasn't landed: the close question offers Close the tab (chosen as it opens), Close and remove the worktree, and Cancel, then lists the programs running in its panes, the worktree's path and what removing it would lose, its branch kept; drawn with the cursor moved down to the removal](https://cquinones100.github.io/switchboard/design/221.html)
 - [222. The same question when nothing would be lost but GitHub couldn't be checked for a merged PR, said under the options](https://cquinones100.github.io/switchboard/design/222.html)
 
 ## Other boards

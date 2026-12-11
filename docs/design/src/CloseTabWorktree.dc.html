@@ -115,7 +115,8 @@ const input = (x, y, w, text, placeholder, hints) => { put(x, y, '\uE0B6', '2');
 // "Ask before closing a pane" on, and mission control's "Close the tab", which asks the same) offers to remove the tab's
 // worktree too: Close the tab first and chosen as it opens, then Close and remove the worktree, then Cancel, moved with
 // ↑↓ or Tab and chosen with Enter or a click. Under the options, the programs running in its panes, then the worktree's
-// path and what removing it would lose, read before asking; the branch is kept either way.
+// path and what removing it would lose, read before asking; the branch is kept either way, so commits on no remote stay
+// on it. Drawn with the cursor moved down to the removal, which nothing chooses for you.
 // THE WORKSPACE BEHIND THE QUESTION: the sidebar of tabs at the left, the tab in front a Claude pane at its prompt.
 fill(0, 0, 30, H, '1'); vl(30, 0, H);
 T(1, 0, ['TABS', 'd', 'b']);
@@ -139,7 +140,8 @@ const ask = (lines, chosen) => {
 ask([
   [['Running: ', 'd'], ['claude', 't'], [', ', 'd'], ['cargo', 't']],
   [['Worktree: ', 'd'], ['~/code/app/.claude/worktrees/palette-preview', 't']],
-  [['Removing it loses ', 'd'], ['3 uncommitted files, 2 commits on no remote', 'y'], [' (as last fetched)', 'd']],
+  [['Removing it loses ', 'd'], ['3 uncommitted files', 'y']],
+  [['Its branch keeps ', 'd'], ['2 commits on no remote', 'y'], [' (as last fetched)', 'd']],
 ], 1);
 
 backdrop();
