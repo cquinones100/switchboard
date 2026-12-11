@@ -876,6 +876,14 @@
     "DiffCaseBoxed.dc.html": {
       "title": "220. The case set apart as a chapter is: its title a header bar with the whole change counted at the right; Problem, Example (its test at the edge's right) and Decision (Why, Instead and Watch) each in a full box; For you and the plan's figure, which draw boxes of their own, under a header bar instead, so no box holds another; a plan with no flow a numbered list in a box titled The plan; the parts a blank row apart, each drawn only when it has something in it",
       "page": "design"
+    },
+    "CloseTabWorktree.dc.html": {
+      "title": "221. Closing a tab in a worktree whose work hasn't landed: the close question offers Close the tab (chosen as it opens), Close and remove the worktree, and Cancel, then lists the programs running in its panes, the worktree's path and what removing it would lose, its branch kept",
+      "page": "design"
+    },
+    "CloseTabWorktreeUnchecked.dc.html": {
+      "title": "222. The same question when nothing would be lost but GitHub couldn't be checked for a merged PR, said under the options",
+      "page": "design"
     }
   }
 }
