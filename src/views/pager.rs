@@ -2206,6 +2206,12 @@ pub fn run_local(content: Content) -> ExitCode {
     run_with(content, None, None, false, None)
 }
 
+/// `run_local` showing each copy `updates` hands over, laid out where the
+/// old was: a file of yours followed on disk.
+pub fn run_local_with(content: Content, updates: Receiver<Content>) -> ExitCode {
+    run_with(content, Some(updates), None, false, None)
+}
+
 /// `run_following` fetching no pictures: for what strangers write, whose
 /// images would tell their server when it is read (a GitHub issue's
 /// comments, a Linear project's). People's photos are still drawn while
