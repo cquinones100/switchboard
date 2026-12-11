@@ -431,6 +431,67 @@ impl Server {
         self.mission_prepare(client);
     }
 
+    /// Mission control opened on the view `slug` (`how`) by `go_to_place`,
+    /// put back as the view was left (`Mission::take_up_left`): its filter,
+    /// then the chosen item, the pane with the keys and the pane beside's
+    /// scroll; from its first row, unfiltered, when the item is no longer
+    /// listed. What the view keeps of the client's choice through opening
+    /// is kept as for a notification's "Show it in" (`show_in_view`), so the
+    /// Slack board's first section, never shown, isn't counted seen.
+    pub(crate) fn open_mission_as_left(
+        &mut self,
+        client: ClientId,
+        how: Opening,
+        slug: &str,
+        left: &crate::mux::trail::Left,
+    ) {
+        let own = mission_view::all()
+            .iter()
+            .copied()
+            .find(|own| own.id().slug() == slug);
+        let open = self.mission_mut(client).map(|m| &*m);
+        let kept = own.and_then(|own| own.before_show_in(open));
+        self.open_mission(client, how);
+        let Some(m) = self.mission_mut(client) else {
+            return;
+        };
+        if m.picker || m.grid.is_some() {
+            return;
+        }
+        // Its own filter, or none: one another view was given stays on
+        // mission control otherwise.
+        let filter = left.filter.as_deref().map(|text| Filter::of(text, false));
+        if m.filter != filter {
+            m.filter = filter;
+            self.mission_prepare(client);
+        }
+        let Some(m) = self.mission_mut(client) else {
+            return;
+        };
+        if !m.take_up_left(left) {
+            // From its first row, rather than the row a filter put first,
+            // which the list follows once the filter goes.
+            if m.filter.take().is_some() {
+                self.mission_prepare(client);
+            }
+            let Some(m) = self.mission_mut(client) else {
+                return;
+            };
+            // Where it opens fresh (the Slack board's first section at its
+            // newest row).
+            m.cursor = 0;
+            m.at_top = true;
+            m.fresh = m.current().map(|v| v.id);
+        }
+        let Some(m) = self.mission_mut(client) else {
+            return;
+        };
+        if let Some(own) = own {
+            own.after_show_in(m, kept);
+        }
+        self.mission_prepare(client);
+    }
+
     /// Closes mission control on a client, and whatever is open over it.
     pub fn mission_close(&mut self, client: ClientId) {
         let Some(c) = self.clients.get(&client) else {
@@ -864,7 +925,20 @@ impl Server {
         if let Some(id) = was
             && views.get(m.view.wrapping_sub(1)).map(|v| &v.id) != Some(&id)
         {
+            let before = m.view;
             m.view = views.iter().position(|v| v.id == id).map_or(0, |i| i + 1);
+            // The pane with the keys and the pane beside's scroll, kept by
+            // the view's place, move with it.
+            if let Some((view, _)) = m.pane.as_mut()
+                && *view == before
+            {
+                *view = m.view;
+            }
+            if let Some((view, _, _)) = m.side.as_mut()
+                && *view == before
+            {
+                *view = m.view;
+            }
         }
         if let Some(Focus::View(at)) = m.focus
             && at > 0
@@ -1562,6 +1636,11 @@ impl Server {
                 let walked = m.nav_held.take().is_some();
                 if let Some(session) = self.clients.get(&client).map(|c| c.session.clone()) {
                     self.trail_view_is(&session, m.trail_view(), walked);
+                    // What the view has as the key comes, rather than as it
+                    // was last drawn.
+                    if let Some(s) = self.session_mut(&session) {
+                        s.trail.keep_left(&m.view_shown(), m.left_with());
+                    }
                 }
                 self.part_mut::<MissionState>().after_key =
                     Some(Box::new(move |server: &mut Server| {

@@ -1,7 +1,8 @@
 //! The places a session has visited, for M-{ and M-} to go back and forward
 //! through as a browser's buttons do, and M-Tab to go to the one before
 //! (new, no tmux version had it). A place is a tab, or a mission control
-//! view (by its name, with the tab it sat over). Every move to another
+//! view (by its name, with the tab it sat over and what it was left with,
+//! `Left`, which M-Tab, M-{ and M-} bring back). Every move to another
 //! place puts the one left on `back` and clears `forward`, however it came,
 //! unless it was in front under `agent::SEEN_DELAY` (passed through, as
 //! stepping through the tabs does); a step back or forward moves the current place to the other side
@@ -21,12 +22,34 @@ use crate::agent::SEEN_DELAY;
 #[serde(untagged)]
 pub enum Place {
     Tab(TabId),
-    /// A mission control view, by `View::slug` ("tabs" the Tabs view), and
-    /// the tab mission control was open over.
+    /// A mission control view, by `View::slug` ("tabs" the Tabs view), the
+    /// tab mission control was open over, and what it was left with (none
+    /// when unknown, as for a view walked past).
     View {
         view: String,
         over: TabId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<Left>,
     },
+}
+
+/// What a mission control view was left with, for going back to it on the
+/// trail: the chosen item by its id (and which occurrence of it, for a
+/// notification kept more than once under one id, and the CI view's failed
+/// check chosen in it), wherever it now sits, which of the
+/// view's panes had the keys, how far the pane beside was scrolled while it
+/// showed that item, and the filter's text. The Slack board's section is
+/// the chosen item's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    pub item: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    pub pane: crate::mission::Pane,
+    pub side_top: Option<usize>,
+    pub filter: Option<String>,
 }
 
 impl Place {
@@ -69,6 +92,10 @@ pub struct Trail {
     /// which mission control doesn't outlive.
     #[serde(skip)]
     pub view: Option<String>,
+    /// What the view in front has now (`Left`), kept as mission control is
+    /// drawn, so the place left carries it.
+    #[serde(skip)]
+    pub view_left: Option<Left>,
     /// The place before the current one, however it was left, for M-Tab.
     #[serde(skip)]
     pub last: Option<Place>,
@@ -168,8 +195,25 @@ impl Trail {
             Some(view) => Place::View {
                 view: view.clone(),
                 over: current,
+                left: self.view_left.clone(),
             },
             None => Place::Tab(current),
+        }
+    }
+
+    /// The session is now on `view` (none: on its tab), whose state isn't
+    /// known until mission control is drawn on it (`keep_left`).
+    pub fn set_view(&mut self, view: Option<String>) {
+        self.view = view;
+        self.view_left = None;
+    }
+
+    /// What view `view` on the screen has now: kept while the session is on
+    /// that view, for the place left to carry; none when the view shows
+    /// among several or is walked past, which leaves the place no state.
+    pub fn keep_left(&mut self, view: &str, left: Option<Left>) {
+        if self.view.as_deref() == Some(view) {
+            self.view_left = left;
         }
     }
 
@@ -298,9 +342,12 @@ impl Trail {
     }
 }
 
+/// Adds `place`, in place of the last when that is the same place, so the
+/// later visit's state wins.
 fn push(list: &mut Vec<Place>, place: Place) {
-    if !list.last().is_some_and(|p| p.same(&place)) {
-        list.push(place);
+    match list.last_mut() {
+        Some(last) if last.same(&place) => *last = place,
+        _ => list.push(place),
     }
     if list.len() > CAP {
         list.drain(..list.len() - CAP);
@@ -345,6 +392,7 @@ mod tests {
         Place::View {
             view: name.into(),
             over: TabId(1),
+            left: None,
         }
     }
 
@@ -443,6 +491,40 @@ mod tests {
         assert_eq!(t.back(B, no_prs), Some(view("reopen")));
         assert_eq!(t.back(view("reopen"), no_prs), Some(A));
         assert_eq!(t.last, Some(view("reopen")));
+    }
+
+    #[test]
+    fn a_view_visited_twice_in_a_row_is_one_place_with_the_later_state() {
+        let left = |item: &str| {
+            Some(Left {
+                item: Some(item.into()),
+                ..Left::default()
+            })
+        };
+        let mut t = Trail::default();
+        t.set_view(Some("slack".into()));
+        t.keep_left("slack", left("first"));
+        t.visited(t.here(TabId(1)));
+        // Kept only for the view the session is on.
+        t.keep_left("prs", left("other"));
+        t.set_view(Some("slack".into()));
+        assert_eq!(t.view_left, None, "a view come to has no state yet");
+        // Shown among several views, it carries none.
+        t.keep_left("slack", None);
+        assert_eq!(t.view_left, None);
+        t.keep_left("slack", left("second"));
+        t.visited(t.here(TabId(2)));
+        assert_eq!(
+            t.back,
+            vec![Place::View {
+                view: "slack".into(),
+                over: TabId(2),
+                left: left("second"),
+            }]
+        );
+        // Kept over a restart.
+        let again: Trail = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(again.back, t.back);
     }
 
     #[test]

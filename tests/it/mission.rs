@@ -2243,6 +2243,141 @@ fn c_d_scrolls_the_slack_thread_in_the_lists_place() {
     client.wait_text("my first question");
 }
 
+/// `slack_with_a_long_thread`'s server with a mention from Ada too, in a
+/// section of its own ahead of the thread's, where the view opens.
+fn slack_with_a_mention_and_a_long_thread() -> TestServer {
+    let server = slack_with_a_long_thread(60);
+    let file = server.state.join("slack.json");
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let secs = switchboard::util::now_ms() / 1000;
+    saved["items"].as_array_mut().unwrap().insert(
+        0,
+        json!({ "kind": "mention", "channel": "C2", "where": "#ops", "from": "Ada",
+            "user": "UADA", "text": "mention words", "ts": format!("{}.000100", secs - 300) }),
+    );
+    std::fs::write(&file, saved.to_string()).unwrap();
+    server
+}
+
+/// The section whose messages the Slack board shows, by the title over
+/// them, right of the sections' column.
+fn section_shown(screen: &[String]) -> Option<String> {
+    let title = screen.iter().find(|l| l.contains("@ Mentions"))?;
+    let words = title.split('│').nth(2)?;
+    words.split_whitespace().next().map(str::to_string)
+}
+
+/// The Slack view of `slack_with_a_mention_and_a_long_thread` on the
+/// thread's conversation, its thread holding the keys and scrolled; gives
+/// the replies it shows.
+fn slack_thread_scrolled(client: &mut TestClient) -> Vec<usize> {
+    open(client);
+    client.type_text("vslack\r");
+    // It opens on the section of its first row, which a thread with new
+    // replies may lead.
+    let opened = client.wait_for("a section and its thread", |s| {
+        section_shown(s).is_some() && replies_shown(s).first() == Some(&1)
+    });
+    if section_shown(&opened).as_deref() == Some("Mentions") {
+        // The sections take the keys, the thread's is chosen, then its
+        // message.
+        client.type_text("h");
+        client.type_text("j");
+        client.wait_for("the thread's conversation", |s| {
+            section_shown(s).as_deref() == Some("Threads")
+        });
+        client.type_text("l");
+    }
+    // Its thread takes the keys, its footer saying so.
+    client.type_text("\x17l");
+    client.wait_text("jk scroll");
+    client.type_text("\x04");
+    let down = client.wait_for("the thread scrolled", |s| {
+        replies_shown(s).first() > Some(&1)
+    });
+    replies_shown(&down)
+}
+
+/// The Slack view back as `slack_thread_scrolled` left it, `replies` shown:
+/// the thread's conversation chosen and its thread scrolled there.
+fn slack_as_left(client: &mut TestClient, how: &str, replies: &[usize]) {
+    client.wait_for(&format!("the Slack view as it was left, by {how}"), |s| {
+        section_shown(s).as_deref() == Some("Threads") && replies_shown(s) == replies
+    });
+}
+
+// A Slack conversation chosen, its thread given the keys and scrolled, is
+// where M-Tab, and M-{ then M-} back, return to from the tab it was left
+// for, its thread still holding the keys; opened by name, the view starts
+// at its top again.
+#[test]
+fn m_tab_back_and_forward_return_to_the_slack_view_as_it_was_left() {
+    let server = slack_with_a_mention_and_a_long_thread();
+    let mut client = server.attach(204, 40);
+    client.wait_text("$");
+    let replies = slack_thread_scrolled(&mut client);
+    common::stay();
+    client.type_text(&format!("{ALT}1"));
+    client.wait_for("mission control closed", closed);
+    common::stay();
+    client.type_text(&format!("{ALT}\t"));
+    slack_as_left(&mut client, "M-Tab", &replies);
+    // The thread still has the keys: C-d scrolls it on.
+    client.type_text("\x04");
+    let down = client.wait_for("the thread scrolled on", |s| {
+        replies_shown(s).first() > replies.first()
+    });
+    let replies = replies_shown(&down);
+    common::stay();
+    client.type_text(&format!("{ALT}1"));
+    client.wait_for("mission control closed", closed);
+    common::stay();
+    client.type_text(&format!("{ALT}{{"));
+    slack_as_left(&mut client, "M-{", &replies);
+    common::stay();
+    client.type_text(&format!("{ALT}{{"));
+    client.wait_for("mission control closed, back", closed);
+    common::stay();
+    client.type_text(&format!("{ALT}}}"));
+    slack_as_left(&mut client, "M-}", &replies);
+    common::stay();
+    client.type_text(&format!("{ALT}1"));
+    client.wait_for("mission control closed", closed);
+    common::stay();
+    // By name it opens fresh, its thread at the top.
+    server.ok(&["press", "mission-slack"]);
+    client.wait_for("the Slack view from its top", |s| {
+        section_shown(s).is_some() && replies_shown(s).first() == Some(&1)
+    });
+}
+
+// With the conversation it was left on gone, M-Tab opens the Slack view
+// on its first row.
+#[test]
+fn m_tab_opens_the_slack_view_at_its_top_once_the_conversation_left_on_is_gone() {
+    let server = slack_with_a_mention_and_a_long_thread();
+    let mut client = server.attach(204, 40);
+    client.wait_text("$");
+    slack_thread_scrolled(&mut client);
+    common::stay();
+    client.type_text(&format!("{ALT}1"));
+    client.wait_for("mission control closed", closed);
+    let file = server.state.join("slack.json");
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    saved["items"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|i| i["text"] == "mention words");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    // The view's data read again from the file, which a tick does.
+    std::thread::sleep(Duration::from_secs(2) * common::patience());
+    common::stay();
+    client.type_text(&format!("{ALT}\t"));
+    client.wait_for("the Slack view from its top", |s| {
+        section_shown(s).as_deref() == Some("Mentions") && replies_shown(s).first() == Some(&1)
+    });
+}
+
 // With UX 2.0 the Slack view lists its sections as Slack's sidebar does
 // (board 21), the chosen one's messages beside them, oldest to newest:
 // j in the sections moves to the next and shows its messages at its

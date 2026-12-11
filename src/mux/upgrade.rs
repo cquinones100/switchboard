@@ -1498,6 +1498,7 @@ mod tests {
                             Place::View {
                                 view: "reopen".into(),
                                 over: TabId(1),
+                                left: None,
                             },
                         ],
                         forward: vec![Place::Tab(TabId(5))],
