@@ -205,6 +205,7 @@ mod tests {
                 "Bash(switchboard show *)",
                 "Bash(switchboard look *)",
                 "Bash(switchboard behavior-map *)",
+                "Bash(switchboard view --beside *)",
                 "Bash(switchboard set *)",
                 "Bash(switchboard landing)",
                 "Bash(switchboard landing *)",
