@@ -534,37 +534,39 @@ pub async fn look_slack(
                 Some(me) => {
                     let kept_for_me =
                         state.get("names_of").and_then(Value::as_str) == Some(me.as_str());
-                    let tried = state
-                        .get("names_tried")
+                    let ask_after = state
+                        .get("names_after")
                         .and_then(Value::as_i64)
                         .unwrap_or(0);
-                    if !kept_for_me
-                        && now.saturating_sub(tried) >= NAMES_RETRY_MS
-                        && settings::is_on(Key::SLACK_NAME_MENTIONS)
+                    if !kept_for_me && now >= ask_after && settings::is_on(Key::SLACK_NAME_MENTIONS)
                     {
-                        // Out of reach, it is asked again on the next look;
-                        // asked to wait, after Slack's wait.
+                        // Refused, they are asked again an hour later; asked
+                        // to wait, after Slack's wait, kept here since the
+                        // look's own wait ends once its search works; out
+                        // of reach, on the next look.
                         match slack_api::own_names(&client, &me, "Slack view: your names").await {
                             Ok(Ok(names)) => {
                                 state.insert("names".into(), json!(names));
                                 state.insert("names_of".into(), json!(me));
-                                state.remove("names_tried");
+                                state.remove("names_after");
                             }
-                            Ok(Err(why)) => match slack_user::retry_after_ms(&why) {
-                                Some(wait) => slack_api::look_waits_until(
-                                    &dirs.state,
-                                    util::now_ms().saturating_add(wait),
-                                ),
-                                None => {
-                                    state.insert("names_tried".into(), json!(now));
+                            Ok(Err(why)) => {
+                                let wait = slack_user::retry_after_ms(&why);
+                                if let Some(wait) = wait {
+                                    slack_api::look_waits_until(
+                                        &dirs.state,
+                                        util::now_ms().saturating_add(wait),
+                                    );
                                 }
-                            },
+                                let wait = wait.unwrap_or(NAMES_RETRY_MS);
+                                state.insert("names_after".into(), json!(now.saturating_add(wait)));
+                            }
                             Err(_) => {}
                         }
                         // Kept now, so a look failing after it doesn't ask again.
                         let _saving = slack::saving();
                         let mut kept = util::read_json_object(&state_file);
-                        for key in ["names", "names_of", "names_tried"] {
+                        for key in ["names", "names_of", "names_after"] {
                             match state.get(key) {
                                 Some(v) => kept.insert(key.into(), v.clone()),
                                 None => kept.remove(key),
