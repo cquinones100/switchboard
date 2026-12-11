@@ -6986,6 +6986,18 @@ mod tests {
     }
 
     #[test]
+    fn c_d_pages_the_list_when_the_pane_beside_it_fits() {
+        let mut m = ci_mission();
+        side_rows(&mut m, 2..10, 0);
+        let mut steps = 0;
+        half_page(&mut m, 1, |_, _| {
+            steps += 1;
+            true
+        });
+        assert!(steps > 0, "the list took its own steps");
+    }
+
+    #[test]
     fn c_d_steps_a_focused_panel_over_the_list_whatever_pane_is_beside() {
         let key = |k: &str| Key::parse(k).unwrap();
         let mut m = settings_mission();
