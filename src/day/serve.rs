@@ -61,7 +61,7 @@ pub enum DayEvent {
     ),
     /// A kept Slack picture decoded, by its file's ID: its frames, a GIF's
     /// several.
-    SlackPicture(String, Option<Vec<slack_thread::Frame>>),
+    SlackPicture(String, Option<slack_thread::Animation>),
     /// Time for a GIF shown beside the Slack list to step to its next frame.
     SlackFrame,
     /// What the connection for Slack messages as they're posted said.
@@ -209,6 +209,8 @@ pub struct SlackExtras {
 /// for again, and how many decoded pictures are held.
 const SLACK_RETRY_MS: i64 = 2 * 60_000;
 const SLACK_PICTURES: usize = 32;
+/// The most the GIFs' decoded frames held hold together, in bytes.
+const SLACK_FRAMES_HELD: usize = 96 * 1024 * 1024;
 
 const FEED_FIRST_MS: i64 = 3_000;
 const SLACK_FIRST_MS: i64 = 11_000;
@@ -506,7 +508,7 @@ impl Day {
             }
             DayEvent::SlackPicture(id, frames) => {
                 self.slack_decoding.remove(&id);
-                let frames = slack_thread::held(frames.unwrap_or_default());
+                let frames = frames.unwrap_or_default();
                 match frames.first() {
                     None => {
                         self.slack_undrawable.insert(id.clone(), util::now_ms());
@@ -519,7 +521,19 @@ impl Day {
                 if frames.len() > 1 {
                     self.slack_animations.insert(id, frames);
                 }
-                while self.slack_picture_order.len() > SLACK_PICTURES {
+                // Past `SLACK_PICTURES`, or the GIFs' frames past
+                // `SLACK_FRAMES_HELD`, the oldest are let go.
+                let frames_held = |animations: &HashMap<String, slack_thread::Animation>| {
+                    animations
+                        .values()
+                        .flatten()
+                        .map(|(r, _)| r.image.as_raw().len())
+                        .sum::<usize>()
+                };
+                while self.slack_picture_order.len() > SLACK_PICTURES
+                    || (self.slack_picture_order.len() > 1
+                        && frames_held(&self.slack_animations) > SLACK_FRAMES_HELD)
+                {
                     if let Some(old) = self.slack_picture_order.pop_front() {
                         self.slack_pictures.remove(&old);
                         self.slack_animations.remove(&old);
@@ -1134,6 +1148,7 @@ impl Day {
             // A picture whose file has gone (kept a week) is read again.
             if !on_disk && self.slack_pictures.remove(&f.id).is_some() {
                 self.slack_picture_order.retain(|id| *id != f.id);
+                self.slack_animations.remove(&f.id);
             }
             if let Some(ready) = self.slack_pictures.get(&f.id) {
                 pictures.insert(f.id.clone(), ready.clone());
@@ -1172,9 +1187,10 @@ impl Day {
                 });
             }
         }
-        // A GIF shows the frame the clock is at, the next one timed.
+        // A GIF shows the frame the clock is at, the next one timed while
+        // the pane beside the list shows it.
         let (_, next) = slack_thread::step(&mut pictures, &self.slack_animations, util::now_ms());
-        if let Some(wait) = next {
+        if let Some(wait) = next.filter(|_| self.slack_pane.is_some()) {
             self.slack_frame_later(ctx, wait);
         }
         let unread = thread
@@ -1198,6 +1214,9 @@ impl Day {
     /// frame the clock is at, the next step timed.
     fn slack_frame(&mut self, ctx: &mut dyn Ctx) {
         self.slack_frame_pending = false;
+        if self.slack_pane.is_none() {
+            return;
+        }
         let now = util::now_ms();
         let mut next: Option<u32> = None;
         for c in ctx.clients_mut().values_mut() {

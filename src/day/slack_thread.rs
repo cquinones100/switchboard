@@ -811,8 +811,9 @@ fn prune(now: SystemTime) {
 /// A kept picture, or a kept video's first frame, decoded and shrunk to
 /// `SHOWN` pixels at most, as frames to step through: a GIF's each with
 /// how long it shows (`gif_frames`), a still picture's one; `None`
-/// while it isn't kept or can't be drawn.
-pub fn load(f: &SlackFile) -> Option<Vec<Frame>> {
+/// while it isn't kept or can't be drawn. Run off the server's task, which
+/// it spares hashing the frames too (`held`).
+pub fn load(f: &SlackFile) -> Option<Animation> {
     let path = if f.is_video() {
         kept(f)?;
         frame_file(f)?
@@ -823,13 +824,13 @@ pub fn load(f: &SlackFile) -> Option<Vec<Frame>> {
         && let Some(frames) = std::fs::read(&path).ok().and_then(|b| gif_frames(&b))
         && frames.len() > 1
     {
-        return Some(frames);
+        return Some(held(frames));
     }
     let img = crate::ui::picture::decode(&path).ok()?;
-    Some(vec![Frame {
+    Some(held(vec![Frame {
         image: shrunk(img),
         ms: 0,
-    }])
+    }]))
 }
 
 /// One frame of a picture as held for drawing, and how long it shows in
@@ -857,16 +858,34 @@ const FRAMES_HELD: usize = 24 * 1024 * 1024;
 /// The shortest a frame shows, as browsers show a GIF whose frames ask for
 /// less (or none).
 const SHORTEST_FRAME_MS: u32 = 20;
+/// The most frames a GIF is read for, and the largest canvas, in pixels,
+/// one is decoded on.
+const LONGEST_GIF: usize = 2000;
+const LARGEST_CANVAS: u64 = 4096 * 4096;
 const UNTIMED_FRAME_MS: u32 = 100;
 
 /// A GIF's frames, decoded once and shrunk to `SHOWN`, each with how long
 /// it shows; `None` when it can't be decoded.
 pub fn gif_frames(bytes: &[u8]) -> Option<Vec<Frame>> {
     use image::AnimationDecoder;
+    use image::ImageDecoder;
     let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
-    let mut frames = Vec::new();
+    // Each frame is drawn on the whole canvas before it is shrunk.
+    let (w, h) = decoder.dimensions();
+    if u64::from(w) * u64::from(h) > LARGEST_CANVAS {
+        return None;
+    }
+    let mut frames: Vec<Frame> = Vec::new();
     let mut held = 0;
-    for frame in decoder.into_frames() {
+    // Every `every`th frame is kept, the others' time added to the one
+    // kept before them; doubled, the frames kept so far halved, whenever
+    // they pass `FRAMES_HELD`, so no more is ever held.
+    let mut every = 1;
+    for (n, frame) in decoder.into_frames().enumerate() {
+        // A GIF of thousands of frames is cut short rather than held whole.
+        if n >= LONGEST_GIF {
+            break;
+        }
         let frame = frame.ok()?;
         let (num, den) = frame.delay().numer_denom_ms();
         let ms = num.checked_div(den).unwrap_or(0);
@@ -875,28 +894,28 @@ pub fn gif_frames(bytes: &[u8]) -> Option<Vec<Frame>> {
         } else {
             ms.max(SHORTEST_FRAME_MS)
         };
+        if n % every != 0
+            && let Some(last) = frames.last_mut()
+        {
+            last.ms += ms;
+            continue;
+        }
         let image = shrunk(frame.into_buffer());
         held += image.as_raw().len();
         frames.push(Frame { image, ms });
-        // A GIF of thousands of frames is cut short rather than held whole.
-        if frames.len() >= 2000 {
-            break;
+        if held > FRAMES_HELD {
+            frames = frames
+                .chunks_mut(2)
+                .map(|pair| Frame {
+                    ms: pair.iter().map(|f| f.ms).sum(),
+                    image: std::mem::take(&mut pair[0].image),
+                })
+                .collect();
+            held = frames.iter().map(|f| f.image.as_raw().len()).sum();
+            every *= 2;
         }
     }
-    if frames.is_empty() {
-        return None;
-    }
-    let every = held.div_ceil(FRAMES_HELD).max(1);
-    if every > 1 {
-        frames = frames
-            .chunks_mut(every)
-            .map(|run| Frame {
-                ms: run.iter().map(|f| f.ms).sum(),
-                image: std::mem::take(&mut run[0].image),
-            })
-            .collect();
-    }
-    Some(frames)
+    (!frames.is_empty()).then_some(frames)
 }
 
 /// A picture's frames as held for drawing, each with how long it shows.
