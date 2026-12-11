@@ -554,31 +554,42 @@ pub fn draw_timeline(
     let mut keys = vec![("h/l", "move in time"), ("[ ]", "turns")];
     keys.extend_from_slice(more);
     keys.push(("Esc", back));
-    // Each key drawn on its own, so a click on it does what it does.
-    let mut hits = Vec::new();
-    let mut end = area.x + 1;
-    for (i, pair) in keys.iter().enumerate() {
-        let from = end + if i > 0 { 2 } else { 0 };
-        let room = area.right().saturating_sub(from);
-        let to = put(frame, from, keys_y, room, kit::hints(&[*pair], theme));
-        if to > from {
-            hits.push((Rect::new(from, keys_y, to - from, 1), pair.0.to_string()));
-        }
-        end = to;
-    }
-    if let Some(words) = viewing_here {
-        let x = area
-            .right()
-            .saturating_sub(draw::width(&words) as u16 + CLOSE_ROOM);
-        if x > end + 1 {
+    // Which session and moment are shown, where no header says it, at the
+    // row's right end: it comes before the keys, which stop short of it.
+    let words = viewing_here.map(|w| {
+        let most = usize::from(area.width.saturating_sub(CLOSE_ROOM + 2));
+        text::cut(&w, most)
+    });
+    let limit = match &words {
+        Some(w) => {
+            let x = area
+                .right()
+                .saturating_sub(draw::width(w) as u16 + CLOSE_ROOM);
             put(
                 frame,
                 x,
                 keys_y,
-                area.width,
-                vec![Span::styled(words, Tone::Needs.bold(theme))],
+                area.right().saturating_sub(x),
+                vec![Span::styled(w.clone(), Tone::Needs.bold(theme))],
             );
+            x.saturating_sub(1)
         }
+        None => area.right(),
+    };
+    // Each key drawn on its own, so a click on it does what it does, while
+    // it fits.
+    let mut hits = Vec::new();
+    let mut end = area.x + 1;
+    for (i, pair) in keys.iter().enumerate() {
+        let from = end + if i > 0 { 2 } else { 0 };
+        let spans = kit::hints(&[*pair], theme);
+        let width: usize = spans.iter().map(|s| draw::width(&s.content)).sum();
+        if from + width as u16 > limit {
+            break;
+        }
+        let to = put(frame, from, keys_y, limit - from, spans);
+        hits.push((Rect::new(from, keys_y, to - from, 1), pair.0.to_string()));
+        end = to;
     }
     (Rect::new(plot.x, area.y, cols, area.height), hits)
 }

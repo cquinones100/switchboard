@@ -428,8 +428,12 @@ impl HistoryView {
 /// A line with the search's words in it lit.
 fn highlighted(line: &str, style: Style, find: &str, look: &Look) -> Vec<Span<'static>> {
     let lower = line.to_lowercase();
-    // Lowercasing that changes a length leaves the offsets unsure: unlit.
-    if find.is_empty() || lower.len() != line.len() {
+    // Lowercasing that changes a character's length leaves the offsets
+    // unsure: unlit.
+    let same = line
+        .chars()
+        .all(|c| c.to_lowercase().map(char::len_utf8).sum::<usize>() == c.len_utf8());
+    if find.is_empty() || !same {
         return vec![Span::styled(line.to_string(), style)];
     }
     let mut out = Vec::new();
@@ -867,6 +871,32 @@ mod tests {
         let mut frame = Frame::new(112, 20);
         v.draw_frame(&mut frame, &look);
         assert!(text(&frame, 0).contains("couldn't be read"));
+    }
+
+    #[test]
+    fn a_line_whose_lowercase_moves_its_characters_is_left_unlit() {
+        let look = Look::default();
+        let spans = highlighted("İé ẞ", Style::new(), "é", &look);
+        assert_eq!(spans.len(), 1);
+        let spans = highlighted("a Gadget b", Style::new(), "gadget", &look);
+        assert_eq!(spans[1].content, "Gadget");
+    }
+
+    #[test]
+    fn headerless_it_says_the_session_and_moment_before_the_keys() {
+        let mut v = view();
+        v.sessions = 3;
+        v.session = Some(0);
+        v.label = Some("session 1 of 3 · before /wt".into());
+        v.shown = Some(1500);
+        let mut frame = Frame::new(100, 30);
+        v.draw_frame(&mut frame, &Look::default());
+        let keys = text(&frame, 29);
+        assert!(
+            keys.contains("session 1 of 3 · before /wt · viewing"),
+            "{keys}"
+        );
+        assert!(keys.starts_with(" h/l move in time"), "{keys}");
     }
 
     #[test]
