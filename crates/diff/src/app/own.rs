@@ -87,7 +87,14 @@ pub(super) enum Choice {
     /// An answer to the standalone diff's question before it looks for
     /// habits (question.rs).
     Habits(super::question::Said),
+    /// What M-c pastes into the tab's Claude, pasted from a menu.
+    Claude,
+    /// The text a drag or `v` selected, copied (the selection's menu).
+    CopySelected,
 }
+
+/// The menus' option that does what M-c does.
+pub(super) const PASTE: &str = "Paste into Claude's prompt";
 
 /// The diff's menu, and what each of its options does.
 pub(super) struct Open {
@@ -649,6 +656,7 @@ impl App {
             choices.push(Choice::CopyPath);
             options.push(MenuOption::new("Copy path:line"));
         }
+        self.claude_option(&mut choices, &mut options);
         // Listed with no story too, where copying says why there is none,
         // since the palette's copy of the story takes this option by its
         // words.
@@ -706,7 +714,69 @@ impl App {
             MenuOption::new("Show it in Diff"),
             MenuOption::new("Copy its place (path:line)"),
         ]);
-        let mut menu = Menu::new(&title, options);
+        self.claude_option(&mut choices, &mut options);
+        self.open_titled(&title, near, choices, options);
+    }
+
+    /// The menu of a line of a side of the Diff view, Enter's and a right
+    /// click's, titled with its place: its test gone to, its place or a
+    /// link to it copied, and what M-c pastes. With no line under the
+    /// cursor, the view's menu.
+    pub(super) fn open_side_menu(&mut self, near: Option<(u16, u16)>) {
+        let new_side = self.focus == Focus::New;
+        let (Some(line), Some(entry)) = (self.line_under(new_side), self.current().cloned()) else {
+            return self.open_menu(near);
+        };
+        self.pending = None;
+        self.selection = None;
+        self.count = None;
+        let path = if new_side { &entry.path } else { entry.old() };
+        let title = format!("{path}:{line}");
+        let mut choices = Vec::new();
+        let mut options = Vec::new();
+        self.test_to = self.test_here();
+        if self.test_to.is_some() {
+            choices.push(Choice::GoTest);
+            options.push(MenuOption::new("Go to its test"));
+        }
+        choices.extend([Choice::CopyPath, Choice::CopyLink]);
+        options.extend([
+            MenuOption::new("Copy its place (path:line)"),
+            MenuOption::new("Copy a link on GitHub"),
+        ]);
+        self.claude_option(&mut choices, &mut options);
+        self.open_titled(&title, near, choices, options);
+    }
+
+    /// A right click on what a drag or `v` selected: copying it, and what
+    /// M-c pastes for its lines. The selection stays while the menu is up.
+    pub(super) fn open_selection_menu(&mut self, near: Option<(u16, u16)>) {
+        self.pending = None;
+        self.count = None;
+        let mut choices = vec![Choice::CopySelected];
+        let mut options = vec![MenuOption::new("Copy")];
+        self.claude_option(&mut choices, &mut options);
+        self.open_titled("Selection", near, choices, options);
+    }
+
+    /// Paste into Claude's prompt, with M-c beside it, while the diff runs
+    /// in the workspace, which has the tab's Claude.
+    fn claude_option(&self, choices: &mut Vec<Choice>, options: &mut Vec<MenuOption>) {
+        if self.opts.server {
+            choices.push(Choice::Claude);
+            options.push(MenuOption::new(PASTE).aside("M-c"));
+        }
+    }
+
+    /// A menu of `choices` titled `title`, beside a click or in the middle.
+    fn open_titled(
+        &mut self,
+        title: &str,
+        near: Option<(u16, u16)>,
+        choices: Vec<Choice>,
+        options: Vec<MenuOption>,
+    ) {
+        let mut menu = Menu::new(title, options);
         if let Some(at) = near {
             menu.open_near(at);
         }
@@ -836,6 +906,8 @@ impl App {
             Some(Choice::CopyStory) => self.copy_story(),
             Some(Choice::Commit(step)) => self.step_commits(step),
             Some(Choice::Habits(said)) => self.answer_habits(said),
+            Some(Choice::Claude) => self.paste_into_claude(),
+            Some(Choice::CopySelected) => self.copy_selected(),
             Some(Choice::Nothing) | None => {}
         }
         Act::Redraw

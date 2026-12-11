@@ -111,6 +111,8 @@ mod own;
 mod page;
 mod palette;
 mod question;
+#[cfg(test)]
+mod reader_tests;
 mod reading;
 mod schema;
 mod select;
@@ -850,8 +852,8 @@ impl App {
             switching: None,
             chapter_landed: None,
             habit: "",
-            vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
-            story_vim: switchboard_vim::Editor::reader(switchboard_vim::Text::default()),
+            vim: vim::reader(),
+            story_vim: vim::reader(),
             prompt: None,
             sources: None,
             asked: None,
@@ -2290,7 +2292,7 @@ impl App {
         // What the mouse selected: Esc clears it, y copies it again, any
         // other key ends it, but a pane resize key, which lets it go itself
         // when the list's width changes.
-        if self.selection.is_some() && self.resize_step(&key).is_none() {
+        if self.selection.is_some() && self.menu.is_none() && self.resize_step(&key).is_none() {
             match key.code {
                 KeyCode::Esc => {
                     self.selection = None;
@@ -2381,8 +2383,8 @@ impl App {
             self.message = None;
             self.filtering = false;
             self.close_menu();
-            self.vim = switchboard_vim::Editor::reader(switchboard_vim::Text::default());
-            self.story_vim = switchboard_vim::Editor::reader(switchboard_vim::Text::default());
+            self.vim = vim::reader();
+            self.story_vim = vim::reader();
             return Act::Redraw;
         }
         // Vim's search line has every other key while it is open, Ctrl-C
@@ -2611,7 +2613,9 @@ impl App {
             }
             KeyCode::Char('e') if ctrl => self.scroll_diff(count, true),
             KeyCode::Char('y') if ctrl => self.scroll_diff(count, false),
-            KeyCode::Enter => self.open_fold(),
+            // Enter on a fold opens it; on a line, its menu.
+            KeyCode::Enter if self.on_fold() => self.open_fold(),
+            KeyCode::Enter => self.open_side_menu(None),
             KeyCode::Left => {
                 self.focus = match self.focus {
                     Focus::New if self.side_widths().0 > 0 => Focus::Old,
@@ -2632,8 +2636,12 @@ impl App {
             {
                 return self.page_from_list(&key);
             }
-            // The rest is the shared Vim's, on a side of the file.
+            // The rest is the shared Vim's, on a side of the file: a
+            // reader's keys alone, any other doing nothing.
             _ if !list && let Some(key) = Key::of_crossterm(&key) => {
+                if !vim::reader_takes(&key) {
+                    return Act::Same;
+                }
                 return self.vim_keys(&[key], counted.then_some(count));
             }
             _ => return Act::Same,
@@ -2664,7 +2672,11 @@ impl App {
             }
             ('g', 'd') if self.focus != Focus::List => self.go_to_name(true),
             ('g', 'r') if self.focus != Focus::List => self.go_to_name(false),
-            ('z', 'o' | 'a' | 'v') => self.open_fold(),
+            ('z', 'o' | 'v') => self.open_fold(),
+            ('z', 'a') if !self.close_fold() => self.open_fold(),
+            ('z', 'c') => {
+                self.close_fold();
+            }
             ('z', 'R') => self.all_folds(true),
             ('z', 'M') => self.all_folds(false),
             ('w', dir @ ('h' | 'j' | 'k' | 'l')) => self.window_move(dir),
@@ -3128,6 +3140,57 @@ impl App {
             s.opened.insert(first);
         }
         self.lines.clear();
+    }
+
+    /// zc, and za off a fold: the fold the cursor's line was opened from
+    /// closed again, the cursor on it; false when the line is in none.
+    fn close_fold(&mut self) -> bool {
+        let cur = self.cur;
+        let Some(Line::Pair { row, .. }) = self.screen_lines().get(cur).cloned() else {
+            return false;
+        };
+        let Some(path) = self.current().map(Entry::key) else {
+            return false;
+        };
+        let Some(s) = self.files.get_mut(&path) else {
+            return false;
+        };
+        if s.alone.is_some() {
+            return false;
+        }
+        // With every fold open, each of the others stays open.
+        if s.all_open {
+            s.all_open = false;
+            s.opened = sides::items(&s.rows, &HashSet::new(), false)
+                .into_iter()
+                .filter_map(|item| match item {
+                    Item::Fold { first, .. } => Some(first),
+                    Item::Row(_) => None,
+                })
+                .collect();
+        }
+        let holds = |first: usize, opened: &HashSet<usize>| {
+            let mut others = opened.clone();
+            others.remove(&first);
+            sides::items(&s.rows, &others, false).into_iter().any(|item| {
+                matches!(item, Item::Fold { first: f, count } if f == first && (f..f + count).contains(&row))
+            })
+        };
+        let Some(first) = s.opened.iter().copied().find(|f| holds(*f, &s.opened)) else {
+            self.lines.clear();
+            return false;
+        };
+        s.opened.remove(&first);
+        self.lines.clear();
+        if let Some(at) = self
+            .screen_lines()
+            .iter()
+            .position(|l| matches!(l, Line::Fold { first: f, .. } if *f == first))
+        {
+            self.cur = at;
+        }
+        self.keep_cursor();
+        true
     }
 
     fn all_folds(&mut self, open: bool) {
@@ -4064,18 +4127,22 @@ impl App {
                 }
                 return Act::Redraw;
             }
-            // A right click opens the diff's menu beside it, as `m` does.
+            // A right click opens the menu of what is under it, beside it.
             MouseEventKind::Down(MouseButton::Right) => {
+                let map_told = self.mode != Mode::Diff
+                    && !self.has_story_view()
+                    && self.telling == Telling::Waiting;
                 let shown = self.failed.is_none()
                     && self.nothing.is_none()
                     && self.loading.is_none()
+                    && !map_told
                     && !(self.cover.is_some() && self.telling == Telling::Waiting);
                 if !shown {
                     return Act::Same;
                 }
                 self.message = None;
                 self.filtering = false;
-                self.open_menu(Some((x, y)));
+                self.right_click(x, y);
                 return Act::Redraw;
             }
             _ => return Act::Same,
@@ -4197,62 +4264,162 @@ impl App {
                 self.filtering = true;
                 return Act::Redraw;
             }
-            let rows = self.list_rows();
-            let at = self.list_top + (y - pinned) as usize;
-            let file = rows.get(at..).and_then(|rest| {
-                rest.iter().find_map(|r| match r {
-                    ListRow::File(k) => Some(*k),
-                    _ => None,
-                })
-            });
-            if let Some(k) = file {
+            if let Some(k) = self.list_file_at(y) {
                 self.moved = true;
                 self.show_at(k);
             }
             return Act::Redraw;
         }
-        let area = self.diff_area();
-        let body = area.y + self.head_height() as u16;
-        if y >= body && y < area.bottom() {
-            // While the files read as one scroll, the file clicked in is
-            // shown; a click on a rule or a bar between them does nothing.
-            if !self.order.is_empty() {
-                self.fix_view();
-                let row = (y - body) as usize;
-                let (k, t) = self.stream_ahead(self.view, self.top, row);
-                if self.rows_from_view(k, t) != Some(row) || t >= self.lines_of(k).len() {
-                    return Act::Redraw;
-                }
-                self.adrift = false;
-                if k != self.at {
-                    self.cross_to(k, t);
-                }
-                self.cur = t;
-            }
-            let (ow, _) = self.side_widths();
-            self.focus = if ow > 0 && x < area.x + ow {
-                Focus::Old
-            } else {
-                self.main_side()
-            };
-            let side_x = if self.focus == Focus::Old {
-                area.x
-            } else {
-                area.x + if ow > 0 { ow + 1 } else { 0 }
-            };
-            let (ow, nw) = self.side_widths();
-            let side_w = if self.focus == Focus::Old { ow } else { nw };
-            let gutter = self
-                .current()
-                .and_then(|e| self.files.get(&e.key()))
-                .map_or(0, |s| s.gutter(side_w as usize));
-            self.col = (x.saturating_sub(side_x) as usize).saturating_sub(gutter);
-            let cur = self.cur;
-            if matches!(self.screen_lines().get(cur), Some(Line::Fold { .. })) {
-                self.open_fold();
-            }
+        if self.click_diff_line(x, y) && self.on_fold() {
+            self.open_fold();
         }
         Act::Redraw
+    }
+
+    /// The file of the list a click on row `y` shows: the one on it, or
+    /// the next one under it.
+    fn list_file_at(&mut self, y: u16) -> Option<usize> {
+        let pinned = self.list_pinned();
+        let at = self.list_top + y.checked_sub(pinned)? as usize;
+        let rows = self.list_rows();
+        rows.get(at..)?.iter().find_map(|r| match r {
+            ListRow::File(k) => Some(*k),
+            _ => None,
+        })
+    }
+
+    /// The file and screen line of the diff on row `y`, while the files
+    /// read as one scroll; none on a rule or a bar between them.
+    fn diff_line_at(&mut self, y: u16) -> Option<(usize, usize)> {
+        let area = self.diff_area();
+        let body = area.y + self.head_height() as u16;
+        if y < body || y >= area.bottom() || self.order.is_empty() {
+            return None;
+        }
+        self.fix_view();
+        let row = (y - body) as usize;
+        let (k, t) = self.stream_ahead(self.view, self.top, row);
+        let on_a_line = self.rows_from_view(k, t) == Some(row) && t < self.lines_of(k).len();
+        on_a_line.then_some((k, t))
+    }
+
+    /// A click in the diff's body: the cursor on the line clicked, in the
+    /// file it is of, and the side clicked takes the keys. False off the
+    /// body, and on a rule or a bar between two files, which does nothing.
+    fn click_diff_line(&mut self, x: u16, y: u16) -> bool {
+        let area = self.diff_area();
+        let body = area.y + self.head_height() as u16;
+        if y < body || y >= area.bottom() {
+            return false;
+        }
+        // While the files read as one scroll, the file clicked in is
+        // shown; a click on a rule or a bar between them does nothing.
+        if !self.order.is_empty() {
+            let Some((k, t)) = self.diff_line_at(y) else {
+                return false;
+            };
+            self.adrift = false;
+            if k != self.at {
+                self.cross_to(k, t);
+            }
+            self.cur = t;
+        }
+        let (ow, _) = self.side_widths();
+        self.focus = if ow > 0 && x < area.x + ow {
+            Focus::Old
+        } else {
+            self.main_side()
+        };
+        let side_x = if self.focus == Focus::Old {
+            area.x
+        } else {
+            area.x + if ow > 0 { ow + 1 } else { 0 }
+        };
+        let (ow, nw) = self.side_widths();
+        let side_w = if self.focus == Focus::Old { ow } else { nw };
+        let gutter = self
+            .current()
+            .and_then(|e| self.files.get(&e.key()))
+            .map_or(0, |s| s.gutter(side_w as usize));
+        self.col = (x.saturating_sub(side_x) as usize).saturating_sub(gutter);
+        true
+    }
+
+    /// A right click: the menu of what it lands on, beside it. On what a
+    /// drag or `v` selected, copying it and pasting it into Claude's
+    /// prompt; on a line of the column or a side, that line's menu, as
+    /// Enter opens it; on an entry of the outline or a file of the list,
+    /// chosen, the view's menu with what it holds for it (its test);
+    /// elsewhere the view's menu.
+    fn right_click(&mut self, x: u16, y: u16) {
+        self.switching = None;
+        if self.on_selection(x, y) {
+            return self.open_selection_menu(Some((x, y)));
+        }
+        self.selection = None;
+        self.visual = None;
+        self.list_visual = None;
+        self.reader.visual = None;
+        let near = Some((x, y));
+        if self.on_story() {
+            let column = self.column_rect();
+            match self.hit_at(x, y) {
+                Some(reading::Hit::Item(i)) => {
+                    self.focus = Focus::List;
+                    if i != self.reader.item {
+                        self.choose_item(i);
+                    }
+                }
+                _ if x > self.list_cols() && y >= column.y && y < column.bottom() => {
+                    self.focus = Focus::New;
+                    self.click_reading_row((y - column.y) as usize, x);
+                    self.read_if_reading();
+                    return self.line_menu(near);
+                }
+                _ => {}
+            }
+            self.read_if_reading();
+            return self.open_menu(near);
+        }
+        if x < self.list_cols() && y < self.diff_area().bottom() {
+            if let Some(k) = self.list_file_at(y) {
+                self.focus = Focus::List;
+                self.moved = true;
+                self.show_at(k);
+            }
+            return self.open_menu(near);
+        }
+        if self.click_diff_line(x, y) && self.focus != Focus::List {
+            return self.line_menu(near);
+        }
+        self.open_menu(near)
+    }
+
+    /// Enter's menu of the line under the cursor in the column or a side;
+    /// the view's menu on a line that has none (a habit's place opens, a
+    /// fold opens with Enter).
+    fn line_menu(&mut self, near: Option<(u16, u16)>) {
+        if self.on_story() {
+            match self.row_at_cur().map(|r| r.does) {
+                Some(target @ (reading::Does::File { .. } | reading::Does::Change { .. })) => {
+                    self.reader.target = Some(target);
+                    self.open_line_menu(near);
+                }
+                _ => self.open_menu(near),
+            }
+            return;
+        }
+        let cur = self.cur;
+        match self.screen_lines().get(cur) {
+            Some(Line::Pair { .. }) => self.open_side_menu(near),
+            _ => self.open_menu(near),
+        }
+    }
+
+    /// Whether the cursor is on a fold of a side.
+    fn on_fold(&mut self) -> bool {
+        let cur = self.cur;
+        matches!(self.screen_lines().get(cur), Some(Line::Fold { .. }))
     }
 
     /// What easy mode's `i`th button does, as the row is drawn.
@@ -4790,7 +4957,7 @@ mod tests {
     }
 
     /// The first line holding `text`.
-    fn line_with(lines: &[String], text: &str) -> usize {
+    pub(super) fn line_with(lines: &[String], text: &str) -> usize {
         lines
             .iter()
             .position(|l| l.contains(text))
@@ -4825,7 +4992,7 @@ mod tests {
     }
 
     #[test]
-    fn a_files_side_moves_by_the_shared_vim_and_changes_nothing() {
+    fn a_files_side_moves_by_a_readers_vim_and_a_key_that_edits_does_nothing() {
         let mut app = app();
         press(&mut app, "l");
         assert_ne!(app.focus, Focus::List);
@@ -4834,11 +5001,11 @@ mod tests {
         let text = app.side_text(app.focus == Focus::New);
         press(&mut app, "w");
         assert!(app.col > 0, "w goes to the next word: {text:?}");
+        let at = (app.cur, app.col);
         press(&mut app, "x");
-        assert_eq!(
-            app.message.as_ref().map(|(m, _)| m.as_str()),
-            Some(switchboard_vim::editor::READ_ONLY)
-        );
+        assert_eq!(app.message, None);
+        assert_eq!((app.cur, app.col), at);
+        assert_eq!(app.side_text(app.focus == Focus::New), text);
         press(&mut app, "G");
         assert_eq!(app.cur, text.len() - 1);
     }
@@ -5553,7 +5720,7 @@ mod tests {
         press(&mut app, "l");
         assert!(
             screen(&mut app)[23].contains(
-                "/ search  ^] definition  gr uses  ^o back  esc the list  S-F10 menu  F1 keys"
+                "/ search  ↵ menu  ^] definition  gr uses  ^o back  esc the list  m view actions  F1 keys"
             ),
             "{:?}",
             screen(&mut app)[23]
@@ -6539,7 +6706,7 @@ mod tests {
             .collect()
     }
 
-    fn special(app: &mut App, code: KeyCode) {
+    pub(super) fn special(app: &mut App, code: KeyCode) {
         app.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
@@ -6767,7 +6934,7 @@ mod tests {
         assert_eq!(groups[0].0, "M-d's diff");
     }
 
-    fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) -> Act {
+    pub(super) fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) -> Act {
         app.mouse(MouseEvent {
             kind,
             column: x,
@@ -6776,12 +6943,12 @@ mod tests {
         })
     }
 
-    const DOWN: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
-    const DRAG: MouseEventKind = MouseEventKind::Drag(MouseButton::Left);
-    const UP: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
+    pub(super) const DOWN: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+    pub(super) const DRAG: MouseEventKind = MouseEventKind::Drag(MouseButton::Left);
+    pub(super) const UP: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
 
     /// Where `text` is on the screen: its column and row.
-    fn place_of(shown: &[String], text: &str) -> (u16, u16) {
+    pub(super) fn place_of(shown: &[String], text: &str) -> (u16, u16) {
         let y = line_with(shown, text);
         let before = &shown[y][..shown[y].find(text).unwrap()];
         (before.chars().count() as u16, y as u16)
@@ -6789,7 +6956,7 @@ mod tests {
 
     /// What was last put on the clipboard, read back from the escape sent
     /// for it (OSC 52), which is taken.
-    fn clipboard(app: &mut App) -> String {
+    pub(super) fn clipboard(app: &mut App) -> String {
         let sent = String::from_utf8(std::mem::take(&mut app.out)).unwrap();
         let Some(at) = sent.rfind("\x1b]52;c;") else {
             return String::new();

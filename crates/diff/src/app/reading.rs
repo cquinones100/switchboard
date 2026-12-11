@@ -1121,7 +1121,7 @@ impl App {
     }
 
     /// The outline's entry `i` chosen: the column shows where it is.
-    fn choose_item(&mut self, i: usize) {
+    pub(super) fn choose_item(&mut self, i: usize) {
         let items = self.items();
         let Some(item) = items.get(i).copied() else {
             return;
@@ -2235,7 +2235,7 @@ impl App {
     }
 
     /// The column's lines selected with `v`, their text copied.
-    fn copy_reading(&mut self) {
+    pub(super) fn copy_reading(&mut self) {
         let Some(from) = self.reader.visual.take() else {
             return;
         };
@@ -2353,8 +2353,12 @@ impl App {
                 return Some(self.story_vim_keys(&[super::ch('g'), super::ch('g')], None));
             }
             KeyCode::End if !outline => return Some(self.story_vim_keys(&[super::ch('G')], None)),
-            // The rest of the column's keys are the shared Vim's.
+            // The rest of the column's keys are the shared Vim's, a
+            // reader's alone, any other doing nothing.
             _ if !outline && let Some(k) = Key::of_crossterm(&key) => {
+                if !super::vim::reader_takes(&k) {
+                    return Some(Act::Same);
+                }
                 return Some(self.story_vim_keys(&[k], counted.then_some(count as usize)));
             }
             _ if let Some(by) = super::nav(&key).and_then(|m| m.along(count)) => {
@@ -2488,17 +2492,21 @@ impl App {
     /// A click on the column's row `row` from its top, at screen column
     /// `x`: the cursor there.
     pub(super) fn click_reading_row(&mut self, row: usize, x: u16) {
+        self.reader.cur = self.column_row(row);
+        self.reader.col = usize::from(x.saturating_sub(self.column_rect().x + 1));
+        self.follow();
+    }
+
+    /// The column's line on its `row`th screen row: a pinned row is the
+    /// row it shows, not the one under it.
+    pub(super) fn column_row(&mut self, row: usize) -> usize {
         let top = self.reader.top;
         let rows = self.column(self.column_cols());
-        // A pinned row is the row it shows, not the one under it.
-        let at = stuck(rows, top)
+        stuck(rows, top)
             .get(row)
             .copied()
             .unwrap_or(top + row)
-            .min(rows.len().saturating_sub(1));
-        self.reader.cur = at;
-        self.reader.col = usize::from(x.saturating_sub(self.column_rect().x + 1));
-        self.follow();
+            .min(rows.len().saturating_sub(1))
     }
 
     /// The mouse let go where it was pressed, with nothing selected.
