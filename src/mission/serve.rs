@@ -431,11 +431,27 @@ impl Server {
         self.mission_prepare(client);
     }
 
-    /// Mission control, just opened on a view by `go_to_place`, put back as
-    /// the view was left (`Mission::take_up_left`): its filter, then the
-    /// chosen item, the pane with the keys and the pane beside's scroll.
-    /// Opened fresh, its filter let go, when the item is no longer listed.
-    pub(crate) fn mission_take_up(&mut self, client: ClientId, left: &crate::mux::trail::Left) {
+    /// Mission control opened on the view `slug` (`how`) by `go_to_place`,
+    /// put back as the view was left (`Mission::take_up_left`): its filter,
+    /// then the chosen item, the pane with the keys and the pane beside's
+    /// scroll; from its first row, unfiltered, when the item is no longer
+    /// listed. What the view keeps of the client's choice through opening
+    /// is kept as for a notification's "Show it in" (`show_in_view`), so the
+    /// Slack board's first section, never shown, isn't counted seen.
+    pub(crate) fn open_mission_as_left(
+        &mut self,
+        client: ClientId,
+        how: Opening,
+        slug: &str,
+        left: &crate::mux::trail::Left,
+    ) {
+        let own = mission_view::all()
+            .iter()
+            .copied()
+            .find(|own| own.id().slug() == slug);
+        let open = self.mission_mut(client).map(|m| &*m);
+        let kept = own.and_then(|own| own.before_show_in(open));
+        self.open_mission(client, how);
         let Some(m) = self.mission_mut(client) else {
             return;
         };
@@ -444,7 +460,6 @@ impl Server {
         }
         // Its own filter, or none: one another view was given stays on
         // mission control otherwise.
-        let filtered = left.filter.is_some();
         let filter = left.filter.as_deref().map(|text| Filter::of(text, false));
         if m.filter != filter {
             m.filter = filter;
@@ -453,15 +468,25 @@ impl Server {
         let Some(m) = self.mission_mut(client) else {
             return;
         };
-        if m.take_up_left(left) {
-            self.mission_prepare(client);
-        } else if filtered {
-            // From its first row, rather than the row the filter put first.
-            m.filter = None;
+        if !m.take_up_left(left) {
+            // From its first row, rather than the row a filter put first,
+            // which the list follows once the filter goes.
+            if m.filter.take().is_some() {
+                self.mission_prepare(client);
+            }
+            let Some(m) = self.mission_mut(client) else {
+                return;
+            };
             m.cursor = 0;
             m.at_top = true;
-            self.mission_prepare(client);
         }
+        let Some(m) = self.mission_mut(client) else {
+            return;
+        };
+        if let Some(own) = own {
+            own.after_show_in(m, kept);
+        }
+        self.mission_prepare(client);
     }
 
     /// Closes mission control on a client, and whatever is open over it.

@@ -2312,12 +2312,12 @@ impl Server {
                 let how = if view == crate::mission::grid::TABS {
                     crate::mission::Opening::Tabs
                 } else {
-                    crate::mission::Opening::View(view)
+                    crate::mission::Opening::View(view.clone())
                 };
-                self.open_mission(client, how);
                 // Back where it was left, rather than fresh as by name.
-                if let Some(left) = left {
-                    self.mission_take_up(client, &left);
+                match left {
+                    Some(left) => self.open_mission_as_left(client, how, &view, &left),
+                    None => self.open_mission(client, how),
                 }
             }
         }
