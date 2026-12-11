@@ -961,7 +961,15 @@ mod tests {
             .find(|&i| text[i].trim_start().starts_with("Slack "))
             .unwrap_or_else(|| panic!("{}", text.join("\n")));
         // Slack is in front, named whole over its options, its switch first.
-        assert!(text[slack].contains("13"), "{}", text[slack]);
+        let options = crate::settings::schema()
+            .iter()
+            .filter(|s| s.category == "Mission control: Slack")
+            .count();
+        assert!(
+            text[slack].contains(&format!(" {options} ")),
+            "{options}: {}",
+            text[slack]
+        );
         assert!(text[0].contains("Mission control: Slack"), "{}", text[0]);
         let shown = text.join("\n");
         let place = |words: &str| {
