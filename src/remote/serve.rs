@@ -677,4 +677,27 @@ Which size should it open at?
         assert_eq!(v["shown"], 1);
         assert_ne!(v["id"], plain["id"], "the step shown is part of its id");
     }
+
+    #[test]
+    fn submits_step_carries_each_answer_and_none_for_one_unanswered() {
+        let screen = "\
+  Ask  Colors ✔   Size   Submit
+
+  Colors:  Blue
+  Size:    Not answered
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel";
+        let v = prompt_json(&screen::options_in(screen).unwrap());
+        assert_eq!(v["shown"], 2, "Submit's step");
+        assert_eq!(
+            v["review"],
+            json!([
+                {"question": "Colors", "answer": "Blue", "step": 0},
+                {"question": "Size", "answer": null, "step": 1},
+            ])
+        );
+    }
 }

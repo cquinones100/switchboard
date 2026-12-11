@@ -1,0 +1,13 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Layout
+
+  Which layout should the settings page use?
+  ❯ 1. Sidebar
+       Sections listed down the left
+    2. Top bar
+       Sections as tabs across the top
+    3. Single page
+       Everything on one long page
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

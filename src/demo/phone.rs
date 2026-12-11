@@ -526,9 +526,9 @@ pub fn theme_prompt(shown: usize, answers: [Option<u64>; 2]) -> Value {
             .iter()
             .zip(answers)
             .enumerate()
-            .filter_map(|(i, ((_, question, labels), a))| {
-                let label = labels.get(usize::try_from(a? - 1).ok()?)?;
-                Some(json!({"question": question, "answer": label, "step": i}))
+            .map(|(i, ((_, question, labels), a))| {
+                let label = a.and_then(|a| labels.get(usize::try_from(a - 1).ok()?));
+                json!({"question": question, "answer": label, "step": i})
             })
             .collect();
         return json!({

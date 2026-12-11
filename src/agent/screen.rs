@@ -30,17 +30,29 @@ static OPTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s+(.*\S)\s*$").expect("a regex"));
 static CHECKBOX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\[([ ✔✓xX])\]\s+(.*)$").expect("a regex"));
+/// The row under a question of several answers that moves on: Submit, or,
+/// in Claude Code 2.1.341 before a later question, Next.
 static SUBMIT_ROW: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?:❯\s*)?Submit$").expect("a regex"));
+    LazyLock::new(|| Regex::new(r"^\s*(?:❯\s*)?(?:Submit|Next)$").expect("a regex"));
 static RULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\s\x{2500}-\x{257F}—-]+$").expect("a regex"));
 static QUESTION_TABS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[☐☒]").expect("a regex"));
+/// Claude Code 2.1.341's line of a question's name, `Ask · Colors`, or of
+/// several, `Ask  Colors ✔   Size   Submit`, each answered one with ✔
+/// after it.
+static ASK_NAMES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*Ask(?: · |\s{2,})(\S.*)$").expect("a regex"));
+/// A line of Claude Code 2.1.341's review on Submit's step: a question's
+/// name, a colon, and its answer, or `Not answered`.
+static REVIEW_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\s*)(\S[^:]*):\s{2,}(\S.*)$").expect("a regex"));
 /// Claude Code's footer under a prompt or a dialog it draws, a line of
 /// its own made of its hints set apart by `·` (each a key, then "to" and
-/// what it does), the first one of these,
-/// which a numbered list in Claude's own reply never has.
+/// what it does in a word or a few: `← to go back`), the first one of
+/// these, in either case (2.1.341 writes them in lower case), which a
+/// numbered list in Claude's own reply never has.
 static FOOTER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(?:Enter to select|Enter to confirm|Esc to cancel|↑/↓ to navigate)(?:\s+·\s+[^\s·.]+(?:\s[^\s·.]+){0,2}\sto\s\w+)*$")
+    Regex::new(r"^\s*(?i:Enter to select|Enter to confirm|Esc to cancel|↑/↓ to navigate)(?:\s+·\s+[^\s·.]+(?:\s[^\s·.]+){0,2}\sto\s\w+(?:\s\w+){0,2})*$")
         .expect("a regex")
 });
 /// The title of an MCP server's input prompt (an elicitation).
@@ -117,8 +129,9 @@ pub struct Prompt {
     pub arrows: bool,
 }
 
-/// One step of a prompt of several questions: a question's name, as the
-/// line of names shows it, and whether it is answered (☒), or Submit.
+/// One step of a prompt's questions: a question's name, as the line of
+/// names shows it, and whether it is answered (☒, or 2.1.341's ✔ after
+/// it), or Submit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionStep {
     pub name: String,
@@ -126,12 +139,12 @@ pub struct QuestionStep {
     pub submit: bool,
 }
 
-/// One answer on Submit's step: the question, the answer given, and the
-/// step it was given on.
+/// One question on Submit's step: the question, the answer given, `None`
+/// for one left unanswered, and its step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reviewed {
     pub question: String,
-    pub answer: String,
+    pub answer: Option<String>,
     pub step: Option<usize>,
 }
 
@@ -155,18 +168,42 @@ impl StepTo {
     }
 }
 
-/// The steps on the line of a prompt's questions' names (`← ☐ Colors  ☒
-/// Size  ✔ Submit →`): each name, ☒ answered, and Submit last. Only a line
-/// ending in Submit has steps, and only with two questions or more, since
-/// a prompt of one question shows its name alone.
+/// Whether a line is the line of a prompt's questions' names: 2.1.335's
+/// marks (`← ☐ Colors  ✔ Submit →`) or 2.1.341's `Ask` line.
+fn names_line(line: &str) -> bool {
+    QUESTION_TABS.is_match(line) || ASK_NAMES.is_match(line.trim_end())
+}
+
+/// The steps on the line of a prompt's questions' names. Claude Code
+/// 2.1.335 marks each name, ☐ or ☒ answered, Submit ✔ last (`← ☐ Colors
+/// ☒ Size  ✔ Submit →`), with one question or more; 2.1.341 draws
+/// `Ask`, then the names set apart by spaces, each answered one with ✔
+/// after it, Submit last (`Ask  Colors ✔   Size   Submit`), or, for one
+/// question, `Ask · Colors`, read as that question and Submit, since a
+/// question of several answers ends on a Submit step there too. Only a
+/// line ending in Submit has steps.
 fn steps_in(line: &str) -> Vec<QuestionStep> {
+    let steps = match ASK_NAMES.captures(line.trim_end()) {
+        Some(m) if !QUESTION_TABS.is_match(line) => ask_steps(&m[1]),
+        _ => marked_steps(line),
+    };
+    let questions = steps.iter().filter(|s| !s.submit).count();
+    let ends_in_submit = steps.last().is_some_and(|s| s.submit) && questions == steps.len() - 1;
+    if ends_in_submit && questions >= 1 {
+        steps
+    } else {
+        Vec::new()
+    }
+}
+
+/// 2.1.335's line of names, each after its mark.
+fn marked_steps(line: &str) -> Vec<QuestionStep> {
     const MARKS: [char; 3] = ['☐', '☒', '✔'];
     let chars: Vec<char> = line.chars().collect();
     let at: Vec<usize> = (0..chars.len())
         .filter(|&i| MARKS.contains(&chars[i]))
         .collect();
-    let steps: Vec<QuestionStep> = at
-        .iter()
+    at.iter()
         .enumerate()
         .map(|(k, &i)| {
             let end = at.get(k + 1).copied().unwrap_or(chars.len());
@@ -178,43 +215,81 @@ fn steps_in(line: &str) -> Vec<QuestionStep> {
                 name,
             }
         })
-        .collect();
-    let questions = steps.iter().filter(|s| !s.submit).count();
-    let ends_in_submit = steps.last().is_some_and(|s| s.submit) && questions == steps.len() - 1;
-    if ends_in_submit && questions >= 2 {
-        steps
-    } else {
-        Vec::new()
-    }
+        .collect()
 }
 
-/// Claude Code's review of the answers on Submit's step: under "Review
-/// your answers", each question, then `→` and its answer, a line set in
-/// past the arrow more of the answer. Each is matched to the answered
-/// steps in order, which are the questions it lists.
-fn review_in(lines: &[&str], steps: &[QuestionStep]) -> Vec<Reviewed> {
-    let Some(title) = lines.iter().position(|l| l.trim() == "Review your answers") else {
-        return Vec::new();
+/// 2.1.341's line of names, past its `Ask`.
+fn ask_steps(names: &str) -> Vec<QuestionStep> {
+    let step = |cell: &str| {
+        let cell = cell.trim();
+        let name = cell.trim_end_matches('✔').trim_end();
+        QuestionStep {
+            name: name.to_string(),
+            answered: name.len() < cell.len(),
+            submit: false,
+        }
     };
+    static GAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s{2,}").expect("a regex"));
+    let mut steps: Vec<QuestionStep> = GAP.split(names.trim()).map(step).collect();
+    let several = steps.len() > 1;
+    match steps.last_mut() {
+        Some(last) if several && last.name == "Submit" && !last.answered => {
+            last.submit = true;
+        }
+        _ if !several => steps.push(QuestionStep {
+            name: "Submit".into(),
+            answered: false,
+            submit: true,
+        }),
+        _ => {}
+    }
+    steps
+}
+
+/// Claude Code's review of the answers on Submit's step, one for each of
+/// the questions in `steps`, in their order. 2.1.335 lists under "Review
+/// your answers" each answered question, then `→` and its answer, a line
+/// set in past the arrow more of the answer, matched to the answered
+/// steps in order, an unanswered step getting no answer. 2.1.341 lists
+/// every question by its name, `Colors:  Blue`, `Not answered` for one
+/// left unanswered, a line set in past the name more of the answer.
+fn review_in(lines: &[&str], steps: &[QuestionStep]) -> Vec<Reviewed> {
+    let mut out = match lines.iter().position(|l| l.trim() == "Review your answers") {
+        Some(title) => arrow_review(&lines[title + 1..], steps),
+        None => named_review(lines, steps),
+    };
+    out.sort_by_key(|r| r.step.unwrap_or(usize::MAX));
+    out
+}
+
+/// 2.1.335's review, past its title.
+fn arrow_review(lines: &[&str], steps: &[QuestionStep]) -> Vec<Reviewed> {
     let indent = |l: &str| l.chars().take_while(|c| c.is_whitespace()).count();
     let mut out: Vec<Reviewed> = Vec::new();
     let mut question: Vec<&str> = Vec::new();
     let mut arrow_at: Option<usize> = None;
-    for l in &lines[title + 1..] {
+    for l in lines {
         let t = l.trim();
         if let Some(answer) = t.strip_prefix('→') {
             arrow_at = Some(indent(l));
             out.push(Reviewed {
                 question: question.join(" "),
-                answer: answer.trim().to_string(),
+                answer: Some(answer.trim().to_string()),
                 step: None,
             });
             question.clear();
-        } else if let (Some(at), true, Some(last)) = (arrow_at, question.is_empty(), out.last_mut())
+        } else if let (
+            Some(at),
+            true,
+            Some(Reviewed {
+                answer: Some(answer),
+                ..
+            }),
+        ) = (arrow_at, question.is_empty(), out.last_mut())
             && indent(l) > at
         {
-            last.answer.push(' ');
-            last.answer.push_str(t);
+            answer.push(' ');
+            answer.push_str(t);
         } else if t.starts_with('⚠') || t == "Some questions are unanswered" {
             continue;
         } else {
@@ -222,25 +297,66 @@ fn review_in(lines: &[&str], steps: &[QuestionStep]) -> Vec<Reviewed> {
             question.push(t.trim_start_matches(['●', '•', '·', '-']).trim());
         }
     }
-    let answered: Vec<usize> = (0..steps.len()).filter(|&i| steps[i].answered).collect();
+    let answered: Vec<usize> = (0..steps.len())
+        .filter(|&i| steps[i].answered && !steps[i].submit)
+        .collect();
     if answered.len() == out.len() {
         for (r, &step) in out.iter_mut().zip(&answered) {
             r.step = Some(step);
+        }
+        let unanswered = (0..steps.len()).filter(|&i| !steps[i].answered && !steps[i].submit);
+        out.extend(unanswered.map(|i| Reviewed {
+            question: steps[i].name.clone(),
+            answer: None,
+            step: Some(i),
+        }));
+    }
+    out
+}
+
+/// 2.1.341's review: a line a question.
+fn named_review(lines: &[&str], steps: &[QuestionStep]) -> Vec<Reviewed> {
+    let indent = |l: &str| l.chars().take_while(|c| c.is_whitespace()).count();
+    let mut out: Vec<Reviewed> = Vec::new();
+    let mut name_at: Option<usize> = None;
+    for l in lines {
+        if let Some(m) = REVIEW_LINE.captures(l) {
+            let name = m[2].trim().to_string();
+            let answer = m[3].trim();
+            name_at = Some(m[1].len());
+            out.push(Reviewed {
+                step: steps.iter().position(|s| !s.submit && s.name == name),
+                question: name,
+                answer: (answer != "Not answered").then(|| answer.to_string()),
+            });
+        } else if let (
+            Some(at),
+            Some(Reviewed {
+                answer: Some(answer),
+                ..
+            }),
+        ) = (name_at, out.last_mut())
+            && indent(l) > at
+        {
+            answer.push(' ');
+            answer.push_str(l.trim());
+        } else {
+            name_at = None;
         }
     }
     out
 }
 
 /// Which step the line of names shows, given the screen's rows as drawn:
-/// Claude Code draws the one shown on a background of its own, which the
-/// text loses. The last row with the names is read.
+/// Claude Code draws the one shown on a background of its own, or reversed,
+/// which the text loses. The last row with the names is read.
 pub fn read_shown(found: &mut Prompt, rows: &[Vec<Span<'_>>]) {
     if found.steps.is_empty() {
         return;
     }
     let Some(row) = rows.iter().rev().find(|r| {
         let text: String = r.iter().map(|s| s.content.as_ref()).collect();
-        QUESTION_TABS.is_match(&text) && !steps_in(&text).is_empty()
+        names_line(&text) && !steps_in(&text).is_empty()
     }) else {
         return;
     };
@@ -250,7 +366,11 @@ pub fn read_shown(found: &mut Prompt, rows: &[Vec<Span<'_>>]) {
         let on = span
             .style
             .bg
-            .is_some_and(|bg| bg != ratatui::style::Color::Reset);
+            .is_some_and(|bg| bg != ratatui::style::Color::Reset)
+            || span
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::REVERSED);
         match (on, joined, lit.last_mut()) {
             (true, true, Some(last)) => last.push_str(&span.content),
             (true, _, _) => lit.push(span.content.to_string()),
@@ -258,12 +378,21 @@ pub fn read_shown(found: &mut Prompt, rows: &[Vec<Span<'_>>]) {
         }
         joined = on;
     }
-    found.shown = lit.iter().find_map(|text| {
-        let name = text.trim().trim_start_matches(['☐', '☒', '✔']).trim();
+    // Where no cell is lit (2.1.341's line of one question), what the text
+    // told stays.
+    let read = lit.iter().find_map(|text| {
+        let name = text
+            .trim()
+            .trim_start_matches(['☐', '☒', '✔'])
+            .trim_end_matches('✔')
+            .trim();
         (!name.is_empty())
             .then(|| found.steps.iter().position(|s| s.name == name))
             .flatten()
     });
+    if read.is_some() {
+        found.shown = read;
+    }
 }
 
 /// What stepping takes in a prompt of several questions: ← back, → forward,
@@ -316,13 +445,16 @@ pub fn step_presses(found: &Prompt, to: &StepTo) -> Result<(Vec<Press>, String),
 /// lines between them, and the few lines above it as the question.
 ///
 /// A question Claude asks with AskUserQuestion has more to it. Its options
-/// end with "Type something", for an answer of your own, and a rule sets
-/// "Chat about this" apart below; that last option above the rule is
-/// `free`, found by its place. With several questions they come one at a
-/// time, under a line of their names marked ☐ or ☒, read as `steps`, with
-/// Submit's step reviewing the answers (`review`). A question that takes
-/// several answers (`multi`) shows each option as [ ] or [✔], and a Submit
-/// row after the options moves on. One whose options carry a preview draws
+/// end with "Type something", for an answer of your own, `free`: in
+/// Claude Code 2.1.335 a rule sets "Chat about this" apart below, and the
+/// last option above the rule is free; 2.1.341 draws neither, and its last
+/// option, "Type something else", is. With several questions they come one
+/// at a time, under a line of their names (2.1.335's marked ☐ or ☒,
+/// 2.1.341's after `Ask`), read as `steps`, with Submit's step reviewing
+/// the answers (`review`). A question that takes several answers
+/// (`multi`) shows each option as [ ] or [✔], and a Submit (or Next) row
+/// after the options moves on. The screens each version drew are kept in
+/// `screens/claude-code-<version>/`, and every one is read in its tests. One whose options carry a preview draws
 /// it in a box to their right (`preview`), its edge on the options' rows.
 ///
 /// A screen scrolled back (`scrolled_back`) shows none: the numbered lines
@@ -330,7 +462,9 @@ pub fn step_presses(found: &Prompt, to: &StepTo) -> Result<(Vec<Press>, String),
 /// prompt Claude waits on is out of sight below. A numbered list is a
 /// prompt only with Claude Code's footer (`FOOTER`) under it, or the
 /// bottom of the box it is drawn in, so a list in Claude's reply above a
-/// prompt that can't be read is never taken for one.
+/// prompt that can't be read is never taken for one. The one exception is
+/// 2.1.335's Submit step, drawn with no footer: Submit answers and Cancel
+/// under a line of names, as the screen's last lines.
 ///
 /// An MCP server's input prompt (`elicitation_in`) has no numbers: its
 /// Accept and Decline are read as options 1 and 2, chosen with the arrows.
@@ -427,7 +561,11 @@ pub fn options_in(text: &str) -> Option<Prompt> {
                 .collect(),
             None => lines[o.line + 1..]
                 .iter()
-                .take_while(|l| indent(l) > number_at(lines[o.line]) && !FOOTER.is_match(l))
+                .take_while(|l| {
+                    indent(l) > number_at(lines[o.line])
+                        && !FOOTER.is_match(l)
+                        && !SUBMIT_ROW.is_match(l)
+                })
                 .copied()
                 .collect(),
         })
@@ -459,7 +597,17 @@ pub fn options_in(text: &str) -> Option<Prompt> {
             .filter(|l| !l.trim_start().starts_with(['╰', '└']))
             .any(|l| RULE.is_match(l) || l.trim_start().starts_with('❯'))
     });
-    let footed = foot.is_some() && !answered;
+    // The line of names is the nearest above the options, back to the
+    // prompt's rule, however many answers Submit's review lists.
+    let names_at = (0..first)
+        .rev()
+        .take_while(|&i| !RULE.is_match(lines[i]))
+        .find(|&i| names_line(lines[i]));
+    // Submit's step, whose options are these two; 2.1.335 draws no footer
+    // under it, so there it is read only as the screen's last lines.
+    let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    let reviewing = names_at.is_some() && labels == ["Submit answers", "Cancel"];
+    let footed = (foot.is_some() && !answered) || (reviewing && last + 1 == lines.len());
     // An MCP server's input prompt below the list, one asking for typed
     // fields since it wasn't read, is what waits, and the list is older;
     // one above it, with no footer, rule or box's top between, holds the
@@ -482,8 +630,17 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         .collect();
     let preview = beside.is_some_and(|at| options.iter().any(|o| edge_at(raw[kept[o.line]], at)));
     let rule = (first + 1..last).find(|&i| RULE.is_match(lines[i]));
-    let submit = (first + 1..last).find(|&i| SUBMIT_ROW.is_match(lines[i]));
-    let free = rule.and_then(|r| options.iter().rfind(|o| o.line < r).map(|o| o.n));
+    let submit = (first + 1..foot.unwrap_or(lines.len())).find(|&i| SUBMIT_ROW.is_match(lines[i]));
+    // 2.1.335 sets "Chat about this" apart with a rule below the free
+    // option; 2.1.341 draws neither, and its last option is the free one,
+    // "Type something else".
+    let free = match rule {
+        Some(r) => options.iter().rfind(|o| o.line < r).map(|o| o.n),
+        None => options
+            .last()
+            .filter(|o| o.label.starts_with("Type something"))
+            .map(|o| o.n),
+    };
     let multi = options.iter().any(|o| o.checked.is_some());
     let cursor = match submit {
         Some(s) if lines[s].contains('❯') => Some(Cursor::Submit),
@@ -497,27 +654,40 @@ pub fn options_in(text: &str) -> Option<Prompt> {
     // every line back to them.
     let named = lines[first.saturating_sub(13)..first]
         .iter()
-        .any(|l| QUESTION_TABS.is_match(l));
-    // The line of names is the nearest above the options, back to the
-    // prompt's rule, however many answers Submit's review lists.
-    let names_at = (0..first)
-        .rev()
-        .take_while(|&i| !RULE.is_match(lines[i]))
-        .find(|&i| QUESTION_TABS.is_match(lines[i]));
-    let steps = names_at.map(|i| steps_in(lines[i])).unwrap_or_default();
+        .any(|l| names_line(l));
+    let mut steps = names_at.map(|i| steps_in(lines[i])).unwrap_or_default();
+    // One question that takes one answer is answered as it is chosen, with
+    // no Submit step, and 2.1.341's one question of several answers moves
+    // on from its Submit row (to a Submit step only with nothing ticked),
+    // never by ←/→: its `Ask · <name>` line has steps only on that step.
+    let ask_line = names_at.is_some_and(|i| !QUESTION_TABS.is_match(lines[i]));
+    if steps.len() == 2 && !reviewing && (!multi || ask_line) {
+        steps.clear();
+    }
     let review = match names_at {
-        Some(i) if !steps.is_empty() => review_in(&lines[i + 1..first], &steps),
+        Some(i) if reviewing && !steps.is_empty() => review_in(&lines[i + 1..first], &steps),
         _ => Vec::new(),
+    };
+    // 2.1.341 marks no answer on one question's line: its review does.
+    for r in &review {
+        if let (Some(at), Some(_)) = (r.step, &r.answer) {
+            steps[at].answered = true;
+        }
+    }
+    // Which step is shown, where the text tells: Submit's, by its options,
+    // and with one question, the question's otherwise. With several, the
+    // line's cells tell (`read_shown`).
+    let shown = match steps.len() {
+        0 => None,
+        _ if reviewing => Some(steps.len() - 1),
+        2 => Some(0),
+        _ => None,
     };
     let most = if named { 12 } else { 3 };
     let mut above: Vec<&str> = Vec::new();
     for i in (0..first).rev() {
         let l = lines[i];
-        if above.len() >= most
-            || RULE.is_match(l)
-            || QUESTION_TABS.is_match(l)
-            || OPTION.is_match(l)
-        {
+        if above.len() >= most || RULE.is_match(l) || names_line(l) || OPTION.is_match(l) {
             break;
         }
         above.insert(0, l.trim());
@@ -540,7 +710,7 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         cursor: free.and(cursor),
         more,
         steps,
-        shown: None,
+        shown,
         review,
         arrows: false,
     })
@@ -715,7 +885,8 @@ pub enum Press {
     Text(String),
     /// Text pasted (bracketed, when the program asks for it).
     Paste(String),
-    /// A pause for a paste to land before what follows.
+    /// A pause for what was sent (a paste, an option ticked) to land before
+    /// what follows.
     Settle,
 }
 
@@ -766,9 +937,16 @@ pub fn presses(found: &Prompt, answer: &Answer) -> Vec<Press> {
             vec![Press::Text(o.n.to_string()), Press::Settle, enter]
         }
         Answer::Choose(o) => vec![Press::Text(o.n.to_string())],
+        // Numbers written together reach Claude Code as one input, which it
+        // takes as no number and ticks nothing, so each lands before the
+        // next.
         Answer::Toggle(options) => options
             .iter()
-            .map(|o| Press::Text(o.n.to_string()))
+            .enumerate()
+            .flat_map(|(i, o)| {
+                let gap = (i > 0).then_some(Press::Settle);
+                gap.into_iter().chain([Press::Text(o.n.to_string())])
+            })
             .collect(),
     }
 }
@@ -1035,6 +1213,10 @@ pub fn dialog_in(text: &str) -> Option<Dialog> {
         cursor: (cursor_line - start) as u32 + 1,
     })
 }
+
+#[cfg(test)]
+#[path = "screens/tests.rs"]
+mod screens;
 
 #[cfg(test)]
 mod tests {
@@ -1339,12 +1521,12 @@ Review your answers
             vec![
                 Reviewed {
                     question: "Which colors should the picker offer first?".into(),
-                    answer: "Cool".into(),
+                    answer: Some("Cool".into()),
                     step: Some(0),
                 },
                 Reviewed {
                     question: "Which size should it open at?".into(),
-                    answer: "Roomy, with the sidebar open".into(),
+                    answer: Some("Roomy, with the sidebar open".into()),
                     step: Some(1),
                 },
             ]
