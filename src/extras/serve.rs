@@ -335,7 +335,12 @@ impl Extras {
             .map(|(k, _)| *k)
             .collect();
         keys.sort_by_key(Key::notation);
-        if let (Some(key), Some(pane)) = (keys.first().copied(), ctx.current_pane(client)) {
+        // Never to a pane whose picture shown full size has the keys,
+        // which keeps every key from the program under it.
+        let pane = ctx
+            .current_pane(client)
+            .filter(|p| !Self::picture_has_keys(ctx, client, *p));
+        if let (Some(key), Some(pane)) = (keys.first().copied(), pane) {
             self.key_to_pane(ctx, pane, key);
         }
     }

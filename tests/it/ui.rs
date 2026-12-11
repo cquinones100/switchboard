@@ -491,10 +491,24 @@ fn a_picture_shown_full_size_stays_over_its_pane_while_another_pane_has_the_keys
             .contains("echo reached")
     });
     client.wait_text("diagram.png  Esc back");
-    // Esc there is Claude's pane's, never the picture's.
+    // Esc there is Claude's pane's, never the picture's: once the
+    // typing after it has reached Claude's pane, the picture is still up.
     client.type_text("\x1b");
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    client.wait_text("diagram.png  Esc back");
+    // Apart, so the two never read as one Alt key.
+    std::thread::sleep(std::time::Duration::from_millis(100) * common::patience());
+    // The shell reads the Esc as Meta on the next key, the space.
+    client.type_text(" after-esc");
+    client.wait_for("the typing after Esc in Claude's pane", |_| {
+        server
+            .ok(&["capture-pane", "-t", &claude])
+            .contains("after-esc")
+    });
+    let screen = client.screen();
+    assert!(
+        screen.iter().any(|l| l.contains("diagram.png  Esc back")),
+        "the picture stayed up:\n{}",
+        screen.join("\n")
+    );
 
     // A click on the picture gives its pane the keys back, and Esc closes
     // it, the view under it as it was.
