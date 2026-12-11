@@ -48,6 +48,10 @@ enum Spare {
 /// Why pictures can't go beside a tab no client shows.
 const NO_TAB: &str = "no workspace on screen shows the tab";
 
+/// Why pictures can't go beside a tab whose pane leaves no room.
+const NO_SIDE_PANEL: &str =
+    "the tab has no side panel (a split side by side, or a pane too wide to leave room beside it)";
+
 mod looks;
 
 /// What `switchboard look` does with a file, by its name's ending.
@@ -673,9 +677,9 @@ impl Server {
                 // Ones behind another tab or mission control keep them,
                 // hidden until the tab is in front again; ones M-g brings
                 // back say so instead of opening outside.
-                if matches!(self.look_spare(client, tab), Spare::Gone(_)) {
+                if let Spare::Gone(why) = self.look_spare(client, tab) {
                     if brought_back {
-                        return self.say(Some(client), looks::NO_ROOM);
+                        return self.say(Some(client), &looks::not_here(why));
                     }
                     let files = shown.into_iter().map(|s| s.file).collect();
                     open_outside(files, self.tx.clone(), Some(client), true);
@@ -888,9 +892,7 @@ impl Server {
         let Some(room) = crate::mux::beside::spare_of(spread, pane)
             .filter(|r| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT)
         else {
-            return Spare::Gone(
-                "the tab has no side panel (a split side by side, or a pane too wide to leave room beside it)",
-            );
+            return Spare::Gone(NO_SIDE_PANEL);
         };
         let covered = c.overlays.layers.iter().any(|l| l.overlay.covers_screen());
         if s.current != tab || covered || t.zoomed {

@@ -11,8 +11,17 @@ use super::*;
 const NONE_KEPT: &str = "No pictures shown in this tab yet.";
 
 /// What M-g says with no spare columns beside the tab's pane.
-pub(super) const NO_ROOM: &str =
+const NO_ROOM: &str =
     "No room beside the pane for its pictures: make it narrower or close the split.";
+
+/// What M-g says when the pictures can't go beside the pane: `NO_ROOM`
+/// where the pane leaves none, else `look_spare`'s own reason.
+pub(super) fn not_here(why: &str) -> String {
+    if why == NO_SIDE_PANEL {
+        return NO_ROOM.to_string();
+    }
+    format!("Can't show this tab's pictures: {why}.")
+}
 
 impl Server {
     /// M-g, "Show this tab's pictures and move into them" (UX 2.0 boards
@@ -74,8 +83,8 @@ impl Server {
         if kept.is_empty() {
             return self.say(Some(client), NONE_KEPT);
         }
-        if matches!(self.look_spare(client, tab), Spare::Gone(_)) {
-            return self.say(Some(client), NO_ROOM);
+        if let Spare::Gone(why) = self.look_spare(client, tab) {
+            return self.say(Some(client), &not_here(why));
         }
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
