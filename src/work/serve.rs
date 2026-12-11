@@ -161,41 +161,67 @@ fn recent_session_dirs() -> Vec<PathBuf> {
     found.into_iter().map(|(_, d)| d).collect()
 }
 
-/// The repositories M-W offers, as their main clones, and `wt` outside one:
-/// `here`'s first, as for every key that makes a worktree, those whose
-/// `tickets` in repos.json is `linear` first when `linear_first`, for a
-/// Linear ticket taken before its repository. Files alone, no process.
-pub fn repositories(here: &Path, linear_first: bool) -> Vec<PathBuf> {
-    let mut repos = offered_from(here, &[], Wanted::Repo);
+/// The repositories `wt` offers outside one, as their main clones, as M-W
+/// lists them: the tab's first (`offered`'s `tab`, the directories of the
+/// tab's panes), those whose `tickets` in repos.json is `linear` first when
+/// `linear_first`, for a Linear ticket taken before its repository. Files
+/// alone, no process.
+pub fn repositories(here: &Path, tab: &[PathBuf], linear_first: bool) -> Vec<PathBuf> {
+    let mut repos = offered_from(here, tab, &[], Wanted::Repo);
     if linear_first {
-        // Stable, so each group keeps the list's order.
-        repos.sort_by_key(|r| tickets::kept_known(r) != Some(Kept::In(Source::LINEAR)));
+        linear_ahead(&mut repos);
     }
     repos
 }
 
-/// The directory list for a key pressed in `here`.
-fn offered_from(here: &Path, panes: &[PathBuf], wanted: Wanted) -> Vec<PathBuf> {
+/// The repositories whose `tickets` is `linear` ahead of the rest, each
+/// group in the list's order, for a Linear ticket taken before its
+/// repository.
+fn linear_ahead(repos: &mut [PathBuf]) {
+    ahead(repos, |r| {
+        tickets::kept_known(r) == Some(Kept::In(Source::LINEAR))
+    });
+}
+
+/// The repositories `first` says yes to ahead of the rest; stable, so each
+/// group keeps the list's order.
+fn ahead(repos: &mut [PathBuf], first: impl Fn(&Path) -> bool) {
+    repos.sort_by_key(|r| !first(r));
+}
+
+/// The directory list for a key pressed in `here`, in a tab whose panes
+/// are in `tab`.
+fn offered_from(here: &Path, tab: &[PathBuf], panes: &[PathBuf], wanted: Wanted) -> Vec<PathBuf> {
     let recent = recent::dirs();
-    offered(here, panes, &recent, &recent_session_dirs(), wanted)
+    offered(here, tab, panes, &recent, &recent_session_dirs(), wanted)
 }
 
 /// pick-dir.zsh's list, each once: the directories picked before
 /// (`recent`, src/work/recent.rs), the most recent first, then
 /// pick-dir.zsh's order (the one you are in, every tab's, the sessions',
 /// home), every one put through the same checks. With nothing picked yet,
-/// the one you are in leads, so Enter alone takes it.
+/// the one you are in leads, so Enter alone takes it. Where the one you are
+/// in is no repository, the tab's repository leads ahead of them all: the
+/// main clone of the first of `tab` (the directories of the tab's panes,
+/// its Claude's first) in one, so `wt` and M-W from a shell in `~` beside
+/// the tab's Claude offer the tab's repository rather than the last picked.
 fn offered(
     here: &Path,
+    tab: &[PathBuf],
     panes: &[PathBuf],
     recent: &[PathBuf],
     sessions: &[PathBuf],
     wanted: Wanted,
 ) -> Vec<PathBuf> {
     let home = paths::home();
-    let candidates = recent
-        .iter()
-        .cloned()
+    let tab_repo = if tab.is_empty() || main_clone(here).is_some() {
+        None
+    } else {
+        tab.iter().find_map(|d| main_clone(d))
+    };
+    let candidates = tab_repo
+        .into_iter()
+        .chain(recent.iter().cloned())
         .chain(std::iter::once(here.to_path_buf()))
         .chain(panes.iter().cloned())
         .chain(sessions.iter().cloned())
@@ -393,6 +419,12 @@ impl StartWork {
             .and_then(|p| ctx.pane_own_dir(p))
             .unwrap_or_else(paths::home);
         let panes = self.pane_dirs(ctx);
+        // M-W offers the tab's repository first from a pane outside one, as
+        // `wt` alone does there.
+        let tab = match pane.and_then(|p| ctx.pane_tab(p)) {
+            Some(tab) if matches!(action, Action::WorkOnTickets) => ctx.tab_dirs(tab),
+            _ => Vec::new(),
+        };
         let wanted = match action {
             Action::NewClaudeTab | Action::ContinueShaping => Wanted::Any,
             _ => Wanted::Repo,
@@ -404,7 +436,7 @@ impl StartWork {
         ctx.off_task(
             client,
             move || Found {
-                dirs: offered_from(&here, &panes, wanted),
+                dirs: offered_from(&here, &tab, &panes, wanted),
                 here,
                 clipboard: if clipboard {
                     platform::paste()
@@ -549,7 +581,7 @@ impl StartWork {
         ctx.off_task(
             client,
             move || Found {
-                dirs: offered_from(&here, &panes, Wanted::Any),
+                dirs: offered_from(&here, &[], &panes, Wanted::Any),
                 here,
                 clipboard: String::new(),
             },
@@ -759,10 +791,7 @@ impl StartWork {
                 }
             };
             let mut found = found;
-            // Stable, so each group keeps the list's order.
-            found
-                .dirs
-                .sort_by_key(|d| tickets::kept_known(d) != Some(Kept::In(Source::LINEAR)));
+            linear_ahead(&mut found.dirs);
             server.with(|this: &mut crate::work::serve::StartWork, ctx| {
                 this.ask_dir(
                     ctx,
@@ -1523,7 +1552,14 @@ impl StartWork {
                 let note_repo = last.as_deref().and_then(main_clone);
                 recent.splice(0..0, last);
                 let found = Found {
-                    dirs: offered(&here, &panes, &recent, &recent_session_dirs(), Wanted::Repo),
+                    dirs: offered(
+                        &here,
+                        &[],
+                        &panes,
+                        &recent,
+                        &recent_session_dirs(),
+                        Wanted::Repo,
+                    ),
                     here,
                     clipboard: String::new(),
                 };
@@ -1806,7 +1842,14 @@ impl StartWork {
                 let last = recent::note_repo(&key).or_else(|| recent::note_repo(&note));
                 recent.splice(0..0, last);
                 let found = Found {
-                    dirs: offered(&here, &panes, &recent, &recent_session_dirs(), Wanted::Repo),
+                    dirs: offered(
+                        &here,
+                        &[],
+                        &panes,
+                        &recent,
+                        &recent_session_dirs(),
+                        Wanted::Repo,
+                    ),
                     here,
                     clipboard: String::new(),
                 };
@@ -2066,11 +2109,40 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         let panes = [tab.clone()];
-        let none = offered(&here, &panes, &[], &[], Wanted::Any);
+        let none = offered(&here, &[], &panes, &[], &[], Wanted::Any);
         assert_eq!(none[..2], [here.clone(), tab.clone()]);
         let recent = [picked.clone(), gone, older.clone(), tab.clone()];
-        let with = offered(&here, &panes, &recent, &[], Wanted::Any);
+        let with = offered(&here, &[], &panes, &recent, &[], Wanted::Any);
         assert_eq!(with[..4], [picked, older, tab, here]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tabs_repository_leads_ahead_of_a_later_pick_from_a_pane_outside_one() {
+        let dir = std::env::temp_dir().join(format!("sb-offered-tab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let [outside, ours, picked] = ["outside", "ours", "picked"].map(|n| dir.join(n));
+        std::fs::create_dir_all(&outside).unwrap();
+        for repo in [&ours, &picked] {
+            std::fs::create_dir_all(repo.join(".git")).unwrap();
+        }
+        std::fs::create_dir_all(ours.join("src")).unwrap();
+        let [ours, picked] = [&ours, &picked].map(|r| r.canonicalize().unwrap());
+        // The tab's Claude in a folder of its repository, a shell outside.
+        let tab = [ours.join("src"), outside.clone()];
+        let recent = [picked.clone()];
+        let list = offered(&outside, &tab, &[], &recent, &[], Wanted::Repo);
+        assert_eq!(list[..2], [ours.clone(), picked.clone()]);
+        // In a repository, the tab's comes no earlier than it did.
+        let inside = offered(&picked, &tab, &[], &[], &[], Wanted::Repo);
+        assert_eq!(inside[0], picked);
+        // Outside Switchboard's panes, nothing of a tab.
+        let alone = offered(&outside, &[], &[], &recent, &[], Wanted::Repo);
+        assert_eq!(alone[0], picked);
+        // A Linear ticket: the Linear repositories still lead a GitHub one.
+        let mut linear = list.clone();
+        ahead(&mut linear, |r| r == picked);
+        assert_eq!(linear[..2], [picked.clone(), ours.clone()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

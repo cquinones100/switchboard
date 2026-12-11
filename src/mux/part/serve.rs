@@ -568,6 +568,7 @@ impl Ctx for Server {
         fn sidebar_all_tabs() -> Vec<crate::sidebar::TabModel>;
         fn latest_client() -> Option<ClientId>;
         fn pane_dir(pane: PaneId) -> Option<PathBuf>;
+        fn tab_dirs(tab: TabId) -> Vec<PathBuf>;
         fn tab_claude_pane(tab: TabId) -> Option<PaneId>;
         fn tab_path(tab: TabId) -> Option<&std::path::Path>;
         fn tab_current_pr(tab: TabId) -> Option<crate::tabs::prs::TabPr>;

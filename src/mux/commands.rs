@@ -221,7 +221,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ("show", "show [-t target] @option"),
     (
         "display",
-        "display [-t pane] pane|tab|session|cwd|command|title",
+        "display [-t pane] pane|tab|session|cwd|tab-dirs|command|title: tab-dirs, the directories of the pane's tab's panes, its Claude's first, one a line",
     ),
     ("list-keys", "list-keys: every key and its action"),
     (
@@ -1536,11 +1536,17 @@ impl Server {
                 .pane_dir(pane)
                 .map(|d| d.to_string_lossy().into_owned())
                 .unwrap_or_default(),
+            "tab-dirs" => self
+                .tab_dirs(slot.tab)
+                .iter()
+                .map(|d| d.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("\n"),
             "command" => slot.pane.foreground_command().unwrap_or_default(),
             "title" => slot.pane.title().to_string(),
             other => {
                 return Err(format!(
-                    "display: {other} isn't one of pane, tab, session, cwd, command, title"
+                    "display: {other} isn't one of pane, tab, session, cwd, tab-dirs, command, title"
                 ));
             }
         };

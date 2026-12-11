@@ -22,8 +22,9 @@
 //! M-I lists them, the note asked first; where `tickets` isn't set, which source first when more
 //! than one is set up (`linear` and `github` each by its setting, notes by
 //! a notes directory). Outside a repository it asks which repository, as
-//! M-W lists them; for a Linear ticket only once the ticket is found, the
-//! repositories whose `tickets` is `linear` first.
+//! M-W lists them, the tab's repository first in one of Switchboard's panes
+//! (the server's `display tab-dirs`); for a Linear ticket only once the
+//! ticket is found, the repositories whose `tickets` is `linear` first.
 //!
 //! `<path>` defaults to `.claude/worktrees`, resolved against the main
 //! clone, so it works from inside an existing worktree.
@@ -465,7 +466,7 @@ fn pick_repository(linear_first: bool) -> Result<PathBuf, String> {
     }
     can_ask().map_err(|_| "not in a git repository".to_string())?;
     let here = std::env::current_dir().unwrap_or_else(|_| crate::paths::home());
-    let repos = crate::work::serve::repositories(&here, linear_first);
+    let repos = crate::work::serve::repositories(&here, &tab_dirs(), linear_first);
     let items = repos
         .iter()
         .map(|d| PickItem::new(crate::paths::tilde(d), d.to_string_lossy()))
@@ -481,6 +482,26 @@ fn pick_repository(linear_first: bool) -> Result<PathBuf, String> {
     let root = PathBuf::from(&picked.value);
     std::env::set_current_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     worktree::repo_root().map_err(|e| e.to_string())
+}
+
+/// The directories of the panes of the tab this runs in, its Claude's
+/// first, as the server knows them (`display tab-dirs`), for the tab's
+/// repository to lead the list; none outside Switchboard's panes or when
+/// the server doesn't answer.
+fn tab_dirs() -> Vec<PathBuf> {
+    if !crate::mux::socket::in_pane() {
+        return Vec::new();
+    }
+    let pane = std::env::var("SWITCHBOARD_PANE").ok();
+    let args = vec!["display".into(), "tab-dirs".into()];
+    match crate::mux::socket::ask_quiet(args, pane, None) {
+        Some((0, out, _)) => String::from_utf8_lossy(&out)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(PathBuf::from)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The sources `wt` alone offers where the repository's `tickets` isn't
