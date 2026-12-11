@@ -72,6 +72,13 @@ fn head_of(tree: &Path) -> Option<String> {
         .filter(|h| !h.is_empty())
 }
 
+/// Whether GitHub can be asked about `branch`: origin is a repository on
+/// GitHub and the branch's upstream is on it. A branch never pushed has no
+/// PR to ask about.
+pub fn askable(main: &Path, branch: &str) -> bool {
+    origin_repo(main).is_some() && upstream_name(main, branch).is_some()
+}
+
 /// What is known of a worktree's `HEAD` on branch `branch`: `Some(true)`
 /// when GitHub named a merged PR into the default branch with it as head,
 /// `Some(false)` when it named none, `None` when nobody has asked (or the

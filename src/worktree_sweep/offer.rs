@@ -63,7 +63,9 @@ pub struct Offer {
     /// Commits on no remote-tracking branch, as last fetched.
     pub unpushed: usize,
     /// Whether GitHub couldn't say whether its `HEAD` is a merged PR's
-    /// head (not asked yet, the ask failed, or GitHub is off).
+    /// head (not asked yet, the ask failed, or GitHub is off); never for a
+    /// branch with no upstream on a GitHub origin, which has no PR to ask
+    /// about.
     pub github_unknown: bool,
     kept: Vec<Kept>,
 }
@@ -283,6 +285,7 @@ pub fn read(ask: &Ask) -> Option<Offer> {
     .trim()
     .parse()
     .ok()?;
+    let github_unknown = answer.is_none() && merged::askable(&main, &branch);
     Some(Offer {
         main,
         tree,
@@ -291,7 +294,7 @@ pub fn read(ask: &Ask) -> Option<Offer> {
         untracked,
         ignored,
         unpushed,
-        github_unknown: answer.is_none(),
+        github_unknown,
         kept,
     })
 }
@@ -440,7 +443,8 @@ mod tests {
             (1, 2, 1, 1)
         );
         assert!(offer.loses());
-        assert!(offer.github_unknown);
+        // Never pushed: there is no PR for GitHub to be asked about.
+        assert!(!offer.github_unknown);
         let words: Vec<String> = offer.lines().into_iter().map(|(l, t)| l + &t).collect();
         assert!(words.contains(
             &"Removing it loses 1 uncommitted file, 2 untracked files, 1 ignored file".to_string()
@@ -451,6 +455,24 @@ mod tests {
         assert_eq!(changed(&offer, &[]), None);
         std::fs::write(tree.join("notes/one.md"), "edited").unwrap();
         assert!(changed(&offer, &[]).is_some());
+    }
+
+    #[test]
+    fn a_pushed_branch_nobody_asked_github_about_says_so() {
+        let (_dir, main, tree) = setup();
+        run(&tree, &["push", "-q", "-u", "origin", "work"]);
+        run(
+            &main,
+            &["remote", "set-url", "origin", "git@github.com:o/r.git"],
+        );
+        let offer = read(&ask(std::slice::from_ref(&tree), &[])).unwrap();
+        assert!(offer.github_unknown);
+        assert!(
+            offer
+                .lines()
+                .iter()
+                .any(|(_, t)| t == "GitHub couldn't be checked for a merged PR")
+        );
     }
 
     #[test]

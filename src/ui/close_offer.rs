@@ -4,11 +4,12 @@
 //! before closing a pane" on, and mission control's "Close the tab" all ask
 //! here. With Settings' `close_tab_offers_worktree_removal` on (and not in
 //! `switchboard try`'s server), what the offer needs is read off the
-//! server's task first, then the question opens: **Close the tab**
-//! (chosen as it opens), **Close and remove the worktree** and **Cancel**,
-//! the programs running in its panes, the worktree's path and what removing
-//! it would lose listed under them; with nothing to offer, the plain
-//! question, as before.
+//! server's task while the plain question waits, which the offer then
+//! takes the place of: **Close the tab** (chosen as it opens), **Close and
+//! remove the worktree** and **Cancel**, the programs running in its panes,
+//! the worktree's path and what removing it would lose listed under them.
+//! The plain question opens at once, so a key typed right after the one
+//! that closes answers it, as before; with nothing to offer, it stays.
 //!
 //! Removing waits, off the task, for every pane the tab closed (parked ones
 //! included) to end its program, reads again what the question was built
@@ -17,6 +18,7 @@
 //! removed or why it was kept.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::mux::part::CtxExt;
@@ -33,17 +35,22 @@ pub enum Closed {
     Mission(String),
 }
 
-/// A close question, read and ready to open.
+/// What a yes closes the tab with, taken by whichever question is
+/// answered: the plain one asked at once, or the offer that replaced it.
+type Shared = Arc<Mutex<Option<Closed>>>;
+
+/// The offer, read off the task, that takes the plain question's place.
 pub struct Asked {
     question: String,
     programs: Vec<String>,
-    /// The worktree it offers to remove, when it offers one.
-    found: Option<Offer>,
-    closed: Closed,
-    /// Where the click that asked was, so the question opens beside it
-    /// once what it offers is read.
+    found: Offer,
+    closed: Shared,
+    /// Where the click that asked was, so the offer opens beside it too.
     near: Option<(u16, u16)>,
 }
+
+/// The plain question's kind, which the offer looks for to take its place.
+const PLAIN: &str = "close-tab";
 
 /// How long the programs of a closed tab's panes have to end before the
 /// worktree is kept rather than removed under them.
@@ -54,8 +61,10 @@ const CLOSE: usize = 0;
 const REMOVE: usize = 1;
 
 impl Server {
-    /// The close question for `tab`, offering to remove its worktree when
-    /// it has one to offer.
+    /// The close question for `tab`, asked at once, so a key typed after
+    /// the one that closes answers it as before; when the tab's panes are
+    /// in a worktree, what removing it would lose is read off the task, and
+    /// the offer takes the question's place while it is still unanswered.
     pub(crate) fn ask_close_tab(&mut self, client: ClientId, tab: TabId, closed: Closed) {
         if !self.tabs.contains_key(&tab) {
             return;
@@ -71,20 +80,31 @@ impl Server {
             .filter_map(|p| self.running(p))
             .filter(|r| !r.is_empty())
             .collect();
-        if !crate::worktree_sweep::serve::offers() || tokio::runtime::Handle::try_current().is_err()
+        let closed: Shared = Arc::new(Mutex::new(Some(closed)));
+        let then: Then = {
+            let closed = closed.clone();
+            Box::new(move |server, client, outcome| {
+                let taken = closed.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if outcome == Outcome::Yes
+                    && let Some(closed) = taken
+                {
+                    server.close_as_asked(client, tab, closed);
+                }
+            })
+        };
+        let plain = Confirm::new(question.clone())
+            .list(programs.clone())
+            .named(PLAIN);
+        let near = self.clients.get(&client).and_then(|c| c.pressed_at);
+        self.open(client, Box::new(plain), Some(then));
+        let (dirs, pids, others) = self.dirs_of(tab);
+        let in_a_worktree = !dirs.is_empty() && dirs.iter().all(|d| under_worktrees(d));
+        if !crate::worktree_sweep::serve::offers()
+            || !in_a_worktree
+            || tokio::runtime::Handle::try_current().is_err()
         {
-            let asked = Asked {
-                question,
-                programs,
-                found: None,
-                closed,
-                near: None,
-            };
-            self.open_close_question(client, tab, asked);
             return;
         }
-        let (dirs, pids, others) = self.dirs_of(tab);
-        let near = self.clients.get(&client).and_then(|c| c.pressed_at);
         let github = crate::settings::is_on(crate::settings::Key::GITHUB);
         self.off_task(
             client,
@@ -98,6 +118,9 @@ impl Server {
                 })
             },
             move |ctx, client, found| {
+                let Some(found) = found else {
+                    return;
+                };
                 let asked = Asked {
                     question,
                     programs,
@@ -110,8 +133,8 @@ impl Server {
         );
     }
 
-    /// The close question opened, offering to remove the worktree when
-    /// `asked` found one, else asked plainly.
+    /// The offer put in the plain question's place, while that question is
+    /// still the box on top, unanswered.
     pub(crate) fn open_close_question(&mut self, client: ClientId, tab: TabId, asked: Asked) {
         let Asked {
             question,
@@ -120,49 +143,57 @@ impl Server {
             closed,
             near,
         } = asked;
-        let placed = |mut overlay: Box<dyn crate::ui::Overlay>| {
-            if let Some(at) = near {
-                overlay.open_near(at);
-            }
-            overlay
-        };
-        let Some(found) = found else {
-            let then: Then = Box::new(move |server, client, outcome| {
-                if outcome == Outcome::Yes {
-                    server.close_as_asked(client, tab, closed);
-                }
-            });
-            let question = placed(Box::new(Confirm::new(question).list(programs)));
-            self.open(client, question, Some(then));
+        let unanswered = closed.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let Some(c) = self.clients.get_mut(&client) else {
             return;
         };
+        let on_top = c
+            .overlays
+            .layers
+            .last()
+            .is_some_and(|l| l.overlay.kind() == PLAIN);
+        if !unanswered || !on_top || !self.tabs.contains_key(&tab) {
+            return;
+        }
+        c.overlays.layers.pop();
         let mut under = Vec::new();
         if !programs.is_empty() {
             under.push(("Running: ".to_string(), programs.join(", ")));
         }
         under.extend(found.lines());
-        let menu = Menu::new(
-            question,
-            vec![
-                MenuOption::new("Close the tab"),
-                MenuOption::new("Close and remove the worktree"),
-                MenuOption::new("Cancel"),
-            ],
-        )
-        .under(under);
-        let then: Then = Box::new(move |server, client, outcome| match outcome {
-            Outcome::Chose(CLOSE) => {
-                server.close_as_asked(client, tab, closed);
-            }
-            Outcome::Chose(REMOVE) => {
-                let pids = server.pids_of(tab);
-                if server.close_as_asked(client, tab, closed) {
-                    server.remove_offered(found, pids);
+        let mut menu: Box<dyn crate::ui::Overlay> = Box::new(
+            Menu::new(
+                question,
+                vec![
+                    MenuOption::new("Close the tab"),
+                    MenuOption::new("Close and remove the worktree"),
+                    MenuOption::new("Cancel"),
+                ],
+            )
+            .under(under),
+        );
+        if let Some(at) = near {
+            menu.open_near(at);
+        }
+        let then: Then = Box::new(move |server, client, outcome| {
+            let taken = closed.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let Some(closed) = taken else {
+                return;
+            };
+            match outcome {
+                Outcome::Chose(CLOSE) => {
+                    server.close_as_asked(client, tab, closed);
                 }
+                Outcome::Chose(REMOVE) => {
+                    let pids = server.pids_of(tab);
+                    if server.close_as_asked(client, tab, closed) {
+                        server.remove_offered(found, pids);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         });
-        self.open(client, placed(Box::new(menu)), Some(then));
+        self.open(client, menu, Some(then));
     }
 
     /// The tab closed as its question's yes closes it; whether it was
@@ -263,6 +294,15 @@ impl Server {
             },
         );
     }
+}
+
+/// Whether `dir` is under a `.claude/worktrees` folder, read from the
+/// path alone, so a tab in no worktree is never read off the task.
+fn under_worktrees(dir: &std::path::Path) -> bool {
+    let parts: Vec<_> = dir.components().map(|c| c.as_os_str()).collect();
+    parts
+        .windows(2)
+        .any(|w| w[0] == ".claude" && w[1] == "worktrees")
 }
 
 /// Whether every one of `pids` has ended within `wait`.
