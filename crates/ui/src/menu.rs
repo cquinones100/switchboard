@@ -292,6 +292,9 @@ pub struct Menu {
     headings: Vec<(usize, String)>,
     /// Its options' keys come before the keys that move and close it.
     keys_first: bool,
+    /// Any key but moving, Tab, Enter and Esc dismisses it, as a [Y/n]
+    /// question takes any other key as no.
+    strict: bool,
     body: String,
     /// A heading and text under the options and what the chosen one is.
     foot: Option<(String, String)>,
@@ -328,6 +331,7 @@ impl Menu {
             title: title.into(),
             headings: Vec::new(),
             keys_first: false,
+            strict: false,
             body: String::new(),
             foot: None,
             under: Vec::new(),
@@ -363,6 +367,13 @@ impl Menu {
     /// takes is that option's, rather than a key that moves or closes.
     pub fn keys_first(mut self) -> Menu {
         self.keys_first = true;
+        self
+    }
+
+    /// Takes the place of a [Y/n] question: any key but moving, Tab, Enter
+    /// and Esc dismisses it, so a key meant as no is never an option.
+    pub fn strict(mut self) -> Menu {
+        self.strict = true;
         self
     }
 
@@ -845,6 +856,14 @@ impl Overlay for Menu {
         if self.options.is_empty() {
             return Step::Close(Outcome::Dismissed);
         }
+        let answers_or_moves = crate::kit::nav::step(key).is_some()
+            || matches!(
+                key.code,
+                KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter | KeyCode::Esc
+            );
+        if self.strict && !answers_or_moves {
+            return Step::Close(Outcome::Dismissed);
+        }
         match self.filter.key(key) {
             Filtered::Changed | Filtered::Closed => {
                 self.refilter();
@@ -1001,6 +1020,30 @@ mod tests {
                 MenuOption::new("Leave it"),
             ],
         )
+    }
+
+    #[test]
+    fn a_strict_menu_takes_any_other_key_as_dismissing_it() {
+        let look = Look::default();
+        let mut menu = Menu::new(
+            "Close?",
+            vec![MenuOption::new("Close"), MenuOption::new("Cancel")],
+        )
+        .strict();
+        for code in [KeyCode::Char(' '), KeyCode::Char('1'), KeyCode::Char('n')] {
+            assert!(matches!(
+                menu.key(Key::new(code, Mods::NONE), &look),
+                Step::Close(Outcome::Dismissed)
+            ));
+        }
+        assert!(matches!(
+            menu.key(Key::new(KeyCode::Down, Mods::NONE), &look),
+            Step::Redraw
+        ));
+        assert!(matches!(
+            menu.key(Key::new(KeyCode::Enter, Mods::NONE), &look),
+            Step::Close(Outcome::Chose(1))
+        ));
     }
 
     #[test]

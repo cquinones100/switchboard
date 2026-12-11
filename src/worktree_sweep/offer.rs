@@ -164,6 +164,8 @@ fn losses(main: &Path, tree: &Path) -> Option<(Vec<Kept>, usize, usize, usize)> 
     let status = git_safe(
         tree,
         &[
+            "-c",
+            "core.quotePath=false",
             "status",
             "--porcelain",
             "--untracked-files=all",
@@ -464,6 +466,17 @@ mod tests {
         assert_eq!(changed(&offer, &[]), None);
         std::fs::write(tree.join("notes/one.md"), "edited").unwrap();
         assert!(changed(&offer, &[]).is_some());
+    }
+
+    #[test]
+    fn an_ignored_folder_with_an_accented_name_counts_its_files() {
+        let (_dir, _main, tree) = setup();
+        std::fs::create_dir_all(tree.join("données.local")).unwrap();
+        std::fs::write(tree.join("données.local/a.csv"), "a").unwrap();
+        std::fs::write(tree.join("données.local/b.csv"), "b").unwrap();
+        let offer = read(&ask(std::slice::from_ref(&tree), &[])).unwrap();
+        assert_eq!(offer.ignored, 2);
+        assert!(offer.loses());
     }
 
     #[test]

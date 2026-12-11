@@ -171,7 +171,8 @@ impl Server {
                     MenuOption::new("Cancel"),
                 ],
             )
-            .under(under),
+            .under(under)
+            .strict(),
         );
         if let Some(at) = near {
             menu.open_near(at);
