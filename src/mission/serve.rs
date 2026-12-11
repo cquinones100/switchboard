@@ -3348,6 +3348,7 @@ impl Server {
                 });
             }
             Do::TabFor(h) => {
+                let h = *h;
                 self.mission_close(client);
                 // As the daemon opened new-tab.zsh with NEW_TAB_PROMPT and
                 // NEW_TAB_NAME: Claude run from your shell, which the tab is
@@ -3370,6 +3371,9 @@ impl Server {
                     {
                         if let Some(t) = server.tab_mut(tab) {
                             t.opts.insert("@tab_name".into(), h.name);
+                            if let Some(link) = h.slack {
+                                t.opts.insert(super::choices::TAB_SLACK.into(), link);
+                            }
                         }
                         server.name_tab(tab);
                         server.front(client, &[tab]);
@@ -3438,9 +3442,14 @@ impl Server {
                         );
                         return;
                     }
-                    server.with(|p: &mut crate::extras::Extras, ctx| {
+                    let handed = server.with(|p: &mut crate::extras::Extras, ctx| {
                         p.paste_into_tab(ctx, client, tab, &h.text, sends_to_tab)
                     });
+                    // The newest Slack message the tab got is the one its
+                    // open-slack-message opens.
+                    if handed && let Some(link) = &h.slack {
+                        server.set_tab_opt(tab, super::choices::TAB_SLACK, Some(link));
+                    }
                 });
             }
             Do::SlackReply(reply) => self.slack_reply_box(client, *reply, ""),

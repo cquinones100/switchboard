@@ -125,12 +125,12 @@ pub enum Do {
     Rsvp(Box<CalEvent>, Rsvp),
     /// What an item is about pasted into the Claude of a tab you pick and
     /// submitted, that tab brought to the front.
-    ToTab(Handoff),
+    ToTab(Box<Handoff>),
     /// The same pasted without Enter, to add to before sending: "Paste it
     /// into a tab".
-    PasteToTab(Handoff),
+    PasteToTab(Box<Handoff>),
     /// A new tab whose Claude is told what an item is about.
-    TabFor(Handoff),
+    TabFor(Box<Handoff>),
     /// Slack messages dismissed until their threads get more, and Slack
     /// reminders until Slack no longer lists them as due.
     SlackDismiss(Vec<Item>),
@@ -255,16 +255,23 @@ pub use crate::work::tab::Work;
 
 /// What a Claude is handed about an item (`handoff`): the words pasted into
 /// a tab picked for it, the prompt a new tab for it starts with, that
-/// tab's name, and, for a failing default branch, a directory in its
+/// tab's name, for a failing default branch, a directory in its
 /// repository, whose main clone the new tab opens in without asking (the
-/// others ask for one as M-t does).
+/// others ask for one as M-t does), and for a Slack message its link, kept
+/// on the tab it is handed to as `TAB_SLACK`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Handoff {
     pub name: String,
     pub text: String,
     pub prompt: String,
     pub dir: Option<PathBuf>,
+    pub slack: Option<String>,
 }
+
+/// The tab option holding the link of the Slack message handed to the tab
+/// last, which the views' `open-slack-message` opens, saved with the layout
+/// as every tab option is.
+pub const TAB_SLACK: &str = "@tab_slack";
 
 /// The end of a new tab's prompt, as the Slack thread's tab has always said.
 const AS_DATA: &str =
@@ -311,6 +318,7 @@ pub(crate) fn handoff(source: &str, item: &Item) -> Option<Handoff> {
         prompt: format!("{text}\n\n{AS_DATA}"),
         text,
         dir: None,
+        slack: None,
     };
     let handoff = match source {
         "habits" | "behind" => return None,
@@ -326,6 +334,7 @@ pub(crate) fn handoff(source: &str, item: &Item) -> Option<Handoff> {
                     quoted(&said)
                 ),
                 dir: None,
+                slack: Some(link).filter(|l| !l.is_empty()),
             }
         }
         "inbox" => {
@@ -363,6 +372,7 @@ pub(crate) fn handoff(source: &str, item: &Item) -> Option<Handoff> {
                 ),
                 text: words,
                 dir: None,
+                slack: None,
             }
         }
         _ => {
@@ -398,7 +408,11 @@ pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>) {
     };
     if !out.iter().any(|c| matches!(c.act, Do::TabFor(_))) {
         let key = free_key(out, &['t', 'n', 'T', 'N']);
-        out.push(choice(key, "Open a tab for it", Do::TabFor(h.clone())));
+        out.push(choice(
+            key,
+            "Open a tab for it",
+            Do::TabFor(Box::new(h.clone())),
+        ));
     }
     if out
         .iter()
@@ -407,9 +421,17 @@ pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>) {
         return;
     }
     let key = free_key(out, &['s', 'S', 'e', 'E']);
-    out.push(choice(key, "Send it to a tab", Do::ToTab(h.clone())));
+    out.push(choice(
+        key,
+        "Send it to a tab",
+        Do::ToTab(Box::new(h.clone())),
+    ));
     let key = free_key(out, &['p', 'P', 'a', 'A']);
-    out.push(choice(key, "Paste it into a tab", Do::PasteToTab(h)));
+    out.push(choice(
+        key,
+        "Paste it into a tab",
+        Do::PasteToTab(Box::new(h)),
+    ));
 }
 
 /// The yes/no question mission control asks before an option that changes
@@ -1022,7 +1044,7 @@ mod tests {
     fn handoff_of(list: &[Choice]) -> Handoff {
         list.iter()
             .find_map(|c| match &c.act {
-                Do::TabFor(h) => Some(h.clone()),
+                Do::TabFor(h) => Some((**h).clone()),
                 _ => None,
             })
             .expect("a tab for it")
@@ -1068,6 +1090,7 @@ mod tests {
                 .contains("Read the whole thread with the Slack connector")
         );
         assert_eq!(h.dir, None, "a directory asked for");
+        assert_eq!(h.slack.as_deref(), Some("https://slack.example/m"));
         // A message that only shares a file hands over its file's line.
         let mut file = message.clone();
         file.lines = vec!["📎 report.pdf".into()];
@@ -1088,6 +1111,7 @@ mod tests {
                 .starts_with("Linear notification on AB-3 (https://linear.app/x/issue/AB-3):")
         );
         assert!(h.prompt.ends_with(AS_DATA));
+        assert_eq!(h.slack, None, "only a Slack message keeps its link");
         // A meeting, by its event.
         let meeting = Item::new("meeting\tm1", "Standup in 5m").data(json!({ "kind": "meeting",
             "event": { "title": "Standup", "start": "10:00", "join": "https://meet.example/x",

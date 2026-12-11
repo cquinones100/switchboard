@@ -97,6 +97,7 @@ pub mod commands {
     pub const SEARCH_SLACK: &str = "search-slack";
     pub const READ_LINK: &str = "read-link";
     pub const OPEN_LINK_BEING_READ: &str = "open-link-being-read";
+    pub const OPEN_SLACK_MESSAGE: &str = "open-slack-message";
     pub const OPEN_LINK: &str = "open-link";
     pub const COPY_LINK: &str = "copy-link";
     pub const GO_TO_MENTIONED_TAB: &str = "go-to-mentioned-tab";
@@ -246,6 +247,13 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
             "Open the link being read beside this pane in the browser",
             "The link view anywhere in the tab counts, so it works from any pane there, opening in the Chrome profile browser.json gives the link's site. With no link being read in the tab, a box says so.",
             &["links", "browser"],
+            None,
+        )
+        .palette(
+            OPEN_SLACK_MESSAGE,
+            "Open the tab's Slack message in the browser",
+            "The message is the one last handed to the tab from mission control (Open a tab for it, Send it to a tab or Paste it into a tab), or set with switchboard set @tab_slack <link>, kept through a restart. It opens in the Chrome profile browser.json gives slack.com. With none, a box says so.",
+            &["slack", "links", "browser"],
             None,
         )
         .palette(

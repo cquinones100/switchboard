@@ -1609,6 +1609,66 @@ fn opening_a_link_says_where_it_is_going_until_the_browser_shows_it() {
     close_message(&mut client, "Opening github.com");
 }
 
+/// open-slack-message opens the tab's `@tab_slack` in the Chrome profile
+/// browser.json gives slack.com, and says so when the tab has none.
+#[test]
+fn open_slack_message_opens_the_tabs_slack_message_or_says_there_is_none() {
+    let server = start(json!({}));
+    let did = server.dir.path().join("did");
+    let tools: Vec<&str> = stand_in::OPENERS
+        .iter()
+        .chain(stand_in::CLIPBOARD)
+        .chain(stand_in::CHROMES)
+        .copied()
+        .collect();
+    stand_in::desktop(
+        &server.home.join("bin"),
+        &tools,
+        &did,
+        &server.home.join("clipboard"),
+    );
+    let local_state = json!({"profile": {"info_cache": {
+        "Default": {"name": "Person 1"}, "Profile 3": {"name": "Chat"}
+    }}});
+    for at in [
+        ".config/google-chrome/Local State",
+        "Library/Application Support/Google/Chrome/Local State",
+    ] {
+        let file = server.home.join(at);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, local_state.to_string()).unwrap();
+    }
+    let config = server.home.join(".config/switchboard");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("browser.json"),
+        json!({"hosts": {"slack.com": "Profile 3"}}).to_string(),
+    )
+    .unwrap();
+
+    let mut client = server.attach(120, 30);
+    client.wait_text("$");
+    server.ok(&["press", "open-slack-message"]);
+    client.wait_text("No Slack message for this tab");
+    close_message(&mut client, "No Slack message for this tab");
+
+    let link = "https://acme.slack.com/archives/C1/p100";
+    server.ok(&["set", "@tab_slack", link]);
+    server.ok(&["press", "open-slack-message"]);
+    let deadline = common::deadline(Duration::from_secs(10));
+    loop {
+        let opened = std::fs::read_to_string(&did).unwrap_or_default();
+        if opened
+            .lines()
+            .any(|l| l.contains("--profile-directory=Profile 3") && l.contains(link))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not opened: {opened}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The current tab's number in the first session.
 fn current_number(server: &TestServer) -> i64 {
     server.list()["sessions"][0]["tabs"]
