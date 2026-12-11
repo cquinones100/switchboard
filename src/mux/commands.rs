@@ -447,9 +447,7 @@ impl Args {
 /// questions), but `@autopilot_pushed`, which a tab may carry from before,
 /// and `@autopilot_merged`, which queue-and-clean sets once its PR has merged, and what a pane's program may do (`respawn::PROGRAM_MARKS`:
 /// `@allow_passthrough` and `@notes_pane` pass its graphics commands, which
-/// can have the terminal read any file, to the terminal), and the pictures
-/// a tab keeps for M-g (`@tab_looks`), which only `look` adds to, past its
-/// checks.
+/// can have the terminal read any file, to the terminal), and `@tab_looks`.
 pub fn own_mark(option: &str) -> bool {
     super::respawn::PROGRAM_MARKS.contains(&option)
         || option == crate::ui::pictures::LOOKS
