@@ -23,6 +23,10 @@ impl Mission {
         Some(Left {
             item,
             occurrence: self.chosen_item().and_then(super::history::occurrence_of),
+            check: self
+                .chosen_check()
+                .and_then(|_| self.ci_check.as_ref())
+                .map(|(_, key)| key.clone()),
             // The pane given the keys in this view, rather than `pane_now`,
             // which waits on a draw that shows it.
             pane: self
@@ -64,6 +68,7 @@ impl Mission {
         };
         self.cursor = at;
         self.at_top = false;
+        self.ci_check = left.check.clone().map(|key| (id.to_string(), key));
         if let (Some(top), Some(key)) = (left.side_top, self.side_key()) {
             self.side = Some((self.view, key, top));
         }

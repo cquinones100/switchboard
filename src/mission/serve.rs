@@ -477,8 +477,11 @@ impl Server {
             let Some(m) = self.mission_mut(client) else {
                 return;
             };
+            // Where it opens fresh (the Slack board's first section at its
+            // newest row).
             m.cursor = 0;
             m.at_top = true;
+            m.fresh = m.current().map(|v| v.id);
         }
         let Some(m) = self.mission_mut(client) else {
             return;

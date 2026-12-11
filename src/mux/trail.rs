@@ -35,7 +35,8 @@ pub enum Place {
 
 /// What a mission control view was left with, for going back to it on the
 /// trail: the chosen item by its id (and which occurrence of it, for a
-/// notification kept more than once under one id), wherever it now sits, which of the
+/// notification kept more than once under one id, and the CI view's failed
+/// check chosen in it), wherever it now sits, which of the
 /// view's panes had the keys, how far the pane beside was scrolled while it
 /// showed that item, and the filter's text. The Slack board's section is
 /// the chosen item's.
@@ -44,6 +45,8 @@ pub struct Left {
     pub item: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
     pub pane: crate::mission::Pane,
     pub side_top: Option<usize>,
     pub filter: Option<String>,
