@@ -456,7 +456,10 @@ impl Server {
         if m.take_up_left(left) {
             self.mission_prepare(client);
         } else if filtered {
+            // From its first row, rather than the row the filter put first.
             m.filter = None;
+            m.cursor = 0;
+            m.at_top = true;
             self.mission_prepare(client);
         }
     }

@@ -23,7 +23,12 @@ impl Mission {
         Some(Left {
             item,
             occurrence: self.chosen_item().and_then(super::history::occurrence_of),
-            pane: self.pane_now(),
+            // The pane given the keys in this view, rather than `pane_now`,
+            // which waits on a draw that shows it.
+            pane: self
+                .pane
+                .filter(|(view, _)| *view == self.view)
+                .map_or(Pane::List, |(_, pane)| pane),
             side_top,
             filter: self
                 .filter
