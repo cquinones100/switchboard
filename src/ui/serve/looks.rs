@@ -80,8 +80,17 @@ impl Server {
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             let mut shown = Vec::new();
-            for file in kept {
-                if !file.is_file() || untrusted(&file, &tx, Some(client)) {
+            for kept in kept {
+                // Held to what `look` checks, links followed again, since
+                // a file may have changed since it was shown.
+                let Ok(file) = kept.canonicalize() else {
+                    continue;
+                };
+                if !file.is_file()
+                    || Kind::of(&file) != Some(Kind::Picture)
+                    || crate::trust::in_review_dir(&file)
+                    || untrusted(&file, &tx, Some(client))
+                {
                     continue;
                 }
                 if let Ok(img) = picture::decode(&file) {
