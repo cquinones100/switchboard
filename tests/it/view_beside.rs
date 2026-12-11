@@ -1,7 +1,7 @@
 //! `switchboard view --beside <file>`: the file's view opened in the side
 //! panel beside the caller's pane with the keys left there, a second call
-//! for the same file leaving it be, and the view following the file as it
-//! is rewritten.
+//! for the same file leaving it be and one for another reading it there,
+//! and the view following the file as it is rewritten.
 
 use serde_json::Value;
 
@@ -56,4 +56,16 @@ fn the_view_opens_beside_the_pane_once_and_follows_its_file() {
     )
     .unwrap();
     client.wait_text("The body as revised, with a new line.");
+
+    // Another file: read in the same pane, which still counts as a view.
+    let other = server.dir.path().join("ticket.md");
+    std::fs::write(&other, "# Another draft\n\nThe other file.\n").unwrap();
+    let (code, _, err) = server.typed_in(&pane, &["view-beside", "ticket.md"]);
+    assert_eq!(code, 0, "{err}");
+    client.wait_text("The other file.");
+    let list = server.list();
+    let after = panes(&list);
+    assert_eq!(after.len(), 2, "{list}");
+    let view = after.iter().find(|p| p["id"] == view_id).unwrap();
+    assert!(view.to_string().contains("ticket.md"), "{list}");
 }
