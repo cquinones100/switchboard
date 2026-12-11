@@ -220,15 +220,16 @@ async fn dm_with(client: &Client, user: &str) -> Result<Target, String> {
     Ok(target(channel, None, name, None))
 }
 
-/// Every page of a Slack list (`method`'s `key`), as far as `PAGES`, until
-/// `pick` finds one.
+/// What `pick` takes in every page of a Slack list (`method`'s `key`), as
+/// far as `PAGES`.
 async fn find_in(
     client: &Client,
     method: &str,
     params: Value,
     key: &str,
     pick: impl Fn(&Value) -> bool,
-) -> Result<Option<Value>, String> {
+) -> Result<Vec<Value>, String> {
+    let mut found = Vec::new();
     let mut cursor = String::new();
     for _ in 0..PAGES {
         let mut p = params.clone();
@@ -238,9 +239,7 @@ async fn find_in(
         let said = api(client, true, method, &p, SOURCE).await?;
         let none = Vec::new();
         let items = said.get(key).and_then(Value::as_array).unwrap_or(&none);
-        if let Some(found) = items.iter().find(|i| pick(i)) {
-            return Ok(Some(found.clone()));
-        }
+        found.extend(items.iter().filter(|i| pick(i)).cloned());
         cursor = said
             .pointer("/response_metadata/next_cursor")
             .and_then(Value::as_str)
@@ -250,7 +249,7 @@ async fn find_in(
             break;
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 /// The channel named `name` (`#` left off), among those you can see.
@@ -264,14 +263,16 @@ async fn channel_named(client: &Client, name: &str) -> Result<Option<Target>, St
         |c| c.get("name").and_then(Value::as_str) == Some(name.as_str()),
     )
     .await?;
-    Ok(found.and_then(|c| {
+    Ok(found.into_iter().next().and_then(|c| {
         let id = c.get("id").and_then(Value::as_str).filter(|i| is_id(i))?;
         Some(target(id.to_string(), None, format!("#{name}"), None))
     }))
 }
 
 /// The member ID of the person whose handle, display name or full name is
-/// `name`, case aside.
+/// `name`, case aside: a handle, which is one person's, before a name, and
+/// a name two people share refused, naming their handles, rather than
+/// sending to either.
 async fn person_named(client: &Client, name: &str) -> Result<Option<String>, String> {
     let wanted = name.trim_start_matches('@').to_lowercase();
     let found = find_in(
@@ -290,7 +291,30 @@ async fn person_named(client: &Client, name: &str) -> Result<Option<String>, Str
         },
     )
     .await?;
-    Ok(found.and_then(|u| {
+    let text = |u: &Value, p: &str| {
+        u.pointer(p)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let chosen = match found
+        .iter()
+        .find(|u| text(u, "/name").to_lowercase() == wanted)
+    {
+        Some(u) => Some(u),
+        None if found.len() > 1 => {
+            let handles: Vec<String> = found
+                .iter()
+                .map(|u| format!("@{}", text(u, "/name")))
+                .collect();
+            return Err(format!(
+                "More than one person is named {name} ({}): name them by their handle.",
+                handles.join(", ")
+            ));
+        }
+        None => found.first(),
+    };
+    Ok(chosen.and_then(|u| {
         u.get("id")
             .and_then(Value::as_str)
             .filter(|i| is_id(i))
@@ -403,6 +427,8 @@ mod tests {
                     "users.list" => json!({ "ok": true, "members": [
                         { "id": "U0000GONE", "name": "ada", "deleted": true },
                         { "id": "U00000ADA", "name": "ada", "real_name": "Ada Lovelace" },
+                        { "id": "U00000AD2", "name": "ada2", "real_name": "Ada B" },
+                        { "id": "U00000AD3", "name": "ada3", "real_name": "Ada B" },
                     ] }),
                     "conversations.open" => {
                         assert_eq!(request.json(), json!({ "users": "U00000ADA" }));
@@ -440,6 +466,9 @@ mod tests {
         let thread = r("https://acme.slack.com/archives/C0000WEB1/p1700000500000600").unwrap();
         assert_eq!(thread.reply.place, "#web-app");
         assert_eq!(thread.reply.thread.as_deref(), Some("1700000500.000600"));
+
+        let why = r("Ada B").unwrap_err();
+        assert!(why.contains("@ada2") && why.contains("@ada3"), "{why}");
 
         let why = r("#nowhere").unwrap_err();
         assert!(why.contains("#nowhere"), "{why}");
