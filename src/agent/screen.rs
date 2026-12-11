@@ -652,8 +652,11 @@ pub fn options_in(text: &str) -> Option<Prompt> {
         .any(|l| names_line(l));
     let mut steps = names_at.map(|i| steps_in(lines[i])).unwrap_or_default();
     // One question that takes one answer is answered as it is chosen, with
-    // no Submit step, though 2.1.341 draws its name as it draws any.
-    if steps.len() == 2 && !multi && !reviewing {
+    // no Submit step, and 2.1.341's one question of several answers moves
+    // on from its Submit row (to a Submit step only with nothing ticked),
+    // never by ←/→: its `Ask · <name>` line has steps only on that step.
+    let ask_line = names_at.is_some_and(|i| !QUESTION_TABS.is_match(lines[i]));
+    if steps.len() == 2 && !reviewing && (!multi || ask_line) {
         steps.clear();
     }
     let review = match names_at {

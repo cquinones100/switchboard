@@ -4037,9 +4037,17 @@ impl Server {
                     Some(format!("\"{reply}\" isn't one of its options.")),
                 ),
                 Some(a) => {
-                    self.press(pane, screen::presses(&found, &a));
+                    let presses = screen::presses(&found, &a);
+                    // Read again once the last of them has landed, after
+                    // each pause between them (options ticked one by one).
+                    let pauses = presses
+                        .iter()
+                        .filter(|p| **p == screen::Press::Settle)
+                        .count();
+                    let settle = Duration::from_millis(screen::PASTE_SETTLE_MS);
+                    self.press(pane, presses);
                     self.send_later(
-                        REANSWER_AFTER,
+                        REANSWER_AFTER + settle * pauses as u32,
                         Event::to::<MissionState>(MissionEvent::Reanswer {
                             client,
                             tab,

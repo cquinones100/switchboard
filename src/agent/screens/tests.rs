@@ -143,12 +143,19 @@ fn one_multi_select_question_ticks_each_option_then_submits() {
             "{version}: the Submit row is no option's"
         );
         assert_eq!(found.cursor, Some(Cursor::Option(1)), "{version}");
-        assert_eq!(
-            steps(&found),
-            [("Colors", false, false), ("Submit", false, true)],
-            "{version}"
-        );
-        assert_eq!(found.shown, Some(0), "{version}");
+        if version == "2.1.335" {
+            assert_eq!(
+                steps(&found),
+                [("Colors", false, false), ("Submit", false, true)],
+                "← and → step to its Submit step"
+            );
+            assert_eq!(found.shown, Some(0));
+        } else {
+            assert!(
+                found.steps.is_empty(),
+                "its Submit row moves on, never ← or →"
+            );
+        }
         let both = answer_for(&found, "1 2").expect("an answer");
         assert_eq!(
             presses(&found, &both),
