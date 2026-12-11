@@ -538,23 +538,45 @@ impl App {
 
     /// Whether what is selected is a side's lines: a drag in a side of the
     /// Diff view, or `v`'s there.
-    pub(super) fn selection_in_a_side(&self) -> bool {
+    pub(super) fn selection_in_a_side(&mut self) -> bool {
         if self.on_story() {
             return false;
         }
-        match &self.selection {
-            Some(sel) => matches!(sel.pane, Pane::Old | Pane::New | Pane::Wide),
+        match self.selection.as_ref().map(|s| s.pane) {
+            Some(Pane::Old | Pane::New | Pane::Wide) => self.drag_names_something(),
+            Some(_) => false,
             None => self.visual.is_some(),
         }
+    }
+
+    /// Whether a drag covers a line of a side, or a file of the list,
+    /// that it can be named by.
+    fn drag_names_something(&mut self) -> bool {
+        let Some(sel) = &self.selection else {
+            return false;
+        };
+        let (a, b) = sel.ends();
+        let pane = sel.pane;
+        let rows: Vec<u16> = self
+            .spots
+            .iter()
+            .filter(|s| s.pane == pane && (a.0..=b.0).contains(&s.row))
+            .map(|s| s.rect.y)
+            .collect();
+        rows.into_iter().any(|y| match pane {
+            Pane::List => self.list_file_on(y).is_some(),
+            _ => self.diff_line_at(y).is_some(),
+        })
     }
 
     /// Whether what is selected names lines or files M-c can paste: a
     /// side's, the column's or the list's, never the outline's or a
     /// heading's.
-    pub(super) fn selection_names_lines(&self) -> bool {
-        match &self.selection {
-            Some(sel) if self.on_story() => sel.pane == Pane::Wide,
-            Some(sel) => sel.pane != Pane::Head,
+    pub(super) fn selection_names_lines(&mut self) -> bool {
+        match self.selection.as_ref().map(|s| s.pane) {
+            Some(pane) if self.on_story() => pane == Pane::Wide,
+            Some(Pane::Head) => false,
+            Some(_) => self.drag_names_something(),
             None => true,
         }
     }

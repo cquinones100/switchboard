@@ -130,7 +130,8 @@ impl App {
         self.reader.col = width(&line[..byte.min(line.len())]);
         self.follow_column();
         if let Some(text) = yanked {
-            self.copy_yanked(&text, true);
+            let linewise = self.story_vim.register.linewise;
+            self.copy_yanked(&text, linewise, true);
         }
         Act::Redraw
     }
@@ -220,7 +221,8 @@ impl App {
         self.moved = true;
         self.keep_cursor();
         if let Some(text) = yanked {
-            self.copy_yanked(&text, false);
+            let linewise = self.vim.register.linewise;
+            self.copy_yanked(&text, linewise, false);
         }
         Act::Redraw
     }
@@ -229,8 +231,8 @@ impl App {
     /// lines its screen lines cover, from the cursor's down, as the file
     /// has them (a wrapped line whole, a tab a tab) or the column's
     /// lines copy; any other its text.
-    fn copy_yanked(&mut self, text: &str, story: bool) {
-        if !text.ends_with('\n') {
+    fn copy_yanked(&mut self, text: &str, linewise: bool, story: bool) {
+        if !linewise {
             return self.copy_text(text);
         }
         let n = text.lines().count().max(1);
