@@ -4,6 +4,8 @@ paths:
   - "src/remote/**"
   - "assets/phone/**"
   - "src/demo/phone.rs"
+  - "src/agent/screen.rs"
+  - "src/agent/screens/**"
   - "src/platform/**"
 ---
 

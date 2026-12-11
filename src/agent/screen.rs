@@ -445,13 +445,16 @@ pub fn step_presses(found: &Prompt, to: &StepTo) -> Result<(Vec<Press>, String),
 /// lines between them, and the few lines above it as the question.
 ///
 /// A question Claude asks with AskUserQuestion has more to it. Its options
-/// end with "Type something", for an answer of your own, and a rule sets
-/// "Chat about this" apart below; that last option above the rule is
-/// `free`, found by its place. With several questions they come one at a
-/// time, under a line of their names marked ☐ or ☒, read as `steps`, with
-/// Submit's step reviewing the answers (`review`). A question that takes
-/// several answers (`multi`) shows each option as [ ] or [✔], and a Submit
-/// row after the options moves on. One whose options carry a preview draws
+/// end with "Type something", for an answer of your own, `free`: in
+/// Claude Code 2.1.335 a rule sets "Chat about this" apart below, and the
+/// last option above the rule is free; 2.1.341 draws neither, and its last
+/// option, "Type something else", is. With several questions they come one
+/// at a time, under a line of their names (2.1.335's marked ☐ or ☒,
+/// 2.1.341's after `Ask`), read as `steps`, with Submit's step reviewing
+/// the answers (`review`). A question that takes several answers
+/// (`multi`) shows each option as [ ] or [✔], and a Submit (or Next) row
+/// after the options moves on. The screens each version drew are kept in
+/// `screens/claude-code-<version>/`, and every one is read in its tests. One whose options carry a preview draws
 /// it in a box to their right (`preview`), its edge on the options' rows.
 ///
 /// A screen scrolled back (`scrolled_back`) shows none: the numbered lines
@@ -459,7 +462,9 @@ pub fn step_presses(found: &Prompt, to: &StepTo) -> Result<(Vec<Press>, String),
 /// prompt Claude waits on is out of sight below. A numbered list is a
 /// prompt only with Claude Code's footer (`FOOTER`) under it, or the
 /// bottom of the box it is drawn in, so a list in Claude's reply above a
-/// prompt that can't be read is never taken for one.
+/// prompt that can't be read is never taken for one. The one exception is
+/// 2.1.335's Submit step, drawn with no footer: Submit answers and Cancel
+/// under a line of names, as the screen's last lines.
 ///
 /// An MCP server's input prompt (`elicitation_in`) has no numbers: its
 /// Accept and Decline are read as options 1 and 2, chosen with the arrows.
