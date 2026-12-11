@@ -132,7 +132,8 @@ fn app_token() -> Result<Option<String>, String> {
     println!("  1. Under Socket Mode, turn it on and generate an app-level token with the");
     println!("     connections:write scope (it starts with xapp-).");
     println!("  2. Under Event Subscriptions, turn them on and, under events on behalf of");
-    println!("     users, add message.channels, message.groups, message.im and message.mpim.");
+    println!("     users, add message.channels, message.groups, message.im, message.mpim");
+    println!("     and reaction_added.");
     println!("  3. Reinstall the app to your workspace.\n");
     print!("Paste the app-level token, or press Enter to skip (it isn't shown): ");
     let _ = std::io::stdout().flush();

@@ -2,8 +2,8 @@
 //! your own, with its app-level token (`xapp-`, scope `connections:write`)
 //! stored beside its user token by `switchboard setup slack-user`, and the
 //! app subscribed on your behalf to `message.channels`, `message.groups`,
-//! `message.im` and `message.mpim`. New with the Rust version, with no
-//! tmux-version file behind it.
+//! `message.im`, `message.mpim` and `reaction_added`. New with the Rust
+//! version, with no tmux-version file behind it.
 //!
 //! The socket is `integrations::slack_socket::socket_loop`, which
 //! acknowledges each envelope and reconnects with backoff; the app is
@@ -15,6 +15,14 @@
 //! look still reads from where it last did. Only an event Slack delivered
 //! for your sign-in's member, in its workspace, is taken.
 //!
+//! A `reaction_added` someone else made to a message of yours, while
+//! Settings' `slack_reactions` is on, is read with the message it is on
+//! (`slack_api::reaction_of_event`) and added to the view as an item of
+//! its own, which notifies as a message does; one made while the
+//! connection is down is never looked for. Once the connection is up, it
+//! asks Slack whether the sign-in has `reactions:read`
+//! (`slack_api::reactions_readable`), which the view says to add.
+//!
 //! The server holds the connection while `wanted` says so (Settings'
 //! `slack_live`, with "Slack without a tab" and "Read Slack through your own
 //! token" on, and a sign-in with an app-level token) while you're at the
@@ -25,7 +33,7 @@
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Dirs, slack_api, slack_look, slack_user};
 use crate::integrations::slack_socket::{Envelope, Socket, socket_loop};
@@ -113,7 +121,19 @@ pub async fn run(dirs: Dirs, send: impl Fn(Live) + Send + Sync + 'static) {
     let take = async {
         while let Some(news) = rx.recv().await {
             match news {
-                Socket::Envelope(Envelope::Hello) => send(Live::Up),
+                Socket::Envelope(Envelope::Hello) => {
+                    send(Live::Up);
+                    // Asked beside the messages, which it never holds up.
+                    if settings::is_on(Key::SLACK_REACTIONS) {
+                        let state = dirs.state.clone();
+                        tokio::spawn(async move {
+                            let client = slack_api::client(&state).await;
+                            if let Some(client) = slack_api::usable(&state, client) {
+                                slack_api::reactions_readable(&state, &client, SOURCE).await;
+                            }
+                        });
+                    }
+                }
                 Socket::Envelope(Envelope::Event {
                     event,
                     team,
@@ -160,16 +180,45 @@ async fn take(
     // Only what the view would show is read further, and nothing while
     // Slack asked to wait: the look catches up on that.
     let now = util::now_ms();
-    if !slack_look::would_show(dirs, &who.user, event, now) {
+    let reaction = event.get("type").and_then(Value::as_str) == Some("reaction_added");
+    if reaction {
+        if !reaction_wanted(&who, event) {
+            return None;
+        }
+    } else if !slack_look::would_show(dirs, &who.user, event, now) {
         return None;
     }
-    let look_waits = slack_api::look_slowed(&dirs.state).unwrap_or(0);
+    // The look's own wait is for its search, which a reaction never asks,
+    // and a reaction no look brings back.
+    let look_waits = if reaction {
+        0
+    } else {
+        slack_api::look_slowed(&dirs.state).unwrap_or(0)
+    };
     if now < WAIT_UNTIL.load(Ordering::SeqCst).max(look_waits) {
         return Some(Err("Slack asked to wait".to_string()));
     }
     let Some(client) = slack_api::usable(&dirs.state, slack_api::client(&dirs.state).await) else {
         return Some(Err("your Slack sign-in couldn't be read".to_string()));
     };
+    if reaction {
+        return match slack_api::reaction_of_event(&client, event, &who, SOURCE).await {
+            Ok(Some(item)) => Some({
+                // As `take_live` does: a look saves the same file.
+                let _saving = super::slack::saving();
+                super::slack::add(&dirs.state, &json!({ "items": [item] }), util::now_ms())
+                    .map(|_| 1)
+                    .map_err(|e| e.to_string())
+            }),
+            Ok(None) => None,
+            Err(why) => {
+                if let Some(wait) = slack_user::retry_after_ms(&why) {
+                    WAIT_UNTIL.store(util::now_ms().saturating_add(wait), Ordering::SeqCst);
+                }
+                Some(Err(why))
+            }
+        };
+    }
     let found = match slack_api::found_of_event(&client, event, &who, SOURCE).await {
         Ok(Some(found)) => found,
         Ok(None) => return None,
@@ -181,4 +230,16 @@ async fn take(
         }
     };
     Some(slack_look::take_live(dirs, &who.user, found, util::now_ms()).map_err(|e| e.to_string()))
+}
+
+/// Whether a `reaction_added` is one to read: Settings' `slack_reactions`
+/// on, and someone else reacting to a message of yours.
+fn reaction_wanted(who: &slack_user::SignIn, event: &Value) -> bool {
+    let text = |p: &str| event.pointer(p).and_then(Value::as_str).unwrap_or("");
+    settings::is_on(Key::SLACK_REACTIONS)
+        && text("/item/type") == "message"
+        && !who.user.is_empty()
+        && text("/item_user") == who.user
+        && !text("/user").is_empty()
+        && text("/user") != who.user
 }

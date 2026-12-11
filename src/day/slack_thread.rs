@@ -125,6 +125,19 @@ pub struct Said {
     /// The links it had behind words (`slack_look::linked`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
+    /// Its reactions, in Slack's order: only through your own token.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reacted>,
+}
+
+/// One emoji reacted to a message with: its name, how many reacted with
+/// it, and whether you are one of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reacted {
+    pub name: String,
+    pub count: u32,
+    #[serde(default)]
+    pub mine: bool,
 }
 
 /// A thread as read: its first message and the replies, oldest first, how
@@ -204,10 +217,21 @@ pub fn wanted(
     most: usize,
 ) -> Vec<(String, String)> {
     let mut newest: BTreeMap<String, (f64, String, String)> = BTreeMap::new();
+    // A thread kept from before a reaction in it came, which it lacks.
+    let mut reacted_since: Vec<String> = Vec::new();
     for m in &saved.items {
         let Some(thread) = m.thread.as_deref().filter(|t| !t.is_empty()) else {
             continue;
         };
+        if let Some(r) = &m.reaction {
+            let at = r.at.parse::<f64>().unwrap_or(0.0);
+            if kept
+                .get(&m.thread_key())
+                .is_some_and(|t| (t.read as f64) / 1000.0 < at)
+            {
+                reacted_since.push(m.thread_key());
+            }
+        }
         let ts: f64 = m.ts.parse().unwrap_or(0.0);
         let at =
             newest
@@ -232,7 +256,9 @@ pub fn wanted(
     }
     let mut out: Vec<(f64, String, String)> = newest
         .into_iter()
-        .filter(|(k, (ts, _, _))| kept.get(k).is_none_or(|t| t.newest() < *ts))
+        .filter(|(k, (ts, _, _))| {
+            reacted_since.contains(k) || kept.get(k).is_none_or(|t| t.newest() < *ts)
+        })
         .map(|(_, v)| v)
         .collect();
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -397,7 +423,10 @@ async fn read_either(
 ) -> anyhow::Result<Thread> {
     let key = format!("{channel}:{ts}");
     if let Some(client) = token {
-        match slack_api::thread(client, channel, ts, now, "Slack view: a thread").await {
+        let me = super::slack_user::signed_in(state)
+            .map(|who| who.user)
+            .unwrap_or_default();
+        match slack_api::thread(client, channel, ts, &me, now, "Slack view: a thread").await {
             Ok(thread) => {
                 slack_api::one_worked(state, Part::Threads, &key);
                 return Ok(thread);
@@ -873,5 +902,25 @@ mod tests {
             "newest first, a kept thread you wrote in since too; the kept one, the message in no thread and a thread not kept you wrote in left out"
         );
         assert_eq!(wanted(&saved, &kept, 1).len(), 1);
+        // A reaction in a kept thread read before it came reads it again,
+        // though its message is no newer than the thread.
+        let reacted = |at: &str| slack::Saved {
+            items: vec![slack::Message {
+                reaction: Some(slack::Reaction {
+                    name: "tada".into(),
+                    user: "UDEE".into(),
+                    from: "Dee".into(),
+                    at: at.into(),
+                }),
+                ..m("C2", "11.0", Some("3.0"))
+            }],
+            ..Default::default()
+        };
+        kept.get_mut("C2:3.0").unwrap().read = 20_000;
+        assert_eq!(
+            wanted(&reacted("21.0"), &kept, 8),
+            [("C2".to_string(), "3.0".to_string())]
+        );
+        assert!(wanted(&reacted("19.0"), &kept, 8).is_empty(), "read since");
     }
 }

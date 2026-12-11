@@ -88,6 +88,22 @@ pub struct Message {
     /// after its text (`shown`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Someone reacting to this message of yours (`slack_live`), which
+    /// makes it an item of its own: `user` and `from` are you, `ts` the
+    /// message's, and it came when the reaction did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<Reaction>,
+}
+
+/// A reaction to a message of yours: the emoji's name, who added it, and
+/// when (Slack's `event_ts`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub name: String,
+    pub user: String,
+    #[serde(default)]
+    pub from: String,
+    pub at: String,
 }
 
 impl Message {
@@ -101,8 +117,13 @@ impl Message {
             .join("\n")
     }
 
+    /// When it came: a reaction's time, else the message's.
     fn ts(&self) -> f64 {
-        self.ts.parse().unwrap_or(0.0)
+        self.reaction
+            .as_ref()
+            .map_or(self.ts.as_str(), |r| r.at.as_str())
+            .parse()
+            .unwrap_or(0.0)
     }
 
     // Its thread: its channel and the thread's ts, or its own ts when it
@@ -227,6 +248,10 @@ pub struct Ref {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
     pub ts: String,
+    /// When a reaction item came (its reaction's time), which dismissing
+    /// it puts away up to, since it is listed by that time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 /// Dismisses messages until their threads get something newer.
@@ -240,7 +265,7 @@ pub fn dismiss(state: &Path, messages: &[Ref], now: i64) {
             ..Message::default()
         }
         .thread_key();
-        let ts: f64 = m.ts.parse().unwrap_or(0.0);
+        let ts: f64 = m.at.as_ref().unwrap_or(&m.ts).parse().unwrap_or(0.0);
         let was = all.get(&key).and_then(Value::as_f64).unwrap_or(0.0);
         all.insert(key, was.max(ts).into());
     }
@@ -419,13 +444,34 @@ pub fn slack_view(look: &Look) -> ViewData {
                 )
             };
             let time = (m.ts() * 1000.0) as i64;
-            let old = time <= seen || answered || acted.contains_key(&format!("{}:{}", m.channel, m.ts));
+            // A reaction acted on before it came leaves it new.
+            let acted_on = acted.get(&format!("{}:{}", m.channel, m.ts)).is_some_and(|at| {
+                m.reaction.is_none() || at.as_f64().is_some_and(|at| at as i64 >= time)
+            });
+            let old = time <= seen || answered || acted_on;
             let from = if m.from.is_empty() { "Someone" } else { &m.from };
             let place = if m.r#where.is_empty() { "Slack" } else { &m.r#where };
+            // A reaction names who added it and the emoji, drawn as the
+            // view draws a message's.
+            let who = match &m.reaction {
+                Some(r) => {
+                    let code = format!(":{}:", r.name);
+                    format!(
+                        "{} reacted {} to your message",
+                        if r.from.is_empty() { "Someone" } else { &r.from },
+                        if super::slack_emoji::on() {
+                            super::slack_emoji::with_standard(&code)
+                        } else {
+                            code
+                        }
+                    )
+                }
+                None => from.to_string(),
+            };
             let mut item = Item::new(
                 format!("{}:{}", m.channel, m.ts),
                 format!(
-                    "{} {from} · {place}{}",
+                    "{} {who} · {place}{}",
                     mark(&m.kind),
                     if old { " · seen" } else { "" }
                 ),
@@ -442,7 +488,12 @@ pub fn slack_view(look: &Look) -> ViewData {
             .data(json!({
                 "kind": m.kind,
                 "old": old,
-                "message": Ref { channel: m.channel.clone(), thread: m.thread.clone(), ts: m.ts.clone() },
+                "message": Ref {
+                    channel: m.channel.clone(),
+                    thread: m.thread.clone(),
+                    ts: m.ts.clone(),
+                    at: m.reaction.as_ref().map(|r| r.at.clone()),
+                },
                 "user": m.user,
                 "from": m.from,
                 "where": m.r#where,
@@ -450,6 +501,7 @@ pub fn slack_view(look: &Look) -> ViewData {
                 "thread": m.thread_key(),
                 "answered": answered,
                 "links": m.links,
+                "reaction": m.reaction,
                 "replies": threads.get(&m.thread_key()).map(|t| t.replies),
                 "root": threads.get(&m.thread_key()).and_then(|t| t.messages.first()).map(|r| json!({
                     "user": r.user, "from": r.from, "text": r.text, "ts": r.ts, "links": r.links,
@@ -761,6 +813,16 @@ fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Resu
                 .filter(|f| !f.is_empty())
                 .take(20)
                 .collect(),
+            reaction: i
+                .get("reaction")
+                .and_then(|r| serde_json::from_value::<Reaction>(r.clone()).ok())
+                .filter(|r| is_ts(&r.at) && is_channel(&r.user) && !r.name.is_empty())
+                .map(|r| Reaction {
+                    name: r.name.chars().take(100).collect(),
+                    user: r.user,
+                    from: r.from.chars().take(80).collect(),
+                    at: r.at,
+                }),
         })
         .collect();
     let new = items.len();
@@ -937,11 +999,13 @@ mod tests {
                     channel: "C1".into(),
                     thread: None,
                     ts: items[0]["ts"].as_str().unwrap().into(),
+                    at: None,
                 },
                 Ref {
                     channel: "C3".into(),
                     thread: None,
                     ts: items[1]["ts"].as_str().unwrap().into(),
+                    at: None,
                 },
             ],
             later,

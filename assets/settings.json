@@ -406,6 +406,13 @@
     "default": true
   },
   {
+    "key": "slack_reactions",
+    "category": "Mission control: Slack",
+    "label": "Notify when someone reacts to your Slack message",
+    "description": "While the Slack view takes messages as they are posted (\"Take Slack messages as they're posted\"), someone else reacting to a message of yours adds a notification naming them, the emoji and your message, which opens its DM or thread in the Slack view. Your app needs the reactions:read scope and the reaction_added event (switchboard setup slack-user). Reactions added while the connection is down aren't looked for afterwards. Off, no reaction notifies; a thread beside the list still shows its reactions",
+    "default": true
+  },
+  {
     "key": "view_reopen",
     "category": "Mission control: Reopen",
     "label": "Reopen",

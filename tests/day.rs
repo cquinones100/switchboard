@@ -943,3 +943,247 @@ fn messages_come_as_theyre_posted_over_socket_mode_acknowledged_and_taken_again_
         std::env::remove_var(slack_live::APP_TOKEN_ENV);
     }
 }
+
+#[cfg(feature = "net")]
+#[test]
+fn someone_reacting_to_your_message_over_socket_mode_adds_an_item_that_notifies() {
+    use futures_util::{SinkExt, StreamExt};
+    use switchboard::day::{slack_api, slack_live, slack_user};
+    use switchboard::demo::services::{Fake as Service, Reply, Service as Kind};
+    use tokio_tungstenite::tungstenite::Message as Ws;
+
+    let home = Home::new("slack-reactions");
+    let dirs = home.dirs.clone();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let socket_url = format!("ws://{}/", listener.local_addr().unwrap());
+    let secs = util::now_ms() / 1000;
+    let mine_ts = format!("{}.000100", secs - 60);
+    let theirs_ts = format!("{}.000200", secs - 50);
+    let history = mine_ts.clone();
+    // A sign-in without reactions:read, which only reactions.list says.
+    let slack = Service::start(Kind::Web, move |request| {
+        let q = request.target.clone();
+        let body = match request.path().trim_start_matches("/api/") {
+            "apps.connections.open" => json!({ "ok": true, "url": socket_url }),
+            "users.info" => json!({ "ok": true, "user": { "name": "lin", "real_name": "Lin" } }),
+            "conversations.history" if q.contains(&format!("latest={history}")) => {
+                json!({ "ok": true, "messages": [
+                    { "user": "U0MEMEME1", "ts": history, "text": "shipping today\nafter lunch" }
+                ] })
+            }
+            "reactions.list" => {
+                json!({ "ok": false, "error": "missing_scope", "needed": "reactions:read" })
+            }
+            _ => return None,
+        };
+        Some(Reply::json(200, body))
+    });
+    // SAFETY: the test holds ENV, through `home`.
+    unsafe {
+        std::env::set_var("SWITCHBOARD_SLACK_API", format!("{}/api", slack.url));
+        std::env::set_var(slack_user::TOKEN_ENV, "xoxp-mine");
+        std::env::set_var(slack_live::APP_TOKEN_ENV, "xapp-mine");
+    }
+    let settings = |more: Value| {
+        let mut all = json!({ "view_slack": true });
+        all.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        std::fs::write(home.root.join("settings.json"), all.to_string()).unwrap();
+        switchboard::settings::reload_settings();
+    };
+    settings(json!({}));
+    let who = slack_user::SignIn {
+        team: "T1".into(),
+        url: "https://x.slack.com/".into(),
+        user: "U0MEMEME1".into(),
+        live: true,
+    };
+    slack_user::save_sign_in(&dirs.state, &who).unwrap();
+
+    let envelope = |id: &str, event: Value| {
+        json!({ "type": "events_api", "envelope_id": id,
+                "payload": { "team_id": "T1", "api_app_id": "AMINE", "event": event,
+                             "authorizations": [{ "team_id": "T1", "user_id": "U0MEMEME1", "is_bot": false }] } })
+        .to_string()
+    };
+    let reaction = |id: &str, by: &str, whose: &str, ts: &str, at: i64| {
+        envelope(
+            id,
+            json!({ "type": "reaction_added", "user": by, "reaction": "tada", "item_user": whose,
+                    "item": { "type": "message", "channel": "D0LIN", "ts": ts },
+                    "event_ts": format!("{at}.000300") }),
+        )
+    };
+    // A DM after the reactions, so once it is taken the ones before it are.
+    let dm = |id: &str, at: i64| {
+        envelope(
+            id,
+            json!({ "type": "message", "channel": "D0LIN", "channel_type": "im",
+                    "user": "ULIN", "text": "done?", "ts": format!("{at}.000400") }),
+        )
+    };
+    let first = vec![
+        reaction("E1", "ULIN", "U0MEMEME1", &mine_ts, secs - 10),
+        reaction("E2", "ULIN", "ULIN", &theirs_ts, secs - 9),
+        reaction("E3", "U0MEMEME1", "U0MEMEME1", &mine_ts, secs - 8),
+        dm("E4", secs - 7),
+    ];
+    let second = vec![
+        reaction("E5", "ULIN", "U0MEMEME1", &mine_ts, secs - 6),
+        dm("E6", secs - 5),
+    ];
+    let (go_tx, mut go) = tokio::sync::mpsc::unbounded_channel::<()>();
+    runtime.spawn(async move {
+        for (n, envelopes) in [first, second].into_iter().enumerate() {
+            // The second connection waits for Settings to change.
+            if n == 1 {
+                go.recv().await;
+            }
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            socket
+                .send(Ws::text(json!({ "type": "hello" }).to_string()))
+                .await
+                .unwrap();
+            let count = envelopes.len();
+            for e in envelopes {
+                socket.send(Ws::text(e)).await.unwrap();
+            }
+            for _ in 0..count {
+                socket.next().await;
+            }
+            if n == 1 {
+                std::future::pending::<()>().await;
+            }
+            drop(socket);
+        }
+    });
+    let (said_tx, said) = std::sync::mpsc::channel::<String>();
+    let said_tx = std::sync::Mutex::new(said_tx);
+    let live = runtime.spawn(slack_live::run(dirs.clone(), move |live| {
+        let _ = said_tx.lock().unwrap().send(format!("{live:?}"));
+    }));
+    let wait = Duration::from_secs(30);
+    let took = |n: usize| {
+        let mut heard = Vec::new();
+        while heard
+            .iter()
+            .filter(|h: &&String| h.starts_with("Took"))
+            .count()
+            < n
+        {
+            heard.push(
+                said.recv_timeout(wait)
+                    .expect("the connection says what happens"),
+            );
+        }
+        heard
+    };
+    let heard = took(2);
+    assert_eq!(
+        heard
+            .iter()
+            .filter(|h| h.starts_with("Took"))
+            .collect::<Vec<_>>(),
+        ["Took(Ok(1))", "Took(Ok(1))"],
+        "your message's reaction and the DM, nothing for the others: {heard:?}"
+    );
+    let view = || {
+        slack::slack_view(&slack::Look {
+            state: &dirs.state,
+            background: true,
+            looping: false,
+            down: None,
+            now: util::now_ms(),
+            threads: &Default::default(),
+            yours: Default::default(),
+        })
+    };
+    let items = view().items;
+    let reacted = items
+        .iter()
+        .find(|i| i.data.get("reaction").is_some_and(|r| r.is_object()))
+        .expect("the reaction is an item");
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(reacted.id, format!("D0LIN:{mine_ts}"), "your message's");
+    assert!(
+        reacted.title.contains("Lin reacted") && reacted.title.contains("to your message"),
+        "{}",
+        reacted.title
+    );
+    assert_eq!(reacted.detail, "shipping today after lunch");
+    assert_eq!(reacted.data["old"], json!(false), "new, so it notifies");
+    assert_eq!(reacted.data["message"]["channel"], "D0LIN", "in that DM");
+    assert_eq!(reacted.time, Some((secs - 10) * 1000), "when it came");
+
+    // Without reactions:read, the view says to add it.
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let note = slack_api::note(&dirs.state, true, true, true).unwrap_or_default();
+        if note.contains("Add reactions:read") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{note}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Off in Settings, a reaction adds nothing.
+    settings(json!({ "slack_reactions": false }));
+    go_tx.send(()).unwrap();
+    let heard = took(1);
+    assert_eq!(
+        heard
+            .iter()
+            .filter(|h| h.starts_with("Took"))
+            .collect::<Vec<_>>(),
+        ["Took(Ok(1))"],
+        "the DM alone: {heard:?}"
+    );
+    let saved: Value = serde_json::from_str(&read(dirs.state.join("slack.json"))).unwrap();
+    let reaction_at: Vec<&str> = saved["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i.pointer("/reaction/at").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        reaction_at,
+        [format!("{}.000300", secs - 10)],
+        "the first kept"
+    );
+    assert!(
+        !slack_api::note(&dirs.state, true, true, true)
+            .unwrap_or_default()
+            .contains("reactions:read"),
+        "nothing said of the scope while it is off"
+    );
+    live.abort();
+
+    // Dismissed, it goes, though it came after the message it is on.
+    let reacted = view()
+        .items
+        .into_iter()
+        .find(|i| i.data.get("reaction").is_some_and(|r| r.is_object()))
+        .unwrap();
+    let message: slack::Ref = serde_json::from_value(reacted.data["message"].clone()).unwrap();
+    slack::dismiss(&dirs.state, &[message], util::now_ms());
+    assert!(
+        !view()
+            .items
+            .iter()
+            .any(|i| i.data.get("reaction").is_some_and(|r| r.is_object())),
+        "dismissed"
+    );
+    std::fs::remove_file(home.root.join("settings.json")).unwrap();
+    switchboard::settings::reload_settings();
+    // SAFETY: as above.
+    unsafe {
+        std::env::remove_var("SWITCHBOARD_SLACK_API");
+        std::env::remove_var(slack_user::TOKEN_ENV);
+        std::env::remove_var(slack_live::APP_TOKEN_ENV);
+    }
+}

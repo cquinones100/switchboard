@@ -48,7 +48,7 @@ use super::render::{Image, Shape};
 use super::views::View;
 use super::{HitBox, Spot};
 use crate::day::slack_emoji::{self, Custom, Piece};
-use crate::day::slack_thread::{Said, SlackFile, Thread};
+use crate::day::slack_thread::{Reacted, Said, SlackFile, Thread};
 use crate::items::Item;
 use crate::photos::{Service, Who};
 use crate::sidebar::model::TabModel;
@@ -214,8 +214,19 @@ fn section_key(item: &Item) -> (Kind, String) {
     }
 }
 
-fn when(item: &Item) -> f64 {
+/// A row's message's own time, whatever brought it.
+fn secs_of(item: &Item) -> f64 {
     get(item, "ts").parse::<f64>().unwrap_or(0.0)
+}
+
+/// When a row came: a reaction's time, else its message's.
+fn when(item: &Item) -> f64 {
+    item.data
+        .pointer("/reaction/at")
+        .and_then(Value::as_str)
+        .unwrap_or(get(item, "ts"))
+        .parse::<f64>()
+        .unwrap_or(0.0)
 }
 
 /// The board's rows in the order it draws them: by section (Mentions,
@@ -1493,6 +1504,7 @@ fn said_of(item: &Item) -> Said {
         files: Vec::new(),
         refs: Vec::new(),
         links: Vec::new(),
+        reactions: Vec::new(),
     }
 }
 
@@ -1558,7 +1570,9 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
     let saved_after = |from: f64| {
         members(item)
             .iter()
-            .filter(|m| is_reply(m) && when(m) > from)
+            // By the message's own time: a reaction to a reply already
+            // read is no reply saved since.
+            .filter(|m| is_reply(m) && secs_of(m) > from)
             .count()
     };
     let replies = match item.data.get("replies").and_then(Value::as_u64) {
@@ -1585,13 +1599,24 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
     if get(item, "kind") == "reminder" {
         facts.push("due".into());
     }
+    // Someone reacting to your message: who, and with what.
+    if let Some(r) = item.data.get("reaction").filter(|r| r.is_object()) {
+        let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("");
+        let emoji = emoji_of(s("name"), look);
+        let who = if s("from").is_empty() {
+            "Someone"
+        } else {
+            s("from")
+        };
+        facts.push(format!("{who} reacted {emoji}"));
+    }
     // Marking it read in Slack failed, after the one more try.
     if item.data.get("mark_failed").is_some() {
         facts.push("not marked read".into());
     }
     let facts = facts.join(" · ");
     let wide = look.cols >= NAMES_AT;
-    let when = when::ago(Some(secs(get(item, "ts"))), look.now_ms / 1000, Ago::Short);
+    let when = when::ago(Some(when(item) as i64), look.now_ms / 1000, Ago::Short);
     // The bar's column, the avatar, who started it, where and when it
     // started, when it last moved.
     let inner = w.saturating_sub(1);
@@ -1782,6 +1807,63 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
         .collect()
 }
 
+/// An emoji by its name as the view draws one in words: a standard one (or
+/// the workspace's alias of one) as itself, else its code, which `body`
+/// draws as the workspace's picture.
+fn emoji_of(name: &str, look: &Look) -> String {
+    let code = format!(":{name}:");
+    if !look.emoji_on {
+        return code;
+    }
+    match look.emoji.get(name) {
+        Some(Custom::Standard(c)) => c.clone(),
+        _ => slack_emoji::with_standard(&code),
+    }
+}
+
+/// A message's reactions under its words, as Slack shows them: each emoji
+/// (drawn as its words' are) and how many reacted with it, yours in the
+/// accent, as many to a line as fit `w`.
+fn reaction_lines(reactions: &[Reacted], w: usize, look: &Look) -> Vec<Vec<Run>> {
+    let theme = look.theme;
+    let room = w.saturating_sub(kit::SAID_INDENT + 1);
+    let mut out: Vec<Vec<Run>> = Vec::new();
+    let mut line: Vec<Run> = Vec::new();
+    let mut x = 0;
+    for r in reactions {
+        let mut chip: Vec<Run> = body(&emoji_of(&r.name, look), usize::MAX, 1, 0, Tone::Text, look)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|run| run_width(run) > 0)
+            .collect();
+        let tone = if r.mine {
+            Tone::Accent.bold(theme)
+        } else {
+            Tone::Dim.style(theme)
+        };
+        chip.push(Run::Text(Span::styled(format!(" {}", r.count), tone)));
+        let wide: usize = chip.iter().map(run_width).sum();
+        if x > 0 && x + 2 + wide > room {
+            out.push(std::mem::take(&mut line));
+            x = 0;
+        }
+        if x == 0 {
+            line.push(Run::Text(Span::raw(" ".repeat(kit::SAID_INDENT))));
+        } else {
+            line.push(Run::Text(Span::raw("  ")));
+            x += 2;
+        }
+        x += wide;
+        line.extend(chip);
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
 /// The list's left column: the accent bar on the chosen message's lines.
 fn bar(chosen: bool, theme: &Theme) -> Run {
     Run::Text(Span::styled(
@@ -1928,6 +2010,11 @@ fn thread_lines(
             words.push(Vec::new());
         }
         for line in words {
+            let mut runs = vec![mark_again(&mark)];
+            runs.extend(line);
+            out.push(runs);
+        }
+        for line in reaction_lines(&m.reactions, w, look) {
             let mut runs = vec![mark_again(&mark)];
             runs.extend(line);
             out.push(runs);
@@ -2237,6 +2324,7 @@ mod tests {
                     files: Vec::new(),
                     refs: Vec::new(),
                     links: Vec::new(),
+                    reactions: Vec::new(),
                 },
                 Said {
                     user: "UDee".into(),
@@ -2246,6 +2334,7 @@ mod tests {
                     files: Vec::new(),
                     refs: Vec::new(),
                     links: Vec::new(),
+                    reactions: Vec::new(),
                 },
                 Said {
                     user: "UEd".into(),
@@ -2255,6 +2344,18 @@ mod tests {
                     files: Vec::new(),
                     refs: Vec::new(),
                     links: Vec::new(),
+                    reactions: vec![
+                        Reacted {
+                            name: "eyes".into(),
+                            count: 3,
+                            mine: true,
+                        },
+                        Reacted {
+                            name: "partyparrot".into(),
+                            count: 1,
+                            mine: false,
+                        },
+                    ],
                 },
             ],
             replies: 2,
@@ -3002,6 +3103,30 @@ mod tests {
                 && web.contains("In Progress")
                 && web.contains("no tab yet"),
             "{web}"
+        );
+    }
+
+    #[test]
+    fn the_thread_beside_shows_each_messages_reactions_with_their_counts() {
+        let thread = thread();
+        let (lines, _) = draw(200, Some(&thread), false, &[]);
+        let pane = |l: &String| l.split('│').nth(2).unwrap_or("").to_string();
+        let at = lines
+            .iter()
+            .position(|l| pane(l).contains("a newer one"))
+            .unwrap();
+        let under = pane(&lines[at + 1]);
+        assert!(
+            under.contains("👀 3") && under.contains(":partyparrot: 1"),
+            "a standard emoji drawn, a workspace's own by its code with no picture: {under}"
+        );
+        let dee = lines
+            .iter()
+            .position(|l| pane(l).contains("an older reply"))
+            .unwrap();
+        assert!(
+            !pane(&lines[dee + 1]).contains(" 1"),
+            "a message without reactions shows none"
         );
     }
 

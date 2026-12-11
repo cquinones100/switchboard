@@ -686,12 +686,22 @@ impl Server {
         emoji_names.extend(
             shown_rows(m, &view)
                 .into_iter()
-                .flat_map(|i| slack_board::words_of(&view.data.items[i]))
-                .chain(
-                    thread
-                        .iter()
-                        .flat_map(|t| t.messages.iter().map(|s| s.text.clone())),
-                )
+                .flat_map(|i| {
+                    let item = &view.data.items[i];
+                    // A reaction's emoji, which the row names, too.
+                    let reaction = item
+                        .data
+                        .pointer("/reaction/name")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|name| format!(":{name}:"));
+                    slack_board::words_of(item).into_iter().chain(reaction)
+                })
+                .chain(thread.iter().flat_map(|t| {
+                    t.messages.iter().flat_map(|s| {
+                        std::iter::once(s.text.clone())
+                            .chain(s.reactions.iter().map(|r| format!(":{}:", r.name)))
+                    })
+                }))
                 .flat_map(|text| crate::day::slack_emoji::custom_names(&text).collect::<Vec<_>>()),
         );
         m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
