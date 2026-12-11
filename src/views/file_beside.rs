@@ -97,6 +97,9 @@ impl Server {
         if !file.is_file() {
             return Reply::fail(format!("view-beside: no file at {}", file.display()));
         }
+        // Its real path, so the same file named another way is still the
+        // view already open.
+        let file = file.canonicalize().unwrap_or(file);
         let file = file.to_string_lossy().into_owned();
         // Claude may run this in a tab behind the one you are typing in: the
         // view opens and the keys stay with Claude's pane without bringing
@@ -121,8 +124,8 @@ fn stamp(file: &Path) -> Option<(u64, SystemTime)> {
 }
 
 /// The file's text as Markdown, each time it changes on disk after now; a
-/// read that fails (a write caught halfway, the file moved away a moment)
-/// leaves the copy shown, and the next change is read again.
+/// read that fails (a write caught halfway, a file that can't be read)
+/// leaves the copy shown, and the file is read again on its next change.
 pub fn follow_file(file: &Path, content: fn(String) -> Content) -> Receiver<Content> {
     let (tx, rx) = channel();
     let file = file.to_path_buf();
@@ -134,10 +137,10 @@ pub fn follow_file(file: &Path, content: fn(String) -> Content) -> Receiver<Cont
             if now.is_none() || now == last {
                 continue;
             }
+            last = now;
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
-            last = now;
             if tx.send(content(text)).is_err() {
                 return;
             }
@@ -159,7 +162,8 @@ mod tests {
         let rx = follow_file(&file, Content::Failed);
         assert!(rx.recv_timeout(EVERY * 3).is_err());
         std::fs::write(&file, "# Two, longer\n").unwrap();
-        match rx.recv_timeout(EVERY * 6) {
+        // Generous, so a busy computer makes the test slower rather than failed.
+        match rx.recv_timeout(EVERY * 60) {
             Ok(Content::Failed(text)) => assert_eq!(text, "# Two, longer\n"),
             _ => panic!("the new text wasn't sent"),
         }

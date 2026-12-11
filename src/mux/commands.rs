@@ -261,7 +261,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "view-beside",
-        "view-beside <file>: the Markdown view of file opened in the side panel beside the caller's pane, the keys left where they were, following the file as it changes; left as it is when it shows that file already, refused where the side panel isn't empty (switchboard view --beside)",
+        "view-beside <file>: the Markdown view of file opened in the side panel beside the caller's pane, the keys left where they were, following the file as it changes; left as it is when it shows that file already, read in its place when it shows another file, and otherwise refused where the side panel isn't empty (switchboard view --beside)",
     ),
     (
         "seen",
