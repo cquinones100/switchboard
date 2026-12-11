@@ -11,7 +11,7 @@
 //! its loop, never waiting, and answers a `palette` with
 //! `ask::Workspace::Offers`, which the connection waits for (`WAIT`) as
 //! Notes' socket waits on the app. The socket is opened on the first ask
-//! and goes with the program.
+//! and removed as the diff ends (`close`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -33,19 +33,21 @@ type Asked = (Wanted, Option<Sender<String>>);
 struct Listening {
     asked: Mutex<Receiver<Asked>>,
     waiting: Mutex<Vec<Sender<String>>>,
-    _socket: Removed,
+    socket: Removed,
 }
 
-/// The socket's file, removed as the program ends.
+/// The socket's file.
 struct Removed(PathBuf);
 
-impl Drop for Removed {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+static LISTENING: OnceLock<Option<Listening>> = OnceLock::new();
+
+/// The socket taken away as the diff ends, since a static is never
+/// dropped: `switchboard diff` calls it once its run returns.
+pub fn close() {
+    if let Some(Some(listening)) = LISTENING.get() {
+        let _ = std::fs::remove_file(&listening.socket.0);
     }
 }
-
-static LISTENING: OnceLock<Option<Listening>> = OnceLock::new();
 
 /// What M-p wants of the diff since it last asked: the socket opened on
 /// the first ask, in a pane of the workspace; nothing outside one.
@@ -136,7 +138,7 @@ fn listen(at: &Path) -> Option<Listening> {
     Some(Listening {
         asked: Mutex::new(asked),
         waiting: Mutex::default(),
-        _socket: Removed(at.to_path_buf()),
+        socket: Removed(at.to_path_buf()),
     })
 }
 

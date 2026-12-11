@@ -18,7 +18,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-use super::board::{self, Board, Comment, Part, Piece};
+use super::board::{self, Board, Comment, Do, Part, Piece};
 use super::follow;
 use super::pager::{self, Content};
 use crate::integrations::github::{self, Repo};
@@ -200,8 +200,17 @@ pub fn board(issue: &Value, now: jiff::Timestamp) -> Board {
         ]
         .map(|(k, w)| (k.to_string(), w.to_string()))
         .to_vec(),
-        actions: Vec::new(),
-        title: String::new(),
+        // Its page, which M-p's "Ticket: Open it in Linear or on GitHub"
+        // opens too (`Pager::offered`).
+        actions: Some(text(issue, "/html_url"))
+            .filter(|u| !u.is_empty())
+            .map(|url| ("Open it on GitHub".to_string(), Do::Open(url)))
+            .into_iter()
+            .collect(),
+        title: format!(
+            "#{}",
+            util::js_string(issue.get("number").unwrap_or(&Value::Null))
+        ),
     }
 }
 

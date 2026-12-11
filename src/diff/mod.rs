@@ -126,7 +126,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
         return ExitCode::FAILURE;
     }
     if !args.iter().any(|a| a == "--ahead" || a == "--plan") {
-        return plugin().run("switchboard diff", args, host::core());
+        let code = plugin().run("switchboard diff", args, host::core());
+        front::close();
+        return code;
     }
     let mut plan = String::new();
     let mut ahead = false;

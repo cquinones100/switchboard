@@ -872,7 +872,7 @@ mod tests {
                 "Ticket: Open it in Linear or on GitHub"
             ]
         );
-        assert_eq!(ticket[1].item.key, "o");
+        assert_eq!(ticket[1].item.key, "", "its menu's");
     }
 
     #[test]

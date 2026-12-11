@@ -1402,7 +1402,11 @@ impl Server {
             let socket = crate::views::follow::socket_for(&view.to_string());
             return Some((palette::Front::View(app), socket));
         }
-        let diff = self.part::<crate::diff::serve::Diff>().here(self, client)?;
+        // The diff's own pane with the keys, never one it sits beside.
+        let diff = self
+            .part::<crate::diff::serve::Diff>()
+            .here(self, client)
+            .filter(|d| *d == here)?;
         Some((
             palette::Front::Diff,
             crate::views::follow::socket_for(&diff.to_string()),

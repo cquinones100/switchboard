@@ -13,6 +13,7 @@
 //! moves (the trail's back and forward) and the menu's own key are left
 //! out, as is a view's step with no story to step between.
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use switchboard_plugin_api::{Offered, Wanted};
 
 use super::actions::{self, ACTIONS, Do, Group};
@@ -85,7 +86,10 @@ impl App {
             .into_iter()
             .find(|(w, ..)| w == words)
             .map(|(.., runs)| runs);
-        self.close_menu();
+        // Back to the diff's own keys from wherever typing is (Vim's search
+        // line, the path filter, a pair begun), as the palette's other
+        // commands press C-\ C-n first.
+        self.key(KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL));
         self.settings = None;
         match runs {
             Some(Runs::Choice(choice)) => self.take_choice(Some(choice)),
@@ -254,5 +258,15 @@ mod tests {
         assert_eq!(app.run_offered("Close"), Act::Quit);
         app.run_offered("Nothing of the diff's");
         assert!(app.menu.is_none());
+    }
+
+    #[test]
+    fn a_pick_made_while_typing_in_the_filter_runs_rather_than_being_typed() {
+        let mut app = app();
+        super::super::tests::press(&mut app, "/");
+        assert!(app.filtering);
+        app.run_offered("Every key of the diff");
+        assert!(!app.filtering, "the filter left");
+        assert!(app.menu.is_some(), "the box of every key is up");
     }
 }

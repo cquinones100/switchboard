@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::board::{self, Board, Comment, Part, Piece, Reply};
+use super::board::{self, Board, Comment, Do, Part, Piece, Reply};
 use super::follow;
 use super::pager::{self, Content};
 use crate::integrations::linear;
@@ -364,8 +364,14 @@ pub fn board(issue: &Value, now: jiff::Timestamp) -> Board {
         ]
         .map(|(k, w)| (k.to_string(), w.to_string()))
         .to_vec(),
-        actions: Vec::new(),
-        title: String::new(),
+        // Its page, which M-p's "Ticket: Open it in Linear or on GitHub"
+        // opens too (`Pager::offered`).
+        actions: name_at(issue, "/url")
+            .filter(|u| !u.is_empty())
+            .map(|url| ("Open it in Linear".to_string(), Do::Open(url)))
+            .into_iter()
+            .collect(),
+        title: name_at(issue, "/identifier").unwrap_or_default(),
     }
 }
 
