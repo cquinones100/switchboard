@@ -3142,11 +3142,45 @@ impl App {
         self.lines.clear();
     }
 
-    /// zc, and za off a fold: the fold the cursor's line was opened from
-    /// closed again, the cursor on it; false when the line is in none.
-    fn close_fold(&mut self) -> bool {
+    /// The fold the cursor's line was opened from, by its first row; none
+    /// on a line in no fold, or a file that never folds.
+    fn fold_at_cursor(&mut self) -> Option<usize> {
         let cur = self.cur;
         let Some(Line::Pair { row, .. }) = self.screen_lines().get(cur).cloned() else {
+            return None;
+        };
+        let path = self.current().map(Entry::key)?;
+        let s = self.files.get(&path)?;
+        if s.alone.is_some() {
+            return None;
+        }
+        // With every fold open, each fold the file has.
+        let opened: HashSet<usize> = if s.all_open {
+            sides::items(&s.rows, &HashSet::new(), false)
+                .into_iter()
+                .filter_map(|item| match item {
+                    Item::Fold { first, .. } => Some(first),
+                    Item::Row(_) => None,
+                })
+                .collect()
+        } else {
+            s.opened.clone()
+        };
+        let holds = |first: usize| {
+            let mut others = opened.clone();
+            others.remove(&first);
+            sides::items(&s.rows, &others, false).into_iter().any(|item| {
+                matches!(item, Item::Fold { first: f, count } if f == first && (f..f + count).contains(&row))
+            })
+        };
+        opened.iter().copied().find(|f| holds(*f))
+    }
+
+    /// zc, za off a fold and the line menu's Close its fold: the fold the
+    /// cursor's line was opened from closed again, the cursor on it; false
+    /// when the line is in none.
+    pub(super) fn close_fold(&mut self) -> bool {
+        let Some(first) = self.fold_at_cursor() else {
             return false;
         };
         let Some(path) = self.current().map(Entry::key) else {
@@ -3155,9 +3189,6 @@ impl App {
         let Some(s) = self.files.get_mut(&path) else {
             return false;
         };
-        if s.alone.is_some() {
-            return false;
-        }
         // With every fold open, each of the others stays open.
         if s.all_open {
             s.all_open = false;
@@ -3169,17 +3200,6 @@ impl App {
                 })
                 .collect();
         }
-        let holds = |first: usize, opened: &HashSet<usize>| {
-            let mut others = opened.clone();
-            others.remove(&first);
-            sides::items(&s.rows, &others, false).into_iter().any(|item| {
-                matches!(item, Item::Fold { first: f, count } if f == first && (f..f + count).contains(&row))
-            })
-        };
-        let Some(first) = s.opened.iter().copied().find(|f| holds(*f, &s.opened)) else {
-            self.lines.clear();
-            return false;
-        };
         s.opened.remove(&first);
         self.lines.clear();
         if let Some(at) = self

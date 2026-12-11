@@ -1217,7 +1217,7 @@ The list moves as every list does (`j` `k` and the arrows, `G`, `Home` `End`); a
 | `j` `k`, `↓` `↑` | The next or previous file | The next or previous line, stopping at the file's first and last |
 | `Ctrl-d` `Ctrl-u` | Half a screen of files down or up | Half a screen down or up |
 | `gg` `G`, `Home` `End` | The first or last file | The first or last line (`gg` and `G` with a count, that line) |
-| `Enter` | Into the diff | On a fold, open it; on a line, its menu: Go to its test, Copy its place (path:line), Copy a link on GitHub, and in the workspace Paste into Claude's prompt |
+| `Enter` | Into the diff | On a fold, open it; on a line, its menu: Go to its test, Copy its place (path:line), Copy a link on GitHub, Close its fold (as `zc`) on a line a fold opened, and in the workspace Paste into Claude's prompt |
 | `l`, `o`, `→` | Into the diff | `→`: from the old side to the new |
 | `←` | | From the new side to the old, from the old to the list |
 | `J` `K` | Scroll the chosen file five lines down or up, stopping at its start and end | |

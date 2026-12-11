@@ -377,6 +377,13 @@ fn zc_closes_the_fold_zo_opened_and_za_toggles_it() {
     assert_eq!(folds(&mut app), before - 1);
     press(&mut app, "za");
     assert_eq!(folds(&mut app), before);
+    // The line menu closes it too, for the mouse.
+    press(&mut app, "zoj");
+    enter(&mut app);
+    assert!(menu_text(&mut app).contains("Close its fold"));
+    press(&mut app, "/close");
+    enter(&mut app);
+    assert_eq!(folds(&mut app), before);
 }
 
 #[test]

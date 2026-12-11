@@ -242,6 +242,11 @@ impl App {
         } else {
             self.visual = Some(self.cur + n - 1);
             self.copy_visual();
+            // Lines it can't map to the file's (a binary file's card): Vim's
+            // text, and no selection left behind.
+            if self.visual.take().is_some() {
+                self.copy_text(text.trim_end_matches('\n'));
+            }
         }
     }
 }

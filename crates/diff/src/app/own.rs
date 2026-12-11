@@ -91,6 +91,8 @@ pub(super) enum Choice {
     Claude,
     /// The text a drag or `v` selected, copied (the selection's menu).
     CopySelected,
+    /// The fold a side's line was opened from, closed again (zc).
+    CloseFold,
 }
 
 /// The menus' option that does what M-c does.
@@ -744,6 +746,10 @@ impl App {
             MenuOption::new("Copy its place (path:line)"),
             MenuOption::new("Copy a link on GitHub"),
         ]);
+        if self.fold_at_cursor().is_some() {
+            choices.push(Choice::CloseFold);
+            options.push(MenuOption::new("Close its fold").aside("zc"));
+        }
         self.claude_option(&mut choices, &mut options);
         self.open_titled(&title, near, choices, options);
     }
@@ -927,6 +933,9 @@ impl App {
             Some(Choice::Habits(said)) => self.answer_habits(said),
             Some(Choice::Claude) => self.paste_into_claude(),
             Some(Choice::CopySelected) => self.copy_selected(),
+            Some(Choice::CloseFold) => {
+                self.close_fold();
+            }
             Some(Choice::Nothing) | None => {}
         }
         Act::Redraw
