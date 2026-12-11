@@ -350,6 +350,8 @@ impl Server {
         }
         let mut closed = false;
         let navigating = self.part::<crate::extras::Extras>().nav.contains(&id);
+        // A key may have moved the focus since the last draw.
+        self.pictures_focus(id);
         loop {
             let Some(c) = self.clients.get_mut(&id) else {
                 return Handed::Took { only_itself: false };
@@ -359,12 +361,12 @@ impl Server {
                 return Handed::Left(parsed);
             };
             // The key after the prefix (or C-w) is the bindings', never the
-            // pictures', which pass the prefix itself on.
+            // pictures' nor a full-size picture's, which pass the prefix
+            // itself on.
             let waiting = c.prefix || navigating;
-            if waiting
-                && matches!(parsed.input, Input::Key(_))
-                && top.overlay.as_any().is::<Pictures>()
-            {
+            let passes_bindings =
+                top.overlay.as_any().is::<Pictures>() || top.overlay.as_any().is::<Picture>();
+            if waiting && matches!(parsed.input, Input::Key(_)) && passes_bindings {
                 // Still held from the pane while a picture is chosen.
                 if !top.overlay.lets_through() {
                     return Handed::Held(parsed);
@@ -415,7 +417,7 @@ impl Server {
                     if took_keys {
                         self.pictures_took_keys(id);
                     }
-                    if self.picture_menu_asked(id) {
+                    if self.picture_menu_asked(id) || self.picture_focus_asked(id) {
                         return Handed::Took { only_itself: false };
                     }
                     return Handed::Took { only_itself };
@@ -1172,6 +1174,57 @@ impl Server {
         for (p, place) in shown.zip(places) {
             p.area = place;
         }
+        self.pictures_focus(id);
+    }
+
+    /// Gives each picture shown full size the keys while its pane has the
+    /// focus, and lets them through to the pane that has it otherwise (the
+    /// sidebar's or the coordinator's taking them too).
+    fn pictures_focus(&mut self, id: ClientId) {
+        let Some(c) = self.clients.get(&id) else {
+            return;
+        };
+        if c.overlays.find::<Picture>().is_none() {
+            return;
+        }
+        #[cfg(feature = "coordinator")]
+        let coordinator_has_keys = self.part::<crate::coordinator::Coordinator>().focused(id);
+        #[cfg(not(feature = "coordinator"))]
+        let coordinator_has_keys = false;
+        let keys_elsewhere = coordinator_has_keys || self.sidebar_focused(&c.session);
+        let current = self.current_pane(id).filter(|_| !keys_elsewhere);
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let mut changed = false;
+        for layer in &mut c.overlays.layers {
+            if let Some(p) = layer.overlay.as_any_mut().downcast_mut::<Picture>() {
+                let focused = current == Some(p.pane);
+                changed |= p.focused != focused;
+                p.focused = focused;
+            }
+        }
+        if changed {
+            c.dirty = true;
+        }
+    }
+
+    /// A click on a picture shown full size while another pane had the
+    /// focus gives its pane the focus back. Whether one asked.
+    fn picture_focus_asked(&mut self, client: ClientId) -> bool {
+        let Some(pane) = self
+            .clients
+            .get_mut(&client)
+            .and_then(|c| c.overlays.layers.last_mut())
+            .and_then(|l| l.overlay.as_any_mut().downcast_mut::<Picture>())
+            .and_then(|p| p.take_asked_focus().then_some(p.pane))
+        else {
+            return false;
+        };
+        self.focus_pane(pane);
+        self.pictures_took_keys(client);
+        self.pictures_focus(client);
+        true
     }
 
     /// Closes a client's overlays whose time is up.

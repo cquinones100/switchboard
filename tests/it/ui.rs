@@ -433,3 +433,91 @@ fn terminal_colors_sets_the_terminal_s_own_and_puts_them_back_on_detaching() {
     assert!(!sent(&client.raw, b"\x1b]11;#"), "off, never set");
     assert!(!sent(&client.raw, b"\x1b]111"), "off, nothing put back");
 }
+
+/// Whether a pane has the focus in its tab.
+fn pane_active(server: &TestServer, pane: &str) -> bool {
+    server.list()["sessions"][0]["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|t| t["panes"].as_array().unwrap().clone())
+        .any(|p| p["id"] == pane && p["active"] == true)
+}
+
+/// A left click at a screen cell, counted from 0.
+fn click_at(client: &mut common::TestClient, col: usize, row: usize) {
+    let (x, y) = (col + 1, row + 1);
+    client.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+}
+
+#[test]
+fn a_picture_shown_full_size_stays_over_its_pane_while_another_pane_has_the_keys() {
+    let server = TestServer::start();
+    let file = server.home.join("diagram.png");
+    image::RgbaImage::from_pixel(64, 32, image::Rgba([40, 40, 200, 255]))
+        .save(&file)
+        .unwrap();
+    let mut client = server.attach_as("xterm-ghostty", 140, 30);
+    client.wait_text("$");
+    let claude = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let view = server.ok(&["split", "-t", &claude]).trim().to_string();
+    client.wait_for("the view's prompt", |_| {
+        server.ok(&["capture-pane", "-t", &view]).contains('$')
+    });
+    server.ok(&["picture", "-t", &view, file.to_str().unwrap()]);
+    let screen = client.wait_text("diagram.png  Esc back");
+    let hints = screen
+        .iter()
+        .position(|l| l.contains("diagram.png  Esc back"))
+        .unwrap();
+    // Columns, not bytes: the sidebar's lines hold wider characters.
+    let line = &screen[hints];
+    let picture_x = line[..line.find("diagram.png").unwrap()].chars().count() - 1;
+    assert!(pane_active(&server, &view));
+
+    // The key to the pane on the left gives Claude's pane the keys, the
+    // picture staying up over its own.
+    client.type_text("\x1b[1;3D");
+    client.wait_for("Claude's pane with the keys", |_| {
+        pane_active(&server, &claude)
+    });
+    client.type_text("echo reached");
+    client.wait_for("the typing in Claude's pane", |_| {
+        server
+            .ok(&["capture-pane", "-t", &claude])
+            .contains("echo reached")
+    });
+    client.wait_text("diagram.png  Esc back");
+    // Esc there is Claude's pane's, never the picture's.
+    client.type_text("\x1b");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    client.wait_text("diagram.png  Esc back");
+
+    // A click on the picture gives its pane the keys back, and Esc closes
+    // it, the view under it as it was.
+    click_at(&mut client, picture_x + 2, hints - 2);
+    client.wait_for("the view's pane with the keys", |_| {
+        pane_active(&server, &view)
+    });
+    client.wait_text("diagram.png  Esc back");
+    assert!(
+        !server.ok(&["capture-pane", "-t", &view]).contains("echo"),
+        "the click and the typing never reached the view"
+    );
+
+    // A click on Claude's pane does what the key did.
+    click_at(&mut client, picture_x - 4, hints - 2);
+    client.wait_for("Claude's pane clicked", |_| pane_active(&server, &claude));
+    client.wait_text("diagram.png  Esc back");
+
+    // Back by the key, Esc closes it.
+    client.type_text("\x1b[1;3C");
+    client.wait_for("back in the view's pane", |_| pane_active(&server, &view));
+    client.type_text("\x1b");
+    client.wait_for("the picture gone", |s| {
+        !s.iter().any(|l| l.contains("Esc back"))
+    });
+}

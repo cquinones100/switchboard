@@ -3,9 +3,15 @@
 //! Quick Look: Images' picture atom (src/ui/images.rs) as large as the pane,
 //! less a row of key hints under it, reaching the terminal as any atom
 //! does (src/mux/graphics.rs): sent inline by kitty's protocol, or drawn
-//! as sixel over its cells with Settings' "Image protocol" on sixel. Esc, q
-//! or Enter go back, as does a click; every other key is kept from the
-//! pane while it is up.
+//! as sixel over its cells with Settings' "Image protocol" on sixel.
+//!
+//! It belongs to its pane, not the screen: while the pane has the focus,
+//! Esc, q or Enter go back and every other key the pane would have had is
+//! kept from it, the workspace's own keys (moving between panes, switching
+//! tabs, M-p) still acting; once another pane has the focus, the keys and
+//! the mouse are that pane's, the picture staying up over its own pane,
+//! greyed as any pane without the keys, and a click on it gives its pane
+//! the focus back (`Server::overlay_input`).
 //!
 //! The server keeps `area` on the pane's place on each draw
 //! (`Server::pictures_before_draw`), so a resize or a split moves it with
@@ -22,12 +28,12 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use super::draw::{self, Gesture};
+use super::draw;
 use super::{Look, Outcome, Overlay, Step};
 use super::{images, kit};
 use crate::mux::PaneId;
 use crate::mux::compose::Frame;
-use crate::mux::input::{Key, KeyCode, Mouse};
+use crate::mux::input::{Key, KeyCode, Mouse, MouseButton, MouseKind};
 
 /// The widest or tallest a picture is kept, in pixels: more than a pane
 /// on a large screen draws, so nothing shows softer, and little enough that
@@ -75,6 +81,12 @@ pub struct Picture {
     pub pane: PaneId,
     /// The pane's place on the screen, as the server last found it.
     pub area: Option<Rect>,
+    /// Whether its pane has the focus, as the server last found it: then
+    /// the picture takes the pane's keys.
+    pub focused: bool,
+    /// A click on it while another pane had the focus, for the server to
+    /// give its pane the focus back (`Server::picture_focus_asked`).
+    asked_focus: bool,
     title: String,
     img: Arc<RgbaImage>,
     key: u64,
@@ -85,6 +97,8 @@ impl Picture {
         Picture {
             pane,
             area: None,
+            focused: true,
+            asked_focus: false,
             title: title.to_string(),
             key: images::picture_key(&img),
             img: Arc::new(img),
@@ -93,6 +107,16 @@ impl Picture {
 
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    /// Whether a click asked for its pane to have the focus, the ask taken.
+    pub fn take_asked_focus(&mut self) -> bool {
+        std::mem::take(&mut self.asked_focus)
+    }
+
+    fn inside(&self, col: u16, row: u16) -> bool {
+        self.area
+            .is_some_and(|a| col >= a.x && col < a.right() && row >= a.y && row < a.bottom())
     }
 }
 
@@ -157,20 +181,53 @@ impl Overlay for Picture {
             area.width,
             &hints(&self.title, look),
         );
+        if !self.focused {
+            kit::unfocused(&mut frame.buf, area, &look.theme);
+        }
     }
 
+    /// With its pane's focus, Esc, q and Enter close it and the rest go
+    /// on to the workspace's bindings alone (`Server::key`'s `held`),
+    /// never to the pane under it; without it, every key is the pane's
+    /// that has the focus.
     fn key(&mut self, key: Key, _look: &Look) -> Step {
+        if !self.focused {
+            return Step::Through;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => Step::Close(Outcome::Dismissed),
-            _ => Step::Same,
+            _ => Step::Through,
         }
     }
 
-    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
-        match draw::gesture(&mouse) {
-            Gesture::Click => Step::Close(Outcome::Dismissed),
-            _ => Step::Same,
+    /// Its pane keeps its focus and its cursor but while the picture has
+    /// the keys.
+    fn lets_through(&self) -> bool {
+        !self.focused
+    }
+
+    /// A paste goes nowhere while the picture has the keys, rather than
+    /// into the pane under it.
+    fn paste(&mut self, _text: &str, _look: &Look) -> Step {
+        if self.focused {
+            return Step::Same;
         }
+        Step::Through
+    }
+
+    /// The mouse over it never reaches the pane under it, a click giving
+    /// that pane the focus back; anywhere else it is the workspace's, a
+    /// click on another pane giving that one the focus.
+    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
+        if !self.inside(mouse.col, mouse.row) {
+            return Step::Through;
+        }
+        let pressed = mouse.kind == MouseKind::Press && mouse.button == MouseButton::Left;
+        if pressed && !self.focused {
+            self.asked_focus = true;
+            return Step::Redraw;
+        }
+        Step::Same
     }
 }
 
@@ -227,8 +284,55 @@ mod tests {
         );
         assert_eq!(
             p.key(Key::new(KeyCode::Char('j'), Mods::NONE), &look),
-            Step::Same
+            Step::Through,
+            "on to the workspace's bindings alone"
         );
+        assert!(!p.lets_through(), "held from the pane");
+    }
+
+    #[test]
+    fn without_its_pane_s_focus_it_lets_everything_through_but_a_click_on_it() {
+        let mut p = picture();
+        p.area = Some(Rect::new(10, 2, 30, 12));
+        p.focused = false;
+        let look = Look::default();
+        assert!(p.lets_through());
+        assert_eq!(
+            p.key(Key::new(KeyCode::Esc, Mods::NONE), &look),
+            Step::Through,
+            "Esc is the other pane's"
+        );
+        assert_eq!(p.paste("typed", &look), Step::Through);
+        let click = |col, kind| Mouse {
+            kind,
+            button: MouseButton::Left,
+            col,
+            row: 5,
+            mods: Mods::NONE,
+        };
+        assert_eq!(p.mouse(click(2, MouseKind::Press), &look), Step::Through);
+        assert!(!p.take_asked_focus());
+        assert_eq!(p.mouse(click(12, MouseKind::Press), &look), Step::Redraw);
+        assert!(p.take_asked_focus(), "its pane asked for");
+        assert!(!p.take_asked_focus(), "once");
+        assert_eq!(
+            p.mouse(click(12, MouseKind::Release), &look),
+            Step::Same,
+            "never the view's under it"
+        );
+    }
+
+    #[test]
+    fn without_its_pane_s_focus_it_is_greyed() {
+        let mut p = picture();
+        p.area = Some(Rect::new(0, 0, 40, 6));
+        let mut frame = Frame::new(40, 6);
+        p.draw_frame(&mut frame, &Look::default());
+        let focused_bg = frame.buf[(0, 5)].bg;
+        p.focused = false;
+        let mut frame = Frame::new(40, 6);
+        p.draw_frame(&mut frame, &Look::default());
+        assert_ne!(frame.buf[(0, 5)].bg, focused_bg, "the pane's grey");
     }
 
     #[test]
