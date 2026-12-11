@@ -1281,6 +1281,10 @@ mod declared {
                         }
                     }
                     When::View(slug) => assert!(slugs.contains(slug), "{slug}"),
+                    When::InFront(app) => assert!(
+                        crate::views::IN_FRONT.iter().any(|(a, _)| a == app),
+                        "{app}"
+                    ),
                     When::Always | When::Never => {}
                 }
             }

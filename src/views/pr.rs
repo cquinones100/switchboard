@@ -1356,6 +1356,38 @@ mod tests {
     }
 
     #[test]
+    fn m_p_is_offered_what_r_and_the_menu_do_and_a_pick_runs_as_they_would() {
+        let now = "2026-11-08T12:00:00Z".parse().unwrap();
+        let pr = merging("DIRTY", "CONFLICTING");
+        let mut pager = pager::Pager::new(Content::Board(board(&pr, now)), 130, 40).following(None);
+        let offered = pager.offered();
+        assert_eq!(offered[0], pager::OFFER_AGAIN);
+        assert!(offered.contains(&crate::views::commands::RESOLVE_CONFLICTS.to_string()));
+        assert_eq!(
+            pager.run_offered(pager::OFFER_AGAIN),
+            Some(pager::Act::Again)
+        );
+        assert_eq!(
+            pager.run_offered(crate::views::commands::RESOLVE_CONFLICTS),
+            Some(pager::Act::Press(
+                crate::views::commands::RESOLVE_CONFLICTS.into()
+            ))
+        );
+        let clean = merging("CLEAN", "MERGEABLE");
+        let mut pager = pager::Pager::new(Content::Board(board(&clean, now)), 130, 40);
+        assert!(
+            !pager
+                .offered()
+                .contains(&crate::views::commands::RESOLVE_CONFLICTS.to_string()),
+            "a PR without conflicts offers none"
+        );
+        assert_eq!(
+            pager.run_offered(crate::views::commands::RESOLVE_CONFLICTS),
+            None
+        );
+    }
+
+    #[test]
     fn m_opens_the_menu_and_its_choices_go_to_the_workspace() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let key = |c: KeyCode| KeyEvent::new(c, KeyModifiers::NONE);

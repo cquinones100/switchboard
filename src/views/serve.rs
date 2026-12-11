@@ -202,7 +202,7 @@ impl Views {
             commands::COPY_PR_URL => self.copy_pr(ctx, client, true),
             commands::CLEAR_IMAGE_CACHE => self.clear_image_cache(ctx, client),
             commands::REFRESH_VIEW => self.read_again(ctx, client),
-            _ => {}
+            name => self.run_in_front(ctx, client, name),
         }
     }
 

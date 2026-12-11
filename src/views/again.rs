@@ -78,6 +78,15 @@ fn named(service: Key) -> &'static str {
     }
 }
 
+/// A view's own command split into the view it is of and what the view
+/// offers it as (`pr-view-read-again` is `pr-view`'s `read-again`).
+pub fn in_front_command(name: &str) -> Option<(&'static str, &str)> {
+    super::IN_FRONT.iter().find_map(|(app, _)| {
+        let offer = name.strip_prefix(app)?.strip_prefix('-')?;
+        (!offer.is_empty()).then_some((*app, offer))
+    })
+}
+
 impl Views {
     /// The view "Read this view again" acts on for `client`: the focused
     /// pane when it is one, else the one such view in its tab, never one
@@ -110,6 +119,52 @@ impl Views {
     pub(crate) fn again_listed(ctx: &dyn Ctx, client: ClientId) -> bool {
         Self::again_view(ctx, client)
             .is_some_and(|(_, service)| service.is_none_or(settings::is_on))
+    }
+
+    /// The PR view or ticket view in front of `client`, with what it is
+    /// (`super::IN_FRONT`'s name, `pr-view`): the pane with the keys, never
+    /// one beside it, whose own commands M-p lists first.
+    pub(crate) fn view_in_front(ctx: &dyn Ctx, client: ClientId) -> Option<(PaneId, &'static str)> {
+        let here = ctx.current_pane(client)?;
+        let opts = &ctx.pane(here)?.opts;
+        let marked = |mark: &str| opts.get(mark).is_some_and(|v| v == "1");
+        let app = if marked(PR_VIEW) {
+            super::commands::PR_VIEW
+        } else if marked(TICKET_VIEW) {
+            super::commands::TICKET_VIEW
+        } else {
+            return None;
+        };
+        Some((here, app))
+    }
+
+    /// One of a view's own commands (`pr-view-read-again`), picked in M-p
+    /// or bound in keys.json: run in that view in front, on its socket, as
+    /// its key or its menu would (`pager::Pager::run_offered`).
+    pub(crate) fn run_in_front(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str) {
+        let Some((app, offer)) = in_front_command(name) else {
+            return;
+        };
+        let words = super::IN_FRONT
+            .iter()
+            .find(|(a, _)| *a == app)
+            .map_or("", |(_, w)| w);
+        let view = Self::view_in_front(ctx, client).filter(|(_, a)| *a == app);
+        let Some((view, _)) = view else {
+            ctx.say(Some(client), &format!("There's no {words} view in front."));
+            return;
+        };
+        let socket = follow::socket_for(&view.to_string());
+        let request = format!("{}{offer}", follow::RUN);
+        ctx.off_task(
+            client,
+            move || crate::notes::socket::send(&socket, &request).map_err(|e| format!("{e:#}")),
+            |ctx, client, sent| {
+                if let Err(why) = sent {
+                    ctx.say(Some(client), &format!("The view couldn't do it: {why}"));
+                }
+            },
+        );
     }
 
     /// M-p's "Read this view again", the focus staying where it is.

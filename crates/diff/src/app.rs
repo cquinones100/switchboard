@@ -109,6 +109,7 @@ mod hunk_sides;
 mod keys;
 mod own;
 mod page;
+mod palette;
 mod question;
 mod reading;
 mod schema;
@@ -4609,6 +4610,12 @@ pub fn run(
             if app.opts != before {
                 dirty = true;
             }
+        }
+        // What M-p asked of the diff in front (palette.rs).
+        match app.answer_palette() {
+            Some(Act::Quit) => break,
+            Some(_) => dirty = true,
+            None => {}
         }
         let act = match event::poll(Duration::from_millis(50)) {
             Ok(true) => match event::read() {

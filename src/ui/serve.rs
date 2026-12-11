@@ -1355,23 +1355,25 @@ impl Server {
 
     /// M-p: every command, to type in and pick from; the pick runs as its
     /// key would, then is remembered, and its key's tip comes a moment later.
-    /// With Notes in front, the app is asked first, off the server's task,
-    /// for the note it shows and its own commands, listed ahead of the rest
-    /// (`palette::notes_entries`); with no answer, they are left out.
+    /// With an app that has commands of its own in front (Notes, the PR
+    /// view, the ticket view, the diff), the app is asked first on its
+    /// socket, off the server's task, for what it offers where it is (and
+    /// Notes for the note it shows), listed ahead of the rest
+    /// (`palette::front_entries`); with no answer, they are left out.
     pub fn open_palette(&mut self, client: ClientId) {
-        let notes_in_front = self
-            .notes_in_front(client)
+        let in_front = self
+            .app_in_front(client)
             .filter(|_| tokio::runtime::Handle::try_current().is_ok());
-        let Some(notes) = notes_in_front else {
+        let Some((app, socket)) = in_front else {
             self.open_palette_with(client, None);
             return;
         };
         self.in_background(
             move || {
-                crate::notes::socket::send(&notes, "palette")
+                crate::notes::socket::send(&socket, "palette")
                     .ok()
                     .and_then(|reply| crate::notes::socket::InFront::read(&reply))
-                    .map(|front| (front, notes))
+                    .map(|front| (app, front, socket))
             },
             move |server, front| {
                 if server.clients().contains_key(&client) {
@@ -1381,27 +1383,34 @@ impl Server {
         );
     }
 
-    /// The socket of the notes app when the client's pane in front is
-    /// one (one started by hand found by the notes' lock), with neither the
-    /// sidebar nor mission control over it.
-    fn notes_in_front(&mut self, client: ClientId) -> Option<std::path::PathBuf> {
+    /// The app with commands of its own in front of the client, with the
+    /// socket it answers M-p on, with neither the sidebar nor mission
+    /// control over it: the notes app (one started by hand found by the
+    /// notes' lock), the PR view or the ticket view with the keys, or the
+    /// diff in place of the pane.
+    fn app_in_front(&mut self, client: ClientId) -> Option<(palette::Front, std::path::PathBuf)> {
         let session = self.clients.get(&client).map(|c| c.session.clone())?;
         if self.sidebar_focused(&session) || self.mission_open(client) {
             return None;
         }
         let here = self.current_pane(client)?;
         let tab = self.panes.get(&here)?.tab;
-        (self.with(|p: &mut crate::notes::serve::Notes, ctx| p.in_tab(ctx, tab)) == Some(here))
-            .then(|| crate::notes::serve::socket_of(here))
+        if self.with(|p: &mut crate::notes::serve::Notes, ctx| p.in_tab(ctx, tab)) == Some(here) {
+            return Some((palette::Front::Notes, crate::notes::serve::socket_of(here)));
+        }
+        if let Some((view, app)) = crate::views::Views::view_in_front(self, client) {
+            let socket = crate::views::follow::socket_for(&view.to_string());
+            return Some((palette::Front::View(app), socket));
+        }
+        let diff = self.part::<crate::diff::serve::Diff>().here(self, client)?;
+        Some((
+            palette::Front::Diff,
+            crate::views::follow::socket_for(&diff.to_string()),
+        ))
     }
 
-    /// The palette, with what Notes in front answered (`front`).
-    pub(crate) fn open_palette_with(
-        &mut self,
-        client: ClientId,
-        front: Option<(crate::notes::socket::InFront, std::path::PathBuf)>,
-    ) {
-        let (front, socket) = front.unzip();
+    /// The palette, with what the app in front answered (`front`).
+    pub(crate) fn open_palette_with(&mut self, client: ClientId, front: Option<palette::Answered>) {
         let all = settings::read_settings();
         let on = |key: settings::Key| {
             all.iter()
@@ -1437,10 +1446,21 @@ impl Server {
         let recent = palette::read_recent();
         let entries = palette::recent_first(entries, &recent);
         let picks = palette::read_queries();
-        let notes = front.map_or_else(Vec::new, |front| {
-            palette::notes_entries(&front, on(settings::Key::AUTOPILOT))
-        });
+        let (notes, socket) = match front {
+            Some((app, front, socket)) => (
+                palette::front_entries(
+                    app,
+                    &front,
+                    on(settings::Key::AUTOPILOT),
+                    on(settings::Key::GITHUB),
+                    on(settings::Key::LINEAR),
+                ),
+                Some(socket),
+            ),
+            None => (Vec::new(), None),
+        };
         let firsts = notes.len();
+        let front_values: Vec<String> = notes.iter().map(|n| n.item.value.clone()).collect();
         let items: Vec<PickItem> = notes
             .iter()
             .map(|n| n.item.clone())
@@ -1452,7 +1472,7 @@ impl Server {
             .collect();
         let order: Order = Box::new(move |query, matched| {
             let sub: Vec<(String, String)> = matched.iter().map(|&i| rows[i].clone()).collect();
-            palette::order(query, &sub, &recent, &picks)
+            palette::order(query, &sub, &recent, &picks, &front_values)
                 .into_iter()
                 .map(|j| matched[j])
                 .collect()
@@ -1483,16 +1503,17 @@ impl Server {
             if let Some(n) = notes.get(picked.index) {
                 palette::remember(&picked.value, &picked.query);
                 match &n.pick {
-                    palette::NotesPick::WorkNote(note) => {
+                    palette::FrontPick::WorkNote(note) => {
                         server.with(|this: &mut crate::work::serve::StartWork, ctx| {
                             this.note(ctx, client, note.clone())
                         })
                     }
-                    palette::NotesPick::Run(name) => {
+                    palette::FrontPick::Run(name) => {
                         if let Some(socket) = &socket {
                             crate::notes::serve::tell_at(socket.clone(), format!("run {name}"))
                         }
                     }
+                    palette::FrontPick::Act(action) => server.act(client, action.clone()),
                 }
                 return;
             }

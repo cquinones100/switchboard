@@ -559,6 +559,33 @@ impl App {
         self.selection = None;
         self.count = None;
         self.switching = None;
+        let (choices, options): (Vec<Choice>, Vec<MenuOption>) = self
+            .menu_choices()
+            .into_iter()
+            .map(|(choice, label)| (choice, MenuOption::new(&label)))
+            .unzip();
+        let shown = choices
+            .iter()
+            .position(|c| *c == Choice::Mode(self.mode))
+            .unwrap_or(0);
+        let mut menu = Menu::new("Diff", options).at(shown);
+        // Beside the click.
+        if let Some(at) = near {
+            menu.open_near(at);
+        }
+        let mut look = switchboard_ui::Look::read();
+        look.theme = self.theme();
+        self.menu = Some(Open {
+            menu,
+            choices,
+            look,
+        });
+    }
+
+    /// The diff's menu as it would open now, each option's choice and its
+    /// words, in its order: what `m` opens, and what M-p lists of it
+    /// (palette.rs).
+    pub(super) fn menu_choices(&mut self) -> Vec<(Choice, String)> {
         let mut choices = Vec::new();
         let mut options = Vec::new();
         // With a story told, its two views first, the one shown chosen
@@ -649,22 +676,10 @@ impl App {
             choices.push(Choice::DefaultWidth);
             options.push(MenuOption::new("Use the file list's default width"));
         }
-        let shown = choices
-            .iter()
-            .position(|c| *c == Choice::Mode(self.mode))
-            .unwrap_or(0);
-        let mut menu = Menu::new("Diff", options).at(shown);
-        // Beside the click.
-        if let Some(at) = near {
-            menu.open_near(at);
-        }
-        let mut look = switchboard_ui::Look::read();
-        look.theme = self.theme();
-        self.menu = Some(Open {
-            menu,
-            choices,
-            look,
-        });
+        choices
+            .into_iter()
+            .zip(options.iter().map(|o| o.label.clone()))
+            .collect()
     }
 
     /// The menu of a change in the Story view's column, beside a click
@@ -775,7 +790,7 @@ impl App {
         }
     }
 
-    fn take_choice(&mut self, choice: Option<Choice>) -> Act {
+    pub(super) fn take_choice(&mut self, choice: Option<Choice>) -> Act {
         match choice {
             Some(Choice::Settings) => self.toggle_settings(),
             Some(Choice::Mode(mode)) => self.choose_mode(mode),

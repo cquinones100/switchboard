@@ -12,6 +12,7 @@
 //! plugin in its own process (`main`).
 //!
 //! - `host`: this program answering the diff for the workspace.
+//! - `front`: M-p with the diff in front, on the diff's pane's socket.
 //! - `ahead`: which tab's new commit the diff is handed to tell ahead.
 //! - `in_place`: a tool in a pane's place, in the server.
 //! - `serve`: the server's keys: M-d, lazygit in a pane's place, and the
@@ -25,6 +26,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub mod ahead;
+pub mod front;
 pub mod host;
 pub mod in_place;
 pub mod serve;

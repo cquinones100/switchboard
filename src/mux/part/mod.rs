@@ -621,11 +621,11 @@ pub trait Ctx {
     /// The tab's note shown, if Notes is beside it (a note just chosen for
     /// it).
     fn notes_show(&mut self, tab: crate::mux::TabId);
-    /// The palette, with what Notes in front answered (`front`).
+    /// The palette, with what the app in front answered (`front`).
     fn open_palette_with(
         &mut self,
         client: crate::mux::server::ClientId,
-        front: Option<(crate::notes::socket::InFront, std::path::PathBuf)>,
+        front: Option<crate::ui::palette::Answered>,
     );
 
     /// A tab left as you set it: nothing more opens beside its pane.
@@ -1220,7 +1220,9 @@ pub fn command(name: &str) -> Option<(TypeId, &'static PaletteCommand)> {
 }
 
 /// Whether a command's `When` holds now: its settings read as Settings
-/// has them, a view as mission control shows it.
+/// has them, a view as mission control shows it. An app's own command
+/// (`InFront`) is never among the palette's rows: M-p lists it first,
+/// from what the app in front offers (`palette::front_entries`).
 pub fn holds(when: &When) -> bool {
     match when {
         When::Always => true,
@@ -1229,6 +1231,7 @@ pub fn holds(when: &When) -> bool {
             .iter()
             .all(|n| crate::settings::Key::named(n).is_some_and(crate::settings::is_on)),
         When::View(slug) => crate::mission::views::slug_shows(slug),
+        When::InFront(_) => false,
     }
 }
 

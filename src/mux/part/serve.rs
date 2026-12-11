@@ -708,7 +708,7 @@ impl Ctx for Server {
         fn beside_check(tab: TabId);
         fn open_palette_with(
             client: ClientId,
-            front: Option<(crate::notes::socket::InFront, std::path::PathBuf)>,
+            front: Option<crate::ui::palette::Answered>,
         );
         fn beside_done(tab: TabId);
         fn break_pane_to(pane: PaneId, select: bool) -> anyhow::Result<TabId>;

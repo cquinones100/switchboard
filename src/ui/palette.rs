@@ -16,6 +16,14 @@
 //! all comes a command picked after exactly what is typed now, by how often,
 //! so a word always used for one command finds it first: what was typed
 //! before each pick is kept (`queries`, the last 300).
+//!
+//! With an app in front that has commands of its own, they lead the list,
+//! each its app's name, its words and its key in the app (`front_entries`):
+//! Notes' ("Notes: …"), the PR view's and the ticket view's ("PR: …",
+//! "Ticket: …", declared in the views' manifest and listed as the view
+//! offers them) and the diff's ("Diff: …", from its table of actions,
+//! where it is now). As you type they stay above every other match but a
+//! command picked after exactly what is typed.
 //! Both files are under `~/.local/state/switchboard/palette/`, in a
 //! directory only you can read, since what you type names your work.
 
@@ -227,29 +235,148 @@ pub fn autopilot_on(entries: &mut [Entry], note: &str) {
     }
 }
 
-/// What a command listed only while Notes is in front does.
+/// What a command listed only while its app is in front does.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NotesPick {
+pub enum FrontPick {
     /// Autopilot working the note, by its path (`Autopilot::work_note`).
     WorkNote(String),
-    /// One of the app's own palette commands, by its words, run in the app
-    /// (`run` on its socket).
+    /// One of the app's own commands, by its words, run in the app (`run`
+    /// on its socket): Notes' and the diff's.
     Run(String),
+    /// A view's own command, declared in its manifest, which runs it in the
+    /// view in front (`Views::run_in_front`).
+    Act(Action),
 }
 
-/// A command listed only while Notes is in front, ahead of the rest.
+/// A command listed only while its app is in front, ahead of the rest.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NotesEntry {
+pub struct FrontEntry {
     pub item: PickItem,
     pub preview: String,
-    pub pick: NotesPick,
+    pub pick: FrontPick,
+}
+
+/// What the app in front answered M-p on its socket, and the socket.
+pub type Answered = (Front, crate::notes::socket::InFront, std::path::PathBuf);
+
+/// Which app with commands of its own is in front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Front {
+    Notes,
+    /// The PR view or the ticket view, by its name (`views::IN_FRONT`).
+    View(&'static str),
+    Diff,
+}
+
+/// The commands listed while `app` is in front, from what it answered on
+/// its socket (`front`).
+pub fn front_entries(
+    app: Front,
+    front: &crate::notes::socket::InFront,
+    autopilot: bool,
+    github: bool,
+    linear: bool,
+) -> Vec<FrontEntry> {
+    match app {
+        Front::Notes => notes_entries(front, autopilot),
+        Front::View(view) => view_entries(view, front, github, linear),
+        Front::Diff => diff_entries(front),
+    }
+}
+
+/// The view's own commands (its manifest's, `When::InFront`) that it
+/// offers now, in the manifest's order, each "PR: <about>" with its key in
+/// the view, leaving out one tagged with a service that is off as the rest
+/// of the palette does.
+pub fn view_entries(
+    view: &str,
+    front: &crate::notes::socket::InFront,
+    github: bool,
+    linear: bool,
+) -> Vec<FrontEntry> {
+    let named = crate::views::IN_FRONT
+        .iter()
+        .find(|(app, _)| *app == view)
+        .map_or("", |(_, words)| words);
+    let offered = |name: &str| {
+        crate::views::again::in_front_command(name).is_some_and(|(app, offer)| {
+            app == view && front.commands.iter().any(|c| c.name == offer)
+        })
+    };
+    let service_on = |tags: &[String]| {
+        let services: Vec<bool> = [("github", github), ("linear", linear)]
+            .into_iter()
+            .filter(|(tag, _)| tags.iter().any(|t| t == tag))
+            .map(|(_, on)| on)
+            .collect();
+        services.is_empty() || services.contains(&true)
+    };
+    crate::mux::part::commands()
+        .filter(|c| c.listed == switchboard_plugin_api::When::InFront(view.into()))
+        .filter(|c| offered(&c.name) && service_on(&c.tags))
+        .map(|c| {
+            let words = format!("{named}: {}", c.about);
+            let key = c.in_app_key.clone().unwrap_or_default();
+            let shown = if key.is_empty() {
+                "No key in the view: its menu (m)".to_string()
+            } else {
+                format!("Key in the view: {key}")
+            };
+            FrontEntry {
+                preview: format!("{words}\n{}\n{shown}", c.detail),
+                item: PickItem {
+                    off: false,
+                    text: words,
+                    tags: c
+                        .tags
+                        .iter()
+                        .map(|t| format!("#{t}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    key,
+                    value: c.name.clone(),
+                },
+                pick: FrontPick::Act(Action::part(&c.name)),
+            }
+        })
+        .collect()
+}
+
+/// The diff's commands where it is now, as it offered them from its table
+/// of actions and its menu, each "Diff: <words>" with its key in the diff.
+pub fn diff_entries(front: &crate::notes::socket::InFront) -> Vec<FrontEntry> {
+    front
+        .commands
+        .iter()
+        .map(|c| {
+            let words = format!("Diff: {}", c.name);
+            let key = if c.key.is_empty() {
+                "No key in the diff: its menu (S-F10)".to_string()
+            } else {
+                format!("Key in the diff: {}", c.key)
+            };
+            FrontEntry {
+                preview: format!(
+                    "{words}\nThe diff's own, run in the diff as its key or its menu would.\n{key}"
+                ),
+                item: PickItem {
+                    off: false,
+                    text: words,
+                    tags: format!("#diff #{}", c.tag),
+                    key: c.key.clone(),
+                    value: format!("diff:{}", c.name),
+                },
+                pick: FrontPick::Run(c.name.clone()),
+            }
+        })
+        .collect()
 }
 
 /// The commands listed while Notes is in front, from what the app answered
 /// (`front`): "Autopilot: work “<note>”" with a note shown and the
 /// autopilot setting on, then the app's own commands, the checklist item's
 /// first, each "Notes: <words>" with its key in Notes.
-pub fn notes_entries(front: &crate::notes::socket::InFront, autopilot: bool) -> Vec<NotesEntry> {
+pub fn notes_entries(front: &crate::notes::socket::InFront, autopilot: bool) -> Vec<FrontEntry> {
     let mut list = Vec::new();
     let note = front
         .note
@@ -260,7 +387,7 @@ pub fn notes_entries(front: &crate::notes::socket::InFront, autopilot: bool) -> 
             "Autopilot: work “{}”",
             crate::autopilot::mode::note_title(note)
         );
-        list.push(NotesEntry {
+        list.push(FrontEntry {
             preview: format!(
                 "{words}
 Keeps tabs working through this note's checklist, the next opened as each lands. Already working it, its menu; working another note, asks whether to switch, keeping its counts, spend limit and landing; off, asks the repository first.
@@ -273,7 +400,7 @@ No key: Notes in front lists it"
                 key: String::new(),
                 value: "notes:autopilot".into(),
             },
-            pick: NotesPick::WorkNote(note.clone()),
+            pick: FrontPick::WorkNote(note.clone()),
         });
     }
     list.extend(front.commands.iter().map(|c| {
@@ -283,7 +410,7 @@ No key: Notes in front lists it"
         } else {
             format!("Key in Notes: {}", c.key)
         };
-        NotesEntry {
+        FrontEntry {
             preview: format!("{words}\nNotes' own command, run in Notes as its key would.\n{key}"),
             item: PickItem {
                 off: false,
@@ -292,7 +419,7 @@ No key: Notes in front lists it"
                 key: c.key.clone(),
                 value: format!("notes:{}", c.name),
             },
-            pick: NotesPick::Run(c.name.clone()),
+            pick: FrontPick::Run(c.name.clone()),
         }
     }));
     list
@@ -323,14 +450,16 @@ pub use switchboard_ui::rank::{normalize, rank};
 /// Orders the rows that matched `query` (each its value and the text it is
 /// matched on): a row picked after exactly this query first, by how often
 /// (`picks`, what was typed before each pick and what was picked), then the
-/// rest picked before by their place in `recent`, newest first, then the
-/// ones never picked by how well they fit. Nothing typed keeps the list's
-/// order.
+/// commands of the app in front (by their values, `front`), then the rest;
+/// within the app's and the rest, those picked before by their place in
+/// `recent`, newest first, then the ones never picked by how well they
+/// fit. Nothing typed keeps the list's order.
 pub fn order(
     query: &str,
     rows: &[(String, String)],
     recent: &[String],
     picks: &[(String, String)],
+    front: &[String],
 ) -> Vec<usize> {
     let typed = normalize(query);
     if typed.is_empty() {
@@ -342,13 +471,18 @@ pub fn order(
     ordered.sort_by_key(|&i| {
         let value = rows[i].0.as_str();
         if exact.iter().any(|(_, v)| v == value) {
-            0
-        } else {
-            recent
-                .iter()
-                .position(|r| r == value)
-                .map_or(usize::MAX, |at| at + 1)
+            return (0, 0);
         }
+        let tier = if front.iter().any(|f| f == value) {
+            1
+        } else {
+            2
+        };
+        let at = recent
+            .iter()
+            .position(|r| r == value)
+            .map_or(usize::MAX, |at| at + 1);
+        (tier, at)
     });
     ordered
 }
@@ -614,12 +748,12 @@ mod tests {
             order.into_iter().map(|i| list[i].0.as_str()).collect()
         };
         assert_eq!(
-            values(order("pane", &list, &recent, &[])),
+            values(order("pane", &list, &recent, &[], &[])),
             ["zoom", "detach", "split", "panes"],
             "zoom used after detach, then the whole word over its start"
         );
         assert_eq!(
-            values(order("", &list, &recent, &[])),
+            values(order("", &list, &recent, &[], &[])),
             ["detach", "split", "panes", "zoom"],
             "nothing typed keeps the list's order"
         );
@@ -633,12 +767,129 @@ mod tests {
             ("pane".to_string(), "detach".to_string()),
             ("pan".to_string(), "zoom".to_string()),
         ];
-        assert_eq!(order("Pane", &list, &recent, &picks), vec![0, 1]);
+        assert_eq!(order("Pane", &list, &recent, &picks, &[]), vec![0, 1]);
         assert_eq!(
-            order("pa", &list, &recent, &picks),
+            order("pa", &list, &recent, &picks, &[]),
             vec![1, 0],
             "a pick after longer words is only recency"
         );
+    }
+
+    #[test]
+    fn the_front_s_matches_lead_but_for_a_workspace_pick_after_exactly_this_query() {
+        let list = rows(&[
+            ("pr:read", "PR: Read it again"),
+            ("refresh-view", "Read this view again"),
+            ("read-link", "Read a link"),
+            ("notes:Read", "Notes: Read aloud"),
+        ]);
+        let front = strings(&["pr:read", "notes:Read"]);
+        let values = |order: Vec<usize>| -> Vec<&str> {
+            order.into_iter().map(|i| list[i].0.as_str()).collect()
+        };
+        // Recency alone would put the workspace's two first.
+        let recent = strings(&["read-link", "refresh-view"]);
+        assert_eq!(
+            values(order("read", &list, &recent, &[], &front)),
+            ["pr:read", "notes:Read", "read-link", "refresh-view"],
+            "the front's rows above every other match"
+        );
+        let picks = vec![("read".to_string(), "refresh-view".to_string())];
+        assert_eq!(
+            values(order("read", &list, &recent, &picks, &front))[0],
+            "refresh-view",
+            "a workspace command picked after exactly this query stays first"
+        );
+        assert_eq!(
+            values(order("rea", &list, &recent, &picks, &front))[..2],
+            ["pr:read", "notes:Read"],
+            "a pick after other words is no exact one"
+        );
+        assert_eq!(
+            values(order("", &list, &recent, &picks, &front)),
+            ["pr:read", "refresh-view", "read-link", "notes:Read"],
+            "nothing typed keeps the list's order"
+        );
+    }
+
+    #[test]
+    fn a_view_lists_its_own_commands_as_it_offers_them() {
+        use crate::notes::socket::{InFront, Listed};
+        let offering = |names: &[&str]| InFront {
+            note: None,
+            commands: names
+                .iter()
+                .map(|n| Listed {
+                    name: n.to_string(),
+                    key: String::new(),
+                    tag: String::new(),
+                })
+                .collect(),
+        };
+        let pr = view_entries(
+            "pr-view",
+            &offering(&["read-again", "open", "resolve-conflicts", "tab-prs"]),
+            true,
+            true,
+        );
+        let words: Vec<&str> = pr.iter().map(|e| e.item.text.as_str()).collect();
+        assert_eq!(
+            words,
+            [
+                "PR: Read it again",
+                "PR: Open it on GitHub",
+                "PR: Type /resolve-conflicts into this tab's Claude",
+                "PR: Show another of this tab's PRs",
+            ]
+        );
+        assert_eq!(pr[0].item.key, "r");
+        assert_eq!(
+            pr[0].pick,
+            FrontPick::Act(Action::part(crate::views::commands::PR_VIEW_READ_AGAIN))
+        );
+        let without = view_entries("pr-view", &offering(&["read-again", "open"]), true, true);
+        assert!(
+            !without
+                .iter()
+                .any(|e| e.item.text.contains("resolve-conflicts")),
+            "a PR without conflicts lists no /resolve-conflicts"
+        );
+        assert!(
+            view_entries("pr-view", &offering(&["read-again"]), false, true).is_empty(),
+            "GitHub off"
+        );
+        let ticket = view_entries(
+            "ticket-view",
+            &offering(&["read-again", "open"]),
+            true,
+            true,
+        );
+        let words: Vec<&str> = ticket.iter().map(|e| e.item.text.as_str()).collect();
+        assert_eq!(
+            words,
+            [
+                "Ticket: Read it again",
+                "Ticket: Open it in Linear or on GitHub"
+            ]
+        );
+        assert_eq!(ticket[1].item.key, "o");
+    }
+
+    #[test]
+    fn the_diff_lists_what_it_offers_with_its_keys() {
+        use crate::notes::socket::{InFront, Listed};
+        let front = InFront {
+            note: None,
+            commands: vec![Listed {
+                name: "The Story view".into(),
+                key: "{ }".into(),
+                tag: "diff".into(),
+            }],
+        };
+        let all = diff_entries(&front);
+        assert_eq!(all[0].item.text, "Diff: The Story view");
+        assert_eq!(all[0].item.key, "{ }");
+        assert_eq!(all[0].pick, FrontPick::Run("The Story view".into()));
     }
 
     #[test]
@@ -735,8 +986,8 @@ mod tests {
         let all = notes_entries(&front, true);
         let words: Vec<&str> = all.iter().map(|n| n.item.text.as_str()).collect();
         assert_eq!(words, ["Autopilot: work “Plan”", "Notes: Add an item"]);
-        assert_eq!(all[0].pick, NotesPick::WorkNote("Work/Plan.md".into()));
-        assert_eq!(all[1].pick, NotesPick::Run("Add an item".into()));
+        assert_eq!(all[0].pick, FrontPick::WorkNote("Work/Plan.md".into()));
+        assert_eq!(all[1].pick, FrontPick::Run("Add an item".into()));
         assert_eq!(
             (all[1].item.key.as_str(), all[1].item.tags.as_str()),
             ("ga", "#notes #note")
