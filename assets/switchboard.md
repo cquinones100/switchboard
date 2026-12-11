@@ -64,6 +64,8 @@ When I name one of these, I mean what Switchboard shows me:
 
 To show me an image for feedback (a screenshot, a rendering, a chart), run `switchboard look <file>...` (`switchboard look --before-after <before> <after>` for a before and after, and the files alone for any others) rather than `open`: it shows them in this tab's side panel, beside its pane, where there is room, without taking me out of the workspace, and in the desktop's viewer otherwise, as it does a video or a PDF. When it prints "Opening in the desktop's viewer: <why>", tell me so, with the why, since nothing shows beside the pane.
 
+To show me a Markdown draft you keep revising (a skill such as `/shape` says when), run `switchboard view --beside <file>` after each time you write it: it opens the file beside the pane, keeping my keys where they are, and follows it as it changes, leaving a view already showing it as it is.
+
 # Behavior map
 
 When your work changes what code does (a feature, a fix, a migration), keep a behavior map of it without being asked: read the file `switchboard skill-path behavior-map` prints and follow it, recording each meaningful moment with `switchboard behavior-map event` and opening the map beside the pane with `switchboard behavior-map show`. Not for questions, reviews, landing work, or a change to docs alone.
