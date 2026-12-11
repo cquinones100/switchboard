@@ -81,6 +81,10 @@
       "title": "13. M-v: the PR in Claude's place",
       "page": "design"
     },
+    "PrDiagramNotDrawn.dc.html": {
+      "title": "224. M-v with a Mermaid diagram that couldn't be drawn: its text as today, and under it one dim line, Not drawn: and why (Mermaid's error with the line of the source it names, the diagram too tall to draw whole, or Chrome needed to draw diagrams); nothing while it is still being drawn, and nothing where the view draws no pictures",
+      "page": "design"
+    },
     "Reminders.dc.html": {
       "title": "28. Reminders: every tab's reminder on a month, the months ahead under it",
       "page": "design"

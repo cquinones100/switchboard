@@ -24,6 +24,7 @@ A tab and what it shows in Claude's place.
 - [6. A tab's history](https://cquinones100.github.io/switchboard/design/6.html)
 - [12. M-d: the diff in Claude's place](https://cquinones100.github.io/switchboard/design/12.html)
 - [13. M-v: the PR in Claude's place](https://cquinones100.github.io/switchboard/design/13.html)
+- [224. M-v with a Mermaid diagram that couldn't be drawn: its text as today, and under it one dim line, Not drawn: and why (Mermaid's error with the line of the source it names, the diagram too tall to draw whole, or Chrome needed to draw diagrams); nothing while it is still being drawn, and nothing where the view draws no pictures](https://cquinones100.github.io/switchboard/design/224.html)
 - [14. The ticket in Claude's place, its view's actions in the m menu](https://cquinones100.github.io/switchboard/design/14.html)
 - [15. M-p: the palette, every command by what it does](https://cquinones100.github.io/switchboard/design/15.html)
 - [43. The sidebar filtered to one repository, the rest folded under Other repos](https://cquinones100.github.io/switchboard/design/43.html)
