@@ -33,7 +33,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::slack_look::{Found, plain};
-use super::slack_thread::{Said, SlackFile, Thread};
+use super::slack_thread::{Reacted, Said, SlackFile, Thread};
 use super::slack_user::{self, Client, api, api_answer};
 use crate::net::{self, Audit};
 use crate::{settings, util};
@@ -131,6 +131,9 @@ pub enum Part {
     Threads,
     Search,
     Files,
+    /// Whether the sign-in can read reactions (`reactions:read`), which
+    /// the live feed's `reaction_added` needs (`reactions_readable`).
+    Reactions,
 }
 
 impl Part {
@@ -141,6 +144,7 @@ impl Part {
             Part::Threads => "threads",
             Part::Search => "search",
             Part::Files => "files",
+            Part::Reactions => "reactions",
         }
     }
 }
@@ -326,10 +330,22 @@ fn note_of(state: &Path, threads: bool, look: bool, search: bool, slowed: bool) 
             format!("Pictures through the connector: {why}")
         });
     }
+    // Only a scope missing is said of reactions: what else fails there is
+    // the live feed's, which says so itself.
+    let reactions_wanted =
+        settings::is_on(Key::SLACK_REACTIONS) && settings::is_on(Key::SLACK_LIVE);
+    if let Some(why) = said(Part::Reactions.key()).filter(|_| reactions_wanted)
+        && needs_scope(&why)
+    {
+        out.push(format!(
+            "Add reactions:read to your Slack app for reaction notifications, then run {}",
+            slack_user::SETUP
+        ));
+    }
     // What needs a scope first, whichever read it was, so the one line
     // drawn says what to add.
     out.sort_by_key(|said| {
-        !(said.contains("your Slack sign-in lacks the ") || said.starts_with("Add files:read"))
+        !(said.contains("your Slack sign-in lacks the ") || said.starts_with("Add "))
     });
     (!out.is_empty()).then(|| out.join(" · "))
 }
@@ -552,6 +568,143 @@ fn file_names(m: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A `reaction_added` event taken over Socket Mode (`slack_live`), as an
+/// item for the Slack view (`slack::add`): someone else's reaction to a
+/// message of yours, the message read (`conversations.history`, else
+/// `conversations.replies` for a reply in a thread) for its words, place
+/// and thread. `None` for any other reaction: to someone else's message,
+/// your own, or on a file.
+pub async fn reaction_of_event(
+    client: &Client,
+    event: &Value,
+    who: &slack_user::SignIn,
+    source: &str,
+) -> Result<Option<Value>, String> {
+    let text = |p: &str| event.pointer(p).and_then(Value::as_str).unwrap_or("");
+    let (channel, ts) = (text("/item/channel"), text("/item/ts"));
+    let (user, name, at) = (text("/user"), text("/reaction"), text("/event_ts"));
+    if text("/type") != "reaction_added"
+        || text("/item/type") != "message"
+        || text("/item_user") != who.user
+        || user == who.user
+        || !super::slack::is_channel(&who.user)
+        || !super::slack::is_channel(user)
+        || !super::slack::is_channel(channel)
+        || !super::slack::is_ts(ts)
+        || !super::slack::is_ts(at)
+        || name.is_empty()
+    {
+        return Ok(None);
+    }
+    let Some(message) = reacted_to(client, channel, ts, source).await? else {
+        return Ok(None);
+    };
+    let said = |k: &str| message.get(k).and_then(Value::as_str).unwrap_or("");
+    // Slack's word for whose it is: a message edited or shared since may
+    // say so.
+    if !said("user").is_empty() && said("user") != who.user {
+        return Ok(None);
+    }
+    let thread = Some(said("thread_ts"))
+        .filter(|t| super::slack::is_ts(t))
+        .map(str::to_string);
+    let from = person(client, user, source).await?.0;
+    // A DM's ID starts with D; a group DM is named `mpdm-…`.
+    let (kind, place) = if channel.starts_with('D') {
+        ("dm", from.clone())
+    } else {
+        let named = conversation(client, channel, source).await?;
+        if named.starts_with("mpdm-") {
+            let my_handle = person(client, &who.user, source).await?.1;
+            let people: Vec<String> = group_people(&named, &my_handle)
+                .into_iter()
+                .map(|(h, _)| h)
+                .collect();
+            ("dm", people.join(", "))
+        } else if thread.as_deref().is_some_and(|t| t != ts) {
+            ("thread", format!("#{named}"))
+        } else {
+            ("channel", format!("#{named}"))
+        }
+    };
+    let raw = labeled(client, said("text").trim(), source).await?;
+    let mut item = json!({
+        "kind": kind,
+        "channel": channel,
+        "where": place,
+        "user": who.user,
+        "from": "You",
+        "text": plain(&raw),
+        "ts": ts,
+        // Its thread, or the message itself, so the thread beside the list
+        // reads the message the reaction is on.
+        "thread": thread.as_deref().unwrap_or(ts),
+        "reaction": { "name": name, "user": user, "from": from, "at": at },
+    });
+    if let Some(link) = permalink(&who.url, channel, ts, thread.as_deref()) {
+        item["link"] = json!(link);
+    }
+    let links = super::slack_look::linked(&raw);
+    if !links.is_empty() {
+        item["links"] = json!(links);
+    }
+    Ok(Some(item))
+}
+
+/// The one message at `ts` in `channel`: from the conversation's history,
+/// else, a reply in a thread being in none, from its thread. `None` when
+/// Slack has no such message to show.
+async fn reacted_to(
+    client: &Client,
+    channel: &str,
+    ts: &str,
+    source: &str,
+) -> Result<Option<Value>, String> {
+    let at = |said: &Value| {
+        said.get("messages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|m| m.get("ts").and_then(Value::as_str) == Some(ts))
+            .cloned()
+    };
+    let gone = |why: &str, method: &str| {
+        why == format!("{method}: channel_not_found")
+            || why == format!("{method}: thread_not_found")
+            || why == format!("{method}: message_not_found")
+    };
+    let params =
+        json!({ "channel": channel, "latest": ts, "oldest": ts, "inclusive": true, "limit": 1 });
+    match api(client, true, "conversations.history", &params, source).await {
+        Ok(said) => {
+            if let Some(m) = at(&said) {
+                return Ok(Some(m));
+            }
+        }
+        Err(why) if gone(&why, "conversations.history") => return Ok(None),
+        Err(why) => return Err(why),
+    }
+    let params = json!({ "channel": channel, "ts": ts, "limit": 1 });
+    match api(client, true, "conversations.replies", &params, source).await {
+        Ok(said) => Ok(at(&said)),
+        Err(why) if gone(&why, "conversations.replies") => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// Whether the sign-in can read reactions, asked once a live connection is
+/// up (`reactions.list`, one item): kept as the `Reactions` part's, so the
+/// view says to add `reactions:read` while it lacks it.
+pub async fn reactions_readable(state: &Path, client: &Client, source: &str) {
+    let params = json!({ "limit": 1 });
+    match api(client, true, "reactions.list", &params, source).await {
+        Ok(_) => worked(state, Part::Reactions),
+        Err(why) if needs_scope(&why) => failed(state, Part::Reactions, &why),
+        // Anything else says nothing of the scope.
+        Err(_) => {}
+    }
+}
+
 /// A message's thread, from its permalink's `thread_ts`.
 fn thread_of(link: &str) -> Option<String> {
     let query = link.split_once('?')?.1;
@@ -718,11 +871,13 @@ async fn found_of(
     }))
 }
 
-/// A thread whole (`conversations.replies`), as `slack_thread` keeps one.
+/// A thread whole (`conversations.replies`), as `slack_thread` keeps one,
+/// each message's reactions with those `me` added marked.
 pub async fn thread(
     client: &Client,
     channel: &str,
     ts: &str,
+    me: &str,
     now: i64,
     source: &str,
 ) -> Result<Thread, String> {
@@ -785,6 +940,7 @@ pub async fn thread(
                 files,
                 refs: crate::tickets::linear::ids_in(raw),
                 links: super::slack_look::linked(raw),
+                reactions: reactions_of(m, me),
             });
         }
         cursor = said
@@ -822,6 +978,30 @@ pub async fn thread(
         replies,
         read: now,
     })
+}
+
+/// A message's `reactions` as Slack lists them, those `me` is among
+/// marked; one with no count or name left out.
+fn reactions_of(message: &Value, me: &str) -> Vec<Reacted> {
+    message
+        .get("reactions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let name = r.get("name").and_then(Value::as_str)?;
+            let count = r.get("count").and_then(Value::as_u64)?;
+            let mine = !me.is_empty()
+                && r.get("users")
+                    .and_then(Value::as_array)
+                    .is_some_and(|users| users.iter().any(|u| u.as_str() == Some(me)));
+            (!name.is_empty() && count > 0).then(|| Reacted {
+                name: name.to_string(),
+                count: count.min(u64::from(u32::MAX)) as u32,
+                mine,
+            })
+        })
+        .collect()
 }
 
 /// `chat.postMessage`'s errors that say Slack refused the message, so it
@@ -1179,7 +1359,12 @@ mod tests {
                         { "user": "UDEE", "ts": "1793282000.000100", "reply_count": 1,
                           "text": "see <https://linear.app/x/issue/ABC-7/a|the bug>",
                           "files": [{ "id": "F1", "name": "shot.png", "mimetype": "image/png" }] },
-                        { "bot_profile": { "name": "Relay" }, "ts": "1793282136.000100", "text": "on it" },
+                        { "bot_profile": { "name": "Relay" }, "ts": "1793282136.000100", "text": "on it",
+                          "reactions": [
+                              { "name": "+1", "count": 2, "users": ["UDEE", "U0ME"] },
+                              { "name": "eyes", "count": 1, "users": ["UDEE"] },
+                              { "name": "", "count": 1 },
+                          ] },
                     ] }),
                     "files.info" if q.contains("file=F1") => json!({ "ok": true, "file": {
                         "url_private_download": format!("http://{}/api/files/F1", request.header("host").unwrap_or("")) } }),
@@ -1247,10 +1432,21 @@ mod tests {
                 ),
                 ("#general", "deploybot", true)
             );
-            let t = thread(&client, "DDEE", "1793282000.000100", 7, "test")
+            let t = thread(&client, "DDEE", "1793282000.000100", "U0ME", 7, "test")
                 .await
                 .unwrap();
             assert_eq!((t.replies, t.read, t.messages.len()), (1, 7, 2));
+            assert!(t.messages[0].reactions.is_empty());
+            let reacted = |name: &str, count: u32, mine: bool| Reacted {
+                name: name.into(),
+                count,
+                mine,
+            };
+            assert_eq!(
+                t.messages[1].reactions,
+                [reacted("+1", 2, true), reacted("eyes", 1, false)],
+                "each with its count, yours marked, a nameless one left out"
+            );
             assert_eq!(t.messages[0].text, "see the bug");
             assert_eq!(t.messages[0].refs, ["ABC-7"]);
             assert_eq!(t.messages[1].from, "Relay");
@@ -1366,6 +1562,98 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn someone_elses_reaction_to_your_message_is_read_with_the_message() {
+        use crate::fake_http::{Fake, Reply, Service};
+        let fake = Fake::start(
+            Service::Slack {
+                token: "xoxp-test".into(),
+            },
+            |request| {
+                let method = request.path().trim_start_matches("/api/");
+                let q = request.target.clone();
+                let body = match method {
+                    "users.info" => {
+                        json!({ "ok": true, "user": { "name": "dee", "real_name": "Dee" } })
+                    }
+                    "conversations.info" => {
+                        json!({ "ok": true, "channel": { "name": "dev" } })
+                    }
+                    // A reply in a thread isn't in the conversation's history.
+                    "conversations.history" if q.contains("latest=1793282100.000100") => {
+                        json!({ "ok": true, "messages": [
+                            { "user": "U0ME", "ts": "1793282100.000100", "text": "lunch?\nor later" }
+                        ] })
+                    }
+                    "conversations.history" => json!({ "ok": true, "messages": [] }),
+                    "conversations.replies" => json!({ "ok": true, "messages": [
+                        { "user": "U0ME", "ts": "1793282200.000100", "thread_ts": "1793282000.000100", "text": "shipped" }
+                    ] }),
+                    _ => return None,
+                };
+                Some(Reply::json(200, body))
+            },
+        );
+        let client = Client::new(format!("{}/api/", fake.url), "xoxp-test".into());
+        let who = slack_user::SignIn {
+            team: "T1".into(),
+            url: "https://x.slack.com/".into(),
+            user: "U0ME".into(),
+            live: true,
+        };
+        let event = |by: &str, whose: &str, channel: &str, ts: &str| {
+            json!({ "type": "reaction_added", "user": by, "reaction": "tada", "item_user": whose,
+                    "item": { "type": "message", "channel": channel, "ts": ts },
+                    "event_ts": "1793282300.000100" })
+        };
+        util::block_on(async {
+            let read = |e: Value| {
+                let client = &client;
+                let who = &who;
+                async move { reaction_of_event(client, &e, who, "test").await.unwrap() }
+            };
+            let dm = read(event("UDEE", "U0ME", "DDEE", "1793282100.000100"))
+                .await
+                .expect("your DM's reaction");
+            assert_eq!(
+                (
+                    dm["kind"].as_str(),
+                    dm["where"].as_str(),
+                    dm["text"].as_str()
+                ),
+                (Some("dm"), Some("Dee"), Some("lunch?\nor later"))
+            );
+            assert_eq!(dm["thread"], "1793282100.000100", "the message itself");
+            assert_eq!(
+                dm["reaction"],
+                json!({ "name": "tada", "user": "UDEE", "from": "Dee", "at": "1793282300.000100" })
+            );
+            assert_eq!(
+                dm["link"],
+                "https://x.slack.com/archives/DDEE/p1793282100000100"
+            );
+            let reply = read(event("UDEE", "U0ME", "CDEV", "1793282200.000100"))
+                .await
+                .expect("a reply of yours, read from its thread");
+            assert_eq!(
+                (reply["kind"].as_str(), reply["where"].as_str()),
+                (Some("thread"), Some("#dev"))
+            );
+            assert_eq!(reply["thread"], "1793282000.000100");
+            assert_eq!(
+                read(event("UDEE", "UBO", "DDEE", "1793282100.000100")).await,
+                None,
+                "a reaction to someone else's message"
+            );
+            assert_eq!(
+                read(event("U0ME", "U0ME", "DDEE", "1793282100.000100")).await,
+                None,
+                "your own reaction"
+            );
+        });
     }
 
     #[cfg(feature = "net")]

@@ -46,9 +46,10 @@ pub const SETUP: &str = "switchboard setup slack-user";
 /// The user scopes the token needs: reading and completing reminders,
 /// reading how far a conversation is read and marking it, and the Slack
 /// view's reads (`slack_api`): its messages, threads, people, search and
-/// pictures, the workspace's own emoji (`slack_emoji`), and sending its
+/// pictures, the workspace's own emoji (`slack_emoji`), the reactions on your
+/// messages (`reactions:read`, for `reaction_added`), and sending its
 /// replies as you (`chat:write`).
-pub const SCOPES: [&str; 19] = [
+pub const SCOPES: [&str; 20] = [
     "reminders:read",
     "reminders:write",
     "channels:read",
@@ -67,6 +68,7 @@ pub const SCOPES: [&str; 19] = [
     "users:read",
     "files:read",
     "emoji:read",
+    "reactions:read",
     "chat:write",
 ];
 /// How often the reminders are read while you're at the computer.

@@ -125,6 +125,19 @@ pub struct Said {
     /// The links it had behind words (`slack_look::linked`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
+    /// Its reactions, in Slack's order: only through your own token.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reacted>,
+}
+
+/// One emoji reacted to a message with: its name, how many reacted with
+/// it, and whether you are one of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reacted {
+    pub name: String,
+    pub count: u32,
+    #[serde(default)]
+    pub mine: bool,
 }
 
 /// A thread as read: its first message and the replies, oldest first, how
@@ -397,7 +410,10 @@ async fn read_either(
 ) -> anyhow::Result<Thread> {
     let key = format!("{channel}:{ts}");
     if let Some(client) = token {
-        match slack_api::thread(client, channel, ts, now, "Slack view: a thread").await {
+        let me = super::slack_user::signed_in(state)
+            .map(|who| who.user)
+            .unwrap_or_default();
+        match slack_api::thread(client, channel, ts, &me, now, "Slack view: a thread").await {
             Ok(thread) => {
                 slack_api::one_worked(state, Part::Threads, &key);
                 return Ok(thread);
