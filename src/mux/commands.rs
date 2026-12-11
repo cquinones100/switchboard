@@ -1118,13 +1118,8 @@ impl Server {
                 },
             )
             .map_err(|e| format!("{e:#}"))?;
-        // Its `@tab_name`, not the fixed name `rename-tab` gives, so `/wt`
-        // and `/shape` replace it with the work's own as they do any other.
-        if let Some(name) = a.value('n')
-            && let Some(t) = self.tabs.get_mut(&tab)
-        {
-            t.opts.insert("@tab_name".into(), name.to_string());
-            self.dirty_tab(tab);
+        if let Some(name) = a.value('n') {
+            self.set_tab_name(tab, name);
         }
         if a.has('E') {
             self.tab_to_end(tab);
@@ -1374,14 +1369,7 @@ impl Server {
     fn cmd_rename(&mut self, rest: &[String], caller: Option<PaneId>) -> Result<Reply, String> {
         let a = Args::parse(rest, "t")?;
         let tab = self.tab_from(&a, caller)?;
-        let name = a.rest.join(" ");
-        // Its `@tab_name` (`new-tab -n`'s, `/wt`'s) would win over the
-        // name given, as M-p's "Rename the tab" clears the fixed one.
-        if let Some(t) = self.tabs.get_mut(&tab) {
-            t.name = name;
-            t.opts.remove("@tab_name");
-        }
-        self.dirty_tab(tab);
+        self.set_fixed_name(tab, a.rest.join(" "));
         Ok(Reply::ok(""))
     }
 

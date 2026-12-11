@@ -1852,6 +1852,27 @@ impl Server {
         }
     }
 
+    /// `new-tab -n`'s name: the tab's `@tab_name`, not the fixed name
+    /// `rename-tab` gives, so `/wt` and `/shape` replace it with the work's
+    /// own as they do any other.
+    pub fn set_tab_name(&mut self, tab: TabId, name: &str) {
+        if let Some(t) = self.tabs.get_mut(&tab) {
+            t.opts.insert("@tab_name".into(), name.to_string());
+            self.dirty_tab(tab);
+        }
+    }
+
+    /// `rename-tab`'s fixed name, taking away the `@tab_name` (`new-tab
+    /// -n`'s, `/wt`'s) that would win over it, as M-p's "Rename the tab"
+    /// clears the fixed name when it sets `@tab_name`.
+    pub fn set_fixed_name(&mut self, tab: TabId, name: String) {
+        if let Some(t) = self.tabs.get_mut(&tab) {
+            t.name = name;
+            t.opts.remove("@tab_name");
+        }
+        self.dirty_tab(tab);
+    }
+
     /// A new tab in a session, after its current one, made current when
     /// `opened` is `Opened::Front`; gives the tab and its pane.
     pub fn new_tab(
