@@ -670,20 +670,22 @@ impl Server {
                 if shown.is_empty() {
                     return;
                 }
-                if !brought_back {
-                    self.keep_looks(tab, shown.iter().map(|s| s.file.as_path()));
-                }
                 // The columns may have gone while the pictures were read.
                 // Ones behind another tab or mission control keep them,
                 // hidden until the tab is in front again; ones M-g brings
-                // back say so instead of opening outside.
-                if let Spare::Gone(why) = self.look_spare(client, tab) {
+                // back say so instead of opening outside, and only those
+                // shown beside the pane are kept for it.
+                let spare = self.look_spare(client, tab);
+                if let Spare::Gone(why) = spare {
                     if brought_back {
                         return self.say(Some(client), &looks::not_here(why));
                     }
                     let files = shown.into_iter().map(|s| s.file).collect();
                     open_outside(files, self.tx.clone(), Some(client), true);
                     return;
+                }
+                if !brought_back {
+                    self.keep_looks(tab, shown.iter().map(|s| s.file.as_path()));
                 }
                 // Each tab keeps its own: ones asked for from a tab behind
                 // never take those beside the tab in front.
@@ -708,7 +710,7 @@ impl Server {
                         },
                     );
                 }
-                if brought_back {
+                if brought_back && matches!(spare, Spare::At { .. }) {
                     self.pictures_took_keys(client);
                 }
                 self.overlays_changed(client);

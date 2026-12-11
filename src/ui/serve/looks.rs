@@ -116,7 +116,7 @@ impl Server {
             let event = if shown.is_empty() {
                 UiEvent::Said {
                     client: Some(client),
-                    text: NONE_KEPT.to_string(),
+                    text: "The pictures shown in this tab are gone.".to_string(),
                 }
             } else {
                 UiEvent::Look {

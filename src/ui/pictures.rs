@@ -249,9 +249,10 @@ impl Pictures {
     }
 
     /// The keys while the pictures have them: moving the choice, its menu,
-    /// `h` and Esc giving them back (the pane is to their left, so `l` does
-    /// nothing), paging and closing; the rest go on to the workspace's
-    /// bindings alone, M-g among them, which gives them back too.
+    /// `h` and Esc giving them back (the pane is to their left), paging and
+    /// closing; the rest go on to the workspace's bindings alone, M-g among
+    /// them, which gives them back too, and `l`, which none binds, so it does
+    /// nothing and stays the prefix's.
     fn chosen_key(&mut self, key: Key) -> Step {
         let plain = key.mods == Mods::NONE;
         let shift = key.mods == Mods::SHIFT;
@@ -260,7 +261,6 @@ impl Pictures {
                 self.chosen = None;
                 Step::Redraw
             }
-            KeyCode::Char('l') if plain => Step::Same,
             _ if nav::step(key) == Some(Move::Down) => self.step_choice(true, false),
             _ if nav::step(key) == Some(Move::Up) => self.step_choice(false, false),
             KeyCode::Tab if plain => self.step_choice(true, true),
@@ -997,7 +997,11 @@ mod tests {
         let (mut p, area) = chooseable();
         let look = Look::default();
         assert!(p.choose_first());
-        assert_eq!(p.key(Key::plain(KeyCode::Char('l')), &look), Step::Same);
+        assert_eq!(
+            p.key(Key::plain(KeyCode::Char('l')), &look),
+            Step::Through,
+            "on to the bindings, which give the pane nothing"
+        );
         assert!(p.chosen_file().is_some(), "l keeps the choice");
         let bottom = row(&drawn(&mut p, area), 29);
         assert!(

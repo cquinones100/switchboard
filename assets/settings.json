@@ -832,7 +832,7 @@
     "key": "tab_looks",
     "category": "Appearance",
     "label": "Keep a tab's pictures for M-g",
-    "description": "Each tab keeps the paths of the last 30 pictures switchboard look showed beside its pane, newest first, saved with the layout, so M-g brings them back once they have closed, leaving out any file gone since; nothing leaves the computer. Off, nothing is kept and M-g only chooses among pictures already up",
+    "description": "Each tab keeps the paths of the last 30 pictures switchboard look showed beside its pane, newest first, saved with the layout, so M-g brings them back once they have closed, leaving out any file gone since; nothing leaves the computer. Off, nothing new is kept and M-g only chooses among pictures already up, leaving the paths kept before unused",
     "default": true
   },
   {
