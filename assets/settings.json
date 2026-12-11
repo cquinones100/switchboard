@@ -66,7 +66,7 @@
     "key": "build_failing",
     "category": "Sidebar",
     "label": "Build failing",
-    "description": "A Build failing group in the sidebar and mission control for the tabs whose open PR has a failing check, asked of GitHub every minute, an idle one wearing a red ✗; off, they stay in Working or Idle with the failing count in their words #github",
+    "description": "A Build failing group in the sidebar and mission control for the tabs whose open PR has a failing check and whose Claude is idle or only watching, asked of GitHub every minute, an idle one wearing a red ✗, while one at work stays in Working or its loop; off, a watching one stays in Monitoring and the rest in Working or Idle, with the failing count in their words #github",
     "default": true
   },
   {

@@ -1521,6 +1521,20 @@ mod tests {
                 && !fixed.iter().any(|l| l.contains("BUILD FAILING")),
             "{fixed:#?}"
         );
+        // A failing scheduled loop between its ticks is on the Loops shelf.
+        let mut timed = failing.clone();
+        timed.state = TabState::Background;
+        timed.tab_loop = Some(model::TabLoop::Scheduled(
+            crate::sidebar::claude::Scheduled {
+                prompt: "/today".into(),
+                at: both.snap.rules.now_ms + 60_000,
+            },
+        ));
+        assert_eq!(
+            model::stage_of(&timed, &both.snap.rules),
+            model::Stage::Scheduled
+        );
+        assert!(on_shelf_tab(&timed, &both.snap.rules));
         // The keys move through them in that order.
         let g = grid(&m.snap.tabs, &m.snap.rules, 160, false, false);
         assert_eq!(g.order, vec![0, 1, 2, 4, 3]);
