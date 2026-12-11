@@ -25,7 +25,6 @@
 use crate::settings::Key;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use jiff::Zoned;
 use serde_json::Value;
@@ -60,8 +59,11 @@ pub enum DayEvent {
         Option<std::time::SystemTime>,
         BTreeMap<String, slack_thread::Thread>,
     ),
-    /// A kept Slack picture decoded, by its file's ID.
-    SlackPicture(String, Option<image::RgbaImage>),
+    /// A kept Slack picture decoded, by its file's ID: its frames, a GIF's
+    /// several.
+    SlackPicture(String, Option<Vec<slack_thread::Frame>>),
+    /// Time for a GIF shown beside the Slack list to step to its next frame.
+    SlackFrame,
     /// What the connection for Slack messages as they're posted said.
     SlackLive(slack_live::Live),
     /// Your Slack reminders read, with a line for the log.
@@ -147,6 +149,11 @@ pub struct Day {
     slack_pictures: HashMap<String, crate::mission::diagrams::Ready>,
     slack_picture_order: VecDeque<String>,
     slack_decoding: HashSet<String>,
+    /// A GIF's frames decoded for drawing, each with how long it shows, by
+    /// file ID, held and let go with its `slack_pictures` entry; and
+    /// whether its next frame is timed.
+    slack_animations: HashMap<String, slack_thread::Animation>,
+    slack_frame_pending: bool,
     /// Kept files that couldn't be drawn (a video with no first frame, a
     /// damaged picture), and when, so each is tried again only after
     /// `SLACK_RETRY_MS`.
@@ -497,28 +504,30 @@ impl Day {
                 });
                 self.slack_threads = threads;
             }
-            DayEvent::SlackPicture(id, img) => {
+            DayEvent::SlackPicture(id, frames) => {
                 self.slack_decoding.remove(&id);
-                if img.is_none() {
-                    self.slack_undrawable.insert(id.clone(), util::now_ms());
+                let frames = slack_thread::held(frames.unwrap_or_default());
+                match frames.first() {
+                    None => {
+                        self.slack_undrawable.insert(id.clone(), util::now_ms());
+                    }
+                    Some((first, _)) => {
+                        self.slack_pictures.insert(id.clone(), first.clone());
+                        self.slack_picture_order.push_back(id.clone());
+                    }
                 }
-                if let Some(img) = img {
-                    let content = crate::ui::images::picture_key(&img);
-                    self.slack_pictures.insert(
-                        id.clone(),
-                        crate::mission::diagrams::Ready {
-                            image: Arc::new(img),
-                            content,
-                        },
-                    );
-                    self.slack_picture_order.push_back(id);
-                    while self.slack_picture_order.len() > SLACK_PICTURES {
-                        if let Some(old) = self.slack_picture_order.pop_front() {
-                            self.slack_pictures.remove(&old);
-                        }
+                if frames.len() > 1 {
+                    self.slack_animations.insert(id, frames);
+                }
+                while self.slack_picture_order.len() > SLACK_PICTURES {
+                    if let Some(old) = self.slack_picture_order.pop_front() {
+                        self.slack_pictures.remove(&old);
+                        self.slack_animations.remove(&old);
                     }
                 }
             }
+            // Stepping a GIF works out no view again.
+            DayEvent::SlackFrame => return self.slack_frame(ctx),
             DayEvent::SlackReminders(result) => {
                 self.reminders_busy = false;
                 match result {
@@ -1163,6 +1172,11 @@ impl Day {
                 });
             }
         }
+        // A GIF shows the frame the clock is at, the next one timed.
+        let (_, next) = slack_thread::step(&mut pictures, &self.slack_animations, util::now_ms());
+        if let Some(wait) = next {
+            self.slack_frame_later(ctx, wait);
+        }
         let unread = thread
             .iter()
             .flat_map(|t| t.files())
@@ -1178,6 +1192,39 @@ impl Day {
             unread,
             kept,
         }
+    }
+
+    /// Each GIF mission control shows beside the Slack list stepped to the
+    /// frame the clock is at, the next step timed.
+    fn slack_frame(&mut self, ctx: &mut dyn Ctx) {
+        self.slack_frame_pending = false;
+        let now = util::now_ms();
+        let mut next: Option<u32> = None;
+        for c in ctx.clients_mut().values_mut() {
+            if let Some(m) = c.overlays.find_mut::<crate::mission::Mission>() {
+                let (stepped, wait) =
+                    slack_thread::step(&mut m.snap.slack_pictures, &self.slack_animations, now);
+                c.dirty |= stepped;
+                if let Some(w) = wait {
+                    next = Some(next.map_or(w, |n: u32| n.min(w)));
+                }
+            }
+        }
+        if let Some(wait) = next {
+            self.slack_frame_later(ctx, wait);
+        }
+    }
+
+    /// A GIF's next frame, timed once.
+    fn slack_frame_later(&mut self, ctx: &mut dyn Ctx, wait: u32) {
+        if self.slack_frame_pending {
+            return;
+        }
+        self.slack_frame_pending = true;
+        ctx.send_later(
+            std::time::Duration::from_millis(u64::from(wait.max(1))),
+            Event::to::<Day>(DayEvent::SlackFrame),
+        );
     }
 
     /// The messages of a Slack row's thread as kept, oldest first, each

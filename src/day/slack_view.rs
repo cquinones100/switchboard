@@ -652,6 +652,8 @@ impl Server {
             // message chosen.
             self.part_mut::<crate::day::Day>().slack_pane_shows(None);
             m.alone.remove(&ID);
+            // Nor its pictures, so no GIF of it steps on.
+            m.snap.slack_pictures.clear();
             m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
                 e.slack_emoji(ctx, emoji_names)
             });
