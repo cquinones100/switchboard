@@ -1884,17 +1884,34 @@ impl Pager {
     /// character under the mouse, the screen scrolling a line once the
     /// drag reaches its top or bottom edge.
     fn drag_select(&mut self, col: usize, row: usize) -> Act {
+        // Past an edge, where the multiplexer holds a mouse that left the
+        // pane, a drag reported again at the same cell scrolls a line; a
+        // move along the edge's row selects there.
+        let held = self.drag_at.replace((col, row)) == Some((col, row));
+        self.drag_to(col, row, held)
+    }
+
+    /// The drag scrolled a line while it is held still at the top or
+    /// bottom edge, which the terminal reports nothing for: the run loop
+    /// asks each time it has waited a moment with no event.
+    pub fn drag_tick(&mut self) -> Act {
+        match self.drag_at {
+            Some((col, row)) if self.drag_from.is_some() && (row == 0 || row >= self.body()) => {
+                self.drag_to(col, row, true)
+            }
+            _ => Act::Same,
+        }
+    }
+
+    /// `drag_select` at `col`, `row`, scrolling a line past the edge it is
+    /// at when `held` there.
+    fn drag_to(&mut self, col: usize, row: usize, held: bool) -> Act {
         let Some(from) = self.drag_from else {
             return Act::Same;
         };
         let last = self.doc.lines.len().saturating_sub(1);
         let body = self.body();
         let selecting = matches!(self.vim.mode, Mode::Visual { .. });
-        let last_at = self.drag_at.replace((col, row));
-        // Past an edge, where the multiplexer holds a mouse that left the
-        // pane, a drag reported again at the same cell scrolls a line; a
-        // move along the edge's row selects there.
-        let held = last_at == Some((col, row));
         let at_bottom = self.vim.row() + 1 >= self.top + body;
         let line = if row >= body && held && at_bottom {
             self.top + body
@@ -2463,7 +2480,7 @@ fn run_with(
                     Ok(_) => Act::Same,
                     Err(_) => Act::Quit,
                 },
-                Ok(false) => Act::Same,
+                Ok(false) => pager.drag_tick(),
                 Err(_) => Act::Quit,
             },
         };
@@ -3246,6 +3263,18 @@ mod tests {
         assert_eq!(drag(&mut pager, 10, 0), (1, 1));
         assert_eq!(drag(&mut pager, 14, 0), (1, 1));
         assert_eq!(drag(&mut pager, 18, 0), (1, 1));
+        // Held still there, which the terminal reports nothing for, the run
+        // loop's wait with no event scrolls it on.
+        assert_eq!(pager.drag_tick(), Act::Redraw);
+        assert_eq!((pager.top, pager.vim.row()), (0, 0));
+        assert_eq!(pager.drag_tick(), Act::Same, "at the top");
+        assert_eq!(drag(&mut pager, 10, bottom), (0, body - 1));
+        pager.drag_tick();
+        pager.drag_tick();
+        assert_eq!((pager.top, pager.vim.row()), (2, body + 1));
+        pager.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 10, bottom));
+        assert_eq!(pager.drag_tick(), Act::Same, "released");
+        assert_eq!(pager.top, 2);
     }
 
     #[test]
