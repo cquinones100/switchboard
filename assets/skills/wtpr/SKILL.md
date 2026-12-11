@@ -43,7 +43,7 @@ Exit 3 means the PR is a fork's, or holds commits of someone else's, so `worktre
 
 Call `EnterWorktree` with `path` set to the worktree's path, so this same session works there with its conversation. When it refuses, stop, showing why.
 
-Then run `switchboard tabs` and find this tab's line, the one whose place ends in your `$SWITCHBOARD_PANE`: when its directory isn't the worktree, say the tab hasn't followed yet, in a line of its own in the reply below.
+Then run `switchboard tabs` and find this tab's line, the one numbered as the tab Switchboard's plugin said this session is in as it started: when its directory isn't the worktree, say the tab hasn't followed yet, in a line of its own in the reply below.
 
 ## 5. Reply and wait
 

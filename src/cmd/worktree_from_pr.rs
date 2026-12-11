@@ -53,9 +53,8 @@
 //! ready the tab it runs in is handed over here (the server's
 //! `move-in-place`, src/mux/respawn.rs): its name, PR, ticket, directory,
 //! marks to land and autopilot's hold on it taken off, which a pane can't
-//! take off itself. A worktree it reuses with `--cd-file` is refused when
-//! a Claude runs in it or it is on another branch, as `make_worktree`
-//! refuses one.
+//! take off itself. A worktree it reuses then is refused when a Claude
+//! runs in it or it is on another branch, as `make_worktree` refuses one.
 
 use std::collections::BTreeSet;
 use std::io::IsTerminal;
@@ -516,7 +515,10 @@ fn run(
     // branch check comes second because a worktree at our own path is
     // already holding the branch.
     let existing = if path.exists() {
-        eprintln!("Worktree already exists, reusing it.");
+        // make_worktree says it below when it checks the one moved into.
+        if !in_place {
+            eprintln!("Worktree already exists, reusing it.");
+        }
         Some(path.clone())
     } else {
         worktree::holding_branch(&root, &branch)
@@ -538,9 +540,9 @@ fn run(
     }
     let finished = existing.clone().unwrap_or_else(|| path.clone());
     say_facts(&[("Worktree", finished.display().to_string())]);
-    // Handed back to a shell function or a Claude that goes there, a
-    // worktree reused is checked as a new one's path is.
-    if let Some(reused) = existing.as_deref().filter(|_| given.cd_file.is_some()) {
+    // Moved into by the Claude already running (/wtpr), a worktree reused
+    // is checked as a new one's path is.
+    if let Some(reused) = existing.as_deref().filter(|_| in_place) {
         let start = worktree::Start {
             at: None,
             tracks: None,

@@ -164,19 +164,6 @@ pub fn landed_at(
 /// (`@land` then set as Settings' land_without_asking says).
 const WORKING: [&str; 2] = [HANDS_FREE, NUDGED];
 
-/// A tab of the mode's let go of: what the mode has it do taken off and
-/// marked yours, so the mode marks it no more. Nothing in a tab it never
-/// opened.
-pub fn made_yours(opts: &mut std::collections::BTreeMap<String, String>) {
-    if !opts.contains_key(OPENED) {
-        return;
-    }
-    for option in WORKING {
-        opts.remove(option);
-    }
-    opts.insert(YOURS.into(), "1".into());
-}
-
 /// The commit `HEAD` is at in the checkout `dir` is in, read from git's
 /// files: a loose ref, `packed-refs`, or a detached `HEAD`'s own.
 fn head_of(dir: &Path) -> Option<String> {
@@ -1978,7 +1965,12 @@ impl Autopilot {
                 Mark::Seen(_) => {
                     t.opts.insert(SEEN.into(), "1".into());
                 }
-                Mark::Left(_) | Mark::Close(_) => made_yours(&mut t.opts),
+                Mark::Left(_) | Mark::Close(_) => {
+                    for option in WORKING {
+                        t.opts.remove(option);
+                    }
+                    t.opts.insert(YOURS.into(), "1".into());
+                }
             }
             // Yours, out of reach of the switch, it lands without asking as
             // Settings' land_without_asking says.

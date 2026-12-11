@@ -676,7 +676,7 @@ fn a_merged_pr_whose_branch_the_remote_deleted_opens_from_the_commits_github_kee
 }
 
 #[test]
-fn in_place_hands_the_tab_over_to_the_prs_worktree_and_a_reused_one_a_claude_runs_in_is_refused() {
+fn in_place_hands_the_tab_over_to_the_prs_worktree_and_refuses_a_reused_one_a_claude_runs_in() {
     let (w, _fake) = github_world("wtpr-in-place");
     let origin = w.path("origin.git");
     std::fs::write(
@@ -746,24 +746,15 @@ fn in_place_hands_the_tab_over_to_the_prs_worktree_and_a_reused_one_a_claude_run
     let worktree = PathBuf::from(read(&cd).lines().next().unwrap());
     assert_eq!(w.git(&worktree, &["branch", "--show-current"]), "feat");
     for (option, _) in marks {
-        if option == "@autopilot" {
-            continue;
-        }
         assert_eq!(
             server.ok(&["show", "-t", &tab_id, option]).trim(),
             "",
             "{option} is taken off the tab"
         );
     }
-    assert_eq!(
-        server
-            .ok(&["show", "-t", &tab_id, "@autopilot_yours"])
-            .trim(),
-        "1",
-        "autopilot lets go of the tab"
-    );
 
-    // A Claude now working in the worktree: a second move there is refused.
+    // A Claude now working in the worktree: a second move there is refused,
+    // while wtpr's own start, which passes --cd-file too, still reopens it.
     let sessions = w.path(".claude/sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     std::fs::write(
@@ -771,6 +762,13 @@ fn in_place_hands_the_tab_over_to_the_prs_worktree_and_a_reused_one_a_claude_run
         json!({ "sessionId": "s1", "pid": std::process::id(), "cwd": worktree }).to_string(),
     )
     .unwrap();
+    let plain: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| *a != "--in-place")
+        .collect();
+    let reopened = in_tab.run(&clone, &plain);
+    assert!(reopened.status.success(), "{}", stderr(&reopened));
     std::fs::write(&cd, "").unwrap();
     let refused = in_tab.run(&clone, &args);
     assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));

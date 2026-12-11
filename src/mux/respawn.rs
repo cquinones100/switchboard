@@ -208,9 +208,12 @@ impl Server {
     /// The tab of `pane` handed to a worktree its Claude moves into itself
     /// (/wtpr, through `worktree-from-pr --in-place`), keeping its program:
     /// handed over as a respawn hands it (`hand_over_tab`), and its name,
-    /// its PR picked from those its session opened, its marks to land and
-    /// autopilot's hold on it taken off too, so it takes the new branch's
-    /// PR, name and directory, and no landing authorization into it.
+    /// its PR picked from those its session opened and its marks to land
+    /// taken off too, so it takes the new branch's PR, name and directory,
+    /// and no landing authorization into it. A tab of autopilot's is let go
+    /// as one closed before it landed: autopilot told so (its issue's claim
+    /// released, its item free to take again) and every mark of its taken
+    /// off, so the move is never counted as the item's work.
     pub fn move_in_place(&mut self, pane: PaneId) -> Result<()> {
         let tab = self
             .panes
@@ -218,11 +221,18 @@ impl Server {
             .map(|slot| slot.tab)
             .ok_or_else(|| anyhow!("no pane {pane}"))?;
         self.hand_over_tab(tab, pane);
+        if let Some(opts) = self
+            .tabs
+            .get(&tab)
+            .map(|t| t.opts.clone())
+            .filter(|opts| opts.contains_key(crate::autopilot::OPENED))
+        {
+            self.notify(move |this: &mut crate::autopilot::Autopilot, _| this.tab_closing(&opts));
+        }
         if let Some(t) = self.tabs.get_mut(&tab) {
-            for name in MOVED_IN_PLACE {
-                t.opts.remove(*name);
-            }
-            crate::autopilot::made_yours(&mut t.opts);
+            t.opts.retain(|name, _| {
+                !MOVED_IN_PLACE.contains(&name.as_str()) && !name.starts_with("@autopilot")
+            });
         }
         self.part_mut::<Sidebar>().stale = true;
         self.name_tab(tab);
