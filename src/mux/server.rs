@@ -3024,7 +3024,6 @@ impl Server {
         });
     }
 
-    /// The current pane of a client's session.
     /// The Claude that C-M-u and C-M-d page for a client: the
     /// coordinator's while it has the keys, else the pane in front when the
     /// sidebar reads it as running Claude (`agent::sessions`), never while
@@ -3064,6 +3063,7 @@ impl Server {
         let _ = slot.pane.write(&bytes);
     }
 
+    /// The current pane of a client's session.
     pub fn current_pane(&self, id: ClientId) -> Option<PaneId> {
         let c = self.clients.get(&id)?;
         let s = self.session(&c.session)?;
