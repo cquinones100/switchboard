@@ -1,7 +1,10 @@
 //! Landed worktrees swept on the server (src/worktree_sweep): a repository
 //! swept when a tab in one of its worktrees closes, and each repository a
 //! tab has been in once every `RESTING`, after fetching its default branch
-//! (only while Settings' GitHub is on). The sweep runs off the server's
+//! (only while Settings' GitHub is on), and, while you're at the computer,
+//! GitHub asked whether each worktree's branch merged as a PR with its
+//! `HEAD` (`super::merged`), what it answers kept for every later sweep,
+//! the one a tab's close runs among them. The sweep runs off the server's
 //! task, since it runs git, in three steps (fetch, find, remove): the
 //! server hands the find the directories its panes have open, removes what
 //! it found one worktree at a time, each checked against the panes again
@@ -141,9 +144,12 @@ impl Sweep {
             .filter(|r| self.swept.get(*r).is_none_or(|at| at.elapsed() >= RESTING))
             .cloned()
             .collect();
+        // One a sweep still runs in (a tab's close's) waits for the next
+        // tick rather than being counted swept.
         for main in due {
-            self.swept.insert(main.clone(), Instant::now());
-            self.start(ctx, main, settings::is_on(Key::GITHUB));
+            if self.start(ctx, main.clone(), settings::is_on(Key::GITHUB)) {
+                self.swept.insert(main, Instant::now());
+            }
         }
     }
 
@@ -166,20 +172,25 @@ impl Sweep {
     }
 
     /// A repository swept off the task, unless a sweep of it still runs:
-    /// the default branch fetched first when `fetch`.
-    fn start(&mut self, ctx: &mut dyn Ctx, main: PathBuf, fetch: bool) {
+    /// the default branch fetched first when `fetch`. Whether it started.
+    fn start(&mut self, ctx: &mut dyn Ctx, main: PathBuf, fetch: bool) -> bool {
         if !self.running.insert(main.clone()) {
-            return;
+            return false;
         }
         if !fetch {
             self.find(ctx, main);
-            return;
+            return true;
         }
+        let ask_github = !ctx.away();
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             super::fetch(&main);
+            if ask_github {
+                super::merged::look(&main, &super::listed(&main));
+            }
             let _ = tx.send(Event::to::<Sweep>(SweepEvent::Fetched(main)));
         });
+        true
     }
 
     /// The directories the panes have open: where its Claude says it works,
@@ -206,6 +217,7 @@ impl Sweep {
         let ask = Ask {
             main: main.clone(),
             open: Self::open(ctx),
+            github: settings::is_on(Key::GITHUB),
         };
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
@@ -260,6 +272,7 @@ impl Sweep {
         let ask = Ask {
             main: main.clone(),
             open,
+            github: settings::is_on(Key::GITHUB),
         };
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {

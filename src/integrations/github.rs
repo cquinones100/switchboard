@@ -818,6 +818,49 @@ pub async fn default_branch(repo: &Repo, source: &str) -> Result<String> {
         })
 }
 
+/// Whether `repo` has a merged PR from `head_owner`'s `branch` whose head
+/// is `commit`, merged into `base` when one is given (any base otherwise).
+/// Asked by the branch, since GitHub lists a commit's PRs only once the
+/// commit is on the default branch, which a squash merge's head never is.
+pub async fn merged_pr_with_head(
+    repo: &Repo,
+    head_owner: &str,
+    branch: &str,
+    commit: &str,
+    base: Option<&str>,
+    source: &str,
+) -> Result<bool> {
+    let head = encode_query(&format!("{head_owner}:{branch}"));
+    let base_query = base
+        .map(|b| format!("&base={}", encode_query(b)))
+        .unwrap_or_default();
+    let pulls = rest(
+        "GET",
+        &format!("/repos/{repo}/pulls?state=closed&head={head}{base_query}&per_page=100"),
+        None,
+        source,
+    )
+    .await?;
+    Ok(pulls.as_array().into_iter().flatten().any(|pr| {
+        pr["merged_at"].is_string()
+            && pr["head"]["sha"].as_str() == Some(commit)
+            && base.is_none_or(|b| pr["base"]["ref"].as_str() == Some(b))
+    }))
+}
+
+/// A query parameter's value, percent-encoded as `encodeURIComponent` does.
+fn encode_query(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
 // ── Pull requests ───────────────────────────────────────────────────────────
 
 /// A pull request, with the fields `gh pr view --json` gave under the same

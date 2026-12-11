@@ -11,9 +11,12 @@
 //! branch as origin last had it: its `HEAD` there (as after a rebase and a
 //! push), else the branch merged into it changing nothing (`git
 //! merge-tree`, as after a squash or a cherry-pick), never patches taken as
-//! the same by `git cherry`, which passes over whitespace and merges. A PR
-//! merged isn't taken as landed by itself, since commits made on its branch
-//! after the merge are in no PR. Left alone means no pane has it open (its
+//! the same by `git cherry`, which passes over whitespace and merges. Or,
+//! while Settings' GitHub is on, its branch's PR in origin's repository
+//! merged into the default branch with the worktree's `HEAD` as its head
+//! (`merged`), as after a squash merge whose lines the default branch has
+//! changed since. A PR merged isn't taken as landed by itself, since
+//! commits made on its branch after the merge are in no PR. Left alone means no pane has it open (its
 //! directory, or its tab's `@tab_dir`), and git hasn't changed its index,
 //! `HEAD` or `HEAD`'s log for `RESTING` (a read such as `git log` changes
 //! none of them, so it isn't proof no one looks; a clean landed worktree
@@ -28,6 +31,7 @@
 //!
 //! The rule is here, on plain data and git; `serve` puts it on the server.
 
+pub mod merged;
 pub mod reviews;
 pub mod serve;
 
@@ -51,6 +55,8 @@ pub const RESTING: Duration = Duration::from_secs(60 * 60);
 pub struct Ask {
     pub main: PathBuf,
     pub open: Vec<PathBuf>,
+    /// Whether what GitHub answered of merged PRs counts (Settings' GitHub).
+    pub github: bool,
 }
 
 /// A worktree as `git worktree list --porcelain` gives it.
@@ -190,8 +196,9 @@ fn hides_changes(tree: &Path) -> bool {
 /// (`origin/<default>`): nothing uncommitted or untracked, no file whose
 /// changes git status passes over, nothing ignored but what is
 /// `disposable`, and its commits there (`HEAD` an ancestor of it), or
-/// merging them into it changing nothing, byte for byte.
-pub fn landed(main: &Path, tree: &Path, upstream: &str) -> bool {
+/// merging them into it changing nothing, byte for byte, or `HEAD` the
+/// head of a PR merged into it (`merged_head`, as GitHub answered).
+pub fn landed(main: &Path, tree: &Path, upstream: &str, merged_head: Option<&str>) -> bool {
     let Some(status) = git_safe(
         tree,
         &[
@@ -208,7 +215,19 @@ pub fn landed(main: &Path, tree: &Path, upstream: &str) -> bool {
         Some(rel) => disposable(main, tree, rel.trim_matches('"')),
         None => l.trim().is_empty(),
     });
-    only_disposable && !hides_changes(tree) && committed_on(tree, upstream)
+    only_disposable && !hides_changes(tree) && commits_landed(tree, upstream, merged_head)
+}
+
+/// Whether the commits of the worktree at `tree` landed: `committed_on`
+/// proves it, or its `HEAD` is `merged_head`, the head of a PR GitHub
+/// named merged into the default branch.
+pub fn commits_landed(tree: &Path, upstream: &str, merged_head: Option<&str>) -> bool {
+    committed_on(tree, upstream)
+        || merged_head.is_some_and(|h| {
+            git_safe(tree, &["rev-parse", "HEAD"])
+                .ok()
+                .is_some_and(|head| head.trim() == h)
+        })
 }
 
 /// Whether the commits of the worktree at `tree` are on `upstream`: `HEAD`
@@ -341,7 +360,13 @@ pub fn landed_worktrees(ask: &Ask, listed: &[Listed], now: SystemTime) -> Vec<Pa
                 && !is_open(&path, &ask.open)
                 && rested
                 && !crate::trust::is_untrusted(&path);
-            let is_landed = left_alone && landed(&ask.main, &path, &upstream);
+            let merged_head = || {
+                ask.github
+                    .then(|| merged::proven(&ask.main, &path, w.branch.as_deref()?))
+                    .flatten()
+            };
+            let is_landed =
+                left_alone && landed(&ask.main, &path, &upstream, merged_head().as_deref());
             is_landed.then(|| w.path.clone())
         })
         .collect()
@@ -371,10 +396,15 @@ pub fn fetch(main: &Path) {
 
 /// The landed worktrees of one repository, found now.
 pub fn find(ask: &Ask) -> Vec<PathBuf> {
-    let Some(porcelain) = git_safe(&ask.main, &["worktree", "list", "--porcelain"]).ok() else {
-        return Vec::new();
-    };
-    landed_worktrees(ask, &parse(&porcelain), SystemTime::now())
+    landed_worktrees(ask, &listed(&ask.main), SystemTime::now())
+}
+
+/// The worktrees of the main clone `main`, as git lists them.
+pub fn listed(main: &Path) -> Vec<Listed> {
+    git_safe(main, &["worktree", "list", "--porcelain"])
+        .ok()
+        .map(|p| parse(&p))
+        .unwrap_or_default()
 }
 
 /// Whether `tree` is still a landed worktree to remove, every rule checked
@@ -516,6 +546,7 @@ mod tests {
         let ask = Ask {
             main: repo.main.clone(),
             open: open.to_vec(),
+            github: false,
         };
         let listed = parse(&run(&repo.main, &["worktree", "list", "--porcelain"]));
         let mut names: Vec<String> = landed_worktrees(&ask, &listed, now)
@@ -610,6 +641,27 @@ mod tests {
         );
         // Each used just now is left alone.
         assert!(found(&repo, &[], SystemTime::now()).is_empty());
+    }
+
+    #[test]
+    fn a_squash_merged_branch_whose_lines_main_changed_since_lands_by_its_prs_head() {
+        let repo = repo();
+        let squashed = worktree(&repo, "squashed");
+        commit(&squashed, "a.txt", "branch\n");
+        let head = run(&squashed, &["rev-parse", "HEAD"]).trim().to_string();
+        // Squash-merged, then main changed the same line.
+        std::fs::write(repo.main.join("a.txt"), "branch\n").unwrap();
+        run(&repo.main, &["commit", "-q", "-am", "the squashed PR"]);
+        commit(&repo.main, "a.txt", "later\n");
+        run(&repo.main, &["push", "-q", "origin", "main"]);
+        run(&repo.main, &["fetch", "-q", "origin"]);
+        let upstream = "origin/main";
+        assert!(!committed_on(&squashed, upstream));
+        assert!(!landed(&repo.main, &squashed, upstream, None));
+        assert!(landed(&repo.main, &squashed, upstream, Some(&head)));
+        // A commit after the merge is in no PR.
+        commit(&squashed, "b.txt", "after\n");
+        assert!(!landed(&repo.main, &squashed, upstream, Some(&head)));
     }
 
     #[test]
