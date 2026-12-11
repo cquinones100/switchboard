@@ -262,7 +262,8 @@ fn put(frame: &mut Frame, x: u16, y: u16, room: u16, spans: Vec<Span<'static>>) 
 /// Draws the timeline into `area` (`Model::rows` high), the moment shown
 /// at `shown` (`None` being now). `more`: the view's keys after board
 /// 6's. `viewing_here`: which moment is shown, said at the keys row's end
-/// where no header says it. Gives the lanes' columns, for a click.
+/// where no header says it. Gives the lanes' columns, for a click, and
+/// where each key was drawn with the key it names.
 pub fn draw_timeline(
     frame: &mut Frame,
     area: Rect,
@@ -271,7 +272,7 @@ pub fn draw_timeline(
     theme: &Theme,
     more: &[(&str, &str)],
     viewing_here: Option<String>,
-) -> Rect {
+) -> (Rect, Vec<(Rect, String)>) {
     let area = area.intersection(frame.buf.area);
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
@@ -280,7 +281,7 @@ pub fn draw_timeline(
     }
     frame.links.clear_area(area);
     if area.height < model.rows() || area.width <= LABELS + 4 {
-        return Rect::default();
+        return (Rect::default(), Vec::new());
     }
     let plot = Rect::new(
         area.x + LABELS,
@@ -550,8 +551,18 @@ pub fn draw_timeline(
     let mut keys = vec![("h/l", "move in time"), ("[ ]", "turns")];
     keys.extend_from_slice(more);
     keys.push(("Esc", back));
-    let hints = kit::hints(&keys, theme);
-    let end = put(frame, area.x + 1, keys_y, area.width - 1, hints);
+    // Each key drawn on its own, so a click on it does what it does.
+    let mut hits = Vec::new();
+    let mut end = area.x + 1;
+    for (i, pair) in keys.iter().enumerate() {
+        let from = end + if i > 0 { 2 } else { 0 };
+        let room = area.right().saturating_sub(from);
+        let to = put(frame, from, keys_y, room, kit::hints(&[*pair], theme));
+        if to > from {
+            hits.push((Rect::new(from, keys_y, to - from, 1), pair.0.to_string()));
+        }
+        end = to;
+    }
     if let Some(words) = viewing_here {
         let x = area
             .right()
@@ -566,7 +577,7 @@ pub fn draw_timeline(
             );
         }
     }
-    Rect::new(plot.x, area.y, cols, area.height)
+    (Rect::new(plot.x, area.y, cols, area.height), hits)
 }
 
 #[cfg(test)]
@@ -676,7 +687,7 @@ mod tests {
     fn draws_the_lanes_and_the_moment_shown() {
         let m = model();
         let mut frame = Frame::new(112, ROWS);
-        let plot = draw_timeline(
+        let (plot, hits) = draw_timeline(
             &mut frame,
             Rect::new(0, 0, 112, ROWS),
             &m,
@@ -686,6 +697,9 @@ mod tests {
             Some(viewing(2100, 4000)),
         );
         assert_eq!(plot, Rect::new(LABELS, 0, 100, ROWS));
+        let keys: Vec<&str> = hits.iter().map(|(_, k)| k.as_str()).collect();
+        assert_eq!(keys, ["h/l", "[ ]", "Esc"]);
+        assert_eq!(hits[0].0, Rect::new(1, 10, 16, 1), "h/l move in time");
         assert!(text(&frame, 0).starts_with("───"));
         assert!(text(&frame, 1).ends_with(" now"));
         assert!(text(&frame, 1).contains(" started"));

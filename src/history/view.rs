@@ -71,6 +71,9 @@ pub struct HistoryView {
     toggles: Vec<Key>,
     /// Where the lanes went, for a click.
     plot: Rect,
+    /// Where each key on the keys row went, with the key it names, for a
+    /// click.
+    keys: Vec<(Rect, String)>,
     /// Where easy mode's × went, for a click.
     close: Option<Rect>,
 }
@@ -96,6 +99,7 @@ impl HistoryView {
             find: String::new(),
             toggles,
             plot: Rect::default(),
+            keys: Vec::new(),
             close: None,
         }
     }
@@ -451,13 +455,16 @@ impl Overlay for HistoryView {
             },
         )];
         more.push(("/", "search"));
+        if !self.find.is_empty() {
+            more.push(("n N", "matches"));
+        }
         if self.sessions > 1 {
             more.push(("{ }", "sessions"));
         }
         let viewing = (!self.header)
             .then(|| self.viewing(crate::util::now_secs()))
             .flatten();
-        self.plot = timeline::draw_timeline(
+        (self.plot, self.keys) = timeline::draw_timeline(
             frame,
             lanes,
             &self.model,
@@ -552,7 +559,9 @@ impl Overlay for HistoryView {
     /// nothing.
     fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<Pointer> {
         let within = |r: Rect| col >= r.x && col < r.right() && row >= r.y && row < r.bottom();
-        let pressed = self.close.is_some_and(within) || (self.plot.width > 0 && within(self.plot));
+        let pressed = self.close.is_some_and(within)
+            || self.keys.iter().any(|(r, _)| within(*r))
+            || (self.plot.width > 0 && within(self.plot));
         Some(if pressed {
             Pointer::Hand
         } else {
@@ -560,7 +569,7 @@ impl Overlay for HistoryView {
         })
     }
 
-    fn mouse(&mut self, mouse: Mouse, _look: &Look) -> Step {
+    fn mouse(&mut self, mouse: Mouse, look: &Look) -> Step {
         match draw::gesture(&mouse) {
             Gesture::WheelUp => self.go(Move::Back),
             Gesture::WheelDown => self.go(Move::On),
@@ -572,6 +581,30 @@ impl Overlay for HistoryView {
                 }) || self.area.is_some_and(|a| mouse.row < a.y)) =>
             {
                 Step::Close(Outcome::Dismissed)
+            }
+            Gesture::Click
+                if let Some((r, keys)) = self.keys.iter().find(|(r, _)| {
+                    mouse.row == r.y && mouse.col >= r.x && mouse.col < r.right()
+                }) =>
+            {
+                // The key under the click among the ones it names (`h` of
+                // `h/l`), the first when the click is on its words.
+                let at = usize::from(mouse.col - r.x);
+                let pick = keys
+                    .chars()
+                    .nth(at)
+                    .filter(|c| !c.is_whitespace() && *c != '/' || keys == "/")
+                    .unwrap_or_else(|| keys.chars().next().unwrap_or(' '));
+                let code = if keys == "Esc" {
+                    KeyCode::Esc
+                } else {
+                    KeyCode::Char(pick)
+                };
+                let key = Key {
+                    code,
+                    mods: crate::mux::input::Mods::NONE,
+                };
+                self.key(key, look)
             }
             Gesture::Click
                 if self.plot.width > 0
@@ -887,6 +920,45 @@ mod easy_tests {
             row,
             mods: Mods::NONE,
         }
+    }
+
+    #[test]
+    fn a_click_on_a_key_does_what_the_key_does() {
+        let mut v = HistoryView::new(TabId(1), PaneId(2), Vec::new());
+        v.model = Model {
+            start: 1000,
+            now: 4000,
+            window: 200_000,
+            ..Model::default()
+        };
+        v.sessions = 2;
+        v.area = Some(Rect::new(0, 0, 112, 20));
+        let look = Look::default();
+        let mut frame = Frame::new(112, 20);
+        v.draw_frame(&mut frame, &look);
+        let at = |v: &HistoryView, key: &str| {
+            v.keys
+                .iter()
+                .find(|(_, k)| k == key)
+                .map(|(r, _)| (r.x, r.y))
+                .unwrap()
+        };
+        let (x, y) = at(&v, "s");
+        assert_eq!(v.mouse(click(x, y), &look), Step::Redraw);
+        assert!(v.screen_mode);
+        let (x, y) = at(&v, "h/l");
+        assert_eq!(v.mouse(click(x, y), &look), Step::Redraw, "h");
+        assert!(v.shown.is_some());
+        let (x, y) = at(&v, "{ }");
+        assert_eq!(v.mouse(click(x, y), &look), Step::Redraw, "{{");
+        assert_eq!(v.session, Some(0));
+        let (x, y) = at(&v, "/");
+        assert_eq!(
+            v.mouse(click(x + 2, y), &look),
+            Step::Redraw,
+            "on its words"
+        );
+        assert!(v.typing.is_some());
     }
 
     #[test]

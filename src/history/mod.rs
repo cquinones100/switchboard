@@ -218,11 +218,15 @@ impl Histories {
                     _ if !cwd.is_empty() && !old.cwd.is_empty() && cwd != old.cwd => "/wt",
                     _ => "a new start",
                 };
+                // Read on once from where it stopped: it went on after the
+                // last read while it was the session in front.
+                let mut read = old.read;
+                read.tried = false;
                 earlier.push(Earlier {
                     session: old.session,
                     transcript: old.transcript,
                     before: before.to_string(),
-                    read: old.read,
+                    read,
                 });
                 if earlier.len() > EARLIER {
                     earlier.remove(0);
@@ -476,11 +480,24 @@ mod tests {
             .collect();
         assert_eq!(before, vec![("s1", "/wt"), ("s2", "/clear")]);
         assert_eq!(h.earlier(p)[0].transcript, t("s1"));
+        h.get_mut(p).unwrap().read.tried = true;
+        h.session(
+            p,
+            "s4",
+            t("s4"),
+            Some("clear"),
+            "/repo/.claude/worktrees/x",
+            320,
+        );
+        assert!(
+            !h.earlier(p)[2].read.tried,
+            "a session read while in front is read on once more"
+        );
         // A resume of an earlier one brings it to the front.
         h.session(p, "s1", t("s1"), Some("resume"), "/repo", 400);
         let ids: Vec<&str> = h.earlier(p).iter().map(|e| e.session.as_str()).collect();
-        assert_eq!(ids, vec!["s2", "s3"]);
-        assert_eq!(h.earlier(p)[1].before, "a resume");
+        assert_eq!(ids, vec!["s2", "s3", "s4"]);
+        assert_eq!(h.earlier(p)[2].before, "a resume");
 
         let handed = h.handed();
         let json = serde_json::to_string(&handed).unwrap();
@@ -496,7 +513,7 @@ mod tests {
             .iter()
             .map(|e| e.session.as_str())
             .collect();
-        assert_eq!(ids, vec!["s2", "s3"]);
+        assert_eq!(ids, vec!["s2", "s3", "s4"]);
         after.forget(p);
         assert!(after.earlier(p).is_empty());
     }
