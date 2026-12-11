@@ -214,6 +214,11 @@ fn section_key(item: &Item) -> (Kind, String) {
     }
 }
 
+/// A row's message's own time, whatever brought it.
+fn secs_of(item: &Item) -> f64 {
+    get(item, "ts").parse::<f64>().unwrap_or(0.0)
+}
+
 /// When a row came: a reaction's time, else its message's.
 fn when(item: &Item) -> f64 {
     item.data
@@ -1565,7 +1570,9 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
     let saved_after = |from: f64| {
         members(item)
             .iter()
-            .filter(|m| is_reply(m) && when(m) > from)
+            // By the message's own time: a reaction to a reply already
+            // read is no reply saved since.
+            .filter(|m| is_reply(m) && secs_of(m) > from)
             .count()
     };
     let replies = match item.data.get("replies").and_then(Value::as_u64) {
