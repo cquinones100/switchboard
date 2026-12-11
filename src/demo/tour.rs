@@ -75,13 +75,16 @@ pub const STEPS: &[Step] = &[
         wait: "feature.ts",
         leave: &["q"],
     },
-    // The billing export's tab (8), whose diff opens on the story the demo
-    // keeps as told (`super::story`): the case beside the outline. The
-    // diff opens in the view used last, which a demo explored by hand, or
-    // a tour stopped at `diff-view`, may have left on Diff, so the Story
-    // view is chosen from the view's menu (Story, Diff) whichever it is,
-    // and the outline taken to its top (Vim's gg), the case, wherever it was
-    // left.
+    // The billing export's branch in the standalone diff, as its README
+    // shows it: a plain shell tab (the prefix's c) running `switchboard
+    // diff` with no workspace around it (its variables unset), zoomed so
+    // no sidebar or tab header shows. It opens on the story the demo keeps
+    // as told (`super::story`), its repository answered "Always", so no
+    // question comes: the case beside the outline. The diff opens in the
+    // view used last, which a demo explored by hand, or a tour stopped at
+    // `diff-view`, may have left on Diff, so the Story view is chosen from
+    // the view's menu (Story, Diff) whichever it is, and the outline taken
+    // to its top (Vim's gg), the case, wherever it was left.
     Step {
         name: "diff-story",
         keys: &[
@@ -89,8 +92,15 @@ pub const STEPS: &[Step] = &[
             // Tab 8's own header: tab 2, in front before, shows Demo model too.
             "@wait:#345 Billing",
             "@wait:Demo model",
-            "M-d",
-            "@wait:4 files",
+            "M-b",
+            "c",
+            // A second pane, since a lone one doesn't zoom, the diff run in
+            // its place so it closes with the diff.
+            "M-L",
+            "exec env -u SWITCHBOARD -u SWITCHBOARD_PANE switchboard diff ~/code/worktrees/abc-21-billing-csv",
+            "Enter",
+            "@wait:Download CSV button",
+            "M-=",
             "m",
             "@wait:Tell it again",
             "1",
@@ -109,12 +119,22 @@ pub const STEPS: &[Step] = &[
     },
     // The Diff view of the same change, from the view's menu; left by
     // going back to the Story view, which the diff keeps as the view used
-    // last, so M-d in the demo opens on the story again.
+    // last, so it opens on the story again, then closing the diff and the
+    // shell's tab with it.
     Step {
         name: "diff-view",
         keys: &["Escape", "m", "@wait:Tell it again", "2"],
         wait: "CHANGES",
-        leave: &["m", "@wait:Tell it again", "1", "q"],
+        leave: &[
+            "m",
+            "@wait:Tell it again",
+            "1",
+            "q",
+            // The zoom gone with its pane, the tab's shell in front.
+            "@wait:M-t new",
+            "exit",
+            "Enter",
+        ],
     },
     Step {
         name: "history",

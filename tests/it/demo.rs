@@ -391,17 +391,24 @@ fn the_tour_saves_a_board_for_each_step() {
         assert!(!text.is_empty(), "{file}");
     }
 
-    // The billing export's diff opens on the story the demo keeps as told:
-    // the case beside the outline, a chapter with its habits, the Diff
-    // view; and no `claude -p` was asked for it (a diff's story, its
-    // habits or its order), which the request audit would count.
+    // The billing export's diff, run alone in a shell tab zoomed over the
+    // workspace, opens on the story the demo keeps as told: the case
+    // beside the outline, a chapter with its habits, no question asked of
+    // a repository answered "Always", the Diff view; and no `claude -p`
+    // was asked for it (a diff's story, its habits or its order), which the
+    // request audit would count.
     let story = std::fs::read_to_string(tour.join("diff-story.txt")).unwrap();
     assert!(
         story.contains("OUTSIDE IN") && story.contains("Rows quoted safely"),
         "{story}"
     );
+    assert!(!story.contains("#345 Billing"), "no tab header: {story}");
     let chapter = std::fs::read_to_string(tour.join("diff-chapter.txt")).unwrap();
-    assert!(chapter.contains("src/billing/csv.ts:13"), "{chapter}");
+    assert!(
+        chapter.contains("Repeats") && chapter.contains("src/billing/csv.ts:13"),
+        "{chapter}"
+    );
+    assert!(!chapter.contains("Look for habits?"), "{chapter}");
     let today_requests =
         std::fs::read_to_string(state.join(format!("requests/{today}.tsv"))).unwrap();
     assert!(!today_requests.contains("\tdiff "), "{today_requests}");

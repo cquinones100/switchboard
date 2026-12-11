@@ -29,6 +29,7 @@
 //!   in one chapter and the counts adding up.
 //! - `plan`: the story's plan as one figure, and each chapter's strip.
 //! - `tell`: telling it, cached, and followed while another program tells it.
+//! - `trusted`: whose code the standalone diff looks in for habits.
 //! - `habits`: the story read against the repository for an AI-written
 //!   change's habits, once it is told.
 //! - `app`: the program on the screen.
@@ -58,6 +59,7 @@ pub mod schema;
 pub mod sides;
 pub mod story;
 pub mod tell;
+pub mod trusted;
 
 use host::{paths, requests, settings};
 
@@ -92,7 +94,7 @@ pub fn manifest() -> Manifest {
             Setting::new("diff_story", true)
                 .said(
                     "Diff told as a story",
-                    "M-d tells the diff as a story Claude writes from the committed diff and the commits' messages (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and shows it in the Story view, the view M-d opens in unless Diff was the one used last: the case (the problem, Before and After, the plan as one figure, why, what instead and what to watch) beside an outline of its chapters, then each chapter down one column with its claim and its changes. Every change is in one chapter, those no chapter explains under Also changed and the tests under Tests, generated files left out; the plain Diff is a view of its own (the switcher at the top, or { and }), and the menu copies the story as Markdown. Once it is told, a second Claude reads the change against the rest of the repository, in the workspace or a story told ahead, and in a trusted worktree only, with nothing but Read, Grep and Glob on the worktree (what git ignores, .env among it, denied), and names under each chapter's watch line the habits an AI-written change often has: code repeating code already there, a much shorter way, a similar feature done another way, each with the places it names, and moves the hunks no claim needs into Could be cut. Off, M-d shows the Diff alone and nothing reads the repository. Sends the committed diff's text (the uncommitted changes too in a diff opened on them alone with --working, as M-p's \"Open the changes not yet committed\" does), the commit messages and the files of the repository the look for habits reads to Claude, or its paths and line counts when it asks only for a reading order",
+                    "M-d tells the diff as a story Claude writes from the committed diff and the commits' messages (Haiku, or Sonnet for a large change, as \"Model that tells the diff's story\" picks) and shows it in the Story view, the view M-d opens in unless Diff was the one used last: the case (the problem, Before and After, the plan as one figure, why, what instead and what to watch) beside an outline of its chapters, then each chapter down one column with its claim and its changes. Every change is in one chapter, those no chapter explains under Also changed and the tests under Tests, generated files left out; the plain Diff is a view of its own (the switcher at the top, or { and }), and the menu copies the story as Markdown. Once it is told, a second Claude reads the change against the rest of the repository, in the workspace or a story told ahead in a trusted worktree only, and in the diff alone once you say yes to its question, with nothing but Read, Grep and Glob on the worktree (what git ignores, .env among it, denied), and names under each chapter's watch line the habits an AI-written change often has: code repeating code already there, a much shorter way, a similar feature done another way, each with the places it names, and moves the hunks no claim needs into Could be cut. Off, M-d shows the Diff alone and nothing reads the repository. Sends the committed diff's text (the uncommitted changes too in a diff opened on them alone with --working, as M-p's \"Open the changes not yet committed\" does), the commit messages and the files of the repository the look for habits reads to Claude, or its paths and line counts when it asks only for a reading order",
                 ),
             // A choice of three, which the diff's own settings view, of
             // on/off rows, can't take: set in the workspace's Settings,
