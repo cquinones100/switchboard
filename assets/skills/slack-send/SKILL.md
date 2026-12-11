@@ -29,13 +29,13 @@ Load the Slack connector's tools. When they are missing, or a call says it needs
 
 ## 2. Resolve where it goes
 
-- **A message link** (`https://<workspace>.slack.com/archives/<channel>/p<digits>`, with `thread_ts=` when it is a reply): keep the link as it is; it is a reply in that message's thread. Read the thread with `slack_read_thread` (the channel, and the `thread_ts` or the message's own ts, `p<digits>` with a dot before its last six digits).
-- **A channel** (`#name` or an ID starting with `C` or `G`): find it with `slack_search_channels`, taking the channel whose name is exactly the one given, and keep its ID. Read its recent messages with `slack_read_channel`.
-- **A person** (`@handle`, a name, or an ID starting with `U` or `W`): find them with `slack_search_users`, taking the one whose handle, display name or full name is exactly the one given, and keep their member ID. Read your DM with them with `slack_read_channel` on that member ID.
+- **A message link** (`https://<workspace>.slack.com/archives/<channel>/p<digits>`, with `thread_ts=` when it is a reply): keep the link as it is; it is a reply in that message's thread. Read the thread with `slack_read_thread` (the channel, and the `thread_ts` or the message's own ts, `p<digits>` with a dot before its last six digits), and the channel with `slack_read_channel` on the link's channel ID, for its name and who can read it.
+- **A channel** (`#name`, or an ID starting with `C` or `G`): an ID is kept as it is; a name is found with `slack_search_channels`, taking the channel whose name is exactly the one given, and its ID kept. Read its recent messages with `slack_read_channel`, which names it.
+- **A person** (`@handle` or a name, or a member ID starting with `U` or `W`): a member ID is kept as it is, their name read with `slack_read_user_profile`; a handle or name is found with `slack_search_users`, taking the one whose handle, display name or full name is exactly the one given, and their member ID kept. Read your DM with them with `slack_read_channel` on that member ID.
 
 When nothing matches, or more than one does, say so naming what was given (and the matches, a line each) and stop: never guess a conversation. Below, `<to>` is the link as given, the channel's ID or the person's member ID, which `switchboard slack-send` takes as they are.
 
-Note who can read it: for a channel, its member count, from what the search or the read says (`slack_read_channel`'s channel info, else the search's `members`), else "everyone in #<name>"; for a DM, the person's name.
+Note who can read it: for a channel or a link's channel, its member count, from what the search or the read says (`slack_read_channel`'s channel info, else the search's `members`), else "everyone in #<name>"; for a DM, the person's name.
 
 ## 3. Draft it
 
@@ -49,8 +49,8 @@ Show, as three parts: `To <#channel, or the person's name>` (with `, in <author>
 
 Then ask with one `AskUserQuestion`, its header `[always ask]` (so a hands-free tab still asks you), the question `Send this to <where> as you?`, and four options: **Send it**, **Send as a draft** (a draft in that conversation for you to send from Slack), **Edit** and **Don't send**.
 
-- **Send it:** run `switchboard slack-send --to <to> --file <the file>`.
-- **Send as a draft:** run `switchboard slack-send --to <to> --file <the file> --draft`.
+- **Send it:** run `switchboard slack-send --to '<to>' --file '<the file>'`, each in single quotes, since a link holds `?` and `&`.
+- **Send as a draft:** run `switchboard slack-send --to '<to>' --file '<the file>' --draft`.
 - **Edit:** ask what to change in a line, write the changed message to the same file, and go back to the start of this step.
 - **Don't send**, a dismissed question or any other answer: say nothing was sent and stop.
 

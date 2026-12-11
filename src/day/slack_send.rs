@@ -66,6 +66,12 @@ pub fn is_member(id: &str) -> bool {
     is_id(id) && matches!(id.as_bytes()[0], b'U' | b'W')
 }
 
+/// Whether a draft to `where_` uses your token: to look a name up, or to
+/// open your DM with a member; a conversation's ID or a link needs none.
+pub fn draft_uses_token(where_: &str) -> bool {
+    needs_lookup(where_) || matches!(named(where_), Ok(Named::Member(_)))
+}
+
 /// Whether `text` is shaped as a Slack ID.
 fn is_id(text: &str) -> bool {
     text.len() >= 8 && super::slack::is_channel(text)
@@ -171,9 +177,7 @@ pub async fn resolve(client: Option<&Client>, where_: &str) -> Result<Target, St
         // open it, the member's ID itself, which Slack takes for your DM
         // with them, so a token that fails never stops the send.
         Named::Member(user) => match client {
-            Some(c) => Ok(dm_with(c, &user)
-                .await
-                .unwrap_or_else(|_| target(user.clone(), None, user, None))),
+            Some(c) => Ok(dm_or_member(c, &user).await),
             None => Ok(target(user.clone(), None, user, None)),
         },
         Named::Channel(name) => {
@@ -189,7 +193,7 @@ pub async fn resolve(client: Option<&Client>, where_: &str) -> Result<Target, St
                 .await
                 .map_err(|e| couldnt(&format!("@{name}"), &e))?
             {
-                Some(user) => dm_with(c, &user).await,
+                Some(user) => Ok(dm_or_member(c, &user).await),
                 None => Err(format!("Slack has no one named @{name} that you can see.")),
             }
         }
@@ -205,7 +209,7 @@ pub async fn resolve(client: Option<&Client>, where_: &str) -> Result<Target, St
                 .await
                 .map_err(|e| couldnt(&name, &e))?
             {
-                Some(user) => dm_with(c, &user).await,
+                Some(user) => Ok(dm_or_member(c, &user).await),
                 None => Err(format!(
                     "Slack has no channel or person named {name} that you can see."
                 )),
@@ -229,6 +233,14 @@ async fn channel_place(client: Option<&Client>, channel: &str) -> Result<String,
     } else {
         format!("#{name}")
     })
+}
+
+/// Your DM with `user`, or, when the token can't open it, the member's ID
+/// itself, which Slack takes for that DM.
+async fn dm_or_member(client: &Client, user: &str) -> Target {
+    dm_with(client, user)
+        .await
+        .unwrap_or_else(|_| target(user.to_string(), None, user.to_string(), None))
 }
 
 /// Your DM with `user`, opened through the token, named by their name.
@@ -518,6 +530,7 @@ mod tests {
             "{why}"
         );
         assert!(needs_lookup("#web-app") && !needs_lookup("U00000ADA"));
+        assert!(draft_uses_token("U00000ADA") && !draft_uses_token("C0000WEB1"));
 
         let why = r("Ada B").unwrap_err();
         assert!(why.contains("@ada2") && why.contains("@ada3"), "{why}");

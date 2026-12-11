@@ -81,7 +81,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
     let said = crate::util::block_on(async {
         // A draft to an ID or a link needs no token, so the Keychain isn't
         // asked for one.
-        let token = if args.draft && !slack_send::needs_lookup(&args.to) {
+        let token = if args.draft && !slack_send::draft_uses_token(&args.to) {
             None
         } else {
             slack_reply::token(&state).await
@@ -130,7 +130,7 @@ async fn send(
     let client = token
         .as_ref()
         .and_then(|t| t.as_ref().ok())
-        .filter(|_| !args.draft || lookup);
+        .filter(|_| !args.draft || slack_send::draft_uses_token(&args.to));
     let to = slack_send::resolve(client, &args.to).await?;
     let reply = to.reply;
     let token = if args.draft { None } else { token };
