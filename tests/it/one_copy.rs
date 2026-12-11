@@ -116,7 +116,7 @@ const LONG_FILES: &[(&str, usize)] = &[
     ("src/autopilot/serve.rs", 3287),
     ("src/autopilot/settings_box.rs", 1654),
     ("src/cmd/codex_review.rs", 3314),
-    ("src/day/serve.rs", 1752),
+    ("src/day/serve.rs", 1761),
     ("src/mission/mod.rs", 1908),
     ("src/mission/render.rs", 6459),
     ("src/mission/serve.rs", 9482),

@@ -521,8 +521,14 @@ impl Day {
                 if frames.len() > 1 {
                     self.slack_animations.insert(id, frames);
                 }
-                // Past `SLACK_PICTURES`, or the GIFs' frames past
-                // `SLACK_FRAMES_HELD`, the oldest are let go.
+                while self.slack_picture_order.len() > SLACK_PICTURES {
+                    if let Some(old) = self.slack_picture_order.pop_front() {
+                        self.slack_pictures.remove(&old);
+                        self.slack_animations.remove(&old);
+                    }
+                }
+                // Past `SLACK_FRAMES_HELD`, the oldest GIFs stop playing,
+                // each kept as its first frame, so none is decoded again.
                 let frames_held = |animations: &HashMap<String, slack_thread::Animation>| {
                     animations
                         .values()
@@ -530,13 +536,16 @@ impl Day {
                         .map(|(r, _)| r.image.as_raw().len())
                         .sum::<usize>()
                 };
-                while self.slack_picture_order.len() > SLACK_PICTURES
-                    || (self.slack_picture_order.len() > 1
-                        && frames_held(&self.slack_animations) > SLACK_FRAMES_HELD)
-                {
-                    if let Some(old) = self.slack_picture_order.pop_front() {
-                        self.slack_pictures.remove(&old);
-                        self.slack_animations.remove(&old);
+                for old in &self.slack_picture_order {
+                    if self.slack_animations.len() <= 1
+                        || frames_held(&self.slack_animations) <= SLACK_FRAMES_HELD
+                    {
+                        break;
+                    }
+                    if let Some(frames) = self.slack_animations.remove(old)
+                        && let Some((first, _)) = frames.into_iter().next()
+                    {
+                        self.slack_pictures.insert(old.clone(), first);
                     }
                 }
             }
