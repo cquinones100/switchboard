@@ -79,7 +79,13 @@ pub fn main(args: Vec<String>) -> ExitCode {
     };
     let state = Dirs::here().state;
     let said = crate::util::block_on(async {
-        let token = slack_reply::token(&state).await;
+        // A draft to an ID or a link needs no token, so the Keychain isn't
+        // asked for one.
+        let token = if args.draft && !slack_send::needs_lookup(&args.to) {
+            None
+        } else {
+            slack_reply::token(&state).await
+        };
         let site = slack_reply::sends_as_you(&state)
             .then(|| crate::day::slack_user::signed_in(&state))
             .flatten()
