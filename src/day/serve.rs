@@ -25,7 +25,6 @@
 use crate::settings::Key;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use jiff::Zoned;
 use serde_json::Value;
@@ -60,8 +59,11 @@ pub enum DayEvent {
         Option<std::time::SystemTime>,
         BTreeMap<String, slack_thread::Thread>,
     ),
-    /// A kept Slack picture decoded, by its file's ID.
-    SlackPicture(String, Option<image::RgbaImage>),
+    /// A kept Slack picture decoded, by its file's ID: its frames, a GIF's
+    /// several.
+    SlackPicture(String, Option<slack_thread::Animation>),
+    /// Time for a GIF shown beside the Slack list to step to its next frame.
+    SlackFrame,
     /// What the connection for Slack messages as they're posted said.
     SlackLive(slack_live::Live),
     /// Your Slack reminders read, with a line for the log.
@@ -147,6 +149,18 @@ pub struct Day {
     slack_pictures: HashMap<String, crate::mission::diagrams::Ready>,
     slack_picture_order: VecDeque<String>,
     slack_decoding: HashSet<String>,
+    /// A GIF's frames decoded for drawing, each with how long it shows, by
+    /// file ID, held and let go with its `slack_pictures` entry; and
+    /// whether its next frame is timed.
+    slack_animations: HashMap<String, slack_thread::Animation>,
+    slack_frame_pending: bool,
+    /// When each held picture was last asked for by a client's Slack view
+    /// or stepped on one, by file ID.
+    slack_asked_at: HashMap<String, i64>,
+    /// The GIFs held as their first frame for lack of room, when each was
+    /// last decoded and how many bytes its frames hold, tried again every
+    /// `SLACK_ASKED_MS` while shown, once there could be room.
+    slack_stilled: HashMap<String, (i64, usize)>,
     /// Kept files that couldn't be drawn (a video with no first frame, a
     /// damaged picture), and when, so each is tried again only after
     /// `SLACK_RETRY_MS`.
@@ -202,6 +216,16 @@ pub struct SlackExtras {
 /// for again, and how many decoded pictures are held.
 const SLACK_RETRY_MS: i64 = 2 * 60_000;
 const SLACK_PICTURES: usize = 32;
+/// How many bytes a GIF's frames hold.
+fn frames_bytes(frames: &slack_thread::Animation) -> usize {
+    frames.iter().map(|(r, _)| r.image.as_raw().len()).sum()
+}
+
+/// The most the GIFs' decoded frames held hold together, in bytes.
+const SLACK_FRAMES_HELD: usize = 96 * 1024 * 1024;
+/// How long since a Slack view last asked for a picture before its GIF's
+/// frames may be let go for another's.
+const SLACK_ASKED_MS: i64 = 30_000;
 
 const FEED_FIRST_MS: i64 = 3_000;
 const SLACK_FIRST_MS: i64 = 11_000;
@@ -497,28 +521,34 @@ impl Day {
                 });
                 self.slack_threads = threads;
             }
-            DayEvent::SlackPicture(id, img) => {
+            DayEvent::SlackPicture(id, frames) => {
                 self.slack_decoding.remove(&id);
-                if img.is_none() {
-                    self.slack_undrawable.insert(id.clone(), util::now_ms());
+                let frames = frames.unwrap_or_default();
+                match frames.first() {
+                    None => {
+                        self.slack_undrawable.insert(id.clone(), util::now_ms());
+                    }
+                    Some((first, _)) => {
+                        self.slack_pictures.insert(id.clone(), first.clone());
+                        self.slack_picture_order.retain(|o| *o != id);
+                        self.slack_picture_order.push_back(id.clone());
+                        self.slack_asked_at.insert(id.clone(), util::now_ms());
+                    }
                 }
-                if let Some(img) = img {
-                    let content = crate::ui::images::picture_key(&img);
-                    self.slack_pictures.insert(
-                        id.clone(),
-                        crate::mission::diagrams::Ready {
-                            image: Arc::new(img),
-                            content,
-                        },
-                    );
-                    self.slack_picture_order.push_back(id);
-                    while self.slack_picture_order.len() > SLACK_PICTURES {
-                        if let Some(old) = self.slack_picture_order.pop_front() {
-                            self.slack_pictures.remove(&old);
-                        }
+                if frames.len() > 1 {
+                    self.slack_hold_frames(id, frames);
+                }
+                while self.slack_picture_order.len() > SLACK_PICTURES {
+                    if let Some(old) = self.slack_picture_order.pop_front() {
+                        self.slack_pictures.remove(&old);
+                        self.slack_animations.remove(&old);
+                        self.slack_asked_at.remove(&old);
+                        self.slack_stilled.remove(&old);
                     }
                 }
             }
+            // Stepping a GIF works out no view again.
+            DayEvent::SlackFrame => return self.slack_frame(ctx),
             DayEvent::SlackReminders(result) => {
                 self.reminders_busy = false;
                 match result {
@@ -1120,16 +1150,28 @@ impl Day {
                     .filter(|f| f.drawn()),
             );
         }
+        for f in &files {
+            self.slack_asked(&f.id, now);
+        }
         for (n, f) in files.into_iter().enumerate() {
             let on_disk = slack_thread::kept(f).is_some();
             // A picture whose file has gone (kept a week) is read again.
             if !on_disk && self.slack_pictures.remove(&f.id).is_some() {
                 self.slack_picture_order.retain(|id| *id != f.id);
+                self.slack_animations.remove(&f.id);
+                self.slack_stilled.remove(&f.id);
             }
+            // A GIF held still for lack of room is decoded again now and
+            // then, playing once there is room.
+            let retry = self.slack_stilled.get(&f.id).is_some_and(|(at, bytes)| {
+                now - at > SLACK_ASKED_MS && self.slack_room(*bytes, now).0
+            });
             if let Some(ready) = self.slack_pictures.get(&f.id) {
                 pictures.insert(f.id.clone(), ready.clone());
                 kept.insert(f.id.clone());
-                continue;
+                if !retry {
+                    continue;
+                }
             }
             if on_disk {
                 kept.insert(f.id.clone());
@@ -1163,6 +1205,12 @@ impl Day {
                 });
             }
         }
+        // A GIF shows the frame the clock is at, the next one timed while
+        // a view shows it (`slack_frame`).
+        let (_, next) = slack_thread::step(&mut pictures, &self.slack_animations, util::now_ms());
+        if let Some(wait) = next {
+            self.slack_frame_later(ctx, wait);
+        }
         let unread = thread
             .iter()
             .flat_map(|t| t.files())
@@ -1178,6 +1226,110 @@ impl Day {
             unread,
             kept,
         }
+    }
+
+    /// Each GIF a client's Slack view shows (its snapshot's pictures, which
+    /// hold only what it draws) stepped to the frame the clock is at, the
+    /// next step timed.
+    fn slack_frame(&mut self, ctx: &mut dyn Ctx) {
+        self.slack_frame_pending = false;
+        let now = util::now_ms();
+        let mut next: Option<u32> = None;
+        for c in ctx.clients_mut().values_mut() {
+            if let Some(m) = c.overlays.find_mut::<crate::mission::Mission>() {
+                let (stepped, wait) =
+                    slack_thread::step(&mut m.snap.slack_pictures, &self.slack_animations, now);
+                for id in m.snap.slack_pictures.keys() {
+                    self.slack_asked(id, now);
+                }
+                c.dirty |= stepped;
+                if let Some(w) = wait {
+                    next = Some(next.map_or(w, |n: u32| n.min(w)));
+                }
+            }
+        }
+        if let Some(wait) = next {
+            self.slack_frame_later(ctx, wait);
+        }
+    }
+
+    /// A GIF's frames held to play, within `SLACK_FRAMES_HELD` for all the
+    /// GIFs together: the pictures no Slack view has asked for in
+    /// `SLACK_ASKED_MS` are let go first, to be read again when asked for,
+    /// and a GIF that still doesn't fit stays its first frame.
+    fn slack_hold_frames(&mut self, id: String, frames: slack_thread::Animation) {
+        let now = util::now_ms();
+        let size = frames_bytes(&frames);
+        let (room, stale) = self.slack_room(size, now);
+        if !room {
+            self.slack_stilled.insert(id, (now, size));
+            return;
+        }
+        let mut held: usize = self.slack_animations.values().map(frames_bytes).sum();
+        for old in stale {
+            if held + size <= SLACK_FRAMES_HELD {
+                break;
+            }
+            held -= self
+                .slack_animations
+                .remove(&old)
+                .as_ref()
+                .map_or(0, frames_bytes);
+            self.slack_pictures.remove(&old);
+            self.slack_picture_order.retain(|o| *o != old);
+            self.slack_asked_at.remove(&old);
+        }
+        self.slack_stilled.remove(&id);
+        self.slack_animations.insert(id, frames);
+    }
+
+    /// Whether frames of `size` bytes fit within `SLACK_FRAMES_HELD` once
+    /// the GIFs no Slack view has asked for in `SLACK_ASKED_MS` are let go,
+    /// and those GIFs, the least lately shown first.
+    fn slack_room(&self, size: usize, now: i64) -> (bool, Vec<String>) {
+        let held: usize = self.slack_animations.values().map(frames_bytes).sum();
+        let stale: Vec<String> = self
+            .slack_picture_order
+            .iter()
+            .filter(|old| self.slack_animations.contains_key(*old))
+            .filter(|old| {
+                self.slack_asked_at
+                    .get(*old)
+                    .is_none_or(|at| now - at > SLACK_ASKED_MS)
+            })
+            .cloned()
+            .collect();
+        let freed: usize = stale
+            .iter()
+            .filter_map(|old| self.slack_animations.get(old))
+            .map(frames_bytes)
+            .sum();
+        (held - freed + size <= SLACK_FRAMES_HELD, stale)
+    }
+
+    /// A held picture a Slack view asked for or stepped: its time kept, and
+    /// moved to the back of the order the oldest are let go in.
+    fn slack_asked(&mut self, id: &str, now: i64) {
+        if !self.slack_pictures.contains_key(id) {
+            return;
+        }
+        self.slack_asked_at.insert(id.to_string(), now);
+        if self.slack_picture_order.back().map(String::as_str) != Some(id) {
+            self.slack_picture_order.retain(|o| o != id);
+            self.slack_picture_order.push_back(id.to_string());
+        }
+    }
+
+    /// A GIF's next frame, timed once.
+    fn slack_frame_later(&mut self, ctx: &mut dyn Ctx, wait: u32) {
+        if self.slack_frame_pending {
+            return;
+        }
+        self.slack_frame_pending = true;
+        ctx.send_later(
+            std::time::Duration::from_millis(u64::from(wait.max(1))),
+            Event::to::<Day>(DayEvent::SlackFrame),
+        );
     }
 
     /// The messages of a Slack row's thread as kept, oldest first, each

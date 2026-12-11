@@ -969,7 +969,7 @@ pub async fn thread(
             };
             let raw = labeled(client, text("text"), source).await?;
             let raw = raw.as_str();
-            let files = m
+            let mut files: Vec<SlackFile> = m
                 .get("files")
                 .and_then(Value::as_array)
                 .into_iter()
@@ -980,9 +980,15 @@ pub async fn thread(
                         id: get("id")?,
                         name: get("name").unwrap_or_default(),
                         mimetype: get("mimetype").unwrap_or_default(),
+                        url: String::new(),
                     })
                 })
                 .collect();
+            for f in linked_pictures(m) {
+                if !files.iter().any(|had| had.id == f.id) {
+                    files.push(f);
+                }
+            }
             messages.push(Said {
                 user: user.to_string(),
                 from,
@@ -1029,6 +1035,50 @@ pub async fn thread(
         replies,
         read: now,
     })
+}
+
+/// The pictures a message's links unfurl, as `slack_thread::linked` takes
+/// them: each attachment's `image_url` (a Giphy GIF's among them), and the
+/// image blocks of the message and its attachments.
+fn linked_pictures(message: &Value) -> Vec<SlackFile> {
+    let attachments = message
+        .get("attachments")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let image_blocks = |holder: &Value| -> Vec<(String, String)> {
+        holder
+            .get("blocks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("image"))
+            .filter_map(|b| {
+                let url = b.get("image_url").and_then(Value::as_str)?;
+                let title = b
+                    .pointer("/title/text")
+                    .or_else(|| b.get("alt_text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                Some((url.to_string(), title.to_string()))
+            })
+            .collect()
+    };
+    let mut found = image_blocks(message);
+    for a in attachments {
+        let title = ["title", "fallback"]
+            .iter()
+            .find_map(|k| a.get(*k).and_then(Value::as_str).filter(|t| !t.is_empty()))
+            .unwrap_or("");
+        if let Some(url) = a.get("image_url").and_then(Value::as_str) {
+            found.push((url.to_string(), title.to_string()));
+        }
+        found.extend(image_blocks(a));
+    }
+    found
+        .iter()
+        .filter_map(|(url, title)| super::slack_thread::linked(url, title))
+        .collect()
 }
 
 /// A message's `reactions` as Slack lists them, those `me` is among
@@ -1259,6 +1309,34 @@ pub async fn file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_messages_unfurled_pictures_are_read_from_giphy_and_slack_alone() {
+        let m = json!({
+            "attachments": [
+                { "title": "party", "image_url": "https://media1.giphy.com/media/a/giphy.gif" },
+                { "title": "site", "image_url": "https://example.org/a.png" },
+                { "blocks": [{ "type": "image", "alt_text": "chart",
+                               "image_url": "https://a.slack-edge.com/c.png" }] }
+            ],
+            "blocks": [{ "type": "image", "image_url": "https://i.giphy.com/b.webp" }]
+        });
+        let got: Vec<(String, String)> = linked_pictures(&m)
+            .into_iter()
+            .map(|f| (f.name, f.url))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("b.webp".into(), "https://i.giphy.com/b.webp".into()),
+                (
+                    "party".into(),
+                    "https://media1.giphy.com/media/a/giphy.gif".into()
+                ),
+                ("chart".into(), "https://a.slack-edge.com/c.png".into()),
+            ]
+        );
+    }
 
     #[test]
     fn a_reply_posts_only_to_slack_or_a_stand_in_here() {
@@ -1510,6 +1588,7 @@ mod tests {
                 id: "F2".into(),
                 name: "b.png".into(),
                 mimetype: "image/png".into(),
+                url: String::new(),
             };
             let why = file(&client, &other, 1024, "test").await.unwrap_err();
             assert!(why.contains("files:read"), "{why}");

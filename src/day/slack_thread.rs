@@ -19,6 +19,13 @@
 //! the server reads them in tasks of its own (src/day/serve.rs) and keeps
 //! the decoded pictures for mission control.
 //!
+//! A picture a message's link unfurls (a Giphy GIF, an attachment's image
+//! on Slack's own hosts) is a file too, with its address (`linked`): read
+//! over HTTPS from those hosts alone (`linked_host`), never with your
+//! Slack token, and kept under a hash of its address. A GIF is decoded into
+//! its frames (`gif_frames`), which the server steps through by their
+//! delays (`frame_at`).
+//!
 //! Turned off with Settings' `slack_threads`, which reads none of it.
 
 use std::collections::{BTreeMap, HashSet};
@@ -34,6 +41,7 @@ use serde_json::{Value, json};
 use super::slack_api::{self, Part};
 use super::slack_user::Client;
 use super::{Connector, slack};
+use crate::mission::diagrams::Ready;
 use crate::{paths, util};
 
 /// The most threads a look reads.
@@ -52,13 +60,17 @@ const FILES_KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const SHOWN: u32 = 512;
 const SLACK: &str = "mcp__claude_ai_Slack__";
 
-/// A file attached to a message, as the thread names it.
+/// A file attached to a message, as the thread names it, or a picture a
+/// link of it unfurls (a Giphy GIF, an image on Slack's own hosts), which
+/// has its address in `url` and an ID made from it (`linked`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlackFile {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub mimetype: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
 }
 
 /// The kinds of file the board keeps and draws, by the type the thread
@@ -90,6 +102,58 @@ impl SlackFile {
     pub fn drawn(&self) -> bool {
         self.kind().is_some()
     }
+}
+
+/// Whether a picture a link unfurls may be read from `host`: Giphy's
+/// (`giphy.com`, `media*.giphy.com`, `i.giphy.com`) and Slack's own
+/// image hosts, none of which is sent your Slack token.
+pub fn linked_host(host: &str) -> bool {
+    let giphy = host == "giphy.com"
+        || host == "i.giphy.com"
+        || host
+            .strip_suffix(".giphy.com")
+            .and_then(|sub| sub.strip_prefix("media"))
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+    let under = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
+    giphy || under("slack-edge.com") || under("slack-imgs.com")
+}
+
+/// The picture at `url`, a link's attachment or unfurl titled `title`, as
+/// a file to read: only over HTTPS from `linked_host`, and of a kind
+/// `KINDS` holds by its path's extension (a still picture or a GIF); its
+/// ID a hash of the address, letters and digits alone.
+pub fn linked(url: &str, title: &str) -> Option<SlackFile> {
+    let parsed = url::Url::parse(url).ok()?;
+    if parsed.scheme() != "https" || !parsed.host_str().is_some_and(linked_host) {
+        return None;
+    }
+    let last = parsed.path_segments()?.next_back()?.to_string();
+    let ext = last.rsplit_once('.')?.1.to_ascii_lowercase();
+    let ext = if ext == "jpeg" {
+        "jpg".to_string()
+    } else {
+        ext
+    };
+    let (mimetype, _, video) = KINDS.iter().find(|(_, e, _)| *e == ext)?;
+    if *video {
+        return None;
+    }
+    use sha2::Digest;
+    let hash: String = sha2::Sha256::digest(url.as_bytes())[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let title = title.trim();
+    Some(SlackFile {
+        id: format!("L{hash}"),
+        name: if title.is_empty() {
+            last
+        } else {
+            title.to_string()
+        },
+        mimetype: mimetype.to_string(),
+        url: url.to_string(),
+    })
 }
 
 /// Whether `bytes` start as a file of the extension `ext` does.
@@ -308,6 +372,8 @@ pub fn thread_from(text: &str, now: i64) -> Option<Thread> {
         let mut said = Said::default();
         let mut body = Vec::new();
         let mut in_body = false;
+        // The title of the attachment whose quoted lines are being read.
+        let mut attachment: Option<String> = None;
         for line in block.lines() {
             if !in_body {
                 if let Some(v) = line.strip_prefix("From: ") {
@@ -333,6 +399,7 @@ pub fn thread_from(text: &str, now: i64) -> Option<Thread> {
                             name: c[1].trim().to_string(),
                             id: c[2].to_string(),
                             mimetype: c[3].trim().to_string(),
+                            url: String::new(),
                         })
                         .collect()
                 })
@@ -341,6 +408,24 @@ pub fn thread_from(text: &str, now: i64) -> Option<Thread> {
                 body.push(line);
             } else {
                 said.files.extend(listed);
+            }
+            // An attachment's quoted lines: its title, then its addresses,
+            // whose pictures are read; the lines stay its text.
+            match line.strip_prefix("> ") {
+                Some(quoted) if let Some(title) = quoted.strip_prefix("Attachment:") => {
+                    attachment = Some(title.trim().to_string());
+                }
+                Some(quoted) if let Some(title) = &attachment => {
+                    let url = quoted.trim().trim_start_matches('<').trim_end_matches('>');
+                    let url = url.split('|').next().unwrap_or(url);
+                    if let Some(f) = linked(url, title)
+                        && !said.files.iter().any(|had| had.id == f.id)
+                    {
+                        said.files.push(f);
+                    }
+                }
+                Some(_) => {}
+                None => attachment = None,
             }
         }
         let raw = body.join("\n");
@@ -605,6 +690,10 @@ pub async fn fetch(
         anyhow::bail!("not a file ID: {}", f.id);
     };
     prune(SystemTime::now());
+    if !f.url.is_empty() {
+        let bytes = fetch_linked(f).await?;
+        return keep(f, &name, bytes);
+    }
     let mut bytes = None;
     if let Some(client) = slack_api::usable(state, token) {
         match slack_api::file(&client, f, LARGEST_FILE, "Slack view: a file").await {
@@ -635,6 +724,40 @@ pub async fn fetch(
         slack_api::one_worked(state, Part::Files, &f.id);
     }
     Ok(kept)
+}
+
+/// A picture a link unfurls, read from its own host, never with your
+/// Slack token, following redirects only to `linked_host`s.
+async fn fetch_linked(f: &SlackFile) -> anyhow::Result<Vec<u8>> {
+    let host = url::Url::parse(&f.url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .filter(|h| linked_host(h));
+    let Some(host) = host.filter(|_| f.url.starts_with("https://")) else {
+        anyhow::bail!("{} isn't on Giphy or Slack", f.name);
+    };
+    let service = if host.ends_with("giphy.com") {
+        "Giphy"
+    } else {
+        "Slack"
+    };
+    let got = crate::net::get_file_following(
+        &f.url,
+        &[],
+        Duration::from_secs(60),
+        crate::net::Audit {
+            service,
+            protocol: "HTTPS",
+            source: "Slack view: a linked picture",
+        },
+        linked_host,
+        LARGEST_FILE,
+    )
+    .await?;
+    if got.status != 200 {
+        anyhow::bail!("{service} answered {} for {}", got.status, f.name);
+    }
+    Ok(got.bytes)
 }
 
 /// A file's bytes through the connector.
@@ -686,22 +809,170 @@ fn prune(now: SystemTime) {
 }
 
 /// A kept picture, or a kept video's first frame, decoded and shrunk to
-/// `SHOWN` pixels at most; `None` while it isn't kept or can't be drawn.
-pub fn load(f: &SlackFile) -> Option<RgbaImage> {
+/// `SHOWN` pixels at most, as frames to step through: a GIF's each with
+/// how long it shows (`gif_frames`), a still picture's one; `None`
+/// while it isn't kept or can't be drawn. Run off the server's task, which
+/// it spares hashing the frames too (`held`).
+pub fn load(f: &SlackFile) -> Option<Animation> {
     let path = if f.is_video() {
         kept(f)?;
         frame_file(f)?
     } else {
         kept(f)?
     };
+    if f.kind().is_some_and(|k| k.1 == "gif")
+        && let Some(frames) = std::fs::read(&path).ok().and_then(|b| gif_frames(&b))
+        && frames.len() > 1
+    {
+        return Some(held(frames));
+    }
     let img = crate::ui::picture::decode(&path).ok()?;
-    Some(if img.width() > SHOWN || img.height() > SHOWN {
+    Some(held(vec![Frame {
+        image: shrunk(img),
+        ms: 0,
+    }]))
+}
+
+/// One frame of a picture as held for drawing, and how long it shows in
+/// milliseconds (0 for a still picture's one).
+#[derive(Debug)]
+pub struct Frame {
+    pub image: RgbaImage,
+    pub ms: u32,
+}
+
+fn shrunk(img: RgbaImage) -> RgbaImage {
+    if img.width() > SHOWN || img.height() > SHOWN {
         image::DynamicImage::ImageRgba8(img)
             .thumbnail(SHOWN, SHOWN)
             .to_rgba8()
     } else {
         img
-    })
+    }
+}
+
+/// The most a GIF's frames hold once decoded and shrunk, in bytes: past
+/// it, every second frame (then every third, ...) is kept, each showing
+/// for the time of those it stands for.
+const FRAMES_HELD: usize = 24 * 1024 * 1024;
+/// The shortest a frame shows, as browsers show a GIF whose frames ask for
+/// less (or none).
+const SHORTEST_FRAME_MS: u32 = 20;
+/// The most frames a GIF is read for, and the largest canvas, in pixels,
+/// one is decoded on.
+const LONGEST_GIF: usize = 2000;
+const LARGEST_CANVAS: u64 = 4096 * 4096;
+const UNTIMED_FRAME_MS: u32 = 100;
+
+/// A GIF's frames, decoded once and shrunk to `SHOWN`, each with how long
+/// it shows; `None` when it can't be decoded.
+pub fn gif_frames(bytes: &[u8]) -> Option<Vec<Frame>> {
+    use image::AnimationDecoder;
+    use image::ImageDecoder;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    // Each frame is drawn on the whole canvas before it is shrunk.
+    let (w, h) = decoder.dimensions();
+    if u64::from(w) * u64::from(h) > LARGEST_CANVAS {
+        return None;
+    }
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut held = 0;
+    // Every `every`th frame is kept, the others' time added to the one
+    // kept before them; doubled, the frames kept so far halved, whenever
+    // they pass `FRAMES_HELD`, so no more is ever held.
+    let mut every = 1;
+    for (n, frame) in decoder.into_frames().enumerate() {
+        // A GIF of thousands of frames is cut short rather than held whole.
+        if n >= LONGEST_GIF {
+            break;
+        }
+        let frame = frame.ok()?;
+        let (num, den) = frame.delay().numer_denom_ms();
+        let ms = num.checked_div(den).unwrap_or(0);
+        let ms = if ms <= 10 {
+            UNTIMED_FRAME_MS
+        } else {
+            ms.max(SHORTEST_FRAME_MS)
+        };
+        if n % every != 0
+            && let Some(last) = frames.last_mut()
+        {
+            last.ms += ms;
+            continue;
+        }
+        let image = shrunk(frame.into_buffer());
+        held += image.as_raw().len();
+        frames.push(Frame { image, ms });
+        if held > FRAMES_HELD {
+            frames = frames
+                .chunks_mut(2)
+                .map(|pair| Frame {
+                    ms: pair.iter().map(|f| f.ms).sum(),
+                    image: std::mem::take(&mut pair[0].image),
+                })
+                .collect();
+            held = frames.iter().map(|f| f.image.as_raw().len()).sum();
+            every *= 2;
+        }
+    }
+    (!frames.is_empty()).then_some(frames)
+}
+
+/// A picture's frames as held for drawing, each with how long it shows.
+pub type Animation = Vec<(Ready, u32)>;
+
+/// Frames as the server holds them, each keyed once by its pixels.
+pub fn held(frames: Vec<Frame>) -> Animation {
+    frames
+        .into_iter()
+        .map(|f| {
+            let content = crate::ui::images::picture_key(&f.image);
+            let image = std::sync::Arc::new(f.image);
+            (Ready { image, content }, f.ms)
+        })
+        .collect()
+}
+
+/// Each animated picture of `shown` stepped to the frame the clock shows
+/// at `now`: whether any changed, and how long until the soonest next.
+pub fn step(
+    shown: &mut std::collections::HashMap<String, Ready>,
+    animations: &std::collections::HashMap<String, Animation>,
+    now: i64,
+) -> (bool, Option<u32>) {
+    let (mut stepped, mut next) = (false, None::<u32>);
+    for (id, picture) in shown.iter_mut() {
+        let Some(frames) = animations.get(id) else {
+            continue;
+        };
+        let ms: Vec<u32> = frames.iter().map(|f| f.1).collect();
+        let (i, wait) = frame_at(&ms, now);
+        next = Some(next.map_or(wait, |n| n.min(wait)));
+        if frames[i].0.content != picture.content {
+            *picture = frames[i].0.clone();
+            stepped = true;
+        }
+    }
+    (stepped, next)
+}
+
+/// Which of frames showing for `ms` each is shown at `now` (milliseconds,
+/// by the clock, so every client shows the same), and how long until the
+/// next.
+pub fn frame_at(ms: &[u32], now: i64) -> (usize, u32) {
+    let whole: i64 = ms.iter().map(|m| i64::from(*m)).sum();
+    if whole <= 0 {
+        return (0, 0);
+    }
+    let mut at = now.rem_euclid(whole);
+    for (i, m) in ms.iter().enumerate() {
+        let m = i64::from(*m);
+        if at < m {
+            return (i, (m - at) as u32);
+        }
+        at -= m;
+    }
+    (0, ms[0])
 }
 
 #[cfg(test)]
@@ -729,12 +1000,14 @@ mod tests {
                 SlackFile {
                     id: "F1".into(),
                     name: "shot, final.png".into(),
-                    mimetype: "image/png".into()
+                    mimetype: "image/png".into(),
+                    url: String::new()
                 },
                 SlackFile {
                     id: "F2".into(),
                     name: "clip.mov".into(),
-                    mimetype: "video/quicktime".into()
+                    mimetype: "video/quicktime".into(),
+                    url: String::new()
                 }
             ]
         );
@@ -749,11 +1022,108 @@ mod tests {
     }
 
     #[test]
+    fn an_attachments_picture_is_read_from_the_connectors_lines() {
+        let text = "=== THREAD PARENT MESSAGE ===\nFrom: Ada (U1)\nTime: x\nMessage TS: 1794335412.484889\n/giphy party\n> Attachment: party parrot\n> https://media2.giphy.com/media/abc/giphy.gif?cid=1\n> Attachment: elsewhere\n> https://example.org/a.gif\nafter\n";
+        let t = thread_from(text, 0).unwrap();
+        let files = &t.messages[0].files;
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0].name, "party parrot");
+        assert_eq!(files[0].mimetype, "image/gif");
+        assert_eq!(
+            files[0].url,
+            "https://media2.giphy.com/media/abc/giphy.gif?cid=1"
+        );
+        assert!(
+            t.messages[0].text.contains("party parrot"),
+            "the lines stay"
+        );
+        assert_eq!(t.files().count(), 1);
+    }
+
+    #[test]
+    fn only_giphy_and_slacks_image_hosts_over_https_are_read() {
+        for host in [
+            "giphy.com",
+            "i.giphy.com",
+            "media.giphy.com",
+            "media4.giphy.com",
+            "a.slack-edge.com",
+            "slack-imgs.com",
+        ] {
+            assert!(linked_host(host), "{host}");
+        }
+        for host in [
+            "evilgiphy.com",
+            "giphy.com.example.org",
+            "mediax.giphy.com",
+            "slack.com",
+            "files.slack.com",
+            "example.org",
+        ] {
+            assert!(!linked_host(host), "{host}");
+        }
+        assert!(linked("http://media.giphy.com/a.gif", "").is_none());
+        assert!(linked("https://example.org/a.gif", "").is_none());
+        assert!(linked("https://media.giphy.com/a", "").is_none(), "no kind");
+        assert!(linked("https://a.slack-edge.com/v.mp4", "").is_none());
+        let f = linked("https://a.slack-edge.com/x/pic.JPEG", "").unwrap();
+        assert_eq!(
+            (f.name.as_str(), f.mimetype.as_str()),
+            ("pic.JPEG", "image/jpeg")
+        );
+    }
+
+    #[test]
+    fn a_linked_pictures_name_is_a_hash_of_its_address_in_letters_and_digits() {
+        let f = linked("https://media.giphy.com/media/a/giphy.gif?x=<../..>", "t").unwrap();
+        let name = named(&f).unwrap();
+        let (stem, ext) = name.split_once('.').unwrap();
+        assert_eq!(ext, "gif");
+        assert!(stem.bytes().all(|b| b.is_ascii_alphanumeric()), "{name}");
+        let again = linked("https://media.giphy.com/media/a/giphy.gif?x=<../..>", "u").unwrap();
+        assert_eq!(f.id, again.id, "the address alone names it");
+        let other = linked("https://media.giphy.com/media/b/giphy.gif", "t").unwrap();
+        assert_ne!(f.id, other.id);
+    }
+
+    #[test]
+    fn a_gifs_frames_decode_and_step_by_their_delays() {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        use image::{Delay, Frame as GifFrame, Rgba};
+        let mut bytes = Vec::new();
+        {
+            let mut enc = GifEncoder::new(&mut bytes);
+            enc.set_repeat(Repeat::Infinite).unwrap();
+            for (shade, ms) in [(0u8, 50u32), (255, 200), (128, 0)] {
+                let img = RgbaImage::from_pixel(4, 4, Rgba([shade, shade, shade, 255]));
+                let delay = Delay::from_numer_denom_ms(ms, 1);
+                enc.encode_frame(GifFrame::from_parts(img, 0, 0, delay))
+                    .unwrap();
+            }
+        }
+        let frames = gif_frames(&bytes).unwrap();
+        let ms: Vec<u32> = frames.iter().map(|f| f.ms).collect();
+        assert_eq!(
+            ms,
+            [50, 200, UNTIMED_FRAME_MS],
+            "no delay shows as browsers do"
+        );
+        assert_eq!(frames[1].image.get_pixel(0, 0)[0], 255);
+        assert_eq!(frame_at(&ms, 0), (0, 50));
+        assert_eq!(frame_at(&ms, 49), (0, 1));
+        assert_eq!(frame_at(&ms, 50), (1, 200));
+        assert_eq!(frame_at(&ms, 300), (2, 50));
+        assert_eq!(frame_at(&ms, 350), (0, 50), "it loops");
+        assert_eq!(frame_at(&[0], 1234), (0, 0), "a still picture stays");
+    }
+
+    #[test]
     fn only_pictures_and_videos_whose_bytes_say_so_are_kept() {
         let file = |mimetype: &str| SlackFile {
             id: "F1".into(),
             name: "x.terminal".into(),
             mimetype: mimetype.into(),
+            url: String::new(),
         };
         assert_eq!(
             named(&file("video/mp4")).as_deref(),

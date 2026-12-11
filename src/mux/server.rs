@@ -1267,9 +1267,10 @@ impl Server {
 
     pub fn handle(&mut self, event: Event) {
         // A client's keys count for mission control as `dispatch` says;
-        // a spinner's turn changes only its frame.
+        // a spinner's turn, or a Slack GIF's step, changes only its frame.
         let spin = |e: &Box<dyn std::any::Any + Send>| {
             matches!(e.downcast_ref(), Some(crate::mission::MissionEvent::Spin))
+                || matches!(e.downcast_ref(), Some(crate::day::DayEvent::SlackFrame))
         };
         if !matches!(&event, Event::Input(..) | Event::FlushInput(_))
             && !matches!(&event, Event::Part(_, e) if spin(e))

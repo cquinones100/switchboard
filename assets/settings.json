@@ -364,7 +364,7 @@
     "key": "slack_threads",
     "category": "Mission control: Slack",
     "label": "Slack threads and pictures",
-    "description": "The Slack view shows the chosen message's whole thread beside it, with its pictures and videos, which each look reads through your own Slack sign-in while \"Read Slack through your own token\" is on, else through Claude's Slack connector (a few more headless Haiku calls a look), and keeps on this computer; off, the view lists the messages alone and reads no threads or files",
+    "description": "The Slack view shows the chosen message's whole thread beside it, with its pictures and videos, which each look reads through your own Slack sign-in while \"Read Slack through your own token\" is on, else through Claude's Slack connector (a few more headless Haiku calls a look), and the GIFs and images its links unfurl, from Giphy and Slack, read straight from Giphy and Slack's image hosts without your Slack token, and keeps them on this computer; off, the view lists the messages alone and reads no threads or files",
     "default": true
   },
   {
