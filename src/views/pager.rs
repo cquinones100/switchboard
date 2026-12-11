@@ -234,6 +234,10 @@ pub struct Pager {
     /// Where a left press on the text put the cursor (line, byte), which a
     /// drag from it selects from, as the code viewer's `drag_from`.
     drag_from: Option<(usize, usize)>,
+    /// The cell (column, row) the drag was last at, so one held at the top
+    /// edge, where the multiplexer puts a mouse above the pane, scrolls
+    /// while a move along the top row doesn't.
+    drag_at: Option<(usize, usize)>,
     /// Whether it follows what it shows (`super::follow`), so r reads it
     /// again.
     follows: bool,
@@ -309,6 +313,7 @@ impl Pager {
             bar: false,
             dragging: None,
             drag_from: None,
+            drag_at: None,
             follows: false,
             read_at: None,
             asked: false,
@@ -1785,10 +1790,12 @@ impl Pager {
             MouseEventKind::Up(MouseButton::Left) => {
                 self.dragging = None;
                 self.drag_from = None;
+                self.drag_at = None;
                 Act::Same
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 self.drag_from = None;
+                self.drag_at = None;
                 if matches!(self.content, Content::Failed(_)) {
                     return Act::Quit;
                 }
@@ -1880,7 +1887,8 @@ impl Pager {
         let last = self.doc.lines.len().saturating_sub(1);
         let body = self.body();
         let selecting = matches!(self.vim.mode, Mode::Visual { .. });
-        let held_at_top = row == 0 && selecting && self.vim.row() == self.top;
+        let last_at = self.drag_at.replace((col, row));
+        let held_at_top = row == 0 && last_at == Some((col, 0)) && self.vim.row() == self.top;
         let line = if row >= body && self.top + body <= last {
             self.top + body
         } else if held_at_top {
@@ -3230,6 +3238,10 @@ mod tests {
         pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 0));
         assert_eq!((pager.top, pager.vim.row()), (2, 2));
         pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 0));
+        assert_eq!((pager.top, pager.vim.row()), (1, 1));
+        // Moved along the top row, it selects there without scrolling.
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 14, 0));
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 18, 0));
         assert_eq!((pager.top, pager.vim.row()), (1, 1));
     }
 
