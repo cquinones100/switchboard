@@ -186,12 +186,20 @@ pub const OWN_FILES: &[OwnFile] = &[
     OwnFile {
         file: "slack-updates.json",
         category: "Slack (slack-updates.json)",
-        rows: &[row(
-            "channels",
-            "Channels",
-            Kind::List,
-            "The channel IDs whose every message the Slack view shows, besides your DMs, mentions and threads",
-        )],
+        rows: &[
+            row(
+                "channels",
+                "Channels",
+                Kind::List,
+                "The channel IDs whose every message the Slack view shows, besides your DMs, mentions and threads",
+            ),
+            row(
+                "names",
+                "Names",
+                Kind::List,
+                "Other names a Slack message may call you by (a nickname) to count as a mention, besides your first, display and full names, while \"Count a message naming you as a mention\" is on",
+            ),
+        ],
     },
     OwnFile {
         file: "slack-relay.json",
