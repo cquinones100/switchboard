@@ -831,12 +831,15 @@ pub fn own_stage(tab: &TabModel, r: &Rules) -> Stage {
     if !tab.state.busy() && reminder_later(tab, r) {
         return Stage::Later;
     }
-    // A CI loop at work is the fix for a failing build, so it keeps its own
-    // stage; once it stops, the tab is Build failing again.
+    // A tab whose Claude is at work keeps the group its work gives it (its
+    // loop's, else Working), and a CI loop, the fix for a failing build,
+    // keeps its own watching or not; once the work stops, or while it only
+    // watches, the tab is Build failing.
     let ci_at_work = tab.state.busy()
         && (tab.tab_loop.as_ref().is_some_and(|l| l.kind() == "ci")
             || tab.loop_skill.as_deref() == Some("ci"));
-    if build_failing(tab, r) && !ci_at_work {
+    let at_work = ci_at_work || (tab.state.busy() && !monitoring_only(tab));
+    if build_failing(tab, r) && !at_work {
         return Stage::Failing;
     }
     if monitoring_only(tab) {
@@ -1915,7 +1918,8 @@ pub(crate) mod tests {
             names(&grouped(&tabs, None, &r)),
             vec![
                 ("Needs you", v(&["red asking"])),
-                ("Build failing", v(&["red idle", "red working"])),
+                ("Build failing", v(&["red idle"])),
+                ("Working", v(&["red working"])),
                 ("CI loop", v(&["red ci loop"])),
                 ("In merge queue", v(&["red queued"])),
                 ("Idle", v(&["green", "red closed"])),
@@ -1931,6 +1935,67 @@ pub(crate) mod tests {
             ..r
         };
         assert_eq!(stage_of(&tabs[2], &off), Stage::Idle);
+    }
+
+    #[test]
+    fn a_failing_tab_at_work_is_under_working_or_its_loop_and_build_failing_once_it_stops() {
+        let r = rules();
+        let failing = |state| {
+            let mut t = tab(1, "red", state);
+            t.pr = Some(12345);
+            t.pr_state = Some(PrState::Open);
+            t.checks = Some(Checks {
+                pass: 1,
+                fail: 1,
+                pending: 0,
+            });
+            t
+        };
+        let working = failing(TabState::Working);
+        assert_eq!(stage_of(&working, &r), Stage::Working);
+        assert_eq!(badge_state(&working, &r), Badge::Working);
+        assert_eq!(failing_tabs(std::slice::from_ref(&working), &r).len(), 0);
+        let idle = failing(TabState::Idle);
+        assert_eq!(stage_of(&idle, &r), Stage::Failing);
+        assert_eq!(failing_tabs(std::slice::from_ref(&idle), &r).len(), 1);
+        let mut reviewing = failing(TabState::Working);
+        reviewing.loop_skill = Some("review".into());
+        assert_eq!(stage_of(&reviewing, &r), Stage::Review);
+        let mut previewing = failing(TabState::Working);
+        previewing.loop_skill = Some("deploy".into());
+        assert_eq!(stage_of(&previewing, &r), Stage::Deploy);
+        let mut timed = failing(TabState::Background);
+        timed.tab_loop = Some(TabLoop::Scheduled(Scheduled {
+            prompt: "/today".into(),
+            at: NOW_MS + 60_000,
+        }));
+        assert_eq!(stage_of(&timed, &r), Stage::Scheduled);
+        // Only watching, its finished turn seen: Build failing; not yet
+        // seen, Needs you.
+        let mut watching = failing(TabState::Background);
+        watching.background = 1;
+        watching.monitors = vec!["CI".into()];
+        assert_eq!(stage_of(&watching, &r), Stage::Failing);
+        let finished = TabModel {
+            state: TabState::Done,
+            ..watching.clone()
+        };
+        assert_eq!(stage_of(&finished, &r), Stage::Needs);
+        assert_eq!(stage_of(&failing(TabState::Waiting), &r), Stage::Needs);
+        // A status set by hand to Build failing still walks with M-a, and
+        // one recorded against Build failing lapses once the tab works.
+        let mut set = idle.clone();
+        set.by_hand = choose(&set, Some(Stage::Review), &r);
+        assert_eq!(stage_of(&set, &r), Stage::Review);
+        set.state = TabState::Working;
+        assert_eq!(stage_of(&set, &r), Stage::Working);
+        let mut pinned_status = working.clone();
+        pinned_status.by_hand = choose(&pinned_status, Some(Stage::Failing), &r);
+        assert_eq!(stage_of(&pinned_status, &r), Stage::Failing);
+        assert_eq!(
+            failing_tabs(std::slice::from_ref(&pinned_status), &r).len(),
+            1
+        );
     }
 
     #[test]
@@ -2213,7 +2278,7 @@ pub(crate) mod tests {
             state: TabState::Working,
             ..t.clone()
         };
-        assert_eq!(stage_of(&busy, &r), Stage::Failing);
+        assert_eq!(stage_of(&busy, &r), Stage::Working);
         let mut fixing = busy.clone();
         fixing.loop_skill = Some("ci".into());
         assert_eq!(stage_of(&fixing, &r), Stage::Ci);

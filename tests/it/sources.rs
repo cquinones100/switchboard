@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use common::TestServer;
 use common::http::{Fake, Reply};
 use serde_json::{Value, json};
+use switchboard::mux::proto::ClientMsg;
 
 /// Runs git in `dir` with an identity of its own.
 fn git(dir: &Path, args: &[&str]) {
@@ -613,6 +614,62 @@ fn m_a_visits_a_build_failing_tab_after_those_that_need_you() {
     server.ok(&["set", "-t", &pinned, "@pinned", "0"]);
     client.type_text("\x1ba");
     wait("the failing tab alone", tabs, at(0));
+
+    // Its Claude at work, it is under Working, off the walk: M-a stays on
+    // the pinned tab.
+    let first = tabs()[0]["id"].as_str().unwrap().to_string();
+    let pane = tabs()[0]["panes"][0]["id"].as_str().unwrap().to_string();
+    let pid = tabs()[0]["panes"][0]["pid"].as_u64().unwrap();
+    let sessions = server.home.join(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(
+        sessions.join(format!("{pid}.json")),
+        json!({"pid": pid, "entrypoint": "cli", "sessionId": "s-1"}).to_string(),
+    )
+    .unwrap();
+    let msg = ClientMsg::Command {
+        args: vec!["hook".into(), "UserPromptSubmit".into()],
+        cwd: server.dir.path().to_path_buf(),
+        pane: Some(pane),
+        stdin: Some(
+            json!({"hook_event_name": "UserPromptSubmit"})
+                .to_string()
+                .into_bytes(),
+        ),
+        by_hand: false,
+    };
+    let code = switchboard::mux::socket::run_command_at(
+        &server.socket(),
+        &msg,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(code, 0, "{}", server.log());
+    wait(
+        "the failing tab's Claude at work",
+        || tabs()[0]["panes"][0]["agent"]["state"].clone(),
+        |s| s == "working",
+    );
+    server.ok(&["set", "-t", &pinned, "@pinned", "1"]);
+    client.type_text("\x1ba");
+    wait("the pinned tab", tabs, at(1));
+    client.type_text("\x1ba");
+    client.wait_text("This is the only tab that needs you.");
+    assert_eq!(tabs()[1]["current"], true, "the working tab left out");
+    client.type_text("\x1b");
+    client.wait_for("the message closed", |s| {
+        !s.iter().any(|l| l.contains("the only tab that needs you"))
+    });
+
+    // A status set by hand to Build failing puts it back on the walk.
+    server.ok(&["set", "-t", &first, "@tab_status", "failing:working"]);
+    wait(
+        "the tab filed under Build failing",
+        || tabs()[0]["stage"]["key"].clone(),
+        |k| k == "failing",
+    );
+    client.type_text("\x1ba");
+    wait("the tab set to Build failing", tabs, at(0));
 }
 
 /// The health light (src/health.rs) names a lookup left waiting on its
