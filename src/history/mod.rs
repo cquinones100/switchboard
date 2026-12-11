@@ -65,8 +65,11 @@ pub struct Reading {
     pub offset: u64,
     /// The session's context window, in tokens, as the last read found it.
     pub window: u64,
-    /// A read of the transcript is under way.
+    /// A read of the transcript is under way, and one has come back
+    /// (read or not): an earlier session's transcript no longer grows, so
+    /// it is read once.
     pub reading: bool,
+    pub tried: bool,
 }
 
 impl Reading {

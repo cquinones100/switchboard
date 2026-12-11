@@ -62,6 +62,8 @@ pub struct HistoryView {
     /// The pane's screen at the moment shown, in place of the conversation
     /// (s).
     pub screen_mode: bool,
+    /// The session's transcript couldn't be read, or holds nothing.
+    pub unreadable: bool,
     /// The search being typed (/), and the one taken, which n and N follow.
     typing: Option<Field>,
     pub find: String,
@@ -89,6 +91,7 @@ impl HistoryView {
             label: None,
             from_first: false,
             screen_mode: false,
+            unreadable: false,
             typing: None,
             find: String::new(),
             toggles,
@@ -325,6 +328,8 @@ impl HistoryView {
         let Some(from) = self.model.lanes.talk_at(at) else {
             let say = if self.model.lanes.first.is_some() {
                 "Nothing was said in this session yet"
+            } else if self.unreadable {
+                "This session's transcript couldn't be read, or holds nothing"
             } else {
                 "Reading the conversation…"
             };
@@ -771,6 +776,20 @@ mod tests {
         };
         assert_eq!(v.key(shift_n, &look), Step::Redraw);
         assert_eq!(v.shown, Some(2200));
+    }
+
+    #[test]
+    fn says_so_when_a_sessions_transcript_couldnt_be_read() {
+        let mut v = HistoryView::new(TabId(1), PaneId(2), Vec::new());
+        v.area = Some(Rect::new(0, 0, 112, 20));
+        let look = Look::default();
+        let mut frame = Frame::new(112, 20);
+        v.draw_frame(&mut frame, &look);
+        assert!(text(&frame, 0).contains("Reading the conversation"));
+        v.unreadable = true;
+        let mut frame = Frame::new(112, 20);
+        v.draw_frame(&mut frame, &look);
+        assert!(text(&frame, 0).contains("couldn't be read"));
     }
 
     #[test]

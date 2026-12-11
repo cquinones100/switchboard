@@ -194,7 +194,7 @@ impl Histories {
         let Some((session, Some(file), read)) = self.reading_mut(pane, which) else {
             return;
         };
-        if read.reading {
+        if read.reading || (which.is_some() && read.tried) {
             return;
         }
         read.reading = true;
@@ -250,6 +250,7 @@ impl Histories {
                     return;
                 };
                 record.reading = false;
+                record.tried = true;
                 if let Some((lanes, next, window)) = read {
                     record.lanes = lanes;
                     record.offset = next;
@@ -410,44 +411,48 @@ impl Histories {
         let earlier = self.earlier(pane);
         // An earlier session shows from its transcript alone: its span is
         // its first entry to its last, with no state seen and no screen.
-        let (model, screen, label, unread) =
-            match which.and_then(|i| earlier.get(i).map(|e| (i, e))) {
-                Some((i, e)) => {
-                    let lanes = &e.read.lanes;
-                    let start = lanes.first.unwrap_or(now);
-                    let model = Model {
-                        start,
-                        now: lanes.last.unwrap_or(start).max(start) + 1,
-                        states: Vec::new(),
-                        lanes: lanes.clone(),
-                        window: e.read.window,
-                    };
-                    let label = format!(
-                        "session {} of {} · before {}",
-                        i + 1,
-                        earlier.len() + 1,
-                        e.before
-                    );
-                    let unread = e.read.offset == 0 && !e.read.reading;
-                    (model, None, Some(label), unread)
-                }
-                None => {
-                    let model = Model {
-                        start: record.start(),
-                        now,
-                        states: record.states.clone(),
-                        lanes: record.read.lanes.clone(),
-                        window: record.read.window,
-                    };
-                    let screen = match shown {
-                        None => Some(slot.pane.styled_lines()),
-                        Some(at) => record.shot_settled(at).map(|s| s.lines.clone()),
-                    };
-                    let label = (!earlier.is_empty())
-                        .then(|| format!("session {} of {}", earlier.len() + 1, earlier.len() + 1));
-                    (model, screen, label, false)
-                }
-            };
+        let (model, screen, label, unread, unreadable) = match which
+            .and_then(|i| earlier.get(i).map(|e| (i, e)))
+        {
+            Some((i, e)) => {
+                let lanes = &e.read.lanes;
+                let start = lanes.first.unwrap_or(now);
+                let model = Model {
+                    start,
+                    now: lanes.last.unwrap_or(start).max(start) + 1,
+                    states: Vec::new(),
+                    lanes: lanes.clone(),
+                    window: e.read.window,
+                };
+                let label = format!(
+                    "session {} of {} · before {}",
+                    i + 1,
+                    earlier.len() + 1,
+                    e.before
+                );
+                let unread = !e.read.tried && !e.read.reading;
+                let unreadable = e.transcript.is_none() || (e.read.tried && lanes.first.is_none());
+                (model, None, Some(label), unread, unreadable)
+            }
+            None => {
+                let model = Model {
+                    start: record.start(),
+                    now,
+                    states: record.states.clone(),
+                    lanes: record.read.lanes.clone(),
+                    window: record.read.window,
+                };
+                let screen = match shown {
+                    None => Some(slot.pane.styled_lines()),
+                    Some(at) => record.shot_settled(at).map(|s| s.lines.clone()),
+                };
+                let label = (!earlier.is_empty())
+                    .then(|| format!("session {} of {}", earlier.len() + 1, earlier.len() + 1));
+                let unreadable = record.transcript.is_none()
+                    || (record.read.tried && record.read.lanes.first.is_none());
+                (model, screen, label, false, unreadable)
+            }
+        };
         let sessions = earlier.len() + 1;
         let header = !ctx
             .tab(tab)
@@ -458,6 +463,7 @@ impl Histories {
             view.area = Some(area);
             view.model = model;
             view.screen = screen;
+            view.unreadable = unreadable;
             view.sessions = sessions;
             view.label = label;
             view.settle();
