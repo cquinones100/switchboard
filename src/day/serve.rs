@@ -157,6 +157,9 @@ pub struct Day {
     /// When each held picture was last asked for by a client's Slack view
     /// or stepped on one, by file ID.
     slack_asked_at: HashMap<String, i64>,
+    /// The GIFs held as their first frame for lack of room, and when each
+    /// was last decoded, tried again every `SLACK_ASKED_MS` while shown.
+    slack_stilled: HashMap<String, i64>,
     /// Kept files that couldn't be drawn (a video with no first frame, a
     /// damaged picture), and when, so each is tried again only after
     /// `SLACK_RETRY_MS`.
@@ -521,6 +524,7 @@ impl Day {
                     }
                     Some((first, _)) => {
                         self.slack_pictures.insert(id.clone(), first.clone());
+                        self.slack_picture_order.retain(|o| *o != id);
                         self.slack_picture_order.push_back(id.clone());
                         self.slack_asked_at.insert(id.clone(), util::now_ms());
                     }
@@ -533,6 +537,7 @@ impl Day {
                         self.slack_pictures.remove(&old);
                         self.slack_animations.remove(&old);
                         self.slack_asked_at.remove(&old);
+                        self.slack_stilled.remove(&old);
                     }
                 }
             }
@@ -1151,11 +1156,20 @@ impl Day {
             if !on_disk && self.slack_pictures.remove(&f.id).is_some() {
                 self.slack_picture_order.retain(|id| *id != f.id);
                 self.slack_animations.remove(&f.id);
+                self.slack_stilled.remove(&f.id);
             }
+            // A GIF held still for lack of room is decoded again now and
+            // then, playing once there is room.
+            let retry = self
+                .slack_stilled
+                .get(&f.id)
+                .is_some_and(|at| now - at > SLACK_ASKED_MS);
             if let Some(ready) = self.slack_pictures.get(&f.id) {
                 pictures.insert(f.id.clone(), ready.clone());
                 kept.insert(f.id.clone());
-                continue;
+                if !retry {
+                    continue;
+                }
             }
             if on_disk {
                 kept.insert(f.id.clone());
@@ -1190,9 +1204,9 @@ impl Day {
             }
         }
         // A GIF shows the frame the clock is at, the next one timed while
-        // the pane beside the list shows it.
+        // a view shows it (`slack_frame`).
         let (_, next) = slack_thread::step(&mut pictures, &self.slack_animations, util::now_ms());
-        if let Some(wait) = next.filter(|_| self.slack_pane.is_some()) {
+        if let Some(wait) = next {
             self.slack_frame_later(ctx, wait);
         }
         let unread = thread
@@ -1212,13 +1226,11 @@ impl Day {
         }
     }
 
-    /// Each GIF mission control shows beside the Slack list stepped to the
-    /// frame the clock is at, the next step timed.
+    /// Each GIF a client's Slack view shows (its snapshot's pictures, which
+    /// hold only what it draws) stepped to the frame the clock is at, the
+    /// next step timed.
     fn slack_frame(&mut self, ctx: &mut dyn Ctx) {
         self.slack_frame_pending = false;
-        if self.slack_pane.is_none() {
-            return;
-        }
         let now = util::now_ms();
         let mut next: Option<u32> = None;
         for c in ctx.clients_mut().values_mut() {
@@ -1270,7 +1282,10 @@ impl Day {
             self.slack_asked_at.remove(&old);
         }
         if held + bytes(&frames) <= SLACK_FRAMES_HELD {
+            self.slack_stilled.remove(&id);
             self.slack_animations.insert(id, frames);
+        } else {
+            self.slack_stilled.insert(id, now);
         }
     }
 

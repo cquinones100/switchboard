@@ -709,6 +709,22 @@ impl Server {
         m.snap.slack_emoji = self.with(|e: &mut crate::day::slack_emoji::SlackEmojis, ctx| {
             e.slack_emoji(ctx, emoji_names)
         });
+        // With no pane beside the list, only the chosen message's own
+        // pictures are drawn, on its row, so only they are held to step.
+        let mut pictures = pictures;
+        if !pane_shown {
+            let ts = m
+                .chosen_item()
+                .and_then(|i| i.data.get("ts"))
+                .and_then(serde_json::Value::as_str);
+            let own: std::collections::HashSet<&str> = thread
+                .iter()
+                .flat_map(|t| t.messages.iter())
+                .filter(|said| Some(said.ts.as_str()) == ts)
+                .flat_map(|said| said.files.iter().map(|f| f.id.as_str()))
+                .collect();
+            pictures.retain(|id, _| own.contains(id.as_str()));
+        }
         m.snap.slack_thread = thread;
         m.snap.slack_pictures = pictures;
     }
