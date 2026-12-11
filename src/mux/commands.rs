@@ -529,11 +529,7 @@ impl Server {
             "split" => self.cmd_split(rest, cwd, caller),
             "respawn-pane" => self.cmd_respawn(rest, cwd, caller),
             "respawn-program" => self.cmd_respawn_program(rest, cwd, caller),
-            // `worktree-from-pr --in-place` alone asks it, for the tab it runs in.
-            "move-in-place" => caller
-                .ok_or_else(|| "move-in-place: run it in a Switchboard pane".to_string())
-                .and_then(|pane| self.move_in_place(pane).map_err(|e| format!("{e:#}")))
-                .map(|()| Reply::ok("")),
+            "move-in-place" => self.cmd_move_in_place(caller),
             "send-keys" => self.cmd_send_keys(rest, caller),
             "capture-pane" => self.cmd_capture(rest, caller),
             "select-pane" => self.cmd_select_pane(rest, caller),
@@ -1261,17 +1257,10 @@ impl Server {
             // `answer` presses a prompt's option for whoever asks, so it
             // isn't one more way for a Claude to approve what it asked
             // permission for; send-keys typed in a pane still reaches any
-            // pane, as before.
-            "answer" => Err(
-                "switchboard answer is asked by Switchboard's own programs, not typed in a pane"
-                    .into(),
-            ),
-            // It takes a tab's marks to land and autopilot's hold on it off,
-            // which a command typed in a pane may not touch (`own_mark`).
-            "move-in-place" => Err(
-                "switchboard move-in-place is asked by switchboard worktree-from-pr --in-place, not typed in a pane"
-                    .into(),
-            ),
+            // pane, as before. `move-in-place` takes off marks a pane may not.
+            "answer" | "move-in-place" => Err(format!(
+                "switchboard {name} is asked by Switchboard's own programs, not typed in a pane"
+            )),
             "set" => {
                 let Ok(a) = Args::parse(rest, "t") else {
                     return Ok(());

@@ -205,6 +205,17 @@ impl Server {
         }
     }
 
+    /// The server's `move-in-place`, which `worktree-from-pr --in-place`
+    /// alone asks, for the tab it runs in.
+    pub(crate) fn cmd_move_in_place(
+        &mut self,
+        caller: Option<PaneId>,
+    ) -> std::result::Result<super::server::Reply, String> {
+        let pane = caller.ok_or("move-in-place: run it in a Switchboard pane")?;
+        self.move_in_place(pane).map_err(|e| format!("{e:#}"))?;
+        Ok(super::server::Reply::ok(""))
+    }
+
     /// The tab of `pane` handed to a worktree its Claude moves into itself
     /// (/wtpr, through `worktree-from-pr --in-place`), keeping its program:
     /// handed over as a respawn hands it (`hand_over_tab`), and its name,
