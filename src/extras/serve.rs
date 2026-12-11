@@ -142,6 +142,9 @@ impl Extras {
                 .clients()
                 .get(&client)
                 .is_some_and(|c| ctx.sidebar_focused(&c.session))
+            && !ctx
+                .current_pane(client)
+                .is_some_and(|p| Self::picture_has_keys(ctx, client, p))
             && Self::takes_resize_key(
                 ctx,
                 ctx.current_pane(client),
@@ -392,6 +395,14 @@ impl Extras {
     /// Whether the pane in front takes `C-w` itself (Vim, the diff, Notes),
     /// or with `vim` false the M-arrows (the diff, Notes), with the sidebar
     /// not holding the focus.
+    /// Whether a picture shown full size over the pane has the client's
+    /// keys (src/ui/picture.rs).
+    fn picture_has_keys(ctx: &dyn Ctx, client: ClientId, pane: PaneId) -> bool {
+        ctx.clients()
+            .get(&client)
+            .is_some_and(|c| c.overlays.picture_has_keys(pane))
+    }
+
     fn pane_takes_keys(ctx: &dyn Ctx, client: ClientId, pane: Option<PaneId>, vim: bool) -> bool {
         let sidebar = ctx
             .clients()
@@ -400,6 +411,12 @@ impl Extras {
         let Some(slot) = pane.and_then(|p| ctx.pane(p)).filter(|_| !sidebar) else {
             return false;
         };
+        // A picture shown full size over the pane has its keys: the
+        // workspace's M-arrows and C-w act, never reaching the program
+        // under the picture.
+        if pane.is_some_and(|p| Self::picture_has_keys(ctx, client, p)) {
+            return false;
+        }
         if vim
             && slot
                 .pane
