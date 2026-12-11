@@ -1,0 +1,11 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Colors ✔   Size   Submit
+
+  Which size should it open at?
+  ❯ 1. Compact
+       Fits beside the editor
+    2. Roomy
+       Takes half the screen
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

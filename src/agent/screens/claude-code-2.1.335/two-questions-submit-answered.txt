@@ -1,0 +1,12 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Colors  ☒ Size  ✔ Submit  →
+
+Review your answers
+
+ ● Which colors should the picker offer first?
+   → Blue
+ ● Which size should it open at?
+   → Roomy
+
+❯ 1. Submit answers
+  2. Cancel

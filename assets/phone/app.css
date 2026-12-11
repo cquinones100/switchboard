@@ -480,6 +480,7 @@ body { position: fixed; inset: 0; height: auto; }
 }
 .card .reviewed .q { flex: 0 1 40%; color: var(--dim); font-size: var(--fact); overflow-wrap: anywhere; }
 .card .reviewed .a { flex: 1; font-weight: 700; overflow-wrap: anywhere; }
+.card .reviewed .a.none { font-weight: 400; color: var(--dim); }
 .card .reviewed .go { color: var(--accent); font-weight: 700; }
 .card .pair { display: flex; gap: var(--s2); margin: var(--s3) 0 0; }
 .card .pair .option { flex: 1; margin: 0; text-align: center; }

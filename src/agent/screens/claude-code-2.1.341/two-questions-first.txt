@@ -1,0 +1,14 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Colors ✔   Size   Submit
+
+  Which colors should the picker offer first?
+  ❯ 1. [ ] Red
+           Warm and loud
+    2. [✔] Blue
+           Cool and calm
+    3. [ ] Green
+           Natural
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

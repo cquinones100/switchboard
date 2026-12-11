@@ -2485,8 +2485,8 @@ function stepsLine(p, waiting) {
   );
 }
 
-// Submit's step: each answer under its question's name, a tap on one
-// stepping back to it, then Cancel at the left and Submit answers lit at the
+// Submit's step: each answer under its question's name, "Not answered"
+// for one left unanswered, a tap on one stepping back to it, then Cancel at the left and Submit answers lit at the
 // right, as Claude Code's review offers them. `null` when the review can't be
 // matched to its options, so the card shows them as it shows any.
 function reviewed(p, waiting) {
@@ -2501,7 +2501,7 @@ function reviewed(p, waiting) {
         "button",
         { class: "reviewed", disabled: waiting || !s, onclick: () => s && step(s.name) },
         el("span", { class: "q" }, s ? s.name : r.question),
-        el("span", { class: "a" }, "→ " + r.answer),
+        el("span", { class: "a" + (r.answer == null ? " none" : "") }, r.answer == null ? "Not answered" : "→ " + r.answer),
         s ? el("span", { class: "go" }, "›") : null,
       );
     }),
