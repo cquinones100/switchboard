@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(heat.get(&'1'), Some(&3));
         assert_eq!(heat.len(), 2, "a prefix key isn't on the heatmap");
         let mut b = Bindings::default();
-        b.apply(&json!({ "root": { "M-g": "new-tab" } }));
+        b.apply(&json!({ "root": { "M-z": "new-tab" } }));
         let all = items(&b, ALL, &counts);
         let find = all
             .iter()

@@ -447,9 +447,10 @@ impl Args {
 /// questions), but `@autopilot_pushed`, which a tab may carry from before,
 /// and `@autopilot_merged`, which queue-and-clean sets once its PR has merged, and what a pane's program may do (`respawn::PROGRAM_MARKS`:
 /// `@allow_passthrough` and `@notes_pane` pass its graphics commands, which
-/// can have the terminal read any file, to the terminal).
+/// can have the terminal read any file, to the terminal), and `@tab_looks`.
 pub fn own_mark(option: &str) -> bool {
     super::respawn::PROGRAM_MARKS.contains(&option)
+        || option == crate::ui::pictures::LOOKS
         || option == super::server::LAND
         || option == super::server::LAND_WORK
         || (option.starts_with("@autopilot")
@@ -1575,6 +1576,7 @@ mod tests {
             "@autopilot",
             "@allow_passthrough",
             "@notes_pane",
+            "@tab_looks",
         ] {
             assert!(own_mark(mark), "{mark}");
         }

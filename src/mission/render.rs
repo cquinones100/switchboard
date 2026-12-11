@@ -3267,7 +3267,7 @@ pub(crate) mod tests {
     fn the_keys_view_is_a_board_of_groups_a_heatmap_the_chosen_key_and_its_table() {
         use crate::mission::keymap::{self, Shown};
         let mut bindings = crate::mux::keys::Bindings::default();
-        bindings.apply(&serde_json::json!({ "root": { "M-g": "new-tab" } }));
+        bindings.apply(&serde_json::json!({ "root": { "M-z": "new-tab" } }));
         let counts: std::collections::HashMap<String, u64> =
             [("M-j".to_string(), 212), ("M-t".to_string(), 3)]
                 .into_iter()
@@ -3320,14 +3320,14 @@ pub(crate) mod tests {
             hits.iter()
                 .any(|h| h.spot == Spot::Choose(find as isize) && h.x0 > 0)
         );
-        // M-g, bound in keys.json, is yours in its group's table.
+        // M-z, bound in keys.json, is yours in its group's table.
         let new_tab = items
             .iter()
             .position(|i| keymap::press_of(i) == Some(crate::mux::keys::Action::NewTab))
             .unwrap();
         m.cursor = new_tab as isize;
         let text = texts(&drawn(&m, 160, 44).0).join("\n");
-        let row = text.lines().find(|l| l.contains("▌M-g")).unwrap_or("");
+        let row = text.lines().find(|l| l.contains("▌M-z")).unwrap_or("");
         assert!(row.contains("yours"), "{text}");
         // With habits off, what turns the counts on in the keyboard's place.
         m.snap.views[0].data.head = keymap::head(&Default::default(), false);

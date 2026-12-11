@@ -291,12 +291,14 @@ pub enum UiEvent {
         text: String,
     },
     /// Pictures read off the server's task for `switchboard look`, to show
-    /// beside the tab's narrow lone pane.
+    /// beside the tab's narrow lone pane; `brought_back` for the ones the
+    /// tab kept, which M-g shows again with the newest chosen.
     Look {
         client: ClientId,
         tab: crate::mux::TabId,
         shown: Vec<pictures::Shown>,
         before_after: bool,
+        brought_back: bool,
     },
 }
 

@@ -241,18 +241,18 @@ fn an_old_tmux_conf_and_keys_json_s_mistakes_are_said_on_attaching() {
     let mut server = TestServer::start();
     let config = server.home.join(".config/switchboard");
     std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("tmux.conf"), "bind -n M-g new-window\n").unwrap();
-    std::fs::write(config.join("keys.json"), r#"{"root": {"M-g": "fly"}}"#).unwrap();
+    std::fs::write(config.join("tmux.conf"), "bind -n M-z new-window\n").unwrap();
+    std::fs::write(config.join("keys.json"), r#"{"root": {"M-z": "fly"}}"#).unwrap();
     server.restart();
     let mut client = server.attach(120, 30);
     client.wait_text("tmux.conf isn't read any more");
     client.wait_text("fly isn't an action");
     client.type_text("x");
     // A change to keys.json takes effect on the server's next tick.
-    std::fs::write(config.join("keys.json"), r#"{"root": {"M-g": "new-tab"}}"#).unwrap();
+    std::fs::write(config.join("keys.json"), r#"{"root": {"M-z": "new-tab"}}"#).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2500) * common::patience());
-    client.type_text(&format!("{ALT}g"));
-    client.wait_for("a tab from M-g", |_| tabs(&server.list()) == 2);
+    client.type_text(&format!("{ALT}z"));
+    client.wait_for("a tab from M-z", |_| tabs(&server.list()) == 2);
 }
 
 #[test]
@@ -1573,10 +1573,10 @@ fn look_shows_pictures_beside_a_narrow_pane_stacked_when_there_are_two() {
     let (col, row) = (bx + 6, by + 5);
     let click = format!("\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m");
     client.send(click.as_bytes());
-    client.wait_text("Esc keys back to the tab");
+    client.wait_text("h Esc M-g keys back to the tab");
     client.send(b"\x1b");
     client.wait_for("the keys back, the pictures up", |s| {
-        cell_of(s, "Esc keys back").is_none() && cell_of(s, "Before and after").is_some()
+        cell_of(s, "keys back to the tab").is_none() && cell_of(s, "Before and after").is_some()
     });
     client.send(b"\x1b\x1b");
     client.wait_for("the pictures gone", |s| {
@@ -1675,7 +1675,7 @@ fn a_chosen_pictures_menu_copies_its_path() {
     let (col, row) = (x - 4, y + 6);
     let click = format!("\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m");
     client.send(click.as_bytes());
-    client.wait_text("Esc keys back to the tab");
+    client.wait_text("h Esc M-g keys back to the tab");
     client.send(b"\r");
     let screen = client.wait_for("the chosen picture's menu", |s| {
         cell_of(s, "Close the pictures").is_some() && s.iter().any(|l| l.contains("› "))
@@ -1707,6 +1707,73 @@ fn a_chosen_pictures_menu_copies_its_path() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     client.wait_text(&format!("Copied {shot}"));
+}
+
+#[test]
+fn m_g_brings_back_a_tab_s_pictures_newest_first_even_after_a_restart() {
+    let mut server = TestServer::start_with_settings(r#"{"lone_pane_width": "80"}"#);
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("SIDE PANEL");
+    // With none kept, M-g says so.
+    client.type_text(&format!("{ALT}g"));
+    client.wait_text("No pictures shown in this tab yet.");
+    client.send(b"\x1b");
+    client.wait_for("the message gone", |s| {
+        cell_of(s, "No pictures shown in this tab yet.").is_none()
+    });
+    // Two looks, each closed: the tab keeps their files, a later one first.
+    let a = picture_at(&server, "a.png");
+    let gone = picture_at(&server, "gone.png");
+    let b = picture_at(&server, "b.png");
+    let c = picture_at(&server, "c.png");
+    server.ok(&["look", &a]);
+    client.wait_text("a.png   tab 1 · ");
+    client.send(b"\x1b\x1b");
+    client.wait_for("the picture gone", |s| cell_of(s, "M-Esc close").is_none());
+    server.ok(&["look", &gone, &b, &c]);
+    client.wait_text("3 pictures   tab 1 · ");
+    client.send(b"\x1b\x1b");
+    client.wait_for("the pictures gone", |s| cell_of(s, "M-Esc close").is_none());
+    // A file gone since is left out, and the rest outlive a restart.
+    std::fs::remove_file(&gone).unwrap();
+    server.ok(&["save"]);
+    drop(client);
+    server.restart();
+    let mut client = server.attach_as("xterm-ghostty", 240, 40);
+    client.wait_text("SIDE PANEL");
+    client.type_text(&format!("{ALT}g"));
+    let screen = client.wait_text("3 pictures shown in this tab");
+    let (cx, cy) = cell_of(&screen, "c.png").unwrap();
+    let (bx, by) = cell_of(&screen, "b.png").unwrap();
+    assert!(
+        cx == bx && cy < by,
+        "c.png above b.png:\n{}",
+        screen.join("\n")
+    );
+    assert!(
+        cell_of(&screen, "gone.png").is_none(),
+        "{}",
+        screen.join("\n")
+    );
+    assert!(cell_of(&screen, "h Esc M-g keys back to the tab").is_some());
+    // j moves the choice on, paging to keep it in view: a.png, the third.
+    client.type_text("jj");
+    client.wait_text("a.png");
+    // h gives the keys back with the pictures still up, and M-g takes them
+    // again and gives them back in turn.
+    client.type_text("h");
+    client.wait_for("the keys back, the pictures up", |s| {
+        cell_of(s, "keys back to the tab").is_none()
+            && cell_of(s, "3 pictures shown in this tab").is_some()
+    });
+    client.type_text(&format!("{ALT}g"));
+    client.wait_text("h Esc M-g keys back to the tab");
+    client.type_text(&format!("{ALT}g"));
+    client.wait_for("the keys back again", |s| {
+        cell_of(s, "keys back to the tab").is_none()
+            && cell_of(s, "3 pictures shown in this tab").is_some()
+    });
+    assert!(opened(&server).is_empty(), "{:?}", opened(&server));
 }
 
 #[test]
