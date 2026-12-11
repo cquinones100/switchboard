@@ -356,6 +356,8 @@ impl Server {
         }
         let mut closed = false;
         let navigating = self.part::<crate::extras::Extras>().nav.contains(&id);
+        // A key may have moved the focus since the last draw.
+        self.pictures_focus(id);
         loop {
             let Some(c) = self.clients.get_mut(&id) else {
                 return Handed::Took { only_itself: false };
@@ -365,12 +367,12 @@ impl Server {
                 return Handed::Left(parsed);
             };
             // The key after the prefix (or C-w) is the bindings', never the
-            // pictures', which pass the prefix itself on.
+            // pictures' nor a full-size picture's, which pass the prefix
+            // itself on.
             let waiting = c.prefix || navigating;
-            if waiting
-                && matches!(parsed.input, Input::Key(_))
-                && top.overlay.as_any().is::<Pictures>()
-            {
+            let passes_bindings =
+                top.overlay.as_any().is::<Pictures>() || top.overlay.as_any().is::<Picture>();
+            if waiting && matches!(parsed.input, Input::Key(_)) && passes_bindings {
                 // Still held from the pane while a picture is chosen.
                 if !top.overlay.lets_through() {
                     return Handed::Held(parsed);
@@ -421,7 +423,7 @@ impl Server {
                     if took_keys {
                         self.pictures_took_keys(id);
                     }
-                    if self.picture_menu_asked(id) {
+                    if self.picture_menu_asked(id) || self.picture_focus_asked(id) {
                         return Handed::Took { only_itself: false };
                     }
                     return Handed::Took { only_itself };
@@ -442,8 +444,17 @@ impl Server {
                     if now != Some(let_through) {
                         c.dirty = true;
                     }
-                    if now == Some(false) && matches!(parsed.input, Input::Key(_)) {
+                    // A box passing keys on over a picture shown full size
+                    // that has its pane's keys (the restart's steps)
+                    // passes them to the bindings alone, never to the pane
+                    // under the picture, and a paste nowhere.
+                    let held_under = !c.overlays.lets_through()
+                        && c.overlays.find::<Picture>().is_some_and(|p| p.focused);
+                    if (now == Some(false) || held_under) && matches!(parsed.input, Input::Key(_)) {
                         return Handed::Held(parsed);
+                    }
+                    if held_under && matches!(parsed.input, Input::Paste(_)) {
+                        return Handed::Took { only_itself: true };
                     }
                     return Handed::Left(parsed);
                 }
@@ -1049,7 +1060,7 @@ impl Server {
     /// A picture chosen beside the pane takes the keys from the sidebar
     /// and the coordinator, which would otherwise give it up on the next
     /// draw (`looks_before_draw`).
-    fn pictures_took_keys(&mut self, client: ClientId) {
+    pub(super) fn pictures_took_keys(&mut self, client: ClientId) {
         if let Some(session) = self.clients.get(&client).map(|c| c.session.clone())
             && self.sidebar_focused(&session)
         {
@@ -1137,39 +1148,6 @@ impl Server {
             }));
         });
         Reply::ok("")
-    }
-
-    /// Keeps each picture shown full size on its pane's place before a
-    /// client is drawn, and closes one whose pane has gone or isn't on the
-    /// screen any more.
-    pub fn pictures_before_draw(&mut self, id: ClientId) {
-        let Some(c) = self.clients.get(&id) else {
-            return;
-        };
-        let panes: Vec<PaneId> = c
-            .overlays
-            .layers
-            .iter()
-            .filter_map(|l| l.overlay.as_ref().as_any().downcast_ref::<Picture>())
-            .map(|p| p.pane)
-            .collect();
-        if panes.is_empty() {
-            return;
-        }
-        let places: Vec<Option<Rect>> = panes.iter().map(|p| self.pane_rect(id, *p)).collect();
-        if places.iter().any(Option::is_none) {
-            self.close_overlays(id, "picture");
-            return;
-        }
-        let c = self.clients.get_mut(&id).expect("checked above");
-        let shown = c
-            .overlays
-            .layers
-            .iter_mut()
-            .filter_map(|l| l.overlay.as_mut().as_any_mut().downcast_mut::<Picture>());
-        for (p, place) in shown.zip(places) {
-            p.area = place;
-        }
     }
 
     /// Closes a client's overlays whose time is up.

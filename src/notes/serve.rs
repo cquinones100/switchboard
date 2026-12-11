@@ -456,7 +456,13 @@ impl Notes {
         let own_tab = ctx.tab_opt(tab, "@notes").as_deref() == Some("1");
         if let Some(notes) = self.tab_notes_pane(ctx, tab) {
             if own_tab {
+                // Never under a picture shown full size that has the
+                // pane's keys, which keeps every key from the app.
+                let picture_has_keys = client
+                    .and_then(|c| ctx.clients().get(&c))
+                    .is_some_and(|c| c.overlays.picture_has_keys(notes));
                 if here == notes
+                    && !picture_has_keys
                     && let Some(slot) = ctx.pane_mut(notes)
                     && let Some(key) = crate::mux::input::Key::parse("M-e")
                 {

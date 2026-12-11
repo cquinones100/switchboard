@@ -169,6 +169,18 @@ impl Stack {
         self.layers.len()
     }
 
+    /// Whether a picture shown full size over `pane` has its keys, which
+    /// keeps the keys a pane's program would take for itself (the
+    /// diff's and Notes' M-arrows and C-w) the workspace's.
+    pub fn picture_has_keys(&self, pane: crate::mux::PaneId) -> bool {
+        self.layers.iter().any(|l| {
+            l.overlay
+                .as_any()
+                .downcast_ref::<picture::Picture>()
+                .is_some_and(|p| p.pane == pane && p.focused)
+        })
+    }
+
     /// The kinds of the overlays up, bottom first.
     pub fn kinds(&self) -> Vec<&'static str> {
         self.layers.iter().map(|l| l.overlay.kind()).collect()
