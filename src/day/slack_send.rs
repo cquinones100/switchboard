@@ -52,6 +52,15 @@ pub enum Named {
     Either(String),
 }
 
+/// Whether `where_` is a name, which only your token can look up; an ID or
+/// a link is sent to as it is.
+pub fn needs_lookup(where_: &str) -> bool {
+    matches!(
+        named(where_),
+        Ok(Named::Channel(_) | Named::Person(_) | Named::Either(_))
+    )
+}
+
 /// Whether `text` is shaped as a Slack ID.
 fn is_id(text: &str) -> bool {
     text.len() >= 8 && super::slack::is_channel(text)
@@ -139,6 +148,7 @@ pub async fn resolve(client: Option<&Client>, where_: &str) -> Result<Target, St
             "Can't look up {what} without your Slack sign-in ({SETUP}): name it by its ID or a message's link."
         )
     };
+    let couldnt = |what: &str, why: &str| format!("Couldn't look up {what} in Slack: {why}.");
     match named {
         Named::Link {
             channel,
@@ -152,31 +162,44 @@ pub async fn resolve(client: Option<&Client>, where_: &str) -> Result<Target, St
             let place = channel_place(client, &channel).await?;
             Ok(target(channel, None, place, None))
         }
+        // Your DM opened through the token; without one, or when it can't
+        // open it, the member's ID itself, which Slack takes for your DM
+        // with them, so a token that fails never stops the send.
         Named::Member(user) => match client {
-            Some(c) => dm_with(c, &user).await,
-            // The connector's draft takes a member's ID for your DM with
-            // them.
+            Some(c) => Ok(dm_with(c, &user)
+                .await
+                .unwrap_or_else(|_| target(user.clone(), None, user, None))),
             None => Ok(target(user.clone(), None, user, None)),
         },
         Named::Channel(name) => {
             let c = client.ok_or_else(|| needs(&format!("#{name}")))?;
             channel_named(c, &name)
-                .await?
+                .await
+                .map_err(|e| couldnt(&format!("#{name}"), &e))?
                 .ok_or_else(|| format!("Slack has no channel named #{name} that you can see."))
         }
         Named::Person(name) => {
             let c = client.ok_or_else(|| needs(&format!("@{name}")))?;
-            match person_named(c, &name).await? {
+            match person_named(c, &name)
+                .await
+                .map_err(|e| couldnt(&format!("@{name}"), &e))?
+            {
                 Some(user) => dm_with(c, &user).await,
                 None => Err(format!("Slack has no one named @{name} that you can see.")),
             }
         }
         Named::Either(name) => {
             let c = client.ok_or_else(|| needs(&name))?;
-            if let Some(found) = channel_named(c, &name).await? {
+            let found = channel_named(c, &name)
+                .await
+                .map_err(|e| couldnt(&name, &e))?;
+            if let Some(found) = found {
                 return Ok(found);
             }
-            match person_named(c, &name).await? {
+            match person_named(c, &name)
+                .await
+                .map_err(|e| couldnt(&name, &e))?
+            {
                 Some(user) => dm_with(c, &user).await,
                 None => Err(format!(
                     "Slack has no channel or person named {name} that you can see."
@@ -187,12 +210,15 @@ pub async fn resolve(client: Option<&Client>, where_: &str) -> Result<Target, St
 }
 
 /// A conversation as it is named to you: `#name` for a channel whose name
-/// the token reads, else its ID.
+/// the token reads, else its ID, a token that fails never stopping the
+/// send.
 async fn channel_place(client: Option<&Client>, channel: &str) -> Result<String, String> {
     let Some(c) = client.filter(|_| !channel.starts_with('D')) else {
         return Ok(channel.to_string());
     };
-    let name = super::slack_api::conversation(c, channel, SOURCE).await?;
+    let Ok(name) = super::slack_api::conversation(c, channel, SOURCE).await else {
+        return Ok(channel.to_string());
+    };
     Ok(if name == channel || name.starts_with("mpdm-") {
         name
     } else {
@@ -216,7 +242,9 @@ async fn dm_with(client: &Client, user: &str) -> Result<Target, String> {
         .filter(|c| is_id(c))
         .ok_or_else(|| format!("Slack opened no DM with {user}."))?
         .to_string();
-    let name = super::slack_api::person(client, user, SOURCE).await?.0;
+    let name = super::slack_api::person(client, user, SOURCE)
+        .await
+        .map_or_else(|_| user.to_string(), |p| p.0);
     Ok(target(channel, None, name, None))
 }
 
@@ -408,7 +436,7 @@ mod tests {
     #[test]
     fn a_channel_a_person_and_a_link_resolve_through_the_token_and_an_unknown_name_fails() {
         use crate::fake_http::{Fake, Reply as Answer, Service};
-        let fake = Fake::start(
+        let mut fake = Fake::start(
             Service::Slack {
                 token: "xoxp-test".into(),
             },
@@ -466,6 +494,25 @@ mod tests {
         let thread = r("https://acme.slack.com/archives/C0000WEB1/p1700000500000600").unwrap();
         assert_eq!(thread.reply.place, "#web-app");
         assert_eq!(thread.reply.thread.as_deref(), Some("1700000500.000600"));
+
+        // A token Slack refuses: an ID or a link is still sent to, named by
+        // its ID; a name says why it couldn't be looked up.
+        fake.expect_refusals();
+        let refused = Client::new(format!("{}/api/", fake.url), "xoxp-revoked".into());
+        let r2 = |w: &str| crate::util::block_on(resolve(Some(&refused), w));
+        let link = r2("https://acme.slack.com/archives/C0000NEW1/p1700000500000600").unwrap();
+        assert_eq!(link.reply.place, "C0000NEW1");
+        let member = r2("U00000ADA").unwrap().reply;
+        assert_eq!(
+            (member.channel.as_str(), member.place.as_str()),
+            ("U00000ADA", "U00000ADA")
+        );
+        let why = r2("#web-app").unwrap_err();
+        assert!(
+            why.starts_with("Couldn't look up #web-app in Slack: "),
+            "{why}"
+        );
+        assert!(needs_lookup("#web-app") && !needs_lookup("U00000ADA"));
 
         let why = r("Ada B").unwrap_err();
         assert!(why.contains("@ada2") && why.contains("@ada3"), "{why}");

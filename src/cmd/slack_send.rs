@@ -110,7 +110,12 @@ async fn send(
     if text.trim().is_empty() {
         return Err(format!("{} holds nothing to send.", args.file.display()));
     }
-    let client = token.as_ref().and_then(|t| t.as_ref().ok());
+    // A draft to an ID or a link touches no token; a name needs it to be
+    // looked up.
+    let client = token
+        .as_ref()
+        .and_then(|t| t.as_ref().ok())
+        .filter(|_| !args.draft || slack_send::needs_lookup(&args.to));
     let to = slack_send::resolve(client, &args.to).await?;
     let reply = to.reply;
     let token = if args.draft { None } else { token };
