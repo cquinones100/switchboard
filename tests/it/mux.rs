@@ -508,9 +508,13 @@ fn a_tab_named_as_it_opens_gives_its_name_up_with_its_tab_name() {
     client.wait_for("the tab named after its directory", |_| {
         named(&server.list()) == ("plainly".into(), "plainly".into())
     });
+    server.ok(&["set", "-t", &tab, "@tab_name", "wt 8"]);
     server.ok(&["rename-tab", "-t", &tab, "fixed"]);
-    server.ok(&["set", "-u", "-t", &tab, "@tab_name"]);
     assert_eq!(named(&server.list()).0, "fixed");
+    server.ok(&["set", "-u", "-t", &tab, "@tab_name"]);
+    assert_eq!(named(&server.list()).0, "fixed", "rename-tab's name stays");
+    server.ok(&["rename-tab", "-t", &tab, ""]);
+    assert_eq!(named(&server.list()).0, "plainly");
 }
 
 #[test]
