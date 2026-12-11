@@ -47,6 +47,8 @@
 //! - `ready`: whether the PR can merge (pr-ready.sh), which the PR view
 //!   says, and its failing checks.
 //! - `serve`: the server's side: the keys, the boxes, the panes beside.
+//! - `file_beside`: `view --beside <file>`, a file's view Claude opens
+//!   beside its pane, and how a file's view follows the file on disk.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -54,6 +56,7 @@ use std::process::ExitCode;
 pub mod again;
 pub mod board;
 pub mod conversation;
+pub mod file_beside;
 pub mod follow;
 pub mod given;
 pub mod image;
@@ -473,7 +476,9 @@ fn dir_arg(arg: Option<&String>) -> PathBuf {
     }
 }
 
-/// `switchboard view <file.md>`: a Markdown file, paged; `view --log
+/// `switchboard view <file.md>`: a Markdown file, paged, read again as it
+/// changes on disk; `view --beside <file.md>`, the same opened beside the
+/// pane it runs in (`file_beside`); `view --log
 /// <file>`, a CI job's log kept by the CI view, paged from its end, as
 /// mission control's "Read the failing log" showed it with `less +G`, or
 /// `view --log +<line> <file>` from that line (its failing step's first);
@@ -516,20 +521,50 @@ pub fn view_main(args: Vec<String>) -> ExitCode {
         };
         return pager::run(content, None, None);
     }
+    if let [flag, file] = args.as_slice()
+        && flag == "--beside"
+    {
+        return view_beside(file);
+    }
     let [file] = args.as_slice() else {
         eprintln!(
-            "Usage: switchboard view <file.md> | --log [+<line>] <file> | --log [+<line>] --repo <owner/name> --job <id> | +<line> <file>"
+            "Usage: switchboard view <file.md> | --beside <file.md> | --log [+<line>] <file> | --log [+<line>] --repo <owner/name> --job <id> | +<line> <file>"
         );
         return ExitCode::from(2);
     };
+    let markdown = |text| pager::Content::Markdown {
+        text,
+        place: "the file in a Mermaid viewer".into(),
+    };
     let content = match std::fs::read_to_string(file) {
-        Ok(text) => pager::Content::Markdown {
-            text,
-            place: "the file in a Mermaid viewer".into(),
-        },
+        Ok(text) => markdown(text),
         Err(e) => pager::Content::Failed(format!("Couldn't read {file}: {e:#}")),
     };
-    pager::run_local(content)
+    let changes = file_beside::follow_file(std::path::Path::new(file), markdown);
+    pager::run_local_with(content, changes)
+}
+
+/// `view --beside <file>`: the file's view in the side panel beside this
+/// pane, asked of the workspace (`file_beside`).
+fn view_beside(file: &str) -> ExitCode {
+    if !crate::mux::socket::in_pane() {
+        eprintln!("switchboard view: --beside runs in a Switchboard pane, beside which it opens");
+        return ExitCode::FAILURE;
+    }
+    match crate::mux::socket::ask(&["view-beside", file]) {
+        Ok((0, out, _)) => {
+            print!("{out}");
+            ExitCode::SUCCESS
+        }
+        Ok((_, _, err)) => {
+            eprint!("{err}");
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            eprintln!("switchboard view: couldn't ask the workspace: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `view --log [+<line>] --repo <owner/name> --job <id>`: a CI job's log

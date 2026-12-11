@@ -65,6 +65,7 @@ mod update_main;
 mod upgrade;
 mod usage;
 mod view_again;
+mod view_beside;
 mod views;
 mod wait_ci;
 mod wait_deploy;

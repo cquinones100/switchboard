@@ -142,6 +142,7 @@ pub const NAMES: &[&str] = &[
     "picture",
     "look",
     "behavior-map-show",
+    "view-beside",
     "seen",
     "prompt",
     "answer",
@@ -257,6 +258,10 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "behavior-map-show",
         "behavior-map-show [dir]: the behavior map of the task in dir (the caller's folder when none) opened in the side panel beside the caller's pane, the keys left where they were; refused where there is no room or Settings' behavior_map is off (switchboard behavior-map show)",
+    ),
+    (
+        "view-beside",
+        "view-beside <file>: the Markdown view of file opened in the side panel beside the caller's pane, the keys left where they were, following the file as it changes; left as it is when it shows that file already, read in its place when it shows another file, and otherwise refused where the side panel isn't empty (switchboard view --beside)",
     ),
     (
         "seen",
@@ -621,6 +626,7 @@ impl Server {
             "picture" => Ok(self.cmd_picture(rest, caller)),
             "look" => Ok(self.cmd_look(rest, cwd, caller)),
             "behavior-map-show" => Ok(self.cmd_behavior_map(rest, cwd, caller)),
+            "view-beside" => Ok(self.cmd_view_beside(rest, cwd, caller)),
             "seen" => Args::parse(rest, "ts").and_then(|a| {
                 let tab = self.tab_from(&a, caller)?;
                 self.mark_seen(tab);
