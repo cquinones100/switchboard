@@ -24,6 +24,7 @@ enum Button {
 }
 
 pub struct Confirm {
+    kind: &'static str,
     text: String,
     list: Vec<String>,
     /// What Enter takes now.
@@ -44,6 +45,7 @@ pub struct Confirm {
 impl Confirm {
     pub fn new(text: impl Into<String>) -> Confirm {
         Confirm {
+            kind: "confirm",
             text: text.into(),
             list: Vec::new(),
             chosen: Button::Yes,
@@ -56,10 +58,23 @@ impl Confirm {
         }
     }
 
+    /// What kind of box it is (`Overlay::kind`), for a question its
+    /// program tells apart from the rest.
+    pub fn named(mut self, kind: &'static str) -> Confirm {
+        self.kind = kind;
+        self
+    }
+
     /// What it would act on, a line each, under the question.
     pub fn list(mut self, items: Vec<String>) -> Confirm {
         self.list = items;
         self
+    }
+
+    /// Whether it is as it opened: Yes chosen and Tab not pressed, so a box
+    /// put in its place loses no choice made in it.
+    pub fn untouched(&self) -> bool {
+        matches!(self.chosen, Button::Yes) && !self.tabbed
     }
 
     pub fn text(&self) -> &str {
@@ -92,7 +107,7 @@ impl Overlay for Confirm {
     }
 
     fn kind(&self) -> &'static str {
-        "confirm"
+        self.kind
     }
 
     fn stands_out(&self) -> Option<ratatui::layout::Rect> {

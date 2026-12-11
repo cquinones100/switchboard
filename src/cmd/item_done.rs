@@ -185,36 +185,19 @@ fn merged_on_github(main: &Path, branch: &str, commit: &str) -> Result<bool, Str
         .and_then(|url| github::parse_remote(url.trim()))
         .ok_or("the clone's remote isn't a GitHub repository")?;
     let repo = issues::wait_for(github::repo_of(main)).map_err(|e| format!("{e:#}"))?;
-    let head = encode(&format!("{}:{branch}", pushed_to.owner));
-    let pulls = issues::wait_for(github::rest(
-        "GET",
-        &format!("/repos/{repo}/pulls?state=closed&head={head}&per_page=100"),
+    issues::wait_for(github::merged_pr_with_head(
+        &repo,
+        &pushed_to.owner,
+        branch,
+        commit,
         None,
         "item-done",
     ))
-    .map_err(|e| format!("{e:#}"))?;
-    Ok(pulls
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|pr| pr["merged_at"].is_string() && pr["head"]["sha"].as_str() == Some(commit)))
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// What asks GitHub for a merged PR's head, `merged_on_github` but in tests.
 type Merged<'a> = &'a dyn Fn(&Path, &str, &str) -> Result<bool, String>;
-
-/// A query parameter's value, percent-encoded as `encodeURIComponent` does.
-fn encode(text: &str) -> String {
-    text.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
-}
 
 /// The steps, as the module's opening says; the lines to print.
 fn run(given: &Given, notes: &Path, close: Close, merged: Merged) -> Result<Vec<String>, String> {

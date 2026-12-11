@@ -87,7 +87,14 @@
     "key": "sweep_landed_worktrees",
     "category": "Sessions",
     "label": "Remove landed worktrees",
-    "description": "Removes a worktree under a repository's .claude/worktrees once everything on its branch is on the default branch, nothing in it is uncommitted, nothing git ignores in it is of its own (tool output and caches, links and copies of the main clone's files go with it), no tab has it open and git hasn't changed its index or HEAD for an hour (a commit, a checkout, a staged file; a read such as git log doesn't count): when a tab in it closes, and hourly for each repository a tab has been in, after fetching the default branch. Its branch is kept, and a message names what went. Off, worktrees stay until you remove them, as Reopen's menu still does",
+    "description": "Removes a worktree under a repository's .claude/worktrees once everything on its branch is on the default branch (or, while GitHub is on, its branch's PR merged into the default branch with the worktree's HEAD as its head, as after a squash merge), nothing in it is uncommitted, nothing git ignores in it is of its own (tool output and caches, links and copies of the main clone's files go with it), no tab has it open and git hasn't changed its index or HEAD for an hour (a commit, a checkout, a staged file; a read such as git log doesn't count): when a tab in it closes, and hourly for each repository a tab has been in, after fetching the default branch. Its branch is kept, and a message names what went. Off, worktrees stay until you remove them, as Reopen's menu still does, and the offer to remove one as its tab closes follows its own setting",
+    "default": true
+  },
+  {
+    "key": "close_tab_offers_worktree_removal",
+    "category": "Sessions",
+    "label": "Offer to remove a worktree when its tab closes",
+    "description": "When a tab closes whose panes are all in one worktree under a repository's .claude/worktrees whose commits haven't landed, and no other tab is in it, its close question offers Close and remove the worktree beside Close the tab, saying what removing it would lose (uncommitted, untracked and ignored files of its own, and the commits on no remote its kept branch still holds). Its branch is kept. Off, closing a tab asks as before; with Ask before closing a pane off, M-w closes a tab at once with no offer",
     "default": true
   },
   {

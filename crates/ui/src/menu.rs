@@ -292,9 +292,16 @@ pub struct Menu {
     headings: Vec<(usize, String)>,
     /// Its options' keys come before the keys that move and close it.
     keys_first: bool,
+    /// Any key but ↑↓, Tab, Enter, Esc and `y` (its first option, as a
+    /// [Y/n] question's yes) dismisses it, as that question takes any other
+    /// key as no.
+    strict: bool,
     body: String,
     /// A heading and text under the options and what the chosen one is.
     foot: Option<(String, String)>,
+    /// Lines under the options, each a dim label and its text (board 222's
+    /// programs, worktree and what would be lost).
+    under: Vec<(String, String)>,
     options: Vec<MenuOption>,
     /// The search `/` opens, and the options it shows, by their index.
     filter: Filter,
@@ -325,8 +332,10 @@ impl Menu {
             title: title.into(),
             headings: Vec::new(),
             keys_first: false,
+            strict: false,
             body: String::new(),
             foot: None,
+            under: Vec::new(),
             shown: (0..options.len()).collect(),
             options,
             filter: Filter::default(),
@@ -362,6 +371,14 @@ impl Menu {
         self
     }
 
+    /// Takes the place of a [Y/n] question: `y` takes its first option, as
+    /// the question's yes, and any key but ↑↓, Tab, Enter and Esc
+    /// dismisses it, so a key meant as no is never an option.
+    pub fn strict(mut self) -> Menu {
+        self.strict = true;
+        self
+    }
+
     /// What kind of box it is (`Overlay::kind`), for a menu its program
     /// tells apart from the rest.
     pub fn named(mut self, kind: &'static str) -> Menu {
@@ -394,8 +411,15 @@ impl Menu {
         self
     }
 
+    /// Lines under the options, each a dim label (empty for none) and its
+    /// text, whatever option is chosen.
+    pub fn under(mut self, lines: Vec<(String, String)>) -> Menu {
+        self.under = lines;
+        self
+    }
+
     /// The lines under the options: the chosen option's `about`, then the
-    /// foot, `inner` wide, as many as the tallest option's take, so the
+    /// `under` lines, then the foot, `inner` wide, as many as the tallest option's take, so the
     /// box keeps its size as the cursor moves.
     fn below(&self, inner: usize, look: &Look) -> Vec<BoxLine> {
         let about_of = |o: &MenuOption| -> Vec<BoxLine> {
@@ -432,6 +456,23 @@ impl Menu {
             .map(|i| about_of(&self.options[*i]))
             .unwrap_or_default();
         lines.resize_with(tallest, BoxLine::blank);
+        if !self.under.is_empty() {
+            lines.push(BoxLine::blank());
+        }
+        for (label, text) in &self.under {
+            let room = inner.saturating_sub(draw::width(label) + 2).max(10);
+            for (n, part) in draw::wrap(text, room).into_iter().enumerate() {
+                let left = if n == 0 {
+                    label.clone()
+                } else {
+                    " ".repeat(draw::width(label))
+                };
+                lines.push(BoxLine::spans(vec![
+                    ratatui::text::Span::styled(format!(" {left}"), look.dim()),
+                    ratatui::text::Span::styled(part, look.text()),
+                ]));
+            }
+        }
         if let Some((heading, text)) = &self.foot {
             lines.push(BoxLine::blank());
             lines.push(BoxLine::text(format!(" {heading}"), look.bold_bright()));
@@ -817,6 +858,24 @@ impl Overlay for Menu {
         if self.options.is_empty() {
             return Step::Close(Outcome::Dismissed);
         }
+        let answers_or_moves = key.mods == Mods::NONE
+            && matches!(
+                key.code,
+                KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Tab
+                    | KeyCode::BackTab
+                    | KeyCode::Enter
+                    | KeyCode::Esc
+            );
+        let yes = (key.mods == Mods::NONE || key.mods == Mods::SHIFT)
+            && matches!(key.code, KeyCode::Char('y' | 'Y'));
+        if self.strict && yes {
+            return Step::Close(Outcome::Chose(0));
+        }
+        if self.strict && !answers_or_moves {
+            return Step::Close(Outcome::Dismissed);
+        }
         match self.filter.key(key) {
             Filtered::Changed | Filtered::Closed => {
                 self.refilter();
@@ -973,6 +1032,40 @@ mod tests {
                 MenuOption::new("Leave it"),
             ],
         )
+    }
+
+    #[test]
+    fn a_strict_menu_takes_any_other_key_as_dismissing_it() {
+        let look = Look::default();
+        let mut menu = Menu::new(
+            "Close?",
+            vec![MenuOption::new("Close"), MenuOption::new("Cancel")],
+        )
+        .strict();
+        for code in [
+            KeyCode::Char(' '),
+            KeyCode::Char('1'),
+            KeyCode::Char('n'),
+            KeyCode::Char('j'),
+            KeyCode::Char('G'),
+        ] {
+            assert!(matches!(
+                menu.key(Key::new(code, Mods::NONE), &look),
+                Step::Close(Outcome::Dismissed)
+            ));
+        }
+        assert!(matches!(
+            menu.key(Key::new(KeyCode::Char('y'), Mods::NONE), &look),
+            Step::Close(Outcome::Chose(0))
+        ));
+        assert!(matches!(
+            menu.key(Key::new(KeyCode::Down, Mods::NONE), &look),
+            Step::Redraw
+        ));
+        assert!(matches!(
+            menu.key(Key::new(KeyCode::Enter, Mods::NONE), &look),
+            Step::Close(Outcome::Chose(1))
+        ));
     }
 
     #[test]

@@ -256,6 +256,15 @@ impl Ctx for Server {
         &self.tabs
     }
 
+    fn ask_close_offered(
+        &mut self,
+        client: ClientId,
+        tab: TabId,
+        asked: crate::ui::close_offer::Asked,
+    ) {
+        self.open_close_question(client, tab, asked);
+    }
+
     fn mission_worktrees_removed(&mut self) {
         self.part_mut::<MissionState>()
             .revived
