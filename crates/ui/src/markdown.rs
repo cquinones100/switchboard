@@ -29,7 +29,11 @@
 //! `Markdown::layout_with` lays each one that is ready out as rows of the
 //! kitty graphics protocol's placeholder cells (`Line::picture`), sized to
 //! fit the width and the pane's height. Until then, and anywhere else, each
-//! is drawn as text, as above.
+//! is drawn as text, as above. A diagram that couldn't be drawn as a picture
+//! (`Images::failed`) keeps its text with one dim line under it saying why
+//! ("Not drawn: …"), so a source Mermaid refuses doesn't look like a fault
+//! of the view; nothing is said while it is still being drawn, nor where the
+//! view draws no pictures, where the text is how a diagram is shown.
 //!
 //! HTML in the Markdown, as PR templates leave it, is read for what it
 //! says: comments dropped, `<br>` a line break, `<img>` an image's line,
@@ -464,12 +468,14 @@ pub fn photo_key(who: &crate::who::Who) -> String {
 /// The pictures ready to be drawn, for `Markdown::layout_with`: each by its
 /// key (`Wanted::key`), with its image's id and its size in pixels; the
 /// terminal's cell in pixels; and the most rows one may take, the pane's
-/// height, so a picture shows whole.
+/// height, so a picture shows whole. And each diagram that couldn't be
+/// drawn, by its key, with why, which the layout says under its text.
 #[derive(Clone, Debug, Default)]
 pub struct Images {
     pub cell: (u32, u32),
     pub rows: usize,
     pub ready: HashMap<String, (u32, (u32, u32))>,
+    pub failed: HashMap<String, String>,
 }
 
 /// An image placed by a layout: its key, its id and its size in cells.
@@ -1706,38 +1712,26 @@ impl Out<'_> {
                     line.anchor = (self.block, usize::MAX - rows + 1 + i, 1);
                 }
             }
-            Block::Mermaid(source) => match mermaid::draw(source, width) {
-                Some(drawing) => {
-                    self.block += 1;
-                    for (i, line) in drawing.split('\n').enumerate() {
-                        let prefix = if i == 0 { first } else { rest };
-                        self.push(
-                            prefix,
-                            vec![Span::new(line, Style::fg(TEXT))],
-                            (self.block, i, 1),
-                        );
-                    }
-                }
-                None => {
-                    let note = format!(
-                        "A Mermaid diagram that can't be drawn as text; {} shows it:",
-                        self.place
-                    );
+            Block::Mermaid(source) => {
+                let before = self.lines.len();
+                self.mermaid_text(source, first, rest, width);
+                let why = self
+                    .images
+                    .and_then(|i| i.failed.get(&Wanted::Diagram(source.clone()).key()));
+                if let Some(why) = why {
+                    // In the text's last block, past its lines, so the
+                    // blocks after it keep their anchors.
+                    let at = self.lines.len() - before;
                     let style = Style {
-                        italic: true,
+                        dim: true,
                         ..Style::fg(TEXT)
                     };
-                    self.text(
-                        &[Run::Text(Span::new(note, style))],
-                        first,
-                        rest,
-                        width,
-                        None,
-                    );
-                    self.blank(rest);
-                    self.block(&Block::Code(source.clone()), rest, rest, width);
+                    let note = format!("Not drawn: {}", why.trim_end_matches('.'));
+                    for (spans, _) in wrap(&[Run::Text(Span::new(note, style))], width) {
+                        self.push(rest, spans, (self.block, at, 1));
+                    }
                 }
-            },
+            }
             Block::Table { aligns, rows } => self.table(aligns, rows, first, rest, width),
             Block::Rule => {
                 self.block += 1;
@@ -1746,6 +1740,43 @@ impl Out<'_> {
                     vec![Span::new("─".repeat(width.max(1)), Style::fg(RULE))],
                     (self.block, 0, 1),
                 );
+            }
+        }
+    }
+
+    /// A Mermaid diagram as text: drawn as boxes where it can be, else its
+    /// source under a line saying where it is shown properly.
+    fn mermaid_text(&mut self, source: &str, first: &[Span], rest: &[Span], width: usize) {
+        match mermaid::draw(source, width) {
+            Some(drawing) => {
+                self.block += 1;
+                for (i, line) in drawing.split('\n').enumerate() {
+                    let prefix = if i == 0 { first } else { rest };
+                    self.push(
+                        prefix,
+                        vec![Span::new(line, Style::fg(TEXT))],
+                        (self.block, i, 1),
+                    );
+                }
+            }
+            None => {
+                let note = format!(
+                    "A Mermaid diagram that can't be drawn as text; {} shows it:",
+                    self.place
+                );
+                let style = Style {
+                    italic: true,
+                    ..Style::fg(TEXT)
+                };
+                self.text(
+                    &[Run::Text(Span::new(note, style))],
+                    first,
+                    rest,
+                    width,
+                    None,
+                );
+                self.blank(rest);
+                self.block(&Block::Code(source.to_string()), rest, rest, width);
             }
         }
     }
@@ -2033,6 +2064,7 @@ mod tests {
                 .iter()
                 .map(|(k, id, px)| (k.to_string(), (*id, *px)))
                 .collect(),
+            failed: HashMap::new(),
         }
     }
 
@@ -2130,6 +2162,52 @@ mod tests {
             doc.lines
                 .iter()
                 .any(|l| l.picture.is_some_and(|p| p.id == doc.placed[0].id))
+        );
+    }
+
+    #[test]
+    fn a_diagram_that_couldnt_be_drawn_keeps_its_text_and_says_why() {
+        let source = "sequenceDiagram\n  Bench->>Notes: draw; time it";
+        let md = Markdown::parse(&format!("```mermaid\n{source}\n```\n\nAfter"), "");
+        let why = "Parse error on line 2: Bench->>Notes: draw; time it";
+        let not_drawn = format!("Not drawn: {why}");
+        // Still being drawn: its text alone.
+        let waiting = md.layout_with(80, Some(&ready(&[])));
+        assert!(lines(&waiting).iter().any(|l| l.contains("Bench")));
+        assert!(!lines(&waiting).iter().any(|l| l.contains("Not drawn")));
+        // Failed: the same text, then one dim line saying why.
+        let mut images = ready(&[]);
+        images
+            .failed
+            .insert(Wanted::Diagram(source.into()).key(), why.into());
+        let failed = md.layout_with(80, Some(&images));
+        let shown = lines(&failed);
+        let at = shown.iter().position(|l| l.trim() == not_drawn).unwrap();
+        assert_eq!(shown[..at], lines(&waiting)[..at], "its text as it was");
+        assert!(
+            failed.lines[at]
+                .spans
+                .iter()
+                .filter(|s| !s.text.trim().is_empty())
+                .all(|s| s.style.dim),
+            "{:?}",
+            failed.lines[at].spans
+        );
+        assert!(failed.placed.is_empty());
+        // The text after it keeps its place.
+        let after = |d: &Doc| {
+            d.lines
+                .iter()
+                .find(|l| l.plain().trim() == "After")
+                .unwrap()
+                .anchor
+        };
+        assert_eq!(after(&failed), after(&waiting));
+        // Where the view draws no pictures, nothing is said.
+        assert!(
+            !lines(&md.layout_with(80, None))
+                .iter()
+                .any(|l| l.contains("Not drawn"))
         );
     }
 

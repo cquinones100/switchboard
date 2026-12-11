@@ -20,7 +20,9 @@
 //! view opened again shows them at once, the cache held to its limit as a
 //! view starts. Until one is had, and for one that
 //! can't be (a picture that isn't one, an SVG, a diagram Mermaid refuses),
-//! the text stays. Mission control's boards draw the diagrams of the
+//! the text stays, and a diagram that couldn't be drawn says why on one
+//! dim line under it, from the error kept by its key (`Pictures::got`).
+//! Mission control's boards draw the diagrams of the
 //! description beside them the same way, on the server (`draw_diagrams`,
 //! src/mission/diagrams.rs).
 //!
@@ -54,6 +56,8 @@ use crate::{net, photos, settings, util};
 
 /// What a photo's key starts with (`markdown::photo_key`).
 const PHOTO: &str = "photo:";
+/// What a diagram's key starts with (`Wanted::key`).
+const DIAGRAM: &str = "mermaid:";
 
 /// What asked, for the request audit.
 const SOURCE: &str = "Markdown view: pictures";
@@ -441,6 +445,9 @@ pub struct Pictures {
     /// Each photo that failed to load and when, asked for again once
     /// `PHOTO_RETRY` has passed, while the view stays open.
     failed: HashMap<String, Instant>,
+    /// Why each diagram that couldn't be drawn wasn't, by its key, said
+    /// under its text; never asked for again while the view is open.
+    not_drawn: HashMap<String, String>,
     sent: ImageCache,
     tx: Sender<Got>,
     /// Whether pictures are fetched: not for a file of yours or a note,
@@ -487,6 +494,7 @@ impl Pictures {
             held: Held::default(),
             asked: HashSet::new(),
             failed: HashMap::new(),
+            not_drawn: HashMap::new(),
             sent: ImageCache::default(),
             tx,
             fetch,
@@ -558,12 +566,17 @@ impl Pictures {
 
     /// A picture had: kept to draw, its bytes reserved already, or, when it
     /// couldn't be had or was past `HELD`, its text left in its place, a
-    /// photo's asked for again after `PHOTO_RETRY` (`retry_failed`).
-    /// Whether the layout changes.
+    /// photo's asked for again after `PHOTO_RETRY` (`retry_failed`), a
+    /// diagram's error kept to say under its text. Whether the layout
+    /// changes.
     pub fn got(&mut self, (key, got): Got) -> bool {
         match got {
             Ok(img) => {
                 self.images.insert(key, Arc::new(img));
+                true
+            }
+            Err(why) if key.starts_with(DIAGRAM) => {
+                self.not_drawn.insert(key, why);
                 true
             }
             Err(_) => {
@@ -606,6 +619,7 @@ impl Pictures {
                     )
                 })
                 .collect(),
+            failed: self.not_drawn.clone(),
         }
     }
 
@@ -721,6 +735,7 @@ mod tests {
             held: Held::default(),
             asked: HashSet::new(),
             failed: HashMap::new(),
+            not_drawn: HashMap::new(),
             sent: ImageCache::default(),
             tx: std::sync::mpsc::channel().0,
             fetch: false,
@@ -748,6 +763,23 @@ mod tests {
         assert!(p.asked.contains(&picture));
         assert!(p.failed.is_empty());
         assert!(!p.retry_failed(failed_at + PHOTO_RETRY * 2));
+    }
+
+    #[test]
+    fn a_diagram_that_couldnt_be_drawn_keeps_why_by_its_key() {
+        let mut p = bare();
+        let key = Wanted::Diagram("sequenceDiagram\n  A->>B: a; b".into()).key();
+        assert!(key.starts_with(DIAGRAM));
+        p.asked.insert(key.clone());
+        let why = "Parse error on line 2: A->>B: a; b";
+        assert!(
+            p.got((key.clone(), Err(why.into()))),
+            "its line is laid out"
+        );
+        assert_eq!(p.layout(24).failed[&key], why);
+        assert!(p.failed.is_empty(), "never asked for again");
+        assert!(!p.retry_failed(Instant::now() + PHOTO_RETRY * 2));
+        assert!(p.asked.contains(&key));
     }
 
     #[test]

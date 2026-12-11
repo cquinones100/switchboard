@@ -599,7 +599,7 @@ impl Server {
                 let _ = tx.send(Event::to::<MissionState>(MissionEvent::Diagram {
                     source: source.to_string(),
                     light,
-                    image: drawn.ok().map(|img| super::diagrams::fitted(img, width)),
+                    image: drawn.map(|img| super::diagrams::fitted(img, width)),
                 }));
             });
         });
@@ -914,6 +914,10 @@ impl Server {
                 .part::<MissionState>()
                 .diagrams
                 .ready(crate::status::theme::light()),
+            not_drawn: self
+                .part::<MissionState>()
+                .diagrams
+                .not_drawn(crate::status::theme::light()),
             notice_counts: Self::notice_history_on().then(|| {
                 super::history::counts(
                     &self.part::<Notices>().history.newest_first(),

@@ -2633,6 +2633,7 @@ mod tests {
             cell: (10, 20),
             rows: pager.body(),
             ready,
+            failed: Default::default(),
         };
         pager.doc = md.layout_with(cols, Some(&images));
         pager.cursor = pager.snap(0);
