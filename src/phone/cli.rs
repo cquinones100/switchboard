@@ -323,9 +323,12 @@ fn preview(args: &[String]) -> ExitCode {
             dir.display()
         );
         if open {
-            println!("{}", crate::links::opening_words(&url));
+            println!(
+                "{}",
+                crate::links::opening_words(&url, &crate::links::Via::Link)
+            );
             tokio::task::spawn_blocking(move || {
-                if let Err(e) = crate::links::open_url_watched(&url) {
+                if let Err(e) = crate::links::open_url_watched(&url, &crate::links::Via::Link) {
                     eprintln!("switchboard phone preview: couldn't open it: {e:#}");
                 }
             });

@@ -2344,7 +2344,7 @@ fn run_with(
             // it is going, when there is one.
             Act::OpenAndQuit(url) => {
                 if crate::mux::socket::in_pane() {
-                    let words = crate::links::opening_words(&url);
+                    let words = crate::links::opening_words(&url, &crate::links::Via::Link);
                     let _ = crate::mux::socket::ask(&["say", "--", &words]);
                 }
                 let _ = crate::links::open_url(&url);
@@ -2352,7 +2352,7 @@ fn run_with(
             }
             // Drawn again too, since the click that asked moved the cursor.
             Act::Open(url) => {
-                let words = crate::links::opening_words(&url);
+                let words = crate::links::opening_words(&url, &crate::links::Via::Link);
                 pager.note = Some(words.clone());
                 draw(&mut pager);
                 // Handed over before the next key, so quitting at once

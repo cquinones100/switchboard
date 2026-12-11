@@ -205,7 +205,7 @@ impl MissionView for CalendarView {
             } else {
                 "Join its call"
             };
-            out.push(choice('o', label, Do::Open(join.clone())));
+            out.push(choice('o', label, Do::OpenCalendar(join.clone())));
         }
         let offered = calendar::rsvp_choices(&e);
         for (r, key, label) in [
@@ -221,7 +221,7 @@ impl MissionView for CalendarView {
             out.push(choice(
                 'g',
                 "Open in Google Calendar",
-                Do::Open(link.clone()),
+                Do::OpenCalendar(link.clone()),
             ));
         }
         if let Some(join) = &e.join {

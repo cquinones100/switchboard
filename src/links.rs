@@ -6,8 +6,14 @@
 //! (`platform::open`). The file is yours, never in a repository:
 //!
 //! ```json
-//! { "hosts": { "linear.app": "Profile 2", "slack.com": "Profile 2" }, "default": "Profile 1" }
+//! { "hosts": { "linear.app": "Profile 2", "slack.com": "Profile 2" }, "default": "Profile 1",
+//!   "calendar": "Profile 3" }
 //! ```
+//!
+//! `calendar` is the profile signed in to your calendar's Google account:
+//! the Calendar view's joins and "Open in Google Calendar", and a meeting's
+//! notification's, open there whatever the link's host (a call is on Meet,
+//! Zoom or a company's own domain), and by their site while it is unset.
 //!
 //! A site matches itself and its subdomains, the longest match winning, and
 //! a host ends at a `/`, `:`, `?` or `#`, so a link's fragment can't pick
@@ -51,6 +57,18 @@ pub enum Browser {
     Chrome(String),
     /// Whatever the desktop opens links with.
     Default,
+}
+
+/// Whose profile a link opens in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Via {
+    /// The one browser.json gives its own site.
+    Link,
+    /// The one it gives this site (`awsapps.com` for the AWS login, whose
+    /// pages are on AWS's sign-in hosts), else the one Chrome picks.
+    Site(String),
+    /// The calendar's (`calendar`), else its own site's.
+    Calendar,
 }
 
 /// `~/.config/switchboard/browser.json`.
@@ -106,6 +124,16 @@ pub fn profile_for(host: &str, config: &Value) -> Option<String> {
     })
 }
 
+/// The profile browser.json gives calendar links, when it names one.
+pub fn calendar_profile(config: &Value) -> Option<String> {
+    config
+        .get("calendar")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+}
+
 /// A profile as Chrome keeps it: a folder Local State lists, as given; a
 /// name Chrome shows for one, as that one's folder; anything else as given,
 /// since Chrome makes a profile it doesn't know yet.
@@ -122,11 +150,12 @@ pub fn profile_dir(profile: &str, profiles: Option<&[Profile]>) -> String {
         .map_or_else(|| profile.to_string(), |p| p.dir.clone())
 }
 
-/// Where a link opens: the profile `config` (browser.json) gives its site,
+/// Where a link opens: the profile `config` (browser.json) gives it `via`,
 /// found among Chrome's `profiles`, while `profiles_on` (the chrome_profiles
 /// setting); else the default browser.
 pub fn choose(
     url: &str,
+    via: &Via,
     config: &Value,
     profiles: Option<&[Profile]>,
     profiles_on: bool,
@@ -134,8 +163,17 @@ pub fn choose(
     if !profiles_on {
         return Browser::Default;
     }
-    match host_of(url).and_then(|host| profile_for(&host, config)) {
+    let by_site = || host_of(url).and_then(|host| profile_for(&host, config));
+    let profile = match via {
+        Via::Link => by_site(),
+        Via::Site(site) => profile_for(&site.trim().to_ascii_lowercase(), config),
+        Via::Calendar => calendar_profile(config).or_else(by_site),
+    };
+    match profile {
         Some(profile) => Browser::Chrome(profile_dir(&profile, profiles)),
+        // The AWS login with no profile named for it still opens in Chrome,
+        // in the profile Chrome picks, as aws-login.sh's BROWSER did.
+        None if matches!(via, Via::Site(_)) => Browser::Chrome(String::new()),
         None => Browser::Default,
     }
 }
@@ -151,11 +189,12 @@ pub struct Destination {
 /// `choose`, with the profile's name from Chrome's `profiles`.
 pub fn destination_in(
     url: &str,
+    via: &Via,
     config: &Value,
     profiles: Option<&[Profile]>,
     profiles_on: bool,
 ) -> Destination {
-    let browser = choose(url, config, profiles, profiles_on);
+    let browser = choose(url, via, config, profiles, profiles_on);
     let profile_name = match &browser {
         Browser::Chrome(dir) => profiles
             .into_iter()
@@ -172,11 +211,12 @@ pub fn destination_in(
 
 /// Where a link opens, from browser.json, Chrome's Local State and the
 /// chrome_profiles setting. Reads files, so off the server's task.
-pub fn destination(url: &str) -> Destination {
+pub fn destination(url: &str, via: &Via) -> Destination {
     let config = util::read_json(browser_file()).unwrap_or(Value::Null);
     let profiles = platform::chrome_local_state().and_then(|f| profiles_in(&f));
     destination_in(
         url.trim(),
+        via,
         &config,
         profiles.as_deref(),
         settings::is_on(Key::CHROME_PROFILES),
@@ -202,9 +242,9 @@ pub fn words_for(url: &str, to: &Destination) -> String {
     words.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// `words_for` the link's own destination. Reads files.
-pub fn opening_words(url: &str) -> String {
-    words_for(url, &destination(url))
+/// `words_for` the link's destination `via`. Reads files.
+pub fn opening_words(url: &str, via: &Via) -> String {
+    words_for(url, &destination(url, via))
 }
 
 /// How long opening a link waits for the browser to come to the front, and,
@@ -216,9 +256,9 @@ const OPEN_HOLD: Duration = Duration::from_secs(1);
 /// browser, or any you go to meanwhile), at most `OPEN_WAIT`, as daemon.js's
 /// `openUrl` waited on `frontApp`. Gives whether one did; where the app in
 /// front can't be told, true after a moment. Blocking.
-pub(crate) fn open_url_watched(url: &str) -> Result<bool> {
+pub(crate) fn open_url_watched(url: &str, via: &Via) -> Result<bool> {
     let before = platform::front_app();
-    open_url(url)?;
+    open_url_as(url, via)?;
     Ok(front_changed(before))
 }
 
@@ -244,38 +284,23 @@ pub(crate) fn front_changed(before: Option<String>) -> bool {
 /// as long as it takes to hand the link over (a moment): the server calls
 /// it on a blocking thread (`open_in_background`).
 pub(crate) fn open_url(url: &str) -> Result<()> {
-    open_url_as(url, None)
+    open_url_as(url, &Via::Link)
 }
 
-/// `open_url`, the profile chosen as for a link on the site `as_site`
-/// rather than the link's own, when given: the AWS login's, whose pages are
-/// on AWS's sign-in hosts but whose profile is the one browser.json gives
-/// its access portal, `awsapps.com`, as aws-login.sh chose it.
-pub fn open_url_as(url: &str, as_site: Option<&str>) -> Result<()> {
+/// `open_url`, the profile chosen `via` rather than by the link's own
+/// site: the AWS login's, whose profile is the one browser.json gives its
+/// access portal, `awsapps.com`, as aws-login.sh chose it, or the calendar's.
+pub fn open_url_as(url: &str, via: &Via) -> Result<()> {
     let url = url.trim();
     if host_of(url).is_none() {
         bail!("{url} isn't a web link");
     }
     let config = util::read_json(browser_file()).unwrap_or(Value::Null);
     let profiles = platform::chrome_local_state().and_then(|f| profiles_in(&f));
-    let chosen_by = as_site.map(|site| format!("https://{site}/"));
     let profiles_on = settings::is_on(Key::CHROME_PROFILES);
-    match choose(
-        chosen_by.as_deref().unwrap_or(url),
-        &config,
-        profiles.as_deref(),
-        profiles_on,
-    ) {
-        Browser::Chrome(profile) => match open_in_chrome(url, &profile) {
-            Ok(()) => Ok(()),
-            // No Chrome to run: the link still opens, in the default browser.
-            Err(_) => platform::open(url),
-        },
-        // The AWS login with no profile named for it still opens in Chrome,
-        // in the profile Chrome picks, as aws-login.sh's BROWSER did.
-        Browser::Default if as_site.is_some() && profiles_on => {
-            open_in_chrome(url, "").or_else(|_| platform::open(url))
-        }
+    match choose(url, via, &config, profiles.as_deref(), profiles_on) {
+        // No Chrome to run: the link still opens, in the default browser.
+        Browser::Chrome(profile) => open_in_chrome(url, &profile).or_else(|_| platform::open(url)),
         Browser::Default => platform::open(url),
     }
 }
@@ -332,9 +357,9 @@ fn open_in_chrome(url: &str, profile: &str) -> Result<()> {
 /// and gh's `--web` (as its `GH_BROWSER`, which every pane's environment
 /// sets). `--as <site>` chooses the profile as for a link on that site.
 pub fn main(args: Vec<String>) -> std::process::ExitCode {
-    let (as_site, url) = match args.as_slice() {
-        [url] => (None, url),
-        [flag, site, url] if flag == "--as" => (Some(site.as_str()), url),
+    let (via, url) = match args.as_slice() {
+        [url] => (Via::Link, url),
+        [flag, site, url] if flag == "--as" => (Via::Site(site.clone()), url),
         _ => {
             eprintln!("Usage: switchboard open-url [--as <site>] <url>");
             return std::process::ExitCode::from(2);
@@ -343,20 +368,10 @@ pub fn main(args: Vec<String>) -> std::process::ExitCode {
     // In a pane of the workspace, the server says where it is going (gh's
     // --web, the AWS login's page), as every link Switchboard opens does.
     if crate::mux::socket::in_pane() {
-        let chosen_by = as_site.map(|site| format!("https://{site}/"));
-        let mut to = destination(chosen_by.as_deref().unwrap_or(url));
-        // As open_url_as opens it: the AWS login with no profile named for
-        // it in Chrome, in the profile Chrome picks.
-        if as_site.is_some()
-            && to.browser == Browser::Default
-            && settings::is_on(Key::CHROME_PROFILES)
-        {
-            to.browser = Browser::Chrome(String::new());
-        }
-        let words = words_for(url, &to);
+        let words = opening_words(url, &via);
         let _ = crate::mux::socket::ask(&["say", "--", &words]);
     }
-    match open_url_as(url, as_site) {
+    match open_url_as(url, &via) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("open-url: {e}");
@@ -408,7 +423,7 @@ mod tests {
     fn a_link_opens_in_its_sites_profile_else_the_default_else_the_browser() {
         let config = json!({ "hosts": { "linear.app": "Profile 2", "app.linear.app": "Work" }, "default": "Profile 1" });
         let local = profiles();
-        let at = |url: &str| choose(url, &config, Some(&local), true);
+        let at = |url: &str| choose(url, &Via::Link, &config, Some(&local), true);
         assert_eq!(
             at("https://linear.app/x/issue/ABC-1"),
             Browser::Chrome("Profile 2".into())
@@ -440,16 +455,28 @@ mod tests {
 
         let no_default = json!({ "hosts": { "linear.app": "Profile 2" } });
         assert_eq!(
-            choose("https://github.com/o/r", &no_default, None, true),
+            choose(
+                "https://github.com/o/r",
+                &Via::Link,
+                &no_default,
+                None,
+                true
+            ),
             Browser::Default
         );
         assert_eq!(
-            choose("https://linear.app/x", &config, Some(&local), false),
+            choose(
+                "https://linear.app/x",
+                &Via::Link,
+                &config,
+                Some(&local),
+                false
+            ),
             Browser::Default,
             "chrome_profiles off"
         );
         assert_eq!(
-            choose("https://linear.app/x", &Value::Null, None, true),
+            choose("https://linear.app/x", &Via::Link, &Value::Null, None, true),
             Browser::Default,
             "no browser.json"
         );
@@ -459,9 +486,20 @@ mod tests {
     fn opening_a_link_says_the_site_and_the_profile_chrome_shows() {
         let config = json!({ "hosts": { "github.com": "Profile 2", "linear.app": "Profile 9" }, "default": "Default" });
         let local = profiles();
-        let words = |url: &str| words_for(url, &destination_in(url, &config, Some(&local), true));
+        let words = |url: &str| {
+            words_for(
+                url,
+                &destination_in(url, &Via::Link, &config, Some(&local), true),
+            )
+        };
         assert_eq!(
-            destination_in("https://github.com/o/r", &config, Some(&local), true),
+            destination_in(
+                "https://github.com/o/r",
+                &Via::Link,
+                &config,
+                Some(&local),
+                true
+            ),
             Destination {
                 browser: Browser::Chrome("Profile 2".into()),
                 profile_name: Some("Work".into()),
@@ -481,7 +519,13 @@ mod tests {
             "Opening linear.app in Chrome · Profile 9…",
             "a profile Local State doesn't list, by its folder"
         );
-        let none = destination_in("https://github.com/o/r", &Value::Null, Some(&local), true);
+        let none = destination_in(
+            "https://github.com/o/r",
+            &Via::Link,
+            &Value::Null,
+            Some(&local),
+            true,
+        );
         assert_eq!(none.profile_name, None);
         assert_eq!(
             words_for("https://git\u{1b}]52;c;eA==\u{7}hub.com/", &none),
@@ -501,5 +545,47 @@ mod tests {
         assert_eq!(profile_dir("work", Some(&local)), "Profile 2");
         assert_eq!(profile_dir("Profile 9", Some(&local)), "Profile 9");
         assert_eq!(profile_dir("Work", None), "Work");
+    }
+    #[test]
+    fn a_calendar_link_opens_in_the_calendars_profile_while_it_is_set() {
+        let config = json!({ "hosts": { "zoom.us": "Profile 2" }, "default": "Default", "calendar": "Profile 3" });
+        let join = "https://acme.zoom.us/j/1";
+        assert_eq!(
+            choose(join, &Via::Calendar, &config, None, true),
+            Browser::Chrome("Profile 3".into()),
+            "the calendar's profile wins over its host's"
+        );
+        assert_eq!(
+            choose(join, &Via::Link, &config, None, true),
+            Browser::Chrome("Profile 2".into()),
+            "any other link by its site"
+        );
+        let unset = json!({ "hosts": { "zoom.us": "Profile 2" }, "calendar": " " });
+        assert_eq!(
+            choose(join, &Via::Calendar, &unset, None, true),
+            Browser::Chrome("Profile 2".into()),
+            "unset, by its site"
+        );
+        assert_eq!(
+            choose(join, &Via::Calendar, &config, None, false),
+            Browser::Default,
+            "chrome_profiles off"
+        );
+    }
+
+    #[test]
+    fn the_aws_login_opens_in_its_portals_profile_else_in_chrome() {
+        let config = json!({ "hosts": { "awsapps.com": "Profile 2" }, "default": "Default" });
+        let page = "https://signin.aws.amazon.com/x";
+        let aws = Via::Site("awsapps.com".into());
+        assert_eq!(
+            choose(page, &aws, &config, None, true),
+            Browser::Chrome("Profile 2".into())
+        );
+        assert_eq!(
+            choose(page, &aws, &Value::Null, None, true),
+            Browser::Chrome(String::new())
+        );
+        assert_eq!(choose(page, &aws, &config, None, false), Browser::Default);
     }
 }

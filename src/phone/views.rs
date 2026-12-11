@@ -67,7 +67,7 @@ pub enum Kind {
 pub fn kind_of(act: &Do, label: &str, pane_of: &dyn Fn(TabId) -> Option<String>) -> Option<Kind> {
     match act {
         Do::GoTo(tab) => pane_of(*tab).map(Kind::Go),
-        Do::Open(url) => Some(Kind::Open(url.clone())),
+        Do::Open(url) | Do::OpenCalendar(url) => Some(Kind::Open(url.clone())),
         Do::Copy(text) => Some(Kind::Copy(text.clone())),
         Do::PrMove { .. }
         | Do::Dismiss { .. }

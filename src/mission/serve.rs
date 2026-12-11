@@ -3198,7 +3198,13 @@ impl Server {
                 // The busy box says where it is opening as soon as that is
                 // read, and lasts until the browser comes to the front.
                 let tx = self.tx.clone();
-                self.mission_busy(client, label, None, open_under_busy(tx, client, url));
+                let via = crate::links::Via::Link;
+                self.mission_busy(client, label, None, open_under_busy(tx, client, url, via));
+            }
+            Do::OpenCalendar(url) => {
+                let tx = self.tx.clone();
+                let via = crate::links::Via::Calendar;
+                self.mission_busy(client, label, None, open_under_busy(tx, client, url, via));
             }
             Do::ReadHere(url) => {
                 self.mission_close(client);
@@ -5671,21 +5677,22 @@ fn jump_key(m: &mut Mission, k: Key) {
     };
 }
 
-/// Opens `url` under a busy box, which says where it is opening as soon as
+/// Opens `url` in the profile chosen `via` under a busy box, which says where it is opening as soon as
 /// that is read and lasts until the browser comes to the front; gives what
 /// to say when it didn't open or hasn't shown yet.
 pub(crate) async fn open_under_busy(
     tx: tokio::sync::mpsc::UnboundedSender<Event>,
     client: ClientId,
     url: String,
+    via: crate::links::Via,
 ) -> Option<String> {
     let opened = tokio::task::spawn_blocking(move || {
-        let text = crate::links::opening_words(&url);
+        let text = crate::links::opening_words(&url, &via);
         let _ = tx.send(Event::to::<MissionState>(MissionEvent::Relabel {
             client,
             text,
         }));
-        crate::links::open_url_watched(&url)
+        crate::links::open_url_watched(&url, &via)
     })
     .await;
     match opened {

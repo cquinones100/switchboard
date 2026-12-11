@@ -94,6 +94,10 @@ pub enum Do {
     /// Every merged tab closed and its worktree removed, asked first.
     CloseMerged(Vec<TabId>),
     Open(String),
+    /// A link of your calendar's (an event's call, the event in Google
+    /// Calendar) opened in browser.json's `calendar` profile, while it names
+    /// one, whatever the link's host.
+    OpenCalendar(String),
     /// A link read in a pane beside the one the client is in, mission
     /// control closing first (daemon.js's `readHere`).
     ReadHere(String),
@@ -894,7 +898,7 @@ pub fn led_to_words(
         Do::Dismiss { .. } | Do::SlackDismiss(_) | Do::DismissAll(_) => return None,
         Do::GoTo(t) | Do::Answer(t) | Do::Peek(t) => format!("you went to {}", tab(t)),
         Do::TypeInto { tab: t, .. } => format!("CI loop started in {}", tab(t)),
-        Do::Open(_) => "opened in the browser".into(),
+        Do::Open(_) | Do::OpenCalendar(_) => "opened in the browser".into(),
         Do::ReadHere(_) => "read beside your pane".into(),
         Do::StartIn { work, .. } => match work {
             Work::Shape(_) => "a tab opened to shape it".into(),
@@ -1727,7 +1731,11 @@ mod tests {
                 id: "m1".into()
             }
         );
-        assert_eq!(choices[1].act, Do::Open("https://meet.example/x".into()));
+        assert_eq!(
+            choices[1].act,
+            Do::OpenCalendar("https://meet.example/x".into()),
+            "in the calendar's profile, as the view's join"
+        );
         assert!(matches!(&choices[7].act, Do::Dismiss { source, .. } if source == "meeting"));
         let (source, own) = dismisses(&meeting).expect("dismissed after");
         assert_eq!((source.as_str(), own.id.as_str()), ("meeting", "m1"));

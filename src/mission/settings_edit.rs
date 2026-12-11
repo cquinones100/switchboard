@@ -311,7 +311,13 @@ impl Server {
                         }
                     })
                     .collect();
-                labels.push("None (the default browser)".into());
+                // Only the default profile falls back to the default browser;
+                // the calendar's falls back to each link's site's.
+                labels.push(if key == "default" {
+                    "None (the default browser)".into()
+                } else {
+                    "None (the profile of the link's site)".into()
+                });
                 let mut dirs: Vec<String> = profiles.iter().map(|p| p.dir.clone()).collect();
                 dirs.push(String::new());
                 let at = profiles

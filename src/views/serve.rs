@@ -994,12 +994,12 @@ impl Views {
         };
         let tx = ctx.queue();
         runtime.spawn_blocking(move || {
-            let words = links::opening_words(&url);
+            let words = links::opening_words(&url, &links::Via::Link);
             let _ = tx.send(Event::to::<Views>(ViewsEvent::Opening {
                 client,
                 words: words.clone(),
             }));
-            let shown = links::open_url_watched(&url).map_err(|e| e.to_string());
+            let shown = links::open_url_watched(&url, &links::Via::Link).map_err(|e| e.to_string());
             let _ = tx.send(Event::to::<Views>(ViewsEvent::Opened {
                 client,
                 words,
