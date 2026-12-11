@@ -354,6 +354,14 @@ pub trait Ctx {
     /// Mission control's lists of worktrees read again, after some were
     /// removed (src/mission).
     fn mission_worktrees_removed(&mut self);
+    /// A tab's close question, read off the task, opened
+    /// (src/ui/close_offer.rs).
+    fn ask_close_offered(
+        &mut self,
+        client: ClientId,
+        tab: TabId,
+        asked: crate::ui::close_offer::Asked,
+    );
     /// The client used last.
     fn latest_client(&self) -> Option<ClientId>;
     /// Asks for a directory, the client's pane's first (src/work/serve.rs).

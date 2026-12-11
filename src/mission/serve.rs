@@ -3080,16 +3080,8 @@ impl Server {
                     .find(|t| t.id == tab)
                     .map(|t| format!("{} {}", t.index, t.name))
                     .unwrap_or_default();
-                self.ask(
-                    client,
-                    Confirm::new(format!("Close tab {name}?")),
-                    move |server, client, yes| {
-                        if yes {
-                            let (_, let_go) = server.kill_tabs_saying(&[tab]);
-                            server.mission_note(client, format!("Closed tab {name}.{let_go}"));
-                        }
-                    },
-                );
+                let closed = crate::ui::close_offer::Closed::Mission(name);
+                self.ask_close_tab(client, tab, closed);
             }
             Do::StopSlot { pid, command } => {
                 let words = crate::slots::program_words(&command);

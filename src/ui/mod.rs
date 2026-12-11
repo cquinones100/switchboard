@@ -68,6 +68,7 @@ use crate::mux::compose::Frame;
 use crate::mux::server::{ClientId, Server};
 
 pub mod alone;
+pub mod close_offer;
 pub mod headless;
 pub mod images;
 pub mod keylist;

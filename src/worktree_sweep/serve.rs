@@ -43,6 +43,18 @@ fn sweeps() -> bool {
     settings::is_on(SETTING) && !in_a_try()
 }
 
+/// Whether this server offers to remove a worktree as its tab closes,
+/// by the same rule (src/ui/close_offer.rs).
+pub fn offers() -> bool {
+    settings::is_on(crate::settings::Key::CLOSE_TAB_OFFERS_WORKTREE_REMOVAL) && !in_a_try()
+}
+
+/// Whether this server asks GitHub about the worktrees' merged PRs: while
+/// either the sweep or the close offer uses the answers.
+fn looks() -> bool {
+    sweeps() || offers()
+}
+
 /// Whether this server sweeps review checkouts, by the same rule.
 fn sweeps_reviews() -> bool {
     settings::is_on(reviews::SETTING) && !in_a_try()
@@ -116,7 +128,7 @@ impl Sweep {
     /// directories found; each not swept for `RESTING` swept, after a fetch.
     fn tick(&mut self, ctx: &mut dyn Ctx) {
         self.reviews_tick(ctx);
-        if !sweeps() {
+        if !looks() {
             return;
         }
         if self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
@@ -185,7 +197,7 @@ impl Sweep {
         let tx = ctx.queue();
         tokio::task::spawn_blocking(move || {
             super::fetch(&main);
-            if ask_github {
+            if ask_github && looks() {
                 super::merged::look(&main, &super::listed(&main));
             }
             let _ = tx.send(Event::to::<Sweep>(SweepEvent::Fetched(main)));
@@ -231,7 +243,8 @@ impl Sweep {
             SweepEvent::Reviews(due) => self.reviews_next(ctx, due, Vec::new()),
             SweepEvent::ReviewRemoved { left, removed } => self.reviews_next(ctx, left, removed),
             SweepEvent::Repos(repos) => self.repos.extend(repos),
-            // Turned off meanwhile: nothing more is done.
+            // Turned off meanwhile, or only looking for the close offer:
+            // nothing is removed.
             SweepEvent::Fetched(main) | SweepEvent::Found { main, .. } if !sweeps() => {
                 self.running.remove(&main);
             }

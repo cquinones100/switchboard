@@ -295,6 +295,9 @@ pub struct Menu {
     body: String,
     /// A heading and text under the options and what the chosen one is.
     foot: Option<(String, String)>,
+    /// Lines under the options, each a dim label and its text (board 222's
+    /// programs, worktree and what would be lost).
+    under: Vec<(String, String)>,
     options: Vec<MenuOption>,
     /// The search `/` opens, and the options it shows, by their index.
     filter: Filter,
@@ -327,6 +330,7 @@ impl Menu {
             keys_first: false,
             body: String::new(),
             foot: None,
+            under: Vec::new(),
             shown: (0..options.len()).collect(),
             options,
             filter: Filter::default(),
@@ -394,8 +398,15 @@ impl Menu {
         self
     }
 
+    /// Lines under the options, each a dim label (empty for none) and its
+    /// text, whatever option is chosen.
+    pub fn under(mut self, lines: Vec<(String, String)>) -> Menu {
+        self.under = lines;
+        self
+    }
+
     /// The lines under the options: the chosen option's `about`, then the
-    /// foot, `inner` wide, as many as the tallest option's take, so the
+    /// `under` lines, then the foot, `inner` wide, as many as the tallest option's take, so the
     /// box keeps its size as the cursor moves.
     fn below(&self, inner: usize, look: &Look) -> Vec<BoxLine> {
         let about_of = |o: &MenuOption| -> Vec<BoxLine> {
@@ -432,6 +443,23 @@ impl Menu {
             .map(|i| about_of(&self.options[*i]))
             .unwrap_or_default();
         lines.resize_with(tallest, BoxLine::blank);
+        if !self.under.is_empty() {
+            lines.push(BoxLine::blank());
+        }
+        for (label, text) in &self.under {
+            let room = inner.saturating_sub(draw::width(label) + 2).max(10);
+            for (n, part) in draw::wrap(text, room).into_iter().enumerate() {
+                let left = if n == 0 {
+                    label.clone()
+                } else {
+                    " ".repeat(draw::width(label))
+                };
+                lines.push(BoxLine::spans(vec![
+                    ratatui::text::Span::styled(format!(" {left}"), look.dim()),
+                    ratatui::text::Span::styled(part, look.text()),
+                ]));
+            }
+        }
         if let Some((heading, text)) = &self.foot {
             lines.push(BoxLine::blank());
             lines.push(BoxLine::text(format!(" {heading}"), look.bold_bright()));

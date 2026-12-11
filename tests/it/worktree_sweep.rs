@@ -379,3 +379,87 @@ fn the_hourly_sweep_removes_a_squash_merged_prs_worktree_only_at_the_prs_head() 
     assert!(trees[1].exists(), "a HEAD past the PR's head is kept");
     assert!(trees[2].exists(), "a PR merged into another branch is kept");
 }
+
+/// A clone of a bare origin with main pushed, and a worktree under its
+/// `.claude/worktrees` on a branch with a commit main lacks and a file
+/// not yet added.
+fn unlanded_worktree(server: &TestServer) -> (PathBuf, PathBuf) {
+    let (repo, tree) = landed_worktree(server);
+    std::fs::write(tree.join("a.txt"), "a\n").unwrap();
+    git(&tree, &["add", "a.txt"]);
+    git(&tree, &["commit", "-q", "-m", "a"]);
+    std::fs::write(tree.join("new.txt"), "n\n").unwrap();
+    (repo, tree)
+}
+
+/// Opens a tab in `dir`, in front, and asks to close it with the prefix's &.
+fn ask_to_close(server: &TestServer, client: &mut common::TestClient, dir: &Path) {
+    server.ok(&["new-tab", "-c", dir.to_str().unwrap()]);
+    let want = dir.canonicalize().unwrap();
+    client.wait_for("the new tab in front, in its directory", |_| {
+        let list = server.list();
+        let tabs = list["sessions"][0]["tabs"].as_array().unwrap().clone();
+        tabs.len() == 2
+            && tabs[1]["path"]
+                .as_str()
+                .and_then(|p| Path::new(p).canonicalize().ok())
+                == Some(want.clone())
+    });
+    client.type_text("\x1bb&");
+}
+
+#[test]
+fn closing_a_tab_in_an_unlanded_worktree_offers_to_remove_it_and_keeps_its_branch() {
+    let server = TestServer::start();
+    let mut client = server.attach(120, 36);
+    client.wait_text("$");
+    let (repo, tree) = unlanded_worktree(&server);
+    ask_to_close(&server, &mut client, &tree);
+    client.wait_text("Close and remove the worktree");
+    client.wait_text("Removing it loses 1 untracked file");
+    client.wait_text("Its branch keeps 1 commit on no remote");
+    client.type_text("\x1b[B\r");
+    let deadline = common::deadline(Duration::from_secs(20));
+    while tree.exists() {
+        assert!(Instant::now() < deadline, "the worktree removed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    client.wait_text("Removed the worktree done, kept its branch");
+    assert!(git(&repo, &["branch", "--list", "done"]).contains("done"));
+}
+
+#[test]
+fn closing_a_tab_in_the_main_clone_asks_as_before() {
+    let server = TestServer::start();
+    let mut client = server.attach(120, 36);
+    client.wait_text("$");
+    let (repo, _tree) = unlanded_worktree(&server);
+    ask_to_close(&server, &mut client, &repo);
+    let screen = client.wait_text("[Y/n]");
+    assert!(
+        screen.iter().any(|l| l.contains("Close tab 2")),
+        "{screen:?}"
+    );
+    assert!(!screen.iter().any(|l| l.contains("remove the worktree")));
+}
+
+#[test]
+fn with_the_offer_off_a_tab_in_an_unlanded_worktree_asks_as_before() {
+    let server =
+        TestServer::start_with_settings(r#"{ "close_tab_offers_worktree_removal": false }"#);
+    let mut client = server.attach(120, 36);
+    client.wait_text("$");
+    let (_repo, tree) = unlanded_worktree(&server);
+    ask_to_close(&server, &mut client, &tree);
+    let screen = client.wait_text("[Y/n]");
+    assert!(!screen.iter().any(|l| l.contains("remove the worktree")));
+    client.type_text("\r");
+    client.wait_for("one tab left", |_| {
+        server.list()["sessions"][0]["tabs"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 1
+    });
+    assert!(tree.exists());
+}

@@ -1553,34 +1553,17 @@ impl Server {
         self.close_tab_then(client, tab, |_| {});
     }
 
-    /// As `close_tab`, running `closed` once a yes has closed the tab.
+    /// As `close_tab`, running `closed` once a yes has closed the tab;
+    /// the question offers to remove the tab's worktree too when its work
+    /// hasn't landed (src/ui/close_offer.rs).
     fn close_tab_then(
         &mut self,
         client: ClientId,
         tab: TabId,
         closed: impl FnOnce(&mut Server) + Send + 'static,
     ) {
-        if !self.tabs.contains_key(&tab) {
-            return;
-        }
-        let panes = self.panes_with_parked(tab);
-        let index = self.tab_number(tab);
-        let list: Vec<String> = panes
-            .into_iter()
-            .filter_map(|p| self.running(p))
-            .filter(|r| !r.is_empty())
-            .collect();
-        let question = format!("Close tab {index} {}?", self.tab_label(tab));
-        self.ask(
-            client,
-            Confirm::new(question).list(list),
-            move |server, _, yes| {
-                if yes && server.tabs.contains_key(&tab) {
-                    server.kill_tab(tab);
-                    closed(server);
-                }
-            },
-        );
+        let closed = crate::ui::close_offer::Closed::Key(Box::new(closed));
+        self.ask_close_tab(client, tab, closed);
     }
 
     /// The sidebar's select mode's "Close these tabs": asked once, each
@@ -1805,7 +1788,7 @@ impl Server {
     /// command puts it in a process group of its own in front, so the
     /// group in front being the pane's own process, and a shell, is a
     /// prompt.
-    fn running(&self, pane: PaneId) -> Option<String> {
+    pub(crate) fn running(&self, pane: PaneId) -> Option<String> {
         let slot = self.panes.get(&pane)?;
         if slot.pane.exited().is_some() {
             return None;

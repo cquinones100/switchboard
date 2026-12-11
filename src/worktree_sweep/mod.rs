@@ -32,6 +32,7 @@
 //! The rule is here, on plain data and git; `serve` puts it on the server.
 
 pub mod merged;
+pub mod offer;
 pub mod reviews;
 pub mod serve;
 
