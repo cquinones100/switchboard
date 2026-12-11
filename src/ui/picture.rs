@@ -35,6 +35,7 @@ use super::{images, kit};
 use crate::mux::PaneId;
 use crate::mux::compose::Frame;
 use crate::mux::input::{Key, KeyCode, Mouse, MouseButton, MouseKind};
+use crate::mux::server::{ClientId, Server};
 
 /// The widest or tallest a picture is kept, in pixels: more than a pane
 /// on a large screen draws, so nothing shows softer, and little enough that
@@ -277,6 +278,92 @@ impl Overlay for Picture {
     /// whatever is under the mouse anywhere else.
     fn pointer(&self, col: u16, row: u16, _look: &Look) -> Option<Pointer> {
         self.inside(col, row).then_some(Pointer::Hand)
+    }
+}
+
+impl Server {
+    /// Keeps each picture shown full size on its pane's place before a
+    /// client is drawn, and closes one whose pane has gone or isn't on the
+    /// screen any more.
+    pub fn pictures_before_draw(&mut self, id: ClientId) {
+        let Some(c) = self.clients.get(&id) else {
+            return;
+        };
+        let panes: Vec<PaneId> = c
+            .overlays
+            .layers
+            .iter()
+            .filter_map(|l| l.overlay.as_ref().as_any().downcast_ref::<Picture>())
+            .map(|p| p.pane)
+            .collect();
+        if panes.is_empty() {
+            return;
+        }
+        let places: Vec<Option<Rect>> = panes.iter().map(|p| self.pane_rect(id, *p)).collect();
+        if places.iter().any(Option::is_none) {
+            self.close_overlays(id, "picture");
+            return;
+        }
+        let c = self.clients.get_mut(&id).expect("checked above");
+        let shown = c
+            .overlays
+            .layers
+            .iter_mut()
+            .filter_map(|l| l.overlay.as_mut().as_any_mut().downcast_mut::<Picture>());
+        for (p, place) in shown.zip(places) {
+            p.area = place;
+        }
+        self.pictures_focus(id);
+    }
+
+    /// Gives each picture shown full size the keys while its pane has the
+    /// focus, and lets them through to the pane that has it otherwise (the
+    /// sidebar's or the coordinator's taking them too).
+    pub(super) fn pictures_focus(&mut self, id: ClientId) {
+        let Some(c) = self.clients.get(&id) else {
+            return;
+        };
+        if c.overlays.find::<Picture>().is_none() {
+            return;
+        }
+        #[cfg(feature = "coordinator")]
+        let coordinator_has_keys = self.part::<crate::coordinator::Coordinator>().focused(id);
+        #[cfg(not(feature = "coordinator"))]
+        let coordinator_has_keys = false;
+        let keys_elsewhere = coordinator_has_keys || self.sidebar_focused(&c.session);
+        let current = self.current_pane(id).filter(|_| !keys_elsewhere);
+        let Some(c) = self.clients.get_mut(&id) else {
+            return;
+        };
+        let mut changed = false;
+        for layer in &mut c.overlays.layers {
+            if let Some(p) = layer.overlay.as_any_mut().downcast_mut::<Picture>() {
+                let focused = current == Some(p.pane);
+                changed |= p.focused != focused;
+                p.focused = focused;
+            }
+        }
+        if changed {
+            c.dirty = true;
+        }
+    }
+
+    /// A click on a picture shown full size while another pane had the
+    /// focus gives its pane the focus back. Whether one asked.
+    pub(super) fn picture_focus_asked(&mut self, client: ClientId) -> bool {
+        let Some(pane) = self
+            .clients
+            .get_mut(&client)
+            .and_then(|c| c.overlays.layers.last_mut())
+            .and_then(|l| l.overlay.as_any_mut().downcast_mut::<Picture>())
+            .and_then(|p| p.take_asked_focus().then_some(p.pane))
+        else {
+            return false;
+        };
+        self.focus_pane(pane);
+        self.pictures_took_keys(client);
+        self.pictures_focus(client);
+        true
     }
 }
 
