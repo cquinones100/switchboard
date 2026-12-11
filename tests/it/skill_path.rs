@@ -1224,3 +1224,24 @@ fn queue_and_clean_skips_a_missing_deploy_without_asking_in_a_tab_that_lands_wit
     assert!(deploy.contains("`deploy-test: approved (not tested: no deploy)`"));
     assert!(deploy.contains("`deploy-test: approved (not tested: autopilot landed it)`"));
 }
+
+#[test]
+fn approve_pr_asks_before_approving_and_only_you_start_it() {
+    let all = skills();
+    let (_, text) = all.iter().find(|(name, _)| name == "approve-pr").unwrap();
+    assert!(
+        text.lines().any(|l| l == "disable-model-invocation: true"),
+        "an approval is public, so Claude never starts it on its own"
+    );
+    for said in [
+        "`switchboard show @tab_pr`",
+        "`gh search prs --review-requested=@me --state=open",
+        "[Y/n]",
+        "its header `[always ask]`",
+        "-f event=APPROVE -f commit_id=<head>",
+        "when it fails or prints no head, or the PR is no longer `OPEN`, say so and stop",
+        "`-F body=@<that file>`",
+    ] {
+        assert!(text.contains(said), "{said}");
+    }
+}
