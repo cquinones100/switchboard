@@ -154,6 +154,11 @@ pub struct Day {
     /// whether its next frame is timed.
     slack_animations: HashMap<String, slack_thread::Animation>,
     slack_frame_pending: bool,
+    /// The GIFs stilled to keep the frames held under `SLACK_FRAMES_HELD`,
+    /// decoded again once shown; and the pictures the chosen thread last
+    /// asked for, which are never stilled.
+    slack_stilled: HashSet<String>,
+    slack_on_show: HashSet<String>,
     /// Kept files that couldn't be drawn (a video with no first frame, a
     /// damaged picture), and when, so each is tried again only after
     /// `SLACK_RETRY_MS`.
@@ -527,8 +532,9 @@ impl Day {
                         self.slack_animations.remove(&old);
                     }
                 }
-                // Past `SLACK_FRAMES_HELD`, the oldest GIFs stop playing,
-                // each kept as its first frame, so none is decoded again.
+                // Past `SLACK_FRAMES_HELD`, the oldest GIFs the chosen
+                // thread doesn't show stop playing, each kept as its first
+                // frame until it is shown again.
                 let frames_held = |animations: &HashMap<String, slack_thread::Animation>| {
                     animations
                         .values()
@@ -537,15 +543,17 @@ impl Day {
                         .sum::<usize>()
                 };
                 for old in &self.slack_picture_order {
-                    if self.slack_animations.len() <= 1
-                        || frames_held(&self.slack_animations) <= SLACK_FRAMES_HELD
-                    {
+                    if frames_held(&self.slack_animations) <= SLACK_FRAMES_HELD {
                         break;
+                    }
+                    if self.slack_on_show.contains(old) {
+                        continue;
                     }
                     if let Some(frames) = self.slack_animations.remove(old)
                         && let Some((first, _)) = frames.into_iter().next()
                     {
                         self.slack_pictures.insert(old.clone(), first);
+                        self.slack_stilled.insert(old.clone());
                     }
                 }
             }
@@ -1152,10 +1160,13 @@ impl Day {
                     .filter(|f| f.drawn()),
             );
         }
+        self.slack_on_show = files.iter().map(|f| f.id.clone()).collect();
         for (n, f) in files.into_iter().enumerate() {
             let on_disk = slack_thread::kept(f).is_some();
-            // A picture whose file has gone (kept a week) is read again.
-            if !on_disk && self.slack_pictures.remove(&f.id).is_some() {
+            // A picture whose file has gone (kept a week), or a GIF stilled
+            // while it wasn't shown, is read again.
+            let stilled = self.slack_stilled.remove(&f.id);
+            if (!on_disk || stilled) && self.slack_pictures.remove(&f.id).is_some() {
                 self.slack_picture_order.retain(|id| *id != f.id);
                 self.slack_animations.remove(&f.id);
             }
