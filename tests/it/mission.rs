@@ -2175,10 +2175,10 @@ fn replies_shown(screen: &[String]) -> Vec<usize> {
         .collect()
 }
 
-// C-d and C-u scroll the thread focused beside the Slack board's list
-// half its height, down and back up.
+// C-d and C-u, pressed in the Slack board's list, scroll the thread
+// beside it half its height, down and back up.
 #[test]
-fn c_d_and_c_u_scroll_the_slack_thread_beside_the_list_half_its_height() {
+fn c_d_and_c_u_from_the_list_scroll_the_slack_thread_beside_it_half_its_height() {
     let server = slack_with_a_long_thread(60);
     let mut client = server.attach(204, 40);
     client.wait_text("$");
@@ -2187,8 +2187,6 @@ fn c_d_and_c_u_scroll_the_slack_thread_beside_the_list_half_its_height() {
     let top = client.wait_text("my first question");
     let first = replies_shown(&top);
     assert_eq!(first.first(), Some(&1), "{}", top.join("\n"));
-    // C-w l gives the thread the keys.
-    client.type_text("\x17l");
     client.type_text("\x04");
     let down = client.wait_for("the thread scrolled", |s| {
         replies_shown(s).first() > Some(&1)

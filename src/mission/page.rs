@@ -1,7 +1,8 @@
 //! C-d and C-u in mission control: half a page where the keys are.
 //!
-//! A pane beside a board, or a detail drawn in the list's place, scrolls
-//! half the rows it was drawn with. A list or a panel takes its own step
+//! A pane beside a board's list, while it or the list has the keys, or a
+//! detail drawn in the list's place, scrolls half the rows it was drawn
+//! with. A list with no pane beside, or a panel takes its own step
 //! (`j` or `k`, through the view's own keys) until the steps have crossed
 //! half its rows, each counted by the rows between where its stops were
 //! laid out, so each list's rules for headings and nested rows hold. A
@@ -110,14 +111,17 @@ pub fn mark_heights(
 }
 
 /// C-d (`dir` 1) and C-u (-1). A detail drawn in the list's place,
-/// whatever pane has the focus, or the pane beside with the focus scrolls
-/// half the rows the last draw gave it; a list or a panel takes its own
-/// step (`own` for a list's, the view's `j` and `k`) until the steps have
+/// whatever pane has the focus, or a pane beside the list, while it or the
+/// list has the focus, scrolls half the rows the last draw gave it, as `J`
+/// and `K` scroll it from the list; a list with none beside, or a panel,
+/// takes its own step (`own` for a list's, the view's `j` and `k`) until the steps have
 /// crossed half its rows, one step at least, stopping at its ends.
 pub fn half_page(m: &mut Mission, dir: isize, mut own: impl FnMut(&mut Mission, Key) -> bool) {
     let in_place = m.hits.iter().any(|h| h.spot == Spot::InPlace);
-    if in_place || m.pane_now() == Pane::Beside {
-        if let Some(last) = m.side_last() {
+    let side_last = m.side_last();
+    let beside_the_list = side_last.is_some() && m.pane_now() == Pane::List;
+    if in_place || beside_the_list || m.pane_now() == Pane::Beside {
+        if let Some(last) = side_last {
             let rows = drawn_rows(m, |s| matches!(s, Spot::Side(_))).len();
             m.scroll_side(dir * (rows / 2).max(1) as isize, last);
         }
