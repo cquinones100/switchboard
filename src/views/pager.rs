@@ -54,7 +54,9 @@
 //! the page, `r` reads it again, Space pages down, and Enter or a click on a
 //! picture or diagram shows it full size over the view (`Act::Full`,
 //! `switchboard picture`), as Enter on a note's picture does; Enter
-//! anywhere else is Vim's. A line too wide is still cut at the pane's edge,
+//! anywhere else is Vim's. A left drag over the text selects it in
+//! Visual mode, as the code viewer's does, kept once released for `y`,
+//! and a right click on the selection opens a menu led by copying it. A line too wide is still cut at the pane's edge,
 //! Left and Right scrolling across half a screen as less's did, and the view
 //! scrolling across to keep the cursor in sight as it moves. Off, or for a log
 //! or a file, the keys scroll as less's do.
@@ -229,6 +231,13 @@ pub struct Pager {
     bar: bool,
     /// The scroll bar's thumb being dragged, from where (`kit::scroll_grab`).
     dragging: Option<crate::ui::kit::Grab>,
+    /// Where a left press on the text put the cursor (line, byte), which a
+    /// drag from it selects from, as the code viewer's `drag_from`.
+    drag_from: Option<(usize, usize)>,
+    /// The cell (column, row) the drag was last at, so one held at the top
+    /// edge, where the multiplexer puts a mouse above the pane, scrolls
+    /// while a move along the top row doesn't.
+    drag_at: Option<(usize, usize)>,
     /// Whether it follows what it shows (`super::follow`), so r reads it
     /// again.
     follows: bool,
@@ -257,6 +266,13 @@ pub struct Pager {
 
 /// The prompt line's words for the menu, which a click opens.
 const VIEW_ACTIONS: &str = "m view actions";
+
+/// A right click's option on a selection.
+const COPY_SELECTION: &str = "Copy the selection";
+
+/// The title of a right click's menu on a selection in a view with no
+/// menu of its own.
+const SELECTION_MENU: &str = "Selection";
 
 /// The menu's title for a follower with no board of its own.
 const FOLLOWER_MENU: &str = "This view";
@@ -296,6 +312,8 @@ impl Pager {
             cursor: 0,
             bar: false,
             dragging: None,
+            drag_from: None,
+            drag_at: None,
             follows: false,
             read_at: None,
             asked: false,
@@ -466,6 +484,9 @@ impl Pager {
             if matches!(self.vim.mode, Mode::Visual { .. }) {
                 self.vim.leave_visual();
             }
+            // A drag held meanwhile names a place in the old layout too.
+            self.drag_from = None;
+            self.drag_at = None;
             self.vim.change_outside(|doc| doc.text = text);
         }
         if first || self.vim.row() != self.cursor || col != self.vim.col() {
@@ -1333,6 +1354,9 @@ impl Pager {
                         Act::Redraw
                     }
                     Some(Choice::Board(Do::Copy(text))) => {
+                        if matches!(self.vim.mode, Mode::Visual { .. }) {
+                            self.vim.leave_visual();
+                        }
                         self.note = Some(match (self.copy)(&text) {
                             Ok(()) => "Copied".into(),
                             Err(e) => format!("Couldn't copy: {e:#}"),
@@ -1701,6 +1725,11 @@ impl Pager {
             let came = menu.mouse(mouse);
             return self.menu_came(came);
         }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Right)
+            && let Some(text) = self.selection_under(mouse.column as usize, mouse.row as usize)
+        {
+            return self.open_selection_menu(text, (mouse.column, mouse.row));
+        }
         // A box's menu on a right click anywhere in it, and on a click on
         // its header bar or its "N more lines".
         let near = Some((mouse.column, mouse.row));
@@ -1758,11 +1787,18 @@ impl Pager {
                 self.vim_follow_layout();
                 act
             }
+            MouseEventKind::Drag(MouseButton::Left) if self.drag_from.is_some() => {
+                self.drag_select(mouse.column as usize, mouse.row as usize)
+            }
             MouseEventKind::Up(MouseButton::Left) => {
                 self.dragging = None;
+                self.drag_from = None;
+                self.drag_at = None;
                 Act::Same
             }
             MouseEventKind::Down(MouseButton::Left) => {
+                self.drag_from = None;
+                self.drag_at = None;
                 if matches!(self.content, Content::Failed(_)) {
                     return Act::Quit;
                 }
@@ -1796,8 +1832,17 @@ impl Pager {
                             self.vim.leave_visual();
                         }
                         self.vim.go_to(line, byte);
+                        self.drag_from = Some((self.vim.row(), self.vim.col()));
                     } else {
                         self.vim_follow_layout();
+                        // A blank line the cursor passes over still starts
+                        // a drag from where it was pressed.
+                        if self.doc.lines[line].picture.is_none() {
+                            if matches!(self.vim.mode, Mode::Visual { .. }) {
+                                self.vim.leave_visual();
+                            }
+                            self.drag_from = Some((line, 0));
+                        }
                     }
                     if self.on_picture(line, col)
                         && let Some(full) = self.full_at(line)
@@ -1833,6 +1878,107 @@ impl Pager {
             }
             _ => Act::Same,
         }
+    }
+
+    /// A left drag from `drag_from`: Visual mode from there to the
+    /// character under the mouse, the screen scrolling a line once the
+    /// drag reaches its top or bottom edge.
+    fn drag_select(&mut self, col: usize, row: usize) -> Act {
+        // Past an edge, where the multiplexer holds a mouse that left the
+        // pane, a drag reported again at the same cell scrolls a line; a
+        // move along the edge's row selects there.
+        let held = self.drag_at.replace((col, row)) == Some((col, row));
+        self.drag_to(col, row, held)
+    }
+
+    /// The drag scrolled a line while it is held still at the top or
+    /// bottom edge, which the terminal reports nothing for: the run loop
+    /// asks each time it has waited a moment with no event.
+    pub fn drag_tick(&mut self) -> Act {
+        match self.drag_at {
+            Some((col, row)) if self.drag_from.is_some() && (row == 0 || row >= self.body()) => {
+                self.drag_to(col, row, true)
+            }
+            _ => Act::Same,
+        }
+    }
+
+    /// `drag_select` at `col`, `row`, scrolling a line past the edge it is
+    /// at when `held` there.
+    fn drag_to(&mut self, col: usize, row: usize, held: bool) -> Act {
+        let Some(from) = self.drag_from else {
+            return Act::Same;
+        };
+        let last = self.doc.lines.len().saturating_sub(1);
+        let body = self.body();
+        let selecting = matches!(self.vim.mode, Mode::Visual { .. });
+        let at_bottom = self.vim.row() + 1 >= self.top + body;
+        let line = if row >= body && held && at_bottom {
+            self.top + body
+        } else if row == 0 && held && self.vim.row() == self.top {
+            self.top.saturating_sub(1)
+        } else {
+            self.top + row.min(body.saturating_sub(1))
+        }
+        .min(last);
+        let at = col.checked_sub(self.gutter()).map_or(0, |c| self.left + c);
+        let byte = byte_at(&self.doc.lines[line].plain(), at);
+        if !selecting && (line, byte) == from {
+            return Act::Same;
+        }
+        let before = self.vim_state();
+        self.vim.select(from, (line, byte));
+        self.cursor = self.vim.row();
+        self.show_cursor();
+        self.vim.top = self.top;
+        self.show_cursor_across();
+        if self.vim_state() == before {
+            Act::Same
+        } else {
+            Act::Redraw
+        }
+    }
+
+    /// The selection's text, as `y` copies it, when the cell at `col`,
+    /// `row` is in it.
+    fn selection_under(&self, col: usize, row: usize) -> Option<String> {
+        if row >= self.body() {
+            return None;
+        }
+        let line = self.top + row;
+        let plain = self.doc.lines.get(line)?.plain();
+        let (start, end) = self.selected_cols(line, &plain)?;
+        let at = self.left + col.checked_sub(self.gutter())?;
+        if !(start..end).contains(&at) {
+            return None;
+        }
+        let text = self.vim.selected_text()?;
+        Some(if self.boxes.is_empty() {
+            text
+        } else {
+            unboxed(&text)
+        })
+    }
+
+    /// A right click's menu on a selection: copying it first, then the
+    /// view's own options where it has a menu.
+    fn open_selection_menu(&mut self, text: String, near: (u16, u16)) -> Act {
+        let copy = (COPY_SELECTION.to_string(), board::Do::Copy(text));
+        let (title, actions) = self.menu_of().unwrap_or(("", &[]));
+        let follows = self.follows && self.menu_of().is_some();
+        let title = if title.is_empty() {
+            SELECTION_MENU
+        } else {
+            title
+        };
+        self.menu = Some(super::menu::Open::led_by(
+            Some(copy),
+            title,
+            follows,
+            actions,
+            Some(near),
+        ));
+        Act::Redraw
     }
 
     /// The screen, as the bytes that draw it whole, held back until done
@@ -2334,7 +2480,7 @@ fn run_with(
                     Ok(_) => Act::Same,
                     Err(_) => Act::Quit,
                 },
-                Ok(false) => Act::Same,
+                Ok(false) => pager.drag_tick(),
                 Err(_) => Act::Quit,
             },
         };
@@ -3020,6 +3166,165 @@ mod tests {
             SystemTime::now(),
         );
         assert_eq!(pager.top, 0, "cut to a shorter copy");
+    }
+
+    /// The screen cell of byte `byte` of line `line`, unscrolled across.
+    fn cell_of(pager: &Pager, line: usize, byte: usize) -> (u16, u16) {
+        let plain = pager.doc.lines[line].plain();
+        let x = width_to(&plain, byte) + pager.gutter() - pager.left;
+        (x as u16, (line - pager.top) as u16)
+    }
+
+    /// The line whose text starts with `start`, after its indent.
+    fn line_starting(pager: &Pager, start: &str) -> usize {
+        (0..pager.doc.lines.len())
+            .find(|i| pager.doc.lines[*i].plain().trim_start().starts_with(start))
+            .expect("the line")
+    }
+
+    #[test]
+    fn a_drag_selects_the_text_between_and_y_copies_it() {
+        static COPIED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut pager = Pager::new(
+            markdown("First **line** of words\n\nSecond line here"),
+            40,
+            10,
+        );
+        pager.copy = |t| {
+            COPIED.lock().unwrap().push(t.to_string());
+            Ok(())
+        };
+        let first = line_starting(&pager, "First");
+        let second = line_starting(&pager, "Second");
+        let from = pager.doc.lines[first].plain().find("line").unwrap();
+        let to = pager.doc.lines[second].plain().find("d line").unwrap();
+        let (x, y) = cell_of(&pager, first, from);
+        pager.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y));
+        assert_eq!(
+            pager.vim.mode,
+            Mode::Normal,
+            "a press alone selects nothing"
+        );
+        let (x, y) = cell_of(&pager, second, to);
+        let act = pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), x, y));
+        assert_eq!(act, Act::Redraw);
+        assert!(matches!(pager.vim.mode, Mode::Visual { line: false, .. }));
+        pager.mouse(mouse(MouseEventKind::Up(MouseButton::Left), x, y));
+        assert!(
+            matches!(pager.vim.mode, Mode::Visual { .. }),
+            "kept once released"
+        );
+        let lit = pager.doc.lines[second].plain();
+        assert!(pager.selected_cols(second, &lit).is_some(), "lit");
+        press(&mut pager, "y");
+        assert_eq!(
+            COPIED.lock().unwrap().pop().as_deref(),
+            Some("line of words\n\n  Second"),
+            "as it shows, no markup"
+        );
+        assert_eq!(pager.note.as_deref(), Some("Copied 3 lines"));
+        assert_eq!(pager.vim.mode, Mode::Normal);
+        // Esc leaves a selection made with the mouse, as one made with v.
+        let (x, y) = cell_of(&pager, first, from);
+        pager.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y));
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), x + 3, y));
+        pager.mouse(mouse(MouseEventKind::Up(MouseButton::Left), x + 3, y));
+        assert!(matches!(pager.vim.mode, Mode::Visual { .. }));
+        assert_eq!(pager.key(key(KeyCode::Esc)), Act::Redraw);
+        assert_eq!(pager.vim.mode, Mode::Normal);
+        // A drag after the release selects nothing.
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), x, y));
+        assert_eq!(pager.vim.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn a_drag_past_the_bottom_edge_scrolls_and_extends_the_selection() {
+        let mut pager = Pager::new(markdown(&long_text()), 60, 12);
+        let bottom = pager.body() as u16;
+        let drag = |pager: &mut Pager, col: u16, row: u16| {
+            pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), col, row));
+            (pager.top, pager.vim.row())
+        };
+        let body = pager.body();
+        pager.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 4, 2));
+        assert_eq!(drag(&mut pager, 10, 5), (0, 5));
+        // Onto the prompt line, the last line's text; held past it, as the
+        // multiplexer reports a mouse below the pane, a line at a time.
+        assert_eq!(drag(&mut pager, 10, bottom), (0, body - 1));
+        assert_eq!(drag(&mut pager, 10, bottom), (1, body));
+        assert_eq!(drag(&mut pager, 10, bottom), (2, body + 1));
+        // Moved along that row, it selects there without scrolling.
+        assert_eq!(drag(&mut pager, 14, bottom), (2, body + 1));
+        assert_eq!(drag(&mut pager, 18, bottom), (2, body + 1));
+        let selection = pager.vim.selection().expect("still selecting");
+        assert_eq!(selection.start.0, 2, "from the press, a blank line");
+        // Held at the top edge it scrolls back up, and not along it.
+        assert_eq!(drag(&mut pager, 10, 0), (2, 2));
+        assert_eq!(drag(&mut pager, 10, 0), (1, 1));
+        assert_eq!(drag(&mut pager, 14, 0), (1, 1));
+        assert_eq!(drag(&mut pager, 18, 0), (1, 1));
+        // Held still there, which the terminal reports nothing for, the run
+        // loop's wait with no event scrolls it on.
+        assert_eq!(pager.drag_tick(), Act::Redraw);
+        assert_eq!((pager.top, pager.vim.row()), (0, 0));
+        assert_eq!(pager.drag_tick(), Act::Same, "at the top");
+        assert_eq!(drag(&mut pager, 10, bottom), (0, body - 1));
+        pager.drag_tick();
+        pager.drag_tick();
+        assert_eq!((pager.top, pager.vim.row()), (2, body + 1));
+        pager.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 10, bottom));
+        assert_eq!(pager.drag_tick(), Act::Same, "released");
+        assert_eq!(pager.top, 2);
+    }
+
+    #[test]
+    fn a_drag_held_as_the_text_is_laid_out_again_ends() {
+        let mut pager = Pager::new(markdown(&long_text()), 60, 12);
+        pager.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 4, 3));
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 5));
+        assert!(matches!(pager.vim.mode, Mode::Visual { .. }));
+        pager.resize(40, 12);
+        assert_eq!(pager.vim.mode, Mode::Normal);
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 10, 6));
+        assert_eq!(
+            pager.vim.mode,
+            Mode::Normal,
+            "no anchor from the old layout"
+        );
+    }
+
+    #[test]
+    fn a_right_click_on_a_selection_offers_to_copy_it_first() {
+        static COPIED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut pager =
+            Pager::new(markdown("Some words to copy\n\nAnd more"), 40, 10).following(None);
+        pager.copy = |t| {
+            COPIED.lock().unwrap().push(t.to_string());
+            Ok(())
+        };
+        let line = line_starting(&pager, "Some");
+        let from = pager.doc.lines[line].plain().find("words").unwrap();
+        let (x, y) = cell_of(&pager, line, from);
+        pager.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y));
+        pager.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), x + 4, y));
+        pager.mouse(mouse(MouseEventKind::Up(MouseButton::Left), x + 4, y));
+        assert_eq!(
+            pager.mouse(mouse(MouseEventKind::Down(MouseButton::Right), x + 2, y)),
+            Act::Redraw
+        );
+        let frame = pager.frame_with_menu();
+        let copy = frame.find(COPY_SELECTION).expect("copying offered");
+        let again = frame
+            .find(super::super::menu::AGAIN)
+            .expect("the view's own");
+        assert!(copy < again, "copying first");
+        assert_eq!(pager.key(key(KeyCode::Enter)), Act::Redraw);
+        assert_eq!(COPIED.lock().unwrap().pop().as_deref(), Some("words"));
+        assert_eq!(pager.note.as_deref(), Some("Copied"));
+        assert_eq!(pager.vim.mode, Mode::Normal);
+        // Off the selection, a right click opens the view's menu as before.
+        pager.mouse(mouse(MouseEventKind::Down(MouseButton::Right), x + 2, y));
+        assert!(!pager.frame_with_menu().contains(COPY_SELECTION));
     }
 
     #[test]
