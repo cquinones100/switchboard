@@ -684,7 +684,11 @@ async fn reacted_to(
         Err(why) if gone(&why, "conversations.history") => return Ok(None),
         Err(why) => return Err(why),
     }
-    let params = json!({ "channel": channel, "ts": ts, "limit": 1 });
+    // Given a reply, Slack answers with its thread's first message ahead
+    // of it, so the reply is asked for by its time too, the two together.
+    let params = json!({
+        "channel": channel, "ts": ts, "latest": ts, "oldest": ts, "inclusive": true, "limit": 2,
+    });
     match api(client, true, "conversations.replies", &params, source).await {
         Ok(said) => Ok(at(&said)),
         Err(why) if gone(&why, "conversations.replies") => Ok(None),

@@ -248,6 +248,10 @@ pub struct Ref {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
     pub ts: String,
+    /// When a reaction item came (its reaction's time), which dismissing
+    /// it puts away up to, since it is listed by that time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 /// Dismisses messages until their threads get something newer.
@@ -261,7 +265,7 @@ pub fn dismiss(state: &Path, messages: &[Ref], now: i64) {
             ..Message::default()
         }
         .thread_key();
-        let ts: f64 = m.ts.parse().unwrap_or(0.0);
+        let ts: f64 = m.at.as_ref().unwrap_or(&m.ts).parse().unwrap_or(0.0);
         let was = all.get(&key).and_then(Value::as_f64).unwrap_or(0.0);
         all.insert(key, was.max(ts).into());
     }
@@ -484,7 +488,12 @@ pub fn slack_view(look: &Look) -> ViewData {
             .data(json!({
                 "kind": m.kind,
                 "old": old,
-                "message": Ref { channel: m.channel.clone(), thread: m.thread.clone(), ts: m.ts.clone() },
+                "message": Ref {
+                    channel: m.channel.clone(),
+                    thread: m.thread.clone(),
+                    ts: m.ts.clone(),
+                    at: m.reaction.as_ref().map(|r| r.at.clone()),
+                },
                 "user": m.user,
                 "from": m.from,
                 "where": m.r#where,
@@ -990,11 +999,13 @@ mod tests {
                     channel: "C1".into(),
                     thread: None,
                     ts: items[0]["ts"].as_str().unwrap().into(),
+                    at: None,
                 },
                 Ref {
                     channel: "C3".into(),
                     thread: None,
                     ts: items[1]["ts"].as_str().unwrap().into(),
+                    at: None,
                 },
             ],
             later,

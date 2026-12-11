@@ -1162,6 +1162,22 @@ fn someone_reacting_to_your_message_over_socket_mode_adds_an_item_that_notifies(
         "nothing said of the scope while it is off"
     );
     live.abort();
+
+    // Dismissed, it goes, though it came after the message it is on.
+    let reacted = view()
+        .items
+        .into_iter()
+        .find(|i| i.data.get("reaction").is_some_and(|r| r.is_object()))
+        .unwrap();
+    let message: slack::Ref = serde_json::from_value(reacted.data["message"].clone()).unwrap();
+    slack::dismiss(&dirs.state, &[message], util::now_ms());
+    assert!(
+        !view()
+            .items
+            .iter()
+            .any(|i| i.data.get("reaction").is_some_and(|r| r.is_object())),
+        "dismissed"
+    );
     std::fs::remove_file(home.root.join("settings.json")).unwrap();
     switchboard::settings::reload_settings();
     // SAFETY: as above.

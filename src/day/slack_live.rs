@@ -197,11 +197,13 @@ async fn take(
     };
     if reaction {
         return match slack_api::reaction_of_event(&client, event, &who, SOURCE).await {
-            Ok(Some(item)) => Some(
+            Ok(Some(item)) => Some({
+                // As `take_live` does: a look saves the same file.
+                let _saving = super::slack::saving();
                 super::slack::add(&dirs.state, &json!({ "items": [item] }), util::now_ms())
                     .map(|_| 1)
-                    .map_err(|e| e.to_string()),
-            ),
+                    .map_err(|e| e.to_string())
+            }),
             Ok(None) => None,
             Err(why) => {
                 if let Some(wait) = slack_user::retry_after_ms(&why) {
