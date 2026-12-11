@@ -84,9 +84,23 @@ pub struct Message {
     /// the words (`slack_look::linked`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
+    /// The names of the files it shares, each shown on a line of its own
+    /// after its text (`shown`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 impl Message {
+    /// Its text, then a `📎 <name>` line for each file it shares.
+    pub fn shown(&self) -> String {
+        let files = self.files.iter().map(|f| format!("📎 {f}"));
+        std::iter::once(self.text.clone())
+            .filter(|t| !t.is_empty())
+            .chain(files)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     fn ts(&self) -> f64 {
         self.ts.parse().unwrap_or(0.0)
     }
@@ -416,7 +430,7 @@ pub fn slack_view(look: &Look) -> ViewData {
                     if old { " · seen" } else { "" }
                 ),
             )
-            .detail(m.text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .detail(m.shown().split_whitespace().collect::<Vec<_>>().join(" "))
             .state(if old {
                 State::Idle
             } else if m.kind == "dm" || m.kind == "mention" {
@@ -453,7 +467,7 @@ pub fn slack_view(look: &Look) -> ViewData {
                     .map(|r| format!("{} {}", r.from, r.text.split_whitespace().collect::<Vec<_>>().join(" ")))
                     .unwrap_or_default(),
             }));
-            item.lines = m.text.split('\n').map(str::to_string).collect();
+            item.lines = m.shown().split('\n').map(str::to_string).collect();
             if let Some(link) = &m.link {
                 item = item.target(Target::Url(link.clone()));
             }
@@ -738,6 +752,15 @@ fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Resu
                     kept
                 }
             },
+            files: i
+                .get("files")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|f| text(Some(f), 200))
+                .filter(|f| !f.is_empty())
+                .take(20)
+                .collect(),
         })
         .collect();
     let new = items.len();
@@ -761,8 +784,16 @@ fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Resu
         now - ((ts * 1000.0) as i64) < KEEP_MS
     });
     let mut merged: indexmap::IndexMap<String, Message> = indexmap::IndexMap::new();
-    for m in saved.items.into_iter().chain(items) {
-        merged.insert(format!("{}:{}", m.channel, m.ts), m);
+    for mut m in saved.items.into_iter().chain(items) {
+        let key = format!("{}:{}", m.channel, m.ts);
+        // The connector's look reads no files, so its copy keeps those a
+        // read through your token saved.
+        if m.files.is_empty()
+            && let Some(had) = merged.get_mut(&key)
+        {
+            m.files = std::mem::take(&mut had.files);
+        }
+        merged.insert(key, m);
     }
     let mut kept: Vec<Message> = merged
         .into_values()
@@ -1062,6 +1093,25 @@ mod tests {
         assert_eq!(message.data["mark_failed"], "no network");
         assert_eq!(message.more, ["Couldn't mark it read in Slack: no network"]);
         let _ = std::fs::remove_dir_all(state.parent().unwrap());
+    }
+
+    #[test]
+    fn a_look_that_reads_no_files_keeps_those_saved() {
+        let state = dirs("files");
+        let now = 1_800_000_000_000;
+        let dm = |files: Value| {
+            json!({ "items": [{ "kind": "dm", "channel": "D9", "where": "Bo", "user": "U9",
+                "from": "Bo", "text": "", "ts": "1799999900.000100", "files": files }] })
+        };
+        save(&state, &dm(json!(["report.pdf"])), now).unwrap();
+        save(&state, &dm(json!([])), now).unwrap();
+        assert_eq!(read(&state).unwrap().items[0].files, ["report.pdf"]);
+        save(&state, &dm(json!(["q3.csv"])), now).unwrap();
+        assert_eq!(
+            read(&state).unwrap().items[0].files,
+            ["q3.csv"],
+            "a read that has files gives its own"
+        );
     }
 
     #[test]

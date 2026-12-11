@@ -1064,6 +1064,12 @@ mod tests {
                 .contains("Read the whole thread with the Slack connector")
         );
         assert_eq!(h.dir, None, "a directory asked for");
+        // A message that only shares a file hands over its file's line.
+        let mut file = message.clone();
+        file.lines = vec!["📎 report.pdf".into()];
+        let h = handoff_of(&notice_choices(&file, &[], &c));
+        assert!(h.text.ends_with(":\n\n> 📎 report.pdf"), "{}", h.text);
+        assert!(h.prompt.contains("> 📎 report.pdf"), "{}", h.prompt);
         // An Inbox notification, its keys clear of the ticket's own.
         let inbox = Item::new("inbox\tn1", "AB-3 Do it")
             .target(Target::Url("https://linear.app/x/issue/AB-3".into()))
