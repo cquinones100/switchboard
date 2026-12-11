@@ -558,6 +558,19 @@ pub async fn look_slack(
                                 }
                             }
                         }
+                        // Kept now, so a look failing after it doesn't ask again.
+                        let _saving = slack::saving();
+                        let mut kept = util::read_json_object(&state_file);
+                        for key in ["names", "names_of", "names_tried"] {
+                            match state.get(key) {
+                                Some(v) => kept.insert(key.into(), v.clone()),
+                                None => kept.remove(key),
+                            };
+                        }
+                        let _ = util::write_atomic(
+                            &state_file,
+                            util::json_compact(&Value::Object(kept)),
+                        );
                     }
                     let found = token_search(&client, &me, since, mine_since).await;
                     match found {
