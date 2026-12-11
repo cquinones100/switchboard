@@ -1766,6 +1766,11 @@ fn hand_to_a_tab(choice: &str, title: &str, says: &str, before: Before) -> Strin
     wait_list(&server, "the second tab in front", |l| {
         tabs(l)[1]["current"] == true
     });
+    assert_eq!(
+        server.ok(&["show", "-t", &second, "@tab_slack"]).trim(),
+        "https://slack.example/m",
+        "the tab keeps the message's link"
+    );
     match before {
         Before::Asking | Before::AskingInAutoMode | Before::Dialog => {
             client.wait_text("is asking something");
@@ -1910,6 +1915,15 @@ fn m_tab_returns_to_the_view_a_notification_led_to_after_a_tab_opened_for_its_it
     wait_list(&server, "the tab for it in front", |l| {
         tabs(l).len() == 2 && tabs(l)[1]["current"] == true
     });
+    let new_pane = tabs(&server.list())[1]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        server.ok(&["show", "-t", &new_pane, "@tab_slack"]).trim(),
+        "https://slack.example/a",
+        "the new tab keeps the message's link"
+    );
     common::stay();
     client.wait_for("mission control closed", closed);
     common::stay();

@@ -167,6 +167,7 @@ impl Views {
             commands::SEARCH_SLACK => self.search_everything(ctx, client, Source::Slack.prefix()),
             commands::READ_LINK => self.ask_link(ctx, client),
             commands::OPEN_LINK_BEING_READ => self.open_link_read(ctx, client),
+            commands::OPEN_SLACK_MESSAGE => self.open_slack_message(ctx, client),
             commands::OPEN_LINK => self.pick_link(ctx, client, false),
             commands::COPY_LINK => self.pick_link(ctx, client, true),
             commands::GO_TO_MENTIONED_TAB => self.pick_mentioned_tab(ctx, client, false),
@@ -2317,6 +2318,21 @@ impl Views {
         match url {
             Some(url) => self.open_link(ctx, client, url),
             None => ctx.say(Some(client), "No link is being read in this tab"),
+        }
+    }
+
+    /// The Slack message handed to the tab last (`@tab_slack`), in the
+    /// browser.
+    fn open_slack_message(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
+        let Some((_, tab, _)) = Self::here(ctx, client) else {
+            return;
+        };
+        let url = ctx
+            .tab_opt(tab, crate::mission::choices::TAB_SLACK)
+            .filter(|u| links::host_of(u).is_some());
+        match url {
+            Some(url) => self.open_link(ctx, client, url),
+            None => ctx.say(Some(client), "No Slack message for this tab"),
         }
     }
 }

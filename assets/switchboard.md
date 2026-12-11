@@ -42,6 +42,14 @@ To name a tab, set its `@tab_name`; never `switchboard rename-tab`, whose name s
 switchboard set @tab_name 'Review loop: settings page layout'
 ```
 
+## A tab's Slack message
+
+A tab handed a Slack message from mission control keeps its link as `@tab_slack`, which M-p's "Open the tab's Slack message in the browser" opens. When I ask to tie the tab to a Slack message, set it to the message's link:
+
+```
+switchboard set @tab_slack 'https://example.slack.com/archives/C123/p1700000000000100'
+```
+
 ## A duplicate in autopilot's tab
 
 In a tab autopilot opened, when the work it was opened for is already started or done elsewhere (another item, issue, PR or tab), mark it so with `switchboard autopilot-duplicate '<which>'`, which `switchboard set` can't do: autopilot skips the item with that reason and closes the tab.
