@@ -36,6 +36,7 @@ pub mod setting;
 pub mod shape;
 pub mod shape_batch;
 pub mod skill_path;
+pub mod slack_send;
 pub mod slack_updates_save;
 pub mod slot;
 pub mod statusline;
@@ -330,6 +331,11 @@ pub const COMMANDS: &[Command] = &[
         name: "watch-note",
         run: watch_note::main,
         about: "Watch a note for new items",
+    },
+    Command {
+        name: "slack-send",
+        run: slack_send::main,
+        about: "Send a Slack message as you (--to <channel, person or message link> --file <text> [--draft]), as the Slack view's reply box does, while Settings' slack_send is on (run by /slack-send)",
     },
     Command {
         name: "slack-updates-save",

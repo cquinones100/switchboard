@@ -47,6 +47,7 @@ pub mod slack_emoji;
 pub mod slack_live;
 pub mod slack_look;
 pub mod slack_reply;
+pub mod slack_send;
 pub mod slack_thread;
 pub mod slack_user;
 pub mod slack_view;
