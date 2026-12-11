@@ -718,11 +718,15 @@
       "page": "design"
     },
     "PicturesChosen.dc.html": {
-      "title": "170. Pictures beside a narrow lone pane with one chosen: a click chooses a picture in place of closing them and gives them the keys, the tab's pane greyed; the chosen one's card in the accent, the one under the mouse lit; the bottom line says the keys that work",
+      "title": "170. Pictures beside a narrow lone pane with one chosen: a click chooses a picture in place of closing them and gives them the keys, the tab's pane greyed; the chosen one's card in the accent, the one under the mouse lit; the bottom line says the keys that work, h, Esc and M-g each giving the keys back to the tab's pane at their left",
       "page": "design"
     },
     "PicturesMenu.dc.html": {
       "title": "171. The chosen picture's menu, from Enter, Space or a right click: Open in Finder, Open in Preview, Copy its path, Close the pictures; Esc gives the keys back with the pictures still up",
+      "page": "design"
+    },
+    "PicturesBack.dc.html": {
+      "title": "221. M-g brings back the pictures a tab showed once they have closed: every file switchboard look showed in it over several looks, newest first, a file shown again moved to the front, at most 30, one gone from disk left out, beside the narrow lone pane with the newest chosen and holding the keys; j and k move the choice, h, Esc or M-g give the keys back; with none kept M-g says No pictures shown in this tab yet.",
       "page": "design"
     },
     "PhoneKit.dc.html": {
