@@ -759,15 +759,17 @@ pub trait Ctx {
     /// Names every tab again, and forgets what was kept for tabs and
     /// directories that are gone.
     fn name_all_tabs(&mut self);
-    /// The tab's current PR's number (`tabs::prs`): the one picked, else
-    /// its branch's, else the newest its session opened.
+    /// The tab's current PR's number (`tabs::prs::current`): the one
+    /// picked, else its branch's, else the newest the server's rule takes.
     fn tab_pr(&self, tab: crate::mux::TabId) -> Option<u64>;
     /// The repository the tab's PR is in, when its lookup said: origin's,
     /// or in a fork's clone the project upstream names.
     fn tab_pr_repo(&self, tab: crate::mux::TabId) -> Option<crate::integrations::github::Repo>;
 
-    /// Takes the merged and closed PRs (`done`) a tab's session opened off
-    /// its list once they have been seen so: a lookup's answer while the
+    /// Counts the listed PRs each tab is on the head branch of as worked
+    /// on, then takes the merged and closed PRs (`done`) a tab's session
+    /// opened off its list once they have been seen so, but those the
+    /// lookups keep (`Server::drop_finished_tab_prs`).
     fn drop_finished_tab_prs(&mut self, done: &dyn Fn(&crate::tabs::prs::TabPr) -> bool);
 
     fn ask_items(
