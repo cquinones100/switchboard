@@ -27,8 +27,35 @@ pub const LIST: &str = "@tab_prs";
 /// The ones of `LIST` the session made with `gh pr create`, written as it
 /// is: each may stay current once merged, while the tab is in its
 /// repository on its branch or the default branch (`merged_stays_current`), where a PR
-/// only looked at is current only while open.
+/// only looked at, and never worked on (`WORKED`), is current only while
+/// open.
 pub const MADE: &str = "@tab_prs_made";
+/// The ones of `LIST` the session only looked at, then was seen on the
+/// head branch of (a teammate's PR checked out and worked on): each stays
+/// current once merged as one of `MADE` does, but only `MADE`'s count as
+/// another PR of the session's open there, so a PR checked out to try it
+/// never unseats one the tab made and landed.
+pub const WORKED: &str = "@tab_prs_worked";
+/// The one of `MADE` and `WORKED` whose head branch the tab was last seen
+/// on, `<owner>/<name>#<n>`: on the default branch, of the merged ones
+/// that may stay current, it is the one that does, so the PR last worked on
+/// leads the label. Set as the tab is seen coming onto a head branch
+/// (`ON_HEAD`); a PR made with `gh pr create` since clears it.
+pub const LAST_HEAD: &str = "@tab_pr_last_head";
+/// The PR whose head branch the tab was on at the lookups' last answer,
+/// none when it was on none, so `LAST_HEAD` is set only as it comes there.
+pub const ON_HEAD: &str = "@tab_pr_on_head";
+/// The PRs of `MADE` and `WORKED` (`opt` reading a tab option), the
+/// session's own.
+pub fn own(opt: impl Fn(&str) -> Option<String>) -> Vec<TabPr> {
+    let mut list = read(&opt(MADE).unwrap_or_default());
+    for pr in read(&opt(WORKED).unwrap_or_default()) {
+        if let Some(more) = with(&list, pr) {
+            list = more;
+        }
+    }
+    list
+}
 /// The one picked as current, `<owner>/<name>#<n>`.
 pub const CURRENT: &str = "@tab_pr_current";
 
@@ -119,11 +146,12 @@ pub fn joined(branch: Option<&TabPr>, opened: &[TabPr]) -> Vec<TabPr> {
 
 /// The tab's current PR among `all`: the one picked while it is listed,
 /// else the branch's, else the newest that `eligible` takes (the server's:
-/// one the session made, else one the lookups know is open), so a merged
-/// PR the session only looked at never becomes a branchless tab's PR and
-/// files it under Merged, while one it made stays current, marked merged,
-/// until it leaves the list, which the lookups keep it on while
-/// `merged_stays_current` holds.
+/// one the lookups know is open, a merged one the session made or worked on
+/// while the lookups keep it, else a closed one it made), so a merged PR the
+/// session only looked at never becomes a branchless tab's PR and files it
+/// under Merged, while one it made or worked on stays current, marked
+/// merged, while the lookups keep it on the list (`merged_stays_current`,
+/// on the default branch one alone).
 pub fn current(
     all: &[TabPr],
     branch: Option<&TabPr>,
@@ -149,7 +177,7 @@ pub struct Place<'a> {
     pub another_open: bool,
 }
 
-/// Whether a merged PR the session made, `head` its branch, may still be
+/// Whether a merged PR the session made or worked on, `head` its branch, may still be
 /// the tab's current PR: while the tab is in the PR's repository, on that
 /// branch (before the landing's cleanup) or on the default branch with no
 /// other PR its session made open (the worktree removed, the tab back in the main
