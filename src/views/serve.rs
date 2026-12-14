@@ -636,8 +636,8 @@ impl Views {
     }
 
     /// The ticket `ticket_known` finds, as a tab names it short (`#12`,
-    /// `ENG-42`), from what the server holds alone; with `any`, one of a
-    /// service turned off too, after those on, as the phone lists it.
+    /// `ENG-42`), from what the server holds alone; with `any`, one chosen
+    /// for the tab of a service turned off too, last, as the phone lists it.
     pub(crate) fn ticket_short_by(ctx: &dyn Ctx, tab: TabId, any: bool) -> Option<String> {
         let t = ctx.tab(tab)?;
         let chosen = t.opts.get(TAB_TICKET).and_then(|v| Ticket::parse(v));
@@ -648,11 +648,8 @@ impl Views {
         let branch = ctx
             .tab_path(tab)
             .and_then(|d| ctx.part::<TabNames>().names.branch(d));
-        let mut on: Vec<tickets::Source> = tickets::Source::all()
-            .filter(|s| any || s.is_on())
-            .collect();
-        on.sort_by_key(|s| !s.is_on());
-        // The branch, by each source (those on first), then the names.
+        let on: Vec<tickets::Source> = tickets::Source::all().filter(|s| s.is_on()).collect();
+        // The branch first, by each source on, then the names.
         let in_branch = || {
             on.iter()
                 .find_map(|s| branch.and_then(|b| s.short_in_branch(b)))
