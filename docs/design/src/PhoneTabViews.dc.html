@@ -288,6 +288,10 @@ const promptCard = (sx, y, h, title, right) => card(sx + 1, y, 34, h, { state: '
 // and the panel opens on its PR or ticket, or, with neither, on the list, as for a tab with none. The tab's views are
 // Settings' phone_tab_views, on by default, within phone_views: with phone_tab_views off the swipe opens the list as board
 // 185 draws it, and with phone_views off there is no panel at all. The build widens CLAUDE.md's phone rule to these views.
+// Opening the PR or the ticket reads it again on the computer in the background, at most once a minute for each, as M-v and
+// M-i read it, and the view redraws in place once it answers; until then, and when the read fails or its service is off in
+// Settings, it shows the copy it has, a read that didn't happen saying so in a dim line under the head with when it was
+// last read. Their head ends in ⋯, whose menu (board 190) reads it again at once.
 const C = { bg: '#11121a', surface: '#1b1e29', raised: '#20243a', chosen: '#262b40', line: '#3a3f52', text: '#c9cdd9', dim: '#8d93a8', faint: '#565b6e', accent: '#5fd7ff', ink: '#11131a', yellow: '#f2c56b', ybg: '#3a3220', green: '#7fd18b', gbg: '#1d3a2a', blue: '#82aaff', bbg: '#20304f', red: '#ff8a94', claude: '#d97757', you: '#5f9fd7' };
 const PT = (pt) => pt / 22, Wd = (pt) => pt / 10.4;
 // TEXT AS AN IMAGE, so it sits on the controls drawn as images: one color, one size, vertically centered in its box.
@@ -337,13 +341,19 @@ const header = (sx, y, title, chip) => {
   K(sx, y + PT(48), 36, 0.06, 'background:' + C.line);
 };
 
-// THE PANEL'S HEAD: 48 pt, as the channel's: ‹ to the list of views, the title, and the tab it belongs to as a chip.
-const tHead = (sx, left, title, chip) => {
+// THE PANEL'S HEAD: 48 pt, as the channel's: ‹ to the list of views, the title, and the tab it belongs to as a chip;
+// a PR's and a ticket's (`more`) end in ⋯, their menu, which reads them again.
+const tHead = (sx, left, title, chip, more) => {
   icon(sx + 0.4, 3, left, 'fill');
-  tx(sx + 5.4, 3, 22, PT(44), title, C.text, 12, true);
-  if (chip) chipK(sx + 35.4 - ([...chip].length * 7 + 16) / 8, 3.45, chip, C.dim, C.raised);
+  tx(sx + 5.4, 3, more ? 17 : 22, PT(44), title, C.text, 12, true);
+  const end = more ? 35.4 - Wd(44) - 0.6 : 35.4;
+  if (chip) chipK(sx + end - ([...chip].length * 7 + 16) / 8, 3.45, chip, C.dim, C.raised);
+  if (more) icon(sx + 35.6 - Wd(44), 3, '⋯', 'fill');
   K(sx, 3 + PT(48), 36, 0.06, 'background:' + C.line);
 };
+// THE DIM LINE under the head of a PR or ticket the computer couldn't read again, or won't while its service is off in
+// Settings: why, and when the copy shown was last read.
+const stale = (sx, y, text) => { for (const l of wrap(text, 33)) put(sx + 2, y++, l, 'd'); return y + 1; };
 // A SECTION'S LABEL and a list row, 56 pt, as a tab's in the drawer: a mark, its name, what it holds under it.
 const lRow = (sx, y, st, name, sub, n, tone, held) => {
   const bg = held ? row(sx, y, 36, 2, true) : '';
@@ -359,7 +369,7 @@ const para = (sx, y, lines, tone) => { lines.forEach((l, i) => put(sx + 2, y + i
 // 1. THE PR: the swipe on tab 6's channel opens on its PR, the first it has: its title, its state, its checks, then its
 // description, as the PR view draws them.
 { const sx = phone(8, 'Swiped in on tab 6: its PR', '1');
-  tHead(sx, '‹', 'PR #41', 'tab 6');
+  tHead(sx, '‹', 'PR #41', 'tab 6', true);
   let y = 7;
   T(sx + 2, y, ['review PR 41: time the redraw', 't', 'b']); y++;
   T(sx + 2, y, ['against both fixture sets', 't', 'b']); y += 2;
@@ -373,10 +383,11 @@ const para = (sx, y, lines, tone) => { lines.forEach((l, i) => put(sx + 2, y + i
   T(sx + 2, y, ['Before this PR', 't', 'b']); y++;
   para(sx, y, ['The redraw test timed notes-400', 'alone.'], 'd'); }
 
-// 2. THE TICKET: the ticket view's text, a GitHub issue here; its number, title, state, then its body.
-{ const sx = phone(46, 'Its ticket', '1');
-  tHead(sx, '‹', 'Issue #163', 'tab 6');
-  let y = 7;
+// 2. THE TICKET: the ticket view's text, a GitHub issue here; its number, title, state, then its body. Read again as it
+// opened, the read failed: the copy it had, and under the head, dim, that it couldn't be read again and when it last was.
+{ const sx = phone(46, 'Its ticket, not read again', '1');
+  tHead(sx, '‹', 'Issue #163', 'tab 6', true);
+  let y = stale(sx, 7, "Couldn't read it again. Last read 14m ago.");
   T(sx + 2, y, ['FEAT: Time the redraw on both', 't', 'b']); y++;
   T(sx + 2, y, ['fixture sets', 't', 'b']); y += 2;
   let cx = sx + 2; cx += chipK(cx, y, 'open', C.green, C.gbg) + 1; chipK(cx, y, 'autopilot', C.dim, C.raised); y += 2;
