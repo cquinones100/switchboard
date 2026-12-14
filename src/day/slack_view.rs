@@ -853,7 +853,7 @@ impl Server {
         reply: crate::day::slack_reply::Reply,
         text: &str,
     ) {
-        self.slack_reply_box_with(client, reply, text, None);
+        self.slack_reply_box_with(client, reply, text, Vec::new(), None);
     }
 
     /// `slack_reply_box`, saying in the box why the last Send didn't send.
@@ -862,13 +862,43 @@ impl Server {
         client: ClientId,
         reply: crate::day::slack_reply::Reply,
         text: &str,
+        mentions: Vec<crate::day::slack_reply::Mention>,
         failed: Option<String>,
     ) {
         use crate::day::slack_reply::Way;
+        use crate::mission::reply_box::{MENTIONS_NEED, ReplyBox, mentions_of};
+        let state = crate::day::Dirs::here().state;
         let signed_in = || crate::day::slack_reply::sends_as_you(&crate::day::Dirs::here().state);
-        let boxed = crate::mission::reply_box::ReplyBox::new(reply.clone(), text)
+        let mut boxed = ReplyBox::new(reply.clone(), text)
+            .with_mentions(mentions)
             .failed(failed.clone())
             .as_draft(Way::now() == Way::Draft && !signed_in());
+        // The people for @, read off the server's task with your own
+        // sign-in, or kept from a read within the day.
+        match crate::day::slack_user::signed_in(&state).filter(|_| signed_in()) {
+            None => boxed.mentions_off(MENTIONS_NEED.to_string()),
+            Some(sign_in) => {
+                let tx = self.tx.clone();
+                let id = boxed.id;
+                tokio::spawn(async move {
+                    let got = crate::day::slack_reply::people(&state, &sign_in.team).await;
+                    let _ = tx.send(Event::Run(Box::new(move |ctx| {
+                        if let Some(c) = ctx.client_mut(client)
+                            && let Some(b) = c.overlays.find_mut::<ReplyBox>()
+                            && b.id == id
+                        {
+                            match got {
+                                Ok(people) => b.set_people(people),
+                                Err(why) => b.mentions_off(format!(
+                                    "Couldn't read your Slack's people for mentions: {why}"
+                                )),
+                            }
+                            c.dirty = true;
+                        }
+                    })));
+                });
+            }
+        }
         self.open(
             client,
             Box::new(boxed),
@@ -877,11 +907,12 @@ impl Server {
                     return;
                 };
                 let text = p.query;
+                let mentions = mentions_of(&p.value);
                 // As the setting and the sign-in say now, were either
                 // changed under the box.
                 let way = Way::now();
                 if way == Way::Draft && !signed_in() {
-                    server.slack_reply_deliver(client, reply, text, Way::Draft);
+                    server.slack_reply_deliver(client, reply, text, mentions, Way::Draft);
                     return;
                 }
                 let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -890,12 +921,12 @@ impl Server {
                 server.ask(client, question, move |server, client, yes| {
                     if !yes {
                         // Kept: a reply Slack may have taken still says so.
-                        server.slack_reply_box_with(client, reply, &text, failed);
+                        server.slack_reply_box_with(client, reply, &text, mentions, failed);
                         return;
                     }
                     // As the question was asked: a setting changed under it
                     // never turns a send into a draft.
-                    server.slack_reply_deliver(client, reply, text, way);
+                    server.slack_reply_deliver(client, reply, text, mentions, way);
                 });
             })),
         );
@@ -913,9 +944,10 @@ impl Server {
         client: ClientId,
         reply: crate::day::slack_reply::Reply,
         text: String,
+        mentions: Vec<crate::day::slack_reply::Mention>,
         way: crate::day::slack_reply::Way,
     ) {
-        use crate::day::slack_reply::{Delivered, Delivery, Way, deliver, token_unused};
+        use crate::day::slack_reply::{Delivered, Delivery, Way, deliver_with, token_unused};
         let tx = self.tx.clone();
         let state = crate::day::Dirs::here().state;
         let signed_in = crate::day::slack_reply::sends_as_you(&state);
@@ -929,7 +961,7 @@ impl Server {
             let Delivery {
                 result,
                 token_refused,
-            } = deliver(&crate::day::ClaudeNow, token, &reply, &text, way).await;
+            } = deliver_with(&crate::day::ClaudeNow, token, &reply, &text, &mentions, way).await;
             // Through the connector: no token, or one that couldn't be used.
             let connector = !tried || token_refused.is_some();
             let unused = token_refused.as_deref().map(token_unused);
@@ -982,11 +1014,17 @@ impl Server {
                         After::SlackNoDraft {
                             reply,
                             text,
+                            mentions,
                             why,
                             draft_there: none.draft_there,
                         }
                     } else {
-                        After::SlackReplyAgain { reply, text, why }
+                        After::SlackReplyAgain {
+                            reply,
+                            text,
+                            mentions,
+                            why,
+                        }
                     };
                     (None, Some(after))
                 }
@@ -1031,6 +1069,7 @@ impl Server {
         client: ClientId,
         reply: crate::day::slack_reply::Reply,
         text: String,
+        mentions: Vec<crate::day::slack_reply::Mention>,
         why: String,
         draft_there: bool,
     ) {
@@ -1041,7 +1080,7 @@ impl Server {
         }
         let menu = Menu::new("No draft made", options).body(why);
         self.choose(client, menu, move |server, client, chose| {
-            server.slack_reply_box(client, reply, &text);
+            server.slack_reply_box_with(client, reply, &text, mentions, None);
             if let (Some(1), Some(link)) = (chose, there) {
                 server.mission_do(client, Do::Open(link), "Take me to it");
             }

@@ -371,7 +371,7 @@
     "key": "slack_reply",
     "category": "Mission control: Slack",
     "label": "Reply from the Slack view",
-    "description": "A Slack message's Enter menu in the Slack view offers to reply in its thread or its channel, or in its DM: a box to type in, and Send leaves your words as typed: with your own Slack sign-in (switchboard setup slack-user), sent as you through it after asking, naming who can read it; without one, or when Slack refuses it, through Claude's Slack connector, as Slack messages go out as says: a draft in Slack for you to send there, or sent at once after asking. Off, as it is by default since it sends your words to Slack, the menu offers no replies",
+    "description": "A Slack message's Enter menu in the Slack view offers to reply in its thread or its channel, or in its DM: a box to type in, where @ offers your workspace's people (read with your own Slack sign-in and kept a day on this computer), and Send leaves your words as typed, each person picked as Slack's mention of them: with your own Slack sign-in (switchboard setup slack-user), sent as you through it after asking, naming who can read it; without one, or when Slack refuses it, through Claude's Slack connector, as Slack messages go out as says: a draft in Slack for you to send there, or sent at once after asking. Off, as it is by default since it sends your words to Slack, the menu offers no replies",
     "default": false
   },
   {
@@ -416,7 +416,7 @@
     "key": "slack_token_reads",
     "category": "Mission control: Slack",
     "label": "Read Slack through your own token",
-    "description": "With a Slack sign-in of your own (switchboard setup slack-user), the Slack view's look, its threads and pictures, and search everything's Slack results read Slack's Web API with your token rather than a Claude connector call each, falling back to the connector when Slack refuses the token or a scope is missing, and saying why under the view's header. Off, every read goes through the connector",
+    "description": "With a Slack sign-in of your own (switchboard setup slack-user), the Slack view's look, its threads and pictures, and search everything's Slack results read Slack's Web API with your token rather than a Claude connector call each, falling back to the connector when Slack refuses the token or a scope is missing, and saying why under the view's header. Off, those reads go through the connector; the reply box's list of people for @, which the connector can't give, still reads through your token",
     "default": true
   },
   {

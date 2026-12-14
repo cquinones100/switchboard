@@ -32,6 +32,11 @@
 //! at once, what came before it in that conversation and thread is read
 //! (`slack::mark_replied`), as a reply the look finds is; a draft marks
 //! nothing until the look finds it sent.
+//!
+//! A person picked from the reply box's list of people (@, board 224) is
+//! typed as `@<display name>` and kept beside the text as a `Mention`, so
+//! it leaves as Slack's mention of them, `<@<member ID>>`, whichever way
+//! the reply leaves (`slack_text`): a name typed by hand stays text.
 //! New, with no tmux-version file behind it.
 
 use crate::settings::Key;
@@ -101,6 +106,25 @@ pub async fn token(state: &std::path::Path) -> Option<Result<Client, String>> {
     Some(super::slack_user::stored().await)
 }
 
+/// The workspace's people for the reply box's @ (board 224): those kept
+/// within the day, else read with your own token (`slack_api::people`).
+/// Asks the Keychain when they must be read, so never on the server's task.
+pub async fn people(
+    state: &std::path::Path,
+    team: &str,
+) -> Result<Vec<super::slack_api::Person>, String> {
+    let file = super::slack_api::people_file();
+    let now = crate::util::now_ms();
+    if let Some(kept) = super::slack_api::people_kept(&file, team, now) {
+        return Ok(kept);
+    }
+    match token(state).await {
+        Some(Ok(client)) => super::slack_api::people(&client, &file, team, now).await,
+        Some(Err(why)) => Err(why),
+        None => Err("no Slack sign-in of your own".into()),
+    }
+}
+
 /// Whether a reply is sent through your own token: a sign-in is stored,
 /// and the build can reach Slack itself (else it goes through the
 /// connector, as without one). Reads a small file, so fine on the
@@ -121,6 +145,77 @@ pub struct Undelivered {
     pub why: String,
     /// Slack already has an unsent draft in the conversation.
     pub draft_there: bool,
+}
+
+/// A person picked from the reply box's list, typed as `@<name>` and sent
+/// as `<@<id>>`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Mention {
+    /// Their display name, as typed after the @.
+    pub name: String,
+    /// Their member ID.
+    pub id: String,
+}
+
+/// Where each of `mentions` stands in `text` whole, as `@<name>` at the
+/// start or after a blank and before the end or anything but a letter or
+/// digit, by its byte range and the mention's place in `mentions`; the
+/// longest name first where two start alike.
+pub fn mention_spans(text: &str, mentions: &[Mention]) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find('@').map(|i| from + i) {
+        from = at + 1;
+        let starts_word = text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+        if !starts_word {
+            continue;
+        }
+        let whole = mentions
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                !m.name.is_empty()
+                    && text[from..].starts_with(m.name.as_str())
+                    && !text[from + m.name.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(char::is_alphanumeric)
+            })
+            .max_by_key(|(_, m)| m.name.len());
+        if let Some((i, m)) = whole {
+            let end = from + m.name.len();
+            found.push((at..end, i));
+            from = end;
+        }
+    }
+    found
+}
+
+/// `text` as Slack takes it: each of `mentions` standing in it whole as
+/// `<@<id>>`, and, with `escape` (a post through the Web API, which reads
+/// &, < and > as its markup), the rest escaped so it reads as typed.
+pub fn slack_text(text: &str, mentions: &[Mention], escape: bool) -> String {
+    let typed = |part: &str| {
+        if escape {
+            part.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        } else {
+            part.to_string()
+        }
+    };
+    let mut out = String::new();
+    let mut last = 0;
+    for (range, i) in mention_spans(text, mentions) {
+        out.push_str(&typed(&text[last..range.start]));
+        out.push_str(&format!("<@{}>", mentions[i].id));
+        last = range.end;
+    }
+    out.push_str(&typed(&text[last..]));
+    out
 }
 
 /// Where a reply goes, and the message it answers.
@@ -519,10 +614,23 @@ pub async fn deliver(
     text: &str,
     way: Way,
 ) -> Delivery {
+    deliver_with(connector, token, reply, text, &[], way).await
+}
+
+/// `deliver`, each of `mentions` standing in `text` whole sent as Slack's
+/// mention of them (`slack_text`), whichever way it leaves.
+pub async fn deliver_with(
+    connector: &impl Connector,
+    token: Option<Result<Client, String>>,
+    reply: &Reply,
+    text: &str,
+    mentions: &[Mention],
+    way: Way,
+) -> Delivery {
     let token_refused = match token {
         None => None,
         Some(Err(why)) => Some(why),
-        Some(Ok(client)) => match super::slack_api::post(&client, reply, text).await {
+        Some(Ok(client)) => match super::slack_api::post(&client, reply, text, mentions).await {
             Ok(ts) => {
                 return Delivery {
                     result: Ok(Delivered::Sent(ts)),
@@ -541,8 +649,9 @@ pub async fn deliver(
             }
         },
     };
+    let text = slack_text(text, mentions, false);
     Delivery {
-        result: through_connector(connector, reply, text, way).await,
+        result: through_connector(connector, reply, &text, way).await,
         token_refused,
     }
 }
@@ -1105,5 +1214,103 @@ mod tests {
             "{why}"
         );
         assert!(slack.1.lock().unwrap().is_empty());
+    }
+    fn ada() -> Mention {
+        Mention {
+            name: "Ada".into(),
+            id: "U1".into(),
+        }
+    }
+
+    #[test]
+    fn a_mention_stands_whole_and_leaves_as_slacks_mention_of_them() {
+        let both = [
+            ada(),
+            Mention {
+                name: "Ada L".into(),
+                id: "U9".into(),
+            },
+        ];
+        assert_eq!(
+            slack_text("@Ada, @Ada L and @Adam <3 & me@Ada", &both, false),
+            "<@U1>, <@U9> and @Adam <3 & me@Ada",
+            "the longest name first; a longer word or one inside a word is text"
+        );
+        assert_eq!(
+            slack_text("@Ada <3 & more", &[ada()], true),
+            "<@U1> &lt;3 &amp; more",
+            "the rest escaped for the Web API, the mention not"
+        );
+        assert_eq!(
+            slack_text("@Ada", &[], false),
+            "@Ada",
+            "a name typed by hand"
+        );
+        assert_eq!(
+            mention_spans("hi @Ada\n@Ada", &[ada()]),
+            [(3..7, 0), (8..12, 0)]
+        );
+    }
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn a_reply_with_a_mention_sends_slacks_mention_each_way_it_leaves() {
+        use crate::fake_http::{Fake, Reply as Answer, Service};
+        let posted = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let fake = {
+            let posted = posted.clone();
+            Fake::start(
+                Service::Slack {
+                    token: "xoxp-test".into(),
+                },
+                move |request| {
+                    posted.lock().unwrap().push(request.json());
+                    Some(Answer::json(
+                        200,
+                        json!({ "ok": true, "channel": "C1", "ts": "1700000500.000600" }),
+                    ))
+                },
+            )
+        };
+        let client = Some(Ok(Client::new(
+            format!("{}/api/", fake.url),
+            "xoxp-test".into(),
+        )));
+        let replies = replies_of(&item("dm", None, false));
+        let typed = "@Ada can you look? <3";
+        let mentions = [ada()];
+
+        // Through your own token.
+        let slack = Answering::new(Err("not asked"));
+        let sent = crate::util::block_on(deliver_with(
+            &slack,
+            client,
+            &replies[0],
+            typed,
+            &mentions,
+            Way::Draft,
+        ));
+        assert!(matches!(sent.result, Ok(Delivered::Sent(_))), "{sent:?}");
+        assert_eq!(
+            posted.lock().unwrap()[0]["text"],
+            json!("<@U1> can you look? &lt;3")
+        );
+
+        // As a draft, and sent at once, through the connector.
+        let draft = r#"{"channel_link":"https://acme.slack.com/archives/D1","draft_id":"Dr1"}"#;
+        for (way, tool) in [(Way::Draft, DRAFT_TOOL), (Way::Now, TOOL)] {
+            let slack = Answering::new(Ok(draft));
+            crate::util::block_on(deliver_with(
+                &slack,
+                None,
+                &replies[0],
+                typed,
+                &mentions,
+                way,
+            ));
+            let asked = slack.1.lock().unwrap().clone();
+            assert_eq!(asked[0].0, tool);
+            assert_eq!(asked[0].1["message"], json!("<@U1> can you look? <3"));
+        }
     }
 }

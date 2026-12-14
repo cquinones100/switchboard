@@ -125,6 +125,11 @@ impl Field {
         self.multi
     }
 
+    /// The first wrapped row `view` last showed.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
     /// The cursor, as a byte offset into the text.
     pub fn cursor(&self) -> usize {
         self.cursor

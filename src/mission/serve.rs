@@ -3819,9 +3819,12 @@ impl Server {
                     self.say(Some(client), &said);
                 }
             }
-            After::SlackReplyAgain { reply, text, why } => {
-                self.slack_reply_box_with(client, *reply, &text, Some(why))
-            }
+            After::SlackReplyAgain {
+                reply,
+                text,
+                mentions,
+                why,
+            } => self.slack_reply_box_with(client, *reply, &text, mentions, Some(why)),
             After::SlackDrafted {
                 reply,
                 link,
@@ -3841,9 +3844,10 @@ impl Server {
             After::SlackNoDraft {
                 reply,
                 text,
+                mentions,
                 why,
                 draft_there,
-            } => self.slack_no_draft(client, *reply, text, why, draft_there),
+            } => self.slack_no_draft(client, *reply, text, mentions, why, draft_there),
             After::Tickets => {
                 self.refresh_sources(Some(crate::sources::TICKETS));
                 self.refresh_sources(Some(crate::sources::INBOX));

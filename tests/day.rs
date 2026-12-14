@@ -1187,3 +1187,109 @@ fn someone_reacting_to_your_message_over_socket_mode_adds_an_item_that_notifies(
         std::env::remove_var(slack_live::APP_TOKEN_ENV);
     }
 }
+
+#[cfg(feature = "net")]
+#[test]
+fn the_reply_boxs_people_are_read_page_by_page_without_bots_or_the_deactivated_and_kept_a_day() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use switchboard::day::{slack_api, slack_reply, slack_user};
+    use switchboard::demo::services::{Fake as Service, Reply, Service as Kind};
+
+    let home = Home::new("slack-people");
+    let dirs = &home.dirs;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counting = asked.clone();
+    let slack = Service::start(
+        Kind::Slack {
+            token: "xoxp-mine".into(),
+        },
+        move |request| {
+            if request.path().trim_start_matches("/api/") != "users.list" {
+                return None;
+            }
+            counting.fetch_add(1, Ordering::SeqCst);
+            let body = if request.target.contains("cursor=next") {
+                json!({ "ok": true, "members": [
+                    { "id": "U3", "name": "ben", "profile": { "display_name": "", "real_name": "Ben Okafor" } },
+                    { "id": "U4", "name": "gone", "deleted": true, "profile": { "display_name": "Gone" } },
+                    { "id": "B1", "name": "deploybot", "is_bot": true, "profile": { "display_name": "Deploys" } },
+                    { "id": "USLACKBOT", "name": "slackbot", "profile": { "display_name": "Slackbot" } },
+                ], "response_metadata": { "next_cursor": "" } })
+            } else {
+                json!({ "ok": true, "members": [
+                    { "id": "U1", "name": "ada", "profile": { "display_name": "Ada", "real_name": "Ada Lovelace" } },
+                    { "id": "U2", "name": "app", "is_app_user": true, "profile": { "display_name": "An app" } },
+                ], "response_metadata": { "next_cursor": "next" } })
+            };
+            Some(Reply::json(200, body))
+        },
+    );
+    // SAFETY: the test holds ENV, through `home`.
+    unsafe {
+        std::env::set_var("SWITCHBOARD_SLACK_API", format!("{}/api", slack.url));
+        std::env::set_var(slack_user::TOKEN_ENV, "xoxp-mine");
+    }
+    slack_user::save_sign_in(
+        &dirs.state,
+        &slack_user::SignIn {
+            team: "T1".into(),
+            url: "https://x.slack.com/".into(),
+            user: "U0MEMEME1".into(),
+            live: false,
+        },
+    )
+    .unwrap();
+
+    let people = util::block_on(slack_reply::people(&dirs.state, "T1")).unwrap();
+    let named: Vec<(&str, &str, &str, &str)> = people
+        .iter()
+        .map(|p| {
+            (
+                p.id.as_str(),
+                p.name.as_str(),
+                p.real.as_str(),
+                p.handle.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("U1", "Ada", "Ada Lovelace", "ada"),
+            ("U3", "Ben Okafor", "Ben Okafor", "ben"),
+        ],
+        "both pages, by name, with no bot, app or deactivated person"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    assert!(slack_api::people_file().starts_with(&home.root));
+
+    // A second box within the day: kept, nothing asked.
+    let again = util::block_on(slack_reply::people(&dirs.state, "T1")).unwrap();
+    assert_eq!(again, people);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    let audit = std::fs::read_dir(dirs.state.join("requests"))
+        .unwrap()
+        .flatten()
+        .map(|e| read(e.path()))
+        .collect::<String>();
+    assert_eq!(
+        audit
+            .lines()
+            .filter(|l| l.ends_with("Slack view: people"))
+            .count(),
+        2,
+        "{audit}"
+    );
+
+    // Past the day, or for another workspace, read again.
+    let file = slack_api::people_file();
+    let now = util::now_ms();
+    assert!(slack_api::people_kept(&file, "T1", now + slack_api::PEOPLE_KEPT_MS).is_none());
+    assert!(slack_api::people_kept(&file, "T2", now).is_none());
+    // SAFETY: as above.
+    unsafe {
+        std::env::remove_var("SWITCHBOARD_SLACK_API");
+        std::env::remove_var(slack_user::TOKEN_ENV);
+    }
+}
