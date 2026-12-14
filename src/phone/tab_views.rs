@@ -3,7 +3,8 @@
 //! M-e show them, from what the workspace already holds: the lookups'
 //! facts of the tab's PR and the copy the PR view last read, the Tickets
 //! view's Linear tickets and the copy the ticket view last read, and the
-//! note's file. Nothing here asks GitHub or Linear. The rows the panel's
+//! note's file. Nothing here asks GitHub or Linear: `tab_reads` reads the
+//! PR and ticket again into those copies. The rows the panel's
 //! list gives the tab's section, and what each view's route answers, are
 //! built here as plain data; `phone::serve` puts them on the server. New
 //! with the tab's views on the phone; no tmux-version file is behind it.
@@ -314,6 +315,24 @@ pub fn ticket_json(ticket: &Ticket, copy: Option<&Value>) -> Value {
     })
 }
 
+/// Of what the Tickets view holds of a ticket and the copy its view last
+/// read, the one Linear updated last (`updatedAt`), the view's copy when
+/// they agree or either doesn't say, so a read again on the phone shows.
+pub fn newer(held: Option<Value>, read: Option<Value>) -> Option<Value> {
+    let updated = |v: &Value| {
+        v.get("updatedAt")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    match (held, read) {
+        (Some(held), Some(read)) => match (updated(&held), updated(&read)) {
+            (Some(h), Some(r)) if h > r => Some(held),
+            _ => Some(read),
+        },
+        (held, read) => read.or(held),
+    }
+}
+
 /// A note's title: its file's name without `.md`, as Notes lists it.
 pub fn note_title(note: &str) -> String {
     let name = note.rsplit('/').next().unwrap_or(note);
@@ -470,6 +489,25 @@ mod tests {
         assert_eq!(ticket_json(&linear, None)["body"], Value::Null);
         assert_eq!(ticket_json(&linear, None)["read"], false);
         assert_eq!(pr_json(41, None, None, None)["chips"], json!([]));
+    }
+
+    #[test]
+    fn a_tickets_view_takes_the_copy_linear_updated_last() {
+        let at = |when: &str| json!({ "updatedAt": when });
+        let (old, new) = (
+            at("2026-12-01T09:00:00.000Z"),
+            at("2026-12-14T09:00:00.000Z"),
+        );
+        assert_eq!(
+            newer(Some(old.clone()), Some(new.clone())),
+            Some(new.clone())
+        );
+        assert_eq!(
+            newer(Some(new.clone()), Some(old.clone())),
+            Some(new.clone())
+        );
+        assert_eq!(newer(Some(json!({})), Some(old.clone())), Some(old.clone()));
+        assert_eq!(newer(Some(old.clone()), None), Some(old));
     }
 
     #[test]

@@ -632,24 +632,27 @@ impl Views {
     /// branch tab naming last read and the tab's options and names. For
     /// the drawing path, which reads no file.
     pub(crate) fn ticket_known(&self, ctx: &dyn Ctx, tab: TabId) -> bool {
-        Self::ticket_known_short(ctx, tab).is_some()
+        Self::ticket_short_by(ctx, tab, false).is_some()
     }
 
     /// The ticket `ticket_known` finds, as a tab names it short (`#12`,
-    /// `ENG-42`), from what the server holds alone.
-    pub(crate) fn ticket_known_short(ctx: &dyn Ctx, tab: TabId) -> Option<String> {
+    /// `ENG-42`), from what the server holds alone; with `any`, one of a
+    /// service turned off too, after those on, as the phone lists it.
+    pub(crate) fn ticket_short_by(ctx: &dyn Ctx, tab: TabId, any: bool) -> Option<String> {
         let t = ctx.tab(tab)?;
+        let chosen = t.opts.get(TAB_TICKET).and_then(|v| Ticket::parse(v));
         // One chosen of a service turned off stands aside, as it does for M-i.
-        if let Some(chosen) = t.opts.get(TAB_TICKET).and_then(|v| Ticket::parse(v))
-            && chosen.source().is_on()
-        {
+        if let Some(chosen) = chosen.as_ref().filter(|c| c.source().is_on()) {
             return Some(chosen.short());
         }
         let branch = ctx
             .tab_path(tab)
             .and_then(|d| ctx.part::<TabNames>().names.branch(d));
-        let on: Vec<tickets::Source> = tickets::Source::all().filter(|s| s.is_on()).collect();
-        // The branch first, by each source on, then the names.
+        let mut on: Vec<tickets::Source> = tickets::Source::all()
+            .filter(|s| any || s.is_on())
+            .collect();
+        on.sort_by_key(|s| !s.is_on());
+        // The branch, by each source (those on first), then the names.
         let in_branch = || {
             on.iter()
                 .find_map(|s| branch.and_then(|b| s.short_in_branch(b)))
@@ -664,7 +667,9 @@ impl Views {
                     .map(|found| found.short())
             })
         };
-        in_branch().or_else(in_names)
+        in_branch()
+            .or_else(in_names)
+            .or_else(|| chosen.filter(|_| any).map(|c| c.short()))
     }
 
     /// M-i: the tab's ticket in Claude's place, or closed; with none

@@ -771,6 +771,8 @@ body.refused p { color: var(--dim); }
 .panel-layer.whole .panel-strip { display: none; }
 .panel-list.tab-view { flex: 1; overflow-y: auto; padding: var(--s3) 0 var(--s5); }
 .view-row.shown { background: var(--chosen); box-shadow: inset 3px 0 0 var(--accent); }
+/* Why a tab's PR or ticket wasn't read again, and when it was (boards 189 and 190). */
+.tv-stale { color: var(--dim); font-size: var(--fact); padding: 0 var(--edge) var(--s2); }
 .tv-title { font-weight: 700; padding: 0 var(--edge); overflow-wrap: anywhere; }
 .tv-title a { color: inherit; text-decoration: none; }
 .tv-chips { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s3) var(--edge) 0; }

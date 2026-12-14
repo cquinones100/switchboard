@@ -869,13 +869,17 @@ fn tab_rows(pane: u32) -> Value {
 pub fn tab_view(pane: &str, kind: &str) -> Option<Value> {
     use crate::phone::tab_views;
     let pane: u32 = pane.parse().ok()?;
-    match kind {
+    let mut view = match kind {
         "pr" => made_up_pr(pane)
             .map(|(f, copy)| tab_views::pr_json(f.number, Some(&f), Some(&copy), None)),
         "ticket" => made_up_ticket(pane).map(|(t, issue)| tab_views::ticket_json(&t, Some(&issue))),
-        "note" => made_up_note(pane).map(|(note, text)| tab_views::note_json(note, text)),
+        "note" => return made_up_note(pane).map(|(note, text)| tab_views::note_json(note, text)),
         _ => None,
-    }
+    }?;
+    // A PR or ticket read again on the computer a moment ago, as the
+    // server says it.
+    view["again"] = json!({ "reading": false, "failed": null, "read_at": crate::util::now_ms() });
+    Some(view)
 }
 
 /// The made-up tabs, as the preview has changed them, placed, marked and

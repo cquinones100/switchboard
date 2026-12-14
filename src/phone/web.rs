@@ -279,6 +279,14 @@ fn routes(app: Arc<App>) -> Router {
             get(|s, p| tab_view(s, p, "ticket")),
         )
         .route("/api/tabs/{pane}/note", get(|s, p| tab_view(s, p, "note")))
+        .route(
+            "/api/tabs/{pane}/pr/again",
+            post(|s, p| tab_view_again(s, p, "pr")),
+        )
+        .route(
+            "/api/tabs/{pane}/ticket/again",
+            post(|s, p| tab_view_again(s, p, "ticket")),
+        )
         .route("/api/places", get(places_list).post(open_place))
         .route("/api/views/{view}/item", post(view_item))
         .route("/api/views/{view}/act", post(view_act))
@@ -1053,11 +1061,29 @@ async fn tab_view(
     Path(pane): Path<String>,
     kind: &'static str,
 ) -> Response {
-    let Some(tab) = claude_tab(&app, &pane) else {
+    tab_view_read(&app, &pane, kind, false).await
+}
+
+/// "Read it again" on a tab's PR or ticket: its view as `tab_view`
+/// answers it, read again on the computer at once.
+async fn tab_view_again(
+    State(app): State<Arc<App>>,
+    Path(pane): Path<String>,
+    kind: &'static str,
+) -> Response {
+    tab_view_read(&app, &pane, kind, true).await
+}
+
+async fn tab_view_read(app: &App, pane: &str, kind: &'static str, again: bool) -> Response {
+    let Some(tab) = claude_tab(app, pane) else {
         return (StatusCode::NOT_FOUND, "no such Claude tab").into_response();
     };
     let pane = pane_of(&tab);
-    match asked(move |s| s.tab_view(&pane, kind)).await {
+    let read = move |s: &Server| match again {
+        true => s.tab_view_again(&pane, kind),
+        false => s.tab_view(&pane, kind),
+    };
+    match asked(read).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(v) => axum::Json(v).into_response(),
             Err(_) => (

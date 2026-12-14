@@ -739,6 +739,14 @@ pub fn cache_file(dir: &Path) -> Option<PathBuf> {
     )
 }
 
+/// The file the last copy of a PR opened by its number is kept in
+/// (`main_numbered`): its repository and number.
+pub fn numbered_file(repo: &github::Repo, number: u64) -> PathBuf {
+    paths::cache_dir()
+        .join("pr-view")
+        .join(format!("{}%{}#{number}.json", repo.owner, repo.name))
+}
+
 /// A PR by its number, with the fields `gh pr view --json` gave, and every
 /// review thread (up to `THREAD_PAGES` pages of them).
 pub async fn by_number(repo: &github::Repo, number: u64, source: &str) -> anyhow::Result<Value> {
@@ -826,11 +834,7 @@ pub fn main(dir: PathBuf) -> ExitCode {
 /// number.
 pub fn main_numbered(repo: github::Repo, number: u64) -> ExitCode {
     NUMBERED.store(true, std::sync::atomic::Ordering::Relaxed);
-    let cache = Some(
-        paths::cache_dir()
-            .join("pr-view")
-            .join(format!("{}%{}#{number}.json", repo.owner, repo.name)),
-    );
+    let cache = Some(numbered_file(&repo, number));
     let cached = cache.as_ref().and_then(util::read_json);
     let initial = match &cached {
         Some(pr) => content(pr),

@@ -83,8 +83,8 @@
 //! watch                                  every Claude tab's state and last
 //!                                        turn, a JSON line each time they
 //!                                        change, until it hangs up
-//! phone-tab [-t pane] pr|ticket|note    a Claude pane's tab's PR, ticket
-//!                                        or note as JSON (src/phone)
+//! phone-tab [-a] [-t pane] pr|ticket|note  a tab's PR, ticket or note as
+//!                                        JSON, -a read again (src/phone)
 //! claude-tab -s from -c place [-a] [--] [prompt]
 //!                                        a tab in the background running
 //!                                        Claude in a place (src/remote)
@@ -305,7 +305,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "phone-tab",
-        "phone-tab [-t pane] <pr|ticket|note>: from switchboard phone, the PR, ticket or note of the tab of a pane running Claude as JSON, read only, from what the workspace holds and the copy its view last read; refused for a pane not running Claude, for one the tab hasn't, while phone_views or phone_tab_views is off, and for the note while phone_tab_note is off",
+        "phone-tab [-a] [-t pane] <pr|ticket|note>: from switchboard phone, the PR, ticket or note of the tab of a pane running Claude as JSON, read only, from what the workspace holds and the copy its view last read, a PR or ticket read again in the background as its view on the computer reads it, at most once a minute, or at once with -a; refused for a pane not running Claude, for one the tab hasn't, while phone_views or phone_tab_views is off, and for the note while phone_tab_note is off",
     ),
     (
         "claude-tab",
@@ -858,13 +858,13 @@ impl Server {
     }
 
     #[cfg(feature = "phone")]
-    /// `phone-tab`'s kind and pane, from its arguments and the pane that
-    /// asked, which `Server::handle` answers off its task.
+    /// `phone-tab`'s kind, pane and `-a`, from its arguments and the pane
+    /// that asked, which `Server::handle` answers off its task.
     pub(crate) fn phone_tab_args(
         &self,
         rest: &[String],
         pane: Option<&str>,
-    ) -> Result<(String, PaneId), String> {
+    ) -> Result<(String, PaneId, bool), String> {
         let caller = pane
             .and_then(|p| p.parse::<PaneId>().ok())
             .filter(|p| self.panes.contains_key(p));
@@ -872,7 +872,7 @@ impl Server {
         let [kind] = a.rest.as_slice() else {
             return Err("phone-tab takes pr, ticket or note".into());
         };
-        Ok((kind.clone(), self.pane_from(&a, caller)?))
+        Ok((kind.clone(), self.pane_from(&a, caller)?, a.has('a')))
     }
 
     fn target_pane(&self, rest: &[String], caller: Option<PaneId>) -> Result<PaneId, String> {

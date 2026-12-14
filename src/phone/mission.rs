@@ -268,7 +268,9 @@ impl Server {
                 if !matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) =>
             {
                 match self.phone_tab_args(&args[1..], pane) {
-                    Ok((kind, pane)) => super::serve::Phone::tab_asked(self, &kind, pane, reply),
+                    Ok((kind, pane, again)) => self.with(|p: &mut super::serve::Phone, ctx| {
+                        p.tab_asked(ctx, &kind, pane, again, reply)
+                    }),
                     Err(why) => {
                         let _ = reply.send(Answer::Reply(Reply::fail(why)));
                     }
