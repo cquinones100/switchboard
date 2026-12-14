@@ -585,7 +585,9 @@ mod tests {
         key(&mut outline, KeyCode::Tab, KeyModifiers::NONE);
         let f = footer(&mut outline);
         assert!(
-            f.contains("[ ] chapter  ↵ a change's menu  / search  tab views  S-F10 menu  F1 keys  M-c Claude"),
+            f.contains(
+                "[ ] chapter  ↵ menu  / search  tab views  m view actions  F1 keys  M-c Claude"
+            ),
             "{f:?}"
         );
     }

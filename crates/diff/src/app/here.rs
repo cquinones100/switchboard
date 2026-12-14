@@ -43,6 +43,30 @@ impl App {
         host().here(here, false);
     }
 
+    /// The menus' Paste into Claude's prompt: what M-c would paste (a
+    /// drag's lines named as `v`'s are, `take_choice`), told to the
+    /// workspace and waited on, then pasted as M-c pastes it (`press
+    /// focus-claude`).
+    pub(super) fn paste_into_claude(&mut self) {
+        let Some(here) = self.here_now() else {
+            return self.say("Nothing under the cursor to paste into Claude's prompt.");
+        };
+        // Kept on the pane before the press, or the press would paste
+        // whatever was kept before it; one not kept is told again after
+        // the next draw.
+        if !host().here(Some(here.clone()), true) {
+            self.here_told = None;
+            return self.say("Couldn't reach the tab's Claude.");
+        }
+        self.here_told = Some(Some(here));
+        let pasted = host()
+            .command(&["press", "focus-claude"])
+            .is_some_and(|(code, ..)| code == 0);
+        if !pasted {
+            self.say("Couldn't reach the tab's Claude.");
+        }
+    }
+
     /// What the cursor is on now, `None` when it is on nothing it can
     /// name: the change not read yet, or the case.
     pub(super) fn here_now(&mut self) -> Option<Here> {

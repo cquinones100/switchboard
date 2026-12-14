@@ -1184,15 +1184,17 @@ impl App {
             // No box key while ? is a letter of the filter.
             "↑↓ move · Enter keep · Esc clear".to_string()
         } else if self.opts.easy && self.opts.key_help {
-            // The box's key where the keys are: ? in the lists, F1 where
-            // ? is Vim's search.
-            let every = match self.keys_at() {
-                Where::Side | Where::Column => "F1",
-                Where::List | Where::Outline => "?",
+            // The keys of where the keys are: in a side and the column a
+            // reader's, F1 the box where ? is Vim's search and E Vim's too.
+            let mut help = match self.keys_at() {
+                Where::Side | Where::Column => {
+                    "↑↓ move · Enter menu · m view actions · R refresh · F1 every key".to_string()
+                }
+                Where::List | Where::Outline => {
+                    "↑↓ choose a file · Enter open it · E widen · R refresh · ? every key"
+                        .to_string()
+                }
             };
-            let mut help = format!(
-                "↑↓ choose a file · Enter open it · E widen · R refresh · {every} every key"
-            );
             if self.opts.alone {
                 help.push_str(" · M-m settings");
             }

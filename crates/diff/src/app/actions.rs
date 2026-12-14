@@ -244,10 +244,19 @@ pub const ACTIONS: &[Action] = &[
         "menu",
         Everywhere,
         "m",
-        "the diff's menu (in a side and the column, Vim's mark)",
+        "the view's menu",
         &[List, Outline],
         &[(key('m'), Do::Menu)],
         ("m", "menu"),
+    ),
+    row(
+        "view-menu",
+        Everywhere,
+        "m",
+        "in a side and the column, the view's menu too (Vim's marks are left out)",
+        &[Side, Column],
+        &[(key('m'), Do::Menu)],
+        ("m", "view actions"),
     ),
     row(
         "menu-anywhere",
@@ -431,10 +440,19 @@ pub const ACTIONS: &[Action] = &[
         ("gr", "uses"),
     ),
     row(
+        "line-menu",
+        ASide,
+        "↵",
+        "a line's menu: its test, its place copied, Paste into Claude's prompt (in a side, a fold opens; in the column, a habit's place opens in the code view)",
+        &[Side, Column],
+        &[],
+        ("↵", "menu"),
+    ),
+    row(
         "folds",
         ASide,
-        "zo zR zM",
-        "open the fold, every fold, close them again",
+        "za zo zc zR zM",
+        "open or close the fold, open it, close it, every fold, none",
         &[Side],
         &[],
         ("zo", "fold"),
@@ -451,8 +469,8 @@ pub const ACTIONS: &[Action] = &[
     row(
         "vim",
         ASide,
-        "w b e f gg G …",
-        "every other key of Vim's normal mode, as Vim has it, here and in the Story view's column",
+        "w b e 0 ^ $ gg G M % * # …",
+        "a reader's Vim, here and in the Story view's column: its motions and counts, C-d C-u C-f C-b, yy and y with a motion; nothing that edits, marks or records",
         &[Side, Column],
         &[],
         ("w b", "vim"),
@@ -474,15 +492,6 @@ pub const ACTIONS: &[Action] = &[
         &[Outline],
         &[],
         ("↵", "read from here"),
-    ),
-    row(
-        "column-menu",
-        StoryView,
-        "↵",
-        "in the column, a change's menu, or a habit's place opened in the code view",
-        &[Column],
-        &[],
-        ("↵", "a change's menu"),
     ),
     row(
         "scroll-column",
@@ -551,7 +560,7 @@ pub const ACTIONS: &[Action] = &[
         "copies",
         Copying,
         "m S-F10",
-        "the menu: Copy the story as Markdown, and in the Diff view Copy path:line and Copy a link on GitHub (in the column, Copy path:line)",
+        "the menu: Copy the story as Markdown, and in the Diff view Copy path:line and Copy a link on GitHub (in the column, Copy path:line); in the workspace, Paste into Claude's prompt, as M-c",
         ANYWHERE,
         &[],
         ("m", "copy"),
@@ -560,7 +569,7 @@ pub const ACTIONS: &[Action] = &[
         "drag",
         Copying,
         "drag",
-        "a drag of the mouse selects any text and copies it",
+        "a drag of the mouse selects any text and copies it; a right click on it offers Copy and Paste into Claude's prompt",
         ANYWHERE,
         &[],
         ("drag", "copy"),
@@ -586,11 +595,12 @@ pub const FOOTERS: &[(Where, &[&str])] = &[
         Side,
         &[
             "search",
+            "line-menu",
             "definition",
             "uses",
             "back",
             "side-esc",
-            "menu-anywhere",
+            "view-menu",
             "keys-anywhere",
         ],
     ),
@@ -609,10 +619,10 @@ pub const FOOTERS: &[(Where, &[&str])] = &[
         Column,
         &[
             "chapters",
-            "column-menu",
+            "line-menu",
             "search",
             "column-tab",
-            "menu-anywhere",
+            "view-menu",
             "keys-anywhere",
         ],
     ),
@@ -699,8 +709,8 @@ mod tests {
         };
         assert_eq!(ends(List), ["m", "?"]);
         assert_eq!(ends(Outline), ["m", "?"]);
-        assert_eq!(ends(Side), ["S-F10", "F1"]);
-        assert_eq!(ends(Column), ["S-F10", "F1"]);
+        assert_eq!(ends(Side), ["m", "F1"]);
+        assert_eq!(ends(Column), ["m", "F1"]);
         assert_eq!(
             footer(List),
             [
@@ -717,10 +727,12 @@ mod tests {
     #[test]
     fn a_key_is_bound_only_where_its_row_works() {
         let ev = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        // ? and m are Vim's in a side and the column.
+        // ? is Vim's search in a side and the column; m the view's menu
+        // everywhere.
         assert_eq!(bound(&ev('?'), List), Some(Do::Keys));
         assert_eq!(bound(&ev('?'), Side), None);
-        assert_eq!(bound(&ev('m'), Column), None);
+        assert_eq!(bound(&ev('m'), Column), Some(Do::Menu));
+        assert_eq!(bound(&ev('m'), Side), Some(Do::Menu));
         assert_eq!(bound(&ev('m'), Outline), Some(Do::Menu));
         let f1 = KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE);
         assert_eq!(bound(&f1, Side), Some(Do::Keys));

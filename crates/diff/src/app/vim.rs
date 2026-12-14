@@ -1,10 +1,13 @@
 //! The file's sides read with the shared Vim (`switchboard_vim`), read-only,
-//! as the code viewer reads: its motions, counts and marks over the shown
-//! file's screen lines on the side with the focus; a key that would change
-//! the text says Vim's E21. The diff's own keys come first: the table's
-//! (actions.rs: `{` `}` `[` `]`, `^]`, `R`, `c`, `q`...), the pairs `gd`,
-//! `gr` and `zo`, `y` on a selection, `v` and `V`, Left and Right, Enter,
-//! Ctrl-E and Ctrl-Y.
+//! and with only the keys a reader uses (`reader_takes`): its motions,
+//! counts, search and `y` over the shown file's screen lines on the side
+//! with the focus. Insert, Replace and the command line, marks, registers,
+//! macros, `.`, `p` and every key that edits are left out and do nothing,
+//! the diff being for reading a change; `m` is the view's menu. The
+//! diff's own keys come first: the table's (actions.rs: `{` `}` `[` `]`,
+//! `^]`, `m`, `R`, `c`, `q`...), the pairs `gd`, `gr` and the folds'
+//! `z`, `y` on a selection, `v` and `V`, Left and Right, Enter, Ctrl-E
+//! and Ctrl-Y.
 //!
 //! The Story view's column reads with a Vim of its own the same way, over
 //! the column's lines (`story_vim_keys`). `/` and `?` open the shared
@@ -39,9 +42,8 @@ impl App {
         lines.iter().map(text).collect()
     }
 
-    /// Whether the side with the focus has a Vim command half typed (`f`
-    /// waiting for its character, `m` for its mark), which takes the next
-    /// key whatever it is.
+    /// Whether the side with the focus has a Vim command half typed (`y`
+    /// waiting for its motion), which takes the next key whatever it is.
     pub(super) fn vim_waiting(&self) -> bool {
         let vim = if self.on_story() {
             &self.story_vim
@@ -108,10 +110,12 @@ impl App {
         }
         keys(&mut self.story_vim);
         self.story_vim.end();
+        let mut yanked = None;
         for effect in self.story_vim.effects() {
             match effect {
                 Effect::Message(words) => self.say(words),
                 Effect::Prompt(c) => self.prompt = Some((Prompt::new(c), true)),
+                Effect::Copy(text) => yanked = Some(text),
                 _ => {}
             }
         }
@@ -125,6 +129,10 @@ impl App {
         self.reader.cur = to;
         self.reader.col = width(&line[..byte.min(line.len())]);
         self.follow_column();
+        if let Some(text) = yanked {
+            let linewise = self.story_vim.register.linewise;
+            self.copy_yanked(&text, linewise, true);
+        }
         Act::Redraw
     }
 
@@ -180,10 +188,12 @@ impl App {
         }
         keys(&mut self.vim);
         self.vim.end();
+        let mut yanked = None;
         for effect in self.vim.effects() {
             match effect {
                 Effect::Message(words) => self.say(words),
                 Effect::Prompt(c) => self.prompt = Some((Prompt::new(c), false)),
+                Effect::Copy(text) => yanked = Some(text),
                 _ => {}
             }
         }
@@ -210,7 +220,59 @@ impl App {
         self.col = width(&line[..byte.min(line.len())]);
         self.moved = true;
         self.keep_cursor();
+        if let Some(text) = yanked {
+            let linewise = self.vim.register.linewise;
+            self.copy_yanked(&text, linewise, false);
+        }
         Act::Redraw
+    }
+
+    /// A `y` waiting for its motion forgotten, as a click or a menu
+    /// takes the cursor elsewhere.
+    pub(super) fn drop_pending_yank(&mut self) {
+        for vim in [&mut self.vim, &mut self.story_vim] {
+            if vim.pending() {
+                vim.key(Key::plain(KC::Esc));
+            }
+        }
+    }
+
+    /// A yank copied as `v` and `y` copy: a linewise one (`yy`, `yj`) the
+    /// lines its screen lines cover, from the cursor's down, as the file
+    /// has them (a wrapped line whole, a tab a tab) or the column's
+    /// lines copy; any other its text.
+    fn copy_yanked(&mut self, text: &str, linewise: bool, story: bool) {
+        if !linewise {
+            return self.copy_text(text);
+        }
+        let n = text.lines().count().max(1);
+        if story {
+            self.reader.visual = Some(self.reader.cur + n - 1);
+            self.copy_reading();
+        } else {
+            // Only the rows holding a line of this side (not a fold, nor
+            // the gap facing the other side's line).
+            let new_side = self.focus == Focus::New;
+            let lines = self.screen_lines().to_vec();
+            let holds = |r: &usize| {
+                matches!(lines.get(*r), Some(Line::Pair { old, new, .. })
+                    if matches!(if new_side { new } else { old }, Cell::Text { .. }))
+            };
+            let rows: Vec<usize> = (self.cur..self.cur + n).filter(holds).collect();
+            let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else {
+                return self.copy_text(text.trim_end_matches('\n'));
+            };
+            let cur = self.cur;
+            self.cur = first;
+            self.visual = Some(last);
+            self.copy_visual();
+            self.cur = cur;
+            // Lines it can't map to the file's (a binary file's card): Vim's
+            // text, and no selection left behind.
+            if self.visual.take().is_some() {
+                self.copy_text(text.trim_end_matches('\n'));
+            }
+        }
     }
 }
 
@@ -219,6 +281,33 @@ fn byte_at(line: &str, col: usize) -> usize {
     line.char_indices()
         .find(|(i, _)| width(&line[..*i]) >= col)
         .map_or(line.len(), |(i, _)| i)
+}
+
+/// A reader's Vim: read-only, its yanks (`yy`, `y` with a motion)
+/// copied as the diff copies.
+pub(super) fn reader() -> Editor {
+    let mut vim = Editor::reader(Text::default());
+    vim.clipboard = true;
+    vim
+}
+
+/// Whether a reader's Vim takes `key` as the first of a command: moving
+/// (`h j k l`, `w b e` and their WORD forms, `0 ^ $`, `G`, `M`, `%`, `{ }`
+/// where no views take them, the screen's Ctrl keys, the arrows and the
+/// page keys), searching (`/ ? n N * #`) and `y`, which waits for its
+/// motion. The diff takes `gg`, `H`, `L`, `v`, `V` and the rest of its own
+/// keys before Vim sees them; any other key is left out and does nothing.
+pub(super) fn reader_takes(key: &Key) -> bool {
+    if key.mods.alt {
+        return false;
+    }
+    match key.code {
+        KC::Char(c) if key.mods.ctrl => matches!(c, 'd' | 'u' | 'f' | 'b' | 'e' | 'y'),
+        KC::Char(c) => "hjklwbeWBE0^$GM%{}/?nN*#y".contains(c),
+        KC::Left | KC::Right | KC::Up | KC::Down => true,
+        KC::PageUp | KC::PageDown | KC::Home | KC::End => true,
+        _ => false,
+    }
 }
 
 /// A character typed alone, as the shared Vim's keys name it.

@@ -87,7 +87,16 @@ pub(super) enum Choice {
     /// An answer to the standalone diff's question before it looks for
     /// habits (question.rs).
     Habits(super::question::Said),
+    /// What M-c pastes into the tab's Claude, pasted from a menu.
+    Claude,
+    /// The text a drag or `v` selected, copied (the selection's menu).
+    CopySelected,
+    /// The fold a side's line was opened from, closed again (zc).
+    CloseFold,
 }
+
+/// The menus' option that does what M-c does.
+pub(super) const PASTE: &str = "Paste into Claude's prompt";
 
 /// The diff's menu, and what each of its options does.
 pub(super) struct Open {
@@ -95,6 +104,8 @@ pub(super) struct Open {
     choices: Vec<Choice>,
     /// The look it opened with, read once: drawing reads no settings.
     look: switchboard_ui::Look,
+    /// The selection's menu, whose closing unanswered lets it go.
+    of_selection: bool,
 }
 
 impl Open {
@@ -552,6 +563,7 @@ impl App {
     /// diff's own view; in the workspace it says where they are and opens
     /// mission control's Settings.
     pub(super) fn open_menu(&mut self, near: Option<(u16, u16)>) {
+        self.drop_pending_yank();
         // The first key of a pair typed before it isn't waited on, and a
         // selection of the diff's text ends: the keys are the menu's.
         // The lines selected stay, for the copies of their place.
@@ -579,6 +591,7 @@ impl App {
             menu,
             choices,
             look,
+            of_selection: false,
         });
     }
 
@@ -649,6 +662,7 @@ impl App {
             choices.push(Choice::CopyPath);
             options.push(MenuOption::new("Copy path:line"));
         }
+        self.claude_option(&mut choices, &mut options);
         // Listed with no story too, where copying says why there is none,
         // since the palette's copy of the story takes this option by its
         // words.
@@ -706,7 +720,96 @@ impl App {
             MenuOption::new("Show it in Diff"),
             MenuOption::new("Copy its place (path:line)"),
         ]);
-        let mut menu = Menu::new(&title, options);
+        self.claude_option(&mut choices, &mut options);
+        self.open_titled(&title, near, choices, options);
+    }
+
+    /// The menu of a line of a side of the Diff view, Enter's and a right
+    /// click's, titled with its place: its test gone to, its place or a
+    /// link to it copied, and what M-c pastes. With no line under the
+    /// cursor, the view's menu.
+    pub(super) fn open_side_menu(&mut self, near: Option<(u16, u16)>) {
+        let new_side = self.focus == Focus::New;
+        // A row where this side shows no line (the gap facing the other
+        // side's) has no menu of its own.
+        let cur = self.cur;
+        let shows = matches!(self.screen_lines().get(cur), Some(super::Line::Pair { old, new, .. })
+            if matches!(if new_side { new } else { old }, super::Cell::Text { .. }));
+        let (true, Some(line), Some(entry)) =
+            (shows, self.line_under(new_side), self.current().cloned())
+        else {
+            return self.open_menu(near);
+        };
+        self.pending = None;
+        self.selection = None;
+        self.count = None;
+        let path = if new_side { &entry.path } else { entry.old() };
+        let title = format!("{path}:{line}");
+        let mut choices = Vec::new();
+        let mut options = Vec::new();
+        self.test_to = self.test_here();
+        if self.test_to.is_some() {
+            choices.push(Choice::GoTest);
+            options.push(MenuOption::new("Go to its test"));
+        }
+        choices.extend([Choice::CopyPath, Choice::CopyLink]);
+        options.extend([
+            MenuOption::new("Copy its place (path:line)"),
+            MenuOption::new("Copy a link on GitHub"),
+        ]);
+        if self.fold_at_cursor().is_some() {
+            choices.push(Choice::CloseFold);
+            options.push(MenuOption::new("Close its fold").aside("zc"));
+        }
+        self.claude_option(&mut choices, &mut options);
+        self.open_titled(&title, near, choices, options);
+    }
+
+    /// A right click on what a drag or `v` selected: copying it, and what
+    /// M-c pastes for its lines. The selection stays while the menu is up.
+    pub(super) fn open_selection_menu(&mut self, near: Option<(u16, u16)>) {
+        self.pending = None;
+        self.count = None;
+        let mut choices = vec![Choice::CopySelected];
+        let mut options = vec![MenuOption::new("Copy")];
+        // A side's lines, also their place and a link to them.
+        if self.selection_in_a_side() {
+            choices.extend([Choice::CopyPath, Choice::CopyLink]);
+            options.extend([
+                MenuOption::new("Copy its place (path:line)"),
+                MenuOption::new("Copy a link on GitHub"),
+            ]);
+        }
+        // Only what M-c can name: a side's or the column's lines, the
+        // list's files.
+        if self.selection_names_lines() {
+            self.claude_option(&mut choices, &mut options);
+        }
+        self.open_titled("Selection", near, choices, options);
+        if let Some(open) = &mut self.menu {
+            open.of_selection = true;
+        }
+    }
+
+    /// Paste into Claude's prompt, with M-c beside it, while the diff runs
+    /// in the workspace, which has the tab's Claude.
+    fn claude_option(&self, choices: &mut Vec<Choice>, options: &mut Vec<MenuOption>) {
+        if self.opts.server {
+            choices.push(Choice::Claude);
+            options.push(MenuOption::new(PASTE).aside("M-c"));
+        }
+    }
+
+    /// A menu of `choices` titled `title`, beside a click or in the middle.
+    fn open_titled(
+        &mut self,
+        title: &str,
+        near: Option<(u16, u16)>,
+        choices: Vec<Choice>,
+        options: Vec<MenuOption>,
+    ) {
+        self.drop_pending_yank();
+        let mut menu = Menu::new(title, options);
         if let Some(at) = near {
             menu.open_near(at);
         }
@@ -716,6 +819,7 @@ impl App {
             menu,
             choices,
             look,
+            of_selection: false,
         });
     }
 
@@ -727,6 +831,7 @@ impl App {
             menu,
             choices,
             look,
+            of_selection: false,
         });
     }
 
@@ -783,7 +888,11 @@ impl App {
             }
             Step::Close(_) | Step::Pass => {
                 // The question closed unanswered (Esc, a click outside) is
-                // a No, as a closed input is.
+                // a No, as a closed input is; the selection's menu closed
+                // so lets the selection go, a drag's or v's, as Esc does.
+                if self.menu.as_ref().is_some_and(|open| open.of_selection) {
+                    self.let_selection_go();
+                }
                 self.close_menu();
                 Act::Redraw
             }
@@ -791,6 +900,32 @@ impl App {
     }
 
     pub(super) fn take_choice(&mut self, choice: Option<Choice>) -> Act {
+        // From the selection's menu, a drag's lines named as `v`'s are,
+        // for this choice alone.
+        let dragged = self.selection.is_some()
+            && matches!(
+                choice,
+                Some(Choice::CopyPath | Choice::CopyLink | Choice::Claude)
+            );
+        if dragged {
+            self.selection_to_lines();
+        }
+        let act = self.take_choice_now(choice);
+        if dragged {
+            self.let_selection_go();
+        }
+        act
+    }
+
+    /// What a drag or `v` selected let go.
+    fn let_selection_go(&mut self) {
+        self.selection = None;
+        self.visual = None;
+        self.list_visual = None;
+        self.reader.visual = None;
+    }
+
+    fn take_choice_now(&mut self, choice: Option<Choice>) -> Act {
         match choice {
             Some(Choice::Settings) => self.toggle_settings(),
             Some(Choice::Mode(mode)) => self.choose_mode(mode),
@@ -836,6 +971,11 @@ impl App {
             Some(Choice::CopyStory) => self.copy_story(),
             Some(Choice::Commit(step)) => self.step_commits(step),
             Some(Choice::Habits(said)) => self.answer_habits(said),
+            Some(Choice::Claude) => self.paste_into_claude(),
+            Some(Choice::CopySelected) => self.copy_selected(),
+            Some(Choice::CloseFold) => {
+                self.close_fold();
+            }
             Some(Choice::Nothing) | None => {}
         }
         Act::Redraw

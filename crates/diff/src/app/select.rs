@@ -93,6 +93,7 @@ impl Spot {
 }
 
 /// A row of the selection as it was last seen.
+#[derive(Clone)]
 struct Seen {
     x: u16,
     text: String,
@@ -101,6 +102,7 @@ struct Seen {
 
 /// What the mouse selected: its pane, the two ends as a row and a column,
 /// and each of its rows as last seen.
+#[derive(Clone)]
 pub(super) struct Selection {
     pane: Pane,
     from: (i64, u16),
@@ -483,12 +485,216 @@ impl App {
         self.copy_text(&text);
     }
 
-    fn copy_text(&mut self, text: &str) {
+    pub(super) fn copy_text(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
         self.clip(text);
         self.say(copied(text));
+    }
+
+    // ── A right click ───────────────────────────────────────────────────────
+
+    /// Whether a right click at `(x, y)` is on what is selected: the
+    /// cells a drag selected, or the lines `v` did in the list, a side or
+    /// the column.
+    pub(super) fn on_selection(&mut self, x: u16, y: u16) -> bool {
+        if let Some(sel) = &self.selection {
+            let (a, b) = sel.ends();
+            return self.spots.iter().any(|s| {
+                let (lo, hi) = sel.columns(s.row);
+                s.pane == sel.pane
+                    && (a.0..=b.0).contains(&s.row)
+                    && s.rect.y == y
+                    && x >= s.rect.x.max(lo)
+                    && x < s.rect.right().min(hi.saturating_add(1))
+            });
+        }
+        let between =
+            |at: usize, from: usize, to: usize| (from.min(to)..=from.max(to)).contains(&at);
+        if self.on_story() {
+            let column = self.column_rect();
+            let Some(from) = self.reader.visual else {
+                return false;
+            };
+            if x <= self.list_cols() || y < column.y || y >= column.bottom() {
+                return false;
+            }
+            let row = self.column_row((y - column.y) as usize);
+            return between(row, from, self.reader.cur);
+        }
+        if x < self.list_cols() {
+            let Some(from) = self.list_visual else {
+                return false;
+            };
+            return self
+                .list_file_on(y)
+                .is_some_and(|k| between(k, from, self.at));
+        }
+        let Some(from) = self.visual else {
+            return false;
+        };
+        // On the side selected, not the other one.
+        let area = self.diff_area();
+        let (ow, _) = self.side_widths();
+        let on_old = ow > 0 && x < area.x + ow;
+        if on_old != (self.focus == Focus::Old) {
+            return false;
+        }
+        self.diff_line_at(y)
+            .is_some_and(|(k, t)| k == self.at && between(t, from, self.cur))
+    }
+
+    /// Whether what is selected is a side's lines: a drag in a side of the
+    /// Diff view, or `v`'s there.
+    pub(super) fn selection_in_a_side(&mut self) -> bool {
+        if self.on_story() {
+            return false;
+        }
+        match self.selection.as_ref().map(|s| s.pane) {
+            Some(Pane::Old | Pane::New | Pane::Wide) => self.drag_names_something(),
+            Some(_) => false,
+            None => self.visual.is_some(),
+        }
+    }
+
+    /// Whether a drag covers a line of a side, or a file of the list,
+    /// that it can be named by.
+    fn drag_names_something(&mut self) -> bool {
+        let Some(sel) = &self.selection else {
+            return false;
+        };
+        let (a, b) = sel.ends();
+        let pane = sel.pane;
+        let rows: Vec<u16> = self
+            .spots
+            .iter()
+            .filter(|s| s.pane == pane && (a.0..=b.0).contains(&s.row))
+            .map(|s| s.rect.y)
+            .collect();
+        let new_side = match pane {
+            Pane::Old => false,
+            Pane::New => true,
+            _ => self.main_side() == Focus::New,
+        };
+        rows.into_iter().any(|y| match pane {
+            Pane::List => self.list_file_on(y).is_some(),
+            _ => self.side_line_at(y, new_side).is_some(),
+        })
+    }
+
+    /// Whether what is selected names lines or files M-c can paste: a
+    /// side's, the column's or the list's, never the outline's or a
+    /// heading's.
+    /// Whether a drag in the Story column covers something Paste can
+    /// name (a change, a file, a chapter), not the case's prose alone:
+    /// its rows named as `v`'s would be, asked, and put back.
+    fn column_drag_names_something(&mut self) -> bool {
+        let (selection, visual, cur, focus) = (
+            self.selection.take(),
+            self.reader.visual,
+            self.reader.cur,
+            self.focus,
+        );
+        self.selection = selection.clone();
+        self.selection_to_lines();
+        let names = self.here_now().is_some();
+        self.selection = selection;
+        self.reader.visual = visual;
+        self.reader.cur = cur;
+        self.focus = focus;
+        names
+    }
+
+    pub(super) fn selection_names_lines(&mut self) -> bool {
+        match self.selection.as_ref().map(|s| s.pane) {
+            Some(pane) if self.on_story() => {
+                pane == Pane::Wide && self.column_drag_names_something()
+            }
+            Some(Pane::Head) => false,
+            Some(_) => self.drag_names_something(),
+            None => true,
+        }
+    }
+
+    /// The selection's menu's Copy: what a drag selected, else the lines
+    /// `v` did.
+    pub(super) fn copy_selected(&mut self) {
+        if self.selection.is_some() {
+            self.copy_selection();
+        } else if self.on_story() {
+            self.copy_reading();
+        } else {
+            self.copy_visual();
+        }
+    }
+
+    /// The lines a drag selected in a side or the column made `v`'s
+    /// selection, so what names lines (M-c's reference) names them; the
+    /// drag's own selection ends. A drag across two files of the one
+    /// scroll keeps the lines of the file it ends in.
+    pub(super) fn selection_to_lines(&mut self) {
+        let Some(sel) = self.selection.take() else {
+            return;
+        };
+        let (a, b) = sel.ends();
+        let rows: Vec<u16> = self
+            .spots
+            .iter()
+            .filter(|s| s.pane == sel.pane && (a.0..=b.0).contains(&s.row))
+            .map(|s| s.rect.y)
+            .collect();
+        let (Some(&top), Some(&bottom)) = (rows.iter().min(), rows.iter().max()) else {
+            return;
+        };
+        if sel.pane == Pane::List && !self.on_story() {
+            // The list's files it covers, as `v` there selects them.
+            let files: Vec<usize> = (top..=bottom)
+                .filter_map(|y| self.list_file_on(y))
+                .collect();
+            if let (Some(&first), Some(&last)) = (files.first(), files.last()) {
+                self.focus = Focus::List;
+                self.moved = true;
+                self.show_at(last);
+                self.list_visual = Some(first);
+            }
+            return;
+        }
+        if self.on_story() {
+            let column = self.column_rect();
+            if sel.pane != Pane::Wide || top < column.y {
+                return;
+            }
+            self.focus = Focus::New;
+            self.reader.visual = Some(self.column_row((top - column.y) as usize));
+            self.reader.cur = self.column_row((bottom - column.y) as usize);
+            return;
+        }
+        self.focus = match sel.pane {
+            Pane::Old => Focus::Old,
+            Pane::New => Focus::New,
+            Pane::Wide => self.main_side(),
+            Pane::List | Pane::Head => return,
+        };
+        // Its last row on a line of the side, past a rule between two
+        // files, a fold or the gap facing the other side's line.
+        let new_side = self.focus == Focus::New;
+        let Some((k, last)) = (top..=bottom)
+            .rev()
+            .find_map(|y| self.side_line_at(y, new_side))
+        else {
+            return;
+        };
+        let first = (top..=bottom)
+            .filter_map(|y| self.side_line_at(y, new_side))
+            .find(|(f, _)| *f == k)
+            .map_or(last, |(_, t)| t);
+        self.adrift = false;
+        if k != self.at {
+            self.cross_to(k, last);
+        }
+        self.visual = Some(first);
+        self.cur = last;
     }
 
     // ── The keys ────────────────────────────────────────────────────────────
