@@ -590,13 +590,19 @@ impl App {
     /// name (a change, a file, a chapter), not the case's prose alone:
     /// its rows named as `v`'s would be, asked, and put back.
     fn column_drag_names_something(&mut self) -> bool {
-        let (selection, visual, cur) = (self.selection.take(), self.reader.visual, self.reader.cur);
+        let (selection, visual, cur, focus) = (
+            self.selection.take(),
+            self.reader.visual,
+            self.reader.cur,
+            self.focus,
+        );
         self.selection = selection.clone();
         self.selection_to_lines();
         let names = self.here_now().is_some();
         self.selection = selection;
         self.reader.visual = visual;
         self.reader.cur = cur;
+        self.focus = focus;
         names
     }
 

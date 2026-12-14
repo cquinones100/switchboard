@@ -510,8 +510,13 @@ fn a_drag_over_the_case_s_prose_gets_no_paste() {
     mouse(&mut app, DOWN, 40, y);
     mouse(&mut app, DRAG, 46, y + 1);
     mouse(&mut app, UP, 46, y + 1);
+    let focus = app.focus;
     mouse(&mut app, RIGHT, 42, y);
     let text = menu_text(&mut app);
     assert!(text.contains("Copy"), "the selection's menu: {text}");
-    assert!(!text.contains("Paste into Claude"), "the case names nothing: {text}");
+    assert!(
+        !text.contains("Paste into Claude"),
+        "the case names nothing: {text}"
+    );
+    assert_eq!(app.focus, focus, "opening the menu moves no keys");
 }
