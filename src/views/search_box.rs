@@ -153,8 +153,6 @@ pub struct SearchBox {
     top: usize,
     room: usize,
     focus: Part,
-    /// The chip Down from the field lands on: the one focused last.
-    last_chip: Part,
     hover: Option<Part>,
     hover_row: Option<usize>,
     /// Each chip's columns on its line, from the inside's left edge.
@@ -203,7 +201,6 @@ impl SearchBox {
         if lit.is_empty() {
             lit = sources.clone();
         }
-        let first_chip = sources.first().map_or(Part::All, |s| Part::Chip(*s));
         let mut b = SearchBox {
             client,
             tx,
@@ -222,7 +219,6 @@ impl SearchBox {
             top: 0,
             room: 10,
             focus: Part::Field,
-            last_chip: first_chip,
             hover: None,
             hover_row: None,
             chip_at: Vec::new(),
@@ -492,53 +488,38 @@ impl SearchBox {
 
     fn step_focus(&mut self, by: isize, look: &Look) -> Step {
         let stops = self.stops(look);
-        self.focus_on(crate::ui::form::step(&stops, self.focus, by));
+        self.focus = crate::ui::form::step(&stops, self.focus, by);
         Step::Redraw
-    }
-
-    fn focus_on(&mut self, part: Part) {
-        if is_chip(part) {
-            self.last_chip = part;
-        }
-        self.focus = part;
     }
 
     /// Left and Right along the chips, wrapping at either end.
     fn step_chip(&mut self, by: isize) -> Step {
         let mut chips = vec![Part::All];
         chips.extend(self.sources.iter().map(|s| Part::Chip(*s)));
-        self.focus_on(crate::ui::form::step(&chips, self.focus, by));
+        self.focus = crate::ui::form::step(&chips, self.focus, by);
         Step::Redraw
     }
 
-    /// Down: from the field (or the close button) to the chip focused
-    /// last, from the chips to the first result, then through the results.
+    /// Down: from the field, the close button or a chip to the first
+    /// result, then through the results. Tab reaches the chips.
     fn down(&mut self) -> Step {
         match self.focus {
-            Part::Field | Part::Close => {
-                self.focus_on(self.last_chip);
-                Step::Redraw
-            }
-            Part::All | Part::Chip(_) if self.rows.is_empty() => Step::Same,
-            Part::All | Part::Chip(_) => self.move_to(0),
             Part::Results => self.step(true),
+            _ if self.rows.is_empty() => Step::Same,
+            _ => self.move_to(0),
         }
     }
 
-    /// Up: through the results, from the first to the chips, from the
-    /// chips back to the field.
+    /// Up: through the results, from the first, or a chip, back to the
+    /// field.
     fn up(&mut self) -> Step {
         match self.focus {
             Part::Field | Part::Close => Step::Same,
-            Part::All | Part::Chip(_) => {
+            Part::Results if self.cursor > 0 => self.move_to(self.cursor - 1),
+            _ => {
                 self.focus = Part::Field;
                 Step::Redraw
             }
-            Part::Results if self.cursor == 0 => {
-                self.focus_on(self.last_chip);
-                Step::Redraw
-            }
-            Part::Results => self.move_to(self.cursor - 1),
         }
     }
 
@@ -1578,8 +1559,8 @@ mod tests {
             Source::Notes,
             vec![found(Source::Notes, "n1"), found(Source::Notes, "n2")],
         );
-        // Down to the chips, the first result, the second.
-        for _ in 0..3 {
+        // Down to the first result, the second.
+        for _ in 0..2 {
             b.key(Key::plain(KeyCode::Down), &look);
         }
         match b.key(Key::plain(KeyCode::Enter), &look) {
@@ -1655,33 +1636,55 @@ mod tests {
     }
 
     #[test]
-    fn down_from_the_field_focuses_the_tabs_chip_and_up_goes_back() {
+    fn down_from_the_field_reaches_the_first_result_and_up_goes_back() {
         let (mut b, _rx) = open(&[], "");
         let look = Look::default();
         type_text(&mut b, "zeb");
+        assert_eq!(b.key(Key::plain(KeyCode::Down), &look), Step::Same);
+        assert_eq!(b.focus, Part::Field, "no results to reach");
+        type_text(&mut b, "ra");
+        b.key(Key::plain(KeyCode::Enter), &look);
+        let id = b.asked.as_ref().unwrap().id;
+        b.answered(
+            id,
+            Source::Tabs,
+            vec![found(Source::Tabs, "t1"), found(Source::Tabs, "t2")],
+        );
         b.key(Key::plain(KeyCode::Down), &look);
-        assert_eq!(b.focus, Part::Chip(Source::Tabs));
+        assert_eq!((b.focus, b.cursor), (Part::Results, 0));
         b.key(Key::plain(KeyCode::Up), &look);
         assert_eq!(b.focus, Part::Field);
-        type_text(&mut b, "ra");
-        assert_eq!(b.typed(), "zebra");
+        b.key(Key::plain(KeyCode::Down), &look);
+        match b.key(Key::plain(KeyCode::Enter), &look) {
+            Step::Close(Outcome::Picked(p)) => assert_eq!(p.value, "t1"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn tab_from_the_field_reaches_the_chips_and_down_the_first_result() {
+        let (mut b, _rx) = open(&[], "zebra");
+        let look = Look::default();
+        b.key(Key::plain(KeyCode::Enter), &look);
+        let id = b.asked.as_ref().unwrap().id;
+        b.answered(id, Source::Tabs, vec![found(Source::Tabs, "t1")]);
+        b.key(Key::plain(KeyCode::Tab), &look);
+        assert_eq!(b.focus, Part::All);
+        b.key(Key::plain(KeyCode::Down), &look);
+        assert_eq!((b.focus, b.cursor), (Part::Results, 0));
     }
 
     #[test]
     fn left_and_right_wrap_along_the_chips() {
         let (mut b, _rx) = open(&[], "");
         let look = Look::default();
-        b.key(Key::plain(KeyCode::Down), &look);
-        b.key(Key::plain(KeyCode::Left), &look);
+        b.key(Key::plain(KeyCode::Tab), &look);
         b.key(Key::plain(KeyCode::Left), &look);
         assert_eq!(b.focus, Part::Chip(Source::Slack));
         b.key(Key::plain(KeyCode::Right), &look);
         assert_eq!(b.focus, Part::All);
-        // Down from the field again comes back to the chip left last.
-        b.key(Key::plain(KeyCode::Right), &look);
         b.key(Key::plain(KeyCode::Up), &look);
-        b.key(Key::plain(KeyCode::Down), &look);
-        assert_eq!(b.focus, Part::Chip(Source::Tabs));
+        assert_eq!(b.focus, Part::Field);
     }
 
     #[test]
@@ -1692,14 +1695,15 @@ mod tests {
         let id = b.asked.as_ref().unwrap().id;
         b.answered(id, Source::Tabs, vec![found(Source::Tabs, "t1")]);
         b.answered(id, Source::Notes, vec![found(Source::Notes, "n1")]);
-        b.key(Key::plain(KeyCode::Down), &look);
+        b.key(Key::plain(KeyCode::Tab), &look);
+        b.key(Key::plain(KeyCode::Right), &look);
         b.key(Key::plain(KeyCode::Enter), &look);
         assert!(!b.lit().contains(&Source::Tabs));
         assert!(b.rows.iter().all(|r| r.source != Source::Tabs));
     }
 
     #[test]
-    fn down_from_the_chips_reaches_the_first_result_and_up_returns() {
+    fn down_from_a_chip_reaches_the_first_result_and_up_goes_to_the_field() {
         let (mut b, _rx) = open(&[], "zebra");
         let look = Look::default();
         b.key(Key::plain(KeyCode::Enter), &look);
@@ -1709,12 +1713,14 @@ mod tests {
             Source::Tabs,
             vec![found(Source::Tabs, "t1"), found(Source::Tabs, "t2")],
         );
-        b.key(Key::plain(KeyCode::Down), &look);
+        b.key(Key::plain(KeyCode::Tab), &look);
         b.key(Key::plain(KeyCode::Right), &look);
+        b.key(Key::plain(KeyCode::Right), &look);
+        assert_eq!(b.focus, Part::Chip(Source::Notes));
         b.key(Key::plain(KeyCode::Down), &look);
         assert_eq!((b.focus, b.cursor), (Part::Results, 0));
         b.key(Key::plain(KeyCode::Up), &look);
-        assert_eq!(b.focus, Part::Chip(Source::Notes));
+        assert_eq!(b.focus, Part::Field);
     }
 
     #[test]
@@ -1730,7 +1736,6 @@ mod tests {
         );
         b.key(Key::plain(KeyCode::Down), &look);
         b.key(Key::plain(KeyCode::Down), &look);
-        b.key(Key::plain(KeyCode::Down), &look);
         assert_eq!((b.focus, b.cursor), (Part::Results, 1));
         b.key(Key::plain(KeyCode::Down), &look);
         assert_eq!(b.cursor, 0, "wrapped to the first result");
@@ -1743,7 +1748,7 @@ mod tests {
     fn a_letter_typed_on_a_chip_goes_into_the_field() {
         let (mut b, _rx) = open(&[], "zeb");
         let look = Look::default();
-        b.key(Key::plain(KeyCode::Down), &look);
+        b.key(Key::plain(KeyCode::Tab), &look);
         b.key(Key::plain(KeyCode::Char('r')), &look);
         assert_eq!((b.focus, b.typed()), (Part::Field, "zebr"));
     }
@@ -1953,9 +1958,8 @@ mod tests {
             text.contains("12      - after it"),
             "indentation kept: {text}"
         );
-        // Down to the chips, the first result, the second: the preview
-        // follows.
-        for _ in 0..3 {
+        // Down to the first result, the second: the preview follows.
+        for _ in 0..2 {
             b.key(Key::plain(KeyCode::Down), &look);
         }
         b.draw(&mut buf, &look);
@@ -2127,7 +2131,6 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 140, 16));
         b.draw(&mut buf, &look);
         b.key(Key::plain(KeyCode::Down), &look);
-        b.key(Key::plain(KeyCode::Down), &look);
         assert_eq!(b.focus, Part::Results);
         assert_eq!(top(&b), 0);
         assert_eq!(b.key(Key::plain(KeyCode::Char('J')), &look), Step::Redraw);
@@ -2148,7 +2151,6 @@ mod tests {
         // A small screen, so the context runs past the preview.
         let mut buf = Buffer::empty(Rect::new(0, 0, 140, 16));
         b.draw(&mut buf, &look);
-        b.key(Key::plain(KeyCode::Down), &look);
         b.key(Key::plain(KeyCode::Down), &look);
         assert_eq!(b.focus, Part::Results);
         let before = top(&b);
