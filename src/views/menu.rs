@@ -59,8 +59,25 @@ impl Open {
         actions: &[(String, Do)],
         near: Option<(u16, u16)>,
     ) -> Open {
+        Open::led_by(None, title, follows, actions, near)
+    }
+
+    /// `new` with `first` above the rest and chosen as it opens, as a
+    /// right click on a selection leads with copying it.
+    pub fn led_by(
+        first: Option<(String, Do)>,
+        title: &str,
+        follows: bool,
+        actions: &[(String, Do)],
+        near: Option<(u16, u16)>,
+    ) -> Open {
         let mut choices = Vec::new();
         let mut options = Vec::new();
+        let led = first.is_some();
+        if let Some((label, does)) = first {
+            choices.push(Choice::Board(does));
+            options.push(MenuOption::new(label));
+        }
         if follows {
             choices.push(Choice::Again);
             options.push(MenuOption::new(AGAIN));
@@ -74,6 +91,7 @@ impl Open {
         let first = choices
             .iter()
             .position(|c| matches!(c, Choice::Board(Do::Press(_))))
+            .filter(|_| !led)
             .unwrap_or(0);
         let mut menu = Menu::new(title, options).at(first);
         if let Some(at) = near {
