@@ -263,13 +263,25 @@ fn paste_into_claude_s_prompt_on_a_drag_names_the_lines_it_covers() {
     mouse(&mut app, DRAG, x + 2, y + 2);
     mouse(&mut app, UP, x + 2, y + 2);
     mouse(&mut app, RIGHT, x + 1, y + 1);
-    press(&mut app, "/paste");
-    enter(&mut app);
-    assert!(app.selection.is_none());
-    assert_eq!(app.visual, None, "let go once pasted");
-    let here = app.here_told.clone().flatten().expect("a reference");
+    assert!(menu_text(&mut app).contains("Paste into Claude's prompt"));
+    // What Paste names: the drag's lines, as v's.
+    app.selection_to_lines();
+    let here = app.here_now().expect("a reference");
     assert_eq!(here.places[0].lines, Some((1, 3)), "the drag's three lines");
     assert_eq!(app.focus, Focus::New);
+    // Taken, with no workspace to keep it, it says so and lets the
+    // selection go.
+    app.visual = None;
+    app.menu = None;
+    mouse(&mut app, DOWN, x, y);
+    mouse(&mut app, DRAG, x + 2, y + 2);
+    mouse(&mut app, UP, x + 2, y + 2);
+    mouse(&mut app, RIGHT, x + 1, y + 1);
+    press(&mut app, "/paste");
+    enter(&mut app);
+    assert_eq!(said(&app), "Couldn't reach the tab's Claude.");
+    assert!(app.selection.is_none() && app.visual.is_none());
+    assert_eq!(app.here_told, None, "told again after the next draw");
 }
 
 #[test]
@@ -319,13 +331,11 @@ fn a_right_click_on_v_s_lines_offers_their_place_and_a_list_drag_pastes_its_file
     mouse(&mut app, DRAG, x + 4, y2);
     mouse(&mut app, UP, x + 4, y2);
     mouse(&mut app, RIGHT, x + 1, y + 1);
-    press(&mut app, "/paste");
-    enter(&mut app);
-    assert!(app.selection.is_none());
+    assert!(menu_text(&mut app).contains("Paste into Claude's prompt"));
+    app.selection_to_lines();
     assert_eq!(app.focus, Focus::List);
-    let here = app.here_told.clone().flatten().expect("a reference");
+    let here = app.here_now().expect("a reference");
     assert_eq!(here.places.len(), 3, "the files dragged over: {here:?}");
-    assert!(app.list_visual.is_none(), "let go once pasted");
 }
 
 /// The diff in the workspace, the file list with the keys.

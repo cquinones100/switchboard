@@ -51,12 +51,14 @@ impl App {
         let Some(here) = self.here_now() else {
             return self.say("Nothing under the cursor to paste into Claude's prompt.");
         };
-        self.here_told = Some(Some(here.clone()));
         // Kept on the pane before the press, or the press would paste
-        // whatever was kept before it.
-        if !host().here(Some(here), true) {
+        // whatever was kept before it; one not kept is told again after
+        // the next draw.
+        if !host().here(Some(here.clone()), true) {
+            self.here_told = None;
             return self.say("Couldn't reach the tab's Claude.");
         }
+        self.here_told = Some(Some(here));
         let pasted = host()
             .command(&["press", "focus-claude"])
             .is_some_and(|(code, ..)| code == 0);
