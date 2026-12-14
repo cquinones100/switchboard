@@ -500,3 +500,18 @@ fn closing_the_selection_s_menu_lets_v_s_selection_go() {
     assert!(app.menu.is_none());
     assert_eq!(app.visual, None);
 }
+
+#[test]
+fn a_drag_over_the_case_s_prose_gets_no_paste() {
+    let mut app = story_app();
+    app.opts.server = true;
+    draw(&mut app);
+    let y = app.column_rect().y + 2;
+    mouse(&mut app, DOWN, 40, y);
+    mouse(&mut app, DRAG, 46, y + 1);
+    mouse(&mut app, UP, 46, y + 1);
+    mouse(&mut app, RIGHT, 42, y);
+    let text = menu_text(&mut app);
+    assert!(text.contains("Copy"), "the selection's menu: {text}");
+    assert!(!text.contains("Paste into Claude"), "the case names nothing: {text}");
+}

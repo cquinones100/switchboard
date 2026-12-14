@@ -93,6 +93,7 @@ impl Spot {
 }
 
 /// A row of the selection as it was last seen.
+#[derive(Clone)]
 struct Seen {
     x: u16,
     text: String,
@@ -101,6 +102,7 @@ struct Seen {
 
 /// What the mouse selected: its pane, the two ends as a row and a column,
 /// and each of its rows as last seen.
+#[derive(Clone)]
 pub(super) struct Selection {
     pane: Pane,
     from: (i64, u16),
@@ -584,9 +586,25 @@ impl App {
     /// Whether what is selected names lines or files M-c can paste: a
     /// side's, the column's or the list's, never the outline's or a
     /// heading's.
+    /// Whether a drag in the Story column covers something Paste can
+    /// name (a change, a file, a chapter), not the case's prose alone:
+    /// its rows named as `v`'s would be, asked, and put back.
+    fn column_drag_names_something(&mut self) -> bool {
+        let (selection, visual, cur) = (self.selection.take(), self.reader.visual, self.reader.cur);
+        self.selection = selection.clone();
+        self.selection_to_lines();
+        let names = self.here_now().is_some();
+        self.selection = selection;
+        self.reader.visual = visual;
+        self.reader.cur = cur;
+        names
+    }
+
     pub(super) fn selection_names_lines(&mut self) -> bool {
         match self.selection.as_ref().map(|s| s.pane) {
-            Some(pane) if self.on_story() => pane == Pane::Wide,
+            Some(pane) if self.on_story() => {
+                pane == Pane::Wide && self.column_drag_names_something()
+            }
             Some(Pane::Head) => false,
             Some(_) => self.drag_names_something(),
             None => true,

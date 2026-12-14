@@ -3551,6 +3551,12 @@ impl App {
     /// next commit or the one before, or back to the whole branch, as it
     /// is too when it would have closed.
     fn after_history(&mut self, act: Act) -> Act {
+        // What a commit's Paste kept on the pane is told by this app's
+        // tell_here, the one that runs, so the cursor's place is told
+        // again after it.
+        if let Some(told) = self.history.as_mut().and_then(|h| h.app.here_told.take()) {
+            self.here_told = Some(told);
+        }
         // A width the list was given in a commit's diff is the branch's
         // too; one the commit's diff only opened at, or E widened it to,
         // leaves the branch's list as it was.
