@@ -15,6 +15,7 @@
       "Bash(switchboard show *)",
       "Bash(switchboard look *)",
       "Bash(switchboard behavior-map *)",
+      "Bash(switchboard view --beside *)",
       "Bash(switchboard set *)",
       "Bash(switchboard setting review_security)",
       "Bash(switchboard setting review_take_recommended)",

@@ -41,7 +41,7 @@ use crate::sidebar::Sidebar;
 /// crates/ui/src/pointer.rs), and a ticket view's mark and the ticket it
 /// reads (`@ticket_view`, `@ticket_view_id`, which M-l opens), the PR
 /// view's (`@pr_view`), and a link
-/// view's mark and link (`@link_view`, `@link_url`), the checks view's and a
+/// view's mark and link (`@link_view`, `@link_url`), a file's view beside the pane (`@view_file`, `@view_file_path`), the checks view's and a
 /// CI log's marks (`@checks_view`, `@ci_log`), and a view's following
 /// (`@view_follows`, src/views/again.rs), and what the diff's cursor is on
 /// (`@diff_here`, which M-c pastes into the tab's Claude). They go
@@ -63,6 +63,8 @@ pub const PROGRAM_MARKS: &[&str] = &[
     crate::code::serve::CODE_VIEW,
     crate::behavior_map::serve::BEHAVIOR_MAP_VIEW,
     crate::behavior_map::serve::BEHAVIOR_MAP_DIR,
+    crate::views::file_beside::VIEW_FILE,
+    crate::views::file_beside::VIEW_FILE_PATH,
     crate::views::serve::CHECKS_VIEW,
     crate::views::again::CI_LOG,
     crate::diff::HERE,

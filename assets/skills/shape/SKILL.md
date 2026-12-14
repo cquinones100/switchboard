@@ -9,6 +9,7 @@ allowed-tools:
   - Bash(switchboard tickets)
   - Bash(switchboard tabs)
   - Bash(switchboard show *)
+  - Bash(switchboard view --beside *)
   - Bash(gh issue view *)
   - mcp__claude_ai_Linear__get_issue
   - mcp__claude_ai_Linear__list_issues
@@ -42,7 +43,19 @@ Then follow that source's section: "Linear" for `linear`, "GitHub issues" for `g
 
 - Read only, but for what the source's last step files. Do not edit, create, or delete files in the repository, and do not commit, branch, or push. Shaping ends with filed work, not a change; `/wt` starts the work.
 - Answer what the code can answer yourself. Ask the user about intent, priority, and scope, not about how the code works today.
-- Nothing is written to Linear or GitHub until the user approves a draft.
+- Nothing is written to Linear or GitHub until the user approves a draft. The draft is a file in your scratchpad directory until then ("Show the draft").
+
+## Show the draft
+
+A draft is a file in your scratchpad directory from its first version: `ticket.md` for a Linear ticket, `issue.md` and `title.txt` for a GitHub issue. The file starts with the title as its first `# ` heading, a blank line, then the body; `title.txt` holds the title alone. A Linear draft of several tickets at once (a note's item with sub-items) puts each in `ticket.md` as a section of its own, the project or parent first, each headed `# <its title>` with its body under it. Each revision rewrites the file whole.
+
+When `$SWITCHBOARD_PANE` is set, show it beside the pane each time the file is written:
+
+```
+switchboard view --beside <the file>
+```
+
+The view follows the file, so it shows each revision as it is written; a call for the file it already shows leaves it as it is, and one after you closed it opens it again. While it shows, the reply says in a line what the draft is or what changed, never the draft again. Outside Switchboard's panes, or when the command fails (no room beside the pane, which it says), show the whole draft in the reply instead, each revision in full.
 
 ## Name the tab
 
@@ -92,9 +105,9 @@ Then run the steps for the item and for each sub-item together: step 2 checks ea
 
 6. **Ask only what is left.** Usually a few questions about intent and scope: what the user wants to be true afterwards, and what is deliberately out. Keep them to what changes the ticket.
 
-7. **Draft.** Show the full ticket, as "PRs and Linear tickets" in `~/.claude/CLAUDE.md` says: a title that says what changes, then the business logic (what changes and why, answering what a teammate would later ask), a diagram for a pipeline or multi-step flow, acceptance criteria, what is out of scope, and last the implementation in a few words, linking to the code on GitHub rather than describing it. Use step 3's headings and conventions where they don't conflict. Note related tickets as links rather than copying them in. Then wait for the user's approval or edits. Revise until they approve.
+7. **Draft.** Draft the full ticket, as "PRs and Linear tickets" in `~/.claude/CLAUDE.md` says: a title that says what changes, then the business logic (what changes and why, answering what a teammate would later ask), a diagram for a pipeline or multi-step flow, acceptance criteria, what is out of scope, and last the implementation in a few words, linking to the code on GitHub rather than describing it. Use step 3's headings and conventions where they don't conflict. Note related tickets as links rather than copying them in. Write it to `ticket.md` and show it as "Show the draft" says, then wait for the user's approval or edits. Revise until they approve, rewriting the file each time.
 
-8. **Write it to Linear.** Once the user approves the draft, create the ticket in the team, with `linearLabels` if set, or update the ticket being refined. For a note item with sub-items, create the project (in the team) or the parent ticket first, then each sub-item as an issue in that project or a sub-issue of that ticket, as "A checklist item from a note" says. Link the related tickets from step 5. Name the tab for a ticket just created, or again if the title changed (see "Name the tab"). Reply with the ticket ID and URL.
+8. **Write it to Linear.** Once the user approves the draft, create the ticket in the team from `ticket.md` (its `# ` heading the title, the rest the description; with several, each from its own section), with `linearLabels` if set, or update the ticket being refined. For a note item with sub-items, create the project (in the team) or the parent ticket first, then each sub-item as an issue in that project or a sub-issue of that ticket, as "A checklist item from a note" says. Link the related tickets from step 5. Name the tab for a ticket just created, or again if the title changed (see "Name the tab"). Reply with the ticket ID and URL.
 
 9. **Review the ticket.** Right after writing it, run `/review-loop ticket <ID>` on it, the review loop's ticket mode, a ticket refined as much as one created, without asking: the user set this up in this skill, so it counts as asking for the loop by name. It reads the ticket from Linear and ends asking whether to save its edits there, as ticket mode always does. For a note item with sub-items, review the project or parent and each sub-item, one loop each. If the repository has a `review-loop` of its own with no ticket mode, say so and skip it. Then offer `/wt <ID>` to start the work in this tab.
 
@@ -108,14 +121,14 @@ The issue goes on `origin`'s repository, which is public for an open-source proj
 
 3. **Understand the problem in the code**, **look for related issues**, and **ask only what is left**, as the Linear steps 4 to 6 say, with issues in place of tickets.
 
-4. **Draft.** Show the full issue as the Linear step 7 drafts a ticket: its title, `BUG: ` and what is broken or `FEAT: ` and what to build when the repository's issues are titled so, and its body, which autopilot and `/wt` build from as its plan. Link the related issues by their URLs. Then wait for the user's approval or edits. Revise until they approve.
+4. **Draft.** Draft the full issue as the Linear step 7 drafts a ticket: its title, `BUG: ` and what is broken or `FEAT: ` and what to build when the repository's issues are titled so, and its body, which autopilot and `/wt` build from as its plan. Link the related issues by their URLs. Write it to `issue.md` and `title.txt` and show it as "Show the draft" says, then wait for the user's approval or edits. Revise until they approve, rewriting both files each time.
 
-5. **Write it out.** Once approved, write the body to `issue.md` and the title to `title.txt` in your scratchpad directory.
+5. **The body.** Once approved, write `body.md` in your scratchpad directory: `issue.md` without its `# ` heading and the blank line after it, the body GitHub gets.
 
 6. **Create it.** Ask with `AskUserQuestion`, the issue's title in the question, **Create it on <owner/name>** or **Not yet**, since it is public. When `switchboard tickets` named autopilot's label, check first that the repository has it (`gh label list --search '<label>' --json name`, an exact name in the answer); when it hasn't, ask in the same question instead: **Create the label and the issue** (`gh label create '<label>'` first), **Create the issue without the label** (autopilot won't take it), or **Not yet**. On a yes, create it on `origin`, assigned to the user, with autopilot's label when it is there, so autopilot takes it:
 
    ```
-   gh issue create --title '<title>' --body-file <issue.md> --assignee @me [--label '<label>']
+   gh issue create --title '<title>' --body-file <body.md> --assignee @me [--label '<label>']
    ```
 
    Name the tab for it (see "Name the tab") and reply with its number and URL.
