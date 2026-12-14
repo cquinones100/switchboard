@@ -265,9 +265,10 @@ fn paste_into_claude_s_prompt_on_a_drag_names_the_lines_it_covers() {
     mouse(&mut app, RIGHT, x + 1, y + 1);
     press(&mut app, "/paste");
     enter(&mut app);
-    assert!(app.selection.is_none(), "the drag became v's lines");
-    let from = app.visual.expect("v's selection");
-    assert_eq!(app.cur.abs_diff(from), 2);
+    assert!(app.selection.is_none());
+    assert_eq!(app.visual, None, "let go once pasted");
+    let here = app.here_told.clone().flatten().expect("a reference");
+    assert_eq!(here.places[0].lines, Some((1, 3)), "the drag's three lines");
     assert_eq!(app.focus, Focus::New);
 }
 
@@ -322,7 +323,9 @@ fn a_right_click_on_v_s_lines_offers_their_place_and_a_list_drag_pastes_its_file
     enter(&mut app);
     assert!(app.selection.is_none());
     assert_eq!(app.focus, Focus::List);
-    assert!(app.list_visual.is_some(), "the files dragged over, as v's");
+    let here = app.here_told.clone().flatten().expect("a reference");
+    assert_eq!(here.places.len(), 3, "the files dragged over: {here:?}");
+    assert!(app.list_visual.is_none(), "let go once pasted");
 }
 
 /// The diff in the workspace, the file list with the keys.
@@ -470,4 +473,20 @@ fn the_gap_facing_the_other_side_s_line_has_no_line_menu_of_its_own() {
     let text = menu_text(&mut app);
     assert!(!text.contains("f.txt:1"), "no borrowed line: {text}");
     assert!(text.contains("Copy path:line"), "the view's menu: {text}");
+}
+
+#[test]
+fn closing_the_selection_s_menu_lets_v_s_selection_go() {
+    let mut app = app();
+    press(&mut app, "j");
+    enter(&mut app);
+    press(&mut app, "ggVj");
+    let shown = screen(&mut app);
+    let (_, y) = place_of(&shown, "function f() {");
+    let x = app.diff_area().x + app.side_widths().0 + 8;
+    mouse(&mut app, RIGHT, x, y);
+    assert!(menu_text(&mut app).contains("Selection"));
+    special(&mut app, KeyCode::Esc);
+    assert!(app.menu.is_none());
+    assert_eq!(app.visual, None);
 }

@@ -227,6 +227,16 @@ impl App {
         Act::Redraw
     }
 
+    /// A `y` waiting for its motion forgotten, as a click or a menu
+    /// takes the cursor elsewhere.
+    pub(super) fn drop_pending_yank(&mut self) {
+        for vim in [&mut self.vim, &mut self.story_vim] {
+            if vim.pending() {
+                vim.key(Key::plain(KC::Esc));
+            }
+        }
+    }
+
     /// A yank copied as `v` and `y` copy: a linewise one (`yy`, `yj`) the
     /// lines its screen lines cover, from the cursor's down, as the file
     /// has them (a wrapped line whole, a tab a tab) or the column's

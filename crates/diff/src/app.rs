@@ -3755,10 +3755,12 @@ impl App {
         // Where the mouse is on the screen, header and all, for the
         // pointer's shape (`shape_at`).
         self.mouse_at = Some((m.column, m.row));
-        // A click anywhere closes Vim's search line, as Esc does.
+        // A click anywhere closes Vim's search line, as Esc does, and
+        // forgets a y waiting for its motion.
         if matches!(m.kind, MouseEventKind::Down(_)) {
             self.prompt = None;
             self.switching = None;
+            self.drop_pending_yank();
         }
         // The header's row, alone, takes no click, and the row of buttons
         // under it its own; the rest is the diff's, counted from under

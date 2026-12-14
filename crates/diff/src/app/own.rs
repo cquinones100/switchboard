@@ -104,6 +104,8 @@ pub(super) struct Open {
     choices: Vec<Choice>,
     /// The look it opened with, read once: drawing reads no settings.
     look: switchboard_ui::Look,
+    /// The selection's menu, whose closing unanswered lets it go.
+    of_selection: bool,
 }
 
 impl Open {
@@ -561,6 +563,7 @@ impl App {
     /// diff's own view; in the workspace it says where they are and opens
     /// mission control's Settings.
     pub(super) fn open_menu(&mut self, near: Option<(u16, u16)>) {
+        self.drop_pending_yank();
         // The first key of a pair typed before it isn't waited on, and a
         // selection of the diff's text ends: the keys are the menu's.
         // The lines selected stay, for the copies of their place.
@@ -588,6 +591,7 @@ impl App {
             menu,
             choices,
             look,
+            of_selection: false,
         });
     }
 
@@ -782,6 +786,9 @@ impl App {
             self.claude_option(&mut choices, &mut options);
         }
         self.open_titled("Selection", near, choices, options);
+        if let Some(open) = &mut self.menu {
+            open.of_selection = true;
+        }
     }
 
     /// Paste into Claude's prompt, with M-c beside it, while the diff runs
@@ -801,6 +808,7 @@ impl App {
         choices: Vec<Choice>,
         options: Vec<MenuOption>,
     ) {
+        self.drop_pending_yank();
         let mut menu = Menu::new(title, options);
         if let Some(at) = near {
             menu.open_near(at);
@@ -811,6 +819,7 @@ impl App {
             menu,
             choices,
             look,
+            of_selection: false,
         });
     }
 
@@ -822,6 +831,7 @@ impl App {
             menu,
             choices,
             look,
+            of_selection: false,
         });
     }
 
@@ -879,22 +889,43 @@ impl App {
             Step::Close(_) | Step::Pass => {
                 // The question closed unanswered (Esc, a click outside) is
                 // a No, as a closed input is; the selection's menu closed
-                // so lets the selection go, as Esc does.
+                // so lets the selection go, a drag's or v's, as Esc does.
+                if self.menu.as_ref().is_some_and(|open| open.of_selection) {
+                    self.let_selection_go();
+                }
                 self.close_menu();
-                self.selection = None;
                 Act::Redraw
             }
         }
     }
 
     pub(super) fn take_choice(&mut self, choice: Option<Choice>) -> Act {
-        // From the selection's menu, a drag's lines named as `v`'s are.
-        if matches!(
-            choice,
-            Some(Choice::CopyPath | Choice::CopyLink | Choice::Claude)
-        ) {
+        // From the selection's menu, a drag's lines named as `v`'s are,
+        // for this choice alone.
+        let dragged = self.selection.is_some()
+            && matches!(
+                choice,
+                Some(Choice::CopyPath | Choice::CopyLink | Choice::Claude)
+            );
+        if dragged {
             self.selection_to_lines();
         }
+        let act = self.take_choice_now(choice);
+        if dragged {
+            self.let_selection_go();
+        }
+        act
+    }
+
+    /// What a drag or `v` selected let go.
+    fn let_selection_go(&mut self) {
+        self.selection = None;
+        self.visual = None;
+        self.list_visual = None;
+        self.reader.visual = None;
+    }
+
+    fn take_choice_now(&mut self, choice: Option<Choice>) -> Act {
         match choice {
             Some(Choice::Settings) => self.toggle_settings(),
             Some(Choice::Mode(mode)) => self.choose_mode(mode),
