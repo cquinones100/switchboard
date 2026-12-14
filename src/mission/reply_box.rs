@@ -99,7 +99,7 @@ impl ReplyBox {
         lines.push(BoxLine::spans(kit::fit(head, inner, Default::default())));
         lines.push(BoxLine::blank());
         // The message it answers, quoted under a faint bar.
-        let who = &self.reply.starter;
+        let who = &self.reply.author;
         let room = inner.saturating_sub(4);
         let said = self
             .reply
@@ -201,6 +201,7 @@ mod tests {
             place: "#web-app".into(),
             dm: false,
             starter: "Ana".into(),
+            author: "Ana".into(),
             text: "can you look at the RSVP menu?".into(),
             replies: Some(3),
             shown: None,
@@ -238,6 +239,24 @@ mod tests {
         assert!(text.contains("Your reply"), "{text}");
         assert!(text.contains("Send"), "{text}");
         assert!(text.contains("Cancel"), "{text}");
+    }
+
+    #[test]
+    fn it_quotes_the_threads_latest_reply_and_names_who_started_it() {
+        let latest = Reply {
+            author: "Ben".into(),
+            text: "fixed on main".into(),
+            ..reply()
+        };
+        let mut b = ReplyBox::new(latest, "");
+        assert_eq!(b.title, "Reply in Ana's thread · #web-app");
+        let text = text_of(&mut b);
+        assert!(
+            text.contains("To #web-app, in the thread Ana started · 3 replies"),
+            "{text}"
+        );
+        assert!(text.contains("Ben  fixed on main"), "{text}");
+        assert!(!text.contains("RSVP"), "{text}");
     }
 
     #[test]

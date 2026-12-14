@@ -379,10 +379,11 @@ fn head_note(head: &mut Value, yours: &Yours) {
 /// look is coming. Each item's `lines` are the message as written (for
 /// drawing as Slack does), its `detail` the same on one line, its `data`
 /// `{ kind, old, message: { channel, thread, ts }, user, from, where, ts,
-/// thread, answered, replies, root, people, read_to }` (`thread` its thread's key,
+/// thread, answered, replies, root, latest, people, read_to }` (`thread` its thread's key,
 /// `answered` when you wrote after it there, and once its thread is read
 /// (`slack_thread`): `replies` its reply count, `root` its first message's
-/// `{ user, from, text, ts }`, `people` everyone in it, `{ user, from }`
+/// `{ user, from, text, ts }`, `latest` its newest message's the same,
+/// `people` everyone in it, `{ user, from }`
 /// in the order they first wrote, and `read_to` its newest message's ts); seen ones below the
 /// new, faded (`State::Idle`), with "· seen" after the title. With nothing to
 /// list, `at` says when it last looked (`empty_words`).
@@ -505,6 +506,9 @@ pub fn slack_view(look: &Look) -> ViewData {
                 "replies": threads.get(&m.thread_key()).map(|t| t.replies),
                 "root": threads.get(&m.thread_key()).and_then(|t| t.messages.first()).map(|r| json!({
                     "user": r.user, "from": r.from, "text": r.text, "ts": r.ts, "links": r.links,
+                })),
+                "latest": threads.get(&m.thread_key()).and_then(|t| t.messages.last()).map(|r| json!({
+                    "user": r.user, "from": r.from, "text": r.text, "ts": r.ts,
                 })),
                 "people": threads.get(&m.thread_key()).map(|t| people(&t.messages)),
                 // How far it was read, so the board counts replies saved since.

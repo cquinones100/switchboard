@@ -141,6 +141,7 @@ fn target(channel: String, thread: Option<String>, place: String, site: Option<S
             place,
             dm,
             starter: String::new(),
+            author: String::new(),
             text: String::new(),
             replies: None,
             shown: None,
