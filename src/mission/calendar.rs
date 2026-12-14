@@ -459,6 +459,20 @@ const GOING_BG: u8 = 17;
 const GOING_BAR: u8 = 111;
 const ACCENT: u8 = 81;
 
+/// The chosen event's block (board 9): a slate clearly apart from the panel
+/// an upcoming event is filled with and from the going fill, lighter than
+/// both in a dark theme and darker than the panel in the light one, since
+/// the kit's chosen surface is only a shade off the panel.
+fn chosen_fill(theme: &Theme) -> Color {
+    if *theme == Theme::DARK_TRUE {
+        Color::Rgb(0x3a, 0x41, 0x66)
+    } else if *theme == Theme::LIGHT {
+        Color::Indexed(146)
+    } else {
+        Color::Indexed(60)
+    }
+}
+
 /// `9:00`, `1:15`: the board's clock, with no AM or PM.
 fn short_clock(minutes: f64) -> String {
     let m = minutes.round() as i64;
@@ -504,7 +518,8 @@ fn reply(e: &CalEvent) -> &'static str {
 /// an hour, each hour's label dim and right-aligned with a dashed
 /// rule across; each event a block of its own shade the height of its
 /// length with a bar in its color, its title bold and its time dim; one
-/// already over dimmed and struck through; now a red line with its time.
+/// already over unfilled, dimmed and struck through; the chosen one on
+/// `chosen_fill`; now a red line with its time.
 /// On a screen wide enough, the chosen event is shown beside the day.
 fn timeline(
     events: &[(usize, CalEvent)],
@@ -710,16 +725,18 @@ fn timeline(
             .ends(tz)
             .is_some_and(|t| t.as_millisecond() <= look.now_ms);
         let chosen = look.cursor == Some(b.item);
+        // A past event is drawn on the day's own background, so a filled
+        // block is always one still to come or under way.
         let (bg, bar) = if chosen {
-            (theme.highlight, Color::Indexed(ACCENT))
+            (Some(chosen_fill(theme)), Color::Indexed(ACCENT))
         } else if over {
-            (theme.panel, theme.faint)
+            (None, theme.faint)
         } else if e.going() {
-            (Color::Indexed(GOING_BG), Color::Indexed(GOING_BAR))
+            (Some(Color::Indexed(GOING_BG)), Color::Indexed(GOING_BAR))
         } else {
-            (theme.panel, Color::Indexed(ACCENT))
+            (Some(theme.panel), Color::Indexed(ACCENT))
         };
-        let base = Style::new().bg(bg);
+        let base = bg.map_or(Style::new(), |bg| Style::new().bg(bg));
         let w = if b.x + b.width < rule + area {
             b.width.saturating_sub(1)
         } else {
@@ -1336,6 +1353,12 @@ mod tests {
             .find(|s| s.content.contains("Standup"))
             .unwrap();
         assert!(standup.style.add_modifier.contains(Modifier::CROSSED_OUT));
+        // On the day's own background: no block is filled for it.
+        assert!(
+            lines[5].spans.iter().all(|s| s.style.bg.is_none()),
+            "{:?}",
+            lines[5].spans
+        );
         // Now, 1:15, a red line with its time.
         assert!(text[18].starts_with("   1:15 ━━━"), "{text:?}");
         assert_eq!(
@@ -1354,6 +1377,21 @@ mod tests {
         let bar = lines[19].spans.iter().find(|s| s.content == "▌").unwrap();
         assert_eq!(bar.style.fg, Some(Color::Indexed(GOING_BAR)));
         assert!(text[23].contains("▌ Design review"), "{text:?}");
+        // The chosen review's fill is its own: not the pairing's, not
+        // the panel's, not the day's.
+        let fill_of = |row: usize, title: &str| {
+            lines[row]
+                .spans
+                .iter()
+                .find(|s| s.content.contains(title))
+                .unwrap()
+                .style
+                .bg
+        };
+        let chosen = fill_of(23, "Design review");
+        assert_eq!(chosen, Some(chosen_fill(&Theme::DARK)));
+        assert_ne!(chosen, fill_of(19, "Pairing"));
+        assert_ne!(chosen, Some(Theme::DARK.panel));
         // The chosen review beside the day: its title, then its time,
         // where to join and your reply, under them a rule.
         let edge = text[2].chars().position(|c| c == '│').unwrap();
@@ -1401,6 +1439,57 @@ mod tests {
         assert!(hits.iter().any(|h| h.y == 24 && h.spot == Spot::Index(2)));
         for l in &lines {
             assert_eq!(width(&l.text()), 120, "{:?}", l.text());
+        }
+    }
+
+    #[test]
+    fn the_chosen_event_stands_apart_from_every_other_block_in_each_theme() {
+        let tz = tz();
+        let v = view(vec![
+            event("Standup", (9, 0), (9, 15), "going"),
+            event("Review", (10, 0), (10, 30), "going"),
+            event("Pairing", (13, 30), (14, 30), "going"),
+            event("Design review", (15, 0), (16, 0), "not answered"),
+            event("Focus", (16, 30), (17, 30), "not answered"),
+        ]);
+        for theme in [&Theme::DARK, &Theme::DARK_TRUE, &Theme::LIGHT] {
+            let fills = |cursor| {
+                let look = Look {
+                    theme,
+                    ..wide_look(Some(cursor), now(12, 0), &tz)
+                };
+                let (lines, _, _) = day(&v, &look);
+                // The block on the day, left of the pane beside it, which
+                // names the chosen event too.
+                let fill = |title: &str| {
+                    lines
+                        .iter()
+                        .find_map(|l| {
+                            let mut x = 0;
+                            l.spans.iter().find(|s| {
+                                let on_day = x < 40;
+                                x += width(&s.content);
+                                on_day && s.content.trim() == title
+                            })
+                        })
+                        .unwrap()
+                        .style
+                };
+                ["Standup", "Review", "Pairing", "Design review", "Focus"].map(fill)
+            };
+            // A future event chosen: its fill is no other block's and not
+            // the day's; the two past ones are on the day's background.
+            let shown = fills(3);
+            let chosen = shown[3].bg;
+            assert!(chosen.is_some());
+            for (i, s) in shown.iter().enumerate().filter(|(i, _)| *i != 3) {
+                assert_ne!(s.bg, chosen, "{theme:?} block {i}");
+            }
+            assert_eq!((shown[0].bg, shown[1].bg), (None, None), "{theme:?}");
+            // A past event chosen: the chosen fill, its title still struck.
+            let past = fills(0)[0];
+            assert_eq!(past.bg, chosen, "{theme:?}");
+            assert!(past.add_modifier.contains(Modifier::CROSSED_OUT));
         }
     }
 

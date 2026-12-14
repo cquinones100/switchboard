@@ -93,7 +93,7 @@ const keycap = (x, y, k, what, lit) => { if (!k) return put(x, y, ' ' + what + '
 const chip = (x, y, text, tone) => { const t = TINT[tone || 'd']; let n = put(x, y, '\uE0B6', t); n += put(x + n, y, text, tone || 'd', '', t); n += put(x + n, y, '\uE0B4', t); return n + 1; };
 // CELL: a step in a pipeline: a chip of fixed width, its text centered, a dim note under it.
 const cell = (x, y, w, text, tone, sub) => { const t = TINT[tone]; put(x, y, '\uE0B6', t); fill(x + 1, y, w - 2, 1, t); put(x + w - 1, y, '\uE0B4', t); const n = [...text].length; put(x + Math.floor((w - n) / 2), y, text, tone === 'd' ? 'd' : tone, tone === 'b' || tone === 'r' ? 'b' : '', t); if (sub) { const m = [...sub].length; put(x + Math.floor((w - m) / 2), y + 1, sub, 'd'); } };
-// EVENT: something at a time, on a calendar: a block in its tone with a bar at its left, as tall as it lasts on a day's timeline, one row in a month's day; past ones unfilled, their bar faint and their title dim and struck through; the chosen one on a slate of its own (C), lighter than the chosen surface every list uses, with the accent bar, struck through still when it is past.
+// EVENT: something at a time, on a calendar: a block in its tone with a bar at its left, as tall as it lasts on a day's timeline, one row in a month's day; past ones unfilled, their bar faint and their title dim and struck through; the chosen one on a slate of its own (C), clearly apart from the chosen surface every list uses and from every other block, with the accent bar, struck through still when it is past.
 const event = (x, y, w, h, tone, title, detail, over, chosen) => { const bg = chosen ? 'C' : over ? '0' : TINT[tone]; fill(x, y, w, h, bg); for (let j = 0; j < h; j++) put(x, y + j, '▌', chosen ? 'a' : over ? 'f' : tone, '', bg); put(x + 2, y, [...title].slice(0, w - 2).join(''), over ? 'd' : 't', over ? 's' : 'b', bg); if (detail && h > 1) put(x + 2, y + 1, detail, 'd', '', bg); return bg; };
 // PANE: what is chosen, beside a list or a board: its name bold, a dim line of facts, a rule; returns the next row.
 const pane = (x, y, w, title, facts) => { put(x, y, title, 't', 'b'); if (facts) T(x, y + 1, ...(typeof facts === 'string' ? [[facts, 'd']] : facts)); rule(x - 1, y + 2, w); return y + 4; };
@@ -185,7 +185,7 @@ const hours = ['8:00', '9:00', '10:00', '11:00', '12:00', '1:00', '2:00', '3:00'
 hours.forEach((h, i) => { const y = 3 + 3 * i; R(41, y, h, 'd'); headRule(43, y, 52); });
 // The day's events, as the kit's event, in the timeline's one column: past ones on the day's own background,
 // one you're going to on the going fill (the view's GOING_BG, its bar GOING_BAR), one you haven't said you're going to on the panel with the accent bar,
-// and the chosen one on its slate, lighter than every other block, so a filled block is always one still to come or under way.
+// and the chosen one on its slate, clearly apart from every other block, so a filled block is always one still to come or under way.
 const ev = (y, h, tone, title, detail, over, chosen) => event(43, y, 52, h, tone, title, detail, over, chosen);
 const going = (y, h, title, detail) => { fill(43, y, 52, h, 'N'); for (let j = 0; j < h; j++) put(43, y + j, '▌', 'gb', '', 'N'); put(45, y, title, 't', 'b', 'N'); if (detail && h > 1) put(45, y + 1, detail, 'd', '', 'N'); };
 const upcoming = (y, h, title, detail) => { fill(43, y, 52, h, '2'); for (let j = 0; j < h; j++) put(43, y + j, '▌', 'a', '', '2'); put(45, y, title, 't', 'b', '2'); if (detail && h > 1) put(45, y + 1, detail, 'd', '', '2'); };
