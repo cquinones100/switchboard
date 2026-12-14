@@ -289,9 +289,12 @@ pub fn replies_of(item: &Item) -> Vec<Reply> {
     };
     // A reply in the thread answers it as it now stands: its latest
     // message, once read.
-    let latest = match (get("/latest/from"), get("/latest/text")) {
-        (Some(f), Some(t)) => (f, t),
-        _ => (starter.clone(), text.clone()),
+    let latest = match get("/latest/ts") {
+        Some(_) => (
+            get("/latest/from").unwrap_or_else(|| "Someone".into()),
+            get("/latest/text").unwrap_or_default(),
+        ),
+        None => (starter.clone(), text.clone()),
     };
     let reply = |thread: Option<String>, (author, text): (String, String)| Reply {
         channel: channel.clone(),
@@ -662,6 +665,14 @@ mod tests {
         assert_eq!(
             (replies[1].author.as_str(), replies[1].text.as_str()),
             ("Ana", "can you look?")
+        );
+
+        // A latest message with no words still names who wrote it.
+        read.data["latest"] = json!({ "from": "Dee", "text": "", "ts": "1700000300.000400" });
+        let pictured = replies_of(&read);
+        assert_eq!(
+            (pictured[0].author.as_str(), pictured[0].text.as_str()),
+            ("Dee", "")
         );
 
         // Saved before the latest message was, or a thread with no replies

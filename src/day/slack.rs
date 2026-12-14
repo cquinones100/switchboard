@@ -22,6 +22,7 @@
 //! when marking it read in Slack failed; without one, while either is on,
 //! it says once how to sign in (`head.note`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -431,6 +432,36 @@ pub fn slack_view(look: &Look) -> ViewData {
             .map(|v| util::js_string(v).parse::<f64>().unwrap_or(0.0) > ts)
             .unwrap_or(false)
     };
+    // Each thread's newest message saved as an item, which can be newer
+    // than the thread as last read (one that came through `slack_live`).
+    let mut newest_saved: HashMap<String, &Message> = HashMap::new();
+    for m in data.items.iter().filter(|m| m.reaction.is_none()) {
+        let newer = newest_saved
+            .get(&m.thread_key())
+            .is_none_or(|had| m.ts() > had.ts());
+        if newer {
+            newest_saved.insert(m.thread_key(), m);
+        }
+    }
+    // A read thread's latest message: the newest of its last read and the
+    // items saved since, its text followed by its files' names as the
+    // view shows them.
+    let latest = |key: &str| {
+        let read = threads.get(key)?.messages.last()?;
+        let read_ts = read.ts.parse::<f64>().unwrap_or(0.0);
+        Some(match newest_saved.get(key).filter(|m| m.ts() > read_ts) {
+            Some(m) => json!({ "user": m.user, "from": m.from, "text": m.shown(), "ts": m.ts }),
+            None => {
+                let files = read.files.iter().map(|f| format!("📎 {}", f.name));
+                let text = std::iter::once(read.text.clone())
+                    .filter(|t| !t.is_empty())
+                    .chain(files)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                json!({ "user": read.user, "from": read.from, "text": text, "ts": read.ts })
+            }
+        })
+    };
     let mut items: Vec<(bool, i64, Item)> = data
         .items
         .iter()
@@ -507,9 +538,7 @@ pub fn slack_view(look: &Look) -> ViewData {
                 "root": threads.get(&m.thread_key()).and_then(|t| t.messages.first()).map(|r| json!({
                     "user": r.user, "from": r.from, "text": r.text, "ts": r.ts, "links": r.links,
                 })),
-                "latest": threads.get(&m.thread_key()).and_then(|t| t.messages.last()).map(|r| json!({
-                    "user": r.user, "from": r.from, "text": r.text, "ts": r.ts,
-                })),
+                "latest": latest(&m.thread_key()),
                 "people": threads.get(&m.thread_key()).map(|t| people(&t.messages)),
                 // How far it was read, so the board counts replies saved since.
                 "read_to": threads.get(&m.thread_key()).map(|t| {
@@ -912,6 +941,75 @@ mod tests {
         .into_iter()
         .map(|i| i.title)
         .collect()
+    }
+
+    #[test]
+    fn a_read_threads_latest_message_is_the_newest_of_its_read_and_the_items_saved_since() {
+        use super::super::slack_thread::{Said as Read, SlackFile, Thread};
+        let state = dirs("latest");
+        let now = util::now_ms();
+        let secs = now as f64 / 1000.0;
+        let ts = |ago: f64| format!("{:.6}", secs - ago);
+        let said = |from: &str, text: &str, at: &str| Read {
+            from: from.into(),
+            text: text.into(),
+            ts: at.into(),
+            ..Read::default()
+        };
+        let root = ts(600.0);
+        let mut threads = std::collections::BTreeMap::new();
+        threads.insert(
+            format!("C3:{root}"),
+            Thread {
+                messages: vec![
+                    said("Ana", "can you look?", &root),
+                    said("Carl", "on it", &ts(300.0)),
+                ],
+                replies: 1,
+                read: now,
+            },
+        );
+        let latest = |state: &Path, threads: &std::collections::BTreeMap<String, Thread>| {
+            slack_view(&Look {
+                state,
+                background: true,
+                looping: false,
+                down: None,
+                threads,
+                now,
+                yours: Yours::default(),
+            })
+            .items[0]
+                .data["latest"]
+                .clone()
+        };
+        save(
+            &state,
+            &json!({ "items": [
+                { "kind": "thread", "channel": "C3", "thread": root, "where": "#dev", "user": "U3", "from": "Ben", "text": "fixed on main", "ts": ts(10.0) },
+            ] }),
+            now,
+        )
+        .unwrap();
+        // Ben's reply came after the thread was last read.
+        assert_eq!(latest(&state, &threads)["from"], "Ben");
+        assert_eq!(latest(&state, &threads)["text"], "fixed on main");
+        // Read since, the thread ends on a reply that is only a picture.
+        let mut shot = said("Dee", "", &ts(5.0));
+        shot.files = vec![SlackFile {
+            id: "F1".into(),
+            name: "shot.png".into(),
+            ..SlackFile::default()
+        }];
+        threads
+            .get_mut(&format!("C3:{root}"))
+            .unwrap()
+            .messages
+            .push(shot);
+        assert_eq!(latest(&state, &threads)["from"], "Dee");
+        assert_eq!(latest(&state, &threads)["text"], "📎 shot.png");
+        // A thread not read saves none.
+        assert_eq!(latest(&state, &Default::default()), Value::Null);
     }
 
     // test/tmux-sidebar.test.js's "the Slack view lists what /slack-updates
