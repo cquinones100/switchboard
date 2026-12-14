@@ -1186,13 +1186,13 @@ impl App {
         } else if self.opts.easy && self.opts.key_help {
             // The box's key where the keys are: ? in the lists, F1 where
             // ? is Vim's search.
-            let every = match self.keys_at() {
-                Where::Side | Where::Column => "F1",
-                Where::List | Where::Outline => "?",
+            // E widens the list only from the lists; elsewhere it is Vim's.
+            let (every, widen) = match self.keys_at() {
+                Where::Side | Where::Column => ("F1", ""),
+                Where::List | Where::Outline => ("?", "E widen · "),
             };
-            let mut help = format!(
-                "↑↓ choose a file · Enter open it · E widen · R refresh · {every} every key"
-            );
+            let mut help =
+                format!("↑↓ choose a file · Enter open it · {widen}R refresh · {every} every key");
             if self.opts.alone {
                 help.push_str(" · M-m settings");
             }

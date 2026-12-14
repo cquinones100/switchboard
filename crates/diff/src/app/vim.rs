@@ -240,8 +240,23 @@ impl App {
             self.reader.visual = Some(self.reader.cur + n - 1);
             self.copy_reading();
         } else {
-            self.visual = Some(self.cur + n - 1);
+            // Only the rows holding a line of this side (not a fold, nor
+            // the gap facing the other side's line).
+            let new_side = self.focus == Focus::New;
+            let lines = self.screen_lines().to_vec();
+            let holds = |r: &usize| {
+                matches!(lines.get(*r), Some(Line::Pair { old, new, .. })
+                    if matches!(if new_side { new } else { old }, Cell::Text { .. }))
+            };
+            let rows: Vec<usize> = (self.cur..self.cur + n).filter(holds).collect();
+            let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else {
+                return self.copy_text(text.trim_end_matches('\n'));
+            };
+            let cur = self.cur;
+            self.cur = first;
+            self.visual = Some(last);
             self.copy_visual();
+            self.cur = cur;
             // Lines it can't map to the file's (a binary file's card): Vim's
             // text, and no selection left behind.
             if self.visual.take().is_some() {

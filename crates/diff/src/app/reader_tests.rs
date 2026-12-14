@@ -440,3 +440,15 @@ fn e_in_a_side_and_the_column_is_vim_s_and_widens_no_list() {
         );
     }
 }
+
+#[test]
+fn yy_on_a_fold_copies_no_line_from_outside_it() {
+    let mut app = long_file();
+    while !app.on_fold() {
+        press(&mut app, "j");
+    }
+    clipboard(&mut app);
+    press(&mut app, "yy");
+    assert_eq!(clipboard(&mut app), "");
+    assert_eq!(app.visual, None);
+}
