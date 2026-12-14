@@ -4,7 +4,8 @@
 //! label leading with the current one, the sidebar showing how many more;
 //! "Show another of this tab's PRs" makes another current, which M-v then
 //! opens; a merged one leaves the list once the tab has been in front, but
-//! one it made stays current back on the default branch until other work; the
+//! one it made, or looked at and worked on from its head branch, stays
+//! current back on the default branch until other work; the
 //! list survives a restart. GitHub is a stand-in on 127.0.0.1.
 
 use crate::common;
@@ -360,4 +361,69 @@ fn a_tab_whose_made_pr_merged_stays_under_merged_back_on_the_default_branch() {
         server.ok(&["sources", "refresh"]);
         std::thread::sleep(Duration::from_millis(300));
     }
+}
+
+#[test]
+fn a_looked_at_pr_the_tab_worked_on_stays_under_merged_back_on_the_default_branch() {
+    let states: States = Arc::default();
+    let github = github(states.clone());
+    let server = start(&github);
+    let dir = clone(&server);
+    git(&dir, &["checkout", "-q", "-b", "main"]);
+    let mut client = server.attach(160, 40);
+    client.wait_text("$");
+    client.type_text(&format!("cd {}\r", dir.display()));
+    wait_tab(&server, "the tab in the clone", |t| t["label"] == "web-app");
+    let pane = tab(&server)["panes"][0]["id"].as_str().unwrap().to_string();
+    // A teammate's PR, then another only looked at.
+    bash_ended(
+        &server,
+        &pane,
+        "gh pr view 2060",
+        "title:\tA teammate's\nurl:\thttps://github.com/acme/web-app/pull/2060\n",
+    );
+    bash_ended(
+        &server,
+        &pane,
+        "gh pr view 2061",
+        "title:\tAnother\nurl:\thttps://github.com/acme/web-app/pull/2061\n",
+    );
+    wait_tab(&server, "both PRs listed", |t| prs(t).len() == 2);
+
+    // Seen on the first one's head branch, it counts as the session's own.
+    git(&dir, &["checkout", "-q", "-b", "head-2060"]);
+    let deadline = common::deadline(Duration::from_secs(30));
+    while !server
+        .ok(&["show", "-t", &pane, "@tab_prs_worked"])
+        .contains("acme/web-app#2060")
+    {
+        assert!(Instant::now() < deadline, "never counted as worked on");
+        server.ok(&["sources", "refresh"]);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    // Landed, both merged, and the tab back on the default branch.
+    git(&dir, &["checkout", "-q", "main"]);
+    for pr in ["acme/web-app#2060", "acme/web-app#2061"] {
+        states.lock().unwrap().insert(pr.into(), "MERGED");
+    }
+    let deadline = common::deadline(Duration::from_secs(30));
+    while tab(&server)["stage"]["key"] != "merged" || prs(&tab(&server)).len() != 1 {
+        assert!(
+            Instant::now() < deadline,
+            "never under Merged with the other dropped: {}",
+            tab(&server)
+        );
+        server.ok(&["sources", "refresh"]);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    for _ in 0..5 {
+        server.ok(&["sources", "refresh"]);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let t = tab(&server);
+    assert_eq!(prs(&t), ["acme/web-app#2060"], "{t}");
+    assert_eq!(t["pr"], 2060, "{t}");
+    assert!(t["label"].as_str().unwrap().starts_with("#2060 "), "{t}");
+    assert_eq!(t["stage"]["key"], "merged", "{t}");
 }

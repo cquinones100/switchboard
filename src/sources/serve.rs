@@ -1196,7 +1196,8 @@ impl Server {
     }
 
     // Takes the merged and closed PRs a tab's session opened off its list,
-    // once the tab is in front of someone (`tabs::prs`).
+    // once the tab is in front of someone, after counting the ones it is on
+    // the head branch of as its own (`tabs::prs`), with none finished too.
     fn drop_finished_prs(&mut self) {
         let finished: Vec<PrKey> = self
             .part::<Sources>()
@@ -1205,9 +1206,6 @@ impl Server {
             .filter(|(_, f)| f.state != crate::facts::PrState::Open)
             .map(|(k, _)| k.clone())
             .collect();
-        if finished.is_empty() {
-            return;
-        }
         self.drop_finished_tab_prs(|pr| {
             pr.repo.as_ref().is_some_and(|repo| {
                 finished.contains(&PrKey::Number {

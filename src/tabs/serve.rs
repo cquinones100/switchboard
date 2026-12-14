@@ -422,14 +422,16 @@ impl Server {
         let made = self
             .tabs
             .get(&tab)
-            .and_then(|t| t.opts.get(prs::MADE))
-            .map(|v| prs::read(v))
+            .map(|t| prs::read(t.opts.get(prs::MADE).map_or("", String::as_str)))
             .unwrap_or_default();
-        let eligible = |pr: &TabPr| {
-            made.iter().any(|m| m.same(pr))
-                || self
-                    .tab_pr_facts(pr)
-                    .is_some_and(|f| f.state == crate::facts::PrState::Open)
+        let landed = self.landed_tab_prs(tab, &all);
+        // A merged one of the session's only while it is the one kept, so
+        // the label never leads with one about to leave the list; a closed
+        // or unknown one only when the session made it, as before.
+        let eligible = |pr: &TabPr| match self.tab_pr_facts(pr).map(|f| f.state) {
+            Some(crate::facts::PrState::Open) => true,
+            Some(crate::facts::PrState::Merged) => landed.iter().any(|l| l.same(pr)),
+            _ => made.iter().any(|m| m.same(pr)),
         };
         prs::current(
             &all,
@@ -440,7 +442,7 @@ impl Server {
     }
 
     /// Whether `pr`, among the tab's PRs `all`, is a merged one its session
-    /// made that the lookups keep on its list where the tab is now
+    /// made or worked on that the lookups keep on its list where the tab is now
     /// (`prs::merged_stays_current`), current as long as it stays there.
     fn landed_pr_stays(&self, tab: TabId, pr: &TabPr, all: &[TabPr]) -> bool {
         let Some(t) = self.tabs.get(&tab) else {
@@ -453,23 +455,14 @@ impl Server {
         else {
             return false;
         };
-        if !made.iter().any(|m| m.same(pr)) {
+        if !prs::own(|k| t.opts.get(k).cloned())
+            .iter()
+            .any(|m| m.same(pr))
+        {
             return false;
         }
         let shown = self.part::<TabNames>().shown.get(&tab);
-        // Origin's, or in a fork's clone upstream's too, where its PRs open.
-        // Unknown only until the lookups have read the directory's remotes;
-        // read with no GitHub repository among them, it is another's.
-        let repos = self
-            .tab_path(tab)
-            .and_then(|p| self.part::<Sources>().repos_kept(p));
-        let same_repo = match (repos, &pr.repo) {
-            (Some(repos), Some(repo)) => {
-                let repo = repo.to_string();
-                repos.iter().any(|r| r.eq_ignore_ascii_case(&repo))
-            }
-            _ => true,
-        };
+        let same_repo = self.tab_in_pr_repo(tab, pr);
         let another_open = all.iter().any(|p| {
             !p.same(pr)
                 && made.iter().any(|m| m.same(p))
@@ -590,6 +583,8 @@ impl Server {
             {
                 made = more;
                 changed = true;
+                // A PR made since is newer work than the one last worked on.
+                t.opts.remove(prs::LAST_HEAD);
             }
             if let Some(more) = prs::with(&list, pr) {
                 list = more;
@@ -699,13 +694,108 @@ impl Server {
         }
     }
 
-    /// Takes the merged and closed PRs (`done`) a tab's session opened off
+    /// Keeps `on_head`, PRs on a tab's list the tab is seen on the head
+    /// branch of, as ones its session worked on (`prs::WORKED`, but those it
+    /// made), so one it only looked at with `gh pr view`, then worked on and
+    /// landed, stays current back on the default branch as one it made does;
+    /// and the last of them as the one last worked on (`prs::LAST_HEAD`).
+    fn count_as_worked_on(&mut self, tab: TabId, on_head: Vec<TabPr>) {
+        let Some(t) = self.tabs.get_mut(&tab) else {
+            return;
+        };
+        let Some(last) = on_head.last() else {
+            t.opts.remove(prs::ON_HEAD);
+            return;
+        };
+        // Only as the tab comes onto the branch, so a PR made since while it
+        // stays there is still the newer work.
+        if t.opts.get(prs::ON_HEAD) != Some(&last.key()) {
+            t.opts.insert(prs::ON_HEAD.into(), last.key());
+            t.opts.insert(prs::LAST_HEAD.into(), last.key());
+        }
+        let made = prs::read(t.opts.get(prs::MADE).map_or("", String::as_str));
+        let mut worked = prs::read(t.opts.get(prs::WORKED).map_or("", String::as_str));
+        let mut changed = false;
+        for pr in on_head
+            .into_iter()
+            .filter(|p| !made.iter().any(|m| m.same(p)))
+        {
+            if let Some(more) = prs::with(&worked, pr) {
+                worked = more;
+                changed = true;
+            }
+        }
+        if changed {
+            t.opts.insert(prs::WORKED.into(), prs::write(&worked));
+        }
+    }
+
+    /// The merged PRs of the session's, among the tab's PRs `all`, that the
+    /// lookups keep on its list where the tab is now: each on its own branch,
+    /// and on the default branch one alone (the one last worked on, else the
+    /// newest the session made, else the newest it worked on), which is the
+    /// one current there.
+    fn landed_tab_prs(&self, tab: TabId, all: &[TabPr]) -> Vec<TabPr> {
+        let Some(t) = self.tabs.get(&tab) else {
+            return Vec::new();
+        };
+        let branch = self
+            .part::<TabNames>()
+            .shown
+            .get(&tab)
+            .and_then(|s| s.branch.as_deref());
+        let on_head = |p: &TabPr| self.on_pr_head(branch, p);
+        let staying: Vec<&TabPr> = all
+            .iter()
+            .filter(|p| self.landed_pr_stays(tab, p, all))
+            .collect();
+        let made = prs::read(t.opts.get(prs::MADE).map_or("", String::as_str));
+        let last = t.opts.get(prs::LAST_HEAD).and_then(|v| TabPr::parse(v));
+        let elsewhere = || staying.iter().rev().filter(|p| !on_head(p));
+        let one = elsewhere()
+            .find(|p| last.as_ref().is_some_and(|l| l.same(p)))
+            .or_else(|| elsewhere().find(|p| made.iter().any(|m| m.same(p))))
+            .or_else(|| elsewhere().next())
+            .copied();
+        staying
+            .into_iter()
+            .filter(|p| on_head(p) || one.is_some_and(|n| n.same(p)))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the tab's directory is in `pr`'s repository: origin's, or in
+    /// a fork's clone upstream's too, where its PRs open. Unknown, and so
+    /// taken as yes, only until the lookups have read the directory's
+    /// remotes; read with no GitHub repository among them, it is another's.
+    fn tab_in_pr_repo(&self, tab: TabId, pr: &TabPr) -> bool {
+        self.tab_pr_repo_known(tab, pr).unwrap_or(true)
+    }
+
+    /// `tab_in_pr_repo`, `None` while either repository isn't known.
+    fn tab_pr_repo_known(&self, tab: TabId, pr: &TabPr) -> Option<bool> {
+        let repos = self
+            .tab_path(tab)
+            .and_then(|p| self.part::<Sources>().repos_kept(p));
+        let repo = pr.repo.as_ref()?.to_string();
+        Some(repos?.iter().any(|r| r.eq_ignore_ascii_case(&repo)))
+    }
+
+    /// Whether `branch`, a tab's, is `pr`'s head, as the lookups know it.
+    fn on_pr_head(&self, branch: Option<&str>, pr: &TabPr) -> bool {
+        self.tab_pr_facts(pr)
+            .is_some_and(|f| !f.head.is_empty() && branch == Some(f.head.as_str()))
+    }
+
+    /// Counts each listed PR the tab is on the head branch of as one its
+    /// session worked on (`count_as_worked_on`), then takes the merged and
+    /// closed PRs (`done`) a tab's session opened off
     /// its list once they have been seen so: a lookup's answer while the
     /// tab is in front of someone marks each, and the next answer takes the
     /// marked ones off. The branch's PR, never stored, shows as it always
-    /// has, and a merged one the session made stays while
-    /// `prs::merged_stays_current` holds for it (on the default branch, the
-    /// newest such alone), so a tab whose PR landed
+    /// has, and a merged one the session made or worked on stays while
+    /// `prs::merged_stays_current` holds for it (on the default branch, one
+    /// alone, `landed_tab_prs`), so a tab whose PR landed
     /// keeps it once the landing has moved it back to the main clone.
     pub fn drop_finished_tab_prs(&mut self, done: impl Fn(&TabPr) -> bool) {
         let ids: Vec<TabId> = self
@@ -718,29 +808,33 @@ impl Server {
         seen.retain(|(id, _)| ids.contains(id));
         for id in ids {
             let in_front = self.tab_in_front(id);
-            let all = self.tab_prs(id);
-            // Each on its own branch stays; on the default branch, only the
-            // newest, which is the one current there.
-            let staying: Vec<&TabPr> = all
-                .iter()
-                .filter(|p| self.landed_pr_stays(id, p, &all))
-                .collect();
             let branch = self
                 .part::<TabNames>()
                 .shown
                 .get(&id)
                 .and_then(|s| s.branch.clone());
-            let on_head = |p: &TabPr| {
-                self.tab_pr_facts(p).is_some_and(|f| {
-                    !f.head.is_empty() && branch.as_deref() == Some(f.head.as_str())
-                })
+            // Never from the default branch, which a fork's PR may share
+            // the name of while the tab only looks at it.
+            let on_default = self
+                .part::<TabNames>()
+                .shown
+                .get(&id)
+                .is_some_and(|s| s.on_default);
+            let on_head: Vec<TabPr> = if on_default {
+                Vec::new()
+            } else {
+                let t = self.tabs.get(&id).expect("listed above");
+                prs::read(t.opts.get(prs::LIST).map_or("", String::as_str))
+                    .into_iter()
+                    .filter(|p| {
+                        self.on_pr_head(branch.as_deref(), p)
+                            && self.tab_pr_repo_known(id, p) == Some(true)
+                    })
+                    .collect()
             };
-            let newest = staying.iter().rev().find(|p| !on_head(p)).copied();
-            let landed: Vec<TabPr> = staying
-                .iter()
-                .filter(|p| on_head(p) || newest.is_some_and(|n| n.same(p)))
-                .map(|p| (*p).clone())
-                .collect();
+            self.count_as_worked_on(id, on_head);
+            let all = self.tab_prs(id);
+            let landed = self.landed_tab_prs(id, &all);
             let t = self.tabs.get_mut(&id).expect("listed above");
             let list = prs::read(t.opts.get(prs::LIST).map_or("", String::as_str));
             let done = |p: &TabPr| done(p) && !landed.iter().any(|l| l.same(p));
@@ -761,16 +855,22 @@ impl Server {
                 .collect();
             if left.len() != list.len() {
                 seen.retain(|(tab, key)| *tab != id || left.iter().any(|p| p.key() == *key));
-                let made: Vec<TabPr> = prs::read(t.opts.get(prs::MADE).map_or("", String::as_str))
-                    .into_iter()
-                    .filter(|m| left.iter().any(|p| p.same(m)))
-                    .collect();
-                t.opts.insert(prs::MADE.into(), prs::write(&made));
+                for key in [prs::MADE, prs::WORKED] {
+                    let kept: Vec<TabPr> = prs::read(t.opts.get(key).map_or("", String::as_str))
+                        .into_iter()
+                        .filter(|m| left.iter().any(|p| p.same(m)))
+                        .collect();
+                    if t.opts.contains_key(key) {
+                        t.opts.insert(key.into(), prs::write(&kept));
+                    }
+                }
                 // A pick that left the list goes with it, so the PR viewed
                 // again later isn't current by an old pick.
-                let picked = t.opts.get(prs::CURRENT).and_then(|v| TabPr::parse(v));
-                if picked.is_some_and(|p| !left.iter().any(|l| l.same(&p))) {
-                    t.opts.remove(prs::CURRENT);
+                for key in [prs::CURRENT, prs::LAST_HEAD] {
+                    let pr = t.opts.get(key).and_then(|v| TabPr::parse(v));
+                    if pr.is_some_and(|p| !left.iter().any(|l| l.same(&p))) {
+                        t.opts.remove(key);
+                    }
                 }
                 t.opts.insert(prs::LIST.into(), prs::write(&left));
                 self.dirty_tab_everywhere(id);
