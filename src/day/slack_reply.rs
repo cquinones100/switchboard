@@ -136,8 +136,11 @@ pub struct Reply {
     pub dm: bool,
     /// Who started the thread.
     pub starter: String,
-    /// The message it answers (the thread's first, once read), whose
-    /// author is `starter`.
+    /// Who wrote `text`.
+    pub author: String,
+    /// The message it answers: for a reply in a thread, the thread's
+    /// latest, once read; otherwise its first, once read, else the message
+    /// itself.
     pub text: String,
     /// The thread's replies, once read.
     pub replies: Option<u64>,
@@ -284,13 +287,23 @@ pub fn replies_of(item: &Item) -> Vec<Reply> {
         (Some(f), Some(t)) => (f, t),
         _ => (from.clone(), item.lines.join("\n")),
     };
-    let reply = |thread: Option<String>| Reply {
+    // A reply in the thread answers it as it now stands: its latest
+    // message, once read.
+    let latest = match get("/latest/ts") {
+        Some(_) => (
+            get("/latest/from").unwrap_or_else(|| "Someone".into()),
+            get("/latest/text").unwrap_or_default(),
+        ),
+        None => (starter.clone(), text.clone()),
+    };
+    let reply = |thread: Option<String>, (author, text): (String, String)| Reply {
         channel: channel.clone(),
         thread,
         place: place.clone(),
         dm,
         starter: starter.clone(),
-        text: text.clone(),
+        author,
+        text,
         replies: d.get("replies").and_then(Value::as_u64),
         shown: get("/thread"),
         link: match &item.target {
@@ -299,12 +312,15 @@ pub fn replies_of(item: &Item) -> Vec<Reply> {
         },
     };
     if dm {
-        return vec![reply(None)];
+        return vec![reply(None, (starter.clone(), text.clone()))];
     }
     let root = get("/message/thread")
         .filter(|t| super::slack::is_ts(t))
         .unwrap_or(ts);
-    vec![reply(Some(root)), reply(None)]
+    vec![
+        reply(Some(root), latest),
+        reply(None, (starter.clone(), text.clone())),
+    ]
 }
 
 /// The ts Slack gave the message sent, from the tool's result: the
@@ -616,6 +632,7 @@ mod tests {
 
         let dm = replies_of(&item("dm", None, false));
         assert_eq!(dm.len(), 1);
+        assert_eq!(dm[0].text, "I see it too");
         assert_eq!(dm[0].label(), "Reply to Ben");
         assert_eq!(dm[0].question(), "Send this reply to Ben?");
         assert!(dm[0].readers().starts_with("Ben can read it"));
@@ -626,6 +643,45 @@ mod tests {
         let mut group = item("dm", None, false);
         group.data["message"]["channel"] = json!("G1");
         assert!(replies_of(&group).is_empty());
+    }
+
+    #[test]
+    fn a_reply_in_the_thread_quotes_its_latest_message_and_the_channel_its_first() {
+        let mut read = item("mention", Some("1700000000.000100"), true);
+        read.data["latest"] =
+            json!({ "from": "Ben", "text": "fixed on main", "ts": "1700000200.000300" });
+        let replies = replies_of(&read);
+        assert_eq!(
+            (replies[0].author.as_str(), replies[0].text.as_str()),
+            ("Ben", "fixed on main")
+        );
+        // Who started it still names the thread.
+        assert_eq!(replies[0].label(), "Reply in Ana's thread");
+        assert_eq!(replies[0].title(), "Reply in Ana's thread · #web-app");
+        assert_eq!(
+            replies[0].to_line(),
+            "To #web-app, in the thread Ana started · 3 replies"
+        );
+        assert_eq!(
+            (replies[1].author.as_str(), replies[1].text.as_str()),
+            ("Ana", "can you look?")
+        );
+
+        // A latest message with no words still names who wrote it.
+        read.data["latest"] = json!({ "from": "Dee", "text": "", "ts": "1700000300.000400" });
+        let pictured = replies_of(&read);
+        assert_eq!(
+            (pictured[0].author.as_str(), pictured[0].text.as_str()),
+            ("Dee", "")
+        );
+
+        // Saved before the latest message was, or a thread with no replies
+        // (its latest is its first): the first message is quoted.
+        let before = replies_of(&item("mention", Some("1700000000.000100"), true));
+        assert_eq!(
+            (before[0].author.as_str(), before[0].text.as_str()),
+            ("Ana", "can you look?")
+        );
     }
 
     #[test]
