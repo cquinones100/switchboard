@@ -292,11 +292,11 @@ pub(crate) fn board_hits(
 }
 
 /// The diagrams ready to draw as pictures in the pane beside a board,
-/// where the client draws them.
+/// where the client draws them, and why each that couldn't be wasn't.
 pub(crate) fn ready_diagrams(m: &Mission) -> Option<Images> {
     m.snap
         .cell
-        .filter(|_| !m.snap.diagrams.is_empty())
+        .filter(|_| !m.snap.diagrams.is_empty() || !m.snap.not_drawn.is_empty())
         .map(|cell| Images {
             cell: (cell.0 as u32, cell.1 as u32),
             rows: crate::ui::images::MARKS.len(),
@@ -309,6 +309,7 @@ pub(crate) fn ready_diagrams(m: &Mission) -> Option<Images> {
                     (key.clone(), (id, diagram.image.dimensions()))
                 })
                 .collect(),
+            failed: m.snap.not_drawn.clone(),
         })
 }
 
@@ -1844,6 +1845,7 @@ pub(crate) mod tests {
             caps: false,
             cell: None,
             diagrams: Default::default(),
+            not_drawn: Default::default(),
             notice_counts: None,
             photos: Default::default(),
             calendar_next: None,

@@ -300,6 +300,9 @@ pub struct Snapshot {
     /// The diagrams ready to draw there, by their key in the layout
     /// (`diagrams`).
     pub diagrams: HashMap<String, diagrams::Ready>,
+    /// Why each diagram that couldn't be drawn wasn't, by its key in the
+    /// layout, said under its text there.
+    pub not_drawn: HashMap<String, String>,
     /// The Notifications view's counts, while it shows the history; `None`
     /// when it shows the sidebar's notifications as they are.
     pub notice_counts: Option<history::Counts>,
@@ -360,6 +363,7 @@ impl Default for Snapshot {
             caps: false,
             cell: None,
             diagrams: HashMap::new(),
+            not_drawn: HashMap::new(),
             notice_counts: None,
             photos: HashMap::new(),
             calendar_next: None,
@@ -1801,7 +1805,7 @@ pub enum MissionEvent {
     Diagram {
         source: String,
         light: bool,
-        image: Option<image::RgbaImage>,
+        image: Result<image::RgbaImage, String>,
     },
     /// What M-j's picker's search of the panes found for a text.
     PanesSearched {

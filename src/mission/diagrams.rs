@@ -8,7 +8,8 @@
 //! file or starts Chrome, so the diagrams are asked for off it
 //! (`mission::serve`) and kept here once had: what is known of each, by the
 //! theme it was drawn in and its key in the layout (`Wanted::key`), so one
-//! asked for or failed isn't asked for again, and the ready ones' bytes
+//! asked for or failed isn't asked for again (a failed one keeping why, which
+//! the board says under its text, `not_drawn`), and the ready ones' bytes
 //! held to `HELD`, the oldest going first. A snapshot takes the ready ones
 //! (`ready`), and the board lays the description out with them
 //! (`render::about`'s `Images`); until one is ready, and on a client that
@@ -41,7 +42,7 @@ pub struct Ready {
 #[derive(Debug)]
 enum Known {
     Asked,
-    Failed,
+    Failed(String),
     Ready(Ready),
 }
 
@@ -100,13 +101,23 @@ impl Diagrams {
             .collect()
     }
 
-    /// A diagram drawn, or one that couldn't be, which stays its text.
-    /// Whether one became ready.
-    pub fn got(&mut self, source: &str, light: bool, image: Option<RgbaImage>) -> bool {
+    /// A diagram drawn, or one that couldn't be, which stays its text with
+    /// why under it. Whether the layout changes.
+    pub fn got(&mut self, source: &str, light: bool, image: Result<RgbaImage, String>) -> bool {
         let at = (light, key(source));
-        let Some(image) = image.filter(|i| i.as_raw().len() <= HELD) else {
-            self.known.insert(at, Known::Failed);
-            return false;
+        let image = image.and_then(|i| {
+            if i.as_raw().len() <= HELD {
+                Ok(i)
+            } else {
+                Err("the diagram is too large to hold".into())
+            }
+        });
+        let image = match image {
+            Ok(image) => image,
+            Err(why) => {
+                self.known.insert(at, Known::Failed(why));
+                return true;
+            }
         };
         self.held += image.as_raw().len();
         let ready = Ready {
@@ -129,6 +140,18 @@ impl Diagrams {
             }
         }
         true
+    }
+
+    /// Why each diagram that couldn't be drawn in this theme wasn't, by its
+    /// key in the layout.
+    pub fn not_drawn(&self, light: bool) -> HashMap<String, String> {
+        self.known
+            .iter()
+            .filter_map(|((theme, key), known)| match known {
+                Known::Failed(why) if *theme == light => Some((key.clone(), why.clone())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The diagrams ready in this theme, by their key in the layout.
@@ -166,10 +189,18 @@ mod tests {
         assert_eq!(d.ask(found.clone(), true).len(), 2, "the light theme's");
         assert!(d.ready(false).is_empty());
 
-        assert!(d.got(&found[0], false, Some(RgbaImage::new(40, 20))));
-        assert!(!d.got(&found[1], false, None), "one Mermaid refused");
+        assert!(d.got(&found[0], false, Ok(RgbaImage::new(40, 20))));
+        let why = "Parse error on line 2: A->>B: hi";
+        assert!(
+            d.got(&found[1], false, Err(why.into())),
+            "one Mermaid refused"
+        );
         let ready = d.ready(false);
         assert_eq!(ready.len(), 1);
+        let not_drawn = d.not_drawn(false);
+        assert_eq!(not_drawn.len(), 1);
+        assert_eq!(not_drawn[&key(&found[1])], why, "kept by its key");
+        assert!(d.not_drawn(true).is_empty());
         assert_eq!(ready[&key(&found[0])].image.dimensions(), (40, 20));
         assert!(d.ready(true).is_empty(), "drawn for the dark theme alone");
         assert!(
@@ -189,7 +220,7 @@ mod tests {
             .collect();
         d.ask(names.clone(), false);
         for name in &names {
-            d.got(name, false, Some(RgbaImage::new(side, side)));
+            d.got(name, false, Ok(RgbaImage::new(side, side)));
         }
         assert!(d.held <= HELD);
         assert_eq!(d.ready(false).len(), n - 1);

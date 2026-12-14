@@ -169,6 +169,8 @@ pub fn stop_on_hangup() {
     }
 }
 
+/// Why a diagram stays its text with no Chrome to draw it.
+pub const DIAGRAMS_NEED_CHROME: &str = "Chrome is needed to draw diagrams";
 /// What the view says when there is no Chrome to draw with.
 pub const NEEDS_CHROME: &str = "The image view needs Google Chrome or Chromium to draw the page, and neither is installed. M-v shows the description as text.";
 
@@ -600,11 +602,14 @@ impl Renderer {
     /// draws it on nothing (`--default-background-color` clear), in a window
     /// `DIAGRAM_WIDTH` wide, and the picture is cut to what it drew, so a
     /// diagram that can't be drawn (Mermaid not loaded, or a source it
-    /// refuses) is an error rather than a picture of nothing. Mermaid comes
-    /// from the cache, where the image cache keeps it, else the CDN.
+    /// refuses) is an error rather than a picture of nothing, saying why:
+    /// the same run prints the page (`--dump-dom`), where it left
+    /// Mermaid's error (`page::diagram_error`), and each error is said
+    /// after "Not drawn:" under the diagram's text. Mermaid comes from the
+    /// cache, where the image cache keeps it, else the CDN.
     pub fn diagram(&self, source: &str, light: bool) -> Result<RgbaImage, String> {
         if self.chrome.is_none() {
-            return Err(NEEDS_CHROME.into());
+            return Err(DIAGRAMS_NEED_CHROME.into());
         }
         let _ = std::fs::create_dir_all(&self.work);
         let local = match &self.cache {
@@ -624,11 +629,14 @@ impl Renderer {
             DPR as f64,
             &[
                 "--default-background-color=00000000".into(),
+                "--dump-dom".into(),
                 format!("--screenshot={}", picture.display()),
             ],
             cdn,
         );
-        let drawn = ran.and_then(|_| {
+        let mut dom = String::new();
+        let drawn = ran.and_then(|printed| {
+            dom = printed;
             image::open(&picture)
                 .map(|i| i.to_rgba8())
                 .map_err(|e| format!("Chrome's picture of the diagram: {e}"))
@@ -638,9 +646,11 @@ impl Renderer {
         let drawn = drawn?;
         // One taller than the window is cut off: its text stays instead.
         if reaches_bottom(&drawn) {
-            return Err("The diagram is too tall to draw whole.".into());
+            return Err("the diagram is too tall to draw whole".into());
         }
-        trimmed(&drawn).ok_or_else(|| "Mermaid couldn't draw the diagram.".into())
+        trimmed(&drawn).ok_or_else(|| {
+            page::diagram_error(&dom, source).unwrap_or_else(|| "Mermaid couldn't draw it".into())
+        })
     }
 
     /// Every page file but layout `n`'s, which the terminal has read

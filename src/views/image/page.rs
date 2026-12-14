@@ -147,7 +147,10 @@ fn script(pin: Pin, local: &Local) -> String {
 /// is on the page and nothing is painted behind it. The page loads nothing but
 /// Mermaid (its copy, or the pinned file on the CDN): its policy refuses
 /// every other request, so a diagram naming a picture (a node's `img`)
-/// reaches nowhere, which keeps a note's diagram on the computer.
+/// reaches nowhere, which keeps a note's diagram on the computer. When
+/// Mermaid refuses the source, or isn't loaded, the page leaves why in a
+/// hidden element, which Chrome's `--dump-dom` prints in the same run as
+/// its picture, for `diagram_error` to read back.
 pub fn diagram_html(source: &str, light: bool, local: &Local) -> String {
     let theme = if light { "default" } else { "dark" };
     format!(
@@ -161,9 +164,11 @@ html, body {{ margin: 0; background: transparent; overflow: hidden; }}
 </head><body>
 <pre id="source" hidden>{source}</pre>
 <div id="drawn"></div>
+<pre id="{DIAGRAM_ERROR}" hidden></pre>
 {mermaid}
 <script>
 const drawn = document.getElementById("drawn");
+const failed = document.getElementById("{DIAGRAM_ERROR}");
 async function draw() {{
   mermaid.initialize({{ startOnLoad: false, theme: "{theme}", securityLevel: "strict", suppressErrorRendering: true }});
   try {{
@@ -175,13 +180,16 @@ async function draw() {{
       picture.setAttribute("width", box.width);
       picture.setAttribute("height", box.height);
     }}
-  }} catch {{
+  }} catch (e) {{
     drawn.innerHTML = "";
-    document.querySelectorAll("body > :not(#drawn):not(#source):not(script)").forEach((e) => e.remove());
+    document.querySelectorAll("body > :not(#drawn):not(#source):not(#{DIAGRAM_ERROR}):not(script)").forEach((e) => e.remove());
+    failed.textContent = String((e && e.message) || e || "Mermaid couldn't draw it");
   }}
 }}
 if (typeof mermaid !== "undefined") {{
   draw();
+}} else {{
+  failed.textContent = "Mermaid couldn't be loaded";
 }}
 </script>
 </body></html>
@@ -190,6 +198,70 @@ if (typeof mermaid !== "undefined") {{
         mermaid = script(MERMAID, local),
         cdn = MERMAID.url,
     )
+}
+
+/// The id of the element a diagram's page leaves Mermaid's error in.
+const DIAGRAM_ERROR: &str = "mermaid-error";
+
+/// The longest a diagram's error is said, in characters.
+const ERROR_CHARS: usize = 200;
+
+static DIAGRAM_ERROR_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r#"(?s)<pre id="{DIAGRAM_ERROR}"[^>]*>(.*?)</pre>"#
+    ))
+    .unwrap()
+});
+static ON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bon line (\d+)").unwrap());
+
+/// Mermaid's front matter, directives and comments, as its
+/// `preprocessDiagram` finds them: a comment line takes the blank lines
+/// before it with it, and a directive leaves its line empty.
+static FRONT_MATTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)\A-{3}\s*[\n\r](.*?)[\n\r]-{3}\s*[\n\r]+").unwrap());
+static DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)%%\{.*?\}%%").unwrap());
+static COMMENT_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^\s*%%[^{\n][^\n]*\n?").unwrap());
+
+/// A diagram's text as Mermaid parses it, whose lines its errors count:
+/// the front matter, directives and comments taken out, as above, and the
+/// start trimmed.
+fn as_parsed(source: &str) -> String {
+    let text = source.replace("\r\n", "\n");
+    let text = FRONT_MATTER.replace(&text, "");
+    let text = DIRECTIVE.replace_all(&text, "");
+    COMMENT_LINE.replace_all(&text, "").trim_start().to_string()
+}
+
+/// Why a diagram's page drew nothing, from what Chrome's `--dump-dom`
+/// printed of it (`diagram_html`): the first line of Mermaid's error,
+/// and, when it names a line of `source`, that line, cut to
+/// `ERROR_CHARS`. `None` when the page left nothing there.
+pub fn diagram_error(dom: &str, source: &str) -> Option<String> {
+    let text =
+        crate::views::markdown::decode_entities(DIAGRAM_ERROR_TEXT.captures(dom)?.get(1)?.as_str());
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let named = ON_LINE
+        .captures(first)
+        .and_then(|c| c[1].parse::<usize>().ok())
+        .and_then(|n| {
+            let parsed = as_parsed(source);
+            parsed
+                .lines()
+                .nth(n.checked_sub(1)?)
+                .map(|l| l.trim().to_string())
+        })
+        .filter(|l| !l.is_empty());
+    let said = match named {
+        Some(line) => format!("{} {line}", first.trim_end()),
+        None => first.to_string(),
+    };
+    let mut cut: String = said.chars().take(ERROR_CHARS).collect();
+    if cut.len() < said.len() {
+        cut.pop();
+        cut.push('…');
+    }
+    Some(cut)
 }
 
 /// The stylesheet's tag, its copy here or the CDN's, as `script`.
@@ -821,6 +893,52 @@ mod tests {
         assert!(page.contains("img-src data:;"));
         assert!(page.contains("A--&gt;B&lt;/pre&gt;&lt;img src=x&gt;"));
         assert!(page.contains("theme: \"dark\""));
+    }
+
+    #[test]
+    fn a_diagrams_page_leaves_mermaids_error_where_the_renderer_reads_it() {
+        let source = "sequenceDiagram\n  participant Bench\n  Bench->>Notes: draw; time it";
+        let page = diagram_html(source, false, &Local::new());
+        let caught = page.find("catch (e)").unwrap();
+        let left = page.find("failed.textContent = String(").unwrap();
+        assert!(left > caught, "written as Mermaid refuses it");
+        assert!(page.contains(r#"const failed = document.getElementById("mermaid-error");"#));
+        // What Chrome's --dump-dom prints of the page once Mermaid refused it.
+        let error = "Parse error on line 3:\n...Notes: draw; time it\n-----^\nExpecting 'SOLID_ARROW', got 'NEWLINE'";
+        let dom = page.replace(
+            r#"<pre id="mermaid-error" hidden></pre>"#,
+            &format!(
+                r#"<pre id="mermaid-error" hidden="">{}</pre>"#,
+                escape(error)
+            ),
+        );
+        assert_eq!(
+            diagram_error(&dom, source).as_deref(),
+            Some("Parse error on line 3: Bench->>Notes: draw; time it")
+        );
+        assert_eq!(diagram_error(&page, source), None, "nothing left there");
+        // Mermaid counts its lines with the front matter and comments out.
+        let commented = "---\ntitle: Runs\n---\n\n%%{init: {}}%%\nsequenceDiagram\n  %% who talks\n  participant Bench\n  Bench->>Notes: draw; time it";
+        assert_eq!(
+            diagram_error(&dom, commented).as_deref(),
+            Some("Parse error on line 3: Bench->>Notes: draw; time it")
+        );
+        let blank_before_comment =
+            "sequenceDiagram\n  participant Bench\n\n  %% the call\n  Bench->>Notes: draw; time it";
+        assert_eq!(
+            diagram_error(&dom, blank_before_comment).as_deref(),
+            Some("Parse error on line 3: Bench->>Notes: draw; time it")
+        );
+        let long = page.replace(
+            r#"<pre id="mermaid-error" hidden></pre>"#,
+            &format!(
+                r#"<pre id="mermaid-error" hidden="">{}</pre>"#,
+                "x".repeat(300)
+            ),
+        );
+        let said = diagram_error(&long, source).unwrap();
+        assert_eq!(said.chars().count(), ERROR_CHARS);
+        assert!(said.ends_with('…'));
     }
 
     #[test]
