@@ -396,15 +396,21 @@ fn the_outline_s_footer_shows_tab() {
 /// A file of 30 lines changed at its first and last, its side with the
 /// keys, so the lines between fold.
 fn long_file() -> App {
-    let (tx, _rx) = channel();
-    let mut app = App::new(opts(), 100, 30, tx);
     let old: String = (1..=30).map(|i| format!("line {i}\n")).collect();
     let new = old
         .replace("line 1\n", "first\n")
         .replace("line 30\n", "last\n");
-    let mut diff = String::from("diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n");
-    diff.push_str("@@ -1,4 +1,4 @@\n-line 1\n+first\n line 2\n line 3\n line 4\n");
-    diff.push_str("@@ -27,4 +27,4 @@\n line 27\n line 28\n line 29\n-line 30\n+last\n");
+    let mut hunks = String::from("@@ -1,4 +1,4 @@\n-line 1\n+first\n line 2\n line 3\n line 4\n");
+    hunks.push_str("@@ -27,4 +27,4 @@\n line 27\n line 28\n line 29\n-line 30\n+last\n");
+    file_of(old, new, hunks)
+}
+
+/// f.txt changed from `old` to `new` by `hunks`, its side with the keys,
+/// the cursor on its first line.
+fn file_of(old: String, new: String, hunks: String) -> App {
+    let (tx, _rx) = channel();
+    let mut app = App::new(opts(), 100, 30, tx);
+    let diff = format!("diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n{hunks}");
     app.give_text("L", "f.txt", Some(old));
     app.give_text("R", "f.txt", Some(new));
     app.loaded(Change {
@@ -451,4 +457,17 @@ fn yy_on_a_fold_copies_no_line_from_outside_it() {
     press(&mut app, "yy");
     assert_eq!(clipboard(&mut app), "");
     assert_eq!(app.visual, None);
+}
+
+#[test]
+fn the_gap_facing_the_other_side_s_line_has_no_line_menu_of_its_own() {
+    let old = "a\nb\n".to_string();
+    let new = "a\nadded\nb\n".to_string();
+    let mut app = file_of(old, new, "@@ -1,2 +1,3 @@\n a\n+added\n b\n".into());
+    app.focus = Focus::Old;
+    press(&mut app, "ggj");
+    enter(&mut app);
+    let text = menu_text(&mut app);
+    assert!(!text.contains("f.txt:1"), "no borrowed line: {text}");
+    assert!(text.contains("Copy path:line"), "the view's menu: {text}");
 }

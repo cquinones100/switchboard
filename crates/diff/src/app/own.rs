@@ -726,7 +726,14 @@ impl App {
     /// cursor, the view's menu.
     pub(super) fn open_side_menu(&mut self, near: Option<(u16, u16)>) {
         let new_side = self.focus == Focus::New;
-        let (Some(line), Some(entry)) = (self.line_under(new_side), self.current().cloned()) else {
+        // A row where this side shows no line (the gap facing the other
+        // side's) has no menu of its own.
+        let cur = self.cur;
+        let shows = matches!(self.screen_lines().get(cur), Some(super::Line::Pair { old, new, .. })
+            if matches!(if new_side { new } else { old }, super::Cell::Text { .. }));
+        let (true, Some(line), Some(entry)) =
+            (shows, self.line_under(new_side), self.current().cloned())
+        else {
             return self.open_menu(near);
         };
         self.pending = None;
@@ -871,8 +878,10 @@ impl App {
             }
             Step::Close(_) | Step::Pass => {
                 // The question closed unanswered (Esc, a click outside) is
-                // a No, as a closed input is.
+                // a No, as a closed input is; the selection's menu closed
+                // so lets the selection go, as Esc does.
                 self.close_menu();
+                self.selection = None;
                 Act::Redraw
             }
         }

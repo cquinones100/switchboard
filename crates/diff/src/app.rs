@@ -4308,6 +4308,16 @@ impl App {
         })
     }
 
+    /// The side's line of the diff on row `y`: its file and screen line,
+    /// none on a row where that side shows no line (a fold, the gap
+    /// facing the other side's line, a rule between two files).
+    fn side_line_at(&mut self, y: u16, new_side: bool) -> Option<(usize, usize)> {
+        let (k, t) = self.diff_line_at(y)?;
+        let text = matches!(self.lines_of(k).get(t), Some(Line::Pair { old, new, .. })
+            if matches!(if new_side { new } else { old }, Cell::Text { .. }));
+        text.then_some((k, t))
+    }
+
     /// The file of the list on row `y` itself, none on a row that isn't
     /// one (a heading, a label, a blank).
     fn list_file_on(&mut self, y: u16) -> Option<usize> {

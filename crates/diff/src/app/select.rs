@@ -532,6 +532,13 @@ impl App {
         let Some(from) = self.visual else {
             return false;
         };
+        // On the side selected, not the other one.
+        let area = self.diff_area();
+        let (ow, _) = self.side_widths();
+        let on_old = ow > 0 && x < area.x + ow;
+        if on_old != (self.focus == Focus::Old) {
+            return false;
+        }
         self.diff_line_at(y)
             .is_some_and(|(k, t)| k == self.at && between(t, from, self.cur))
     }
@@ -563,9 +570,14 @@ impl App {
             .filter(|s| s.pane == pane && (a.0..=b.0).contains(&s.row))
             .map(|s| s.rect.y)
             .collect();
+        let new_side = match pane {
+            Pane::Old => false,
+            Pane::New => true,
+            _ => self.main_side() == Focus::New,
+        };
         rows.into_iter().any(|y| match pane {
             Pane::List => self.list_file_on(y).is_some(),
-            _ => self.diff_line_at(y).is_some(),
+            _ => self.side_line_at(y, new_side).is_some(),
         })
     }
 
@@ -640,12 +652,17 @@ impl App {
             Pane::Wide => self.main_side(),
             Pane::List | Pane::Head => return,
         };
-        // Its last row on a line, past a rule or a bar between two files.
-        let Some((k, last)) = (top..=bottom).rev().find_map(|y| self.diff_line_at(y)) else {
+        // Its last row on a line of the side, past a rule between two
+        // files, a fold or the gap facing the other side's line.
+        let new_side = self.focus == Focus::New;
+        let Some((k, last)) = (top..=bottom)
+            .rev()
+            .find_map(|y| self.side_line_at(y, new_side))
+        else {
             return;
         };
         let first = (top..=bottom)
-            .filter_map(|y| self.diff_line_at(y))
+            .filter_map(|y| self.side_line_at(y, new_side))
             .find(|(f, _)| *f == k)
             .map_or(last, |(_, t)| t);
         self.adrift = false;
