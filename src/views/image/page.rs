@@ -214,26 +214,23 @@ static DIAGRAM_ERROR_TEXT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bon line (\d+)").unwrap());
 
-/// A diagram's lines as Mermaid numbers them in its errors: after it has
-/// taken out the front matter, the `%%` comments and directives, and the
-/// blank lines they leave at the start (Mermaid's `preprocessDiagram`).
-fn as_parsed(source: &str) -> impl Iterator<Item = &str> {
-    let mut lines = source.lines().peekable();
-    if lines.peek().is_some_and(|l| l.trim_end() == "---") {
-        lines.next();
-        for line in lines.by_ref() {
-            if line.trim_end() == "---" {
-                break;
-            }
-        }
-    }
-    let comment = |l: &str| {
-        let l = l.trim_start();
-        l.starts_with("%%") && l.len() > 2
-    };
-    lines
-        .filter(move |l| !comment(l))
-        .skip_while(|l| l.trim().is_empty())
+/// Mermaid's front matter, directives and comments, as its
+/// `preprocessDiagram` finds them: a comment line takes the blank lines
+/// before it with it, and a directive leaves its line empty.
+static FRONT_MATTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)\A-{3}\s*[\n\r](.*?)[\n\r]-{3}\s*[\n\r]+").unwrap());
+static DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)%%\{.*?\}%%").unwrap());
+static COMMENT_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^\s*%%[^{\n][^\n]*\n?").unwrap());
+
+/// A diagram's text as Mermaid parses it, whose lines its errors count:
+/// the front matter, directives and comments taken out, as above, and the
+/// start trimmed.
+fn as_parsed(source: &str) -> String {
+    let text = source.replace("\r\n", "\n");
+    let text = FRONT_MATTER.replace(&text, "");
+    let text = DIRECTIVE.replace_all(&text, "");
+    COMMENT_LINE.replace_all(&text, "").trim_start().to_string()
 }
 
 /// Why a diagram's page drew nothing, from what Chrome's `--dump-dom`
@@ -247,8 +244,13 @@ pub fn diagram_error(dom: &str, source: &str) -> Option<String> {
     let named = ON_LINE
         .captures(first)
         .and_then(|c| c[1].parse::<usize>().ok())
-        .and_then(|n| as_parsed(source).nth(n.checked_sub(1)?))
-        .map(str::trim)
+        .and_then(|n| {
+            let parsed = as_parsed(source);
+            parsed
+                .lines()
+                .nth(n.checked_sub(1)?)
+                .map(|l| l.trim().to_string())
+        })
         .filter(|l| !l.is_empty());
     let said = match named {
         Some(line) => format!("{} {line}", first.trim_end()),
@@ -919,6 +921,12 @@ mod tests {
         let commented = "---\ntitle: Runs\n---\n\n%%{init: {}}%%\nsequenceDiagram\n  %% who talks\n  participant Bench\n  Bench->>Notes: draw; time it";
         assert_eq!(
             diagram_error(&dom, commented).as_deref(),
+            Some("Parse error on line 3: Bench->>Notes: draw; time it")
+        );
+        let blank_before_comment =
+            "sequenceDiagram\n  participant Bench\n\n  %% the call\n  Bench->>Notes: draw; time it";
+        assert_eq!(
+            diagram_error(&dom, blank_before_comment).as_deref(),
             Some("Parse error on line 3: Bench->>Notes: draw; time it")
         );
         let long = page.replace(
