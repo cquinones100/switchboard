@@ -627,7 +627,7 @@ impl Extras {
                             return;
                         };
                         server.with(|p: &mut crate::extras::Extras, ctx| {
-                            p.paste_into_tab(ctx, client, tab, &reply, false)
+                            p.paste_into_tab(ctx, client, tab, &reply, false);
                         });
                     })
                 });
@@ -640,6 +640,7 @@ impl Extras {
     /// runs Claude (nothing at all while that Claude asks a question, and no
     /// Enter with a draft already in its prompt box), and the tab brought to the front: Claude's last reply
     /// sent here, and an item's "Send it to a tab" and "Paste it into a tab".
+    /// Whether the words reached the tab.
     pub(crate) fn paste_into_tab(
         &mut self,
         ctx: &mut dyn Ctx,
@@ -647,14 +648,14 @@ impl Extras {
         tab: TabId,
         reply: &str,
         submit: bool,
-    ) {
+    ) -> bool {
         let model = ctx.sidebar_all_tabs().into_iter().find(|t| t.id == tab);
         let Some(model) = model else {
             ctx.say(Some(client), "That tab has closed.");
-            return;
+            return false;
         };
         let Some(pane) = model.claude_pane.or(model.active) else {
-            return;
+            return false;
         };
         // A Claude behind a tool in its pane's place (the diff, lazygit, a
         // view) comes back beside it first, as the history view brings it,
@@ -667,7 +668,7 @@ impl Extras {
                 Some(client),
                 "That tab's Claude is behind a tool that couldn't make room for it, so nothing was pasted there.",
             );
-            return;
+            return false;
         }
         // Enter on a question or a permission prompt would pick its
         // option rather than send the words, so a Claude asking something
@@ -735,6 +736,7 @@ impl Extras {
         {
             ctx.switch_client(client, &model.session);
         }
+        !asking
     }
 
     // ── Git and setup ───────────────────────────────────────────────────────
