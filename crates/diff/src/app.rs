@@ -3761,7 +3761,11 @@ impl App {
             (None, Some(change)) => git::Read::of(change),
             (None, None) => git::Read::default(),
         };
-        let text = story::markdown(story, &read, self.shown_runs());
+        let text = story::markdown(
+            story,
+            &read,
+            self.shown_runs().map(|r| (r, self.head_now())),
+        );
         let n = story.told();
         self.clip(&text);
         self.say(format!("Copied the story as Markdown, {n} chapters"));

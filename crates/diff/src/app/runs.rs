@@ -441,7 +441,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::reading::Item;
-    use super::super::tests::{enter, press, screen, story_app};
+    use super::super::tests::{clipboard, enter, press, screen, story_app};
     use super::super::{Focus, Msg};
     use super::*;
     use crate::runs::tests::Folder;
@@ -514,6 +514,11 @@ mod tests {
             .unwrap();
         app.event(Msg::Runs(Some(Box::new(again))));
         assert!(!column(&mut app).contains("Out of date"));
+        // Nor does the story copied then call them so.
+        app.copy_story();
+        let copied = clipboard(&mut app);
+        assert!(copied.contains("## When it runs"), "{copied}");
+        assert!(!copied.contains("Out of date"), "{copied}");
     }
 
     #[test]

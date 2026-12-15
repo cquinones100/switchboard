@@ -1645,7 +1645,7 @@ fn provenance(story: &Story, read: &Read) -> String {
 /// and at which commit, and when the change was read (`read`).
 /// What the change does when it runs (`runs`) is a section after the case,
 /// left out when it ran with edits not committed.
-pub fn markdown(story: &Story, read: &Read, runs: Option<&Runs>) -> String {
+pub fn markdown(story: &Story, read: &Read, runs: Option<(&Runs, &str)>) -> String {
     let mut out: Vec<String> = Vec::new();
     let para = |out: &mut Vec<String>, text: String| {
         out.push(text);
@@ -1734,8 +1734,9 @@ pub fn markdown(story: &Story, read: &Read, runs: Option<&Runs>) -> String {
     if let Some(habits) = crate::habits::case_words(story) {
         para(&mut out, format!("**Habits:** {habits}"));
     }
-    if let Some(runs) = runs.and_then(Runs::to_share) {
-        out.extend(runs.markdown(&read.commit));
+    // With HEAD now, which may be past the commit the change was read at.
+    if let Some((runs, head)) = runs.and_then(|(r, head)| Some((r.to_share()?, head))) {
+        out.extend(runs.markdown(head));
     }
     let added = crate::schema::added(story.chapters.iter().map(|c| c.schema.as_slice()));
     for (i, chapter) in story.chapters.iter().enumerate() {

@@ -266,7 +266,13 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
                 &title,
             )
         }),
-        None => told.map(|told| story::markdown(&place::place(&told, change), &read, ran.as_ref())),
+        None => told.map(|told| {
+            story::markdown(
+                &place::place(&told, change),
+                &read,
+                ran.as_ref().map(|r| (r, read.commit.as_str())),
+            )
+        }),
     };
     Ok(Found::Change { file, story: text })
 }
