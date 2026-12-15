@@ -217,6 +217,7 @@ fn m_d_puts_the_diff_in_the_panes_place_and_q_puts_the_pane_back() {
         .position(|l| l.contains(" 2 Follow it"))
         .unwrap();
     assert!(row < later, "the chapters in order: {screen:?}");
+    client.type_text("]");
     client.wait_text("Check a.");
     client.wait_text("Old callers of a.");
     // Too narrow for its changes side by side, the column draws the old
@@ -522,13 +523,11 @@ fn m_d_shows_the_default_branchs_unpushed_commits_and_names_the_base_with_no_pr(
     };
 
     client.send(b"\x1bd");
-    let screen = client.wait_text("against origin/main · 2 unpushed");
-    assert!(
-        screen.iter().any(|l| l.contains("a.js")),
-        "a.js: {screen:?}"
-    );
-    // The second commit's file is in chapter 2, under the first's boxes.
-    client.type_text("jj");
+    client.wait_text("against origin/main · 2 unpushed");
+    // Each commit's file is in a chapter of its own.
+    client.type_text("j");
+    client.wait_text("src/a.js");
+    client.type_text("j");
     client.wait_text("src/b.js");
     client.type_text("q");
     back(&server);
@@ -908,6 +907,8 @@ fn lazygit_and_the_diff_take_the_panes_place_from_the_palette_and_a_tabs_menu() 
     wait_until("the diff in the pane's place", || {
         panes(&server)[0]["options"]["@in_place"] == "diff"
     });
+    client.wait_text(" 1 Change the core");
+    client.type_text("]");
     client.wait_text("export const a = 2;");
 }
 
@@ -1277,7 +1278,6 @@ fn the_pane_resize_keys_move_the_lists_edge_and_go_back_to_the_pane_from_the_dif
     });
     client.send(b"\x1bd");
     client.wait_text(" 1 Change the core");
-    client.wait_text("export const a = 2;");
 
     // The list has the keys as the diff opens: C-M-S-l reaches the diff,
     // which widens its list and keeps the width.
