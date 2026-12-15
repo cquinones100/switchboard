@@ -252,7 +252,7 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
     // What the change does when it runs, as last run; one with edits not
     // committed is left out of both.
     let folder = runs::folder(&facts.top, git::branch_of(&facts.git_dir).as_deref());
-    let ran = runs::read_at(&folder, &read.commit).and_then(Result::ok);
+    let ran = runs::read_at(&folder, &read.commit, &change.left).and_then(Result::ok);
     let text = match html {
         // The Story view as a page, drawn by the diff's own code.
         Some(cols) => told.and_then(|told| {

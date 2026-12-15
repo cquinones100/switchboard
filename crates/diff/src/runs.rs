@@ -95,6 +95,9 @@ pub struct Runs {
     pub commit: String,
     pub base: String,
     pub uncommitted: bool,
+    /// The change's merge base, where it is now another than theirs (a PR
+    /// opened onto another branch moves it with no new commit).
+    pub base_now: Option<String>,
     pub runs: Vec<Run>,
 }
 
@@ -133,6 +136,8 @@ pub enum Output {
     Silent,
     /// The same lines on both, this many.
     Same(usize),
+    /// The same as far as either side was read, so many lines.
+    SameSoFar(usize),
     /// Each part that changed with the lines around it, and how many more
     /// lines there were than are kept here.
     Differs {
@@ -162,9 +167,9 @@ pub fn folder(top: &Path, branch: Option<&str>) -> PathBuf {
 }
 
 /// The `runs.json` in `folder` to show at `head`: the newest run at that
-/// commit, else the newest of all, one that can't be read (being mended)
+/// commit, one against `base` before any other, else the newest of all, one that can't be read (being mended)
 /// only where no other can.
-pub fn file_in(folder: &Path, head: &str) -> Option<(PathBuf, SystemTime)> {
+pub fn file_in(folder: &Path, head: &str, base: &str) -> Option<(PathBuf, SystemTime)> {
     let mut found: Vec<(PathBuf, SystemTime)> = std::fs::read_dir(folder)
         .ok()?
         .flatten()
@@ -175,18 +180,20 @@ pub fn file_in(folder: &Path, head: &str) -> Option<(PathBuf, SystemTime)> {
         })
         .collect();
     found.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
-    let commits: Vec<Option<String>> = found.iter().map(|(file, _)| commit_of(file)).collect();
-    let at_head = commits
-        .iter()
-        .position(|c| c.as_deref() == Some(head))
-        .or_else(|| commits.iter().position(Option::is_some))
+    let of: Vec<Option<(String, String)>> = found.iter().map(|(file, _)| whole(file)).collect();
+    let first = |fits: &dyn Fn(&(String, String)) -> bool| {
+        of.iter().position(|of| of.as_ref().is_some_and(fits))
+    };
+    let at_head = first(&|(commit, against)| commit == head && against == base)
+        .or_else(|| first(&|(commit, _)| commit == head))
+        .or_else(|| first(&|_| true))
         .unwrap_or(0);
     (at_head < found.len()).then(|| found.swap_remove(at_head))
 }
 
-/// The commit a `runs.json` is of, where it and every output it names are
+/// The commit a `runs.json` is of and its merge base, where it and every output it names are
 /// there to read.
-fn commit_of(file: &Path) -> Option<String> {
+fn whole(file: &Path) -> Option<(String, String)> {
     let text = util::read_text(file)?;
     let written = serde_json::from_str::<Written>(&text).ok()?;
     let dir = file.parent()?;
@@ -198,12 +205,12 @@ fn commit_of(file: &Path) -> Option<String> {
             sides.filter_map(|s| s.text.as_ref()).all(there)
                 && images.flatten().all(|name| inside(dir, name).is_ok())
         });
-    whole.then_some(written.commit)
+    whole.then_some((written.commit, written.base))
 }
 
-/// The runs to show at `head`, read whole, or why they can't be.
-pub fn read_at(folder: &Path, head: &str) -> Option<Result<Runs, String>> {
-    file_in(folder, head).map(|(file, at)| read(&file, at))
+/// The runs to show at `head` against `base`, read whole, or why they can't be.
+pub fn read_at(folder: &Path, head: &str, base: &str) -> Option<Result<Runs, String>> {
+    file_in(folder, head, base).map(|(file, at)| Ok(read(&file, at)?.against(base)))
 }
 
 /// A `runs.json` and the outputs it names.
@@ -227,6 +234,7 @@ pub fn read(file: &Path, at: SystemTime) -> Result<Runs, String> {
         commit: plain(&written.commit),
         base: plain(&written.base),
         uncommitted: written.uncommitted,
+        base_now: None,
         runs,
     })
 }
@@ -239,7 +247,14 @@ fn read_run(dir: &Path, run: WrittenRun) -> Result<Run, String> {
     };
     let lines = |side: &Option<WrittenSide>| match side.as_ref().and_then(|s| s.text.as_ref()) {
         Some(name) => read_lines(&inside(dir, name)?),
-        None => Ok(Vec::new()),
+        None => Ok((Vec::new(), false)),
+    };
+    let (before, before_cut) = lines(&run.before)?;
+    let (after, after_cut) = lines(&run.after)?;
+    let output = match diffed(&before, &after) {
+        // The line saying a side was cut isn't one of its own.
+        Output::Same(n) if before_cut && after_cut => Output::SameSoFar(n - 1),
+        output => output,
     };
     let image = |name: &Option<String>| match name {
         Some(name) => inside(dir, name).map(|file| file.is_file().then_some(file)),
@@ -261,7 +276,7 @@ fn read_run(dir: &Path, run: WrittenRun) -> Result<Run, String> {
         why: plain(&run.why),
         before: status(&run.before),
         after: status(&run.after),
-        output: diffed(&lines(&run.before)?, &lines(&run.after)?),
+        output,
         // One neither side has on disk has nothing to show.
         images: images
             .into_iter()
@@ -284,8 +299,9 @@ fn inside(dir: &Path, name: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// An output's lines, cleaned (`clean`), up to the most that is read.
-fn read_lines(file: &Path) -> Result<Vec<String>, String> {
+/// An output's lines, cleaned (`clean`), up to the most that is read, and
+/// whether that cut it, which a last line then says.
+fn read_lines(file: &Path) -> Result<(Vec<String>, bool), String> {
     use std::io::Read;
     let name = || file.file_name().unwrap_or_default().to_string_lossy();
     let mut bytes = Vec::new();
@@ -294,10 +310,11 @@ fn read_lines(file: &Path) -> Result<Vec<String>, String> {
         .map_err(|e| format!("{}: {e}", name()))?;
     let text = clean(&String::from_utf8_lossy(&bytes));
     let mut lines: Vec<String> = text.lines().take(MOST_LINES).map(str::to_string).collect();
-    if bytes.len() == MOST_BYTES || text.lines().nth(MOST_LINES).is_some() {
+    let cut = bytes.len() == MOST_BYTES || text.lines().nth(MOST_LINES).is_some();
+    if cut {
         lines.push("… the rest of the output isn't shown".into());
     }
-    Ok(lines)
+    Ok((lines, cut))
 }
 
 /// A terminal's text as lines to read: escape sequences and control
@@ -387,9 +404,29 @@ fn diffed(before: &[String], after: &[String]) -> Output {
 }
 
 impl Runs {
-    /// Whether the branch has moved on from the commit they were run on.
-    pub fn out_of_date(&self, head: &str) -> bool {
-        !head.is_empty() && self.commit != head
+    /// These, for a change from `base`.
+    pub fn against(mut self, base: &str) -> Runs {
+        self.base_now = (self.base != base).then(|| base.to_string());
+        self
+    }
+
+    /// What makes them out of date with the branch at `head`: it moved on
+    /// from the commit they were run on, or its merge base is another.
+    pub fn out_of_date(&self, head: &str) -> Option<String> {
+        let words = if !head.is_empty() && self.commit != head {
+            format!(
+                "run on {}, the branch is now at {}",
+                short_commit(&self.commit),
+                short_commit(head)
+            )
+        } else {
+            format!(
+                "run against {}, the merge base is now {}",
+                short_commit(&self.base),
+                short_commit(self.base_now.as_ref()?)
+            )
+        };
+        Some(format!("Out of date: {words}"))
     }
 
     /// When and on what they were run, for the line under the title; what
@@ -412,13 +449,8 @@ impl Runs {
     /// The chapter as Markdown, at `head`.
     pub fn markdown(&self, head: &str) -> Vec<String> {
         let mut out = vec![format!("## {TITLE}"), String::new()];
-        if self.out_of_date(head) {
-            out.push(format!(
-                "Out of date: run on {}, the branch is now at {}.",
-                short_commit(&self.commit),
-                short_commit(head)
-            ));
-            out.push(String::new());
+        if let Some(words) = self.out_of_date(head) {
+            out.extend([format!("{words}."), String::new()]);
         }
         out.extend([format!("{}.", self.provenance()), String::new()]);
         for run in &self.runs {
@@ -478,6 +510,9 @@ impl Output {
             Output::Silent => Some("It printed nothing on either side.".into()),
             Output::Same(1) => Some("The same output on both sides, 1 line.".into()),
             Output::Same(n) => Some(format!("The same output on both sides, {n} lines.")),
+            Output::SameSoFar(n) => Some(format!(
+                "The first {n} lines are the same on both sides; the rest isn't compared."
+            )),
             Output::Differs { .. } => None,
         }
     }
@@ -510,8 +545,8 @@ fn fence_for(lines: &[String]) -> String {
 pub fn prepare(folder: &Path, key: &str, of: &Of) -> std::io::Result<PathBuf> {
     let dir = folder.join(key);
     std::fs::create_dir_all(&dir)?;
-    let shown =
-        file_in(folder, &of.commit).and_then(|(file, _)| Some(file.parent()?.to_path_buf()));
+    let shown = file_in(folder, &of.commit, &of.base)
+        .and_then(|(file, _)| Some(file.parent()?.to_path_buf()));
     for old in std::fs::read_dir(folder)?.flatten().map(|d| d.path()) {
         if old != dir && Some(&old) != shown.as_ref() {
             let _ = std::fs::remove_dir_all(old);
@@ -609,9 +644,19 @@ pub(crate) mod tests {
     fn each_side_s_status_text_and_images_are_read() {
         let folder = Folder::new("read");
         folder.write("k1", "d4e5f6a7b8");
-        let runs = read_at(&folder.0, "d4e5f6a7b8").unwrap().unwrap();
-        assert!(!runs.out_of_date("d4e5f6a7b8"));
-        assert!(runs.out_of_date("ffffffffff"));
+        let runs = read_at(&folder.0, "d4e5f6a7b8", "1a2b3c4d5e")
+            .unwrap()
+            .unwrap();
+        assert!(runs.out_of_date("d4e5f6a7b8").is_none());
+        assert!(runs.out_of_date("ffffffffff").is_some());
+        // A PR opened onto another branch moves the base under the same HEAD.
+        let moved = read_at(&folder.0, "d4e5f6a7b8", "0f0f0f0f0f")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            moved.out_of_date("d4e5f6a7b8").as_deref(),
+            Some("Out of date: run against 1a2b3c4, the merge base is now 0f0f0f0")
+        );
         let run = &runs.runs[0];
         assert_eq!((run.before, run.after), (Status::Exit(1), Status::Exit(0)));
         let Output::Differs { hunks, more: 0 } = &run.output else {
@@ -639,7 +684,11 @@ pub(crate) mod tests {
         let mut runs: serde_json::Value = serde_json::from_str(&text).unwrap();
         runs["runs"][0]["before"] = serde_json::Value::Null;
         std::fs::write(&file, runs.to_string()).unwrap();
-        let run = read_at(&folder.0, "c").unwrap().unwrap().runs.remove(0);
+        let run = read_at(&folder.0, "c", "1a2b3c4d5e")
+            .unwrap()
+            .unwrap()
+            .runs
+            .remove(0);
         assert_eq!(run.before, Status::Unfinished);
         assert!(matches!(run.output, Output::Differs { .. }));
     }
@@ -659,9 +708,12 @@ pub(crate) mod tests {
         let here = folder.write("k1", "here");
         std::thread::sleep(std::time::Duration::from_millis(20));
         let newer = folder.write("k2", "there");
-        assert_eq!(file_in(&folder.0, "here").unwrap().0, here);
-        assert_eq!(file_in(&folder.0, "moved on").unwrap().0, newer);
-        assert!(file_in(&folder.0.join("none"), "here").is_none());
+        assert_eq!(file_in(&folder.0, "here", "1a2b3c4d5e").unwrap().0, here);
+        assert_eq!(
+            file_in(&folder.0, "moved on", "1a2b3c4d5e").unwrap().0,
+            newer
+        );
+        assert!(file_in(&folder.0.join("none"), "here", "1a2b3c4d5e").is_none());
     }
 
     #[test]
@@ -690,7 +742,7 @@ pub(crate) mod tests {
     fn the_markdown_tells_each_run_and_leaves_out_one_with_uncommitted_edits() {
         let folder = Folder::new("markdown");
         folder.write("k1", "d4e5f6a7b8");
-        let mut runs = read_at(&folder.0, "x").unwrap().unwrap();
+        let mut runs = read_at(&folder.0, "x", "1a2b3c4d5e").unwrap().unwrap();
         let text = runs.markdown("e5f6a7b8c9").join("\n");
         assert!(text.contains("Out of date: run on d4e5f6a, the branch is now at e5f6a7b."));
         assert!(text.contains("### `bin/desk arrivals`"), "{text}");
@@ -733,7 +785,7 @@ pub(crate) mod tests {
             std::fs::write(dir.join(FILE), broken).unwrap();
             prepare(&folder.0, "new", &of).unwrap();
             assert!(shown.is_file());
-            assert_eq!(file_in(&folder.0, "c").unwrap().0, shown);
+            assert_eq!(file_in(&folder.0, "c", "base").unwrap().0, shown);
         }
     }
 
@@ -762,5 +814,22 @@ pub(crate) mod tests {
         std::fs::write(&runs, "{").unwrap();
         clear_left_over(dir);
         assert!(dir.join("stopped-1-after.txt").exists());
+    }
+
+    #[test]
+    fn outputs_cut_where_they_are_the_same_dont_say_the_whole_is() {
+        let folder = Folder::new("cut");
+        let runs = folder.write("k", "c");
+        let long = "a line\n".repeat(MOST_LINES);
+        for (side, last) in [("before", "1 failed"), ("after", "all passed")] {
+            let file = runs.with_file_name(format!("1-{side}.txt"));
+            std::fs::write(file, format!("{long}{last}\n")).unwrap();
+        }
+        let run = read_at(&folder.0, "c", "1a2b3c4d5e")
+            .unwrap()
+            .unwrap()
+            .runs
+            .remove(0);
+        assert_eq!(run.output, Output::SameSoFar(MOST_LINES));
     }
 }

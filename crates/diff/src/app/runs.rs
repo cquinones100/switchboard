@@ -36,7 +36,7 @@ use super::reading::{Does, PROSE, Row, SIDE_BY_SIDE, counted, edge_of, pieces, w
 use super::{App, Msg};
 use crate::host::host;
 use crate::runs::{self, Output, Pair, Run, Runs, Status, TITLE};
-use crate::story::{HunkLine, short_commit};
+use crate::story::HunkLine;
 
 /// The column's section the chapter is, past any of the story's.
 pub(super) const RUNS: usize = usize::MAX;
@@ -48,8 +48,8 @@ const COMMAND: &str = "/behavior-diff";
 /// How often the runs are looked for while the diff is open.
 const EVERY: Duration = Duration::from_secs(1);
 
-/// Where the runs are looked for, and HEAD now.
-type Target = Option<(PathBuf, String)>;
+/// Where the runs are looked for, with HEAD and the change's merge base now.
+type Target = Option<(PathBuf, String, String)>;
 
 /// The thread looking for the runs while the live diff is open.
 pub(super) struct Watch {
@@ -63,17 +63,22 @@ impl Watch {
         let stop = Arc::new(AtomicBool::new(false));
         let (at, stopped) = (target.clone(), stop.clone());
         std::thread::spawn(move || {
-            // The file last read, and when it was written.
+            // The file last read, when it was written and the base then.
             let mut said = None;
             while !stopped.load(Ordering::Relaxed) {
                 let now = at.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let found = now.and_then(|(folder, head)| runs::file_in(&folder, &head));
+                let found = now.and_then(|(folder, head, base)| {
+                    let (file, at) = runs::file_in(&folder, &head, &base)?;
+                    Some((file, at, base))
+                });
                 if found != said {
                     // One that can't be read yet is tried again, the runs
                     // before it kept on the screen.
-                    let read = found.as_ref().map(|(file, at)| runs::read(file, *at));
+                    let read = found
+                        .as_ref()
+                        .map(|(file, at, base)| Ok(runs::read(file, *at)?.against(base)));
                     let runs = match read {
-                        Some(Err(_)) => None,
+                        Some(Err::<_, String>(_)) => None,
                         Some(Ok(runs)) => Some(Some(Box::new(runs))),
                         None => Some(None),
                     };
@@ -110,7 +115,7 @@ impl App {
             return;
         };
         let folder = runs::folder(&change.top, change.branch.as_deref());
-        let target = Some((folder, self.head_now().to_string()));
+        let target = Some((folder, self.head_now().to_string(), change.left.clone()));
         *watch.target.lock().unwrap_or_else(|e| e.into_inner()) = target;
     }
 
@@ -265,19 +270,13 @@ impl App {
         let count = Span::styled(counted(runs.runs.len(), "run"), Tone::Dim.style(theme));
         let mut rows = vec![Row::plain(RUNS, heading(vec![count]))];
         let mut under = Vec::new();
-        let head = self.head_now();
-        if runs.out_of_date(head) {
+        if let Some(words) = runs.out_of_date(self.head_now()) {
             let again = if self.opts.server {
                 format!(" · \"{SHOW}\" in the menu (m) runs it again")
             } else {
                 String::new()
             };
-            let words = format!(
-                "Out of date: run on {}, the branch is now at {}{again}",
-                short_commit(&runs.commit),
-                short_commit(head)
-            );
-            under.extend(lines(&words, Tone::Needs));
+            under.extend(lines(&format!("{words}{again}"), Tone::Needs));
         }
         under.extend(lines(&runs.provenance(), Tone::Faint));
         if runs.uncommitted {
@@ -450,7 +449,9 @@ mod tests {
         let folder = Folder::new(name);
         folder.write("k1", commit);
         let mut app = in_workspace();
-        let found = runs::read_at(&folder.0, commit).unwrap().unwrap();
+        let found = runs::read_at(&folder.0, commit, "1a2b3c4d5e")
+            .unwrap()
+            .unwrap();
         app.event(Msg::Runs(Some(Box::new(found))));
         (app, folder)
     }
@@ -496,7 +497,9 @@ mod tests {
             "{text}"
         );
         folder.write("k2", "d4e5f6a7b8");
-        let again = runs::read_at(&folder.0, app.head_now()).unwrap().unwrap();
+        let again = runs::read_at(&folder.0, app.head_now(), "1a2b3c4d5e")
+            .unwrap()
+            .unwrap();
         app.event(Msg::Runs(Some(Box::new(again))));
         assert!(!column(&mut app).contains("Out of date"));
     }

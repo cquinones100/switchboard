@@ -32,7 +32,7 @@ Read the diff, the story (`switchboard diff-story '<worktree>'`; none told is fi
 - a test that covers the change, its output naming each case, when nothing else shows it;
 - a page or a screen drawn to an image file, when the change is to how something looks. In Switchboard's own repository, a change to a board is `switchboard demo --tour <dir>`, run from each side's own build.
 
-Choose ones that run the same way on both sides, end by themselves and print the same thing twice (leave out times and progress with the command's own options). Never choose one that pushes, deploys, sends something, or writes to a database or service someone uses: a test database or a temporary folder is fine. When no command would show a difference (a change to docs or comments), say so and stop.
+Choose ones that run the same way on both sides, end by themselves and print the same thing twice (leave out times and progress with the command's own options), in under 2,000 lines, past which the two sides aren't compared: narrow a long one to the test or the part the change is about. Never choose one that pushes, deploys, sends something, or writes to a database or service someone uses: a test database or a temporary folder is fine. When no command would show a difference (a change to docs or comments), say so and stop.
 
 Say each command and why, a line each, then go on without waiting: Claude Code asks for the permissions each needs.
 
