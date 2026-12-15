@@ -569,7 +569,7 @@ impl Views {
     }
 
     /// The ticket or project chosen for a tab, kept as `@tab_ticket`.
-    fn chosen_ticket(ctx: &dyn Ctx, tab: TabId) -> Option<Ticket> {
+    pub(crate) fn chosen_ticket(ctx: &dyn Ctx, tab: TabId) -> Option<Ticket> {
         Ticket::parse(Self::chosen_ticket_kept(ctx, tab)?)
     }
 

@@ -1662,6 +1662,12 @@ enum Before {
 
 fn hand_to_a_tab(choice: &str, title: &str, says: &str, before: Before) -> String {
     let server = TestServer::start();
+    // Asked only by "Ask Claude where to send this".
+    claude_answering(
+        &server,
+        r#"[{"tab": 2, "why": "It is the tab for it."}]"#,
+        false,
+    );
     std::fs::create_dir_all(&server.state).unwrap();
     let ts = format!("{}.000100", switchboard::util::now_ms() / 1000);
     std::fs::write(
@@ -1808,6 +1814,177 @@ fn send_it_to_a_tab_pastes_a_notification_into_the_tab_picked_and_sends_it() {
     let got = hand_to_a_tab(
         "Send it to a tab",
         "Send to: Slack: Ada",
+        "Sends it as written",
+        Before::Reply,
+    );
+    assert!(got.ends_with("> a question\r"), "Enter after it: {got:?}");
+}
+
+/// `claude` on the server's PATH answering a one-shot run with `result`,
+/// what it was given kept in the file returned, its answer held back while
+/// that file's `.held` is there.
+fn claude_answering(server: &TestServer, result: &str, is_error: bool) -> PathBuf {
+    let given = server.home.join("claude-given");
+    let answer = json!({ "type": "result", "result": result, "is_error": is_error });
+    Claude::new()
+        .answer(&format!(
+            "case $CLAUDE_CALL in\n  print)\n    cat > {0}\n    while [ -e {0}.held ]; do sleep 0.05; done\n    printf '%s' {1} ;;\nesac",
+            common::stand_in::sh_quote(&given.to_string_lossy()),
+            common::stand_in::sh_quote(&answer.to_string()),
+        ))
+        .install(&server.home.join("bin"));
+    given
+}
+
+/// A server with a Slack message from Ada, two tabs whose shells count as
+/// their Claude (the second and the third), and the message's "Ask Claude
+/// where to send this" picked, Claude answering with `result`.
+fn ask_where_to_send(result: &str, is_error: bool) -> (TestServer, TestClient, PathBuf) {
+    let (server, mut client, given) = ask_where_to_send_held(result, is_error);
+    client.wait_text("Asking Claude which tab this belongs in");
+    std::fs::remove_file(given.with_extension("held")).unwrap();
+    (server, client, given)
+}
+
+/// The same with Claude's answer held back until the file it was given's
+/// `.held` is removed.
+fn ask_where_to_send_held(result: &str, is_error: bool) -> (TestServer, TestClient, PathBuf) {
+    let server = TestServer::start();
+    let given = claude_answering(&server, result, is_error);
+    std::fs::write(given.with_extension("held"), "").unwrap();
+    std::fs::create_dir_all(&server.state).unwrap();
+    let ts = format!("{}.000100", switchboard::util::now_ms() / 1000);
+    std::fs::write(
+        server.state.join("slack.json"),
+        json!({ "checked": 1, "items": [{
+            "kind": "dm", "channel": "D1", "from": "Ada", "where": "Ada",
+            "text": "ABC-3 is failing", "ts": ts, "link": "https://slack.example/m",
+        }] })
+        .to_string(),
+    )
+    .unwrap();
+    settings(&server, json!({ "view_slack": true, "linear": true }));
+    let mut client = server.attach(140, 36);
+    client.wait_text("$");
+    server.ok(&["new-tab", "-n", "Login page"]);
+    server.ok(&["new-tab", "-n", "ABC-3: Export"]);
+    client.wait_text("3 ABC-3: Export");
+    let list = server.list();
+    for (at, session) in [(1, "s-second"), (2, "s-third")] {
+        let pid = tabs(&list)[at]["panes"][0]["pid"].as_u64().unwrap();
+        session_file(&server.home, pid, session);
+    }
+    wait_list(&server, "both tabs' Claude", |l| {
+        [1, 2]
+            .iter()
+            .all(|at| !tabs(l)[*at]["panes"][0]["claude"].is_null())
+    });
+    // Chosen for a tab whose branch names none.
+    let listed = tabs(&list);
+    let second = listed[1]["panes"][0]["id"].as_str().unwrap();
+    server.ok(&["set", "-t", second, "@tab_ticket", "ABC-9"]);
+    open(&mut client);
+    client.type_text("vnotifications\r");
+    client.wait_text("DM Ada");
+    client.type_text("\r");
+    pick(&mut client, "Ask Claude where to send this");
+    (server, client, given)
+}
+
+// Claude asked which tab a Slack message belongs in: its tab first with the
+// reason under it, the others below, one it made up left out, then a new
+// tab; the run counted in the request audit.
+#[test]
+fn ask_claude_where_to_send_this_opens_the_picker_with_its_tab_first() {
+    let (server, mut client, given) = ask_where_to_send(
+        r#"[{"tab": 3, "why": "It is on ABC-3."}, {"tab": 1, "why": "A shell."}]"#,
+        false,
+    );
+    let screen = client.wait_text("Open a tab for it");
+    let all = screen.join("\n");
+    let row = |text: &str| {
+        screen
+            .iter()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text} isn't shown: {all}"))
+    };
+    let first = row("3  ABC-3: Export");
+    assert!(all.contains("Send to: Slack: Ada"), "{all}");
+    assert!(screen[first].contains('›'), "chosen: {all}");
+    assert_eq!(row("It is on ABC-3."), first + 1, "{all}");
+    assert!(row("2  Login page") > first + 1, "{all}");
+    assert!(row("Open a tab for it") > row("2  Login page"), "{all}");
+    assert!(!all.contains("A shell."), "not a tab running Claude: {all}");
+    let given: Value = serde_json::from_str(&std::fs::read_to_string(given).unwrap()).unwrap();
+    assert_eq!(given["slack_message"]["text"], "ABC-3 is failing");
+    assert_eq!(given["tabs"].as_array().unwrap().len(), 2, "{given}");
+    assert_eq!(given["tabs"][0]["ticket"], "ABC-9", "the one chosen");
+    let counted: String = std::fs::read_dir(server.state.join("requests"))
+        .unwrap()
+        .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+        .collect();
+    assert!(counted.contains("slack tab suggestion"), "{counted}");
+}
+
+#[test]
+fn ask_claude_where_to_send_this_says_why_it_failed_and_lists_every_tab() {
+    let (_server, mut client, _) = ask_where_to_send("Not logged in", true);
+    client.wait_text("(Not logged in)");
+    // A key closes the box, the picker under it.
+    client.type_text("x");
+    let screen = client.wait_for("the picker alone", |s| {
+        !s.iter().any(|l| l.contains("Not logged in"))
+            && s.iter().any(|l| l.contains("Send to: Slack: Ada"))
+    });
+    let all = screen.join("\n");
+    assert!(
+        all.contains("2  Login page") && all.contains("3  ABC-3: Export"),
+        "{all}"
+    );
+    assert!(!all.contains("Open a tab for it"), "{all}");
+}
+
+// Another message said while Claude is asked leaves its answer to come.
+#[test]
+fn a_message_said_while_claude_is_asked_where_to_send_this_keeps_its_answer() {
+    let (server, mut client, given) =
+        ask_where_to_send_held(r#"[{"tab": 3, "why": "It is on ABC-3."}]"#, false);
+    client.wait_text("Asking Claude which tab this belongs in");
+    server.ok(&["say", "something else"]);
+    client.wait_text("something else");
+    std::fs::remove_file(given.with_extension("held")).unwrap();
+    client.wait_text("It is on ABC-3.");
+}
+
+// The box closed by a key drops the answer: no picker opens under the keys
+// that follow.
+#[test]
+fn closing_the_box_drops_claudes_answer_on_where_to_send_this() {
+    let (server, mut client, given) = ask_where_to_send_held(r#"[{"tab": 3, "why": "x"}]"#, false);
+    client.wait_text("Asking Claude which tab this belongs in");
+    client.type_text("x");
+    client.wait_for("the box closed", |s| {
+        !s.iter().any(|l| l.contains("Asking Claude which tab"))
+    });
+    std::fs::remove_file(given.with_extension("held")).unwrap();
+    std::thread::sleep(common::deadline(Duration::from_millis(800)) - Instant::now());
+    // Said after the answer came, so the screen read is one drawn since.
+    server.ok(&["say", "the answer is in"]);
+    let all = client.wait_text("the answer is in").join("\n");
+    assert!(!all.contains("Send to: Slack"), "{all}");
+    assert!(
+        !server.state.join("slack-dismissed.json").exists()
+            && !server.state.join("slack-seen-items.json").exists(),
+        "sent nowhere, the message stays, unseen"
+    );
+}
+
+// The tab Claude named is sent the message as "Send it to a tab" sends it.
+#[test]
+fn a_tab_claude_named_is_sent_the_message() {
+    let got = hand_to_a_tab(
+        "Ask Claude where to send this",
+        "It is the tab for it.",
         "Sends it as written",
         Before::Reply,
     );
