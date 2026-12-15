@@ -209,6 +209,8 @@ pub trait Remote {
     fn close(&self, pane: &str, from: &str) -> Result<String>;
     /// The pane's tab's PR, ticket or note (`kind`) as JSON, read only.
     fn tab_view(&self, pane: &str, kind: &str) -> Result<String>;
+    /// `tab_view`, its PR or ticket read again at once ("Read it again").
+    fn tab_view_again(&self, pane: &str, kind: &str) -> Result<String>;
     /// The option labeled `label` of mission control's menu for the item
     /// `id` of `view`, or with no `id`, of the view's own menu.
     fn view_option(&self, view: &str, id: Option<&str>, label: &str) -> Result<String>;
@@ -506,6 +508,10 @@ impl Remote for Server {
 
     fn tab_view(&self, pane: &str, kind: &str) -> Result<String> {
         self.said_once_done(&["phone-tab", "-t", pane, kind])
+    }
+
+    fn tab_view_again(&self, pane: &str, kind: &str) -> Result<String> {
+        self.said_once_done(&["phone-tab", "-a", "-t", pane, kind])
     }
 
     fn view_option(&self, view: &str, id: Option<&str>, label: &str) -> Result<String> {

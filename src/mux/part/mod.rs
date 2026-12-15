@@ -395,8 +395,8 @@ pub trait Ctx {
     fn pr_body_held(&self, url: &str) -> Option<String>;
     /// A tab's ticket, for its directory.
     fn tab_ticket_at(&self, tab: TabId, dir: &std::path::Path) -> Option<crate::tickets::Ticket>;
-    /// A tab's ticket's ID, when known.
-    fn ticket_known_short(&self, tab: TabId) -> Option<String>;
+    /// A tab's ticket's ID, when known, its service on or off.
+    fn ticket_short_any(&self, tab: TabId) -> Option<String>;
     /// A ticket as the Tickets view holds it.
     fn ticket_held(&self, id: &str) -> Option<&serde_json::Value>;
     /// A tab's note, as M-e finds it.

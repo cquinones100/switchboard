@@ -35,7 +35,7 @@ use crate::{settings, util};
 
 use crate::tabs::prs::TabPr;
 
-use super::{cli, drawer, images, looks, tab_views};
+use super::{cli, drawer, images, looks, tab_reads, tab_views};
 
 /// How long after a change `watch` waits before it sends, so a burst of
 /// changes goes as one.
@@ -53,6 +53,9 @@ pub struct Phone {
     /// The views the stream last carried and when they were worked out
     /// (`phone_views`).
     views: Option<(std::time::Instant, Value)>,
+    /// The reads of a tab's PR and ticket again for the phone, shared with
+    /// the work off the task that starts and answers them.
+    reads: std::sync::Arc<std::sync::Mutex<tab_reads::Reads>>,
 }
 
 #[derive(Debug)]
@@ -75,6 +78,9 @@ pub enum PhoneEvent {
     /// An option the phone ran whose work off the task is done: the
     /// server finishes it and answers the phone (`phone_finished`).
     Finished(super::mission::Finished),
+    /// A read of a tab's PR or ticket again answered: the views open on
+    /// the phone are asked for again.
+    TabRead,
 }
 
 /// How long the app an older build ran has to stop after it is asked
@@ -431,6 +437,7 @@ impl Phone {
                 ctx.say(None, &said);
             }
             PhoneEvent::Finished(done) => ctx.phone_finished(done),
+            PhoneEvent::TabRead => self.changed(ctx),
             PhoneEvent::Publish => {
                 self.due = false;
                 let views = self.views(ctx);
@@ -523,6 +530,7 @@ impl Phone {
             "views": views,
             "reminders": r.reminders,
             "remind_times": remind_times(&util::local_now()),
+            "tab_view_reads": self.reads.lock().map_or(0, |r| r.answered),
         })
     }
 
@@ -542,7 +550,7 @@ impl Phone {
         {
             rows.push(tab_views::pr_row(pr.number, Self::pr_facts(ctx, tab, &pr)));
         }
-        if let Some(short) = ctx.ticket_known_short(tab) {
+        if let Some(short) = ctx.ticket_short_any(tab) {
             rows.push(tab_views::ticket_row(&short, ctx.ticket_held(&short)));
         }
         if let Some(note) = Self::tab_note(ctx, tab) {
@@ -568,22 +576,26 @@ impl Phone {
             .flatten()
     }
 
-    /// `phone-tab <pr|ticket|note> -t <pane>`: the tab's view of that kind
-    /// as JSON for the phone, from what the server holds and the copy its
-    /// view on the computer last read, the files read off this task;
-    /// refused for a pane not running Claude, a kind the tab hasn't, and
+    /// `phone-tab [-a] <pr|ticket|note> -t <pane>`: the tab's view of that
+    /// kind as JSON for the phone, from what the server holds and the copy
+    /// its view on the computer last read, the files read off this task; a
+    /// PR or ticket read again in the background as it opens, at most once
+    /// a minute, and at once with `-a`, "Read it again" (`read_again`).
+    /// Refused for a pane not running Claude, a kind the tab hasn't, and
     /// while the phone app, its tab's views or (for the note)
     /// `phone_tab_note` are off.
     pub(crate) fn tab_asked(
-        ctx: &dyn Ctx,
+        &mut self,
+        ctx: &mut dyn Ctx,
         kind: &str,
         pane: PaneId,
+        again: bool,
         reply: oneshot::Sender<Answer>,
     ) {
         let answer = |reply: oneshot::Sender<Answer>, r: Reply| {
             let _ = reply.send(Answer::Reply(r));
         };
-        match Self::tab_read(ctx, kind, pane) {
+        match self.tab_read(ctx, kind, pane, again) {
             Err(why) => answer(reply, Reply::fail(why)),
             Ok(read) => {
                 tokio::task::spawn_blocking(move || {
@@ -600,9 +612,11 @@ impl Phone {
     /// What `tab_asked` reads off the task, worked out on it.
     #[allow(clippy::type_complexity)]
     fn tab_read(
+        &self,
         ctx: &dyn Ctx,
         kind: &str,
         pane: PaneId,
+        again: bool,
     ) -> Result<Box<dyn FnOnce() -> Result<Value, String> + Send>, String> {
         if !settings::is_on(Key::PHONE) {
             return Err("The phone app is off.".into());
@@ -621,6 +635,11 @@ impl Phone {
             .tab_path(tab)
             .map(std::path::Path::to_path_buf)
             .or_else(|| ctx.pane_dir(pane));
+        let reader = Reader {
+            reads: self.reads.clone(),
+            tx: ctx.to::<Phone>(),
+            again,
+        };
         match kind {
             tab_views::Kind::Pr => {
                 let pr = ctx
@@ -630,39 +649,67 @@ impl Phone {
                 let facts = Self::pr_facts(ctx, tab, &pr).cloned();
                 let url = facts.as_ref().map(|f| f.url.clone()).unwrap_or_default();
                 let body = ctx.pr_body_held(&url);
-                // The PR view's copy: by its number when it isn't the
-                // branch's, as M-v opens it, else the branch's.
-                let elsewhere = ctx.tab_current_pr_elsewhere(tab);
+                let facts_at = ctx.part::<crate::sources::Sources>().pr_read_at(&url);
+                // The PR as the PR view reads it: by its number when it
+                // isn't the branch's, as M-v opens it, else the branch's.
+                let doc = match ctx.tab_current_pr_elsewhere(tab) {
+                    Some(pr) => pr
+                        .repo
+                        .map(|repo| tab_reads::Doc::Numbered(repo, pr.number)),
+                    None => dir.map(tab_reads::Doc::Branch),
+                };
                 Ok(Box::new(move || {
-                    let file = match (&elsewhere, &dir) {
-                        (Some(pr), _) => pr.repo.as_ref().map(|repo| {
-                            crate::paths::cache_dir()
-                                .join("pr-view")
-                                .join(format!("{}%{}#{}.json", repo.owner, repo.name, pr.number))
-                        }),
-                        (None, Some(dir)) => crate::views::pr::cache_file(dir),
-                        (None, None) => None,
-                    };
-                    let copy = file.as_deref().and_then(util::read_json);
-                    Ok(tab_views::pr_json(
+                    let file = doc.as_ref().and_then(tab_reads::Doc::file);
+                    let read = doc.zip(file.clone()).map(|(d, f)| reader.read(d, &f));
+                    // Its time before its words: one written between is newer.
+                    let copy_at = file.as_deref().and_then(tab_reads::read_at);
+                    let copy = file
+                        .as_deref()
+                        .and_then(util::read_json)
+                        .filter(|c| tab_views::is_of(c, pr.number));
+                    let newer_copy = facts_at.is_some_and(|facts| copy_at > Some(facts));
+                    let mut view = tab_views::pr_json(
                         pr.number,
                         facts.as_ref(),
                         copy.as_ref(),
                         body.as_deref(),
-                    ))
+                        newer_copy,
+                    );
+                    view["again"] = read.unwrap_or(Value::Null);
+                    if facts.is_some() && (copy.is_none() || !newer_copy) {
+                        tab_reads::from_lookups(&mut view["again"], facts_at);
+                    }
+                    Ok(view)
                 }))
             }
             tab_views::Kind::Ticket => {
+                // One of a service turned off only when it was chosen for the
+                // tab, as its row lists it (`ticket_short_any`), so its view
+                // shows the copy last read and says it isn't read again.
+                let chosen = || {
+                    let kept = ctx.tab(tab)?.opts.get(crate::views::TAB_TICKET)?;
+                    crate::tickets::Ticket::parse(kept)
+                };
                 let ticket = dir
                     .as_deref()
                     .and_then(|d| ctx.tab_ticket_at(tab, d))
                     .filter(|t| t.source().is_on())
+                    .or_else(chosen)
                     .ok_or("This tab has no ticket.")?;
-                // What the Tickets view holds of it, else its view's last copy.
                 let held = ctx.ticket_held(&ticket.short()).cloned();
                 Ok(Box::new(move || {
-                    let copy = held.or_else(|| ticket.last_read());
-                    Ok(tab_views::ticket_json(&ticket, copy.as_ref()))
+                    let file = ticket.cache_file();
+                    let read = reader.read(tab_reads::Doc::Ticket(ticket.clone()), &file);
+                    // What the Tickets view holds of it or its view's last
+                    // copy, whichever was updated last.
+                    let last = util::read_json(&file);
+                    let copy = tab_views::newer(held, last.clone());
+                    let mut view = tab_views::ticket_json(&ticket, copy.as_ref());
+                    view["again"] = read;
+                    if copy != last {
+                        tab_reads::from_lookups(&mut view["again"], None);
+                    }
+                    Ok(view)
                 }))
             }
             tab_views::Kind::Note => {
@@ -678,6 +725,47 @@ impl Phone {
                 }))
             }
         }
+    }
+}
+
+/// What reads a tab's PR or ticket again for the phone, off the server's
+/// task: the reads shared with `Phone`, and its events' sender.
+struct Reader {
+    reads: std::sync::Arc<std::sync::Mutex<tab_reads::Reads>>,
+    tx: To<Phone>,
+    /// "Read it again": at once, whatever the minute.
+    again: bool,
+}
+
+impl Reader {
+    /// `doc` read again in the background when it is due and its service
+    /// is on, its answer kept in `file`, its view's cache file, and the
+    /// phone told once it answers (`PhoneEvent::TabRead`); what the view
+    /// says of the read now (`Reads::json`).
+    fn read(self, doc: tab_reads::Doc, file: &std::path::Path) -> Value {
+        let refused = doc.refused();
+        let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+        let runs = tokio::runtime::Handle::try_current().is_ok();
+        if refused.is_none() && runs && reads.start(file, self.again, std::time::Instant::now()) {
+            let (shared, tx, file) = (self.reads.clone(), self.tx, file.to_path_buf());
+            tokio::spawn(async move {
+                let read = match doc.fetch().await {
+                    Ok(copy) => tab_reads::keep(&file, &copy),
+                    Err(why) => Err(why),
+                };
+                // The lookups look again too, as they do when M-v opens, so
+                // the PR's row and the sidebar agree with what was read.
+                if read.is_ok() && !matches!(doc, tab_reads::Doc::Ticket(_)) {
+                    util::append_quietly(crate::paths::state_dir().join("github"), "\n");
+                }
+                shared
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .answer(&file, read);
+                tx.send(PhoneEvent::TabRead);
+            });
+        }
+        reads.json(file, refused)
     }
 }
 

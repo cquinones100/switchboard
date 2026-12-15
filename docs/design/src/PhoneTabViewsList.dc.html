@@ -337,12 +337,27 @@ const header = (sx, y, title, chip) => {
   K(sx, y + PT(48), 36, 0.06, 'background:' + C.line);
 };
 
-// THE PANEL'S HEAD: 48 pt, as the channel's: ‹ to the list of views, the title, and the tab it belongs to as a chip.
-const tHead = (sx, left, title, chip) => {
+// THE PANEL'S HEAD: 48 pt, as the channel's: ‹ to the list of views, the title, and the tab it belongs to as a chip;
+// a PR's and a ticket's (`more`) end in ⋯, their menu, which reads them again.
+const tHead = (sx, left, title, chip, more) => {
   icon(sx + 0.4, 3, left, 'fill');
-  tx(sx + 5.4, 3, 22, PT(44), title, C.text, 12, true);
-  if (chip) chipK(sx + 35.4 - ([...chip].length * 7 + 16) / 8, 3.45, chip, C.dim, C.raised);
+  tx(sx + 5.4, 3, more ? 17 : 22, PT(44), title, C.text, 12, true);
+  const end = more ? 35.4 - Wd(44) - 0.6 : 35.4;
+  if (chip) chipK(sx + end - ([...chip].length * 7 + 16) / 8, 3.45, chip, C.dim, C.raised);
+  if (more) icon(sx + 35.6 - Wd(44), 3, '⋯', 'fill');
   K(sx, 3 + PT(48), 36, 0.06, 'background:' + C.line);
+};
+// THE DIM LINE under the head of a PR or ticket the computer couldn't read again, or won't while its service is off in
+// Settings: why, and when the copy shown was last read.
+const stale = (sx, y, text) => { for (const l of wrap(text, 33)) put(sx + 2, y++, l, 'd'); return y + 1; };
+// A MENU: board 187's box, from the head's ⋯, over the dimmed view; its head the view, × at its right; each option a 44 pt row.
+const vMenu = (sx, title, opts, top) => {
+  K(sx, 2, 36, 42, 'background:#05060acc');
+  const h = PT(44) * (opts.length + 1) + 0.4, y = top || 43.4 - h;
+  K(sx + 0.6, y, 34.8, h, 'border-radius:12px;background:' + C.raised + ';box-shadow:0 -6px 18px #0008');
+  tx(sx + 1.8, y, 26, PT(44), title, C.text, 12, true); icon(sx + 35.4 - Wd(44), y, '×', 'fill');
+  K(sx + 0.6, y + PT(44), 34.8, 0.06, 'background:' + C.line);
+  opts.forEach((o, i) => tx(sx + 2.6, y + PT(44) * (i + 1) + 0.2, 31, PT(44), o, C.text, 12));
 };
 // A SECTION'S LABEL and a list row, 56 pt, as a tab's in the drawer: a mark, its name, what it holds under it.
 const lRow = (sx, y, st, name, sub, n, tone, held) => {
@@ -376,6 +391,17 @@ const para = (sx, y, lines, tone) => { lines.forEach((l, i) => put(sx + 2, y + i
   label(sx + 1, y, 'Tab 5 · benchmark harness', 'n5'); y++;
   lRow(sx, y, 'landing', 'PR #88', 'testing in train 14', '', ''); y += 3;
   mcList(sx, y); }
+
+// 4. A TICKET'S ⋯ MENU: Read it again, which reads it on the computer at once, whatever the minute, and says "Reading it
+// again…" in a toast while it does; the view redraws in place once the read answers. Here a Linear project whose service
+// is off in Settings: its copy, and the dim line saying it isn't read again while Linear is off.
+{ const sx = phone(122, '⋯ on a ticket: Read it again', '1');
+  tHead(sx, '‹', 'P-SWB-4', 'tab 7', true);
+  let y = stale(sx, 7, 'Not read again while Linear is off in Settings. Last read 2h ago.');
+  T(sx + 2, y, ['review-loop cost', 't', 'b']); y += 2;
+  chipK(sx + 2, y, 'Started', C.yellow, C.ybg); y += 2;
+  para(sx, y, ['Cut what a review round costs:', 'gate lint before the reviewer', 'reads the diff.'], 'd');
+  vMenu(sx, 'P-SWB-4', ['Read it again']); }
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Lines and blocks are drawn to fill the cell, as Ghostty draws them, not taken from the font.

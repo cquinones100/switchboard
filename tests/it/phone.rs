@@ -4671,7 +4671,7 @@ fn tab_views_of(stream: &mut UnixStream, pane: &str, want: Value) {
 
 /// `phone-tab`, which the phone's routes for a tab's PR, ticket and note
 /// ask (boards 189 and 190): from what the workspace holds and the copy
-/// each view last read, never a lookup; the note without its ID, refused
+/// each view last read, answered at once; the note without its ID, refused
 /// while `phone_tab_note` is off (and left out of the tab's rows); every
 /// view refused for a pane not running Claude and while `phone_tab_views`
 /// is off, when the stream lists none.
@@ -4765,6 +4765,178 @@ fn the_phone_reads_a_tabs_pr_ticket_and_note() {
     let (code, _, err) = server.run(&["phone-tab", "-t", &pane, "pr"]);
     assert_eq!(code, 1);
     assert!(err.contains("views on the phone are off"), "{err}");
+}
+
+/// A tab's ticket read again for the phone (src/phone/tab_reads.rs): a
+/// Linear project edited since M-i last read it shows the edit once the
+/// read as the view opens answers, which the stream counts, and M-i's
+/// cache file holds it; opening it again within the minute reads nothing,
+/// `-a` ("Read it again") reads at once, and with Settings' `linear` off
+/// the view keeps its copy and says it isn't read again.
+#[cfg(feature = "net")]
+#[test]
+fn the_phone_reads_a_tabs_ticket_again_as_it_opens_and_on_read_it_again() {
+    use crate::common::http::{Fake, Reply};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let linear = Fake::linear("test-key", {
+        let reads = reads.clone();
+        move |request| {
+            let answer = if request.query().contains("project(id") {
+                let n = reads.fetch_add(1, Ordering::SeqCst) + 1;
+                json!({ "data": { "project": {
+                    "name": "Speed", "url": "https://linear.app/acme/project/speed",
+                    "content": format!("Edited in Linear, read {n}."),
+                    "status": { "name": "Started", "type": "started" },
+                } } })
+            } else {
+                json!({ "data": {} })
+            };
+            Some(Reply::json(200, answer))
+        }
+    });
+    let server = TestServer::start_with_env(&[
+        ("LINEAR_API_KEY", "test-key"),
+        ("SWITCHBOARD_LINEAR_API", &linear.graphql_url()),
+    ]);
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let pane = claude_pane(&server);
+    common::write_settings(&server.home, json!({ "phone": true }));
+    let file = server
+        .home
+        .join(".cache/switchboard/ticket-view/project-P-ENG-4.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        json!({ "name": "Speed", "content": "As M-i read it." }).to_string(),
+    )
+    .unwrap();
+
+    let mut stream = watch(&server);
+    server.ok(&["set", "-t", &pane, "@tab_ticket", "project:P-ENG-4"]);
+    tab_views_of(&mut stream, &pane, json!(["ticket"]));
+    let read = |args: &[&str]| -> Value {
+        let mut all = vec!["phone-tab", "-t", &pane];
+        all.extend(args);
+        serde_json::from_str(&server.ok(&all)).unwrap()
+    };
+
+    // The copy M-i last read at once, and the edit once the read answers.
+    let opened = std::cell::RefCell::new(String::new());
+    wait_until(&server, "the phone app on", || {
+        let (code, out, _) = server.run(&["phone-tab", "-t", &pane, "ticket"]);
+        *opened.borrow_mut() = out;
+        code == 0
+    });
+    let first: Value = serde_json::from_str(&opened.borrow()).unwrap();
+    assert_eq!(first["body"], "As M-i read it.");
+    next_line(&mut stream, |v| v["tab_view_reads"] == 1);
+    let edited = read(&["ticket"]);
+    assert_eq!(edited["body"], "Edited in Linear, read 1.");
+    assert_eq!(edited["again"]["failed"], Value::Null);
+    assert_eq!(
+        switchboard::util::read_json(&file).unwrap()["content"],
+        "Edited in Linear, read 1."
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 1, "opened twice, read once");
+
+    // Read it again: at once.
+    read(&["-a", "ticket"]);
+    next_line(&mut stream, |v| v["tab_view_reads"] == 2);
+    assert_eq!(read(&["ticket"])["body"], "Edited in Linear, read 2.");
+
+    // With Linear off: the copy, and why it isn't read again.
+    common::write_settings(&server.home, json!({ "phone": true, "linear": false }));
+    wait_until(&server, "Linear off", || {
+        read(&["ticket"])["again"]["failed"]
+            .as_str()
+            .is_some_and(|f| f.contains("Linear is off"))
+    });
+    assert_eq!(read(&["-a", "ticket"])["body"], "Edited in Linear, read 2.");
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+
+    // Another of Linear's in the tab's name never stands in for the one
+    // chosen, which is the one its row lists.
+    server.ok(&["set", "-t", &pane, "@tab_name", "ENG-42 redraw"]);
+    assert_eq!(read(&["ticket"])["body"], "Edited in Linear, read 2.");
+}
+
+/// A tab's ticket view on the phone read again (assets/phone/app.js,
+/// boards 189 and 190), run in Node over a page made of plain objects: a
+/// read that failed says so in a dim line under the header with when the
+/// copy was last read; ⋯'s "Read it again" asks the computer at once and
+/// says it reads; and a read answered, which the stream counts, asks for
+/// the view again, which redraws in place; skipped without Node.
+#[test]
+fn a_tabs_ticket_view_reads_again_from_its_menu_and_redraws_when_read() {
+    let script = PRELUDE.to_string()
+        + r##"const asked = [];
+let body_now = "As M-i read it.";
+let again = { reading: false, failed: "Couldn't read it again.", read_at: Date.now() - 5 * 60000 };
+let source = null;
+ctx.EventSource = class { constructor() { source = this; } close() {} };
+ctx.history = { state: null, replaceState() {}, pushState(s) { ctx.history.state = s; }, back() {} };
+ctx.window.innerWidth = 400;
+ctx.fetch = (path, opts) => {
+  if (!path.startsWith("/api/tabs/")) return new Promise(() => {});
+  asked.push((opts && opts.method === "POST" ? "POST " : "") + path);
+  const data = { read: true, heading: "P-ENG-4", title: "Speed", chips: [], body: body_now, again };
+  return Promise.resolve({ ok: true, status: 200, json: async () => data });
+};
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+vm.runInContext(`
+  state.me = { paired: true, computer: "studio" };
+  state.tabs = [
+    { index: 2, pane: "%12", name: "speed", state: "idle", stage: "idle", group: "Idle", mark: "○", tone: "idle", words: "idle",
+      tab_views: [{ kind: "ticket", title: "Ticket P-ENG-4", line: "Started", mark: "◇", tone: "working" }] },
+  ];
+  state.views = [];
+  state.open = "12";
+  render();
+  openPanel();
+  openView("tab:ticket");
+`, ctx);
+const of = (cls) => body.all((x) => x.className.split(" ").includes(cls));
+const settle = () => new Promise((r) => setImmediate(r));
+const out = [];
+(async () => {
+  await settle();
+  timers.splice(0).forEach((f) => f && f());
+  out.push("stale=" + of("tv-stale").map((x) => x.text).join("|"));
+  of("tab-menu")[0].fire("click");
+  out.push("menu=" + of("menu-option").map((x) => x.text).join("|"));
+  again = { reading: true, failed: null, read_at: Date.now() - 5 * 60000 };
+  of("menu-option")[0].fire("click");
+  await settle();
+  out.push("toast=" + of("toast").map((x) => x.text).join("|") + " stale=" + of("tv-stale").length);
+  // The read answers: the stream counts it, and the view is asked again.
+  body_now = "Edited in Linear.";
+  again = { reading: false, failed: null, read_at: Date.now() };
+  vm.runInContext("listen()", ctx);
+  source.onmessage({ data: JSON.stringify({ live: true, tabs: vm.runInContext("state.tabs", ctx), views: [], tab_view_reads: 1 }) });
+  await settle();
+  await settle();
+  out.push("text=" + of("tv-text")[0].text + " asked=" + asked.join(","));
+  console.log(out.join("\n"));
+})();
+"##;
+    let Some(stdout) = run_app_js(&script) else {
+        return;
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "stale=Couldn't read it again. Last read 5m ago.",
+            "menu=Read it again",
+            "toast=Reading it again… stale=0",
+            "text=Edited in Linear. asked=/api/tabs/12/ticket,POST /api/tabs/12/ticket/again,/api/tabs/12/ticket",
+        ],
+        "{stdout}"
+    );
 }
 
 /// A tab's own views in the panel (assets/phone/app.js, boards 189 and
@@ -4884,7 +5056,7 @@ const out = [];
         lines,
         [
             "opened=panel-layer whole views=0 read=0 list=Tab 2 · stable note IDs◇Ticket #163open◇NoteRedraw|Mission control|✕CI11 failing",
-            "layer=panel-layer whole in=panel head=‹Issue #163tab 2 read=/api/tabs/12/ticket",
+            "layer=panel-layer whole in=panel head=‹Issue #163tab 2⋯ read=/api/tabs/12/ticket",
             "body=Time itopenToday it reads one.",
             "views=0 list=Tab 2 · stable note IDs◇Ticket #163open◇NoteRedraw|Mission control|✕CI11 failing",
             "held=ticket",

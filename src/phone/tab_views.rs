@@ -3,7 +3,8 @@
 //! M-e show them, from what the workspace already holds: the lookups'
 //! facts of the tab's PR and the copy the PR view last read, the Tickets
 //! view's Linear tickets and the copy the ticket view last read, and the
-//! note's file. Nothing here asks GitHub or Linear. The rows the panel's
+//! note's file. Nothing here asks GitHub or Linear: `tab_reads` reads the
+//! PR and ticket again into those copies. The rows the panel's
 //! list gives the tab's section, and what each view's route answers, are
 //! built here as plain data; `phone::serve` puts them on the server. New
 //! with the tab's views on the phone; no tmux-version file is behind it.
@@ -116,6 +117,12 @@ fn read_pr(facts: Option<&PrFacts>, copy: Option<&Value>) -> PrRead {
         .map(crate::views::pr::checks_listed)
         .unwrap_or_default();
     let count = |m: Mark| listed.iter().filter(|(k, _)| *k == m).count() as u64;
+    // GitHub's totals, counted as the lookups count theirs, since a copy
+    // lists only the first hundred checks of a PR with more.
+    let totals = copy
+        .map(|c| crate::sources::prs::counted(crate::views::pr::rollup(c)))
+        .map(|c| (c.pass.into(), c.fail.into(), c.pending.into()))
+        .filter(|t| *t != (0, 0, 0));
     PrRead {
         title: text("title"),
         url: text("url"),
@@ -129,12 +136,14 @@ fn read_pr(facts: Option<&PrFacts>, copy: Option<&Value>) -> PrRead {
             .and_then(|c| c.get("mergeQueueEntry"))
             .is_some_and(Value::is_object),
         review: Some(text("reviewDecision")).filter(|r| !r.is_empty()),
-        checks: (!listed.is_empty()).then(|| {
-            (
-                count(Mark::Passed),
-                count(Mark::Failed),
-                count(Mark::Pending),
-            )
+        checks: totals.or_else(|| {
+            (!listed.is_empty()).then(|| {
+                (
+                    count(Mark::Passed),
+                    count(Mark::Failed),
+                    count(Mark::Pending),
+                )
+            })
         }),
     }
 }
@@ -189,18 +198,26 @@ pub fn pr_row(number: u64, facts: Option<&PrFacts>) -> Value {
     row(Kind::Pr, format!("PR #{number}"), line.join(" · "), mark)
 }
 
+/// Whether a PR view's copy is of this PR.
+pub fn is_of(copy: &Value, number: u64) -> bool {
+    copy.get("number").and_then(Value::as_u64) == Some(number)
+}
+
 /// The tab's PR as its view on the phone shows it, board 189's first
 /// phone: its number, title, state and review as chips, its checks, the
 /// failing and running ones by name, and its description. `copy` is the
-/// PR view's last copy, used only when it is of this PR; `body` the
-/// description the PR board last read, for when it isn't.
+/// PR view's last copy, used only when it is of this PR, and in place of
+/// the lookups' `facts` when it was read after them (`newer_copy`); `body`
+/// the description the PR board last read, for when there is no copy.
 pub fn pr_json(
     number: u64,
     facts: Option<&PrFacts>,
     copy: Option<&Value>,
     body: Option<&str>,
+    newer_copy: bool,
 ) -> Value {
-    let copy = copy.filter(|c| c.get("number").and_then(Value::as_u64) == Some(number));
+    let copy = copy.filter(|c| is_of(c, number));
+    let facts = facts.filter(|_| copy.is_none() || !newer_copy);
     let pr = read_pr(facts, copy);
     // Its state only when something read it: a PR the lookups haven't
     // answered for, and the PR view hasn't read, may be merged or closed.
@@ -314,6 +331,24 @@ pub fn ticket_json(ticket: &Ticket, copy: Option<&Value>) -> Value {
     })
 }
 
+/// Of what the Tickets view holds of a ticket and the copy its view last
+/// read, the one Linear updated last (`updatedAt`), the view's copy when
+/// they agree or either doesn't say, so a read again on the phone shows.
+pub fn newer(held: Option<Value>, read: Option<Value>) -> Option<Value> {
+    let updated = |v: &Value| {
+        v.get("updatedAt")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    match (held, read) {
+        (Some(held), Some(read)) => match (updated(&held), updated(&read)) {
+            (Some(h), Some(r)) if h > r => Some(held),
+            _ => Some(read),
+        },
+        (held, read) => read.or(held),
+    }
+}
+
 /// A note's title: its file's name without `.md`, as Notes lists it.
 pub fn note_title(note: &str) -> String {
     let name = note.rsplit('/').next().unwrap_or(note);
@@ -405,7 +440,7 @@ mod tests {
                 check("Formatting", "SUCCESS"), check("Clippy", "FAILURE"), check("Docs", "SUCCESS"),
             ] } } } }] },
         });
-        let v = pr_json(41, Some(&facts()), Some(&copy), Some("the board's"));
+        let v = pr_json(41, Some(&facts()), Some(&copy), Some("the board's"), false);
         assert_eq!(v["title"], "Time the redraw");
         assert_eq!(v["body"], "Time it on both fixtures.");
         assert_eq!(v["checks"]["said"], "1 of 3 failing");
@@ -430,15 +465,55 @@ mod tests {
             fail: 2,
             pending: 0,
         });
-        let v = pr_json(41, Some(&newer), Some(&copy), None);
+        let v = pr_json(41, Some(&newer), Some(&copy), None, false);
         assert_eq!(
             (v["checks"]["said"].as_str(), v["checks"]["rows"].clone()),
             (Some("2 of 3 failing"), json!([]))
         );
         // Another PR's copy is left out, the board's description taken.
-        let v = pr_json(42, Some(&facts()), Some(&copy), Some("the board's"));
+        let v = pr_json(42, Some(&facts()), Some(&copy), Some("the board's"), true);
+        assert_eq!(v["title"], "Time the redraw");
         assert_eq!(v["body"], "the board's");
         assert_eq!(v["checks"]["rows"], json!([]));
+    }
+
+    #[test]
+    fn a_pr_read_after_the_lookups_shows_as_it_was_read() {
+        let copy = json!({
+            "number": 41, "title": "Time every redraw", "state": "MERGED",
+            "url": "https://github.com/acme/notes/pull/41", "reviewDecision": "APPROVED",
+            "body": "Edited on GitHub.",
+            "last": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": [
+                check("Formatting", "SUCCESS"), check("Clippy", "SUCCESS"),
+            ] } } } }] },
+        });
+        let v = pr_json(41, Some(&facts()), Some(&copy), None, true);
+        assert_eq!(v["title"], "Time every redraw");
+        assert_eq!(v["chips"][0]["text"], "merged");
+        assert_eq!(v["chips"][1]["text"], "approved");
+        assert_eq!(v["checks"]["said"], "2 passed");
+        assert_eq!(v["checks"]["rows"][0]["name"], "Formatting and 1 more");
+        // One read before them gives way to what they say.
+        let v = pr_json(41, Some(&facts()), Some(&copy), None, false);
+        assert_eq!(v["title"], "Time the redraw");
+        assert_eq!(v["chips"][0]["text"], "open");
+    }
+
+    #[test]
+    fn a_pr_with_more_checks_than_its_copy_lists_counts_them_all() {
+        let copy = json!({
+            "number": 41, "title": "Time every redraw", "state": "OPEN",
+            "last": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": {
+                "checkRunCountsByState": [
+                    { "state": "SUCCESS", "count": 149 }, { "state": "CANCELLED", "count": 1 },
+                ],
+                "statusContextCountsByState": [],
+                "nodes": vec![check("Formatting", "SUCCESS"); 100],
+            } } } }] },
+        });
+        let v = pr_json(41, Some(&facts()), Some(&copy), None, true);
+        assert_eq!(v["checks"]["said"], "1 of 150 failing");
+        assert_eq!(v["checks"]["rows"], json!([]), "not listed as if whole");
     }
 
     #[test]
@@ -469,7 +544,26 @@ mod tests {
         assert_eq!(ticket_row("ENG-42", Some(&held))["line"], "In Progress");
         assert_eq!(ticket_json(&linear, None)["body"], Value::Null);
         assert_eq!(ticket_json(&linear, None)["read"], false);
-        assert_eq!(pr_json(41, None, None, None)["chips"], json!([]));
+        assert_eq!(pr_json(41, None, None, None, false)["chips"], json!([]));
+    }
+
+    #[test]
+    fn a_tickets_view_takes_the_copy_linear_updated_last() {
+        let at = |when: &str| json!({ "updatedAt": when });
+        let (old, new) = (
+            at("2026-12-01T09:00:00.000Z"),
+            at("2026-12-14T09:00:00.000Z"),
+        );
+        assert_eq!(
+            newer(Some(old.clone()), Some(new.clone())),
+            Some(new.clone())
+        );
+        assert_eq!(
+            newer(Some(new.clone()), Some(old.clone())),
+            Some(new.clone())
+        );
+        assert_eq!(newer(Some(json!({})), Some(old.clone())), Some(old.clone()));
+        assert_eq!(newer(Some(old.clone()), None), Some(old));
     }
 
     #[test]

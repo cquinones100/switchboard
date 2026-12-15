@@ -143,6 +143,9 @@ pub struct Sources {
     schedule: schedule::Schedule,
     /// What GitHub last said of each PR the tabs lead to.
     known: HashMap<PrKey, PrFacts>,
+    /// When it last said so of each, by the PR's address, in milliseconds:
+    /// an answer may leave one out, whose facts stay as old as they were.
+    known_at: HashMap<String, i64>,
     /// The keys asked about at least once, so a tab's new PR is asked about
     /// at once rather than on the next round.
     asked: HashSet<PrKey>,
@@ -175,6 +178,21 @@ impl Sources {
     /// `after`, by their labels (`Schedule::stuck`), for the health light.
     pub fn stuck(&self, now: std::time::Instant, after: std::time::Duration) -> Vec<&'static str> {
         self.schedule.stuck(now, after)
+    }
+
+    /// What GitHub said of these PRs, read now.
+    fn learn(&mut self, found: Vec<(PrKey, PrFacts)>, now: i64) {
+        self.known_at
+            .extend(found.iter().map(|(_, f)| (f.url.clone(), now)));
+        self.known.extend(found);
+    }
+
+    /// When the lookups last answered for a PR, in milliseconds, by its
+    /// address; `None` when they haven't since the server started. The phone
+    /// alone asks.
+    #[cfg(any(feature = "phone", test))]
+    pub(crate) fn pr_read_at(&self, url: &str) -> Option<i64> {
+        self.known_at.get(url).copied()
     }
 
     /// A directory's origin as `owner/name`, as the lookups last read it,
@@ -337,6 +355,25 @@ pub(crate) fn in_columns(columns: &[&str], items: Vec<Item>) -> Vec<Item> {
 mod tests {
     use super::*;
     use crate::integrations::github::parse_name_with_owner;
+
+    #[test]
+    fn an_answer_leaving_a_pr_out_leaves_its_facts_as_old_as_they_were() {
+        let found = |number: u64| {
+            let url = format!("https://github.com/acme/api/pull/{number}");
+            let key = PrKey::Number {
+                repo: parse_name_with_owner("acme/api").unwrap(),
+                number,
+            };
+            let pr = serde_json::json!({ "number": number, "state": "OPEN", "url": url });
+            let facts = prs::facts_from(&pr, &key).unwrap();
+            (key, facts)
+        };
+        let mut sources = Sources::default();
+        sources.learn(vec![found(41), found(42)], 1_000);
+        sources.learn(vec![found(42)], 2_000);
+        let at = |n| sources.pr_read_at(&format!("https://github.com/acme/api/pull/{n}"));
+        assert_eq!((at(41), at(42), at(43)), (Some(1_000), Some(2_000), None));
+    }
 
     #[test]
     fn the_pr_views_search_each_origin_and_a_fork_s_upstream_once() {

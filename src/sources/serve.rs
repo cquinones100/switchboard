@@ -208,7 +208,7 @@ impl Server {
                 self.part_mut::<Sources>().schedule.done("merges");
                 match result {
                     Ok(found) => {
-                        self.part_mut::<Sources>().known.extend(found);
+                        self.part_mut::<Sources>().learn(found, util::now_ms());
                         self.drop_finished_prs();
                         // Every PR a tab waits on, followed or not.
                         self.tab_waits_settle();
@@ -952,6 +952,8 @@ impl Server {
             .collect();
         if sources.known.len() > 4 * keys.len() + 64 {
             sources.known.retain(|k, _| keys.contains(k));
+            let kept: HashSet<&String> = sources.known.values().map(|f| &f.url).collect();
+            sources.known_at.retain(|url, _| kept.contains(url));
         }
     }
 

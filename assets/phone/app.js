@@ -46,6 +46,7 @@ const state = {
   panel: null, // { view, shown }: the panel showing, on a view's items (its key, `tab:<kind>` for the tab's own) or the list (null), and the tab's view shown last
   tabView: null, // { key, data, error }: the tab's view read for the panel, its key the pane's number and its kind
   refreshed: {}, // when PRs and CI were last asked again from the panel, by view
+  tabViewReads: 0, // how many reads of a tab's PR or ticket again the computer has answered, from the stream
 };
 
 function el(tag, attrs, ...kids) {
@@ -3360,7 +3361,54 @@ function tabViewHead(row) {
     el("button", { class: "icon", "aria-label": "Back to the views", onclick: () => back() }, "‹"),
     el("span", { class: "title" }, (read && read.heading) || row.title),
     t ? el("span", { class: "chip" }, "tab " + t.index) : null,
+    READ_AGAIN_KINDS.includes(row.kind)
+      ? el("button", { class: "icon tab-menu", "aria-label": row.title + "'s menu", "aria-haspopup": "menu", onclick: () => tabViewMenu(row) }, "⋯")
+      : null,
   );
+}
+
+// The views the computer reads again for the phone: a PR's and a ticket's.
+const READ_AGAIN_KINDS = ["pr", "ticket"];
+
+// A tab's PR or ticket view's ⋯ menu: Read it again.
+function tabViewMenu(row) {
+  state.menu = { panel: false, pane: null, tabView: "tab:" + row.kind };
+  document.addEventListener("keydown", menuKeys);
+  showOptions(row.title, [{ label: "Read it again" }], () => readTabViewAgain("tab:" + row.kind));
+}
+
+// "Read it again": the computer reads the PR or ticket at once, whatever
+// the minute, and the view redraws in place once it answers (`reloadTabView`).
+async function readTabViewAgain(key) {
+  closeMenu();
+  const n = state.open;
+  const kind = key.replace(/^tab:/, "");
+  const at = n + ":" + kind;
+  try {
+    const data = await api("/api/tabs/" + n + "/" + kind + "/again", {});
+    const again = data.again || {};
+    if (again.failed) toast(again.failed, true);
+    else toast("Reading it again…", false, true);
+    if (state.tabView && state.tabView.key === at) state.tabView = { key: at, data, error: "" };
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+  if (state.panel && state.panel.view === key) drawPanel();
+}
+
+// The open PR or ticket view asked for again, once the computer has read it
+// again, kept as it is drawn until the answer comes.
+function reloadTabView() {
+  const key = state.panel && state.panel.view;
+  if (isTabView(key) && READ_AGAIN_KINDS.includes(key.replace(/^tab:/, ""))) loadTabView(key);
+}
+
+// Under the header, dim: why the copy shown wasn't read again (it failed,
+// or its service is off), and when it was last read.
+function staleLine(again) {
+  if (!again || !again.failed) return null;
+  const when = again.read_at ? " Last read " + ago(again.read_at) + "." : again.held ? "" : " Never read.";
+  return el("div", { class: "tv-stale" }, again.failed + when.replace(" now.", " just now."));
 }
 
 const CHIP_OF_TONE = { passed: "g", needs: "y", working: "b", failed: "r", landing: "m" };
@@ -3386,6 +3434,8 @@ function tabViewBody(row) {
     return list;
   }
   const kind = row.kind;
+  const stale = staleLine(read.again);
+  if (stale) list.append(stale);
   if (kind !== "note" && read.title) {
     const title = read.url ? el("a", { href: read.url, target: "_blank", rel: "noopener noreferrer" }, read.title) : read.title;
     list.append(el("div", { class: "tv-title" }, title));
@@ -3404,6 +3454,7 @@ function tabViewBody(row) {
   if (kind === "pr") text.append(el("div", { class: "label idle" }, el("span", {}, "Description"), el("span", {})));
   if (read.body) text.append(rendered(read.body));
   else if (kind === "pr") text.append(el("div", { class: "empty" }, "No description."));
+  else if (kind === "ticket" && !read.read && read.again && read.again.reading) text.append(el("div", { class: "empty" }, "Reading it…"));
   else if (kind === "ticket" && !read.read) text.append(el("div", { class: "empty" }, "Not read on the computer yet: M-i there reads it."));
   else text.append(el("div", { class: "empty" }, "No text."));
   list.append(text);
@@ -3842,6 +3893,8 @@ function listen() {
     state.reminders = data.reminders !== false;
     state.remindTimes = data.remind_times || state.remindTimes;
     state.views = data.views || null;
+    const readAgain = (data.tab_view_reads || 0) !== state.tabViewReads;
+    state.tabViewReads = data.tab_view_reads || 0;
     if (data.build && state.me && data.build !== state.me.build) serverBuildIs(data.build);
     if (state.menu && state.menu.panel) staleMenu();
     else if (state.menu && state.menu.pane !== null && !state.tabs.some((t) => number(t) === state.menu.pane)) closeMenu();
@@ -3849,6 +3902,7 @@ function listen() {
     if (openOpened()) return tabsRead();
     render();
     drawPanel();
+    if (readAgain) reloadTabView();
     if (turned) loadTurns();
     // The sheet follows its tab: its head, card and options drawn again, its
     // turn read again as the channel's is.

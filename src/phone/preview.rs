@@ -430,6 +430,14 @@ fn routes(preview: Arc<Preview>) -> Router {
             get(|s, p| tab_view(s, p, "ticket")),
         )
         .route("/api/tabs/{pane}/note", get(|s, p| tab_view(s, p, "note")))
+        .route(
+            "/api/tabs/{pane}/pr/again",
+            post(|s, p| tab_view_again(s, p, "pr")),
+        )
+        .route(
+            "/api/tabs/{pane}/ticket/again",
+            post(|s, p| tab_view_again(s, p, "ticket")),
+        )
         .route("/api/places", get(places_list).post(open_place))
         .route("/api/views/{view}/item", post(view_item))
         .route("/api/views/{view}/act", post(view_act))
@@ -963,6 +971,16 @@ async fn image_of(State(preview): State<Arc<Preview>>, UrlPath(name): UrlPath<St
         Some(svg) => ([(header::CONTENT_TYPE, "image/svg+xml")], svg).into_response(),
         None => (StatusCode::NOT_FOUND, "Not here").into_response(),
     }
+}
+
+/// "Read it again" on a made-up tab's PR or ticket: its view as it was,
+/// just read, since nothing made up changes.
+async fn tab_view_again(
+    preview: State<Arc<Preview>>,
+    n: UrlPath<String>,
+    kind: &'static str,
+) -> Response {
+    tab_view(preview, n, kind).await
 }
 
 /// A made-up tab's PR, ticket or note, as `phone-tab` answers it.

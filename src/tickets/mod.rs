@@ -522,11 +522,26 @@ impl Ticket {
 
     /// The copy of it its view last read, from the cache.
     pub fn last_read(&self) -> Option<serde_json::Value> {
-        crate::util::read_json(match self {
+        crate::util::read_json(self.cache_file())
+    }
+
+    /// The file its view keeps the copy it last read in.
+    pub fn cache_file(&self) -> PathBuf {
+        match self {
             Ticket::Issue { repo, number } => crate::views::issue::cache_file(repo, *number),
             Ticket::Linear(id) => crate::views::ticket::cache_file(id),
             Ticket::Project(id) => crate::views::project::cache_file(id),
-        })
+        }
+    }
+
+    /// It read from its source, through the read its view makes (M-i), or
+    /// why it couldn't be.
+    pub async fn fetch(&self) -> Result<serde_json::Value, String> {
+        match self {
+            Ticket::Issue { repo, number } => crate::views::issue::fetch(repo, *number).await,
+            Ticket::Linear(id) => crate::views::ticket::fetch(id).await,
+            Ticket::Project(id) => crate::views::project::fetch(id).await,
+        }
     }
 
     /// Its link to open, when it is known without asking: an issue's, or a

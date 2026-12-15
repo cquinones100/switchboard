@@ -632,17 +632,16 @@ impl Views {
     /// branch tab naming last read and the tab's options and names. For
     /// the drawing path, which reads no file.
     pub(crate) fn ticket_known(&self, ctx: &dyn Ctx, tab: TabId) -> bool {
-        Self::ticket_known_short(ctx, tab).is_some()
+        Self::ticket_short_by(ctx, tab, false).is_some()
     }
 
-    /// The ticket `ticket_known` finds, as a tab names it short (`#12`,
-    /// `ENG-42`), from what the server holds alone.
-    pub(crate) fn ticket_known_short(ctx: &dyn Ctx, tab: TabId) -> Option<String> {
+    /// The ticket `ticket_known` finds, named short (`#12`, `ENG-42`); with
+    /// `any`, else one chosen for the tab whose service is off (the phone's).
+    pub(crate) fn ticket_short_by(ctx: &dyn Ctx, tab: TabId, any: bool) -> Option<String> {
         let t = ctx.tab(tab)?;
+        let chosen = t.opts.get(TAB_TICKET).and_then(|v| Ticket::parse(v));
         // One chosen of a service turned off stands aside, as it does for M-i.
-        if let Some(chosen) = t.opts.get(TAB_TICKET).and_then(|v| Ticket::parse(v))
-            && chosen.source().is_on()
-        {
+        if let Some(chosen) = chosen.as_ref().filter(|c| c.source().is_on()) {
             return Some(chosen.short());
         }
         let branch = ctx
@@ -664,7 +663,8 @@ impl Views {
                     .map(|found| found.short())
             })
         };
-        in_branch().or_else(in_names)
+        let off = || chosen.filter(|_| any).map(|c| c.short());
+        in_branch().or_else(in_names).or_else(off)
     }
 
     /// M-i: the tab's ticket in Claude's place, or closed; with none

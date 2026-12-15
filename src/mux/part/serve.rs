@@ -298,8 +298,8 @@ impl Ctx for Server {
             .tab_ticket_at(self, tab, dir)
     }
 
-    fn ticket_known_short(&self, tab: TabId) -> Option<String> {
-        crate::views::Views::ticket_known_short(self, tab)
+    fn ticket_short_any(&self, tab: TabId) -> Option<String> {
+        crate::views::Views::ticket_short_by(self, tab, true)
     }
 
     fn note_for(&self, tab: TabId) -> Option<String> {
