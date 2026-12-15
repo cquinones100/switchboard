@@ -1055,6 +1055,11 @@ pub fn draft_rows(screen: &str, typed: &str) -> Option<Vec<String>> {
     Some(rows)
 }
 
+/// Whether the prompt box is on the screen, empty or not.
+pub fn shows_prompt_box(screen: &str) -> bool {
+    prompt_box(screen).is_some()
+}
+
 /// Where the prompt box is on a screen: the rows of its two rules, and
 /// whether it is drawn with sides.
 struct PromptBox {
@@ -1987,6 +1992,7 @@ Which layout?
             ["def f():", "    return 1", "", "f()"]
         );
         assert_eq!(draft_rows(&bare, &bare), None);
+        assert!(shows_prompt_box(&bare) && !shows_prompt_box("the reply so far"));
     }
 
     #[test]

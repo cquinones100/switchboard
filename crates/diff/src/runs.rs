@@ -59,7 +59,6 @@ pub struct Of {
 struct Written {
     commit: String,
     base: String,
-    #[serde(default)]
     uncommitted: bool,
     runs: Vec<WrittenRun>,
 }
@@ -163,7 +162,8 @@ pub fn folder(top: &Path, branch: Option<&str>) -> PathBuf {
 }
 
 /// The `runs.json` in `folder` to show at `head`: the newest run at that
-/// commit, else the newest of all.
+/// commit, else the newest of all, one that can't be read (being mended)
+/// only where no other can.
 pub fn file_in(folder: &Path, head: &str) -> Option<(PathBuf, SystemTime)> {
     let mut found: Vec<(PathBuf, SystemTime)> = std::fs::read_dir(folder)
         .ok()?
@@ -175,18 +175,30 @@ pub fn file_in(folder: &Path, head: &str) -> Option<(PathBuf, SystemTime)> {
         })
         .collect();
     found.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
-    let at_head = found
+    let commits: Vec<Option<String>> = found.iter().map(|(file, _)| commit_of(file)).collect();
+    let at_head = commits
         .iter()
-        .position(|(file, _)| commit_of(file).is_some_and(|c| c == head))
+        .position(|c| c.as_deref() == Some(head))
+        .or_else(|| commits.iter().position(Option::is_some))
         .unwrap_or(0);
     (at_head < found.len()).then(|| found.swap_remove(at_head))
 }
 
+/// The commit a `runs.json` is of, where it and every output it names are
+/// there to read.
 fn commit_of(file: &Path) -> Option<String> {
     let text = util::read_text(file)?;
-    serde_json::from_str::<Written>(&text)
-        .ok()
-        .map(|w| w.commit)
+    let written = serde_json::from_str::<Written>(&text).ok()?;
+    let dir = file.parent()?;
+    let there = |name: &String| inside(dir, name).is_ok_and(|f| f.is_file());
+    let whole = !written.runs.is_empty()
+        && written.runs.iter().all(|run| {
+            let sides = [&run.before, &run.after].into_iter().flatten();
+            let images = run.images.iter().flat_map(|p| [&p.before, &p.after]);
+            sides.filter_map(|s| s.text.as_ref()).all(there)
+                && images.flatten().all(|name| inside(dir, name).is_ok())
+        });
+    whole.then_some(written.commit)
 }
 
 /// The runs to show at `head`, read whole, or why they can't be.
@@ -711,6 +723,18 @@ pub(crate) mod tests {
         assert!(shown.is_file() && !folder.0.join("oldest").exists());
         let text = std::fs::read_to_string(dir.join(CHANGE)).unwrap();
         assert_eq!(serde_json::from_str::<Of>(&text).unwrap(), of);
+        // New ones that can't be read yet take nothing from them.
+        for broken in [
+            "{".to_string(),
+            json!({"commit": "c", "base": "b", "uncommitted": false, "runs": [
+                {"command": "x", "before": null, "after": {"status": 0, "text": "gone.txt"}}]})
+            .to_string(),
+        ] {
+            std::fs::write(dir.join(FILE), broken).unwrap();
+            prepare(&folder.0, "new", &of).unwrap();
+            assert!(shown.is_file());
+            assert_eq!(file_in(&folder.0, "c").unwrap().0, shown);
+        }
     }
 
     #[test]

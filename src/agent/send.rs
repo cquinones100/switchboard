@@ -55,6 +55,12 @@ impl Server {
         if asking {
             return Err("Claude is asking you something: answer it first, then send this.".into());
         }
+        // With no prompt box to read, a draft may be out of sight in it.
+        if screen::scrolled_back(&shown) || !screen::shows_prompt_box(&shown) {
+            return Err(
+                "Claude's prompt isn't in sight: scroll to it first, then send this.".into(),
+            );
+        }
         let draft =
             screen::draft_rows(&shown, &slot.pane.typed_text(0)).map(|rows| rows.join("\n"));
         let bracketed = slot.pane.modes().bracketed_paste;
@@ -87,7 +93,15 @@ fn sending_past(
                 .into(),
         );
     };
-    Ok(screen::clearing(screen, draft)
+    // Ctrl-U clears back from the cursor, so it goes to the line's end first.
+    let mut clearing = screen::clearing(screen, draft);
+    let typing_from = clearing
+        .iter()
+        .position(|p| matches!(p, Press::Key(_)))
+        .unwrap_or(0);
+    let to_the_end = Press::Key(Key::new(KeyCode::Char('e'), Mods::CTRL));
+    clearing.insert(typing_from, to_the_end);
+    Ok(clearing
         .into_iter()
         .chain([Press::Settle])
         .chain(send)
@@ -141,7 +155,8 @@ mod tests {
     #[test]
     fn a_draft_is_cleared_first_and_pasted_back_last() {
         let presses = past(Some("half a thought"), true).unwrap();
-        assert!(matches!(&presses[0], Press::Key(k) if k.code == KeyCode::Char('u')));
+        assert!(matches!(&presses[0], Press::Key(k) if k.code == KeyCode::Char('e')));
+        assert!(matches!(&presses[1], Press::Key(k) if k.code == KeyCode::Char('u')));
         assert_eq!(presses.last(), Some(&Press::Paste("half a thought".into())));
         let sent = presses
             .iter()
