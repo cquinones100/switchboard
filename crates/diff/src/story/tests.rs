@@ -298,7 +298,7 @@ fn an_example_whose_test_is_not_in_a_changed_test_hunk_is_dropped() {
 fn the_markdown_tells_the_case_the_plan_and_each_chapter() {
     let story = parsed(answer());
     let read = Read::default();
-    let md = markdown(&story, &read);
+    let md = markdown(&story, &read, None);
     assert!(md.starts_with("# Fold small ZIPs into Other\n"), "{md}");
     assert!(md.contains("**Problem:** Today, a ZIP shows alone."));
     assert!(md.contains(
@@ -312,7 +312,9 @@ fn the_markdown_tells_the_case_the_plan_and_each_chapter() {
     );
     let mut flat = story.clone();
     flat.flow = false;
-    assert!(markdown(&flat, &read).contains("**Plan:**\n\n1. Map draws Other\n2. Server folds\n"));
+    assert!(
+        markdown(&flat, &read, None).contains("**Plan:**\n\n1. Map draws Other\n2. Server folds\n")
+    );
 }
 
 #[test]
@@ -329,7 +331,7 @@ fn the_markdown_says_when_the_story_was_told_and_the_change_read() {
     story.told_on = Some("a1b2c3d4e5f6".into());
     let (told, then) = (said_at(at), said_at(at + 60_000));
     let line = |story: &Story| {
-        markdown(story, &read)
+        markdown(story, &read, None)
             .lines()
             .nth(2)
             .unwrap_or("")

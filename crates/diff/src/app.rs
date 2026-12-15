@@ -114,6 +114,7 @@ mod question;
 #[cfg(test)]
 mod reader_tests;
 mod reading;
+mod runs;
 mod schema;
 mod select;
 mod stamp;
@@ -258,6 +259,8 @@ pub enum Msg {
     },
     /// The diff's files read for gd and gr, by the reading they are for.
     Sources(u64, Vec<goto::Source>),
+    /// What the change does when it runs, found or gone (app/runs.rs).
+    Runs(Option<Box<crate::runs::Runs>>),
     /// What a commit's diff of the history was told, by its number.
     History(u64, Box<Msg>),
     /// HEAD now, when it is no longer the commit the change was read at,
@@ -744,6 +747,9 @@ pub struct App {
     read: Option<git::Read>,
     behind: Option<String>,
     watch: Option<stamp::Watch>,
+    /// What the change does when it runs, as last found (app/runs.rs).
+    runs: Option<Box<crate::runs::Runs>>,
+    runs_watch: Option<runs::Watch>,
     watch_round: u64,
     /// Drawn as a page (page.rs), whose case line says when the change
     /// was read, since it draws no footer.
@@ -908,6 +914,8 @@ impl App {
             read: None,
             behind: None,
             watch: None,
+            runs: None,
+            runs_watch: None,
             watch_round: 0,
             page: false,
         }
@@ -946,6 +954,9 @@ impl App {
         }
         self.teller.stop();
         if let Some(watch) = &self.watch {
+            watch.stop();
+        }
+        if let Some(watch) = &self.runs_watch {
             watch.stop();
         }
         self.looker.stop();
@@ -1059,6 +1070,7 @@ impl App {
             }
             Msg::Nothing(text) => self.nothing_to_show(text),
             Msg::Head(round, head) => self.head_moved(round, head),
+            Msg::Runs(runs) => self.runs_found(runs),
             Msg::Refreshed(id, read) if id == self.refreshes => match read {
                 Ok(change) => self.refreshed(*change),
                 Err(why) => self.say(format!("Couldn't read the change again: {why}")),
@@ -3749,7 +3761,7 @@ impl App {
             (None, Some(change)) => git::Read::of(change),
             (None, None) => git::Read::default(),
         };
-        let text = story::markdown(story, &read);
+        let text = story::markdown(story, &read, self.shown_runs());
         let n = story.told();
         self.clip(&text);
         self.say(format!("Copied the story as Markdown, {n} chapters"));
@@ -4489,6 +4501,9 @@ impl App {
     fn line_menu(&mut self, near: Option<(u16, u16)>) {
         if self.on_story() {
             match self.row_at_cur().map(|r| r.does) {
+                Some(reading::Does::Images { run, pair }) => {
+                    self.open_images_menu(run, pair, near);
+                }
                 Some(target @ (reading::Does::File { .. } | reading::Does::Change { .. })) => {
                     self.reader.target = Some(target);
                     self.open_line_menu(near);
@@ -4768,6 +4783,7 @@ pub fn run(
     app.several = several && opts.server;
     app.keep_width_in(width::kept_file());
     app.watch_head();
+    app.watch_runs();
     // In a pane, only the keys the workspace named (none when keys.json
     // binds none, or for a diff typed there by hand, whose keys the
     // workspace keeps); alone, its defaults.

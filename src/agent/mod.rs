@@ -16,6 +16,7 @@
 //!   dialog, and what answering presses.
 //! - `hands_free`: what the server answers a hook with in a tab of
 //!   autopilot's hands-free mode, which `hook` prints.
+//! - `send`: a command sent to a tab's Claude past a draft in its prompt.
 //! - `serve`: the server's side: hooks, focus, the keys, one Claude per tab.
 //!
 //! What it says goes in a message box (src/ui): nowhere for M-a to go, no
@@ -32,6 +33,7 @@ pub mod hook;
 pub mod http;
 pub mod prs;
 pub mod screen;
+mod send;
 pub mod serve;
 pub mod sessions;
 mod state;

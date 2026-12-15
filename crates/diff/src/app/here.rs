@@ -309,7 +309,7 @@ impl App {
         let sections: Vec<usize> = rows.iter().map(|r| r.section).collect();
         let chapter = sections
             .first()
-            .filter(|&&s| s > 0 && sections.iter().all(|t| t == &s))
+            .filter(|&&s| s > 0 && s != super::runs::RUNS && sections.iter().all(|t| t == &s))
             .copied();
         // Each file's side, in the order first met, and its lines.
         let mut order: Vec<(String, usize, bool)> = Vec::new();
@@ -338,7 +338,8 @@ impl App {
                     ((path.clone(), *run, !gone), None)
                 }
                 // A habit's place is in the repository, not the diff's files.
-                Does::Nothing | Does::Open { .. } => continue,
+                // Nor are a run's images.
+                Does::Nothing | Does::Open { .. } | Does::Images { .. } => continue,
             };
             if !spans.contains_key(&key) {
                 order.push(key.clone());

@@ -16,6 +16,7 @@ use ratatui::style::{Color, Modifier};
 
 use super::{App, Options};
 use crate::git::Change;
+use crate::runs::Runs;
 use crate::story::Story;
 use switchboard_ui::draw::width;
 use switchboard_ui::theme::rgb;
@@ -27,12 +28,14 @@ const DARK: ([u8; 3], [u8; 3]) = ([0x15, 0x16, 0x1e], [0xc9, 0xcd, 0xd9]);
 const LIGHT: ([u8; 3], [u8; 3]) = ([0xff, 0xff, 0xff], [0x2b, 0x2f, 0x3a]);
 
 /// The story's Story view `cols` columns wide as an HTML page titled
-/// `title`, or `None` when the story isn't told in chapters.
+/// `title`, with what the change does when it runs (`runs`) unless that
+/// holds edits not committed; or `None` when the story isn't told in chapters.
 pub fn story_page(
     opts: Options,
     cols: u16,
     change: Change,
     story: Story,
+    runs: Option<&Runs>,
     title: &str,
 ) -> Option<String> {
     // Each look a class of its own, shared by both drawings, so the page
@@ -44,9 +47,10 @@ pub fn story_page(
         cols,
         change.clone(),
         story.clone(),
+        runs,
         &mut looks,
     )?;
-    let light = draw(&opts, true, cols, change, story, &mut looks)?;
+    let light = draw(&opts, true, cols, change, story, runs, &mut looks)?;
     Some(format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
@@ -87,6 +91,7 @@ fn draw(
     cols: u16,
     change: Change,
     story: Story,
+    runs: Option<&Runs>,
     looks: &mut Looks,
 ) -> Option<String> {
     let opts = Options {
@@ -106,6 +111,7 @@ fn draw(
     app.page = true;
     app.loaded(change);
     app.told(story);
+    app.runs_found(runs.and_then(Runs::to_share).cloned().map(Box::new));
     if !app.on_story() {
         return None;
     }

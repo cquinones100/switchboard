@@ -23,6 +23,13 @@
 //! told it says so and exits 0. `--path` prints the story's file instead,
 //! whether or not it is there yet.
 //!
+//! `--behavior-dir` is for the `behavior-diff` skill, which runs the change
+//! on its merge base and on the branch: it prints the folder the runs go in
+//! (the diff's runs.rs), made ready with a `change.json` naming the commits,
+//! and says on stderr what is wrong with runs already there that can't be
+//! read. It needs no story, only M-d's base, and refuses a worktree of
+//! someone else's PR, whose code runs only in `switchboard try --sealed`.
+//!
 //! The directory is the pane's as the workspace has it (`display cwd`, which
 //! follows a tab's `@tab_dir`, as M-d does), else the current one.
 
@@ -30,7 +37,7 @@ use crate::settings::Key;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::diff::{app, git, habits, place, story, tell};
+use crate::diff::{app, git, habits, place, runs, story, tell};
 use crate::mux::socket;
 use crate::{settings, util};
 
@@ -61,15 +68,20 @@ pub const UNTOLD: &str = "No story told for this change yet: open M-d, which tel
 pub const STORY_OFF: &str =
     "M-d tells no story while Settings' \"Diff told as a story\" (diff_story) is off.";
 
-/// `switchboard diff-story [--path] [dir]`.
+/// What is said of someone else's code asked to run.
+const UNTRUSTED: &str = "this worktree is someone else's PR, checked out untrusted, so none of its code runs here: `switchboard try --sealed` runs it sealed off";
+
+/// `switchboard diff-story [--path | --behavior-dir] [dir]`.
 pub fn main(args: Vec<String>) -> ExitCode {
     let mut path_only = false;
+    let mut behavior = false;
     let mut html = None;
     let mut dir = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--path" => path_only = true,
+            "--behavior-dir" => behavior = true,
             "--html" => html = Some(PAGE_COLS),
             "--cols" => match args.next().and_then(|n| n.parse::<u16>().ok()) {
                 Some(n) if n >= 80 => html = Some(n),
@@ -77,10 +89,12 @@ pub fn main(args: Vec<String>) -> ExitCode {
             },
             "-h" | "--help" => {
                 println!(
-                    "Usage: switchboard diff-story [--path | --html [--cols <n>]] [dir]\n\
+                    "Usage: switchboard diff-story [--path | --html [--cols <n>] | --behavior-dir] [dir]\n\
                      Prints the story M-d tells of the branch's change, as Markdown; --path prints its file;\n\
                      --html prints M-d's Story view as one HTML page, <n> columns wide (170 unless said);\n\
-                     both are of the committed change alone, with no edit not yet committed."
+                     both are of the committed change alone, with no edit not yet committed;\n\
+                     --behavior-dir prints the folder /behavior-diff writes the change's runs into, made ready\n\
+                     with a change.json of what they are of, and says what is wrong with runs already there."
                 );
                 return ExitCode::SUCCESS;
             }
@@ -90,6 +104,18 @@ pub fn main(args: Vec<String>) -> ExitCode {
         }
     }
     let dir = dir.unwrap_or_else(pane_dir);
+    if behavior {
+        return match behavior_dir(&dir) {
+            Ok(folder) => {
+                println!("{}", folder.display());
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("switchboard diff-story: {why}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if !path_only && !settings::is_on(Key::DIFF_STORY) {
         println!("{STORY_OFF}");
         return ExitCode::SUCCESS;
@@ -124,7 +150,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("Usage: switchboard diff-story [--path | --html [--cols <n>]] [dir]");
+    eprintln!(
+        "Usage: switchboard diff-story [--path | --html [--cols <n>] | --behavior-dir] [dir]"
+    );
     ExitCode::from(2)
 }
 
@@ -136,6 +164,54 @@ fn pane_dir() -> PathBuf {
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| crate::paths::home()))
+}
+
+/// The folder for the runs of `dir`'s change, made ready.
+fn behavior_dir(dir: &Path) -> Result<PathBuf, String> {
+    let facts = git::facts(dir).map_err(|_| "not in a git repository".to_string())?;
+    if crate::trust::is_untrusted(&facts.top) {
+        return Err(UNTRUSTED.into());
+    }
+    let base = git::cached_base(dir)
+        .ok_or("no base kept for this commit, so nothing to run it against: open M-d")?;
+    let change = git::read_to_work_tree(&facts.top, &base).map_err(|e| e.to_string())?;
+    let told = change.told_part();
+    let of = runs::Of {
+        commit: told.right.clone(),
+        base: told.left.clone(),
+        uncommitted: change.holds_uncommitted(),
+        base_worktree: base_worktree(&facts.top),
+    };
+    let folder = runs::folder(&facts.top, git::branch_of(&facts.git_dir).as_deref());
+    let (key, _) = story::key_of(told);
+    let ready = runs::prepare(&folder, &key, &of).map_err(|e| e.to_string())?;
+    let written = ready.join(runs::FILE);
+    if let Ok(at) = std::fs::metadata(&written).and_then(|m| m.modified())
+        && let Err(why) = runs::read(&written, at)
+    {
+        eprintln!(
+            "switchboard diff-story: {} can't be read: {why}",
+            runs::FILE
+        );
+    }
+    Ok(ready)
+}
+
+/// Where the merge base of a repository's branches is checked out to run,
+/// one worktree shared by its checkouts: named after the main clone, with a
+/// hash of its path, since two clones may share a name.
+fn base_worktree(top: &Path) -> PathBuf {
+    let main = crate::tabs::git::main_clone(top);
+    let name = main.file_name().unwrap_or_default().to_string_lossy();
+    let hash: String = crate::tabs::color::sha256(main.to_string_lossy().as_bytes())
+        .iter()
+        .take(4)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    crate::paths::cache_dir()
+        .join("behavior-diff")
+        .join(format!("{name}-{hash}"))
+        .join("base")
 }
 
 /// What was found of `dir`'s change.
@@ -168,13 +244,24 @@ fn read(dir: &Path, html: Option<u16>) -> Result<Found, String> {
         told.habits = habits::shown(&told, change);
         Some(told)
     });
+    // What the change does when it runs, as last run; one with edits not
+    // committed is left out of both.
+    let folder = runs::folder(&facts.top, git::branch_of(&facts.git_dir).as_deref());
+    let ran = runs::read_at(&folder, &read.commit).and_then(Result::ok);
     let text = match html {
         // The Story view as a page, drawn by the diff's own code.
         Some(cols) => told.and_then(|told| {
             let title = told.case.title.clone();
-            app::story_page(page_options(), cols, change.clone(), told, &title)
+            app::story_page(
+                page_options(),
+                cols,
+                change.clone(),
+                told,
+                ran.as_ref(),
+                &title,
+            )
         }),
-        None => told.map(|told| story::markdown(&place::place(&told, change), &read)),
+        None => told.map(|told| story::markdown(&place::place(&told, change), &read, ran.as_ref())),
     };
     Ok(Found::Change { file, story: text })
 }

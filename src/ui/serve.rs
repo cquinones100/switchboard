@@ -680,6 +680,7 @@ impl Server {
                 shown,
                 before_after,
                 brought_back,
+                over,
             } => {
                 if shown.is_empty() {
                     return;
@@ -689,7 +690,7 @@ impl Server {
                 // hidden until the tab is in front again; ones M-g brings
                 // back say so instead of opening outside, and only those
                 // shown beside the pane are kept for it.
-                let spare = self.look_spare(client, tab);
+                let spare = self.look_spare(client, tab, over);
                 if let Spare::Gone(why) = spare {
                     if brought_back {
                         return self.say(Some(client), &looks::not_here(why));
@@ -707,6 +708,7 @@ impl Server {
                 self.close_pictures(client, |p| p.tab == tab);
                 let (number, name) = (self.tab_number(tab), self.tab_label(tab));
                 let mut pictures = Pictures::new(tab, number, &name, shown, before_after);
+                pictures.over = over;
                 if brought_back {
                     pictures.bring_back();
                 }
@@ -835,7 +837,7 @@ impl Server {
             _ if pictures > pictures::MOST => {
                 Err(Some(format!("more than {} pictures", pictures::MOST)))
             }
-            (Some(client), Some(tab)) => match self.look_spare(client, tab) {
+            (Some(client), Some(tab)) => match self.look_spare(client, tab, pane) {
                 Spare::Gone(why) => Err(Some(why.to_string())),
                 _ => Ok((client, tab)),
             },
@@ -882,6 +884,7 @@ impl Server {
                 shown,
                 before_after,
                 brought_back: false,
+                over: pane,
             }));
         });
         Reply::ok("")
@@ -891,8 +894,11 @@ impl Server {
     /// columns at the right of its narrow lone pane, while the tab is the
     /// one in front, nothing fills the screen over it and the terminal
     /// draws the server's images; hidden while another tab or something
-    /// over the screen is in front of columns the tab has.
-    fn look_spare(&self, client: ClientId, tab: TabId) -> Spare {
+    /// over the screen is in front of columns the tab has. With no such
+    /// columns, a tool the pictures were asked for from (`over`: the diff,
+    /// which takes the side panel itself, or stands in a pane's place)
+    /// holds them over it until they are closed.
+    fn look_spare(&self, client: ClientId, tab: TabId, over: Option<PaneId>) -> Spare {
         let Some(c) = self.clients.get(&client) else {
             return Spare::Gone(NO_TAB);
         };
@@ -908,16 +914,32 @@ impl Server {
         }
         // A zoomed pane covers the side panel the tab has once zoomed out.
         let (spread, pane) = s.unzoomed_areas(t);
-        let Some(room) = crate::mux::beside::spare_of(spread, pane)
-            .filter(|r| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT)
-        else {
+        let holds =
+            |r: &Rect| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT;
+        let beside = crate::mux::beside::spare_of(spread, pane).filter(holds);
+        let tool = over.filter(|p| {
+            t.layout.contains(*p)
+                && self
+                    .panes
+                    .get(p)
+                    .is_some_and(|slot| slot.opts.contains_key(crate::diff::in_place::IN_PLACE))
+        });
+        if beside.is_none() && tool.is_none() {
             return Spare::Gone(NO_SIDE_PANEL);
-        };
+        }
         let covered = c.overlays.layers.iter().any(|l| l.overlay.covers_screen());
-        if s.current != tab || covered || t.zoomed {
+        if s.current != tab || covered || (t.zoomed && beside.is_some()) {
             return Spare::Hidden;
         }
-        Spare::At { room, pane }
+        match (beside, tool.and_then(|p| self.pane_rect(client, p))) {
+            (Some(room), _) => Spare::At { room, pane },
+            // No pane beside them to grey.
+            (None, Some(room)) if holds(&room) => Spare::At {
+                room,
+                pane: Rect::default(),
+            },
+            _ => Spare::Gone(NO_SIDE_PANEL),
+        }
     }
 
     /// Whether a client shows `switchboard look`'s pictures beside the
@@ -938,18 +960,18 @@ impl Server {
         let Some(c) = self.clients.get(&id) else {
             return;
         };
-        let tabs: Vec<TabId> = c
+        let tabs: Vec<(TabId, Option<PaneId>)> = c
             .overlays
             .layers
             .iter()
-            .filter_map(|l| pictures_of(l).map(|p| p.tab))
+            .filter_map(|l| pictures_of(l).map(|p| (p.tab, p.over)))
             .collect();
         if tabs.is_empty() {
             return;
         }
         let spares: Vec<(TabId, Spare)> = tabs
             .into_iter()
-            .map(|tab| (tab, self.look_spare(id, tab)))
+            .map(|(tab, over)| (tab, self.look_spare(id, tab, over)))
             .collect();
         let gone: Vec<TabId> = spares
             .iter()

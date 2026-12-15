@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::git::Read;
+use crate::runs::Runs;
 
 /// How much of the change the model reads: all of it up to `TOTAL_CHARS`,
 /// files that fit whole kept whole and the rest sharing what is left, each
@@ -1642,7 +1643,9 @@ fn provenance(story: &Story, read: &Read) -> String {
 /// path:line with its note and the test covering it; Also changed and
 /// Tests last, and what was left out. Under its title, when it was told
 /// and at which commit, and when the change was read (`read`).
-pub fn markdown(story: &Story, read: &Read) -> String {
+/// What the change does when it runs (`runs`) is a section after the case,
+/// left out when it ran with edits not committed.
+pub fn markdown(story: &Story, read: &Read, runs: Option<&Runs>) -> String {
     let mut out: Vec<String> = Vec::new();
     let para = |out: &mut Vec<String>, text: String| {
         out.push(text);
@@ -1730,6 +1733,9 @@ pub fn markdown(story: &Story, read: &Read) -> String {
     }
     if let Some(habits) = crate::habits::case_words(story) {
         para(&mut out, format!("**Habits:** {habits}"));
+    }
+    if let Some(runs) = runs.and_then(Runs::to_share) {
+        out.extend(runs.markdown(&read.commit));
     }
     let added = crate::schema::added(story.chapters.iter().map(|c| c.schema.as_slice()));
     for (i, chapter) in story.chapters.iter().enumerate() {

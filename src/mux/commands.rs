@@ -147,6 +147,7 @@ pub const NAMES: &[&str] = &[
     "prompt",
     "answer",
     "clear-draft",
+    "send-claude",
     "remind",
     "pin",
     "stop",
@@ -278,6 +279,10 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "clear-draft",
         "clear-draft [-t pane]: what is typed and unsent in the prompt box of the pane's Claude cleared; refused for a pane not running Claude",
+    ),
+    (
+        "send-claude",
+        "send-claude [-t tab] <text>: text sent to the tab's Claude, which gets the focus, and its place back from a view standing in it; a draft in its prompt is taken out first and typed back after; refused with why while it asks something, for a draft that can't be typed back whole and with no Claude in the tab",
     ),
     (
         "remind",
@@ -663,6 +668,13 @@ impl Server {
                         this.clear_draft(ctx, pane)
                     })
                 }),
+            "send-claude" => Args::parse(rest, "t").and_then(|a| {
+                let tab = self.tab_from(&a, caller)?;
+                match a.rest.join(" ").trim() {
+                    "" => Err("send-claude takes the text to send".into()),
+                    text => self.send_claude(tab, text),
+                }
+            }),
             "remind" => Args::parse(rest, "tsn").and_then(|a| {
                 let pane = self.pane_from(&a, caller)?;
                 let when = a.rest.join(" ");
