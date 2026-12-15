@@ -220,13 +220,16 @@ impl App {
                 }
                 if self.mode == Mode::Story {
                     let (item, section, cur, top, col) = spot.reader;
-                    // A story told again may have fewer chapters.
-                    self.go_to_section(section);
-                    self.reader.item = item;
-                    self.reader.cur = cur;
-                    self.reader.top = top;
-                    self.reader.col = col;
                     self.focus = spot.focus;
+                    // A story told again may have fewer chapters.
+                    let chapters = self.told_story().map_or(0, |s| s.chapters.len());
+                    self.go_to_section(section.min(chapters));
+                    if section <= chapters {
+                        self.reader.item = item;
+                        self.reader.cur = cur;
+                        self.reader.top = top;
+                        self.reader.col = col;
+                    }
                 }
             }
         }

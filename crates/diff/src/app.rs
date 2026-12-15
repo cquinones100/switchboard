@@ -12,7 +12,7 @@
 //! then saying what is read and each chapter as Haiku names it (`t` shows
 //! the answer itself); Esc shows the diff now. The story opens in the
 //! Story view (app/reading.rs, board 204): the case beside an outline of
-//! its chapters, then each chapter down one column, every hunk of the
+//! its chapters, each chapter read alone in one column, every hunk of the
 //! diff placed in one of them (place.rs). The plain Diff is the other view,
 //! the files in the kinds' order and Haiku's order of the code by its
 //! paths (order.rs), and the switcher at the top (switcher.rs), `{` and
@@ -1204,6 +1204,44 @@ impl App {
         self.relay();
     }
 
+    /// The same story placed again, the column still on the chapter it
+    /// shows: found by its kind, since Also changed and Could be cut come
+    /// and go before Tests; where nothing is left in it, Could be cut, else
+    /// the case. Whether the chapter is still there.
+    fn story_again(&mut self, told: Option<Story>) -> bool {
+        let chapter = |app: &Self, n: usize| Some(app.story.as_ref()?.chapter(n)?.kind);
+        let kind = chapter(self, self.section());
+        let left_out = |app: &Self, item: Option<&reading::Item>| match item {
+            Some(reading::Item::LeftOut(i)) => {
+                Some(app.story.as_ref()?.left_out.get(*i)?.path.clone())
+            }
+            _ => None,
+        };
+        let chosen = left_out(self, self.items().get(self.reader.item));
+        self.show_story(told);
+        let chapters = self.story.as_ref().map_or(0, |s| s.chapters.len());
+        let of_kind = |app: &Self, kind| (1..=chapters).find(|&n| chapter(app, n) == Some(kind));
+        let same = match kind {
+            None | Some(story::Kind::Told) => Some(self.section()),
+            Some(kind) => of_kind(self, kind),
+        };
+        match same {
+            Some(n) => self.reader.section = n,
+            None => self.go_to_section(of_kind(self, story::Kind::Cut).unwrap_or(0)),
+        }
+        self.follow();
+        // A generated file chosen stays chosen, wherever its entry now is.
+        let items = self.items();
+        if chosen.is_some()
+            && let Some(i) = items
+                .iter()
+                .position(|it| left_out(self, Some(it)) == chosen)
+        {
+            self.reader.item = i;
+        }
+        same.is_some()
+    }
+
     /// No story, and none coming: the Diff view as it was left before the
     /// Story view took its place. One still being told keeps the view.
     fn settle_mode(&mut self) -> bool {
@@ -1305,7 +1343,7 @@ impl App {
                 self.tells += 1;
             }
             let told = self.told.clone();
-            self.show_story(told);
+            self.story_again(told);
             // Haiku's order of the files listed now, when it was asked for
             // those listed before.
             if self.asked_order {
@@ -1732,16 +1770,14 @@ impl App {
     /// column's cursor, and a visual selection's other end, kept on the
     /// line each was on, the nearest with its words, as far from the top of
     /// the column's rows as it was, and the change a menu is open on kept.
-    /// Could be cut may come or go before Tests, so the chapter shown is
-    /// found by its kind; a line no longer in it, or a chapter left with
-    /// nothing, is followed into Could be cut.
+    /// The look moves hunks into Could be cut alone, so a line no longer in
+    /// the chapter shown is followed there.
     fn habits_found(&mut self, habits: crate::habits::Habits) {
         let Some(mut told) = self.told.clone() else {
             return;
         };
         told.habits = habits;
         let cols = self.column_cols();
-        let section = self.section();
         let (cur, from_top) = (
             self.reader.cur,
             self.reader.cur.saturating_sub(self.reader.top),
@@ -1755,16 +1791,9 @@ impl App {
         let was = text_at(self, cur);
         let anchor = self.reader.visual.map(|v| (v, text_at(self, v)));
         let target = self.reader.target.take();
-        let item = self.items().get(self.reader.item).copied();
-        let kind_of = |app: &Self, n: usize| Some(app.story.as_ref()?.chapter(n)?.kind);
-        let kind = kind_of(self, section);
-        self.show_story(Some(told));
+        let same = self.story_again(Some(told));
         self.reader.target = target;
-        let chapters = self.story.as_ref().map_or(0, |s| s.chapters.len());
-        let same = match kind {
-            None | Some(story::Kind::Told) => Some(section),
-            kind => (1..=chapters).find(|&n| kind_of(self, n) == kind),
-        };
+        let (stays, item) = (self.section(), self.reader.item);
         let find = |app: &mut Self, text: &str, near: usize| {
             app.column(cols)
                 .iter()
@@ -1773,13 +1802,12 @@ impl App {
                 .map(|(i, _)| i)
                 .min_by_key(|i| i.abs_diff(near))
         };
-        // The look moves hunks into Could be cut alone: a line gone from the
-        // chapter read, or the whole chapter, is there.
-        let cut = (1..=chapters).find(|&n| kind_of(self, n) == Some(story::Kind::Cut));
-        let stays = same.or(cut).unwrap_or(0);
-        self.go_to_section(stays);
         let mut at = was.as_deref().and_then(|w| find(self, w, cur));
-        let here = at.is_some() && same.is_some();
+        let here = at.is_some() && same;
+        let cut = self.story.as_ref().and_then(|s| {
+            (1..=s.chapters.len())
+                .find(|&n| s.chapter(n).is_some_and(|c| c.kind == story::Kind::Cut))
+        });
         if at.is_none()
             && let (Some(w), Some(n)) = (was.filter(|w| !w.trim().is_empty()), cut)
         {
@@ -1787,20 +1815,14 @@ impl App {
             at = find(self, &w, 0);
             if at.is_none() {
                 self.go_to_section(stays);
+                self.reader.item = item;
             }
         }
-        self.reader.cur = at.unwrap_or(if same.is_some() { cur } else { 0 });
+        self.reader.cur = at.unwrap_or(if same { cur } else { 0 });
         self.reader.top = self.reader.cur.saturating_sub(from_top);
         self.reader.visual = anchor
             .filter(|_| here)
             .and_then(|(v, text)| find(self, &text?, v));
-        self.follow();
-        // A generated file chosen stays chosen, its entry further down.
-        if let Some(left_out @ reading::Item::LeftOut(_)) = item
-            && let Some(i) = self.items().iter().position(|it| *it == left_out)
-        {
-            self.reader.item = i;
-        }
     }
 
     // ── The file shown ──────────────────────────────────────────────────────
@@ -7933,6 +7955,32 @@ mod tests {
         app.habits_found(one("src/fmt.rs#1"));
         assert_eq!(title(&app), "Could be cut");
         assert_eq!(app.reader.cur, 0);
+    }
+
+    #[test]
+    fn a_chapter_gone_on_a_refresh_leaves_the_outline_on_the_one_the_column_shows() {
+        // Also changed (5) empties as the change is read again: Tests is 5.
+        let mut app = story_app();
+        app.go_to_section(6);
+        let spot = app.reader.cur;
+        app.trail_jump();
+        let change = app.change.as_mut().unwrap();
+        let at = change.diff.find("diff --git a/src/fmt.rs").unwrap();
+        let end = change.diff[at + 1..]
+            .find("diff --git")
+            .map_or(change.diff.len(), |i| at + 1 + i);
+        change.diff.replace_range(at..end, "");
+        change.entries.retain(|e| e.path != "src/fmt.rs");
+        let told = app.told.clone();
+        assert!(app.story_again(told));
+        assert_eq!(app.section(), 5);
+        let item = item_index(&app, reading::Item::Chapter(5));
+        assert_eq!((app.reader.item, app.reader.cur), (item, spot));
+        assert!(app.column_text(0).contains("Tests"));
+        // Back to a chapter no longer there: the last there is.
+        app.go_to_section(1);
+        press(&mut app, "H");
+        assert_eq!((app.section(), app.reader.item), (5, item));
     }
 
     #[test]
