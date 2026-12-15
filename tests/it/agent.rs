@@ -1496,6 +1496,55 @@ fn a_tab_follows_the_directory_its_claude_works_in_and_never_a_removed_one() {
 }
 
 #[test]
+fn a_restart_keeps_the_directory_an_idle_claude_works_in_until_it_ends() {
+    let server = start(json!({}));
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    let (pane, _) = first_pane(&server);
+    let cwd_of = |list: &Value| pane_of(list, &pane)["cwd"].as_str().map(String::from);
+    let before = cwd_of(&server.list());
+
+    // A program of its own process group in front, standing in for Claude.
+    client.type_text("sh -c 'echo in-${0}front; read line; echo it-${0}ended' ''\r");
+    client.wait_text("in-front");
+    let moved = server.home.join("moved");
+    std::fs::create_dir_all(&moved).unwrap();
+    let moved = moved.canonicalize().unwrap();
+    hook(
+        &server,
+        &pane,
+        "Stop",
+        json!({"session_id": "s-1", "cwd": moved}),
+    );
+    let said = moved.to_string_lossy().into_owned();
+    wait_list(&server, "the reported directory", |l| {
+        cwd_of(l).as_deref() == Some(&said)
+    });
+
+    let upgrade = || {
+        let (code, out, err) = server.run(&["upgrade"]);
+        assert_eq!(code, 0, "{out}{err}\nserver log: {}", server.log());
+    };
+    upgrade();
+    let list = server.list();
+    assert_eq!(
+        cwd_of(&list).as_deref(),
+        Some(said.as_str()),
+        "kept with no hook since the restart"
+    );
+    assert_eq!(tabs(&list)[0]["path"], said, "the tab is named from it");
+
+    // Ended without a SessionEnd: the shell in front again is in its own.
+    client.type_text("\r");
+    client.wait_text("it-ended");
+    wait_list(&server, "the shell's own directory", |l| {
+        cwd_of(l) == before
+    });
+    upgrade();
+    assert_eq!(cwd_of(&server.list()), before);
+}
+
+#[test]
 fn a_session_ending_hands_the_tab_back_to_its_program_s_directory() {
     let server = start(json!({}));
     let mut client = server.attach(100, 30);

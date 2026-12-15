@@ -584,6 +584,18 @@ impl Agents {
         }
     }
 
+    /// Every pane's kept directory with the process group it was said in,
+    /// for handing them to a new build, which takes each up with `moved`.
+    pub fn said_dirs(&self) -> Vec<(PaneId, u32, PathBuf)> {
+        let mut all: Vec<(PaneId, u32, PathBuf)> = self
+            .dirs
+            .iter()
+            .map(|(p, (group, dir))| (*p, *group, dir.clone()))
+            .collect();
+        all.sort_by_key(|(p, ..)| *p);
+        all
+    }
+
     /// The panes that have a state, or a context an idle Claude's
     /// statusline gave: what a Claude ending without SessionEnd leaves.
     pub fn marked(&self) -> Vec<PaneId> {
