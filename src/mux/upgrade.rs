@@ -149,6 +149,11 @@ pub struct Handover {
     /// What each pane's Claude was doing.
     #[serde(default)]
     pub agents: Vec<(PaneId, PaneAgent)>,
+    /// The directory each pane's Claude last said it works in, with the
+    /// process group in front when it said so (`Agents::said_dirs`): an idle
+    /// Claude sends no hook that would say it again.
+    #[serde(default)]
+    pub agent_dirs: Vec<(PaneId, u32, PathBuf)>,
     /// The terminals attached.
     #[serde(default)]
     pub clients: Vec<HandedClient>,
@@ -1067,6 +1072,7 @@ pub(super) async fn hand_over(server: &mut Server, lp: &mut Loop<'_>) {
         client: client.map(|c| c.0),
         cell: server.terminal.cell,
         agents: server.agents.records(),
+        agent_dirs: server.agents.said_dirs(),
         next_pane: server.next_pane,
         next_tab: server.next_tab,
         images: Vec::new(),
@@ -1256,6 +1262,12 @@ pub fn adopt(server: &mut Server, mut handover: Handover) {
     server.next_pane = server.next_pane.max(handover.next_pane);
     server.next_tab = server.next_tab.max(handover.next_tab);
     server.terminal.asked_cell = handover.asked_cell;
+    // Before the layout, which names each tab from its pane's directory.
+    for (id, group, dir) in &handover.agent_dirs {
+        if server.panes.contains_key(id) {
+            server.agents.moved(*id, *group, dir);
+        }
+    }
     // The coordinator's pane is held out of the layout, which would give a
     // pane no tab holds a tab of its own, and put back as its (src/coordinator);
     // a build without the coordinator closes it.
@@ -1537,6 +1549,7 @@ mod tests {
             client: Some(2),
             cell: Some((9, 18)),
             agents: vec![(PaneId(4), PaneAgent::default())],
+            agent_dirs: vec![(PaneId(4), 1234, "/repo/wt".into())],
             clients: vec![HandedClient {
                 id: 2,
                 fd: 12,
@@ -1641,6 +1654,7 @@ mod tests {
             (7, Some(3), Some(11))
         );
         assert_eq!(read.cell, Some((9, 18)));
+        assert_eq!(read.agent_dirs, sample().agent_dirs);
         assert_eq!(read.images, sample().images);
         assert_eq!(read.asked_cell, Some((10, 20)));
         assert_eq!(read.given_links, sample().given_links, "the links timed");
@@ -1665,6 +1679,16 @@ mod tests {
         assert!(read.images.is_empty());
         assert_eq!(read.asked_cell, None);
         assert!(!read.awake_by_hand, "nothing held by hand");
+    }
+
+    #[test]
+    fn a_handover_from_before_claudes_directories_were_carried_reads_with_none() {
+        let mut json = serde_json::to_value(sample()).unwrap();
+        json.as_object_mut().unwrap().remove("agent_dirs");
+        let read: Handover = serde_json::from_value(json).unwrap();
+        assert!(read.agent_dirs.is_empty());
+        assert_eq!(read.agents, sample().agents, "the rest is taken up");
+        assert_eq!(read.panes, sample().panes);
     }
 
     #[test]
