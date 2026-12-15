@@ -1709,6 +1709,8 @@ pub enum After {
     SlackReplyAgain {
         reply: Box<crate::day::slack_reply::Reply>,
         text: String,
+        /// The people the text mentions.
+        mentions: Vec<crate::day::slack_reply::Mention>,
         why: String,
     },
     /// A Slack reply left as a draft in Slack: a box says where, and
@@ -1726,6 +1728,8 @@ pub enum After {
     SlackNoDraft {
         reply: Box<crate::day::slack_reply::Reply>,
         text: String,
+        /// The people the text mentions.
+        mentions: Vec<crate::day::slack_reply::Mention>,
         why: String,
         /// Slack already has an unsent draft there, which the box offers
         /// to go to.

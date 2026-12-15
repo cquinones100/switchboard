@@ -22,7 +22,10 @@
 //! that setting is about reads.
 //!
 //! People's names come from `users.info`, kept for the server's life, as
-//! the connector answers with them.
+//! the connector answers with them. The reply box's list of people for @
+//! (board 225) comes from `users.list`, read through the same token whatever
+//! `slack_token_reads` says, as a reply's post is, and kept a day in
+//! `slack-people.json` in the cache (`people`).
 
 use crate::settings::Key;
 use std::collections::HashMap;
@@ -1176,12 +1179,14 @@ pub enum Unposted {
 }
 
 /// Posts `text` as you where `reply` says (`chat.postMessage`, its
-/// conversation and, for a thread, its first message's ts), and gives the
-/// ts Slack gave it. Needs the `chat:write` scope.
+/// conversation and, for a thread, its first message's ts), each of
+/// `mentions` standing in it whole as Slack's mention of them, and gives
+/// the ts Slack gave it. Needs the `chat:write` scope.
 pub async fn post(
     client: &Client,
     reply: &super::slack_reply::Reply,
     text: &str,
+    mentions: &[super::slack_reply::Mention],
 ) -> Result<Option<String>, Unposted> {
     if text.trim().is_empty() {
         return Err(Unposted::Unknown(
@@ -1204,11 +1209,9 @@ pub async fn post(
             client.base
         )));
     }
-    // As typed: Slack reads &, < and > as its markup unless escaped.
-    let text = text
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    // As typed: Slack reads &, < and > as its markup unless escaped; a
+    // mention is that markup.
+    let text = super::slack_reply::slack_text(text, mentions, true);
     let mut params = json!({ "channel": reply.channel, "text": text });
     if let Some(thread) = &reply.thread {
         params["thread_ts"] = json!(thread);
@@ -1304,6 +1307,131 @@ pub async fn file(
         return Err(format!("Slack answered {} for {}", got.status, f.name));
     }
     Ok(got.bytes)
+}
+
+/// One of the workspace's people, as the reply box lists them for @ (board
+/// 225).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Person {
+    /// Their member ID.
+    pub id: String,
+    /// Their display name, else their real name, else their handle: what
+    /// the box inserts after the @.
+    pub name: String,
+    /// Their real name.
+    pub real: String,
+    /// Their handle.
+    pub handle: String,
+}
+
+/// How long the people read are kept before `users.list` is asked again.
+pub const PEOPLE_KEPT_MS: i64 = 24 * 60 * 60 * 1000;
+/// How many people a page of `users.list` holds, and how many pages are
+/// read at most.
+const PEOPLE_PAGE: u32 = 200;
+const PEOPLE_PAGES: usize = 100;
+
+/// Where the people read are kept, a day: `slack-people.json` in the cache.
+pub fn people_file() -> PathBuf {
+    crate::paths::cache_dir().join("slack-people.json")
+}
+
+/// The people kept in `file` for `team`, while they were read less than a
+/// day before `now`.
+pub fn people_kept(file: &Path, team: &str, now: i64) -> Option<Vec<Person>> {
+    let kept = util::read_json(file)?;
+    let at = kept.get("at").and_then(Value::as_i64)?;
+    let fresh = (at..at + PEOPLE_KEPT_MS).contains(&now);
+    if !fresh || kept.get("team").and_then(Value::as_str) != Some(team) {
+        return None;
+    }
+    serde_json::from_value(kept.get("people")?.clone()).ok()
+}
+
+/// The workspace's people, deactivated people and bots left out, by name:
+/// those kept in `file` for `team` while they are fresh (`people_kept`),
+/// else read page by page with `users.list` (the `users:read` scope) and
+/// kept there.
+pub async fn people(
+    client: &Client,
+    file: &Path,
+    team: &str,
+    now: i64,
+) -> Result<Vec<Person>, String> {
+    if let Some(kept) = people_kept(file, team, now) {
+        return Ok(kept);
+    }
+    // users.list allows about 20 pages a minute: a large workspace's read
+    // waits out Slack's Retry-After rather than failing partway.
+    let mut client = client.clone();
+    client.waits_out = 5;
+    let client = &client;
+    let mut people: Vec<Person> = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..PEOPLE_PAGES {
+        let mut params = json!({ "limit": PEOPLE_PAGE });
+        if !cursor.is_empty() {
+            params["cursor"] = json!(cursor);
+        }
+        let said = api(client, true, "users.list", &params, "Slack view: people").await?;
+        for m in said
+            .get("members")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let yes = |k: &str| m.get(k).and_then(Value::as_bool) == Some(true);
+            let text = |p: &str| {
+                m.pointer(p)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let id = text("/id");
+            if id.is_empty()
+                || id == "USLACKBOT"
+                || yes("deleted")
+                || yes("is_bot")
+                || yes("is_app_user")
+            {
+                continue;
+            }
+            let handle = text("/name");
+            let real = Some(text("/profile/real_name"))
+                .filter(|r| !r.is_empty())
+                .unwrap_or_else(|| text("/real_name"));
+            let name = [text("/profile/display_name"), real.clone(), handle.clone()]
+                .into_iter()
+                .find(|n| !n.is_empty())
+                .unwrap_or_else(|| id.clone());
+            if !people.iter().any(|p| p.id == id) {
+                people.push(Person {
+                    id,
+                    name,
+                    real,
+                    handle,
+                });
+            }
+        }
+        cursor = text_at(&said, "/response_metadata/next_cursor");
+        if cursor.is_empty() {
+            break;
+        }
+    }
+    people.sort_by_key(|p| p.name.to_lowercase());
+    let kept = json!({ "team": team, "at": now, "people": people });
+    let _ = util::write_atomic(file, util::json_compact(&kept));
+    Ok(people)
+}
+
+/// The string at `pointer` in `value`, or nothing.
+fn text_at(value: &Value, pointer: &str) -> String {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 #[cfg(test)]

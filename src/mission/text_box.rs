@@ -6,10 +6,15 @@
 //! the right. Tab moves through the text, the button, Cancel and easy
 //! mode's ×; Enter on the text, or Enter or Space on the button, sends;
 //! S-Enter and M-Enter are the field's new lines; Esc cancels; typing on a
-//! button types in the text. The Slack reply box and the multi-line ask
+//! button types in the text. Parts of the text may be drawn in a look of
+//! their own (`marks`, the reply box's mentions), and `screen_of` says
+//! where a part was drawn, for a list opened under it. The Slack reply box and the multi-line ask
 //! box (Shape a new ticket) draw with it, each keeping the lines it has
 //! around it. New, with no tmux-version file behind it.
 
+use std::ops::Range;
+
+use ratatui::style::Style;
 use ratatui::text::Span;
 
 use crate::mux::input::{Key, KeyCode, Mods, Mouse};
@@ -39,7 +44,12 @@ pub struct TextBox {
     send: String,
     form: Form<Part>,
     /// The box's lines that hold the field's rows.
-    field_lines: std::ops::Range<usize>,
+    field_lines: Range<usize>,
+    /// The columns the field's rows were last drawn in.
+    room: usize,
+    /// Parts of the text drawn in a look of their own (the Slack reply
+    /// box's mentions), by byte range, their style laid over the text's.
+    pub marks: Vec<(Range<usize>, Style)>,
 }
 
 impl TextBox {
@@ -52,6 +62,8 @@ impl TextBox {
             send: send.to_string(),
             form: Form::new(Part::Text, Part::Close),
             field_lines: 0..0,
+            room: 0,
+            marks: Vec::new(),
         }
     }
 
@@ -88,11 +100,20 @@ impl TextBox {
             on_panel(Tone::Accent),
             typing,
         );
+        self.room = room;
+        let starts: Vec<usize> = self
+            .field
+            .rows(room)
+            .iter()
+            .skip(self.field.top())
+            .map(|r| r.0)
+            .collect();
         let first = lines.len();
         for i in 0..shown {
             let mut spans = vec![Span::raw(" "), Span::styled(" ", on_panel(Tone::Text))];
             if let Some(row) = rows.get(i) {
-                spans.extend(row.iter().cloned());
+                let start = starts.get(i).copied().unwrap_or(0);
+                spans.extend(marked(row, start, &self.marks));
             }
             if self.field.is_empty() && i == 0 {
                 spans.push(Span::styled(
@@ -110,6 +131,21 @@ impl TextBox {
         }
         self.field_lines = first..lines.len();
         lines.push(BoxLine::blank());
+    }
+
+    /// Where byte `at` of the text was last drawn on the screen of
+    /// `drawn`, while its row is in sight.
+    pub fn screen_of(&self, at: usize, drawn: &Drawn) -> Option<(u16, u16)> {
+        let rows = self.field.rows(self.room);
+        let row = rows.iter().rposition(|&(start, _)| start <= at)?;
+        let line = self.field_lines.start + row.checked_sub(self.field.top())?;
+        if !self.field_lines.contains(&line) {
+            return None;
+        }
+        let (y, _) = drawn.rows.iter().find(|(_, i)| *i == line)?;
+        let start = rows[row].0;
+        let before = draw::width(&self.field.text()[start..at].replace('\t', " "));
+        Some((drawn.inner.x + 2 + before as u16, *y))
     }
 
     /// The buttons' row, added to `lines`: `note` faint at the left, then
@@ -238,9 +274,63 @@ impl TextBox {
         }
     }
 
+    /// Whether Tab's focus is on the text.
+    pub fn typing(&self) -> bool {
+        self.form.focus == Part::Text
+    }
+
     pub fn paste(&mut self, text: &str) -> Step {
         self.form.focus = Part::Text;
         self.field.paste(text);
         Step::Redraw
     }
+}
+
+/// A row's spans, the text from byte `start`, with each of `marks` laid
+/// over the part of it that falls in its range; what lies past the text
+/// (the cursor's `▏` at a row's end) is left as it is.
+fn marked(
+    row: &[Span<'static>],
+    start: usize,
+    marks: &[(Range<usize>, Style)],
+) -> Vec<Span<'static>> {
+    if marks.is_empty() {
+        return row.to_vec();
+    }
+    let mut out = Vec::new();
+    let mut at = start;
+    for span in row {
+        let text = span.content.as_ref();
+        if text == "▏" {
+            out.push(span.clone());
+            continue;
+        }
+        let end = at + text.len();
+        let mut cuts = vec![at, end];
+        for (range, _) in marks {
+            cuts.extend(
+                [range.start, range.end]
+                    .into_iter()
+                    .filter(|c| (at..end).contains(c)),
+            );
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        if cuts.iter().any(|c| !text.is_char_boundary(c - at)) {
+            out.push(span.clone());
+            at = end;
+            continue;
+        }
+        for pair in cuts.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            let piece = &text[from - at..to - at];
+            let style = marks
+                .iter()
+                .filter(|(r, _)| r.start <= from && to <= r.end)
+                .fold(span.style, |s, (_, m)| s.patch(*m));
+            out.push(Span::styled(piece.to_string(), style));
+        }
+        at = end;
+    }
+    out
 }
