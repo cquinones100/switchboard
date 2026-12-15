@@ -635,9 +635,8 @@ impl Views {
         Self::ticket_short_by(ctx, tab, false).is_some()
     }
 
-    /// The ticket `ticket_known` finds, as a tab names it short (`#12`,
-    /// `ENG-42`), from what the server holds alone; with `any`, one chosen
-    /// for the tab of a service turned off too, last, as the phone lists it.
+    /// The ticket `ticket_known` finds, named short (`#12`, `ENG-42`); with
+    /// `any`, else one chosen for the tab whose service is off (the phone's).
     pub(crate) fn ticket_short_by(ctx: &dyn Ctx, tab: TabId, any: bool) -> Option<String> {
         let t = ctx.tab(tab)?;
         let chosen = t.opts.get(TAB_TICKET).and_then(|v| Ticket::parse(v));
@@ -664,9 +663,8 @@ impl Views {
                     .map(|found| found.short())
             })
         };
-        in_branch()
-            .or_else(in_names)
-            .or_else(|| chosen.filter(|_| any).map(|c| c.short()))
+        let off = || chosen.filter(|_| any).map(|c| c.short());
+        in_branch().or_else(in_names).or_else(off)
     }
 
     /// M-i: the tab's ticket in Claude's place, or closed; with none
