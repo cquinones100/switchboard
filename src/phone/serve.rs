@@ -649,6 +649,7 @@ impl Phone {
                 let facts = Self::pr_facts(ctx, tab, &pr).cloned();
                 let url = facts.as_ref().map(|f| f.url.clone()).unwrap_or_default();
                 let body = ctx.pr_body_held(&url);
+                let facts_at = ctx.part::<crate::sources::Sources>().known_at;
                 // The PR as the PR view reads it: by its number when it
                 // isn't the branch's, as M-v opens it, else the branch's.
                 let doc = match ctx.tab_current_pr_elsewhere(tab) {
@@ -660,23 +661,40 @@ impl Phone {
                 Ok(Box::new(move || {
                     let file = doc.as_ref().and_then(tab_reads::Doc::file);
                     let read = doc.zip(file.clone()).map(|(d, f)| reader.read(d, &f));
-                    let copy = file.as_deref().and_then(util::read_json);
+                    // Its time before its words: one written between is newer.
+                    let copy_at = file.as_deref().and_then(tab_reads::read_at);
+                    let copy = file
+                        .as_deref()
+                        .and_then(util::read_json)
+                        .filter(|c| tab_views::is_of(c, pr.number));
+                    let newer_copy = facts_at.is_some_and(|facts| copy_at > Some(facts));
                     let mut view = tab_views::pr_json(
                         pr.number,
                         facts.as_ref(),
                         copy.as_ref(),
                         body.as_deref(),
+                        newer_copy,
                     );
                     view["again"] = read.unwrap_or(Value::Null);
+                    if facts.is_some() && (copy.is_none() || !newer_copy) {
+                        tab_reads::from_lookups(&mut view["again"], facts_at);
+                    }
                     Ok(view)
                 }))
             }
             tab_views::Kind::Ticket => {
-                // One of a service turned off too, so its view shows the
-                // copy last read and says it isn't read again.
+                // One of a service turned off only when it was chosen for the
+                // tab, as its row lists it (`ticket_short_any`), so its view
+                // shows the copy last read and says it isn't read again.
+                let chosen = || {
+                    let kept = ctx.tab(tab)?.opts.get(crate::views::TAB_TICKET)?;
+                    crate::tickets::Ticket::parse(kept)
+                };
                 let ticket = dir
                     .as_deref()
                     .and_then(|d| ctx.tab_ticket_at(tab, d))
+                    .filter(|t| t.source().is_on())
+                    .or_else(chosen)
                     .ok_or("This tab has no ticket.")?;
                 let held = ctx.ticket_held(&ticket.short()).cloned();
                 Ok(Box::new(move || {
@@ -684,9 +702,13 @@ impl Phone {
                     let read = reader.read(tab_reads::Doc::Ticket(ticket.clone()), &file);
                     // What the Tickets view holds of it or its view's last
                     // copy, whichever was updated last.
-                    let copy = tab_views::newer(held, util::read_json(&file));
+                    let last = util::read_json(&file);
+                    let copy = tab_views::newer(held, last.clone());
                     let mut view = tab_views::ticket_json(&ticket, copy.as_ref());
                     view["again"] = read;
+                    if copy != last {
+                        tab_reads::from_lookups(&mut view["again"], None);
+                    }
                     Ok(view)
                 }))
             }
@@ -731,6 +753,11 @@ impl Reader {
                     Ok(copy) => tab_reads::keep(&file, &copy),
                     Err(why) => Err(why),
                 };
+                // The lookups look again too, as they do when M-v opens, so
+                // the PR's row and the sidebar agree with what was read.
+                if read.is_ok() && !matches!(doc, tab_reads::Doc::Ticket(_)) {
+                    util::append_quietly(crate::paths::state_dir().join("github"), "\n");
+                }
                 shared
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

@@ -143,6 +143,8 @@ pub struct Sources {
     schedule: schedule::Schedule,
     /// What GitHub last said of each PR the tabs lead to.
     known: HashMap<PrKey, PrFacts>,
+    /// When it last said so, in milliseconds; `None` since the server started.
+    pub(crate) known_at: Option<i64>,
     /// The keys asked about at least once, so a tab's new PR is asked about
     /// at once rather than on the next round.
     asked: HashSet<PrKey>,

@@ -4857,6 +4857,11 @@ fn the_phone_reads_a_tabs_ticket_again_as_it_opens_and_on_read_it_again() {
     });
     assert_eq!(read(&["-a", "ticket"])["body"], "Edited in Linear, read 2.");
     assert_eq!(reads.load(Ordering::SeqCst), 2);
+
+    // Another of Linear's in the tab's name never stands in for the one
+    // chosen, which is the one its row lists.
+    server.ok(&["set", "-t", &pane, "@tab_name", "ENG-42 redraw"]);
+    assert_eq!(read(&["ticket"])["body"], "Edited in Linear, read 2.");
 }
 
 /// A tab's ticket view on the phone read again (assets/phone/app.js,

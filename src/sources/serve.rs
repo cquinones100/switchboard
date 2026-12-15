@@ -208,7 +208,9 @@ impl Server {
                 self.part_mut::<Sources>().schedule.done("merges");
                 match result {
                     Ok(found) => {
-                        self.part_mut::<Sources>().known.extend(found);
+                        let sources = self.part_mut::<Sources>();
+                        sources.known.extend(found);
+                        sources.known_at = Some(util::now_ms());
                         self.drop_finished_prs();
                         // Every PR a tab waits on, followed or not.
                         self.tab_waits_settle();

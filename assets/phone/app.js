@@ -3407,7 +3407,7 @@ function reloadTabView() {
 // or its service is off), and when it was last read.
 function staleLine(again) {
   if (!again || !again.failed) return null;
-  const when = again.read_at ? " Last read " + ago(again.read_at) + "." : " Never read.";
+  const when = again.read_at ? " Last read " + ago(again.read_at) + "." : again.held ? "" : " Never read.";
   return el("div", { class: "tv-stale" }, again.failed + when.replace(" now.", " just now."));
 }
 

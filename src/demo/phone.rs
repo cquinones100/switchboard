@@ -871,7 +871,7 @@ pub fn tab_view(pane: &str, kind: &str) -> Option<Value> {
     let pane: u32 = pane.parse().ok()?;
     let mut view = match kind {
         "pr" => made_up_pr(pane)
-            .map(|(f, copy)| tab_views::pr_json(f.number, Some(&f), Some(&copy), None)),
+            .map(|(f, copy)| tab_views::pr_json(f.number, Some(&f), Some(&copy), None, false)),
         "ticket" => made_up_ticket(pane).map(|(t, issue)| tab_views::ticket_json(&t, Some(&issue))),
         "note" => return made_up_note(pane).map(|(note, text)| tab_views::note_json(note, text)),
         _ => None,

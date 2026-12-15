@@ -82,6 +82,13 @@ pub fn keep(file: &Path, copy: &Value) -> Result<(), String> {
         .map_err(|e| format!("Couldn't keep it in {}: {e}", file.display()))
 }
 
+/// When a view's copy was last read: its file's time, in milliseconds.
+pub fn read_at(file: &Path) -> Option<i64> {
+    let at = std::fs::metadata(file).and_then(|m| m.modified()).ok()?;
+    let since = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_millis() as i64)
+}
+
 /// What the dim line says of a read that failed.
 pub const FAILED: &str = "Couldn't read it again.";
 
@@ -137,12 +144,18 @@ impl Reads {
     /// its copy was last read (its file's time, in milliseconds).
     pub fn json(&self, file: &Path, refused: Option<String>) -> Value {
         let r = self.by_file.get(file).cloned().unwrap_or_default();
-        let read_at = std::fs::metadata(file)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64);
-        json!({ "reading": r.running, "failed": refused.or(r.failed), "read_at": read_at })
+        json!({ "reading": r.running, "failed": refused.or(r.failed), "read_at": read_at(file) })
+    }
+}
+
+/// What a view says of its read (`Reads::json`) when what it shows is the
+/// lookups' rather than its file's copy: when they read it, where known, so
+/// the dim line never gives the age of a copy that isn't shown, nor says
+/// what is shown was never read.
+pub fn from_lookups(again: &mut Value, at: Option<i64>) {
+    if again.is_object() {
+        again["read_at"] = json!(at);
+        again["held"] = json!(true);
     }
 }
 
@@ -200,6 +213,12 @@ mod tests {
         let copy = json!({ "name": "Speed", "content": "Edited in Linear." });
         keep(&file, &copy).unwrap();
         assert_eq!(util::read_json(&file), Some(copy));
-        assert!(Reads::default().json(&file, None)["read_at"].is_u64());
+        let mut again = Reads::default().json(&file, None);
+        assert!(again["read_at"].is_u64());
+        from_lookups(&mut again, None);
+        assert_eq!(
+            (&again["read_at"], &again["held"]),
+            (&Value::Null, &json!(true))
+        );
     }
 }
