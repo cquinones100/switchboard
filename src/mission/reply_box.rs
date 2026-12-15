@@ -14,7 +14,7 @@
 //! that failed, saying why in the box for a send. Its last row says which
 //! of the two Send does.
 //!
-//! Mentions (board 224): `@` typed at the start of the text or after a
+//! Mentions (board 225): `@` typed at the start of the text or after a
 //! blank opens a list of the workspace's people under it, which the
 //! server reads with your own Slack sign-in (`slack_api::people`) as the
 //! box opens and hands it (`set_people`), filtered as you type by display

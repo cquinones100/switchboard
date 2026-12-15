@@ -33,7 +33,7 @@
 //! (`slack::mark_replied`), as a reply the look finds is; a draft marks
 //! nothing until the look finds it sent.
 //!
-//! A person picked from the reply box's list of people (@, board 224) is
+//! A person picked from the reply box's list of people (@, board 225) is
 //! typed as `@<display name>` and kept beside the text as a `Mention`, so
 //! it leaves as Slack's mention of them, `<@<member ID>>`, whichever way
 //! the reply leaves (`slack_text`): a name typed by hand stays text.
@@ -106,7 +106,7 @@ pub async fn token(state: &std::path::Path) -> Option<Result<Client, String>> {
     Some(super::slack_user::stored().await)
 }
 
-/// The workspace's people for the reply box's @ (board 224): those kept
+/// The workspace's people for the reply box's @ (board 225): those kept
 /// within the day, else read with your own token (`slack_api::people`).
 /// Asks the Keychain when they must be read, so never on the server's task.
 pub async fn people(

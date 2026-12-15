@@ -23,7 +23,7 @@
 //!
 //! People's names come from `users.info`, kept for the server's life, as
 //! the connector answers with them. The reply box's list of people for @
-//! (board 224) comes from `users.list`, read through the same token whatever
+//! (board 225) comes from `users.list`, read through the same token whatever
 //! `slack_token_reads` says, as a reply's post is, and kept a day in
 //! `slack-people.json` in the cache (`people`).
 
@@ -1310,7 +1310,7 @@ pub async fn file(
 }
 
 /// One of the workspace's people, as the reply box lists them for @ (board
-/// 224).
+/// 225).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Person {
     /// Their member ID.
