@@ -188,7 +188,9 @@ impl Sources {
     }
 
     /// When the lookups last answered for a PR, in milliseconds, by its
-    /// address; `None` when they haven't since the server started.
+    /// address; `None` when they haven't since the server started. The phone
+    /// alone asks.
+    #[cfg(any(feature = "phone", test))]
     pub(crate) fn pr_read_at(&self, url: &str) -> Option<i64> {
         self.known_at.get(url).copied()
     }
