@@ -34,6 +34,7 @@ use super::hunk_sides::side_by_side;
 use super::own::Choice;
 use super::reading::{Does, PROSE, Row, SIDE_BY_SIDE, counted, edge_of, pieces, with_colors};
 use super::{App, Msg};
+use crate::git::{Change, Why};
 use crate::host::host;
 use crate::runs::{self, Output, Pair, Run, Runs, Status, TITLE};
 use crate::story::HunkLine;
@@ -115,7 +116,13 @@ impl App {
             return;
         };
         let folder = runs::folder(&change.top, change.branch.as_deref());
-        let target = Some((folder, self.head_now().to_string(), change.left.clone()));
+        // Once HEAD moves, the merge base read with the change may not be
+        // the branch's any more, so nothing is said of it.
+        let base = match self.behind {
+            Some(_) => String::new(),
+            None => change.left.clone(),
+        };
+        let target = Some((folder, self.head_now().to_string(), base));
         *watch.target.lock().unwrap_or_else(|e| e.into_inner()) = target;
     }
 
@@ -133,9 +140,13 @@ impl App {
     }
 
     /// Whether the story on the screen has the chapter: one told, never the
-    /// page of what isn't committed yet, which nothing is run for.
+    /// page of what isn't committed yet, which nothing is run for, nor, in
+    /// the workspace, a diff against a base you named, since the runs are
+    /// against M-d's.
     fn tells_runs(&self) -> bool {
-        self.told.is_some() && self.change.as_ref().is_some_and(|c| !c.working())
+        let named = |c: &Change| self.opts.server && c.why == Why::Named;
+        let its_own = |c: &Change| !c.working() && !named(c);
+        self.told.is_some() && self.change.as_ref().is_some_and(its_own)
     }
 
     /// The runs the chapter shows.
@@ -340,7 +351,7 @@ impl App {
             let spans = vec![Span::styled(words, faint)];
             inside(rows, 1, Row::plain(RUNS, spans));
         }
-        if let Output::Differs { hunks, more } = &run.output {
+        if let Output::Differs { hunks, more, .. } = &run.output {
             for (k, hunk) in hunks.iter().enumerate() {
                 if k > 0 {
                     let apart = vec![Span::styled("⋯", faint)];
@@ -440,6 +451,7 @@ mod tests {
     fn in_workspace() -> App {
         let mut app = story_app();
         app.opts.server = true;
+        app.change.as_mut().unwrap().why = Why::Own;
         app.relay();
         app
     }
@@ -522,6 +534,15 @@ mod tests {
     fn the_diff_alone_has_no_such_option_and_says_nothing_of_it() {
         let mut app = story_app();
         assert!(!app.opts.server);
+        assert!(!labels(&mut app).contains(&SHOW.to_string()));
+        assert!(!column(&mut app).contains("When it runs"));
+    }
+
+    #[test]
+    fn a_diff_against_a_base_you_named_has_none_of_it() {
+        let (mut app, _folder) = with_runs("app-named", "R");
+        app.change.as_mut().unwrap().why = Why::Named;
+        app.relay();
         assert!(!labels(&mut app).contains(&SHOW.to_string()));
         assert!(!column(&mut app).contains("When it runs"));
     }

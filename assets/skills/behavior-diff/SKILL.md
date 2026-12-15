@@ -55,7 +55,7 @@ The branch's side is `<prefix>-1-after.txt` and the base's `<prefix>-1-before.tx
 
 Read both outputs before going on. One holding a secret (a token, a password, a connection string) is deleted at once and the command run another way or left out: the story's Markdown and `/switchboard:diff-artifact` carry these outputs.
 
-Once the last command has run, run `switchboard diff-story --behavior-dir '<worktree>'` again and read the `change.json` it writes, since the worktree may have changed while the commands ran. When `commit` isn't the one you kept, the branch moved on: run the commands again from step 1. `uncommitted` is `true` when either reading says so.
+Once the last command has run, run `switchboard diff-story --behavior-dir '<worktree>'` again and read the `change.json` it writes, since the worktree may have changed while the commands ran. When `commit` or `base` isn't the one you kept, or the folder printed is another, the branch moved on: run the commands again from step 1. `uncommitted` is `true` when either reading says so.
 
 ## 5. Name the runs
 

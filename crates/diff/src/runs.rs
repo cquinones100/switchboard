@@ -138,11 +138,13 @@ pub enum Output {
     Same(usize),
     /// The same as far as either side was read, so many lines.
     SameSoFar(usize),
-    /// Each part that changed with the lines around it, and how many more
-    /// lines there were than are kept here.
+    /// Each part that changed with the lines around it, how many more lines
+    /// there were than are kept here, and whether the outputs go on past
+    /// what was read of them.
     Differs {
         hunks: Vec<Vec<HunkLine>>,
         more: usize,
+        cut: bool,
     },
 }
 
@@ -251,11 +253,7 @@ fn read_run(dir: &Path, run: WrittenRun) -> Result<Run, String> {
     };
     let (before, before_cut) = lines(&run.before)?;
     let (after, after_cut) = lines(&run.after)?;
-    let output = match diffed(&before, &after) {
-        // The line saying a side was cut isn't one of its own.
-        Output::Same(n) if before_cut && after_cut => Output::SameSoFar(n - 1),
-        output => output,
-    };
+    let output = diffed(&before, &after, before_cut || after_cut);
     let image = |name: &Option<String>| match name {
         Some(name) => inside(dir, name).map(|file| file.is_file().then_some(file)),
         None => Ok(None),
@@ -300,7 +298,7 @@ fn inside(dir: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 /// An output's lines, cleaned (`clean`), up to the most that is read, and
-/// whether that cut it, which a last line then says.
+/// whether that cut it.
 fn read_lines(file: &Path) -> Result<(Vec<String>, bool), String> {
     use std::io::Read;
     let name = || file.file_name().unwrap_or_default().to_string_lossy();
@@ -309,11 +307,8 @@ fn read_lines(file: &Path) -> Result<(Vec<String>, bool), String> {
         .and_then(|f| f.take(MOST_BYTES as u64).read_to_end(&mut bytes))
         .map_err(|e| format!("{}: {e}", name()))?;
     let text = clean(&String::from_utf8_lossy(&bytes));
-    let mut lines: Vec<String> = text.lines().take(MOST_LINES).map(str::to_string).collect();
+    let lines = text.lines().take(MOST_LINES).map(str::to_string).collect();
     let cut = bytes.len() == MOST_BYTES || text.lines().nth(MOST_LINES).is_some();
-    if cut {
-        lines.push("… the rest of the output isn't shown".into());
-    }
     Ok((lines, cut))
 }
 
@@ -367,10 +362,11 @@ fn plain(text: &str) -> String {
     clean(text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Two outputs diffed by line.
-fn diffed(before: &[String], after: &[String]) -> Output {
+/// Two outputs diffed by line, `cut` where one goes on past what was read.
+fn diffed(before: &[String], after: &[String], cut: bool) -> Output {
     if before == after {
         return match before.len() {
+            n if cut => Output::SameSoFar(n),
             0 => Output::Silent,
             n => Output::Same(n),
         };
@@ -400,13 +396,13 @@ fn diffed(before: &[String], after: &[String]) -> Output {
             hunks.push(hunk);
         }
     }
-    Output::Differs { hunks, more }
+    Output::Differs { hunks, more, cut }
 }
 
 impl Runs {
-    /// These, for a change from `base`.
+    /// These, for a change from `base` ("" while it isn't known).
     pub fn against(mut self, base: &str) -> Runs {
-        self.base_now = (self.base != base).then(|| base.to_string());
+        self.base_now = (!base.is_empty() && self.base != base).then(|| base.to_string());
         self
     }
 
@@ -466,7 +462,7 @@ impl Runs {
                 run.output.words().unwrap_or_default()
             ));
             out.push(String::new());
-            if let Output::Differs { hunks, more } = &run.output {
+            if let Output::Differs { hunks, more, .. } = &run.output {
                 let lines: Vec<String> = hunks
                     .iter()
                     .enumerate()
@@ -504,7 +500,8 @@ impl Runs {
 }
 
 impl Output {
-    /// What is said in place of a diff, where there is none to draw.
+    /// What is said of it: in place of a diff, where there is none to draw,
+    /// or over one of only a part.
     pub fn words(&self) -> Option<String> {
         match self {
             Output::Silent => Some("It printed nothing on either side.".into()),
@@ -512,6 +509,9 @@ impl Output {
             Output::Same(n) => Some(format!("The same output on both sides, {n} lines.")),
             Output::SameSoFar(n) => Some(format!(
                 "The first {n} lines are the same on both sides; the rest isn't compared."
+            )),
+            Output::Differs { cut: true, .. } => Some(format!(
+                "The outputs are compared only in their first {MOST_LINES} lines or less."
             )),
             Output::Differs { .. } => None,
         }
@@ -539,7 +539,8 @@ fn fence_for(lines: &[String]) -> String {
 
 /// Makes the folder for the runs of the story under `key` ready, with what
 /// they are `of` in it, and takes out the branch's older ones, keeping the
-/// newest that has runs, which the chapter shows until these are there.
+/// newest that has runs, which the chapter shows until these are there, and
+/// any made ready within the day, whose runs may still be going.
 /// Files an earlier time left that the runs there don't name go once they
 /// are a day old, past any run still being made.
 pub fn prepare(folder: &Path, key: &str, of: &Of) -> std::io::Result<PathBuf> {
@@ -548,7 +549,8 @@ pub fn prepare(folder: &Path, key: &str, of: &Of) -> std::io::Result<PathBuf> {
     let shown = file_in(folder, &of.commit, &of.base)
         .and_then(|(file, _)| Some(file.parent()?.to_path_buf()));
     for old in std::fs::read_dir(folder)?.flatten().map(|d| d.path()) {
-        if old != dir && Some(&old) != shown.as_ref() {
+        let may_be_going = old.join(CHANGE).exists() && !a_day_old(&old.join(CHANGE));
+        if old != dir && Some(&old) != shown.as_ref() && !may_be_going {
             let _ = std::fs::remove_dir_all(old);
         }
     }
@@ -574,11 +576,7 @@ fn clear_left_over(dir: &Path) {
         named.extend(images.flat_map(|p| [p.before, p.after]).flatten());
     }
     for file in files.flatten() {
-        let a_day_old = file
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|at| at.elapsed().is_ok_and(|e| e.as_secs() > 24 * 60 * 60));
-        if a_day_old
+        if a_day_old(&file.path())
             && !named
                 .iter()
                 .any(|n| *n == *file.file_name().to_string_lossy())
@@ -586,6 +584,12 @@ fn clear_left_over(dir: &Path) {
             let _ = std::fs::remove_file(file.path());
         }
     }
+}
+
+fn a_day_old(file: &Path) -> bool {
+    std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|e| e.as_secs() > 24 * 60 * 60))
 }
 
 #[cfg(test)]
@@ -659,7 +663,12 @@ pub(crate) mod tests {
         );
         let run = &runs.runs[0];
         assert_eq!((run.before, run.after), (Status::Exit(1), Status::Exit(0)));
-        let Output::Differs { hunks, more: 0 } = &run.output else {
+        let Output::Differs {
+            hunks,
+            more: 0,
+            cut: false,
+        } = &run.output
+        else {
             panic!("{:?}", run.output);
         };
         let lines: Vec<(char, &str)> = hunks[0].iter().map(|(m, t, ..)| (*m, t.as_str())).collect();
@@ -730,12 +739,12 @@ pub(crate) mod tests {
     #[test]
     fn a_long_output_is_cut_and_the_rest_counted() {
         let after: Vec<String> = (0..MOST_SHOWN + 25).map(|i| i.to_string()).collect();
-        let Output::Differs { hunks, more } = diffed(&[], &after) else {
+        let Output::Differs { hunks, more, .. } = diffed(&[], &after, false) else {
             panic!();
         };
         assert_eq!((hunks[0].len(), more), (MOST_SHOWN, 25));
-        assert_eq!(diffed(&after, &after), Output::Same(MOST_SHOWN + 25));
-        assert_eq!(diffed(&[], &[]), Output::Silent);
+        assert_eq!(diffed(&after, &after, false), Output::Same(MOST_SHOWN + 25));
+        assert_eq!(diffed(&[], &[], false), Output::Silent);
     }
 
     #[test]
@@ -771,7 +780,9 @@ pub(crate) mod tests {
             base_worktree: "/cache/base".into(),
             prefix: "1".into(),
         };
+        let going = prepare(&folder.0, "going", &of).unwrap();
         let dir = prepare(&folder.0, "new", &of).unwrap();
+        assert!(going.is_dir(), "another base's runs may still be going");
         assert!(shown.is_file() && !folder.0.join("oldest").exists());
         let text = std::fs::read_to_string(dir.join(CHANGE)).unwrap();
         assert_eq!(serde_json::from_str::<Of>(&text).unwrap(), of);
@@ -831,5 +842,13 @@ pub(crate) mod tests {
             .runs
             .remove(0);
         assert_eq!(run.output, Output::SameSoFar(MOST_LINES));
+        // Nor does a diff of what was read stand for the whole.
+        std::fs::write(runs.with_file_name("1-after.txt"), format!("early\n{long}")).unwrap();
+        let run = read_at(&folder.0, "c", "1a2b3c4d5e")
+            .unwrap()
+            .unwrap()
+            .runs
+            .remove(0);
+        assert!(run.output.words().unwrap().contains("compared only"));
     }
 }
