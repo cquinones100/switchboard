@@ -892,6 +892,14 @@
     "CloseTabWorktreeUnchecked.dc.html": {
       "title": "223. The same question when nothing would be lost but GitHub couldn't be checked for a merged PR, said under the options",
       "page": "design"
+    },
+    "SlackReplyMention.dc.html": {
+      "title": "224. The reply box with @ typed after a space: the workspace's people listed under the cursor, filtered by display name, real name and handle, best match first, the chosen row lit; an earlier pick, @Ben, kept as one piece in the accent and sent as his member ID",
+      "page": "design"
+    },
+    "SlackReplyMention.dc.html": {
+      "title": "225. The reply box with @ typed after a space: the workspace's people listed under the cursor, filtered by display name, real name and handle, best match first, the chosen row lit; an earlier pick, @Ben, kept as one piece in the accent and sent as his member ID",
+      "page": "design"
     }
   }
 }
