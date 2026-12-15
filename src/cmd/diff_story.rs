@@ -27,7 +27,8 @@
 //! on its merge base and on the branch: it prints the folder the runs go in
 //! (the diff's runs.rs), made ready with a `change.json` naming the commits,
 //! and says on stderr what is wrong with runs already there that can't be
-//! read. It needs no story, only M-d's base, and refuses a worktree of
+//! read. It needs no story, only M-d's base, found again
+//! when none is kept for this commit, and refuses a worktree of
 //! someone else's PR, whose code runs only in `switchboard try --sealed`.
 //!
 //! The directory is the pane's as the workspace has it (`display cwd`, which
@@ -172,8 +173,11 @@ fn behavior_dir(dir: &Path) -> Result<PathBuf, String> {
     if crate::trust::is_untrusted(&facts.top) {
         return Err(UNTRUSTED.into());
     }
+    // Found as M-d finds it when the branch has a commit M-d hasn't read,
+    // as when runs out of date are run again.
     let base = git::cached_base(dir)
-        .ok_or("no base kept for this commit, so nothing to run it against: open M-d")?;
+        .or_else(|| git::fetch_base(dir).map(|b| b.base))
+        .ok_or("no base found to run this change against")?;
     let change = git::read_to_work_tree(&facts.top, &base).map_err(|e| e.to_string())?;
     let told = change.told_part();
     let of = runs::Of {
@@ -181,6 +185,7 @@ fn behavior_dir(dir: &Path) -> Result<PathBuf, String> {
         base: told.left.clone(),
         uncommitted: change.holds_uncommitted(),
         base_worktree: base_worktree(&facts.top),
+        prefix: crate::util::now_ms().to_string(),
     };
     let folder = runs::folder(&facts.top, git::branch_of(&facts.git_dir).as_deref());
     let (key, _) = story::key_of(told);

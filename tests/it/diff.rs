@@ -1706,7 +1706,7 @@ fn show_what_it_does_is_sent_to_the_tabs_claude_past_a_draft_and_its_runs_become
     choose_in_menu(&mut client, "Show what it does when it runs");
     // Claude back in its place with the focus, the command sent once and
     // the draft typed back, unsent.
-    client.wait_text("got /behavior-diff");
+    client.wait_text("got /behavior-diff /");
     client.wait_for("the draft typed back", |s| {
         s.iter()
             .any(|l| l.contains("❯") && l.contains("half a thought"))
@@ -1757,14 +1757,17 @@ fn the_runs_go_in_diff_story_unless_made_with_uncommitted_edits_and_never_run_un
         assert!(out.status.success(), "{out:?}");
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    // No base kept until the diff has read the branch.
-    let none = behavior_dir(&home, &work);
-    assert_eq!(none.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&none.stderr).contains("open M-d"));
+    // No base kept yet, as after a commit M-d hasn't read: it is found.
+    let (_, first) = runs_folder(&home, &work);
 
     run(&["diff", "--ahead"]);
     let (folder, change) = runs_folder(&home, &work);
     assert_eq!(change["uncommitted"], false);
+    assert_eq!(change["base"], first["base"]);
+    assert_ne!(
+        change["prefix"], first["prefix"],
+        "files of its own each time"
+    );
     let base = change["baseWorktree"].as_str().unwrap();
     assert!(base.contains("/.cache/switchboard/behavior-diff/work-") && base.ends_with("/base"));
     write_runs(&folder, &change);

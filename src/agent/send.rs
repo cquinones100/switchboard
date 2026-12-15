@@ -55,7 +55,8 @@ impl Server {
         if asking {
             return Err("Claude is asking you something: answer it first, then send this.".into());
         }
-        let draft = screen::draft_in(&shown, &slot.pane.typed_text(0));
+        let draft =
+            screen::draft_rows(&shown, &slot.pane.typed_text(0)).map(|rows| rows.join("\n"));
         let bracketed = slot.pane.modes().bracketed_paste;
         sending_past(&shown, draft.as_deref(), text, slot.pane.size(), bracketed)
     }
@@ -76,16 +77,16 @@ fn sending_past(
     let Some(draft) = draft else {
         return Ok(screen::into_prompt(screen, send));
     };
+    let back = unwrapped(draft, cols as usize);
     let holds_a_placeholder = PLACEHOLDERS.iter().any(|p| draft.contains(p));
     // A box this tall may scroll, the rest of the draft out of sight.
     let may_scroll = draft.lines().count() > (rows / 3) as usize;
-    if holds_a_placeholder || may_scroll || !bracketed {
+    let Some(back) = back.filter(|_| !holds_a_placeholder && !may_scroll && bracketed) else {
         return Err(
             "Claude's prompt holds a draft that can't be set aside whole: send it or clear it first."
                 .into(),
         );
-    }
-    let back = unwrapped(draft, cols as usize);
+    };
     Ok(screen::clearing(screen, draft)
         .into_iter()
         .chain([Press::Settle])
@@ -95,21 +96,31 @@ fn sending_past(
 }
 
 /// A draft read off a box `cols` wide with the lines the box wrapped joined
-/// again: one the next line's first word would not have fitted on.
-fn unwrapped(draft: &str, cols: usize) -> String {
+/// again: one the next line's first word would not have fitted on. None
+/// where the box may have broken inside a word (a long address or path) or
+/// carried a space over to the next line, which the screen doesn't tell.
+fn unwrapped(draft: &str, cols: usize) -> Option<String> {
     let room = cols.saturating_sub(BOX_MARGIN);
     let mut out = String::new();
-    let mut last = 0;
+    let mut before = "";
     for (i, line) in draft.lines().enumerate() {
         let first = line.split(' ').next().unwrap_or("");
+        let last = width(before);
+        let last_word = before.rsplit(' ').next().unwrap_or("");
+        let one_long_word =
+            !first.is_empty() && !last_word.is_empty() && width(last_word) + width(first) >= room;
+        let space_carried_over = line.starts_with(' ') && last + 1 >= room;
+        if i > 0 && (one_long_word || space_carried_over) {
+            return None;
+        }
         let wrapped = !first.is_empty() && last > 0 && last + 1 + width(first) > room;
         if i > 0 {
             out.push(if wrapped { ' ' } else { '\n' });
         }
         out.push_str(line);
-        last = width(line);
+        before = line;
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]
@@ -150,8 +161,16 @@ mod tests {
 
     #[test]
     fn lines_the_box_wrapped_are_joined_and_your_own_breaks_kept() {
-        assert_eq!(unwrapped("one two three\nfour", 20), "one two three four");
-        assert_eq!(unwrapped("one\ntwo", 20), "one\ntwo");
-        assert_eq!(unwrapped("one\n\ntwo", 20), "one\n\ntwo");
+        let joined = |draft: &str| unwrapped(draft, 20).unwrap();
+        assert_eq!(joined("one two three\nfour"), "one two three four");
+        assert_eq!(joined("one\ntwo"), "one\ntwo");
+        assert_eq!(joined("one\n\ntwo"), "one\n\ntwo");
+        assert_eq!(joined("def f():\n    return 1"), "def f():\n    return 1");
+    }
+
+    #[test]
+    fn a_word_the_box_broke_in_two_stops_it() {
+        assert_eq!(unwrapped("see example.com/a\n/long/path", 20), None);
+        assert_eq!(unwrapped("sixteen columns.\n carried", 20), None);
     }
 }

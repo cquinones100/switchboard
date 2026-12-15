@@ -198,7 +198,12 @@ impl App {
     /// "Show what it does when it runs": the skill sent to the tab's
     /// Claude, which takes the focus, and its place back from the diff.
     pub(super) fn run_it(&mut self) {
-        if let Err(why) = host().send_to_claude(COMMAND) {
+        // The checkout the diff shows, which another of the tab's PRs picked
+        // for M-d has apart from the tab's own.
+        let Some(top) = self.change.as_ref().map(|c| c.top.clone()) else {
+            return;
+        };
+        if let Err(why) = host().send_to_claude(&format!("{COMMAND} {}", top.display())) {
             self.say(why);
         }
     }

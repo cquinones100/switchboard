@@ -1,6 +1,7 @@
 ---
 name: behavior-diff
 description: Show what the tab's change does when it runs - pick one to three commands (a test, a command, a page or screen drawn to an image), run each on the branch and on its merge base, and put what both printed and drew into the "When it runs" chapter of M-d's Story view. M-d's menu sends it ("Show what it does when it runs"); use it too when the user asks to see a change's behavior before and after, its output on both sides, or what the branch does differently when it runs.
+argument-hint: "[directory of the change's checkout]"
 allowed-tools:
   - Bash(switchboard skill-path *)
   - Bash(switchboard diff-story)
@@ -16,16 +17,16 @@ Run the change on its merge base and on the branch, and write what each side did
 
 ## 1. Where it goes
 
-Run `switchboard diff-story --behavior-dir` in the tab (no directory: it reads the pane's, as `M-d` does). It prints the folder the runs go in, `<runs>` below. When it fails, say what it said and stop:
+The change is the one checked out in the directory given as the argument (`M-d`'s menu gives the one it shows), `<worktree>` below; with none, it is the tab's (`git rev-parse --show-toplevel`). Run `switchboard diff-story --behavior-dir '<worktree>'`. It prints the folder the runs go in, `<runs>` below. When it fails, say what it said and stop:
 
 - A worktree of someone else's PR, checked out untrusted, is refused: none of its code runs here. Say that `switchboard try --sealed` runs it sealed off, and never run any of it another way.
-- With no base kept, `M-d` hasn't read this commit yet: the user opens it and asks again.
+- With no base found there is nothing to compare with.
 
-Read `<runs>/change.json`: `commit` (HEAD), `base` (the merge base), `uncommitted` (whether the worktree holds edits not committed) and `baseWorktree`. Keep these values for step 5, however long the runs take.
+Read `<runs>/change.json`: `commit` (HEAD), `base` (the merge base), `uncommitted` (whether the worktree holds edits not committed), `baseWorktree` and `prefix`, which every file you write there starts with. Keep these values for step 5, however long the runs take.
 
 ## 2. Choose what to run
 
-Read the diff, the story (`switchboard diff-story`; none told is fine) with the example it names, and the repository's docs and scripts (its README, CLAUDE.md, package.json, Makefile) for how things are run there. Choose one to three commands whose result the change makes different, the plainest first:
+Read the diff, the story (`switchboard diff-story '<worktree>'`; none told is fine) with the example it names, and the repository's docs and scripts (its README, CLAUDE.md, package.json, Makefile) for how things are run there. Choose one to three commands whose result the change makes different, the plainest first:
 
 - a command of the project's whose output changes;
 - a test that covers the change, its output naming each case, when nothing else shows it;
@@ -37,22 +38,22 @@ Say each command and why, a line each, then go on without waiting: Claude Code a
 
 ## 3. The merge base's worktree
 
-The base side runs in `baseWorktree`, one worktree kept from one run to the next, so what is installed or built there is used again. Never run the base side by checking out another commit in the tab's own worktree, and never remove `baseWorktree`.
+The base side runs in `baseWorktree`, one worktree kept from one run to the next, so what is installed or built there is used again. Never run the base side by checking out another commit in `<worktree>`, and never remove `baseWorktree`.
 
-- Not there yet: `git worktree add --detach <baseWorktree> <base>`.
+- Not there yet: `git -C '<worktree>' worktree add --detach <baseWorktree> <base>`.
 - There: `git -C <baseWorktree> checkout --detach --force <base>`.
 
 Install what the commands need there, as the repository's docs say. Another tab of the same repository may move it: check that `git -C <baseWorktree> rev-parse HEAD` is `base` both before and after each base run, and when it isn't, check it out again and run that command again.
 
 ## 4. Run each on both sides
 
-Run command 1 in the tab's worktree and in `baseWorktree`, from the same folder of each, then command 2, and so on. Keep what it printed, stdout and stderr together, as it printed it, and its exit status:
+Run command 1 in `<worktree>` and in `baseWorktree`, from the same folder of each, then command 2, and so on. Keep what it printed, stdout and stderr together, as it printed it, and its exit status:
 
-`<command> > <runs>/1-after.txt 2>&1; echo "exit $?"`
+`<command> > <runs>/<prefix>-1-after.txt 2>&1; echo "exit $?"`
 
-The branch's side is `1-after.txt` and the base's `1-before.txt`. Save each image a command drew beside them, as a PNG or a JPEG named by its run and side (`2-board-before.png`, `2-board-after.png`). A command that fails on one side is a result: keep its output and status, and go on. One that doesn't end is stopped, its status `null`.
+The branch's side is `<prefix>-1-after.txt` and the base's `<prefix>-1-before.txt`. Save each image a command drew beside them, as a PNG or a JPEG named by its run and side (`<prefix>-2-board-before.png`, `<prefix>-2-board-after.png`). Never write over a file already there: the runs shown now name those until step 5 replaces them. A command that fails on one side is a result: keep its output and status, and go on. One that doesn't end is stopped, its status `null`.
 
-Read both outputs before going on. One holding a secret (a token, a password, a connection string) is run another way or left out, never written into the folder: the story's Markdown and `/switchboard:diff-artifact` carry these outputs.
+Read both outputs before going on. One holding a secret (a token, a password, a connection string) is deleted at once and the command run another way or left out: the story's Markdown and `/switchboard:diff-artifact` carry these outputs.
 
 ## 5. Name the runs
 
@@ -67,9 +68,9 @@ Write `<runs>/runs.json` last, whole, once every file it names is there, since `
     {
       "command": "bin/desk arrivals --event 42",
       "why": "Lists the guests at the desk, which the change adds.",
-      "before": { "status": 1, "text": "1-before.txt" },
-      "after": { "status": 0, "text": "1-after.txt" },
-      "images": [{ "name": "Desk screen", "before": "1-desk-before.png", "after": "1-desk-after.png" }]
+      "before": { "status": 1, "text": "<prefix>-1-before.txt" },
+      "after": { "status": 0, "text": "<prefix>-1-after.txt" },
+      "images": [{ "name": "Desk screen", "before": "<prefix>-1-desk-before.png", "after": "<prefix>-1-desk-after.png" }]
     }
   ]
 }
@@ -77,6 +78,6 @@ Write `<runs>/runs.json` last, whole, once every file it names is there, since `
 
 `uncommitted` is change.json's. `command` is the command alone, without the redirection or the worktree's path. Each file is named alone, with no folder. A side with no image is `null`, and a side that could not be run at all is `null` whole.
 
-Run `switchboard diff-story --behavior-dir` again: when it says `runs.json` can't be read and why, fix that. Take `commit`, `base` and `uncommitted` from what you kept in step 1, not from the `change.json` it writes again.
+Run `switchboard diff-story --behavior-dir '<worktree>'` again: when it says `runs.json` can't be read and why, fix that. Take `commit`, `base`, `uncommitted` and `prefix` from what you kept in step 1, not from the `change.json` it writes again.
 
 Then say, in a line per run, what the branch does differently, and that `M-d` shows it under "When it runs".

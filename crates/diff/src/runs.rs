@@ -5,7 +5,9 @@
 //!
 //! The skill writes each side's output and images into the folder
 //! `switchboard diff-story --behavior-dir` prints, then `runs.json`, last,
-//! so it is whole once it is there. The folder is named by the story's key
+//! so it is whole once it is there. Each time, its files get names of their
+//! own (`Of::prefix`), so running again writes over nothing the last
+//! `runs.json` names, which stays as it was until it is replaced. The folder is named by the story's key
 //! under one of the checkout's branch (`folder`): the key changes with each
 //! commit, and the chapter stays, out of date, until the commands run again.
 //!
@@ -48,6 +50,8 @@ pub struct Of {
     pub base: String,
     pub uncommitted: bool,
     pub base_worktree: PathBuf,
+    /// What this time's files are to be named after.
+    pub prefix: String,
 }
 
 /// `runs.json` as the skill writes it.
@@ -489,6 +493,8 @@ fn fence_for(lines: &[String]) -> String {
 /// Makes the folder for the runs of the story under `key` ready, with what
 /// they are `of` in it, and takes out the branch's older ones, keeping the
 /// newest that has runs, which the chapter shows until these are there.
+/// Files an earlier time left that the runs there don't name go once they
+/// are a day old, past any run still being made.
 pub fn prepare(folder: &Path, key: &str, of: &Of) -> std::io::Result<PathBuf> {
     let dir = folder.join(key);
     std::fs::create_dir_all(&dir)?;
@@ -499,9 +505,40 @@ pub fn prepare(folder: &Path, key: &str, of: &Of) -> std::io::Result<PathBuf> {
             let _ = std::fs::remove_dir_all(old);
         }
     }
+    clear_left_over(&dir);
     let text = serde_json::to_string_pretty(of).map_err(std::io::Error::other)?;
     util::write_atomic(dir.join(CHANGE), text + "\n")?;
     Ok(dir)
+}
+
+/// Takes out the files of `dir` its `runs.json` doesn't name, once a day
+/// old; none while it can't be read.
+fn clear_left_over(dir: &Path) {
+    let written = util::read_text(dir.join(FILE))
+        .and_then(|text| serde_json::from_str::<Written>(&text).ok());
+    let (Some(written), Ok(files)) = (written, std::fs::read_dir(dir)) else {
+        return;
+    };
+    let mut named: Vec<String> = vec![FILE.into(), CHANGE.into()];
+    for run in written.runs {
+        let sides = [run.before, run.after].into_iter().flatten();
+        named.extend(sides.filter_map(|s| s.text));
+        let images = run.images.into_iter();
+        named.extend(images.flat_map(|p| [p.before, p.after]).flatten());
+    }
+    for file in files.flatten() {
+        let a_day_old = file
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|e| e.as_secs() > 24 * 60 * 60));
+        if a_day_old
+            && !named
+                .iter()
+                .any(|n| *n == *file.file_name().to_string_lossy())
+        {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -668,10 +705,38 @@ pub(crate) mod tests {
             base: "base".into(),
             uncommitted: true,
             base_worktree: "/cache/base".into(),
+            prefix: "1".into(),
         };
         let dir = prepare(&folder.0, "new", &of).unwrap();
         assert!(shown.is_file() && !folder.0.join("oldest").exists());
         let text = std::fs::read_to_string(dir.join(CHANGE)).unwrap();
         assert_eq!(serde_json::from_str::<Of>(&text).unwrap(), of);
+    }
+
+    #[test]
+    fn only_old_files_the_runs_dont_name_are_cleared() {
+        let folder = Folder::new("left-over");
+        let runs = folder.write("k", "a");
+        let dir = runs.parent().unwrap();
+        let aged = |name: &str| {
+            let file = std::fs::File::options()
+                .append(true)
+                .create(true)
+                .open(dir.join(name))
+                .unwrap();
+            let two_days = std::time::Duration::from_secs(2 * 24 * 60 * 60);
+            file.set_modified(SystemTime::now() - two_days).unwrap();
+        };
+        aged("1-after.txt");
+        aged("stopped-1-after.txt");
+        std::fs::write(dir.join("being-made.txt"), "x").unwrap();
+        clear_left_over(dir);
+        assert!(dir.join("1-after.txt").exists() && dir.join("being-made.txt").exists());
+        assert!(!dir.join("stopped-1-after.txt").exists());
+        // While the runs can't be read, nothing goes.
+        aged("stopped-1-after.txt");
+        std::fs::write(&runs, "{").unwrap();
+        clear_left_over(dir);
+        assert!(dir.join("stopped-1-after.txt").exists());
     }
 }
