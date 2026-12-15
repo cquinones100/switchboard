@@ -1733,8 +1733,8 @@ impl App {
     /// line each was on, the nearest with its words, as far from the top of
     /// the column's rows as it was, and the change a menu is open on kept.
     /// Could be cut may come or go before Tests, so the chapter shown is
-    /// found by its kind; a line no longer in it (a hunk gone to Could be
-    /// cut) is followed into the chapter that has it.
+    /// found by its kind; a line no longer in it, or a chapter left with
+    /// nothing, is followed into Could be cut.
     fn habits_found(&mut self, habits: crate::habits::Habits) {
         let Some(mut told) = self.told.clone() else {
             return;
@@ -1773,19 +1773,26 @@ impl App {
                 .map(|(i, _)| i)
                 .min_by_key(|i| i.abs_diff(near))
         };
-        self.go_to_section(same.unwrap_or(0));
-        let here = was
-            .as_deref()
-            .filter(|_| same.is_some())
-            .and_then(|w| find(self, w, cur));
-        if let Some(at) = here {
-            self.reader.cur = at;
-        } else if !was.is_some_and(|w| !w.trim().is_empty() && self.open_line(|r| r.text() == w)) {
-            self.reader.cur = cur;
+        // The look moves hunks into Could be cut alone: a line gone from the
+        // chapter read, or the whole chapter, is there.
+        let cut = (1..=chapters).find(|&n| kind_of(self, n) == Some(story::Kind::Cut));
+        let stays = same.or(cut).unwrap_or(0);
+        self.go_to_section(stays);
+        let mut at = was.as_deref().and_then(|w| find(self, w, cur));
+        let here = at.is_some() && same.is_some();
+        if at.is_none()
+            && let (Some(w), Some(n)) = (was.filter(|w| !w.trim().is_empty()), cut)
+        {
+            self.go_to_section(n);
+            at = find(self, &w, 0);
+            if at.is_none() {
+                self.go_to_section(stays);
+            }
         }
+        self.reader.cur = at.unwrap_or(if same.is_some() { cur } else { 0 });
         self.reader.top = self.reader.cur.saturating_sub(from_top);
         self.reader.visual = anchor
-            .filter(|_| here.is_some())
+            .filter(|_| here)
             .and_then(|(v, text)| find(self, &text?, v));
         self.follow();
         // A generated file chosen stays chosen, its entry further down.
@@ -7904,6 +7911,28 @@ mod tests {
         app.habits_found(cut());
         assert_eq!(title(&app), "Could be cut");
         assert!(app.column_text(app.reader.cur).contains("pub fn topics"));
+        // As a line drawn the same in an earlier chapter is: src/page.rs's
+        // line 4 is a lone brace too.
+        let one = |id: &str| Habits {
+            cut: vec![Cut {
+                id: id.into(),
+                why: "Nothing calls it.".into(),
+            }],
+            ..cut()
+        };
+        let mut app = story_app();
+        let lines = chapter_lines(&mut app, 2);
+        app.reader.cur = line_with(&lines, "4 + }");
+        app.habits_found(one("src/count.rs#1"));
+        assert_eq!(title(&app), "Could be cut");
+        assert!(app.column_text(app.reader.cur).contains("4 + }"));
+        // Also changed with nothing left in it: what it held, not the case.
+        let mut app = story_app();
+        app.go_to_section(5);
+        assert_eq!(title(&app), "Also changed");
+        app.habits_found(one("src/fmt.rs#1"));
+        assert_eq!(title(&app), "Could be cut");
+        assert_eq!(app.reader.cur, 0);
     }
 
     #[test]
