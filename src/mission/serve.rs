@@ -55,7 +55,7 @@ use crate::sidebar::text::SPINNER_MS;
 use crate::tabs::TabNames;
 use crate::ui::kit::nav::{self, Move};
 use crate::ui::menu::{Filter, Filtered};
-use crate::ui::{Confirm, Menu, MenuOption, Outcome, PickItem, Picker, Theme};
+use crate::ui::{Confirm, Menu, MenuOption, Outcome, Theme};
 use crate::usage::ViewKind;
 use crate::{paths, settings, util};
 /// How long after a tab opens its shell is typed into: it has drawn its
@@ -1325,6 +1325,7 @@ impl Server {
                     self.mission_note(client, note);
                 }
             }
+            MissionEvent::TabSuggested(answered) => self.tab_suggested(*answered),
             MissionEvent::Worktrees(found, landings) => {
                 self.part_mut::<MissionState>().worktrees_busy = false;
                 if found != self.part::<MissionState>().worktrees
@@ -2555,6 +2556,7 @@ impl Server {
             home: paths::home(),
             habit: &habit,
             slack_reply: settings::is_on(settings::Key::SLACK_REPLY),
+            claude: util::which("claude").is_some(),
         };
 
         let among = mission_view::of(*view).and_then(|own| own.menu_among(self, shown));
@@ -2891,6 +2893,9 @@ impl Server {
         // in place, as `p` did, so the list keeps its order and its next is
         // played from the same row.
         let playing = matches!(c, Do::SlackPlay(_));
+        // Closing the box drops Claude's answer, so the message may go to no
+        // tab: it stays unseen, its notification until it is dismissed.
+        let asking = matches!(c, Do::AskTab(_));
         // The restart may yet refuse or fail its build, so the notification
         // that main is ahead stays until a build at or past main takes over.
         let restarting = matches!(c, Do::Restart);
@@ -2902,7 +2907,7 @@ impl Server {
             }
             _ => false,
         };
-        if let Some(item) = seen.filter(|_| !playing) {
+        if let Some(item) = seen.filter(|_| !playing && !asking) {
             for own in mission_view::all() {
                 own.acted(self, item);
             }
@@ -2912,7 +2917,7 @@ impl Server {
         }
         PickAfter {
             dismissed,
-            leaves_it: playing || restarting || kept_in_its_view,
+            leaves_it: playing || asking || restarting || kept_in_its_view,
         }
     }
 
@@ -3085,7 +3090,6 @@ impl Server {
     }
 
     pub(crate) fn mission_do(&mut self, client: ClientId, act: Do, label: &str) {
-        let sends_to_tab = matches!(act, Do::ToTab(_));
         match act {
             Do::GoTo(tab) => self.mission_go(client, tab),
             Do::GoToMatch { tab, pane, text } => self.mission_go_to_match(client, tab, pane, &text),
@@ -3394,68 +3398,9 @@ impl Server {
                     }
                 }
             }
-            Do::ToTab(h) | Do::PasteToTab(h) => {
-                self.mission_close(client);
-                // Only a tab's Claude takes it, never a shell, which would
-                // run its lines, someone else's words, as commands.
-                let items: Vec<PickItem> = self
-                    .sidebar_all_tabs()
-                    .iter()
-                    .filter(|t| t.claude_pane.is_some())
-                    .map(|t| {
-                        let label = match t.pr {
-                            Some(pr) => format!("#{pr} {}", t.name),
-                            None => t.name.clone(),
-                        };
-                        PickItem {
-                            text: format!("{}  {label}", t.index),
-                            tags: t.session.clone(),
-                            value: t.id.0.to_string(),
-                            ..PickItem::default()
-                        }
-                    })
-                    .collect();
-                if items.is_empty() {
-                    self.say(Some(client), "No tab runs Claude to send it to.");
-                    return;
-                }
-                // Choosing the tab is the confirmation, so the picker says
-                // what choosing one does.
-                let (title, says) = if sends_to_tab {
-                    ("Send to", "Sends it as written: choosing a tab sends it")
-                } else {
-                    ("Paste into", "Pastes it without sending, to add to first")
-                };
-                let picker = Picker::new(format!("{title}: {}…", h.name), items)
-                    .named("send-to-tab")
-                    .prompt("send to> ")
-                    .header(says);
-                self.hold_view_left(client);
-                self.pick(client, picker, move |server, client, picked| {
-                    let Some(tab) = picked.and_then(|p| p.value.parse().ok()).map(TabId) else {
-                        return;
-                    };
-                    let runs_claude = server
-                        .sidebar_all_tabs()
-                        .iter()
-                        .any(|t| t.id == tab && t.claude_pane.is_some());
-                    if !runs_claude {
-                        server.say(
-                            Some(client),
-                            "That tab's Claude has ended, so nothing was sent.",
-                        );
-                        return;
-                    }
-                    let handed = server.with(|p: &mut crate::extras::Extras, ctx| {
-                        p.paste_into_tab(ctx, client, tab, &h.text, sends_to_tab)
-                    });
-                    // The newest Slack message the tab got is the one its
-                    // open-slack-message opens.
-                    if handed && let Some(link) = &h.slack {
-                        server.set_tab_opt(tab, super::choices::TAB_SLACK, Some(link));
-                    }
-                });
-            }
+            Do::ToTab(h) => self.send_to_tab(client, *h, true, None),
+            Do::PasteToTab(h) => self.send_to_tab(client, *h, false, None),
+            Do::AskTab(h) => self.ask_for_tab(client, *h),
             Do::SlackReply(reply) => self.slack_reply_box(client, *reply, ""),
             // It changes your reminders in Slack, so it asks first.
             Do::SlackReminderDone { id, text } => {

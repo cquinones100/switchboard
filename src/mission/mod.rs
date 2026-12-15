@@ -54,6 +54,8 @@
 //! - `find_key`: the Find a key box the Keys view's `m` menu opens: a
 //!   key pressed comes up with what it does.
 //! - `render`: the screen, as lines, and where a click lands.
+//! - `hand_off`: the "Send to" picker an item is handed to a tab's Claude
+//!   from, and Claude asked which tab a Slack message belongs in.
 //! - `slack_board`: the Slack view as UX 2.0's board, a column of sections
 //!   as Slack's sidebar lists them, the chosen one's messages and the
 //!   chosen message's thread beside it.
@@ -94,6 +96,7 @@ pub mod ci_view;
 pub mod diagrams;
 pub mod find_key;
 pub mod grid;
+pub mod hand_off;
 pub mod history;
 pub mod inbox_view;
 pub mod keymap;
@@ -1784,6 +1787,8 @@ pub enum MissionEvent {
         tab: TabId,
         note: String,
     },
+    /// Claude's answer to which tab a Slack message belongs in.
+    TabSuggested(Box<hand_off::Answered>),
     /// The worktrees of the tabs' repositories, as git lists them, by
     /// repository, and how each repository lands, in words.
     Worktrees(HashMap<PathBuf, Vec<Worktree>>, HashMap<PathBuf, String>),
@@ -1878,6 +1883,9 @@ pub struct MissionState {
     /// Slack files shown so far, each launch numbered from it
     /// (`Mission::slack_launch`).
     pub(crate) slack_launches: u64,
+    /// How many times each client asked Claude which tab a message belongs
+    /// in (`hand_off`), so only its latest ask is answered.
+    pub(crate) tab_asks: HashMap<crate::mux::server::ClientId, u64>,
     /// Each tab's last turn in a sentence, as Haiku wrote it
     /// (`summary`).
     pub(crate) summaries: summary::Summaries,

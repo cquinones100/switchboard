@@ -972,6 +972,7 @@ pub(crate) mod tests {
             home: PathBuf::from("/home"),
             habit: &habit,
             slack_reply: false,
+            claude: false,
         };
         let item = m.snap.views[0].data.items[1].clone();
         let acts = |item: Item| -> Vec<Do> {

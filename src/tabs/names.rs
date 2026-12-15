@@ -329,6 +329,11 @@ impl Names {
         self.kept.get(dir)?.branch.as_deref()
     }
 
+    /// A ticket's title as last found, by `Ticket::arg`, asking for nothing.
+    pub fn title_known(&self, id: &str) -> Option<String> {
+        self.titles.get(id)?.value.clone()
+    }
+
     /// What the tab bar shows for `dir`, and the lookups to start for it.
     pub fn facts(&mut self, dir: &Path, now: Instant) -> (Facts, Vec<Ask>) {
         let switches = self.switches(now);

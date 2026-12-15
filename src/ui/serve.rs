@@ -147,6 +147,7 @@ pub enum Handed {
 /// beside a pane and the restart's steps.
 const NEVER_COMES: &[&str] = &[
     "message",
+    crate::mission::hand_off::ASKING,
     "tip",
     "peek",
     "mission",
@@ -1199,6 +1200,18 @@ impl Server {
 
     /// `say`, up for this many seconds.
     pub fn say_for(&mut self, client: Option<ClientId>, text: &str, seconds: u64) {
+        self.say_as(client, text, seconds, "message");
+    }
+
+    /// `say_for` in a box of a kind of its own, which only one of that kind
+    /// takes the place of: another message shows over it and leaves it up.
+    pub fn say_as(
+        &mut self,
+        client: Option<ClientId>,
+        text: &str,
+        seconds: u64,
+        kind: &'static str,
+    ) {
         if text.trim().is_empty() {
             return;
         }
@@ -1209,8 +1222,8 @@ impl Server {
             return;
         };
         // One message at a time: a new one takes the place of one still up.
-        self.close_overlays(id, "message");
-        self.open(id, Box::new(Message::new(text, seconds)), None);
+        self.close_overlays(id, kind);
+        self.open(id, Box::new(Message::new(text, seconds).named(kind)), None);
     }
 
     /// `say` with a list under the text (the commits a restart brought

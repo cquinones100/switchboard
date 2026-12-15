@@ -32,6 +32,7 @@ pub struct ListRow {
 }
 
 pub struct Message {
+    kind: &'static str,
     text: String,
     list: Vec<ListRow>,
     /// The first of the box's rows shown, while it is taller than the screen.
@@ -49,6 +50,7 @@ pub struct Message {
 impl Message {
     pub fn new(text: &str, seconds: u64) -> Message {
         Message {
+            kind: "message",
             text: text.trim_end().to_string(),
             list: Vec::new(),
             top: 0,
@@ -58,6 +60,12 @@ impl Message {
             close_lit: false,
             drawn: None,
         }
+    }
+
+    /// The kind of overlay it is, for one that other messages leave up.
+    pub fn named(mut self, kind: &'static str) -> Message {
+        self.kind = kind;
+        self
     }
 
     /// A message with `list` under its text, up until a key closes it.
@@ -140,7 +148,7 @@ impl Overlay for Message {
     }
 
     fn kind(&self) -> &'static str {
-        "message"
+        self.kind
     }
 
     fn stands_out(&self) -> Option<ratatui::layout::Rect> {

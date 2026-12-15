@@ -268,7 +268,7 @@
     "key": "turn_summaries",
     "category": "Mission control: Tabs",
     "label": "Summaries of each turn",
-    "description": "Each card says what its tab's last turn did, in a sentence Haiku writes as the turn ends from the turn's prompt and last reply, which this sends to Claude; off, as it is by default, nothing is sent and a card shows the reply's first line",
+    "description": "Each card says what its tab's last turn did, in a sentence Haiku writes as the turn ends from the turn's prompt and last reply, which this sends to Claude, and the sentences kept go with a Slack message when you pick \"Ask Claude where to send this\"; off, as it is by default, neither is sent and a card shows the reply's first line",
     "default": false
   },
   {

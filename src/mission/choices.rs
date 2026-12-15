@@ -129,6 +129,9 @@ pub enum Do {
     /// The same pasted without Enter, to add to before sending: "Paste it
     /// into a tab".
     PasteToTab(Box<Handoff>),
+    /// Claude asked which tab a Slack message belongs in, then the tab
+    /// picked as `ToTab`'s is, Claude's first (src/mission/hand_off.rs).
+    AskTab(Box<Handoff>),
     /// A new tab whose Claude is told what an item is about.
     TabFor(Box<Handoff>),
     /// Slack messages dismissed until their threads get more, and Slack
@@ -258,7 +261,8 @@ pub use crate::work::tab::Work;
 /// tab's name, for a failing default branch, a directory in its
 /// repository, whose main clone the new tab opens in without asking (the
 /// others ask for one as M-t does), and for a Slack message its link, kept
-/// on the tab it is handed to as `TAB_SLACK`.
+/// on the tab it is handed to as `TAB_SLACK`, and the message as Claude is
+/// asked about it (`Do::AskTab`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Handoff {
     pub name: String,
@@ -266,6 +270,7 @@ pub struct Handoff {
     pub prompt: String,
     pub dir: Option<PathBuf>,
     pub slack: Option<String>,
+    pub message: Option<super::hand_off::Message>,
 }
 
 /// The tab option holding the link of the Slack message handed to the tab
@@ -319,6 +324,7 @@ pub(crate) fn handoff(source: &str, item: &Item) -> Option<Handoff> {
         text,
         dir: None,
         slack: None,
+        message: None,
     };
     let handoff = match source {
         "habits" | "behind" => return None,
@@ -335,6 +341,7 @@ pub(crate) fn handoff(source: &str, item: &Item) -> Option<Handoff> {
                 ),
                 dir: None,
                 slack: Some(link).filter(|l| !l.is_empty()),
+                message: Some(super::hand_off::Message::of(item, &who)),
             }
         }
         "inbox" => {
@@ -373,6 +380,7 @@ pub(crate) fn handoff(source: &str, item: &Item) -> Option<Handoff> {
                 text: words,
                 dir: None,
                 slack: None,
+                message: None,
             }
         }
         _ => {
@@ -401,8 +409,10 @@ fn free_key(out: &[Choice], keys: &[char]) -> char {
 }
 
 /// "Open a tab for it", "Send it to a tab" and "Paste it into a tab",
-/// added to an item's menu, each where the menu hasn't it yet.
-pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>) {
+/// added to an item's menu, each where the menu hasn't it yet, and for a
+/// Slack message, where Claude can be asked, "Ask Claude where to send
+/// this".
+pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>, ctx: &Ctx<'_>) {
     let Some(h) = handoff else {
         return;
     };
@@ -430,8 +440,16 @@ pub(crate) fn add_hand_offs(out: &mut Vec<Choice>, handoff: Option<Handoff>) {
     out.push(choice(
         key,
         "Paste it into a tab",
-        Do::PasteToTab(Box::new(h)),
+        Do::PasteToTab(Box::new(h.clone())),
     ));
+    if ctx.claude && h.message.is_some() {
+        let key = free_key(out, &['w', 'W', 'a', 'A']);
+        out.push(choice(
+            key,
+            "Ask Claude where to send this",
+            Do::AskTab(Box::new(h)),
+        ));
+    }
 }
 
 /// The yes/no question mission control asks before an option that changes
@@ -628,6 +646,9 @@ pub struct Ctx<'a> {
     pub habit: &'a dyn Fn(&str) -> Vec<habits::Choice>,
     /// The `slack_reply` setting: a Slack message's menu offers replies.
     pub slack_reply: bool,
+    /// `claude` is on the PATH: a Slack message's menu offers asking it
+    /// which tab the message belongs in.
+    pub claude: bool,
 }
 
 /// Whether a tab's name has a ticket (or a pattern), and not one whose
@@ -843,7 +864,7 @@ pub fn notice_choices(item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice>
     };
     // Every kind whose view's menu hands it to no tab, as its view lists it.
     let listed = notices::as_its_view_has_it(&source, &own);
-    add_hand_offs(&mut out, handoff(&source, &listed));
+    add_hand_offs(&mut out, handoff(&source, &listed), ctx);
     let has_its_views_dismissing = out.iter().any(|c| puts_away(&c.act));
     if !has_its_views_dismissing {
         out.push(choice(
@@ -930,6 +951,7 @@ pub fn led_to_words(
         // be canceled.
         Do::TabFor(_) => "you asked for a tab for it".into(),
         Do::ToTab(_) | Do::PasteToTab(_) => "you chose a tab to send it to".into(),
+        Do::AskTab(_) => "you asked Claude which tab to send it to".into(),
         // Asked for: Send asks again, and may be told no.
         Do::SlackReply(_) => "you chose to reply".into(),
         // Said once Linear answers (`After::DropInbox`).
@@ -1031,6 +1053,7 @@ mod tests {
             home: "/home/me".into(),
             habit: &|_| Vec::new(),
             slack_reply: false,
+            claude: false,
         }
     }
 
@@ -1735,6 +1758,7 @@ mod tests {
             home: "/h".into(),
             habit: &habit,
             slack_reply: false,
+            claude: false,
         };
         let suggestion = Item::new("habits\tkey:M-d", "Press M-d");
         let choices = notice_choices(&suggestion, &[], &c);
@@ -1796,6 +1820,23 @@ mod tests {
                 view: crate::day::slack_view::ID,
                 id: "D1:1.5".into()
             }
+        );
+        // Where claude is on the PATH, it can be asked which tab, after the
+        // options that list them; only about a Slack message.
+        let asks = Ctx {
+            claude: true,
+            home: c.home.clone(),
+            ..c
+        };
+        let asked = notice_choices(&message, &[], &asks);
+        let at = |label: &str| asked.iter().position(|c| c.label == label);
+        let ask = at("Ask Claude where to send this").expect("offered");
+        assert_eq!(Some(ask - 1), at("Paste it into a tab"));
+        assert!(matches!(asked[ask].act, Do::AskTab(_)));
+        assert!(
+            !notice_choices(&meeting, &[], &asks)
+                .iter()
+                .any(|c| matches!(c.act, Do::AskTab(_)))
         );
         let mut own = message.clone();
         own.id = "D1:1.5".into();

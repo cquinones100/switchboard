@@ -255,7 +255,7 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         .palette(
             OPEN_SLACK_MESSAGE,
             "Open the tab's Slack message in the browser",
-            "The message is the one last handed to the tab from mission control (Open a tab for it, Send it to a tab or Paste it into a tab), or set with switchboard set @tab_slack <link>, kept through a restart. It opens in the Chrome profile browser.json gives slack.com. With none, a box says so.",
+            "The message is the one last handed to the tab from mission control (Open a tab for it, Send it to a tab, Paste it into a tab or Ask Claude where to send this), or set with switchboard set @tab_slack <link>, kept through a restart. It opens in the Chrome profile browser.json gives slack.com. With none, a box says so.",
             &["slack", "links", "browser"],
             None,
         )

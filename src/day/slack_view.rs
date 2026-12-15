@@ -441,7 +441,7 @@ impl MissionView for SlackView {
             if let Some(h) = thread.clone() {
                 out.push(choice('t', "Open a tab for it", Do::TabFor(Box::new(h))));
             }
-            add_hand_offs(&mut out, thread);
+            add_hand_offs(&mut out, thread, ctx);
             out.push(choice('y', "Copy its link", Do::Copy(url.clone())));
         }
         if item.data.get("message").is_some() {
