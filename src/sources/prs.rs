@@ -106,9 +106,12 @@ fn bucket(state: &str) -> usize {
 /// A PR's checks counted by outcome, or `None` when it has no checks.
 pub fn checks_of(pr: &Value) -> Option<Checks> {
     let contexts = pr.pointer("/commits/nodes/0/commit/statusCheckRollup/contexts")?;
-    if contexts.is_null() {
-        return None;
-    }
+    (!contexts.is_null()).then(|| counted(contexts))
+}
+
+/// A rollup's `contexts` counted by outcome from GitHub's totals, which
+/// count every check however many it lists.
+pub fn counted(contexts: &Value) -> Checks {
     let mut counts = [0u32; 3];
     for list in ["checkRunCountsByState", "statusContextCountsByState"] {
         for entry in contexts
@@ -122,11 +125,11 @@ pub fn checks_of(pr: &Value) -> Option<Checks> {
             counts[bucket(state)] += count as u32;
         }
     }
-    Some(Checks {
+    Checks {
         pass: counts[0],
         fail: counts[1],
         pending: counts[2],
-    })
+    }
 }
 
 // A string field of a PR, empty when missing.

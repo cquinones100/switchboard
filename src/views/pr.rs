@@ -130,7 +130,7 @@ pub fn checks_listed(pr: &Value) -> Vec<(Mark, String)> {
 }
 
 /// The PR's checks, the first hundred by name with every check counted.
-fn rollup(pr: &Value) -> &Value {
+pub fn rollup(pr: &Value) -> &Value {
     pr.pointer(ROLLUP).unwrap_or(&Value::Null)
 }
 

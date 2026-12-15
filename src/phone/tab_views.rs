@@ -117,6 +117,12 @@ fn read_pr(facts: Option<&PrFacts>, copy: Option<&Value>) -> PrRead {
         .map(crate::views::pr::checks_listed)
         .unwrap_or_default();
     let count = |m: Mark| listed.iter().filter(|(k, _)| *k == m).count() as u64;
+    // GitHub's totals, counted as the lookups count theirs, since a copy
+    // lists only the first hundred checks of a PR with more.
+    let totals = copy
+        .map(|c| crate::sources::prs::counted(crate::views::pr::rollup(c)))
+        .map(|c| (c.pass.into(), c.fail.into(), c.pending.into()))
+        .filter(|t| *t != (0, 0, 0));
     PrRead {
         title: text("title"),
         url: text("url"),
@@ -130,12 +136,14 @@ fn read_pr(facts: Option<&PrFacts>, copy: Option<&Value>) -> PrRead {
             .and_then(|c| c.get("mergeQueueEntry"))
             .is_some_and(Value::is_object),
         review: Some(text("reviewDecision")).filter(|r| !r.is_empty()),
-        checks: (!listed.is_empty()).then(|| {
-            (
-                count(Mark::Passed),
-                count(Mark::Failed),
-                count(Mark::Pending),
-            )
+        checks: totals.or_else(|| {
+            (!listed.is_empty()).then(|| {
+                (
+                    count(Mark::Passed),
+                    count(Mark::Failed),
+                    count(Mark::Pending),
+                )
+            })
         }),
     }
 }
@@ -489,6 +497,23 @@ mod tests {
         let v = pr_json(41, Some(&facts()), Some(&copy), None, false);
         assert_eq!(v["title"], "Time the redraw");
         assert_eq!(v["chips"][0]["text"], "open");
+    }
+
+    #[test]
+    fn a_pr_with_more_checks_than_its_copy_lists_counts_them_all() {
+        let copy = json!({
+            "number": 41, "title": "Time every redraw", "state": "OPEN",
+            "last": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": {
+                "checkRunCountsByState": [
+                    { "state": "SUCCESS", "count": 149 }, { "state": "CANCELLED", "count": 1 },
+                ],
+                "statusContextCountsByState": [],
+                "nodes": vec![check("Formatting", "SUCCESS"); 100],
+            } } } }] },
+        });
+        let v = pr_json(41, Some(&facts()), Some(&copy), None, true);
+        assert_eq!(v["checks"]["said"], "1 of 150 failing");
+        assert_eq!(v["checks"]["rows"], json!([]), "not listed as if whole");
     }
 
     #[test]
