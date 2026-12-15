@@ -21,7 +21,7 @@ const KEPT: usize = 100;
 pub(super) struct Spot {
     mode: Mode,
     files: Place_,
-    reader: (usize, usize, usize, usize),
+    reader: (usize, usize, usize, usize, usize),
     focus: Focus,
 }
 
@@ -46,6 +46,7 @@ impl App {
             files: self.place(),
             reader: (
                 self.reader.item,
+                self.reader.section,
                 self.reader.cur,
                 self.reader.top,
                 self.reader.col,
@@ -218,7 +219,9 @@ impl App {
                     self.open_story_view();
                 }
                 if self.mode == Mode::Story {
-                    let (item, cur, top, col) = spot.reader;
+                    let (item, section, cur, top, col) = spot.reader;
+                    // A story told again may have fewer chapters.
+                    self.go_to_section(section);
                     self.reader.item = item;
                     self.reader.cur = cur;
                     self.reader.top = top;

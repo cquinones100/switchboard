@@ -455,25 +455,22 @@ impl App {
         self.keep_cursor();
     }
 
-    /// The column's cursor on the line of a change that shows `spot`;
-    /// whether one does.
+    /// The column's cursor on the line of a change that shows `spot`, in
+    /// the chapter holding it; whether one does.
     fn story_line_to(&mut self, spot: &Spot) -> bool {
         let line = Some(spot.line + 1);
-        let cols = self.column_cols();
-        let at = self.column(cols).iter().position(|r| {
+        let found = self.open_line(|r| {
             matches!(&r.does, Does::Change { path, new, old, .. }
                 if *path == spot.path && if spot.new_side { *new == line } else { new.is_none() && *old == line })
         });
-        let Some(at) = at else {
+        if !found {
             return false;
-        };
+        }
         self.focus = Focus::New;
-        self.reader.cur = at;
-        let text = self.column_text(at);
+        let text = self.column_text(self.reader.cur);
         let name_col = name_at(&spot.text, spot.col)
             .and_then(|(name, _)| words_in(&text, &name).first().copied());
         self.reader.col = name_col.map_or(0, |b| width(&text[..b]));
-        self.follow_column();
         true
     }
 }
@@ -490,5 +487,31 @@ mod tests {
             words_in("limit(limits, a_limit, limit)", "limit"),
             vec![0, 23]
         );
+    }
+
+    #[test]
+    fn a_jump_opens_the_chapter_holding_its_target_at_its_line() {
+        use crate::app::tests::{press, screen, story_app};
+        let mut app = story_app();
+        app.resize(120, 12);
+        app.go_to_section(2);
+        app.focus = Focus::New;
+        // As gd and a pick from gr go, to store_outline where it is defined.
+        app.jump_to_spot(&Spot {
+            key: String::new(),
+            path: "src/store.rs".into(),
+            new_side: true,
+            line: 0,
+            col: 7,
+            text: "pub fn store_outline(zip: &str) {".into(),
+            from_end: None,
+        });
+        assert_eq!(app.section(), 4);
+        let line = app.column_text(app.reader.cur);
+        assert!(line.contains("pub fn store_outline"), "{line}");
+        let shown = screen(&mut app);
+        assert!(shown.iter().any(|l| l.contains("pub fn store_outline")));
+        press(&mut app, "H");
+        assert_eq!(app.section(), 2);
     }
 }
