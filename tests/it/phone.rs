@@ -4671,7 +4671,7 @@ fn tab_views_of(stream: &mut UnixStream, pane: &str, want: Value) {
 
 /// `phone-tab`, which the phone's routes for a tab's PR, ticket and note
 /// ask (boards 189 and 190): from what the workspace holds and the copy
-/// each view last read, never a lookup; the note without its ID, refused
+/// each view last read, answered at once; the note without its ID, refused
 /// while `phone_tab_note` is off (and left out of the tab's rows); every
 /// view refused for a pane not running Claude and while `phone_tab_views`
 /// is off, when the stream lists none.

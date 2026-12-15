@@ -262,7 +262,12 @@ fn begin(
                 (Err(_), _) => None,
             };
             let update = match read {
-                Ok(copy) if shown.as_ref() == Some(&copy) => Update::Same,
+                Ok(copy) if shown.as_ref() == Some(&copy) => {
+                    if let Some(file) = &file {
+                        read_now(file);
+                    }
+                    Update::Same
+                }
                 Ok(copy) => {
                     if let Some(file) = &file {
                         if let Some(parent) = file.parent() {
@@ -386,6 +391,14 @@ pub fn age(read_at: SystemTime, now: SystemTime) -> Option<String> {
     ))
 }
 
+/// A copy read again and found the same: its file, when there is one, is
+/// given the time, which is when it was last read (the phone says it).
+fn read_now(file: &std::path::Path) {
+    if let Ok(file) = std::fs::File::options().append(true).open(file) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,6 +422,31 @@ mod tests {
         assert_eq!(age(at, after(3 * 3600)).as_deref(), Some("read 3h ago"));
         assert_eq!(age(at, after(72 * 3600)).as_deref(), Some("read 3d ago"));
         assert_eq!(age(after(10), at), None, "a clock set back says nothing");
+    }
+
+    #[test]
+    fn a_copy_found_the_same_is_kept_as_read_now() {
+        let dir = std::env::temp_dir().join(format!("follow-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("copy.json");
+        std::fs::write(&cache, r#"{"checks":"passing"}"#).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+        let file = std::fs::File::options().append(true).open(&cache).unwrap();
+        file.set_modified(old).unwrap();
+        let same = json!({"checks": "passing"});
+        let (copy, named) = (same.clone(), cache.clone());
+        let follow = start(
+            Some(same.clone()),
+            move || Some(named.clone()),
+            move || Ok(copy.clone()),
+            laid_out,
+        );
+        let update = follow.updates.recv_timeout(Duration::from_secs(10));
+        assert_eq!(update.unwrap(), Update::Same);
+        let at = std::fs::metadata(&cache).unwrap().modified().unwrap();
+        assert!(at > old + Duration::from_secs(3600), "read now");
+        assert_eq!(util::read_json(&cache), Some(same));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
