@@ -649,7 +649,7 @@ impl Phone {
                 let facts = Self::pr_facts(ctx, tab, &pr).cloned();
                 let url = facts.as_ref().map(|f| f.url.clone()).unwrap_or_default();
                 let body = ctx.pr_body_held(&url);
-                let facts_at = ctx.part::<crate::sources::Sources>().known_at;
+                let facts_at = ctx.part::<crate::sources::Sources>().pr_read_at(&url);
                 // The PR as the PR view reads it: by its number when it
                 // isn't the branch's, as M-v opens it, else the branch's.
                 let doc = match ctx.tab_current_pr_elsewhere(tab) {
