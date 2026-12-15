@@ -233,7 +233,7 @@ drawMap(35);
 // the mouse. A thing whose action has no key shows its name alone; one whose service is off or with nothing to show
 // (no PR, no ticket, no behavior map) is left out. Nothing at all when the spare columns are narrower than the widest row, or shorter.
 const SX = 35 + PW + 1, SW = W - SX;
-const HINTS = [['M-e', "Open the tab's note"], ['M-L', 'Split to the right'], ['M-v', 'The PR'], ['M-i', 'The ticket'], ['M-m', 'Behavior map'], ['M-u', 'Read a link']];
+const HINTS = [['M-e', "Open the tab's note"], ['M-S-L', 'Split to the right'], ['M-v', 'The PR'], ['M-i', 'The ticket'], ['M-m', 'Behavior map'], ['M-u', 'Read a link']];
 const LW = 34, LX = SX + Math.floor((SW - LW) / 2);
 const LY = Math.floor((H - (HINTS.length * 2 + 4)) / 2);
 label(LX, LY, 'Side panel', 'd');
@@ -243,7 +243,7 @@ HINTS.forEach(([k, what], i) => {
   const bg = lit ? '4' : '1';
   if (lit) { fill(LX - 2, y, LW + 4, 1, '4'); put(LX - 2, y, '▌', 'a', '', '4'); }
   if (k) { let n = put(LX, y, '', '3', '', bg); n += put(LX + n, y, k, 'a', 'b', '3'); put(LX + n, y, '', '3', '', bg); }
-  put(LX + 7, y, what, 't', lit ? 'b' : '', bg);
+  put(LX + Math.max(7, k.length + 3), y, what, 't', lit ? 'b' : '', bg);
 });
 put(LX, LY + 2 + HINTS.length * 2, 'Drag the edge or C-M-S-l to widen', 'd', '', '1');
 // The rule at the pane's edge last, so nothing the view writes at its edge breaks it.
