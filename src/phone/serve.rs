@@ -264,6 +264,7 @@ impl Phone {
         else {
             return;
         };
+        let number = tab.map_or(0, |t| ctx.tab_number(t));
         let at = util::now_ms();
         let tx = ctx.to::<Phone>();
         tokio::task::spawn_blocking(move || {
@@ -271,7 +272,7 @@ impl Phone {
                 .into_iter()
                 .filter(|f| !f.parent().is_some_and(crate::trust::is_untrusted))
                 .collect();
-            if let Some(look) = looks::copy(&images::dir(), &files, before_after, at) {
+            if let Some(look) = looks::copy(&images::dir(), &files, number, before_after, at) {
                 let kept = looks::Kept { transcript, look };
                 tx.send(PhoneEvent::Looked { pane, kept });
             }

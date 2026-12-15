@@ -2,10 +2,18 @@
 //! and 221): the pictures beside the pane chosen or their keys given back,
 //! and the files `switchboard look` showed in a tab kept as its
 //! `@tab_looks` option (`pictures::keep`) and brought back once they have
-//! closed. A module of the overlays' `serve.rs`, whose private helpers
+//! closed; and the copies the desktop's viewer opens, named after the tab
+//! (`open_titled`). A module of the overlays' `serve.rs`, whose private helpers
 //! (`look_spare`, `untrusted`, `pictures_took_keys`) it shares.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
 use super::*;
+
+/// How long a copy opened in the desktop's viewer is kept.
+const KEEP_COPIES: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What M-g says with no picture kept for the tab in front.
 const NONE_KEPT: &str = "No pictures shown in this tab yet.";
@@ -21,6 +29,86 @@ pub(super) fn not_here(why: &str) -> String {
         return NO_ROOM.to_string();
     }
     format!("Can't show this tab's pictures: {why}.")
+}
+
+/// Opens a file a tab shows in the desktop's viewer, which titles its
+/// window with the file's name, as a copy named `tab-<n> <file name>`
+/// (`titled_copy`); the file itself where no numbered tab shows it or no
+/// copy can be made. Reads and writes files, so from a task of its own.
+pub(super) fn open_titled(file: &Path, number: usize, tx: &ToServer, client: Option<ClientId>) {
+    let dir = crate::paths::cache_dir().join("look");
+    let copy = (number > 0)
+        .then(|| titled_copy(&dir, file, number, SystemTime::now()).ok())
+        .flatten();
+    open_file(copy.as_deref().unwrap_or(file), tx, client);
+}
+
+/// Copies `file` into `dir` as `tab-<n> <file name>`, removing the copies
+/// made more than `KEEP_COPIES` before `now`. Each file's copy is in a
+/// folder of its own, named after the file's path, so two of one name shown
+/// together don't take each other's place. A copy is read-only, so what you
+/// mark up in the viewer is saved somewhere of yours, never into a copy that
+/// is replaced or removed.
+fn titled_copy(
+    dir: &Path,
+    file: &Path,
+    number: usize,
+    now: SystemTime,
+) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    remove_old_copies(dir, now);
+    let mut hash = DefaultHasher::new();
+    file.hash(&mut hash);
+    let own = dir.join(format!("{:016x}", hash.finish()));
+    make_private(dir)?;
+    make_private(&own)?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let copy = own.join(pictures::titled(number, &name));
+    // Renamed into place, so one the viewer still has open is never cut
+    // short, and one that can't be written over (read-only) is replaced.
+    let part = own.join(format!(".{}.part", crate::util::now_ms()));
+    let made = std::fs::copy(file, &part)
+        // A copy may keep the file's own time, which says nothing of its age here.
+        .and_then(|_| std::fs::File::open(&part)?.set_modified(now))
+        .and_then(|()| std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o400)))
+        .and_then(|()| std::fs::rename(&part, &copy));
+    if let Err(e) = made {
+        let _ = std::fs::remove_file(&part);
+        // Refused while it holds an earlier copy.
+        let _ = std::fs::remove_dir(&own);
+        return Err(e);
+    }
+    Ok(copy)
+}
+
+/// A folder only you can read, as the files copied into it may be.
+fn make_private(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Removes the copies in `dir` made more than `KEEP_COPIES` before `now`,
+/// and the folder of each once it is empty.
+fn remove_old_copies(dir: &Path, now: SystemTime) {
+    let files_of = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for own in files_of(dir) {
+        for copy in files_of(&own.path()) {
+            let old = copy
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|made| now.duration_since(made).ok())
+                .is_some_and(|age| age > KEEP_COPIES);
+            if old && std::fs::remove_file(copy.path()).is_ok() {
+                // Refused while it holds another.
+                let _ = std::fs::remove_dir(own.path());
+            }
+        }
+    }
 }
 
 impl Server {
@@ -143,5 +231,64 @@ impl Server {
         }
         let kept = pictures::keep(self.tab_opt(tab, pictures::LOOKS).as_deref(), files);
         self.set_tab_opt(tab, pictures::LOOKS, Some(&kept));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sb-look-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("other")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_copy_is_named_after_the_tab_and_the_file_left_as_it_was() {
+        let tmp = temp("copy");
+        let cache = tmp.join("look");
+        let (a, b) = (tmp.join("shot.png"), tmp.join("other/shot.png"));
+        std::fs::write(&a, "one").unwrap();
+        std::fs::write(&b, "two").unwrap();
+        let now = SystemTime::now();
+        let first = titled_copy(&cache, &a, 3, now).unwrap();
+        let second = titled_copy(&cache, &b, 3, now).unwrap();
+        for (copy, text) in [(&first, "one"), (&second, "two")] {
+            assert!(copy.starts_with(&cache));
+            assert_eq!(copy.file_name().unwrap(), "tab-3 shot.png");
+            assert_eq!(std::fs::read_to_string(copy).unwrap(), text);
+            assert!(std::fs::metadata(copy).unwrap().permissions().readonly());
+        }
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "one");
+        assert!(!std::fs::metadata(&a).unwrap().permissions().readonly());
+        // Shown again once changed: the copy is the new one.
+        std::fs::write(&a, "three").unwrap();
+        assert_eq!(titled_copy(&cache, &a, 3, now).unwrap(), first);
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "three");
+        // One gone since leaves nothing behind.
+        let kept = std::fs::read_dir(&cache).unwrap().count();
+        assert!(titled_copy(&cache, &tmp.join("gone.png"), 3, now).is_err());
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), kept);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_copy_over_a_day_old_goes_as_another_is_made() {
+        let tmp = temp("old");
+        let cache = tmp.join("look");
+        let (a, b) = (tmp.join("a.png"), tmp.join("b.png"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        let made = SystemTime::now();
+        let hour = Duration::from_secs(60 * 60);
+        let first = titled_copy(&cache, &a, 3, made).unwrap();
+        titled_copy(&cache, &b, 3, made + hour * 23).unwrap();
+        assert!(first.exists(), "kept a day");
+        let last = titled_copy(&cache, &b, 3, made + hour * 25).unwrap();
+        assert!(!first.parent().unwrap().exists(), "gone with its folder");
+        assert!(last.exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

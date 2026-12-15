@@ -2,9 +2,9 @@
 //! what Claude and the skills run to show you an image for feedback), in
 //! place of the desktop's viewer opening over the workspace: a pane in the
 //! empty columns at the pane's right, drawn as a box about the tab is
-//! there (UX 2.0 board 111: a header naming the file, or "Before and
-//! after" for two, and the tab, the rule at the pane's edge its only
-//! border), each picture Images' picture atom (src/ui/images.rs) scaled to
+//! there (UX 2.0 board 111: a header led by the tab's number and the
+//! file, "tab-3 shot.png", or "tab-3 Before and after" for two, with the
+//! tab's name after it, the rule at the pane's edge its only border), each picture Images' picture atom (src/ui/images.rs) scaled to
 //! fit, two or more stacked top to bottom with each file's name dim above
 //! it, sharing the height. More than fit at `LEAST_ROWS` rows each are
 //! paged a picture at a time, by the wheel over them and M-PgDn and
@@ -115,6 +115,16 @@ pub fn keep<'a>(option: Option<&str>, shown: impl Iterator<Item = &'a Path>) -> 
         .join("\n")
 }
 
+/// What a tab shows, titled with the tab's number first ("tab-3 shot.png"),
+/// so it says which tab it came from wherever it shows; as it is with no
+/// numbered tab (0).
+pub fn titled(number: usize, what: &str) -> String {
+    if number == 0 {
+        return what.to_string();
+    }
+    format!("tab-{number} {what}")
+}
+
 /// A picture read for showing: its file, its name and its pixels.
 #[derive(Debug)]
 pub struct Shown {
@@ -135,8 +145,10 @@ pub struct Pictures {
     /// The spare columns beside the tab's pane, as the server last found
     /// them; none while the tab isn't the one in front.
     pub area: Option<Rect>,
-    /// The tab as the header names it ("tab 1 · planning").
-    about: String,
+    /// The tab's number, which leads the header's title (`titled`).
+    number: usize,
+    /// The tab's name, at the header's right; empty for one with none.
+    name: String,
     items: Vec<Item>,
     /// Whether `look --before-after` named the two a before and after.
     before_after: bool,
@@ -162,7 +174,13 @@ pub struct Pictures {
 }
 
 impl Pictures {
-    pub fn new(tab: TabId, about: &str, shown: Vec<Shown>, before_after: bool) -> Pictures {
+    pub fn new(
+        tab: TabId,
+        number: usize,
+        name: &str,
+        shown: Vec<Shown>,
+        before_after: bool,
+    ) -> Pictures {
         let items: Vec<Item> = shown
             .into_iter()
             .map(|s| Item {
@@ -175,7 +193,8 @@ impl Pictures {
         Pictures {
             tab,
             area: None,
-            about: about.to_string(),
+            number,
+            name: name.to_string(),
             fit: items.len(),
             items,
             before_after,
@@ -302,15 +321,17 @@ impl Pictures {
         }
     }
 
-    /// What the header says: the one file's name, "Before and after" for
-    /// the two `look --before-after` names so, how many otherwise.
+    /// What the header says, the tab's number first: the one file's name,
+    /// "Before and after" for the two `look --before-after` names so, how
+    /// many otherwise.
     pub fn title(&self) -> String {
-        match self.items.as_slice() {
+        let what = match self.items.as_slice() {
             [one] => one.title.clone(),
             [_, _] if self.before_after => "Before and after".to_string(),
             many if self.brought_back => format!("{} pictures shown in this tab", many.len()),
             many => format!("{} pictures", many.len()),
-        }
+        };
+        titled(self.number, &what)
     }
 
     fn pages(&self) -> bool {
@@ -470,7 +491,7 @@ impl Overlay for Pictures {
             from,
             drawn.outer.y,
             to.saturating_sub(from),
-            &Line::from(Span::styled(format!("   {}", self.about), look.dim())),
+            &Line::from(Span::styled(format!("   {}", self.name), look.dim())),
         );
         if !page.is_empty() && drawn.inner.height > 0 {
             let cols = draw::width(&page) as u16;
@@ -713,10 +734,10 @@ mod tests {
 
     #[test]
     fn one_picture_fills_the_columns_under_a_header_naming_it_and_the_tab() {
-        let mut p = Pictures::new(TabId(1), "tab 1 · planning", shown(&["shot.png"]), false);
+        let mut p = Pictures::new(TabId(1), 1, "planning", shown(&["shot.png"]), false);
         let frame = drawn(&mut p, Rect::new(100, 0, 60, 30));
         let header = row(&frame, 0);
-        assert!(header.contains("shot.png   tab 1 · planning"), "{header}");
+        assert!(header.contains("tab-1 shot.png   planning"), "{header}");
         assert_eq!(frame.images.len(), 1);
         let placed = &frame.images[0];
         assert_eq!(
@@ -734,10 +755,16 @@ mod tests {
 
     #[test]
     fn two_are_stacked_with_their_names_sharing_the_height() {
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&["one.png", "two.png"]), false);
+        let mut p = Pictures::new(
+            TabId(1),
+            1,
+            "planning",
+            shown(&["one.png", "two.png"]),
+            false,
+        );
         let frame = drawn(&mut p, Rect::new(100, 0, 60, 30));
         assert!(
-            row(&frame, 0).contains("2 pictures   tab 1"),
+            row(&frame, 0).contains("tab-1 2 pictures   planning"),
             "{}",
             row(&frame, 0)
         );
@@ -749,19 +776,34 @@ mod tests {
 
     #[test]
     fn two_named_a_before_and_after_are_headed_so() {
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&["old.png", "new.png"]), true);
+        let mut p = Pictures::new(
+            TabId(1),
+            1,
+            "planning",
+            shown(&["old.png", "new.png"]),
+            true,
+        );
         let frame = drawn(&mut p, Rect::new(100, 0, 60, 30));
         assert!(
-            row(&frame, 0).contains("Before and after   tab 1"),
+            row(&frame, 0).contains("tab-1 Before and after   planning"),
             "{}",
             row(&frame, 0)
         );
     }
 
     #[test]
+    fn a_tab_with_no_name_leaves_the_headers_right_empty() {
+        let mut p = Pictures::new(TabId(1), 3, "", shown(&["shot.png"]), false);
+        let frame = drawn(&mut p, Rect::new(100, 0, 60, 30));
+        let header = row(&frame, 0);
+        let after = header.split("tab-3 shot.png").nth(1).expect("the title");
+        assert!(!after.contains(char::is_alphanumeric), "{header}");
+    }
+
+    #[test]
     fn more_than_fit_are_paged_by_the_wheel_and_the_paging_keys() {
         let names = ["a.png", "b.png", "c.png", "d.png"];
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&names), false);
+        let mut p = Pictures::new(TabId(1), 1, "planning", shown(&names), false);
         let area = Rect::new(100, 0, 60, 30);
         let frame = drawn(&mut p, area);
         assert_eq!(frame.images.len(), 2, "two fit at their least");
@@ -797,7 +839,7 @@ mod tests {
 
     #[test]
     fn keys_reach_the_tab_but_m_esc_and_the_mouse_elsewhere_does_too() {
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&["shot.png"]), false);
+        let mut p = Pictures::new(TabId(1), 1, "planning", shown(&["shot.png"]), false);
         drawn(&mut p, Rect::new(100, 0, 60, 30));
         let look = Look::default();
         assert_eq!(
@@ -839,7 +881,7 @@ mod tests {
     #[test]
     fn a_long_name_is_cut_so_it_stays_a_pane() {
         let long = "a-very-long-name-for-a-screenshot-of-the-settings-page-at-its-widest.png";
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&[long]), false);
+        let mut p = Pictures::new(TabId(1), 1, "planning", shown(&[long]), false);
         let frame = drawn(&mut p, Rect::new(100, 0, 40, 20));
         assert!(row(&frame, 0)[100..].contains('…'), "{}", row(&frame, 0));
         assert_eq!(frame.images.len(), 1);
@@ -859,7 +901,7 @@ mod tests {
     /// Three pictures with the menu on, two fitting, drawn beside a pane.
     fn chooseable() -> (Pictures, Rect) {
         let names = ["a.png", "b.png", "c.png"];
-        let mut p = Pictures::new(TabId(1), "tab 1", shown(&names), false);
+        let mut p = Pictures::new(TabId(1), 1, "planning", shown(&names), false);
         let area = Rect::new(100, 0, 110, 30);
         p.pane = Some(Rect::new(0, 0, 99, 30));
         drawn(&mut p, area);
@@ -1037,12 +1079,13 @@ mod tests {
     fn brought_back_they_are_headed_as_the_tab_s_with_the_newest_chosen() {
         let mut p = Pictures::new(
             TabId(1),
-            "tab 1",
+            1,
+            "planning",
             shown(&["c.png", "b.png", "a.png"]),
             false,
         );
         p.bring_back();
-        assert_eq!(p.title(), "3 pictures shown in this tab");
+        assert_eq!(p.title(), "tab-1 3 pictures shown in this tab");
         assert_eq!(p.chosen_file(), Some(Path::new("/tmp/c.png")));
     }
 

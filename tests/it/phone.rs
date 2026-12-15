@@ -4125,6 +4125,7 @@ fn a_look_in_a_claude_tab_reaches_its_channel_on_the_phone() {
         .map(|n| n.as_str().unwrap())
         .collect();
     assert_eq!(names.len(), 2, "{look}");
+    assert_eq!(look["titles"], json!(["tab-1 a.png", "tab-1 b.png"]));
     for name in &names {
         assert!(images.join(name).is_file(), "{name} copied");
     }
@@ -4135,7 +4136,9 @@ fn a_look_in_a_claude_tab_reaches_its_channel_on_the_phone() {
             .as_array()
             .is_some_and(|l| l.len() == 2)
     });
-    assert_eq!(both["tabs"][0]["looks"][1]["before_after"], true);
+    let look = &both["tabs"][0]["looks"][1];
+    assert_eq!(look["before_after"], true);
+    assert_eq!(look["titles"], json!(["tab-1 Before", "tab-1 After"]));
 
     let video = server.dir.path().join("demo.mp4");
     std::fs::write(&video, b"\0\0\0\x18ftypmp42").unwrap();
@@ -4167,7 +4170,7 @@ fn a_look_with_the_setting_off_reaches_nothing_on_the_phone() {
 }
 
 /// A look's message in the channel (assets/phone/app.js's `message`): its
-/// thumbnails titled Before and After, still in sight with the turn's steps
+/// thumbnails under their titles, still in sight with the turn's steps
 /// folded, and a tap on one showing it whole; skipped without Node.
 #[test]
 fn a_looks_pictures_show_in_the_channel_and_whole_on_a_tap() {
@@ -4181,7 +4184,7 @@ source.onmessage({ data: JSON.stringify({ live: true, tabs: [{ pane: "%5", index
 const messages = [
   { who: "you", text: "Show me", at: 1 },
   { who: "tool", text: "Bash: switchboard look --before-after a.png b.png", at: 2 },
-  { who: "look", text: "Showed a before and after", images: ["a.png", "b.png"], titles: ["Before", "After"], at: 3 },
+  { who: "look", text: "Showed a before and after", images: ["a.png", "b.png"], titles: ["tab-3 Before", "tab-3 After"], at: 3 },
   { who: "tool", text: "Bash: cargo test", at: 4 },
   { who: "claude", text: "Here they are.", at: 5 },
 ];
@@ -4199,7 +4202,7 @@ console.log("whole=" + vm.runInContext("state.full", ctx));
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(
         lines,
-        ["shots=2", "titles=Before,After", "whole=b.png"],
+        ["shots=2", "titles=tab-3 Before,tab-3 After", "whole=b.png"],
         "{stdout}"
     );
 }

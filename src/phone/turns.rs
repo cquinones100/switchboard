@@ -48,8 +48,8 @@ pub struct Message {
     /// The names of the images in `images::dir()` a message you sent, or
     /// a look, carries, in order.
     pub images: Vec<String>,
-    /// What each image is titled, in order, where its look titled them
-    /// (Before and After); empty otherwise.
+    /// What each image of a look is titled, in order, the tab's number first
+    /// ("tab-3 shot.png", "tab-3 Before"); empty otherwise.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub titles: Vec<String>,
     /// When, in ms; 0 where the transcript doesn't say.

@@ -947,7 +947,8 @@ fn model_of(tab: &Value, now_ms: i64) -> TabModel {
 /// (`%11`).
 pub fn turns(now_ms: i64) -> Vec<(String, Vec<Value>)> {
     TABS.iter()
-        .map(|t| {
+        .enumerate()
+        .map(|(i, t)| {
             if t.pane == LONG {
                 return (format!("%{}", t.pane), long_conversation(now_ms));
             }
@@ -961,6 +962,9 @@ pub fn turns(now_ms: i64) -> Vec<(String, Vec<Value>)> {
                         let look = crate::phone::looks::Look {
                             at,
                             images: images.iter().map(|i| i.to_string()).collect(),
+                            titles: ["Before", "After"]
+                                .map(|what| crate::ui::pictures::titled(i + 1, what))
+                                .to_vec(),
                             before_after: images.len() == 2,
                         };
                         return json!(crate::phone::looks::message(&look));
@@ -1428,10 +1432,9 @@ mod tests {
         assert!(tabs.iter().any(|t| t["prompt"]["multi"] == false));
         assert!(tabs.iter().any(|t| t["prompt"]["multi"] == true));
         assert!(
-            turns(1_000_000_000)
-                .iter()
-                .flat_map(|(_, m)| m)
-                .any(|m| m["who"] == "look" && m["titles"] == json!(["Before", "After"]))
+            turns(1_000_000_000).iter().flat_map(|(_, m)| m).any(
+                |m| m["who"] == "look" && m["titles"] == json!(["tab-5 Before", "tab-5 After"])
+            )
         );
         let turns = turns(1_000_000_000);
         assert!(
