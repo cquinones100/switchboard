@@ -1060,6 +1060,30 @@ impl App {
         items
     }
 
+    /// The path of the generated file the outline has chosen, if one is,
+    /// which its place among the entries doesn't keep once a chapter comes
+    /// or goes.
+    pub(super) fn left_out_chosen(&self) -> Option<String> {
+        match self.items().get(self.reader.item)? {
+            Item::LeftOut(i) => Some(self.told_story()?.left_out.get(*i)?.path.clone()),
+            _ => None,
+        }
+    }
+
+    /// The outline on the generated file `path` again, where it is listed.
+    pub(super) fn choose_left_out(&mut self, path: Option<&str>) {
+        let at = self.told_story().and_then(|s| {
+            let i = s
+                .left_out
+                .iter()
+                .position(|l| Some(l.path.as_str()) == path)?;
+            Some(1 + s.chapters.len() + i)
+        });
+        if let Some(at) = at {
+            self.reader.item = at;
+        }
+    }
+
     /// The section the column shows: 0 for the case, else a chapter's
     /// number.
     pub(super) fn section(&self) -> usize {

@@ -1211,13 +1211,7 @@ impl App {
     fn story_again(&mut self, told: Option<Story>) -> bool {
         let chapter = |app: &Self, n: usize| Some(app.story.as_ref()?.chapter(n)?.kind);
         let kind = chapter(self, self.section());
-        let left_out = |app: &Self, item: Option<&reading::Item>| match item {
-            Some(reading::Item::LeftOut(i)) => {
-                Some(app.story.as_ref()?.left_out.get(*i)?.path.clone())
-            }
-            _ => None,
-        };
-        let chosen = left_out(self, self.items().get(self.reader.item));
+        let chosen = self.left_out_chosen();
         self.show_story(told);
         let chapters = self.story.as_ref().map_or(0, |s| s.chapters.len());
         let of_kind = |app: &Self, kind| (1..=chapters).find(|&n| chapter(app, n) == Some(kind));
@@ -1230,15 +1224,7 @@ impl App {
             None => self.go_to_section(of_kind(self, story::Kind::Cut).unwrap_or(0)),
         }
         self.follow();
-        // A generated file chosen stays chosen, wherever its entry now is.
-        let items = self.items();
-        if chosen.is_some()
-            && let Some(i) = items
-                .iter()
-                .position(|it| left_out(self, Some(it)) == chosen)
-        {
-            self.reader.item = i;
-        }
+        self.choose_left_out(chosen.as_deref());
         same.is_some()
     }
 
@@ -7981,6 +7967,29 @@ mod tests {
         app.go_to_section(1);
         press(&mut app, "H");
         assert_eq!((app.section(), app.reader.item), (5, item));
+    }
+
+    #[test]
+    fn back_to_a_generated_file_chosen_lights_it_wherever_its_entry_now_is() {
+        use crate::habits::{Cut, Habits, Look};
+        let mut app = story_app();
+        app.go_to_section(2);
+        app.reader.item = item_index(&app, reading::Item::LeftOut(0));
+        enter(&mut app);
+        assert_eq!(app.mode, Mode::Diff);
+        // Could be cut comes in over it while the file is read.
+        app.habits_found(Habits {
+            look: Look::Found,
+            findings: vec![],
+            cut: vec![Cut {
+                id: "src/topics.rs#1".into(),
+                why: "Nothing calls it.".into(),
+            }],
+        });
+        press(&mut app, "H");
+        assert!(app.on_story());
+        assert_eq!(app.section(), 2);
+        assert_eq!(app.reader.item, item_index(&app, reading::Item::LeftOut(0)));
     }
 
     #[test]

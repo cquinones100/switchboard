@@ -21,7 +21,10 @@ const KEPT: usize = 100;
 pub(super) struct Spot {
     mode: Mode,
     files: Place_,
-    reader: (usize, usize, usize, usize, usize),
+    /// The column's section, cursor line, first line and cursor column.
+    reader: (usize, usize, usize, usize),
+    /// The generated file the outline had chosen, by its path.
+    left_out: Option<String>,
     focus: Focus,
 }
 
@@ -45,12 +48,12 @@ impl App {
             mode: self.mode,
             files: self.place(),
             reader: (
-                self.reader.item,
                 self.reader.section,
                 self.reader.cur,
                 self.reader.top,
                 self.reader.col,
             ),
+            left_out: self.left_out_chosen(),
             focus: self.focus,
         }
     }
@@ -219,17 +222,17 @@ impl App {
                     self.open_story_view();
                 }
                 if self.mode == Mode::Story {
-                    let (item, section, cur, top, col) = spot.reader;
+                    let (section, cur, top, col) = spot.reader;
                     self.focus = spot.focus;
                     // A story told again may have fewer chapters.
                     let chapters = self.told_story().map_or(0, |s| s.chapters.len());
                     self.go_to_section(section.min(chapters));
                     if section <= chapters {
-                        self.reader.item = item;
                         self.reader.cur = cur;
                         self.reader.top = top;
                         self.reader.col = col;
                     }
+                    self.choose_left_out(spot.left_out.as_deref());
                 }
             }
         }
