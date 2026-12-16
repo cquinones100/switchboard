@@ -11,6 +11,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::reading::{Mode, Place_};
+use super::runs::RUNS;
 use super::{App, Focus};
 
 /// How many places back are kept.
@@ -226,8 +227,16 @@ impl App {
                     self.focus = spot.focus;
                     // A story told again may have fewer chapters.
                     let chapters = self.told_story().map_or(0, |s| s.chapters.len());
-                    self.go_to_section(section.min(chapters));
-                    if section <= chapters {
+                    let there = match section {
+                        RUNS => self.shown_runs().is_some(),
+                        n => n <= chapters,
+                    };
+                    self.go_to_section(match section {
+                        RUNS if !there => 0,
+                        RUNS => RUNS,
+                        n => n.min(chapters),
+                    });
+                    if there {
                         self.reader.cur = cur;
                         self.reader.top = top;
                         self.reader.col = col;

@@ -1720,11 +1720,13 @@ fn show_what_it_does_is_sent_to_the_tabs_claude_past_a_draft_and_its_runs_become
     client.wait_text("Nothing has run yet");
     let (folder, change) = runs_folder(&server.home, &work);
     write_runs(&folder, &change);
+    client.wait_text("1 run");
+    client.type_text("]");
     client.wait_text("before exit 1");
     client.wait_text("+ arrivals 3");
     // Its images over the diff, which is where the pane was.
     choose_in_menu(&mut client, "Show the images before and after");
-    client.wait_text("Before and after   tab 1 · ");
+    client.wait_text("tab-1 Before and after");
     client.wait_sent("the images' data, inline", b"t=d");
     client.send(b"\x1b\x1b");
     client.wait_text("before exit 1");

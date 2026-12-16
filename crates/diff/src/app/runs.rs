@@ -128,9 +128,15 @@ impl App {
 
     /// The runs found, or gone: the column laid out again with them.
     pub(super) fn runs_found(&mut self, runs: Option<Box<Runs>>) {
+        let chosen = self.left_out_chosen();
         self.runs = runs;
         self.relay();
+        if self.section() == RUNS && self.shown_runs().is_none() {
+            self.go_to_section(0);
+        }
+        // The chapter coming or going moves the outline's other entries.
         self.follow_column();
+        self.choose_left_out(chosen.as_deref());
     }
 
     /// HEAD's commit as last looked at.
@@ -468,8 +474,10 @@ mod tests {
         (app, folder)
     }
 
-    /// The column's text.
+    /// The chapter's text, else the case's, which says what fills it.
     fn column(app: &mut App) -> String {
+        let runs = app.shown_runs().is_some();
+        app.go_to_section(if runs { RUNS } else { 0 });
         app.column_lines().join("\n")
     }
 
@@ -482,6 +490,8 @@ mod tests {
         let (mut app, _folder) = with_runs("app-chapter", "R");
         assert_eq!(app.items()[..2], [Item::Case, Item::Runs]);
         let text = column(&mut app);
+        assert_eq!(app.section(), RUNS);
+        app.go_to_section(0);
         let at = |words: &str| {
             text.find(words)
                 .unwrap_or_else(|| panic!("{words}: {text}"))
@@ -531,8 +541,10 @@ mod tests {
         assert!(labels(&mut app).contains(&SHOW.to_string()));
         // Runs gone again leave it so.
         let (mut app, _folder) = with_runs("app-gone", "R");
+        app.go_to_section(RUNS);
         app.event(Msg::Runs(None));
         assert!(!app.items().contains(&Item::Runs));
+        assert_eq!((app.section(), app.reader.item), (0, 0), "back on the case");
     }
 
     #[test]
@@ -568,6 +580,34 @@ mod tests {
         enter(&mut app);
         let shown = screen(&mut app).join("\n");
         assert!(shown.contains("Desk") && shown.contains(words), "{shown}");
+    }
+
+    #[test]
+    fn the_outline_stays_on_its_chapter_as_the_runs_come_and_h_goes_back_to_them() {
+        let (with, _folder) = with_runs("app-outline", "R");
+        let runs = with.runs.clone();
+        let mut app = in_workspace();
+        app.go_to_section(2);
+        app.event(Msg::Runs(runs));
+        assert_eq!(app.section(), 2);
+        assert_eq!(app.items()[app.reader.item], Item::Chapter(2));
+        let left_out = app.items().len() - 1;
+        app.choose_item(left_out);
+        app.event(Msg::Runs(None));
+        assert_eq!(app.reader.item, left_out - 1, "the same generated file");
+        app.event(Msg::Runs(with.runs.clone()));
+        // Forward and back over it, from the case and from a jump.
+        app.go_to_section(0);
+        app.chapter_step(1);
+        app.chapter_step(1);
+        assert_eq!(app.section(), 1);
+        app.chapter_step(-1);
+        assert_eq!(app.section(), RUNS);
+        app.focus = Focus::New;
+        press(&mut app, "]");
+        assert_eq!(app.section(), 1);
+        press(&mut app, "H");
+        assert_eq!(app.section(), RUNS);
     }
 
     #[test]
