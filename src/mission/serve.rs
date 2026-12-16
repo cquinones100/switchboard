@@ -3739,20 +3739,12 @@ impl Server {
                 self.with(|p: &mut crate::day::Day, ctx| p.slack_reminder_done(ctx, &id))
             }
             After::SlackReplied {
-                channel,
-                thread,
-                ts,
+                sent,
                 shown,
                 token_refused,
             } => {
                 self.with(|p: &mut crate::day::Day, ctx| {
-                    p.slack_replied(
-                        ctx,
-                        &channel,
-                        thread.as_deref(),
-                        ts.as_deref(),
-                        shown.as_deref(),
-                    )
+                    p.slack_replied(ctx, &sent, shown.as_deref())
                 });
                 // The footer says it all (`Done`'s note, or a box with
                 // mission control closed), which a long reason may not fit,

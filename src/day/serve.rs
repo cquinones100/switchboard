@@ -915,28 +915,18 @@ impl Day {
     /// A reply sent from the Slack view: what came before it in its
     /// conversation and thread is read at once, and the look made again
     /// (without a tab, while it is on) so the reply shows in the thread.
-    /// With no ts from Slack (`ts` `None`), the look records the reply
+    /// With no ts from Slack (`sent`'s empty), the look records the reply
     /// once it finds it, and the pane is read through now, after it.
     /// `shown`, the thread the item was in, is read through it in the pane
     /// too, a DM's included, whose reply goes in no thread.
-    pub fn slack_replied(
-        &mut self,
-        ctx: &mut dyn Ctx,
-        channel: &str,
-        thread: Option<&str>,
-        ts: Option<&str>,
-        shown: Option<&str>,
-    ) {
+    pub fn slack_replied(&mut self, ctx: &mut dyn Ctx, sent: &slack::Message, shown: Option<&str>) {
         let dirs = Dirs::here();
-        if let Some(ts) = ts {
-            slack::mark_replied(&dirs.state, channel, thread, ts);
-        }
+        slack::mark_replied(&dirs.state, sent, util::now_ms());
         // The thread pane's replies through the one sent, which it reads by
         // the thread's own watermark.
-        let at = ts
-            .and_then(|t| t.parse::<f64>().ok())
-            .map_or_else(util::now_ms, |t| (t * 1000.0).ceil() as i64);
-        let sent_in = thread.map(|t| format!("{channel}:{t}"));
+        let at = (sent.ts.parse::<f64>())
+            .map_or_else(|_| util::now_ms(), |t| (t * 1000.0).ceil() as i64);
+        let sent_in = (sent.thread.as_ref()).map(|t| format!("{}:{t}", sent.channel));
         for key in sent_in.iter().map(String::as_str).chain(shown) {
             slack::mark_thread_read(&dirs.state, key, at);
         }

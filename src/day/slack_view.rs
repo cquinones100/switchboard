@@ -95,7 +95,11 @@ impl MissionView for SlackView {
     }
 
     fn nav(&self, view: &View) -> (usize, Tone) {
-        (view.data.items.len(), Tone::Accent)
+        (count(view), Tone::Accent)
+    }
+
+    fn held(&self, view: &View) -> Option<usize> {
+        Some(count(view))
     }
 
     /// What it shows in full, for what leaving the board marks seen, kept
@@ -389,6 +393,9 @@ impl MissionView for SlackView {
     fn item_choices_among(&self, item: &Item, shown: &[Item], ctx: &Ctx<'_>) -> Vec<Choice> {
         let mut out = self.item_choices(item, ctx);
         let messages = messages_of(shown);
+        if slack_board::is_mine(item) {
+            return out;
+        }
         if item.data.get("message").is_some() && shown.len() > 1 && !messages.is_empty() {
             out.push(choice(
                 'X',
@@ -427,6 +434,10 @@ impl MissionView for SlackView {
         // it to a tab, its link, then dismissing.
         if let Target::Url(url) = &item.target {
             out.push(choice('o', "Open it in Slack", Do::Open(url.clone())));
+        }
+        // One you wrote asks nothing of you.
+        if slack_board::is_mine(item) {
+            return out;
         }
         if ctx.slack_reply {
             for (reply, key) in crate::day::slack_reply::replies_of(item)
@@ -473,6 +484,7 @@ impl MissionView for SlackView {
     /// opening it.
     fn menu_more(&self, s: &Server, item: &Item, list: &mut Vec<Choice>) {
         let playable = settings::is_on(settings::Key::SLACK_THREADS)
+            && !slack_board::is_mine(item)
             && !s
                 .part::<super::Day>()
                 .slack_playable(item, None)
@@ -568,6 +580,12 @@ fn board_key(m: &mut Mission, k: Key) -> bool {
         return true;
     }
     false
+}
+
+/// How many rows the view holds, leaving out those of your own messages.
+fn count(view: &View) -> usize {
+    let theirs = |i: &&Item| !slack_board::is_mine(i);
+    view.data.items.iter().filter(theirs).count()
 }
 
 /// Every message the rows `shown` stand for, each thread's members
@@ -995,9 +1013,11 @@ impl Server {
                         None => format!("Sent to {}.", reply.place),
                     }),
                     Some(After::SlackReplied {
-                        channel: reply.channel.clone(),
-                        thread: reply.thread.clone(),
-                        ts,
+                        sent: Box::new(reply.sent(
+                            &crate::day::slack_look::kept_me(&state),
+                            ts.as_deref(),
+                            &text,
+                        )),
                         shown: reply.shown.clone(),
                         token_refused: unused.map(|u| format!("Sent to {}. {u}", reply.place)),
                     }),
