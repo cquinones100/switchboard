@@ -16,8 +16,9 @@ use crate::mux::{PaneId, TabId};
 use crate::remote::serve::Remote;
 
 /// What Claude Code shows in its prompt for a long paste or an image, whose
-/// content can't be read off the screen to type back.
-const PLACEHOLDERS: [&str; 2] = ["[Pasted text #", "[Image #"];
+/// content can't be read off the screen to type back; written without
+/// spaces, since the box may wrap inside one.
+const PLACEHOLDERS: [&str; 2] = ["[Pastedtext#", "[Image#"];
 
 /// The columns of a prompt box that hold no text: its mark and margins.
 const BOX_MARGIN: usize = 4;
@@ -84,7 +85,8 @@ fn sending_past(
         return Ok(screen::into_prompt(screen, send));
     };
     let back = unwrapped(draft, cols as usize);
-    let holds_a_placeholder = PLACEHOLDERS.iter().any(|p| draft.contains(p));
+    let solid: String = draft.split_whitespace().collect();
+    let holds_a_placeholder = PLACEHOLDERS.iter().any(|p| solid.contains(p));
     // A box this tall may scroll, the rest of the draft out of sight.
     let may_scroll = draft.lines().count() > (rows / 3) as usize;
     let Some(back) = back.filter(|_| !holds_a_placeholder && !may_scroll && bracketed) else {
@@ -169,6 +171,15 @@ mod tests {
     fn a_draft_that_would_not_come_back_whole_stops_it() {
         assert!(past(Some("look at [Pasted text #1 +40 lines]"), true).is_err());
         assert!(past(Some("see [Image #2]"), true).is_err());
+        // Wrapped inside one, at any of its spaces or within a word.
+        for wrapped in [
+            "[Pasted\ntext #1 +40 lines]",
+            "[Pasted text\n#1]",
+            "[Image\n#2]",
+            "[Pas\nted text #1]",
+        ] {
+            assert!(past(Some(wrapped), true).is_err(), "{wrapped}");
+        }
         assert!(past(Some(&"line\n".repeat(11)), true).is_err());
         // Outside bracketed paste its line breaks would send it.
         assert!(past(Some("half a thought"), false).is_err());
