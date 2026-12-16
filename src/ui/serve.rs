@@ -821,14 +821,13 @@ impl Server {
                 Some(self.session(&c.session)?.current)
             });
         let number = tab.map_or(0, |t| self.tab_number(t));
-        // Shown in the tab's channel on the phone too, wherever they go here.
+        // Shown in the tab's channel on the phone too, wherever they go
+        // here, but for ones you asked the diff for, which Claude didn't show.
         #[cfg(feature = "phone")]
-        crate::phone::serve::Phone::look(
-            self,
-            tab,
-            files.iter().map(|(f, _)| f.clone()).collect(),
-            before_after,
-        );
+        if !pane.is_some_and(|p| self.in_place(p)) {
+            let files = files.iter().map(|(f, _)| f.clone()).collect();
+            crate::phone::serve::Phone::look(self, tab, files, before_after);
+        }
         let pictures = files.iter().filter(|(_, k)| *k == Kind::Picture).count();
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
@@ -890,6 +889,12 @@ impl Server {
         Reply::ok("")
     }
 
+    /// Whether a pane is a tool standing in a pane's place or beside it.
+    fn in_place(&self, pane: PaneId) -> bool {
+        let slot = self.panes.get(&pane);
+        slot.is_some_and(|s| s.opts.contains_key(crate::diff::in_place::IN_PLACE))
+    }
+
     /// Where pictures shown beside a tab's pane go on a client: the empty
     /// columns at the right of its narrow lone pane, while the tab is the
     /// one in front, nothing fills the screen over it and the terminal
@@ -917,13 +922,7 @@ impl Server {
         let holds =
             |r: &Rect| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT;
         let beside = crate::mux::beside::spare_of(spread, pane).filter(holds);
-        let tool = over.filter(|p| {
-            t.layout.contains(*p)
-                && self
-                    .panes
-                    .get(p)
-                    .is_some_and(|slot| slot.opts.contains_key(crate::diff::in_place::IN_PLACE))
-        });
+        let tool = over.filter(|p| t.layout.contains(*p) && self.in_place(*p));
         if beside.is_none() && tool.is_none() {
             return Spare::Gone(NO_SIDE_PANEL);
         }
