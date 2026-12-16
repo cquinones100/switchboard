@@ -525,6 +525,8 @@ mod tests {
         app.resize(200, 48);
         enter(&mut app);
         let cols = app.column_cols();
+        // src/fmt.rs's, in Also changed.
+        app.go_to_section(5);
         let rows = app.column(cols).to_vec();
         let pair = rows
             .iter()

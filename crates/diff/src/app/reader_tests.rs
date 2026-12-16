@@ -30,8 +30,10 @@ fn reading(column: bool) -> App {
     app
 }
 
-/// The column's cursor on its first line of a change, which has a menu.
+/// The column's cursor on chapter 1's first line of a change, which has a
+/// menu.
 fn on_a_change(app: &mut App) {
+    app.go_to_section(1);
     for _ in 0..200 {
         if matches!(
             app.row_at_cur().map(|r| r.does),
@@ -519,4 +521,145 @@ fn a_drag_over_the_case_s_prose_gets_no_paste() {
         "the case names nothing: {text}"
     );
     assert_eq!(app.focus, focus, "opening the menu moves no keys");
+}
+
+/// The story's column on chapter 2 with the keys, on a screen a chapter
+/// runs past the bottom of.
+fn in_chapter_2() -> App {
+    let mut app = reading(true);
+    app.resize(120, 12);
+    app.go_to_section(2);
+    screen(&mut app);
+    app
+}
+
+fn rows_of(app: &mut App) -> usize {
+    app.column_lines().len()
+}
+
+#[test]
+fn the_column_s_cursor_and_wheel_stop_at_the_chapter_s_ends() {
+    let mut app = in_chapter_2();
+    let n = rows_of(&mut app);
+    let h = app.column_rect().height as usize;
+    assert!(n > h, "{n} rows in {h}");
+    let item = app.reader.item;
+    // j on the last line stays there, as G, PageDown and the wheel do.
+    for _ in 0..n + 5 {
+        press(&mut app, "j");
+    }
+    let end = (app.section(), app.reader.item, app.reader.cur);
+    assert_eq!(end, (2, item, n - 1));
+    press(&mut app, "gg");
+    assert_eq!((app.section(), app.reader.cur), (2, 0));
+    press(&mut app, "k");
+    assert_eq!((app.section(), app.reader.cur), (2, 0));
+    press(&mut app, "G");
+    assert_eq!((app.section(), app.reader.cur), (2, n - 1));
+    press(&mut app, "gg");
+    for _ in 0..n {
+        special(&mut app, KeyCode::PageDown);
+    }
+    assert_eq!((app.section(), app.reader.cur), (2, n - 1));
+    press(&mut app, "gg");
+    let x = app.column_rect().x + 5;
+    for _ in 0..n {
+        app.story_wheel(x, true);
+    }
+    assert_eq!((app.section(), app.reader.top), (2, n - h));
+    screen(&mut app);
+    assert_eq!(app.reader.top, n - h, "the last line at the bottom");
+    for _ in 0..n {
+        app.story_wheel(x, false);
+    }
+    assert_eq!((app.section(), app.reader.top), (2, 0));
+    // A chapter shorter than the column stays at its top.
+    app.resize(120, 90);
+    app.story_wheel(x, true);
+    screen(&mut app);
+    assert_eq!((app.section(), app.reader.top), (2, 0));
+}
+
+#[test]
+fn the_brackets_the_outline_and_the_strip_open_a_chapter_at_its_heading() {
+    let mut app = in_chapter_2();
+    let on = |app: &App, n: usize| {
+        assert_eq!((app.section(), app.reader.cur, app.reader.top), (n, 0, 0));
+    };
+    press(&mut app, "G]");
+    on(&app, 3);
+    press(&mut app, "[G[");
+    on(&app, 1);
+    press(&mut app, "[[");
+    on(&app, 0);
+    // Past the last, nothing moves.
+    app.go_to_section(6);
+    press(&mut app, "G");
+    let cur = app.reader.cur;
+    press(&mut app, "]");
+    assert_eq!((app.section(), app.reader.cur), (6, cur));
+    // The wheel over the outline.
+    app.go_to_section(2);
+    press(&mut app, "G");
+    app.story_wheel(2, true);
+    on(&app, 3);
+    // A click on a chapter of the strip, which H comes back from.
+    press(&mut app, "j");
+    screen(&mut app);
+    let (_, chip) = *app
+        .hits
+        .iter()
+        .find(|(h, _)| *h == super::reading::Hit::Chapter(1))
+        .expect("chapter 1 on the strip");
+    let y = chip.y + app.lead();
+    mouse(&mut app, DOWN, chip.x + 1, y);
+    mouse(&mut app, UP, chip.x + 1, y);
+    on(&app, 1);
+    press(&mut app, "H");
+    assert_eq!((app.section(), app.reader.cur), (3, 1));
+}
+
+#[test]
+fn search_stays_in_the_chapter_shown() {
+    let mut app = in_chapter_2();
+    // Drawn in the third chapter alone.
+    press(&mut app, "/callout");
+    enter(&mut app);
+    assert!(said(&app).contains("E486"), "{}", said(&app));
+    assert_eq!((app.section(), app.reader.cur), (2, 0));
+    // n wraps within it.
+    press(&mut app, "/count_signups");
+    enter(&mut app);
+    let first = app.reader.cur;
+    let uses = app
+        .column_lines()
+        .iter()
+        .map(|l| l.matches("count_signups").count())
+        .sum();
+    for _ in 0..uses {
+        press(&mut app, "n");
+        assert_eq!(app.section(), 2);
+    }
+    assert_eq!(app.reader.cur, first);
+}
+
+#[test]
+fn the_scroll_bar_is_the_chapter_s_and_all_thumb_where_it_fits() {
+    let bar = |app: &mut App| {
+        let rect = app.column_rect();
+        let lead = app.lead();
+        let buf = draw(app);
+        (rect.y..rect.bottom())
+            .map(|y| buf[(rect.right() - 1, y + lead)].symbol().to_string())
+            .collect::<String>()
+    };
+    let mut app = in_chapter_2();
+    let shown = bar(&mut app);
+    assert!(shown.starts_with('┃') && shown.ends_with('│'), "{shown}");
+    press(&mut app, "G");
+    let shown = bar(&mut app);
+    assert!(shown.starts_with('│') && shown.ends_with('┃'), "{shown}");
+    app.resize(120, 90);
+    let shown = bar(&mut app);
+    assert!(shown.chars().all(|c| c == '┃'), "{shown}");
 }

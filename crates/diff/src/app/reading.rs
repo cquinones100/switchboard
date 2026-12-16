@@ -1,6 +1,12 @@
 //! The Story view, as board 204 draws it, beside the plain Diff view: the
-//! diff's case and its chapters, read down one column, with the outline
-//! at the left where the Diff view's file list is.
+//! diff's case and its chapters, one at a time in a column, with the
+//! outline at the left where the Diff view's file list is.
+//!
+//! The column holds the section the outline lights alone (the case, a
+//! chapter, Also changed or Tests), from its heading to its last line, so
+//! moving, scrolling and searching stop at its ends. The story is laid
+//! out whole once (`Reader`'s `laid`), and `column` gives that section's
+//! rows, which the cursor and the view's first line count from.
 //!
 //! The column opens on the case (board 220: the change in a sentence and
 //! its size on a header bar, then the problem, Before and After for the
@@ -30,6 +36,7 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -82,6 +89,8 @@ pub(super) enum Hit {
     Item(usize),
     /// A line of the column that does something, by its place.
     Line(usize),
+    /// A chapter named on the strip under a chapter's title, by its number.
+    Chapter(usize),
 }
 
 /// Where the Diff view was when the Story view took its place: the file
@@ -154,8 +163,8 @@ pub(super) struct Row {
     spans: Vec<Span<'static>>,
     pub(super) section: usize,
     pub(super) does: Does,
-    /// A chapter's heading, which ] and [ stop on.
-    heading: bool,
+    /// The chapters named on it (the strip), each with the columns it takes.
+    chips: Vec<(usize, Range<usize>)>,
     /// Drawn on a surface of its own (a change's lines), between the
     /// sides of its box.
     bg: Option<ratatui::style::Color>,
@@ -226,12 +235,15 @@ impl Row {
     }
 }
 
-/// The Story view's own state: the outline's chosen entry, the column's
-/// cursor line and first line, the line a change's menu was opened on,
-/// and the column as last laid out with the width it was laid out for.
+/// The Story view's own state: the outline's chosen entry, the section the
+/// column shows with the cursor line and first line in it, the line a
+/// change's menu was opened on, and the whole story as last laid out with
+/// the width it was laid out for.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Reader {
     pub(super) item: usize,
+    /// The section the column shows: 0 for the case, else a chapter's number.
+    pub(super) section: usize,
     pub(super) cur: usize,
     /// The cursor's display column on its line, which Vim's motions move.
     pub(super) col: usize,
@@ -247,8 +259,7 @@ pub(super) struct Reader {
     /// Each hunk's colors by `hunk_key`, `None` while they are asked
     /// for or where no grammar knows the file.
     pub(super) colors: HashMap<u64, Option<HunkColors>>,
-    /// The column to lay out again on its next draw, the rows before kept
-    /// to find the cursor's section in.
+    /// The story to lay out again on the column's next draw.
     stale: bool,
 }
 
@@ -451,16 +462,18 @@ pub(super) fn figure_rows(
 
 /// The strip under a chapter's title: the chapters told, `lit` on the
 /// chosen surface, "◀" where one feeds the one before it, else "·"; by
-/// their numbers alone where their titles don't fit.
+/// their numbers alone where their titles don't fit; and the columns each
+/// chapter's name takes.
 pub(super) fn strip_row(
     story: &Story,
     lit: usize,
     cols: usize,
     theme: &Theme,
-) -> Vec<Span<'static>> {
+) -> (Vec<Span<'static>>, Vec<(usize, Range<usize>)>) {
     let chips = plan::strip(story, lit);
-    let build = |titled: bool| -> Vec<Span<'static>> {
+    let build = |titled: bool| {
         let mut spans = Vec::new();
+        let mut places = Vec::new();
         for chip in &chips {
             if !chip.before.is_empty() {
                 spans.push(Span::styled(
@@ -474,6 +487,8 @@ pub(super) fn strip_row(
             } else {
                 format!(" {} ", chip.chapter)
             };
+            let from = kit::spans_width(&spans);
+            places.push((chip.chapter, from..from + width(&text)));
             spans.push(if chip.lit {
                 Span::styled(
                     text,
@@ -483,13 +498,14 @@ pub(super) fn strip_row(
                 Span::styled(text, Tone::Dim.style(theme))
             });
         }
-        spans
+        (spans, places)
     };
     let titled = build(true);
-    if kit::spans_width(&titled) <= cols {
+    if kit::spans_width(&titled.0) <= cols {
         titled
     } else {
-        kit::fit(build(false), cols, Style::new())
+        let (spans, places) = build(false);
+        (kit::fit(spans, cols, Style::new()), places)
     }
 }
 
@@ -992,17 +1008,13 @@ impl App {
     pub(super) fn go_to_test(&mut self, (path, id): (String, String)) {
         self.trail_jump();
         if self.on_story() {
-            let cols = self.column_cols();
-            let at = self
-                .column(cols)
-                .iter()
-                .position(|r| matches!(&r.does, Does::Change { hunk, .. } if *hunk == id));
-            if let Some(at) = at {
+            let found =
+                self.open_line(|r| matches!(&r.does, Does::Change { hunk, .. } if *hunk == id));
+            if found {
                 self.focus = Focus::New;
-                self.reader.cur = at;
-                self.reader.top = at.saturating_sub(2);
+                self.reader.top = self.reader.cur.saturating_sub(2);
                 self.reader.col = 0;
-                return self.follow();
+                return;
             }
         }
         let Some(hunk) = self.told_story().and_then(|s| s.hunk(&path, &id)).cloned() else {
@@ -1048,11 +1060,34 @@ impl App {
         items
     }
 
-    /// The section the column's cursor is in: 0 for the case, else a
-    /// chapter's number.
-    pub(super) fn section(&mut self) -> usize {
-        let (cols, cur) = (self.column_cols(), self.reader.cur);
-        self.column(cols).get(cur).map_or(0, |r| r.section)
+    /// The path of the generated file the outline has chosen, if one is,
+    /// which its place among the entries doesn't keep once a chapter comes
+    /// or goes.
+    pub(super) fn left_out_chosen(&self) -> Option<String> {
+        match self.items().get(self.reader.item)? {
+            Item::LeftOut(i) => Some(self.told_story()?.left_out.get(*i)?.path.clone()),
+            _ => None,
+        }
+    }
+
+    /// The outline on the generated file `path` again, where it is listed.
+    pub(super) fn choose_left_out(&mut self, path: Option<&str>) {
+        let at = self.told_story().and_then(|s| {
+            let i = s
+                .left_out
+                .iter()
+                .position(|l| Some(l.path.as_str()) == path)?;
+            Some(1 + s.chapters.len() + i)
+        });
+        if let Some(at) = at {
+            self.reader.item = at;
+        }
+    }
+
+    /// The section the column shows: 0 for the case, else a chapter's
+    /// number.
+    pub(super) fn section(&self) -> usize {
+        self.reader.section
     }
 
     /// The column's row under the cursor.
@@ -1087,7 +1122,7 @@ impl App {
     }
 
     /// The outline's entry for where the column is.
-    fn follow(&mut self) {
+    pub(super) fn follow(&mut self) {
         let section = self.section();
         let item = if section == 0 {
             Item::Case
@@ -1107,17 +1142,46 @@ impl App {
         }
     }
 
-    /// The column at section `n`: its first line under the cursor, at the
+    /// The column showing section `n`, its heading under the cursor at the
     /// top of the column.
     pub(super) fn go_to_section(&mut self, n: usize) {
-        let cols = self.column_cols();
-        let rows = self.column(cols);
-        let Some(at) = rows.iter().position(|r| r.section == n) else {
+        let there = n == 0 || self.told_story().is_some_and(|s| s.chapter(n).is_some());
+        if !there {
             return;
-        };
-        self.reader.cur = at;
-        self.reader.top = at;
+        }
+        self.show_section(n);
+        self.reader.cur = 0;
+        self.reader.top = 0;
         self.follow();
+    }
+
+    /// The column's rows section `n`'s: what was selected in another is let
+    /// go.
+    fn show_section(&mut self, n: usize) {
+        if self.reader.section == n {
+            return;
+        }
+        self.reader.section = n;
+        self.reader.visual = None;
+        self.selection = None;
+    }
+
+    /// The section holding the story's first line that `is` one gone to,
+    /// shown with the cursor on that line; whether there is one.
+    pub(super) fn open_line(&mut self, is: impl Fn(&Row) -> bool) -> bool {
+        let rows = self.whole_column();
+        let Some(i) = rows.iter().position(is) else {
+            return false;
+        };
+        let section = rows[i].section;
+        let at = i - rows.partition_point(|r| r.section < section);
+        if section != self.reader.section {
+            self.show_section(section);
+            self.reader.top = at.saturating_sub(2);
+        }
+        self.reader.cur = at;
+        self.follow_column();
+        true
     }
 
     /// The outline's entry `i` chosen: the column shows where it is.
@@ -1157,30 +1221,11 @@ impl App {
         }
     }
 
-    /// ] and [ in the Story view: the next chapter's heading at the top of
-    /// the column, or the one before's, from the first back to the case.
+    /// ] and [ in the Story view: the next chapter at its heading, or the
+    /// one before, from the first back to the case; past the last, nothing.
     pub(super) fn chapter_step(&mut self, step: i32) {
-        let here = self.reader.cur;
-        let cols = self.column_cols();
-        let rows = self.column(cols);
-        let found = if step > 0 {
-            rows.iter()
-                .enumerate()
-                .skip(here + 1)
-                .find(|(_, r)| r.heading)
-                .map(|(i, _)| i)
-        } else {
-            let own = rows[..(here + 1).min(rows.len())]
-                .iter()
-                .rposition(|r| r.heading)
-                .unwrap_or(0);
-            rows[..own].iter().rposition(|r| r.heading).or(Some(0))
-        };
-        if let Some(at) = found {
-            self.reader.cur = at;
-            self.reader.top = at;
-            self.follow();
-        }
+        let to = self.reader.section as i32 + step.signum();
+        self.go_to_section(to.max(0) as usize);
     }
 
     // ── The column ──────────────────────────────────────────────────────────
@@ -1195,9 +1240,26 @@ impl App {
         self.diff_area()
     }
 
-    /// The column laid out for `cols`, again only when its width has
-    /// changed or the story or the colors have.
+    /// The rows of the section shown, laid out for `cols`, again only when
+    /// the width has changed or the story or the colors have; the whole
+    /// story's on a page of its own (page.rs).
     pub(super) fn column(&mut self, cols: usize) -> &[Row] {
+        let (section, page) = (self.reader.section, self.page);
+        let rows = self.laid_out(cols);
+        if page {
+            return rows;
+        }
+        let from = rows.partition_point(|r| r.section < section);
+        let to = rows.partition_point(|r| r.section <= section);
+        &rows[from..to]
+    }
+
+    /// The whole story's rows, section after section.
+    pub(super) fn whole_column(&mut self) -> &[Row] {
+        self.laid_out(self.column_cols())
+    }
+
+    fn laid_out(&mut self, cols: usize) -> &[Row] {
         let fresh = self
             .reader
             .laid
@@ -1212,30 +1274,18 @@ impl App {
             .map_or(&[], |(_, rows)| rows.as_slice())
     }
 
+    /// The story laid out again: the cursor and the view stay as far into
+    /// their section, as far as it now goes.
     fn lay_out(&mut self, cols: usize) {
-        // Laid out again at another width: the cursor and the view kept on
-        // their section, as far into it.
-        let before = self.reader.laid.take().map(|(_, rows)| {
-            let place = |at: usize| {
-                let section = rows.get(at).map_or(0, |r| r.section);
-                let start = rows.iter().position(|r| r.section == section).unwrap_or(0);
-                (section, at.saturating_sub(start))
-            };
-            (place(self.reader.cur), place(self.reader.top))
-        });
         self.ask_hunk_colors();
         let rows = self.lay_column(cols);
-        if let Some((cur, top)) = before {
-            let back = |(section, into): (usize, usize)| {
-                let start = rows.iter().position(|r| r.section == section).unwrap_or(0);
-                let len = rows.iter().filter(|r| r.section == section).count();
-                start + into.min(len.saturating_sub(1))
-            };
-            self.reader.cur = back(cur);
-            self.reader.top = back(top);
-        }
-        self.reader.laid = Some((cols as u16, rows));
-        self.reader.stale = false;
+        let r = &mut self.reader;
+        r.section = r.section.min(rows.last().map_or(0, |row| row.section));
+        let len = rows.iter().filter(|row| row.section == r.section).count();
+        r.cur = r.cur.min(len.saturating_sub(1));
+        r.top = r.top.min(len.saturating_sub(1));
+        r.laid = Some((cols as u16, rows));
+        r.stale = false;
     }
 
     /// Asks for the colors of the diff's hunks not colored yet, in one
@@ -1304,34 +1354,34 @@ impl App {
         self.reader.stale = true;
     }
 
-    /// The cursor kept on a line and in sight.
+    /// The cursor kept on a line and in sight, the section's last line no
+    /// higher than the column's bottom.
     pub(super) fn keep_reading(&mut self) {
-        let cols = self.column_cols();
-        let n = self.column(cols).len();
         let h = self.column_rect().height as usize;
-        let r = &mut self.reader;
-        r.cur = r.cur.min(n.saturating_sub(1));
-        if r.cur < r.top {
-            r.top = r.cur;
-        } else if h > 0 && r.cur >= r.top + h {
-            r.top = r.cur + 1 - h;
+        let (mut cur, mut top) = (self.reader.cur, self.reader.top);
+        let rows = self.column(self.column_cols());
+        cur = cur.min(rows.len().saturating_sub(1));
+        if cur < top {
+            top = cur;
+        } else if h > 0 && cur >= top + h {
+            top = cur + 1 - h;
         }
-        r.top = r.top.min(n.saturating_sub(1));
+        top = top.min(rows.len().saturating_sub(h.max(1)));
         // Nor under the rows pinned at the top: the column goes back
         // until the cursor's line is under them.
-        let rows = r.laid.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
-        while r.top > 0 && r.cur >= r.top && r.cur < r.top + stuck(rows, r.top).len() {
-            r.top -= 1;
+        while top > 0 && cur >= top && cur < top + stuck(rows, top).len() {
+            top -= 1;
         }
+        (self.reader.cur, self.reader.top) = (cur, top);
     }
 
     /// The cursor moved down from under the rows pinned at the column's
     /// top, after the column scrolled.
     fn clear_of_pins(&mut self) {
-        let r = &mut self.reader;
-        let rows = r.laid.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
-        let under = r.top + stuck(rows, r.top).len();
-        r.cur = r.cur.max(under).min(rows.len().saturating_sub(1));
+        let (cur, top) = (self.reader.cur, self.reader.top);
+        let rows = self.column(self.column_cols());
+        let under = top + stuck(rows, top).len();
+        self.reader.cur = cur.max(under).min(rows.len().saturating_sub(1));
     }
 
     /// A press or a drag on the column's scroll bar at `row`: its view
@@ -1409,7 +1459,7 @@ impl App {
             spans,
             section: 0,
             does: Does::Nothing,
-            heading: false,
+            chips: Vec::new(),
             bg: None,
             code: None,
             pins: Vec::new(),
@@ -1441,15 +1491,12 @@ impl App {
         let room = cols.saturating_sub(kit::spans_width(&size) + 3).max(1);
         for (i, line) in wrap(&title, room).into_iter().enumerate() {
             let right = if i == 0 { size.clone() } else { Vec::new() };
-            rows.push(Row {
-                heading: i == 0,
-                ..plain(kit::header_bar(
-                    cols,
-                    vec![Span::styled(line, Tone::Text.bold(theme))],
-                    right,
-                    theme,
-                ))
-            });
+            rows.push(plain(kit::header_bar(
+                cols,
+                vec![Span::styled(line, Tone::Text.bold(theme))],
+                right,
+                theme,
+            )));
         }
         let mut under: Vec<String> = Vec::new();
         if let Some(change) = &self.change {
@@ -1665,7 +1712,7 @@ impl App {
             spans,
             section: n,
             does: Does::Nothing,
-            heading: false,
+            chips: Vec::new(),
             bg: None,
             code: None,
             pins: Vec::new(),
@@ -1682,23 +1729,24 @@ impl App {
         } else {
             String::new()
         };
-        rows.push(Row {
-            heading: true,
-            ..plain(kit::header_bar(
-                cols,
-                vec![Span::styled(
-                    format!("{number}{}", chapter.title),
-                    Tone::Text.bold(theme),
-                )],
-                vec![Span::styled(
-                    story::count_words(story.count_of(n)),
-                    Tone::Dim.style(theme),
-                )],
-                theme,
-            ))
-        });
+        rows.push(plain(kit::header_bar(
+            cols,
+            vec![Span::styled(
+                format!("{number}{}", chapter.title),
+                Tone::Text.bold(theme),
+            )],
+            vec![Span::styled(
+                story::count_words(story.count_of(n)),
+                Tone::Dim.style(theme),
+            )],
+            theme,
+        )));
         if with_strip {
-            rows.push(plain(strip_row(story, n, cols, theme)));
+            let (spans, chips) = strip_row(story, n, cols, theme);
+            rows.push(Row {
+                chips,
+                ..plain(spans)
+            });
         }
         // The text parts' boxes: the lines are laid out in the box's room,
         // a column in from each side.
@@ -2150,8 +2198,8 @@ impl App {
         }
     }
 
-    /// Tab in the column: the cursor on the next place a habit names after
-    /// it (`back`: before it), else the view switcher.
+    /// Tab in the column: the cursor on the next place a habit of the
+    /// chapter names after it (`back`: before it), else the view switcher.
     fn tab_to_place(&mut self, back: bool) {
         let cols = self.column_cols();
         let cur = self.reader.cur;
@@ -2431,14 +2479,15 @@ impl App {
         self.scroll_column(3, down);
     }
 
-    /// The column scrolled `by` lines, its cursor kept in sight.
+    /// The column scrolled `by` lines, as far as the section's last line at
+    /// its bottom, its cursor kept in sight.
     fn scroll_column(&mut self, by: usize, down: bool) {
         let cols = self.column_cols();
         let n = self.column(cols).len();
         let h = self.column_rect().height as usize;
         let r = &mut self.reader;
         r.top = if down {
-            (r.top + by).min(n.saturating_sub(1))
+            (r.top + by).min(n.saturating_sub(h.max(1)))
         } else {
             r.top.saturating_sub(by)
         };
@@ -2462,8 +2511,8 @@ impl App {
     /// A press on something of the Story view: an entry of the outline
     /// is chosen, and read from when it already was; a line of the column
     /// takes the cursor, and does what it does when it already had it.
-    /// What a second press does waits for the mouse to be let go, so a
-    /// drag selects instead.
+    /// What a second press does, and a press on a chapter of the strip,
+    /// waits for the mouse to be let go, so a drag selects instead.
     pub(super) fn story_press(&mut self, hit: Hit) -> Act {
         match hit {
             Hit::Item(i) => {
@@ -2486,6 +2535,7 @@ impl App {
                     self.follow();
                 }
             }
+            Hit::Chapter(_) => self.open_on_up = Some(hit),
         }
         self.read_if_reading();
         Act::Redraw
@@ -2516,6 +2566,10 @@ impl App {
         match hit {
             Hit::Item(_) => self.read_from_here(),
             Hit::Line(_) => self.act_on_line(Some(at)),
+            Hit::Chapter(n) => self.trail_jump_moved(|app| {
+                app.focus = Focus::New;
+                app.go_to_section(n);
+            }),
         }
     }
 
@@ -2677,7 +2731,8 @@ impl App {
     }
 
     /// The column, from its first line, the cursor's line on the
-    /// highlight, a scroll bar at its right edge.
+    /// highlight, the section's scroll bar at its right edge, all thumb
+    /// where the section fits.
     fn draw_column(&mut self, buf: &mut Buffer, theme: &Theme) {
         let rect = self.column_rect();
         let cols = self.column_cols();
@@ -2736,6 +2791,14 @@ impl App {
             if row.does != Does::Nothing {
                 self.hits.push((Hit::Line(i), line));
             }
+            for (n, at) in &row.chips {
+                let chip =
+                    Rect::new(x0 + at.start as u16, y, at.len() as u16, 1).intersection(line);
+                if self.lit == Some(Hit::Chapter(*n)) {
+                    buf.set_style(chip, Style::new().bg(Surface::Raised.color(theme)));
+                }
+                self.hits.push((Hit::Chapter(*n), chip));
+            }
             // What a drag of the mouse copies: a box's lines without its
             // sides, and none of its edges.
             if !row.edge {
@@ -2751,6 +2814,11 @@ impl App {
                 (total, top, h),
                 theme,
             );
+        } else if !self.page {
+            let thumb = Spans::from(Span::styled("┃", Tone::Text.style(theme)));
+            for y in rect.y..rect.bottom() {
+                put_line(buf, rect.right().saturating_sub(1), y, 1, &thumb);
+            }
         }
     }
 }
