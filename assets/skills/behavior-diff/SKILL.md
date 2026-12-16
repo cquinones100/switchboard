@@ -20,7 +20,7 @@ Run the change on its merge base and on the branch, and write what each side did
 The change is the one checked out in the directory given as the argument (`M-d`'s menu gives the one it shows), `<worktree>` below; with none, it is the tab's (`git rev-parse --show-toplevel`). Run `switchboard diff-story --behavior-dir '<worktree>'`. It prints the folder the runs go in, `<runs>` below. When it fails, say what it said and stop:
 
 - A worktree of someone else's PR, checked out untrusted, is refused: none of its code runs here. Say that `switchboard try --sealed` runs it sealed off, and never run any of it another way.
-- One holding commits that aren't the user's (a fork's branch checked out by hand), or partway through a merge or a rebase, is refused too, and says what to do: that is the user's to do, so never edit `trusted-dirs` yourself or run the code another way.
+- One holding commits that are neither the user's nor on a branch of `origin` (a fork's branch checked out by hand), or partway through a merge or a rebase, is refused too, and says what to do: that is the user's to do, so never edit `trusted-dirs` yourself or run the code another way.
 - With no base found there is nothing to compare with.
 
 Read `<runs>/change.json`: `commit` (HEAD), `base` (the merge base), `uncommitted` (whether the worktree holds edits not committed), `baseWorktree` and `prefix`, which every file you write there starts with. Keep these values for step 5, however long the runs take.
