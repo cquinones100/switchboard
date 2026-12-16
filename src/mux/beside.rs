@@ -3,7 +3,7 @@
 //! at its right list what the pane can open, centered in them, each a row
 //! with its key as the kit's keycap and what it does: the tab's note, a
 //! split to the right, the PR, the ticket (in Claude's place, as their
-//! keys show them), a link read beside the pane, and under
+//! keys show them), the behavior map (board 227), a link read beside the pane, and under
 //! them how to widen the pane. New with the lone pane's cap,
 //! with no tmux-version file behind it.
 //!
@@ -11,7 +11,7 @@
 //! no key is bound to (a default keys.json unbinds) shows its name alone,
 //! from where the keys start, so no blank key column reads as a key missing. The PR's and the ticket's
 //! rows show only when the tab has one (the ticket as M-i finds it) and its
-//! service is on. A row does what its key does, and is a
+//! service is on, the behavior map's while it has one (`Server::tab_map`). A row does what its key does, and is a
 //! click, lit under the mouse, through the header's keys
 //! (`header::Button::Beside`), so it goes where they go.
 //!
@@ -34,6 +34,7 @@ pub enum Beside {
     Split,
     Pr,
     Ticket,
+    Map,
     Link,
 }
 
@@ -45,6 +46,7 @@ impl Beside {
             Beside::Split => Action::Split(Direction::Right),
             Beside::Pr => Action::part(crate::views::commands::PR_VIEW),
             Beside::Ticket => Action::part(crate::views::commands::TICKET_VIEW),
+            Beside::Map => Action::part(crate::views::commands::BEHAVIOR_MAP_TOGGLE),
             Beside::Link => Action::part(crate::views::commands::READ_LINK),
         }
     }
@@ -55,24 +57,28 @@ impl Beside {
             Beside::Split => "Split to the right",
             Beside::Pr => "The PR",
             Beside::Ticket => "The ticket",
+            Beside::Map => "Behavior map",
             Beside::Link => "Read a link",
         }
     }
 }
 
-/// The rows a tab gets: the PR's and the ticket's only when it has one.
-pub fn rows(pr: bool, ticket: bool) -> Vec<Beside> {
+/// The rows a tab gets: the PR's, the ticket's and the behavior map's only
+/// when it has one.
+pub fn rows(pr: bool, ticket: bool, map: bool) -> Vec<Beside> {
     [
         Beside::Note,
         Beside::Split,
         Beside::Pr,
         Beside::Ticket,
+        Beside::Map,
         Beside::Link,
     ]
     .into_iter()
     .filter(|b| match b {
         Beside::Pr => pr,
         Beside::Ticket => ticket,
+        Beside::Map => map,
         _ => true,
     })
     .collect()
@@ -224,34 +230,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pr_and_ticket_rows_show_only_when_the_tab_has_them() {
+    fn the_pr_ticket_and_map_rows_show_only_when_the_tab_has_them() {
         assert_eq!(
-            rows(false, false),
+            rows(false, false, true),
+            [Beside::Note, Beside::Split, Beside::Map, Beside::Link]
+        );
+        assert_eq!(Beside::Map.action(), Action::part("behavior-map-toggle"));
+        assert_eq!(
+            rows(false, false, false),
             [Beside::Note, Beside::Split, Beside::Link]
         );
-        assert_eq!(rows(true, true).len(), 5);
+        assert_eq!(rows(true, true, true).len(), 6);
     }
 
     #[test]
     fn each_row_shows_its_bound_key_and_a_rebound_one() {
         let mut bindings = Bindings::default();
-        let (keyed, last) = lines(&bindings, &rows(false, false));
+        let (keyed, last) = lines(&bindings, &rows(false, false, false));
         assert_eq!(keyed[0].1.as_deref(), Some("M-e"));
         assert_eq!(keyed[2].1.as_deref(), Some("M-u"));
         assert!(last.contains("C-M-S-l"), "{last}");
         bindings.apply(&serde_json::json!({"root": {"M-e": null, "M-n": "notes-beside"}}));
-        let (keyed, _) = lines(&bindings, &rows(false, false));
+        let (keyed, _) = lines(&bindings, &rows(false, false, false));
         assert_eq!(keyed[0].1.as_deref(), Some("M-n"));
         bindings
             .apply(&serde_json::json!({"root": {"M-n": null}, "prefix": {"e": "notes-beside"}}));
-        let (keyed, _) = lines(&bindings, &rows(false, false));
+        let (keyed, _) = lines(&bindings, &rows(false, false, false));
         assert_eq!(keyed[0].1.as_deref(), Some("M-b e"));
     }
 
     #[test]
     fn a_row_with_no_key_starts_its_label_where_the_keys_start() {
         let bindings = Bindings::default();
-        let (mut keyed, last) = lines(&bindings, &rows(false, false));
+        let (mut keyed, last) = lines(&bindings, &rows(false, false, false));
         keyed[2].1 = None;
         let mut buf = Buffer::empty(Rect::new(0, 0, 120, 40));
         let hits = draw(
@@ -279,7 +290,7 @@ mod tests {
     #[test]
     fn nothing_is_drawn_where_the_list_doesnt_fit() {
         let bindings = Bindings::default();
-        let (keyed, last) = lines(&bindings, &rows(true, true));
+        let (keyed, last) = lines(&bindings, &rows(true, true, true));
         let mut buf = Buffer::empty(Rect::new(0, 0, 200, 40));
         let wide = draw(
             &mut buf,
@@ -290,7 +301,7 @@ mod tests {
             true,
             &Theme::DARK,
         );
-        assert_eq!(wide.len(), 5);
+        assert_eq!(wide.len(), 6);
         let narrow = draw(
             &mut buf,
             Rect::new(180, 0, 20, 40),

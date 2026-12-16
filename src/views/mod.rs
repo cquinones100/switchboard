@@ -108,6 +108,7 @@ pub mod commands {
     pub const OPEN_MEDIA: &str = "open-media";
     pub const OPEN_CODE: &str = "open-code";
     pub const BEHAVIOR_MAP: &str = "behavior-map";
+    pub const BEHAVIOR_MAP_TOGGLE: &str = "behavior-map-toggle";
     pub const OPEN_MERGE_QUEUE: &str = "open-merge-queue";
     pub const OPEN_LINEAR_PROJECT: &str = "open-linear-project";
     pub const COPY_TICKET_ID: &str = "copy-ticket-id";
@@ -315,6 +316,14 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
         )
         .listed(switchboard_plugin_api::When::on(&["behavior_map"]))
         .palette(
+            BEHAVIOR_MAP_TOGGLE,
+            "Open or close this tab's behavior map",
+            "With a behavior map open in the tab, for any folder, it closes, whichever pane has the keys; otherwise the map of the pane's folder opens, in the side panel beside a narrow lone pane, else in the pane's place. The top bar shows the key while the tab has a map, lit while one is open.",
+            &["claude", "panes", "tdd"],
+            Some("M-m"),
+        )
+        .listed(switchboard_plugin_api::When::on(&["behavior_map"]))
+        .palette(
             OPEN_MERGE_QUEUE,
             "Open the repository's merge queue in the browser",
             "The queue is the one for the branch's PR's base branch, else for the repository's default branch when the branch has no PR. When it can't be found, a box says why.",
@@ -433,6 +442,9 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
 pub enum ViewsEvent {
     /// Something to say on a client: why a link couldn't be opened.
     Say { client: ClientId, text: String },
+    /// The tabs with a behavior map, as a look found them; `None` when it
+    /// failed.
+    Maps(Option<std::collections::HashSet<crate::mux::TabId>>),
     /// A link to open on a client, from a task that found it.
     Open { client: ClientId, url: String },
     /// Where a link is opening, read off the server's task: said until
@@ -469,11 +481,12 @@ pub enum ViewsEvent {
 
 /// What the server keeps for the views: the links in what you sent each
 /// pane's Claude and in what it answered, and when each note's links were
-/// first seen. A search's rows are its box's (`search_box`).
+/// first seen; and which tabs have a behavior map. A search's rows are its box's (`search_box`).
 #[derive(Default)]
 pub struct Views {
     pub(crate) given: given::Given,
     pub(crate) seen: seen::Seen,
+    pub(crate) maps: crate::behavior_map::look::Maps,
 }
 
 /// The program's directory argument, else where it runs.

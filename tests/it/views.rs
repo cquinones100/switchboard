@@ -1408,28 +1408,14 @@ fn the_link_commands_list_the_newest_link_first_across_the_pane_and_prompts() {
     first(&mut client, "http://127.0.0.1:9/screen");
 }
 
-/// What the image views keep, under a test's home.
 #[test]
-fn m_m_does_nothing_now_that_m_v_answers_it() {
+fn no_action_is_named_pr_ready_now_that_m_v_answers_it() {
     let server = start(json!({"linear": false}));
-    let mut client = server.attach(140, 36);
-    client.wait_text("$");
     let (code, _, said) = server.run(&["press", "pr-ready"]);
     assert_ne!(code, 0, "no action is named pr-ready: {said}");
-    // M-m, then M-p's palette on the same connection, so the palette shows
-    // only once M-m was handled: no box of M-m's is there with it.
-    client.send(b"\x1bm");
-    client.send(b"\x1bp");
-    let screen = client.wait_for("the palette", |s| s.iter().any(|l| l.contains('╭')));
-    assert!(
-        !screen
-            .iter()
-            .any(|l| l.contains("Ready to merge?") || l.contains("Reaching out to GitHub")),
-        "{}",
-        screen.join("\n")
-    );
 }
 
+/// What the image views keep, under a test's home.
 fn image_cache(home: &Path) -> switchboard::views::image::cache::Cache {
     switchboard::views::image::cache::Cache::at(home.join(".cache/switchboard"))
 }

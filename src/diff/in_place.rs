@@ -49,6 +49,7 @@ use anyhow::{Result, anyhow};
 use ratatui::layout::Rect;
 
 use crate::mux::layout::Layout;
+use crate::mux::procinfo::Program;
 use crate::mux::server::{ClientId, Server, Tab};
 use crate::mux::{Direction, PaneId, TabId};
 
@@ -129,6 +130,29 @@ const VIEW_MARKS: &[&str] = &[
     // Mission control's logs read beside the pane.
     crate::views::again::CI_LOG,
 ];
+
+/// Whether the Notes a pane is marked as has quit to the shell it was
+/// started from, or to what was started there next.
+pub(crate) fn notes_has_quit(program: Program) -> bool {
+    crate::agent::sessions::named_like_claude(program)
+        || program.command().is_some_and(|command| {
+            crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
+        })
+}
+
+/// Whether a program is a tab's work: Claude in front, or a pane started as
+/// a shell or Claude.
+pub(crate) fn is_work(program: Program) -> bool {
+    let sessions = crate::agent::sessions::sessions_dir();
+    let own = program.own.and_then(crate::mux::procinfo::command_of);
+    crate::agent::sessions::pane_runs_claude(&sessions, program)
+        || own.is_some_and(|command| {
+            crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
+                || crate::agent::sessions::is_claude_name(&command, || {
+                    program.own.and_then(crate::mux::procinfo::args_of)
+                })
+        })
+}
 
 /// What is beside a narrow lone pane that `clear_beside` would close: the
 /// pane, the width it has, and the views beside it.
@@ -299,6 +323,12 @@ impl Server {
     /// tool standing in for a pane while it runs the program it was started
     /// with (`@in_place_pid`), not one a respawn put in its place.
     pub fn runs_view(&self, pane: PaneId) -> bool {
+        self.view_unless(pane, notes_has_quit)
+    }
+
+    /// `runs_view`, `quit` saying whether a pane marked as Notes' has been
+    /// quit.
+    pub(crate) fn view_unless(&self, pane: PaneId, quit: impl Fn(Program) -> bool) -> bool {
         let Some(slot) = self.panes.get(&pane) else {
             return false;
         };
@@ -308,11 +338,8 @@ impl Server {
         // The one Notes, found by its lock where it was started from a
         // shell, keeps its mark when it quits back to that shell, or to
         // what was started there next.
-        let notes_quit = slot.opts.get("@notes_pane").is_some_and(|v| v == "1")
-            && (crate::agent::sessions::named_like_claude(&slot.pane)
-                || slot.pane.foreground_command().is_some_and(|command| {
-                    crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
-                }));
+        let notes_quit =
+            slot.opts.get("@notes_pane").is_some_and(|v| v == "1") && quit(slot.pane.program());
         let marked = marked && !notes_quit;
         let tool = slot.opts.contains_key(IN_PLACE)
             && slot
@@ -337,17 +364,9 @@ impl Server {
 
     /// Whether a pane is a tab's work pane: one running Claude or a shell.
     fn runs_work(&self, pane: PaneId) -> bool {
-        let Some(slot) = self.panes.get(&pane) else {
-            return false;
-        };
-        let own = slot.pane.pid().and_then(crate::mux::procinfo::command_of);
-        self.runs_claude(pane)
-            || own.is_some_and(|command| {
-                crate::mux::persist::is_shell(crate::mux::persist::program_name(&command))
-                    || crate::agent::sessions::is_claude_name(&command, || {
-                        slot.pane.pid().and_then(crate::mux::procinfo::args_of)
-                    })
-            })
+        self.panes
+            .get(&pane)
+            .is_some_and(|slot| is_work(slot.pane.program()))
     }
 
     /// What `clear_beside` would keep and close, changing nothing: a tab of
@@ -357,17 +376,27 @@ impl Server {
     /// another view (parked behind it, closed too, after it); and at least
     /// `BESIDE_LEAST` columns spare beside the pane alone and right of it now.
     pub fn beside(&self, tab_id: TabId) -> Option<Beside> {
+        self.beside_by(tab_id, &|p| self.runs_view(p), &|p| self.runs_work(p))
+    }
+
+    /// `beside`, told which panes are views and which are work, so
+    /// `Server::view_dir` can ask without reading what their programs are.
+    pub(crate) fn beside_by(
+        &self,
+        tab_id: TabId,
+        runs_view: &dyn Fn(PaneId) -> bool,
+        runs_work: &dyn Fn(PaneId) -> bool,
+    ) -> Option<Beside> {
         let tab = self.tabs.get(&tab_id)?;
         if tab.zoomed || matches!(tab.layout, Layout::Pane(_)) {
             return None;
         }
         let panes = tab.layout.panes();
-        let (front, lone): (Vec<PaneId>, Vec<PaneId>) =
-            panes.iter().partition(|p| self.runs_view(**p));
+        let (front, lone): (Vec<PaneId>, Vec<PaneId>) = panes.iter().partition(|p| runs_view(**p));
         let [lone] = lone.as_slice() else {
             return None;
         };
-        if !self.runs_work(*lone) {
+        if !runs_work(*lone) {
             return None;
         }
         // Each view with the views parked behind it, which closing it would
@@ -380,7 +409,7 @@ impl Server {
             for _ in 0..self.panes.len() {
                 match self.parked_of(behind) {
                     Some(p) if p == *lone || panes.contains(&p) => break,
-                    Some(p) if self.runs_view(p) && self.panes[&p].tab == tab_id => {
+                    Some(p) if runs_view(p) && self.panes[&p].tab == tab_id => {
                         views.push(p);
                         behind = p;
                     }

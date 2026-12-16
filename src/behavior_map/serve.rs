@@ -1,7 +1,7 @@
 //! The behavior map view opened beside a tab's pane, as every view key
 //! opens one: M-p's "Show this tab's behavior map" takes the side panel
 //! beside a narrow lone pane, else the pane's place, and gives the view the
-//! keys; `switchboard behavior-map show`, which the skill runs once the
+//! keys, as M-m does, which closes it again; `switchboard behavior-map show`, which the skill runs once the
 //! first event is recorded, takes the side panel only and leaves the keys
 //! where they were, so Claude's pane is never hidden or the typing in it
 //! cut off, saying so where there is no room. The view's pane is marked
@@ -24,12 +24,47 @@ pub const BEHAVIOR_MAP_DIR: &str = "@behavior_map_dir";
 /// How the view is opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opening {
-    /// From M-p: in the pane's place where the side panel has no room,
+    /// From M-p or M-m: in the pane's place where the side panel has no room,
     /// and given the keys.
     ByYou,
     /// From the command: in the side panel alone, the keys left where
     /// they were.
     Beside,
+}
+
+/// The map open in a tab, for any folder. Found here rather than by
+/// `Views::marked_in`, since M-p's command runs with the views' part taken
+/// out of the registry.
+pub fn open_in(ctx: &dyn Ctx, tab: TabId) -> Option<PaneId> {
+    ctx.tab(tab)?.layout.panes().into_iter().find(|p| {
+        ctx.panes()
+            .get(p)
+            .is_some_and(|s| s.opts.get(BEHAVIOR_MAP_VIEW).is_some_and(|v| v == "1"))
+    })
+}
+
+/// M-p's "Show this tab's behavior map", and with `toggle` M-m, which
+/// closes a map open in the tab, for any folder, whichever pane has the
+/// focus.
+pub fn by_you(ctx: &mut dyn Ctx, client: ClientId, toggle: bool) {
+    if !crate::settings::is_on(crate::settings::Key::BEHAVIOR_MAP) {
+        ctx.say(Some(client), crate::behavior_map::OFF);
+        return;
+    }
+    let Some(pane) = ctx.current_pane(client) else {
+        return;
+    };
+    let Some(tab) = ctx.pane_tab(pane) else {
+        return;
+    };
+    if toggle && let Some(view) = open_in(ctx, tab) {
+        crate::views::Views::close_view(ctx, view);
+        return;
+    }
+    let dir = ctx.view_dir(tab, pane).resolve();
+    if let Err(e) = open(ctx, Some(client), tab, pane, &dir, Opening::ByYou) {
+        ctx.say(Some(client), &e);
+    }
 }
 
 /// The view for the task's folder `dir` beside `pane`; what to say, if
@@ -56,16 +91,7 @@ pub fn open(
             slot.opts.insert(BEHAVIOR_MAP_DIR.into(), dir_text.clone());
         }
     };
-    // Found here rather than by `Views::marked_in`, since M-p's command runs
-    // with the views' part taken out of the registry.
-    let marked = ctx.tab(tab).and_then(|t| {
-        t.layout.panes().into_iter().find(|p| {
-            ctx.panes()
-                .get(p)
-                .is_some_and(|s| s.opts.get(BEHAVIOR_MAP_VIEW).is_some_and(|v| v == "1"))
-        })
-    });
-    if let Some(old) = marked {
+    if let Some(old) = open_in(ctx, tab) {
         let read = ctx
             .pane(old)
             .and_then(|s| s.opts.get(BEHAVIOR_MAP_DIR).cloned());

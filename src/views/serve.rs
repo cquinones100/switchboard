@@ -126,6 +126,10 @@ impl Part for Views {
         "the PR, ticket and link views"
     }
 
+    fn on_tick(&mut self, ctx: &mut dyn Ctx) {
+        self.maps.tick(ctx);
+    }
+
     fn on_event(&mut self, ctx: &mut dyn Ctx, event: Box<dyn std::any::Any + Send>) {
         if let Ok(event) = event.downcast::<ViewsEvent>() {
             self.event(ctx, *event);
@@ -174,27 +178,8 @@ impl Views {
             commands::COPY_MENTIONED_TAB => self.pick_mentioned_tab(ctx, client, true),
             commands::OPEN_MEDIA => self.open_media(ctx, client),
             commands::OPEN_CODE => ctx.open_code(client),
-            commands::BEHAVIOR_MAP
-                if !crate::settings::is_on(crate::settings::Key::BEHAVIOR_MAP) =>
-            {
-                ctx.say(Some(client), crate::behavior_map::OFF);
-            }
-            commands::BEHAVIOR_MAP => {
-                if let Some((pane, tab, dir)) = Self::here(ctx, client) {
-                    let dir = Self::side_dir(ctx, tab, pane, dir);
-                    let opened = crate::behavior_map::serve::open(
-                        ctx,
-                        Some(client),
-                        tab,
-                        pane,
-                        &dir,
-                        crate::behavior_map::serve::Opening::ByYou,
-                    );
-                    if let Err(e) = opened {
-                        ctx.say(Some(client), &e);
-                    }
-                }
-            }
+            commands::BEHAVIOR_MAP => crate::behavior_map::serve::by_you(ctx, client, false),
+            commands::BEHAVIOR_MAP_TOGGLE => crate::behavior_map::serve::by_you(ctx, client, true),
             commands::OPEN_MERGE_QUEUE => self.open_merge_queue(ctx, client),
             commands::OPEN_LINEAR_PROJECT => self.open_project(ctx, client),
             commands::COPY_TICKET_ID => self.copy_ticket(ctx, client, false),
@@ -211,6 +196,7 @@ impl Views {
     pub fn event(&mut self, ctx: &mut dyn Ctx, event: ViewsEvent) {
         match event {
             ViewsEvent::Say { client, text } => ctx.say(Some(client), &text),
+            ViewsEvent::Maps(has) => self.maps.answer(ctx, has),
             ViewsEvent::Open { client, url } => self.open_link(ctx, client, url),
             ViewsEvent::Opening { client, words } => {
                 // Never on another client, where nothing would close it.
@@ -264,33 +250,15 @@ impl Views {
 
     /// The directory a view key reads: the narrow lone pane's with views
     /// beside it (`beside`), whichever pane has the focus, else `work_dir`.
-    pub(crate) fn side_dir(ctx: &dyn Ctx, tab: TabId, pane: PaneId, dir: PathBuf) -> PathBuf {
-        ctx.beside(tab)
-            .and_then(|b| ctx.pane_dir(b.lone))
-            .unwrap_or_else(|| Self::work_dir(ctx, tab, pane, dir))
+    pub(crate) fn side_dir(ctx: &dyn Ctx, tab: TabId, pane: PaneId) -> PathBuf {
+        ctx.view_dir(tab, pane).resolve()
     }
 
-    /// The directory a tab's work is in, for its ticket: `dir`, the
-    /// focused pane's, unless that pane is Notes beside the work, which runs
+    /// The directory a tab's work is in, for its ticket: the focused
+    /// pane's, unless that pane is Notes beside the work, which runs
     /// in your home; then another pane's of the tab.
-    pub(crate) fn work_dir(ctx: &dyn Ctx, tab: TabId, pane: PaneId, dir: PathBuf) -> PathBuf {
-        let notes = |p: &PaneId| {
-            ctx.panes()
-                .get(p)
-                .is_some_and(|s| s.opts.contains_key("@notes_pane"))
-        };
-        if !notes(&pane) {
-            return dir;
-        }
-        // The directory the tab is named from, its work pane's.
-        if let Some(path) = ctx.tab_path(tab) {
-            return path.to_path_buf();
-        }
-        ctx.panes()
-            .iter()
-            .filter(|(p, s)| s.tab == tab && !notes(p))
-            .find_map(|(p, _)| ctx.pane_dir(*p))
-            .unwrap_or(dir)
+    pub(crate) fn work_dir(ctx: &dyn Ctx, tab: TabId, pane: PaneId) -> PathBuf {
+        ctx.view_dir(tab, pane).work()
     }
 
     /// The pane a view about the tab's work opens beside: the narrow lone
@@ -313,10 +281,10 @@ impl Views {
             .unwrap_or(pane)
     }
 
-    /// Closes a ticket view as M-w closes a pane: a shell in its place when
+    /// Closes a view (the ticket's, the behavior map) as M-w closes a pane: a shell in its place when
     /// it is the tab's last, and, in place of a pane no longer there,
     /// standing in for nothing, a shell rather than no tab.
-    fn close_ticket_view(&mut self, ctx: &mut dyn Ctx, view: PaneId) {
+    pub(crate) fn close_view(ctx: &mut dyn Ctx, view: PaneId) {
         if ctx.parked_of(view).is_none()
             && let Some(slot) = ctx.pane_mut(view)
         {
@@ -506,7 +474,7 @@ impl Views {
     /// (`open_beside`), the pane keeping its width (its cap after the diff
     /// or lazygit); closed, it leaves the columns empty.
     fn toggle_pr_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
+        let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
         if let Some(open) = self.marked_in(ctx, tab, PR_VIEW) {
@@ -514,7 +482,7 @@ impl Views {
             return;
         }
         // The work's, never Notes' beside it, which runs in your home.
-        let dir = Self::side_dir(ctx, tab, pane, dir);
+        let dir = Self::side_dir(ctx, tab, pane);
         let pane = Self::work_pane(ctx, tab, pane);
         self.open_pr_view(ctx, tab, pane, &dir);
     }
@@ -670,14 +638,14 @@ impl Views {
     /// M-i: the tab's ticket in Claude's place, or closed; with none
     /// found, yours to choose one from.
     fn toggle_ticket_view(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
+        let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = Self::side_dir(ctx, tab, pane, dir);
+        let dir = Self::side_dir(ctx, tab, pane);
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
         if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
-            self.close_ticket_view(ctx, open);
+            Self::close_view(ctx, open);
             return;
         }
         // The picker lists the tickets of the repository's source
@@ -894,8 +862,8 @@ impl Views {
                                 // Let go, the view closes as M-w closes a pane,
                                 // a shell in its place when it is the tab's last.
                                 None => {
-                                    server.with(|this: &mut crate::views::Views, ctx| {
-                                        this.close_ticket_view(ctx, view)
+                                    server.with(|_: &mut crate::views::Views, ctx| {
+                                        Self::close_view(ctx, view)
                                     });
                                     if let Some(slot) = server.pane_mut(view) {
                                         slot.opts.remove(TICKET_VIEW);
@@ -1106,10 +1074,10 @@ impl Views {
     /// M-l: the tab's ticket in the browser: its GitHub issue at once, its
     /// Linear ticket or project where Linear says it is.
     fn open_ticket(&mut self, ctx: &mut dyn Ctx, client: ClientId) {
-        let Some((pane, tab, dir)) = Self::here(ctx, client) else {
+        let Some((pane, tab, _)) = Self::here(ctx, client) else {
             return;
         };
-        let dir = Self::work_dir(ctx, tab, pane, dir);
+        let dir = Self::work_dir(ctx, tab, pane);
         // The ticket a view shows, so M-l opens what is on the screen: the
         // focused pane's (a ticket view, or a link view reading a ticket),
         // else the tab's ticket view.
@@ -1324,7 +1292,7 @@ impl Views {
         let dir = if from_view {
             dir
         } else {
-            Self::side_dir(ctx, tab, pane, dir)
+            Self::side_dir(ctx, tab, pane)
         };
         let dir = dir.to_string_lossy().into_owned();
         self.open_beside(

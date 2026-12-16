@@ -5,7 +5,8 @@
 //! web page served by a local server: here Claude records each meaningful
 //! moment with `switchboard behavior-map event` (`history`), following the
 //! `/switchboard:behavior-map` skill, and the view (`view`) draws the map as
-//! a Mermaid flowchart (`diagram`) beside the pane (`serve`), behind
+//! a Mermaid flowchart (`diagram`) beside the pane (`serve`), M-m's key shown
+//! while a tab has one (`look`), behind
 //! Settings' `behavior_map`. New, with no tmux-version file behind it.
 
 use std::io::Read;
@@ -16,6 +17,7 @@ use crate::settings::{self, Key};
 
 pub mod diagram;
 pub mod history;
+pub mod look;
 pub mod serve;
 pub mod view;
 

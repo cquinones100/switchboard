@@ -976,9 +976,8 @@ impl Extras {
         // tab's checkout, `@tab_dir`), the pane's own kept for starting work.
         let branch_ticket = pane.and_then(|p| {
             let tab = ctx.pane(p)?.tab;
-            let here = ctx.pane_dir(p).unwrap_or_else(|| dir.clone());
             // Notes beside the work reads the work's, as M-i does.
-            let work_dir = crate::views::Views::work_dir(ctx, tab, p, here);
+            let work_dir = crate::views::Views::work_dir(ctx, tab, p);
             ctx.part::<crate::views::Views>()
                 .ticket_here(ctx, tab, &work_dir)
         });

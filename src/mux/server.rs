@@ -3109,17 +3109,6 @@ impl Server {
         Some(self.tabs.get(&s.current)?.active)
     }
 
-    /// The directory a pane's tab is about: its tab's `@tab_dir` while that
-    /// directory is there (the review tab's PR worktree, whose Claude works
-    /// from the main clone), else the pane's own (`pane_own_dir`). The
-    /// tab's name, color and PR, and the keys that open something for this
-    /// directory (M-v, M-d), read this one. Never a directory that no
-    /// longer exists (a worktree removed under it), its nearest ancestor
-    /// that does taking its place.
-    pub fn pane_dir(&self, pane: PaneId) -> Option<PathBuf> {
-        crate::util::nearest_existing(&self.pane_dir_as_said(pane)?)
-    }
-
     /// The directories of a tab's panes as `pane_dir` has them, its Claude's
     /// first: where `wt` and M-W, in a pane outside a repository, find the
     /// tab's repository to offer first.
@@ -3134,41 +3123,6 @@ impl Server {
             .chain(others)
             .filter_map(|p| self.pane_dir(p))
             .collect()
-    }
-
-    /// The directory a program started from the pane starts in (a split, a
-    /// new tab, a respawn): the pane's own, never the tab's `@tab_dir`, so
-    /// nothing starts in a worktree of someone else's PR.
-    pub fn pane_own_dir(&self, pane: PaneId) -> Option<PathBuf> {
-        crate::util::nearest_existing(&self.pane_own_dir_as_said(pane)?)
-    }
-
-    /// The directory `pane_dir` names, which may no longer exist (a
-    /// worktree removed under the pane) before it climbs to the nearest
-    /// ancestor that does.
-    pub fn pane_dir_as_said(&self, pane: PaneId) -> Option<PathBuf> {
-        let tab_dir = self
-            .panes
-            .get(&pane)
-            .and_then(|slot| self.tabs.get(&slot.tab))
-            .and_then(|tab| tab.opts.get(TAB_DIR))
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_dir());
-        tab_dir.or_else(|| self.pane_own_dir_as_said(pane))
-    }
-
-    /// The directory a pane is in as its Claude or its program has it:
-    /// where its Claude last said it works, while that Claude is still in
-    /// front, else the directory of its program (`Pane::cwd`), whose
-    /// process stays in the directory it started in.
-    pub(crate) fn pane_own_dir_as_said(&self, pane: PaneId) -> Option<PathBuf> {
-        let slot = self.panes.get(&pane)?;
-        let said = slot
-            .pane
-            .foreground_pgid()
-            .and_then(|group| self.agents.dir(pane, group))
-            .map(std::path::Path::to_path_buf);
-        said.or_else(|| slot.pane.cwd())
     }
 
     /// Handles one input from a client; a left or right click's cell is
@@ -4822,7 +4776,7 @@ impl Server {
                     let ticket = self
                         .part::<crate::views::Views>()
                         .ticket_known(self, s.current);
-                    let rows = super::beside::rows(pr, ticket);
+                    let rows = super::beside::rows(pr, ticket, self.tab_map(s.current).is_some());
                     let (keyed, last) = super::beside::lines(&self.bindings, &rows);
                     let hover = match c.header_hover {
                         Some((_, super::header::Button::Beside(b))) => Some(b),
@@ -4971,6 +4925,7 @@ impl Server {
             next: self.sidebar_needs_next(tab),
             history: crate::settings::is_on(settings::Key::TAB_HISTORY),
             history_open: false,
+            map: self.tab_map(tab),
             viewing: None,
             context: self.tab_context(tab).map(|c| c.used),
             prs: self.tab_pr_place(tab),

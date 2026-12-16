@@ -347,33 +347,44 @@ fn no_links(path: &Path) -> Result<(), String> {
 /// Every event of the history at `file`, in order; a line that isn't one
 /// (cut short by a crash) is passed over.
 pub fn read(file: &Path) -> Vec<Recorded> {
+    records(&text_of(file)).collect()
+}
+
+/// Whether `read` finds any event in the history at `file`, the lines after
+/// the first one left unread.
+pub fn has_event(file: &Path) -> bool {
+    records(&text_of(file)).next().is_some()
+}
+
+/// The text of the history at `file`, empty when it can't be read.
+fn text_of(file: &Path) -> String {
     // Never through a link, never anything but a file, and no more than
     // `READ_MAX`, so a checkout can't hand the view something that never
     // ends.
     if no_links(file).is_err() {
-        return Vec::new();
+        return String::new();
     }
     let Ok(f) = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(file)
     else {
-        return Vec::new();
+        return String::new();
     };
     if !f.metadata().is_ok_and(|m| m.is_file()) {
-        return Vec::new();
+        return String::new();
     }
     let mut text = String::new();
     if f.take(READ_MAX).read_to_string(&mut text).is_err() {
-        return Vec::new();
+        return String::new();
     }
-    records(&text)
+    text
 }
 
 /// The events of a history's text: each record checked as an event is,
 /// since a checkout's history is anyone's words, then kept only when
 /// numbered after the one before it.
-fn records(text: &str) -> Vec<Recorded> {
+fn records(text: &str) -> impl Iterator<Item = Recorded> {
     let mut last = 0;
     text.lines()
         .filter_map(|l| serde_json::from_str::<Recorded>(l).ok())
@@ -386,12 +397,11 @@ fn records(text: &str) -> Vec<Recorded> {
             })
             .is_ok()
         })
-        .filter(|r| {
+        .filter(move |r| {
             let in_order = r.seq > last;
             last = last.max(r.seq);
             in_order
         })
-        .collect()
 }
 
 /// `event` appended to the history at `file`, numbered after the last one
