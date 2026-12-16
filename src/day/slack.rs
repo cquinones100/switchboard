@@ -11,7 +11,9 @@
 //! screen had brought as seen (`slack-seen`, the look's time). Seen messages
 //! go below the new ones, faded, so what is new since you last looked is on
 //! top. It can say what you wrote, though: a message before your own later
-//! one in the same DM, or in the same thread, has been read (`replied`).
+//! one in the same DM, or in the same thread, has been read (`replied`),
+//! and what you wrote in a DM or group DM is listed among the other
+//! person's messages (`Message::mine`), never new.
 //! One message acted on from its menu is seen on its own
 //! (`slack-seen-items.json`), and one dismissed is gone until something
 //! newer comes in its thread (`slack-dismissed.json`), both kept two days.
@@ -22,7 +24,7 @@
 //! when marking it read in Slack failed; without one, while either is on,
 //! it says once how to sign in (`head.note`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -94,6 +96,10 @@ pub struct Message {
     /// message's, and it came when the reaction did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaction: Option<Reaction>,
+    /// One you wrote yourself in a DM or group DM, outside any thread:
+    /// listed in its conversation as yours, never new and in no count.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
 }
 
 /// A reaction to a message of yours: the emoji's name, who added it, and
@@ -138,6 +144,17 @@ impl Message {
                 .filter(|t| !t.is_empty())
                 .unwrap_or(&self.ts)
         )
+    }
+
+    /// What its dismissal is kept by: its thread, but one of yours in a DM,
+    /// or a reaction to any of yours, by itself, so dismissing either
+    /// leaves the other and the thread's replies.
+    fn dismissed_key(&self) -> String {
+        match (self.mine, &self.reaction) {
+            (true, _) => format!("{}:{}:mine", self.channel, self.ts),
+            (false, Some(_)) => format!("{}:{}:reaction", self.channel, self.ts),
+            (false, None) => self.thread_key(),
+        }
     }
 }
 
@@ -253,9 +270,16 @@ pub struct Ref {
     /// it puts away up to, since it is listed by that time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    /// One of yours (`Message::mine`), put away on its own, so dismissing
+    /// a reaction to it leaves it in its conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
 }
 
-/// Dismisses messages until their threads get something newer.
+/// Dismisses messages until their threads get something newer. A DM left
+/// with none of the other person's takes what you had written there with it,
+/// saved by now or later. What you write after is new, as theirs is: it is
+/// listed once the other person writes again.
 pub fn dismiss(state: &Path, messages: &[Ref], now: i64) {
     let mut all = util::read_json_object(dismissed_file(state));
     for m in messages {
@@ -263,12 +287,24 @@ pub fn dismiss(state: &Path, messages: &[Ref], now: i64) {
             channel: m.channel.clone(),
             thread: m.thread.clone(),
             ts: m.ts.clone(),
+            mine: m.mine,
+            reaction: m.at.as_ref().map(|_| Reaction::default()),
             ..Message::default()
         }
-        .thread_key();
+        .dismissed_key();
         let ts: f64 = m.at.as_ref().unwrap_or(&m.ts).parse().unwrap_or(0.0);
         let was = all.get(&key).and_then(Value::as_f64).unwrap_or(0.0);
         all.insert(key, was.max(ts).into());
+    }
+    let mut dms = read(state).map(|s| s.items).unwrap_or_default();
+    dms.retain(|m| m.kind == "dm" && messages.iter().any(|r| r.channel == m.channel));
+    let left: HashSet<&str> = (dms.iter())
+        .filter(|m| !m.mine && !is_dismissed(&all, m))
+        .map(|m| m.channel.as_str())
+        .collect();
+    for m in dms.iter().filter(|m| !left.contains(m.channel.as_str())) {
+        // By when, so one of yours a later look saves is gone too.
+        all.insert(dm_cleared_key(&m.channel), (now as f64 / 1000.0).into());
     }
     let cutoff = (now - DISMISS_KEEP_MS) as f64 / 1000.0;
     all.retain(|_, ts| ts.as_f64().unwrap_or(0.0) >= cutoff);
@@ -276,6 +312,19 @@ pub fn dismiss(state: &Path, messages: &[Ref], now: i64) {
         dismissed_file(state),
         util::json_compact(&Value::Object(all)),
     );
+}
+
+/// What a DM is kept by once dismissed with none of the other person's
+/// messages left in it: when, up to which yours there are dismissed.
+fn dm_cleared_key(channel: &str) -> String {
+    format!("{channel}:cleared")
+}
+
+/// Whether a message was dismissed, with nothing newer in its thread.
+fn is_dismissed(gone: &Map<String, Value>, m: &Message) -> bool {
+    let through = |key: &str| gone.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    m.ts() <= through(&m.dismissed_key())
+        || (m.mine && m.ts() <= through(&dm_cleared_key(&m.channel)))
 }
 
 const fn mark(kind: &str) -> &'static str {
@@ -380,7 +429,8 @@ fn head_note(head: &mut Value, yours: &Yours) {
 /// look is coming. Each item's `lines` are the message as written (for
 /// drawing as Slack does), its `detail` the same on one line, its `data`
 /// `{ kind, old, message: { channel, thread, ts }, user, from, where, ts,
-/// thread, answered, replies, root, latest, people, read_to }` (`thread` its thread's key,
+/// thread, mine, answered, replies, root, latest, people, read_to }` (`thread` its thread's key,
+/// `mine` one you wrote in a DM, always `old` and never `answered`,
 /// `answered` when you wrote after it there, and once its thread is read
 /// (`slack_thread`): `replies` its reply count, `root` its first message's
 /// `{ user, from, text, ts }`, `latest` its newest message's the same,
@@ -462,12 +512,22 @@ pub fn slack_view(look: &Look) -> ViewData {
             }
         })
     };
-    let mut items: Vec<(bool, i64, Item)> = data
-        .items
-        .iter()
-        .filter(|m| m.ts() > gone.get(&m.thread_key()).and_then(Value::as_f64).unwrap_or(0.0))
+    let listed: Vec<&Message> = (data.items.iter())
+        .filter(|m| !is_dismissed(&gone, m))
+        .collect();
+    // Yours are there for what the other person wrote: a DM with none of
+    // it left there (dismissed, let go, or under Mentions) isn't listed.
+    let theirs: HashSet<&str> = (listed.iter())
+        .filter(|m| !m.mine && m.kind == "dm")
+        .map(|m| m.channel.as_str())
+        .collect();
+    let mut items: Vec<(bool, i64, Item)> = listed
+        .into_iter()
+        .filter(|m| !m.mine || theirs.contains(m.channel.as_str()))
         .map(|m| {
-            let answered = if m.kind == "dm" {
+            let answered = if m.mine {
+                false
+            } else if m.kind == "dm" {
                 replied_after(&m.channel, m.ts())
             } else {
                 replied_after(
@@ -480,8 +540,10 @@ pub fn slack_view(look: &Look) -> ViewData {
             let acted_on = acted.get(&format!("{}:{}", m.channel, m.ts)).is_some_and(|at| {
                 m.reaction.is_none() || at.as_f64().is_some_and(|at| at as i64 >= time)
             });
-            let old = time <= seen || answered || acted_on;
-            let from = if m.from.is_empty() { "Someone" } else { &m.from };
+            let old = m.mine || time <= seen || answered || acted_on;
+            let from = if m.mine {
+                "You"
+            } else if m.from.is_empty() { "Someone" } else { &m.from };
             let place = if m.r#where.is_empty() { "Slack" } else { &m.r#where };
             // A reaction names who added it and the emoji, drawn as the
             // view draws a message's.
@@ -501,7 +563,8 @@ pub fn slack_view(look: &Look) -> ViewData {
                 None => from.to_string(),
             };
             let mut item = Item::new(
-                format!("{}:{}", m.channel, m.ts),
+                // Apart from a reaction to it, whose ID is its message's.
+                format!("{}:{}{}", m.channel, m.ts, if m.mine { ":mine" } else { "" }),
                 format!(
                     "{} {who} · {place}{}",
                     mark(&m.kind),
@@ -525,12 +588,14 @@ pub fn slack_view(look: &Look) -> ViewData {
                     thread: m.thread.clone(),
                     ts: m.ts.clone(),
                     at: m.reaction.as_ref().map(|r| r.at.clone()),
+                    mine: m.mine,
                 },
                 "user": m.user,
-                "from": m.from,
+                "from": if m.mine { from } else { &m.from },
                 "where": m.r#where,
                 "ts": m.ts,
                 "thread": m.thread_key(),
+                "mine": m.mine,
                 "answered": answered,
                 "links": m.links,
                 "reaction": m.reaction,
@@ -738,13 +803,15 @@ fn note_replied(replied: &mut Map<String, Value>, channel: &str, thread: Option<
     }
 }
 
-/// A reply sent from the Slack view: what came before it in its
-/// conversation and thread is read, as a reply the look finds is, at once
-/// rather than at the next look. The rest of `slack.json` stays as it is.
-pub fn mark_replied(state: &Path, channel: &str, thread: Option<&str>, ts: &str) {
-    if channel.is_empty() || !is_ts(ts) {
+/// A reply sent from the Slack view (`Reply::sent`): what came before it
+/// in its conversation and thread is read, and one in a DM is listed there,
+/// as a reply the look finds is, at once rather than at the next look. The
+/// rest of `slack.json` stays as it is.
+pub fn mark_replied(state: &Path, sent: &Message, now: i64) {
+    if sent.channel.is_empty() || !is_ts(&sent.ts) {
         return;
     }
+    let _saving = saving();
     let Some(mut all) = util::read_json(file(state)).filter(Value::is_object) else {
         return;
     };
@@ -753,9 +820,13 @@ pub fn mark_replied(state: &Path, channel: &str, thread: Option<&str>, ts: &str)
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    note_replied(&mut replied, channel, thread.filter(|t| is_ts(t)), ts);
+    let thread = sent.thread.as_deref().filter(|t| is_ts(t));
+    note_replied(&mut replied, &sent.channel, thread, &sent.ts);
     all["replied"] = Value::Object(replied);
     let _ = util::write_atomic(file(state), util::json_compact(&all));
+    if sent.mine {
+        let _ = add(state, &json!({ "items": [sent] }), now);
+    }
 }
 
 /// Held while `slack.json` and `slack-look.json` are read and written
@@ -768,7 +839,8 @@ pub fn saving() -> std::sync::MutexGuard<'static, ()> {
 
 /// Adds what a look found (`{ items, replied }`, as /slack-updates writes
 /// it) to `slack.json` and marks the look: the Slack app's DM left out,
-/// anything over a day old let go, at most `MAX_ITEMS` kept, newest first.
+/// anything over a day old let go, at most `MAX_ITEMS` of other
+/// people's and as many of yours kept, newest first.
 /// Gives what to tell the skill.
 pub fn save(state: &Path, found: &Value, now: i64) -> std::io::Result<String> {
     save_as(state, found, now, true)
@@ -856,9 +928,10 @@ fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Resu
                     from: r.from.chars().take(80).collect(),
                     at: r.at,
                 }),
+            mine: i["kind"] == "dm" && i.get("mine") == Some(&Value::Bool(true)),
         })
         .collect();
-    let new = items.len();
+    let new = items.iter().filter(|m| !m.mine).count();
     let mut replied = saved.replied.clone();
     let channel_ok = is_channel;
     for r in found
@@ -880,7 +953,14 @@ fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Resu
     });
     let mut merged: indexmap::IndexMap<String, Message> = indexmap::IndexMap::new();
     for mut m in saved.items.into_iter().chain(items) {
-        let key = format!("{}:{}", m.channel, m.ts);
+        // A reaction is an item beside the message it is on, which a DM
+        // lists in its own place.
+        let reaction = if m.reaction.is_some() {
+            ":reaction"
+        } else {
+            ""
+        };
+        let key = format!("{}:{}{reaction}", m.channel, m.ts);
         // The connector's look reads no files, so its copy keeps those a
         // read through your token saved.
         if m.files.is_empty()
@@ -895,7 +975,13 @@ fn save_as(state: &Path, found: &Value, now: i64, looked: bool) -> std::io::Resu
         .filter(|m| now - ((m.ts() * 1000.0) as i64) < KEEP_MS)
         .collect();
     kept.sort_by(|a, b| b.ts().total_cmp(&a.ts()));
-    kept.truncate(MAX_ITEMS);
+    // Yours take no other person's place, and are as many at most.
+    let (mut theirs, mut yours) = (0, 0);
+    kept.retain(|m| {
+        let n = if m.mine { &mut yours } else { &mut theirs };
+        *n += 1;
+        *n <= MAX_ITEMS
+    });
     let total = kept.len();
     let mut out = json!({ "checked": checked, "items": kept, "replied": replied });
     // Before a look has kept your replies, `since` reads them a day back;
@@ -1102,12 +1188,14 @@ mod tests {
                     thread: None,
                     ts: items[0]["ts"].as_str().unwrap().into(),
                     at: None,
+                    mine: false,
                 },
                 Ref {
                     channel: "C3".into(),
                     thread: None,
                     ts: items[1]["ts"].as_str().unwrap().into(),
                     at: None,
+                    mine: false,
                 },
             ],
             later,
@@ -1259,6 +1347,185 @@ mod tests {
         assert_eq!(message.data["mark_failed"], "no network");
         assert_eq!(message.more, ["Couldn't mark it read in Slack: no network"]);
         let _ = std::fs::remove_dir_all(state.parent().unwrap());
+    }
+
+    #[test]
+    fn what_you_wrote_in_a_dm_is_listed_as_yours_and_never_new() {
+        let state = dirs("mine");
+        let now = 1_800_000_000_000;
+        let said = |user: &str, text: &str, ts: &str| {
+            json!({ "kind": "dm", "channel": "D1", "where": "Amanda", "user": user, "from": user,
+                    "text": text, "ts": ts })
+        };
+        let mut yours = said("U1", "on it", "1799999800.000100");
+        yours["mine"] = json!(true);
+        let found = json!({
+            "items": [said("UA", "one", "1799999600.000100"), said("UA", "two", "1799999700.000100"),
+                      yours, said("UA", "three", "1799999900.000100")],
+            "replied": [{ "channel": "D1", "ts": "1799999800.000100" }],
+        });
+        assert_eq!(
+            save(&state, &found, now).unwrap(),
+            "Saved 3 new, 4 in the last day."
+        );
+        let threads = Default::default();
+        let listed = || {
+            let mut items = slack_view(&Look {
+                state: &state,
+                background: true,
+                looping: false,
+                down: None,
+                threads: &threads,
+                now,
+                yours: Yours::default(),
+            })
+            .items;
+            items.sort_by_key(|i| i.data["ts"].as_str().map(str::to_string));
+            items
+                .iter()
+                .map(|i| {
+                    let flag = |k: &str| i.data[k] == true;
+                    (
+                        i.detail.clone(),
+                        i.data["from"].as_str().unwrap().to_string(),
+                        (flag("mine"), flag("old"), flag("answered")),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = |text: &str, from: &str, flags| (text.to_string(), from.to_string(), flags);
+        assert_eq!(
+            listed(),
+            [
+                row("one", "UA", (false, true, true)),
+                row("two", "UA", (false, true, true)),
+                row("on it", "You", (true, true, false)),
+                row("three", "UA", (false, false, false)),
+            ]
+        );
+
+        // One sent from the view is there at once, the rest before it read.
+        let sent = Message {
+            kind: "dm".into(),
+            channel: "D1".into(),
+            text: "done".into(),
+            ts: "1799999950.000100".into(),
+            mine: true,
+            ..Message::default()
+        };
+        mark_replied(&state, &sent, now);
+        assert_eq!(listed()[3].2, (false, true, true));
+        assert_eq!(listed()[4], row("done", "You", (true, true, false)));
+
+        // A reaction to it is an item beside it, a look finding it again or not.
+        let mut reacted = serde_json::to_value(&sent).unwrap();
+        reacted.as_object_mut().unwrap().remove("mine");
+        reacted["reaction"] =
+            json!({ "name": "tada", "user": "UA", "from": "Amanda", "at": "1799999960.000100" });
+        add(&state, &json!({ "items": [reacted] }), now).unwrap();
+        add(&state, &json!({ "items": [&sent] }), now).unwrap();
+        let kept = read(&state).unwrap().items;
+        let done = |m: &&Message| m.text == "done";
+        let mine: Vec<bool> = kept.iter().filter(done).map(|m| m.mine).collect();
+        assert_eq!(mine, [false, true], "the reaction and the message");
+        assert_eq!(listed().len(), 6);
+
+        let refs = |texts: &[&str]| -> Vec<Ref> {
+            let of = |m: &&Message| !m.mine && texts.contains(&m.text.as_str());
+            kept.iter()
+                .filter(of)
+                .map(|m| Ref {
+                    channel: m.channel.clone(),
+                    ts: m.ts.clone(),
+                    at: m.reaction.as_ref().map(|r| r.at.clone()),
+                    ..Ref::default()
+                })
+                .collect()
+        };
+        let mut reply = said("UA", "thread reply", "1799999955.000100");
+        reply["thread"] = json!("1799999950.000100");
+        add(&state, &json!({ "items": [reply] }), now).unwrap();
+        dismiss(&state, &refs(&["done"]), now);
+        let reply = row("thread reply", "UA", (false, false, false));
+        assert_eq!(listed()[5], reply, "nor the replies under it");
+        let replied = Ref {
+            channel: "D1".into(),
+            thread: Some("1799999950.000100".into()),
+            ts: "1799999955.000100".into(),
+            ..Ref::default()
+        };
+        dismiss(&state, &[replied], now);
+        assert_eq!(listed().len(), 5);
+        assert_eq!(
+            listed()[4],
+            row("done", "You", (true, true, false)),
+            "the reaction dismissed leaves the message it was on"
+        );
+        dismiss(&state, &refs(&["one", "two", "three"]), now);
+        assert_eq!(listed(), [], "a DM is never listed with only your side");
+        let again = said("UA", "back", "1799999965.000100");
+        add(&state, &json!({ "items": [again] }), now).unwrap();
+        assert_eq!(
+            listed(),
+            [row("back", "UA", (false, false, false))],
+            "yours went with what they answered"
+        );
+        let back = Ref {
+            channel: "D1".into(),
+            ts: "1799999965.000100".into(),
+            ..Ref::default()
+        };
+        dismiss(&state, &[back], now);
+        let late = Message {
+            ts: "1799999970.000100".into(),
+            ..sent
+        };
+        add(&state, &json!({ "items": [late] }), now).unwrap();
+        assert_eq!(
+            listed(),
+            [],
+            "nor for one of yours saved after the dismissal"
+        );
+        let mut later = said("UA", "later", "1799999975.000100");
+        add(&state, &json!({ "items": [&later] }), now).unwrap();
+        assert_eq!(
+            listed(),
+            [row("later", "UA", (false, false, false))],
+            "nor beside what they write next"
+        );
+        let after = Message {
+            text: "after".into(),
+            ts: "1800000001.000100".into(),
+            mine: true,
+            kind: "dm".into(),
+            channel: "D1".into(),
+            ..Message::default()
+        };
+        add(&state, &json!({ "items": [after] }), now).unwrap();
+        assert_eq!(
+            listed()[1],
+            row("after", "You", (true, true, false)),
+            "what you write after the dismissal is new conversation"
+        );
+        later["kind"] = json!("mention");
+        add(&state, &json!({ "items": [later] }), now).unwrap();
+        let mut mention = said("UA", "@you", "1799999980.000100");
+        mention["kind"] = json!("mention");
+        add(&state, &json!({ "items": [mention] }), now).unwrap();
+        assert_eq!(listed().len(), 2, "nor for their messages under Mentions");
+
+        // However many you write, the other people's stay.
+        let many: Vec<Value> = (0..MAX_ITEMS + 5)
+            .map(|n| {
+                let mut yours = said("U1", "more", &format!("1799999990.{n:06}"));
+                yours["mine"] = json!(true);
+                yours
+            })
+            .collect();
+        add(&state, &json!({ "items": many }), now).unwrap();
+        let kept = read(&state).unwrap().items;
+        assert_eq!(kept.iter().filter(|m| m.mine).count(), MAX_ITEMS);
+        assert!(kept.iter().any(|m| m.text == "one"));
     }
 
     #[test]

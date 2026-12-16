@@ -1638,6 +1638,15 @@ mod tests {
             )[0].1,
             crate::mission::view_acts::Whole::Do(ref d) if *d == choices.last().unwrap().act
         ));
+        // One of yours in a DM only opens in Slack.
+        let mut mine = a.clone();
+        mine.data["mine"] = json!(true);
+        mine.target = Target::Url("https://slack.example/m".into());
+        let labels: Vec<String> = item_choices(&view, &mine, &shown, &ctx)
+            .into_iter()
+            .map(|c| c.label)
+            .collect();
+        assert_eq!(labels, ["Open it in Slack"]);
         // One row shown, even a thread's of several messages, as with a
         // thread in the list's place: not offered.
         let alone = item_choices(&view, &thread, std::slice::from_ref(&thread), &ctx);

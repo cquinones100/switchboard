@@ -331,6 +331,32 @@ impl Reply {
         }
     }
 
+    /// The message `text` became once sent at `ts` (empty when Slack didn't
+    /// say) by you, `me`, as a look would save it: listed in its DM
+    /// (`mine`), and elsewhere only what was answered.
+    pub fn sent(&self, me: &str, ts: Option<&str>, text: &str) -> super::slack::Message {
+        let ts = ts.unwrap_or_default();
+        let workspace = self
+            .link
+            .as_deref()
+            .and_then(|l| l.split_once("/archives/"));
+        super::slack::Message {
+            kind: if self.dm { "dm" } else { "thread" }.into(),
+            channel: self.channel.clone(),
+            r#where: self.place.clone(),
+            user: me.to_string(),
+            from: "You".into(),
+            text: text.to_string(),
+            ts: ts.to_string(),
+            thread: self.thread.clone(),
+            link: workspace.and_then(|(url, _)| {
+                super::slack_api::permalink(url, &self.channel, ts, self.thread.as_deref())
+            }),
+            mine: self.dm && self.thread.is_none(),
+            ..Default::default()
+        }
+    }
+
     /// The connector's input: the item's conversation and thread, and the
     /// text as typed.
     pub fn input(&self, text: &str) -> Value {
@@ -709,6 +735,28 @@ mod tests {
         let mut item = Item::new("C1:1700000100.000200", "x").data(data);
         item.lines = vec!["I see it too".into()];
         item
+    }
+
+    #[test]
+    fn a_reply_sent_to_a_dm_is_one_of_yours_there() {
+        let mut dm = item("dm", None, false);
+        dm.target = crate::items::Target::Url("https://x.slack.com/archives/D1/p1".into());
+        let sent = replies_of(&dm)[0].sent("U1", Some("1700000200.000300"), "on it");
+        assert!(sent.mine);
+        assert_eq!(
+            (
+                sent.kind.as_str(),
+                sent.channel.as_str(),
+                sent.r#where.as_str()
+            ),
+            ("dm", "D1", "Ben")
+        );
+        assert_eq!((sent.user.as_str(), sent.text.as_str()), ("U1", "on it"));
+        assert_eq!(
+            sent.link.as_deref(),
+            Some("https://x.slack.com/archives/D1/p1700000200000300")
+        );
+        assert_eq!(replies_of(&dm)[0].sent("U1", None, "on it").ts, "");
     }
 
     #[test]

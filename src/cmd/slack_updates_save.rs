@@ -16,7 +16,8 @@
 //! "text": "…", "ts": "1761660000.000100", "thread": "…", "link":
 //! "https://….slack.com/archives/…" }], "replied": [{ "channel": "C…",
 //! "ts": "…", "thread": "…" }], "threads": [{ "channel": "C…", "thread":
-//! "…", "text": "…" }] }`, replied being what you wrote yourself and threads
+//! "…", "text": "…" }] }`, replied being what you wrote yourself (one in a DM, outside a
+//! thread, an item too, of kind "dm" with `"mine": true`) and threads
 //! the threads read, each `text` the read-thread tool's answer as it came,
 //! kept for the Slack board while Settings' `slack_threads` is on
 //! (`day::slack_thread::save_found`).

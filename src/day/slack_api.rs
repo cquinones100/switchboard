@@ -470,8 +470,8 @@ fn group_people(name: &str, my_handle: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A channel's name (a group DM's `mpdm-…` one), as `conversations.info`
-/// said, for the server's life; one Slack doesn't show is named by its ID.
+/// A channel's name (a group DM's `mpdm-…` one, a DM's the other person's
+/// member ID, as a search names it), as `conversations.info` said, for the server's life; one Slack doesn't show is named by its ID.
 pub(super) async fn conversation(
     client: &Client,
     channel: &str,
@@ -499,6 +499,7 @@ pub(super) async fn conversation(
     };
     let name = said
         .pointer("/channel/name")
+        .or_else(|| said.pointer("/channel/user"))
         .and_then(Value::as_str)
         .filter(|n| !n.is_empty())
         .unwrap_or(channel)
@@ -555,10 +556,15 @@ pub async fn found_of_event(
     let thread = Some(text("thread_ts"))
         .filter(|t| super::slack::is_ts(t))
         .map(str::to_string);
-    // Yours: the look keeps only where it was, so no names are asked for.
-    if user == who.user {
+    // Yours: but in a DM, outside its threads, which lists it, the look keeps
+    // only where it was, so no names are asked for. Named as a channel is,
+    // so a private channel's `G` ID isn't taken for a group DM's.
+    let listed =
+        matches!(text("channel_type"), "im" | "mpim") && thread.as_deref().is_none_or(|t| t == ts);
+    if user == who.user && !listed {
         return Ok(Some(Found {
             channel: channel.to_string(),
+            r#where: format!("#{channel}"),
             user: user.to_string(),
             ts: ts.to_string(),
             thread,
@@ -573,9 +579,27 @@ pub async fn found_of_event(
     };
     let (r#where, participants) = match text("channel_type") {
         "im" if user.is_empty() => ("DM".to_string(), Vec::new()),
+        // Your own names the other person only through the conversation.
+        "im" if user == who.user => {
+            let other = match conversation(client, channel, source).await {
+                Ok(id) if id != channel => {
+                    let name = person(client, &id, source).await?.0;
+                    vec![(name, id)]
+                }
+                Ok(_) => Vec::new(),
+                // Without im:read it is still taken, its DM's name left to
+                // the next look.
+                Err(why) if needs_scope(&why) => Vec::new(),
+                Err(why) => return Err(why),
+            };
+            ("DM".to_string(), other)
+        }
         "im" => ("DM".to_string(), vec![(from.clone(), user.to_string())]),
         "mpim" => {
-            let name = conversation(client, channel, source).await?;
+            let name = match conversation(client, channel, source).await {
+                Err(why) if user == who.user && needs_scope(&why) => String::new(),
+                said => said?,
+            };
             let my_handle = person(client, &who.user, source).await?.1;
             ("Group DM".to_string(), group_people(&name, &my_handle))
         }
@@ -1913,6 +1937,69 @@ mod tests {
                 "your own reaction"
             );
         });
+    }
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn your_own_dm_taken_live_names_the_other_person() {
+        use crate::fake_http::{Fake, Reply, Service};
+        let fake = Fake::start(
+            Service::Slack {
+                token: "xoxp-test".into(),
+            },
+            |request| {
+                let body = match request.path().trim_start_matches("/api/") {
+                    "users.info" if request.target.contains("user=UDEE") => {
+                        json!({ "ok": true, "user": { "name": "dee", "real_name": "Dee" } })
+                    }
+                    "users.info" => {
+                        json!({ "ok": true, "user": { "name": "me", "real_name": "Me" } })
+                    }
+                    "conversations.info" if request.target.contains("DDEE") => {
+                        json!({ "ok": true, "channel": { "id": "DDEE", "is_im": true, "user": "UDEE" } })
+                    }
+                    "conversations.info" => {
+                        json!({ "ok": false, "error": "missing_scope", "needed": "im:read" })
+                    }
+                    _ => return None,
+                };
+                Some(Reply::json(200, body))
+            },
+        );
+        let client = Client::new(format!("{}/api/", fake.url), "xoxp-test".into());
+        let who = slack_user::SignIn {
+            team: "T1".into(),
+            url: "https://x.slack.com/".into(),
+            user: "U0ME".into(),
+            live: true,
+        };
+        let taken = |channel: &str, kind: &str| {
+            let event = json!({ "type": "message", "channel": channel, "channel_type": kind,
+                "user": "U0ME", "ts": "1793282100.000100", "text": "on it" });
+            util::block_on(found_of_event(&client, &event, &who, "test"))
+                .unwrap()
+                .expect("taken")
+        };
+        let dm = taken("DDEE", "im");
+        assert_eq!(dm.text, "on it");
+        assert_eq!(
+            dm.participants,
+            [("Dee".to_string(), "UDEE".to_string())],
+            "the other person"
+        );
+        let unnamed = taken("DBO", "im");
+        assert_eq!(unnamed.participants, [], "taken without im:read too");
+        let group = taken("GBO", "mpim");
+        assert_eq!(
+            (group.participants.len(), group.text.as_str()),
+            (0, "on it")
+        );
+        let private = taken("GOLD", "group");
+        assert_eq!(
+            (private.r#where.as_str(), private.text.as_str()),
+            ("#GOLD", ""),
+            "no DM, so only where it was"
+        );
     }
 
     #[cfg(feature = "net")]

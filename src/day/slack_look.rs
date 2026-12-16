@@ -17,7 +17,8 @@
 //! or anything in the channels listed in
 //! `~/.config/switchboard/slack-updates.json` ("channel"); and what you wrote
 //! yourself ("replied", which tells the view that what came before it in
-//! that DM or thread was read). The rest is dropped. What it found is saved
+//! that DM or thread was read), one in a DM, outside a thread, an item too,
+//! marked `mine`. The rest is dropped. What it found is saved
 //! as the skill's save does (`slack::save`).
 //!
 //! Your member ID, your names as `users.info` gives them (read once a
@@ -372,7 +373,12 @@ pub fn sort_look(
     let mut replied = Vec::new();
     for m in messages {
         let reply = m.thread.as_deref().filter(|t| *t != m.ts);
-        if m.user == me {
+        // A channel is named `#name`; a legacy private channel's ID starts
+        // with G as a group DM's does.
+        let dm = DM_NAME.is_match(&m.r#where)
+            || (!m.r#where.starts_with('#') && m.channel.starts_with(['D', 'G']));
+        let yours = m.user == me;
+        if yours {
             let mut r = json!({ "channel": m.channel, "ts": m.ts });
             if let Some(t) = &m.thread {
                 r["thread"] = json!(t);
@@ -381,12 +387,11 @@ pub fn sort_look(
             if reply.is_none() && !mine.contains(&m.ts) {
                 mine.push(m.ts.clone());
             }
-            continue;
+            // Only a DM lists yours; a thread shows them whole beside it.
+            if !dm || reply.is_some() {
+                continue;
+            }
         }
-        // A channel is named `#name`; a legacy private channel's ID starts
-        // with G as a group DM's does.
-        let dm = DM_NAME.is_match(&m.r#where)
-            || (!m.r#where.starts_with('#') && m.channel.starts_with(['D', 'G']));
         let kind = if dm {
             "dm"
         } else if m.text.contains(&format!("<@{me}")) {
@@ -407,7 +412,11 @@ pub fn sort_look(
             .map(|(name, _)| name.as_str())
             .collect();
         let place = if dm {
-            if others.is_empty() {
+            let to_yourself = m.participants.iter().any(|(_, id)| id == me);
+            if others.is_empty() && yours && !to_yourself {
+                // Whose DM it is wasn't said: never yours.
+                String::new()
+            } else if others.is_empty() {
                 m.from.clone()
             } else {
                 others.join(", ")
@@ -420,6 +429,9 @@ pub fn sort_look(
             "kind": kind, "channel": m.channel, "where": place, "user": m.user,
             "from": m.from, "text": text, "ts": m.ts,
         });
+        if yours {
+            item["mine"] = json!(true);
+        }
         let links = linked(&m.text);
         if !links.is_empty() {
             item["links"] = json!(links);
@@ -640,8 +652,12 @@ pub async fn look_slack(
         .filter(|m| m.user == me || m.ts.parse::<f64>().unwrap_or(0.0) >= since as f64)
         .collect();
     let names = mention_names(dirs, &state, &me, settings::is_on(Key::SLACK_NAME_MENTIONS));
-    let (items, replied) = sort_look(&wanted, &me, &mut mine, &channels, &names);
-    let (n_items, n_replied) = (items.len(), replied.len());
+    let (mut items, replied) = sort_look(&wanted, &me, &mut mine, &channels, &names);
+    // Yours from before then would be listed without what they answered.
+    let at = |i: &Value| i["ts"].as_str().and_then(|t| t.parse::<f64>().ok());
+    items.retain(|i| at(i).unwrap_or(0.0) >= since as f64);
+    let n_items = items.iter().filter(|i| i.get("mine").is_none()).count();
+    let n_replied = replied.len();
     {
         let _saving = slack::saving();
         slack::save(
@@ -662,6 +678,19 @@ pub async fn look_slack(
     Ok(format!(
         "slack: looked, {n_items} new, {n_replied} of yours"
     ))
+}
+
+/// Your member ID as it is kept: your own sign-in's, else the one the
+/// connector gave (`me_by_connector`), empty before either.
+pub fn kept_me(state: &std::path::Path) -> String {
+    slack_user::signed_in(state)
+        .map(|s| s.user)
+        .filter(|u| slack::is_channel(u))
+        .or_else(|| {
+            let kept = util::read_json_object(state.join("slack-look.json"));
+            Some(kept.get("me")?.as_str()?.to_string())
+        })
+        .unwrap_or_default()
 }
 
 /// The channels `~/.config/switchboard/slack-updates.json` lists.
@@ -733,7 +762,8 @@ pub fn take_live(dirs: &Dirs, me: &str, found: Found, now: i64) -> std::io::Resu
     if items.is_empty() && replied.is_empty() {
         return Ok(0);
     }
-    let added = items.len() + replied.len();
+    // One of yours in a DM is in both.
+    let added = items.len().max(replied.len());
     slack::add(
         &dirs.state,
         &json!({ "items": items, "replied": replied }),
@@ -1021,6 +1051,49 @@ mod tests {
             page_of(r#"{"results":"hits","pagination_info":"Use cursor `abc=` for more"}"#);
         assert_eq!((text.as_str(), cursor.as_deref()), ("hits", Some("abc=")));
         assert_eq!(page_of("plain").0, "plain");
+    }
+
+    #[test]
+    fn what_you_wrote_in_a_dm_is_an_item_of_yours_but_not_in_a_thread_or_channel() {
+        let dm = |ts: &str, thread: Option<&str>| Found {
+            channel: "D1".into(),
+            r#where: "DM".into(),
+            user: "U1".into(),
+            from: "Me".into(),
+            participants: vec![("Amanda".into(), "U2".into()), ("Me".into(), "U1".into())],
+            ts: ts.into(),
+            thread: thread.map(String::from),
+            text: "on it".into(),
+            ..Default::default()
+        };
+        let sorted = |m: Found| sort_look(&[m], "U1", &mut Vec::new(), &["CQUIET".into()], &[]);
+        let (items, replied) = sorted(dm("2.0", None));
+        assert_eq!(
+            (&items[0]["kind"], &items[0]["mine"], &items[0]["where"]),
+            (&json!("dm"), &json!(true), &json!("Amanda"))
+        );
+        assert_eq!(replied, [json!({ "channel": "D1", "ts": "2.0" })]);
+        let group = Found {
+            channel: "G1".into(),
+            r#where: "Group DM".into(),
+            ..dm("2.0", None)
+        };
+        assert_eq!(sorted(group).0[0]["mine"], true);
+        // Whose DM it is not said: never named for you.
+        let unsaid = Found {
+            participants: Vec::new(),
+            ..dm("2.0", None)
+        };
+        assert_eq!(sorted(unsaid).0[0]["where"], "");
+        for left_out in [dm("2.0", Some("1.0")), naming("mine", "U1")] {
+            let (items, replied) = sorted(left_out);
+            assert_eq!((items.len(), replied.len()), (0, 1));
+        }
+        let theirs = Found {
+            user: "U2".into(),
+            ..dm("2.0", None)
+        };
+        assert_eq!(sorted(theirs).0[0].get("mine"), None);
     }
 
     fn naming(text: &str, user: &str) -> Found {

@@ -611,7 +611,14 @@ fn a_reply_from_the_slack_view_goes_as_typed_to_its_thread_and_marks_it_read() {
         json!({ "channel_id": "C3", "message": typed, "thread_ts": root })
     );
 
-    slack::mark_replied(&dirs.state, "C3", replies[0].thread.as_deref(), &sent_at);
+    let sent = replies[0].sent("UME", ts.as_deref(), typed);
+    assert!(!sent.mine, "a channel lists none of yours");
+    assert_eq!(
+        sent.link, None,
+        "its message had no link to tell the workspace"
+    );
+    slack::mark_replied(&dirs.state, &sent, now);
+    assert_eq!(view(now).items.len(), 1);
     let item = view(now).items.remove(0);
     assert_eq!(item.data["answered"], json!(true), "read once you replied");
     assert!(item.title.ends_with("· seen"), "{}", item.title);

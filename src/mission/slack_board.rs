@@ -175,8 +175,8 @@ pub enum Kind {
 
 /// A section of the column: what it holds, its name, a direct message's
 /// person (for their avatar), its rows' places in the view's items,
-/// oldest first, how many messages they stand for, and whether any of them
-/// is new.
+/// oldest first, how many messages of other people's they stand for, and
+/// whether any of them is new.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
     pub kind: Kind,
@@ -273,6 +273,17 @@ fn oldest_first(items: &mut [Item]) {
     }
 }
 
+/// A reaction to your message in a DM, outside a thread, is a row of its own, by this after
+/// its thread's key, so the message keeps its place in the conversation.
+fn apart(item: &Item) -> &'static str {
+    let reaction = item.data.get("reaction").is_some_and(Value::is_object);
+    if reaction && get(item, "kind") == "dm" && !is_reply(item) {
+        ":reaction"
+    } else {
+        ""
+    }
+}
+
 /// Each thread's messages, newest first, made one row at its newest.
 fn by_threads(items: &mut Vec<Item>) {
     let mut rows: Vec<Vec<Item>> = Vec::new();
@@ -283,6 +294,7 @@ fn by_threads(items: &mut Vec<Item>) {
             rows.push(vec![item]);
             continue;
         }
+        let thread = format!("{thread}{}", apart(&item));
         match place.entry((section_key(&item), thread)) {
             std::collections::hash_map::Entry::Occupied(at) => rows[*at.get()].push(item),
             std::collections::hash_map::Entry::Vacant(at) => {
@@ -296,6 +308,11 @@ fn by_threads(items: &mut Vec<Item>) {
 
 fn is_old(item: &Item) -> bool {
     item.data.get("old").and_then(Value::as_bool) == Some(true)
+}
+
+/// One you wrote in a DM, listed among the other person's.
+pub fn is_mine(item: &Item) -> bool {
+    item.data.get("mine").and_then(Value::as_bool) == Some(true)
 }
 
 /// One row for a thread's messages, newest first.
@@ -316,7 +333,8 @@ fn thread_row(mut messages: Vec<Item>) -> Item {
         row.title = row.title.trim_end_matches(" · seen").to_string();
     }
     let (kind, conversation) = section_key(&row);
-    row.id = format!("slack-thread:{kind:?}:{conversation}:{thread}");
+    let apart = apart(&row);
+    row.id = format!("slack-thread:{kind:?}:{conversation}:{thread}{apart}");
     if let Some(data) = row.data.as_object_mut() {
         data.insert("old".into(), Value::Bool(fresh == 0));
         data.insert("fresh".into(), fresh.into());
@@ -347,27 +365,48 @@ fn counts(item: &Item) -> (usize, usize) {
     }
 }
 
+/// How many messages of other people's a row stands for.
+fn theirs(item: &Item) -> usize {
+    members(item).iter().filter(|m| !is_mine(m)).count()
+}
+
+/// A section's count, as the column and the folded line show it: none for
+/// a DM with only your own messages.
+fn count_of(section: &Section) -> String {
+    match section.messages {
+        0 => String::new(),
+        n => n.to_string(),
+    }
+}
+
 /// The column's sections, from items `in_order` put in order.
 pub fn sections(items: &[Item]) -> Vec<Section> {
     let mut out: Vec<(String, Section)> = Vec::new();
-    for (n, item) in items.iter().enumerate() {
-        let (kind, key) = section_key(item);
-        let new = item.data.get("old").and_then(Value::as_bool) != Some(true);
+    for (n, row) in items.iter().enumerate() {
+        let (kind, key) = section_key(row);
+        let new = !is_old(row);
         if let Some((k, s)) = out.last_mut()
             && s.kind == kind
             && *k == key
         {
             s.items.push(n);
-            s.messages += counts(item).0;
+            s.messages += theirs(row);
             s.new |= new;
             continue;
         }
+        // A DM is named for the other person, whoever wrote its first row.
+        let item = items[n..]
+            .iter()
+            .take_while(|i| section_key(i) == (kind, key.clone()))
+            .find(|i| !is_mine(i) && apart(i).is_empty())
+            .unwrap_or(row);
         let title = match kind {
             Kind::Mentions => "Mentions".to_string(),
             Kind::Threads => "Threads".to_string(),
             Kind::Reminders => "Reminders".to_string(),
             Kind::Direct => match (get(item, "where"), get(item, "from")) {
                 ("", "") => "Someone".to_string(),
+                ("", _) if is_mine(item) => "Direct message".to_string(),
                 ("", from) => from.to_string(),
                 (place, _) => place.to_string(),
             },
@@ -376,7 +415,7 @@ pub fn sections(items: &[Item]) -> Vec<Section> {
                 name => name.to_string(),
             },
         };
-        let user = if kind == Kind::Direct {
+        let user = if kind == Kind::Direct && !is_mine(item) {
             get(item, "user").to_string()
         } else {
             String::new()
@@ -388,7 +427,7 @@ pub fn sections(items: &[Item]) -> Vec<Section> {
                 title,
                 user,
                 items: vec![n],
-                messages: counts(item).0,
+                messages: theirs(row),
                 new,
             },
         ));
@@ -1138,7 +1177,7 @@ fn section_lines(
         } else {
             Tone::Dim.style(theme)
         };
-        let count = s.messages.to_string();
+        let count = count_of(s);
         let count_style = if s.new {
             Tone::Accent.bold(theme)
         } else {
@@ -1256,7 +1295,7 @@ fn section_line(
         } else {
             format!("{mark} ")
         };
-        width(&format!(" {mark}{name} {} ", s.messages)) + 1
+        width(&format!(" {mark}{name} {} ", count_of(s))) + 1
     };
     while start < from && secs[start..=from].iter().map(piece).sum::<usize>() + 8 > cols {
         start += 1;
@@ -1301,7 +1340,7 @@ fn section_line(
         } else {
             Tone::Dim.style(theme)
         };
-        piece_spans.push(Span::styled(format!(" {}", s.messages), on(count_style)));
+        piece_spans.push(Span::styled(format!(" {}", count_of(s)), on(count_style)));
         piece_spans.push(Span::styled(" ", on(Style::new())));
         x += piece_spans.iter().map(|s| width(&s.content)).sum::<usize>();
         at.push((x0, x, s.newest()));
@@ -1472,12 +1511,21 @@ fn started(ts: &str, look: &Look) -> String {
 /// look brought anything of it.
 fn root_of(item: &Item) -> (Said, bool) {
     let all = members(item);
-    let listed = said_of(&all[all.len() - 1]);
+    let oldest = &all[all.len() - 1];
+    let listed = said_of(oldest);
     match item
         .data
         .get("root")
         .and_then(|r| serde_json::from_value::<Said>(r.clone()).ok())
     {
+        // One of yours is "You", as its row was before its thread was read.
+        Some(root) if is_mine(oldest) && root.ts == listed.ts => (
+            Said {
+                from: listed.from,
+                ..root
+            },
+            false,
+        ),
         Some(root) => {
             let before = !all.iter().any(|m| get(m, "ts") == root.ts);
             (root, before)
@@ -1547,12 +1595,17 @@ fn people_of(item: &Item) -> Vec<(String, String)> {
 /// and when it last moved at the right, in the accent while something in
 /// it is new; its first message on one line; and for a thread, who is in
 /// it (Small avatars), its replies, how many are new, and "↩ replied" when
-/// you wrote after it; then its pictures. The chosen one on the chosen
+/// you wrote after it, but in a DM, which lists what you wrote itself, as
+/// "You", fainter than the seen; then its pictures. The chosen one on the chosen
 /// surface with the bar.
 fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) -> Vec<Vec<Run>> {
     let theme = look.theme;
     let old = item.data.get("old").and_then(Value::as_bool) == Some(true);
-    let tone = if old { Tone::Dim } else { Tone::Text };
+    let tone = match (is_mine(item), old) {
+        (true, _) => Tone::Faint,
+        (false, true) => Tone::Dim,
+        (false, false) => Tone::Text,
+    };
     let (listed, fresh) = counts(item);
     // With threads off no row stands for a thread: each is its message.
     let (root, before) = if look.threads_on {
@@ -1591,7 +1644,8 @@ fn message_lines(item: &Item, look: &Look, w: usize, chosen: bool, lit: bool) ->
     if before {
         facts.push(format!("started {}", started(&root.ts, look)));
     }
-    let answered = item.data.get("answered").and_then(Value::as_bool) == Some(true);
+    let answered = get(item, "kind") != "dm"
+        && item.data.get("answered").and_then(Value::as_bool) == Some(true);
     // A message with no replies says you answered it among its facts.
     if answered && !is_thread {
         facts.push("↩ replied".into());
@@ -2878,23 +2932,74 @@ mod tests {
     }
 
     #[test]
-    fn a_direct_message_you_answered_says_so() {
-        let mut dm = message(
-            "dm",
-            "Bo",
-            "lunch?",
-            300,
-            json!({ "answered": true, "replies": 0 }),
-        );
-        dm.data["where"] = json!("Bo");
-        let (lines, _) = draw_of(&channel(vec![dm]), 200, None, false, &[]);
-        let all = lines.join("\n");
+    fn a_mention_you_answered_says_so_and_a_direct_message_lists_what_you_wrote() {
+        let answered = json!({ "answered": true, "replies": 0, "where": "#dev" });
+        let mention = message("mention", "Bo", "lunch?", 300, answered);
+        let (lines, _) = draw_of(&channel(vec![mention]), 200, None, false, &[]);
         assert!(
             lines
                 .iter()
                 .any(|l| l.contains("Bo") && l.contains("↩ replied")),
-            "{all}"
+            "{}",
+            lines.join("\n")
         );
+
+        let said = |from: &str, ago_s: i64, extra: Value| {
+            let mut data = json!({ "where": "Amanda", "thread": format!("D1:{}", ts(ago_s)),
+                "message": { "channel": "D1", "ts": ts(ago_s) } });
+            for (k, v) in extra.as_object().unwrap() {
+                data[k] = v.clone();
+            }
+            message("dm", from, &format!("words {ago_s}"), ago_s, data)
+        };
+        let yours = said("You", 200, json!({ "old": true, "mine": true }));
+        let view = channel(vec![
+            said("Amanda", 100, json!({ "old": false })),
+            yours.clone(),
+            said("Amanda", 300, json!({ "old": true, "answered": true })),
+            said("Amanda", 400, json!({ "old": true, "answered": true })),
+        ]);
+        let from: Vec<&str> = view.data.items.iter().map(|i| get(i, "from")).collect();
+        assert_eq!(from, ["Amanda", "Amanda", "You", "Amanda"]);
+        let secs = sections(&view.data.items);
+        assert_eq!((secs.len(), secs[0].messages), (1, 3), "yours not counted");
+        let (lines, _) = draw_of(&view, 200, None, false, &[]);
+        let all = lines.join("\n");
+        assert!(!all.contains("↩ replied"), "{all}");
+        let row = |words: &str| lines.iter().rposition(|l| l.contains(words)).expect(words);
+        assert!(row("words 300") < row("words 200") && row("words 200") < row("words 100"));
+        assert!(lines[row("words 200") - 1].contains("You"), "{all}");
+        assert!(all.contains("1 new"), "{all}");
+
+        // A reaction to yours is a row at the end, yours keeping its place.
+        let reaction = json!({ "old": false,
+            "reaction": { "name": "tada", "user": "UAmanda", "from": "Amanda", "at": ts(50) } });
+        let view = channel(vec![
+            said("Amanda", 100, json!({ "old": false })),
+            yours.clone(),
+            said("You", 200, reaction),
+        ]);
+        let mine: Vec<bool> = view.data.items.iter().map(is_mine).collect();
+        assert_eq!(mine, [true, false, false]);
+        let ids: std::collections::HashSet<&str> =
+            view.data.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(sections(&view.data.items)[0].user, "UAmanda");
+
+        // Your message first in the conversation, or alone in it: the DM is
+        // the other person's, with no count of yours.
+        let view = channel(vec![
+            said("Amanda", 100, json!({ "old": false })),
+            yours.clone(),
+        ]);
+        let first = &sections(&view.data.items)[0];
+        assert_eq!(
+            (first.title.as_str(), first.user.as_str(), first.messages),
+            ("Amanda", "UAmanda", 1)
+        );
+        let alone = &sections(&channel(vec![yours]).data.items)[0];
+        assert_eq!((alone.title.as_str(), alone.user.as_str()), ("Amanda", ""));
+        assert_eq!((count_of(alone).as_str(), alone.new), ("", false));
     }
 
     #[test]

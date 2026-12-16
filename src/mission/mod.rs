@@ -1698,10 +1698,8 @@ pub enum After {
     /// A Slack reply sent: what came before it in its conversation and
     /// thread read, and the look made again so the reply shows.
     SlackReplied {
-        channel: String,
-        thread: Option<String>,
-        /// The ts Slack gave it, when its result said.
-        ts: Option<String>,
+        /// It as sent (`Reply::sent`), its ts empty when Slack didn't say.
+        sent: Box<crate::day::slack::Message>,
         /// The thread the item was in, as `Reply::shown`.
         shown: Option<String>,
         /// Why your own token, stored, wasn't used, said in a box.
