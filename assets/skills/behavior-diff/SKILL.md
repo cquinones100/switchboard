@@ -20,6 +20,7 @@ Run the change on its merge base and on the branch, and write what each side did
 The change is the one checked out in the directory given as the argument (`M-d`'s menu gives the one it shows), `<worktree>` below; with none, it is the tab's (`git rev-parse --show-toplevel`). Run `switchboard diff-story --behavior-dir '<worktree>'`. It prints the folder the runs go in, `<runs>` below. When it fails, say what it said and stop:
 
 - A worktree of someone else's PR, checked out untrusted, is refused: none of its code runs here. Say that `switchboard try --sealed` runs it sealed off, and never run any of it another way.
+- One holding commits that aren't the user's (a fork's branch checked out by hand), or partway through a merge or a rebase, is refused too, and says what to do: that is the user's to do, so never edit `trusted-dirs` yourself or run the code another way.
 - With no base found there is nothing to compare with.
 
 Read `<runs>/change.json`: `commit` (HEAD), `base` (the merge base), `uncommitted` (whether the worktree holds edits not committed), `baseWorktree` and `prefix`, which every file you write there starts with. Keep these values for step 5, however long the runs take.
@@ -40,7 +41,7 @@ Say each command and why, a line each, then go on without waiting: Claude Code a
 
 The base side runs in `baseWorktree`, one worktree kept from one run to the next, so what is installed or built there is used again. Never run the base side by checking out another commit in `<worktree>`, and never remove `baseWorktree`.
 
-- Not there yet: `git -C '<worktree>' worktree add --detach <baseWorktree> <base>`.
+- Not there yet: `git -C '<worktree>' worktree prune`, since a cleared cache leaves git listing it, then `git -C '<worktree>' worktree add --detach <baseWorktree> <base>`.
 - There: `git -C <baseWorktree> checkout --detach --force <base>`.
 
 Install what the commands need there, as the repository's docs say. Another tab of the same repository may move it: check that `git -C <baseWorktree> rev-parse HEAD` is `base` both before and after each base run, and when it isn't, check it out again and run that command again.

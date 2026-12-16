@@ -1264,7 +1264,8 @@ impl App {
     }
 
     /// ] and [ in the Story view: the next chapter at its heading, or the
-    /// one before, from the first back to the case; past the last, nothing.
+    /// one before, When it runs between the case and the first chapter once
+    /// the change has run; past the last, nothing.
     pub(super) fn chapter_step(&mut self, step: i32) {
         let items = self.items();
         let sections: Vec<usize> = items.iter().filter_map(|item| item.section()).collect();

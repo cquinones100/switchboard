@@ -57,7 +57,8 @@
 //! look [-t pane] <file>...               pictures shown beside the tab's
 //!                                        narrow lone pane or column, stacked when
 //!                                        several; in the desktop's viewer
-//!                                        with no room there, and a video
+//!                                        with no room there (over the
+//!                                        diff, asked from it), and a video
 //!                                        or a PDF always (src/ui/pictures.rs)
 //! seen [-t tab] [-s from]                the tab seen, as if looked at: its
 //!                                        finished Claude and a reminder come
@@ -74,6 +75,9 @@
 //!                                        (src/remote)
 //! clear-draft [-t pane]                  a Claude pane's unsent draft cleared
 //!                                        (src/remote)
+//! send-claude [-t tab] text...           a command sent to the tab's
+//!                                        Claude, its draft set aside and
+//!                                        typed back (src/agent/send.rs)
 //! remind [-t pane] [-s from] [-n note] (-c | when)
 //!                                        a Claude pane's tab's reminder set
 //!                                        for when (as the reminder box reads

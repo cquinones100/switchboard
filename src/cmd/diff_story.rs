@@ -173,6 +173,8 @@ fn behavior_dir(dir: &Path) -> Result<PathBuf, String> {
     if crate::trust::is_untrusted(&facts.top) {
         return Err(UNTRUSTED.into());
     }
+    // Its commands run with your credentials, as `switchboard try`'s do.
+    crate::trust::yours_or_listed(&crate::paths::home(), &facts.top)?;
     // Found as M-d finds it when the branch has a commit M-d hasn't read,
     // as when runs out of date are run again.
     let base = git::cached_base(dir)

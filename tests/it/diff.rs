@@ -1798,6 +1798,24 @@ fn the_runs_go_in_diff_story_unless_made_with_uncommitted_edits_and_never_run_un
     let broken = behavior_dir(&home, &work);
     assert!(String::from_utf8_lossy(&broken.stderr).contains("runs.json can't be read"));
 
+    // Nor someone else's commits, checked out by hand.
+    git(
+        &work,
+        &[
+            "-c",
+            "user.email=fork@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "theirs",
+        ],
+    );
+    let theirs = behavior_dir(&home, &work);
+    assert_eq!(theirs.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&theirs.stderr).contains("trusted-dirs"));
+    git(&work, &["reset", "-q", "--soft", "HEAD~1"]);
+
     git(&work, &["config", "switchboard.untrusted", "true"]);
     let refused = behavior_dir(&home, &work);
     assert_eq!(refused.status.code(), Some(1));
