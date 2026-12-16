@@ -312,6 +312,9 @@ pub enum UiEvent {
         shown: Vec<pictures::Shown>,
         before_after: bool,
         brought_back: bool,
+        /// The pane they were asked for from, which holds them where it is
+        /// a tool and the tab has no columns free (`Server::look_spare`).
+        over: Option<crate::mux::PaneId>,
     },
 }
 

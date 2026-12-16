@@ -28,7 +28,10 @@
 //! server keeps `area` on the
 //! spare columns before each draw (`Server::looks_before_draw`): hidden
 //! while another tab or mission control is in front, closed once the
-//! columns go (a split, a wider pane, the tab closed). The pictures are
+//! columns go (a split, a wider pane, the tab closed). Asked for from the
+//! diff (a run's images, board 228) where there are none, since the diff
+//! itself fills them or stands in the pane's place, they are drawn over the
+//! diff until closed. The pictures are
 //! decoded off the server's task, as `picture.rs` decodes one, and each
 //! one's key made once.
 //!
@@ -49,9 +52,9 @@ use super::kit::nav::{self, Move};
 use super::kit::{self, Surface, Tone};
 use super::pointer::{BoxPointer, Pointer};
 use super::{Look, Outcome, Overlay, Step};
-use crate::mux::TabId;
 use crate::mux::compose::Frame;
 use crate::mux::input::{Key, KeyCode, Mods, Mouse, MouseButton, MouseKind};
+use crate::mux::{PaneId, TabId};
 
 /// The narrowest the spare columns are for pictures to go there, as a box
 /// about the tab needs.
@@ -145,6 +148,9 @@ pub struct Pictures {
     /// The spare columns beside the tab's pane, as the server last found
     /// them; none while the tab isn't the one in front.
     pub area: Option<Rect>,
+    /// The pane they were asked for from, which a tool holds them over
+    /// (`Server::look_spare`).
+    pub over: Option<PaneId>,
     /// The tab's number, which leads the header's title (`titled`).
     number: usize,
     /// The tab's name, at the header's right; empty for one with none.
@@ -193,6 +199,7 @@ impl Pictures {
         Pictures {
             tab,
             area: None,
+            over: None,
             number,
             name: name.to_string(),
             fit: items.len(),

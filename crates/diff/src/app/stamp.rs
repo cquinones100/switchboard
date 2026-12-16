@@ -117,6 +117,7 @@ impl App {
             watch.set(top, read.commit.clone(), self.watch_round);
         }
         self.read = Some(read);
+        self.look_for_runs();
     }
 
     /// What the watch found, for the round `round`: HEAD now when it is
@@ -124,6 +125,9 @@ impl App {
     pub(super) fn head_moved(&mut self, round: u64, head: Option<String>) {
         if round == self.watch_round {
             self.behind = head;
+            // When it runs says whether it was run at this commit.
+            self.look_for_runs();
+            self.relay();
         }
     }
 

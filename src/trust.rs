@@ -16,8 +16,9 @@
 //!   remote and were written and committed under your git email, and which
 //!   isn't partway through bringing in other commits; else one listed.
 //!   `switchboard try` asks it before building, as bin/switchboard-try's
-//!   checks did (moved here from src/cmd/try_.rs), as does `switchboard
-//!   apply install` of `~/switchboard`.
+//!   checks did (moved here from src/cmd/try_.rs), as do `switchboard
+//!   apply install` of `~/switchboard` and `switchboard diff-story
+//!   --behavior-dir`, before `/behavior-diff` runs the change.
 //! - **Your own branch** (`branch_yours_or_listed`, `others_on`): every
 //!   commit beyond the default branch written and committed under your git
 //!   email, so a teammate's branch on origin is someone else's, as it isn't

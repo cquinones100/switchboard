@@ -171,7 +171,7 @@ impl Server {
         if kept.is_empty() {
             return self.say(Some(client), NONE_KEPT);
         }
-        if let Spare::Gone(why) = self.look_spare(client, tab) {
+        if let Spare::Gone(why) = self.look_spare(client, tab, None) {
             return self.say(Some(client), &not_here(why));
         }
         let tx = self.tx.clone();
@@ -213,6 +213,7 @@ impl Server {
                     shown,
                     before_after: false,
                     brought_back: true,
+                    over: None,
                 }
             };
             let _ = tx.send(Event::to::<Ui>(event));

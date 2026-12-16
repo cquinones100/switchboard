@@ -46,6 +46,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line as Spans, Span};
 
 use super::hunk_sides::side_by_side;
+use super::runs::RUNS;
 use super::select::Pane;
 use super::{Act, App, Cell, Focus, Line, Msg};
 use crate::git::Entry;
@@ -125,8 +126,22 @@ pub(super) struct Place_ {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Item {
     Case,
+    /// What the change does when it runs, once it has run (runs.rs).
+    Runs,
     Chapter(usize),
     LeftOut(usize),
+}
+
+impl Item {
+    /// The section of the column it opens; none for a generated file.
+    fn section(self) -> Option<usize> {
+        match self {
+            Item::Case => Some(0),
+            Item::Runs => Some(RUNS),
+            Item::Chapter(n) => Some(n),
+            Item::LeftOut(_) => None,
+        }
+    }
 }
 
 /// What a line of the column does: nothing, or what Enter and a click
@@ -154,20 +169,26 @@ pub(super) enum Does {
         path: String,
         line: usize,
     },
+    /// A pair of images a run made, by their places: its menu shows them.
+    Images {
+        run: usize,
+        pair: usize,
+    },
 }
 
 /// A line of the column: what it shows, the section it is in (0 for the
-/// case, else a chapter's number), and what it does.
+/// case, `RUNS` for When it runs, else a chapter's number), and what it
+/// does.
 #[derive(Clone, Debug)]
 pub(super) struct Row {
-    spans: Vec<Span<'static>>,
+    pub(super) spans: Vec<Span<'static>>,
     pub(super) section: usize,
     pub(super) does: Does,
     /// The chapters named on it (the strip), each with the columns it takes.
-    chips: Vec<(usize, Range<usize>)>,
+    pub(super) chips: Vec<(usize, Range<usize>)>,
     /// Drawn on a surface of its own (a change's lines), between the
     /// sides of its box.
-    bg: Option<ratatui::style::Color>,
+    pub(super) bg: Option<ratatui::style::Color>,
     /// A line of a change's code, and whether its sides are laid side by
     /// side, the old at the left (what the cursor is on, here.rs); `None`
     /// for any other line, a hunk's note among them.
@@ -175,20 +196,35 @@ pub(super) struct Row {
     /// The rows kept at the column's top while this one is under them,
     /// outermost first (a box's top edge; the Files bar, the file's top
     /// edge and its header), each by how many rows above this one it is.
-    pins: Vec<usize>,
+    pub(super) pins: Vec<usize>,
     /// Inside a box, this many columns in from each side: what is copied
     /// leaves the sides and the padding out.
-    frame: Option<usize>,
+    pub(super) frame: Option<usize>,
     /// A box's top or bottom edge, which a copy leaves out.
-    edge: bool,
+    pub(super) edge: bool,
 }
 
 /// `row` as a box's edge.
-fn edge_of(row: Row) -> Row {
+pub(super) fn edge_of(row: Row) -> Row {
     Row { edge: true, ..row }
 }
 
 impl Row {
+    /// A row of section `section` that only says something.
+    pub(super) fn plain(section: usize, spans: Vec<Span<'static>>) -> Row {
+        Row {
+            spans,
+            section,
+            does: Does::Nothing,
+            chips: Vec::new(),
+            bg: None,
+            code: None,
+            pins: Vec::new(),
+            frame: None,
+            edge: false,
+        }
+    }
+
     /// What the row shows, as text.
     pub(super) fn text(&self) -> String {
         self.spans.iter().map(|s| s.content.as_ref()).collect()
@@ -1055,6 +1091,7 @@ impl App {
             return Vec::new();
         };
         let mut items = vec![Item::Case];
+        items.extend(self.shown_runs().map(|_| Item::Runs));
         items.extend((1..=story.chapters.len()).map(Item::Chapter));
         items.extend((0..story.left_out.len()).map(Item::LeftOut));
         items
@@ -1077,15 +1114,15 @@ impl App {
                 .left_out
                 .iter()
                 .position(|l| Some(l.path.as_str()) == path)?;
-            Some(1 + s.chapters.len() + i)
+            self.items().iter().position(|it| *it == Item::LeftOut(i))
         });
         if let Some(at) = at {
             self.reader.item = at;
         }
     }
 
-    /// The section the column shows: 0 for the case, else a chapter's
-    /// number.
+    /// The section the column shows: 0 for the case, `RUNS` for When it
+    /// runs, else a chapter's number.
     pub(super) fn section(&self) -> usize {
         self.reader.section
     }
@@ -1124,10 +1161,10 @@ impl App {
     /// The outline's entry for where the column is.
     pub(super) fn follow(&mut self) {
         let section = self.section();
-        let item = if section == 0 {
-            Item::Case
-        } else {
-            Item::Chapter(section)
+        let item = match section {
+            0 => Item::Case,
+            RUNS => Item::Runs,
+            n => Item::Chapter(n),
         };
         if let Some(i) = self.items().iter().position(|it| *it == item) {
             self.reader.item = i;
@@ -1145,7 +1182,11 @@ impl App {
     /// The column showing section `n`, its heading under the cursor at the
     /// top of the column.
     pub(super) fn go_to_section(&mut self, n: usize) {
-        let there = n == 0 || self.told_story().is_some_and(|s| s.chapter(n).is_some());
+        let there = match n {
+            0 => true,
+            RUNS => self.shown_runs().is_some(),
+            n => self.told_story().is_some_and(|s| s.chapter(n).is_some()),
+        };
         if !there {
             return;
         }
@@ -1192,6 +1233,7 @@ impl App {
         };
         match item {
             Item::Case => self.go_to_section(0),
+            Item::Runs => self.go_to_section(RUNS),
             Item::Chapter(n) => self.go_to_section(n),
             Item::LeftOut(_) => {}
         }
@@ -1222,10 +1264,16 @@ impl App {
     }
 
     /// ] and [ in the Story view: the next chapter at its heading, or the
-    /// one before, from the first back to the case; past the last, nothing.
+    /// one before, When it runs between the case and the first chapter once
+    /// the change has run; past the last, nothing.
     pub(super) fn chapter_step(&mut self, step: i32) {
-        let to = self.reader.section as i32 + step.signum();
-        self.go_to_section(to.max(0) as usize);
+        let items = self.items();
+        let sections: Vec<usize> = items.iter().filter_map(|item| item.section()).collect();
+        let here = sections.iter().position(|n| *n == self.reader.section);
+        let to = (here.unwrap_or(0) as i32 + step.signum()).max(0) as usize;
+        if let Some(n) = sections.get(to) {
+            self.go_to_section(*n);
+        }
     }
 
     // ── The column ──────────────────────────────────────────────────────────
@@ -1280,7 +1328,12 @@ impl App {
         self.ask_hunk_colors();
         let rows = self.lay_column(cols);
         let r = &mut self.reader;
-        r.section = r.section.min(rows.last().map_or(0, |row| row.section));
+        // A chapter gone shows the last there is; the runs gone, the case.
+        if !rows.iter().any(|row| row.section == r.section) {
+            let chapters = rows.iter().map(|row| row.section).filter(|n| *n != RUNS);
+            let last = chapters.max().unwrap_or(0);
+            r.section = if r.section == RUNS { 0 } else { last };
+        }
         let len = rows.iter().filter(|row| row.section == r.section).count();
         r.cur = r.cur.min(len.saturating_sub(1));
         r.top = r.top.min(len.saturating_sub(1));
@@ -1411,7 +1464,7 @@ impl App {
         self.follow();
     }
 
-    /// The column: the case, then each chapter, Also changed and Tests
+    /// The column: the case, When it runs, then each chapter, Also changed and Tests
     /// last.
     fn lay_column(&self, cols: usize) -> Vec<Row> {
         let Some(story) = self.told_story() else {
@@ -1420,6 +1473,19 @@ impl App {
         let theme = self.theme();
         let figure = plan::figure(story);
         let mut rows = self.case_rows(story, figure.as_ref(), cols, &theme);
+        // When it runs follows the case on a page; in the column, which
+        // shows a section alone, its rows are last, where its number sorts.
+        let (runs, hint): (Vec<Row>, Vec<Row>) = self
+            .runs_rows(cols, &theme)
+            .into_iter()
+            .partition(|r| r.section == RUNS);
+        rows.extend(hint);
+        let (after_the_case, last) = if self.page {
+            (runs, Vec::new())
+        } else {
+            (Vec::new(), runs)
+        };
+        rows.extend(after_the_case);
         let (files, hunks) = self
             .change
             .as_ref()
@@ -1435,6 +1501,7 @@ impl App {
                 &theme,
             ));
         }
+        rows.extend(last);
         rows
     }
 
@@ -1455,17 +1522,7 @@ impl App {
         theme: &Theme,
     ) -> Vec<Row> {
         let mut rows: Vec<Row> = Vec::new();
-        let plain = |spans: Vec<Span<'static>>| Row {
-            spans,
-            section: 0,
-            does: Does::Nothing,
-            chips: Vec::new(),
-            bg: None,
-            code: None,
-            pins: Vec::new(),
-            frame: None,
-            edge: false,
-        };
+        let plain = |spans: Vec<Span<'static>>| Row::plain(0, spans);
         let case = &story.case;
         let title = if case.title.is_empty() {
             "The diff's story".to_string()
@@ -1708,17 +1765,7 @@ impl App {
             return Vec::new();
         };
         let mut rows: Vec<Row> = Vec::new();
-        let plain = |spans: Vec<Span<'static>>| Row {
-            spans,
-            section: n,
-            does: Does::Nothing,
-            chips: Vec::new(),
-            bg: None,
-            code: None,
-            pins: Vec::new(),
-            frame: None,
-            edge: false,
-        };
+        let plain = |spans: Vec<Span<'static>>| Row::plain(n, spans);
         // Each row's pins by how far above it they are.
         let pinned = |row: Row, at: usize, pins: &[usize]| Row {
             pins: pins.iter().map(|p| at - p).collect(),
@@ -2159,8 +2206,8 @@ impl App {
 
     // ── Doing what a line does ──────────────────────────────────────────────
 
-    /// Enter on the column's cursor line, or a click on it: a change's or
-    /// a file's menu, or a place a habit names opened.
+    /// Enter on the column's cursor line, or a click on it: a change's, a
+    /// file's or a pair of images' menu, or a place a habit names opened.
     fn act_on_line(&mut self, near: Option<(u16, u16)>) {
         let Some(row) = self.row_at_cur() else {
             return;
@@ -2171,6 +2218,7 @@ impl App {
                 self.open_line_menu(near);
             }
             Does::Open { path, line } => self.open_place(&path, line),
+            Does::Images { run, pair } => self.open_images_menu(run, pair, near),
             Does::Nothing => {}
         }
     }
@@ -2199,12 +2247,13 @@ impl App {
     }
 
     /// Tab in the column: the cursor on the next place a habit of the
-    /// chapter names after it (`back`: before it), else the view switcher.
+    /// chapter names, or pair of images, after it (`back`: before it), else
+    /// the view switcher.
     fn tab_to_place(&mut self, back: bool) {
         let cols = self.column_cols();
         let cur = self.reader.cur;
         let rows = self.column(cols);
-        let is_place = |r: &&Row| matches!(r.does, Does::Open { .. });
+        let is_place = |r: &&Row| matches!(r.does, Does::Open { .. } | Does::Images { .. });
         let next = if back {
             rows.iter()
                 .enumerate()
@@ -2256,7 +2305,7 @@ impl App {
                 ..
             } => (path, run, new, old),
             Does::Open { path, line } => return self.open_place(&path, line),
-            Does::Nothing => return,
+            Does::Nothing | Does::Images { .. } => return,
         };
         self.trail_jump();
         if !self.show_path(&path, Some(run)) || (new.is_none() && old.is_none()) {
@@ -2332,7 +2381,7 @@ impl App {
                 (None, None) => path,
             },
             Does::Open { path, line } => format!("{path}:{line}"),
-            Does::Nothing => return,
+            Does::Nothing | Does::Images { .. } => return,
         };
         self.clip(&place);
         self.say(format!("Copied {place}"));
@@ -2588,7 +2637,8 @@ impl App {
         self.draw_column(buf, &theme);
     }
 
-    /// The outline, as board 204 draws it: the case, the chapters told
+    /// The outline, as board 204 draws it: the case, When it runs once the
+    /// change has run (board 228), the chapters told
     /// outside in with their counts, Also changed and Tests under THE
     /// REST, and the generated files under LEFT OUT, the chosen one on the
     /// highlight with the accent's bar.
@@ -2615,13 +2665,23 @@ impl App {
                 None,
             )
         };
-        let mut lines: Vec<OutlineRow> = vec![
-            (
-                vec![Span::styled(" The case", Tone::Text.style(theme))],
-                item_of(Item::Case),
-            ),
-            (Vec::new(), None),
-        ];
+        let mut lines: Vec<OutlineRow> = vec![(
+            vec![Span::styled(" The case", Tone::Text.style(theme))],
+            item_of(Item::Case),
+        )];
+        if let Some(runs) = self.shown_runs() {
+            lines.push((
+                with_count(
+                    vec![Span::styled(
+                        format!(" {}", crate::runs::TITLE),
+                        Tone::Text.style(theme),
+                    )],
+                    counted(runs.runs.len(), "run"),
+                ),
+                item_of(Item::Runs),
+            ));
+        }
+        lines.push((Vec::new(), None));
         let told = story.told();
         if told > 0 {
             lines.push(label("OUTSIDE IN"));

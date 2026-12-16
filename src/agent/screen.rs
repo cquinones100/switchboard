@@ -998,25 +998,8 @@ pub fn into_prompt(screen: &str, presses: Vec<Press>) -> Vec<Press> {
 /// read from the second, since Claude Code shows its placeholder and a
 /// suggested next prompt dimmed in an empty box.
 pub fn draft_in(screen: &str, typed: &str) -> Option<String> {
-    let lines: Vec<&str> = screen.lines().collect();
     let typed: Vec<&str> = typed.lines().collect();
-    let rule = |l: &&str| {
-        let t = l.trim();
-        t.chars().count() >= 3 && t.chars().all(|c| ('\u{2500}'..='\u{257F}').contains(&c))
-    };
-    let marked = |i: usize| {
-        let line = lines[i + 1];
-        let line = line.strip_prefix('│').unwrap_or(line);
-        line.strip_prefix(' ')
-            .unwrap_or(line)
-            .starts_with(['❯', '>'])
-    };
-    let bottom = lines.iter().rposition(rule)?;
-    let top = (0..bottom.saturating_sub(1))
-        .rev()
-        .find(|&i| rule(&lines[i]) && marked(i))?;
-    // Only a box drawn with sides has them taken off its lines.
-    let sided = lines[top].trim_start().starts_with('╭');
+    let PromptBox { top, bottom, sided } = prompt_box(screen)?;
     let unboxed = |l: &str| {
         let l = l.trim();
         let l = if sided {
@@ -1042,6 +1025,69 @@ pub fn draft_in(screen: &str, typed: &str) -> Option<String> {
         .collect();
     let text = text.join("\n").trim().to_string();
     (!text.is_empty()).then_some(text)
+}
+
+/// The rows of the draft `draft_in` finds, each as it is typed, its own
+/// indentation kept and only the box's margin taken off, for a draft to be
+/// typed back.
+pub fn draft_rows(screen: &str, typed: &str) -> Option<Vec<String>> {
+    draft_in(screen, typed)?;
+    let typed: Vec<&str> = typed.lines().collect();
+    let PromptBox { top, bottom, sided } = prompt_box(screen)?;
+    let first = screen.lines().nth(top + 1)?;
+    // The mark and the space after it.
+    let margin = first.chars().position(|c| matches!(c, '❯' | '>'))? + 2;
+    let mut rows: Vec<String> = (top + 1..bottom)
+        .map(|i| {
+            let row = typed.get(i).unwrap_or(&"").trim_end();
+            let row = if sided {
+                row.strip_suffix('│').unwrap_or(row)
+            } else {
+                row
+            };
+            let text: String = row.chars().skip(margin).collect();
+            text.trim_end().to_string()
+        })
+        .collect();
+    while rows.last().is_some_and(String::is_empty) {
+        rows.pop();
+    }
+    Some(rows)
+}
+
+/// Whether the prompt box is on the screen, empty or not.
+pub fn shows_prompt_box(screen: &str) -> bool {
+    prompt_box(screen).is_some()
+}
+
+/// Where the prompt box is on a screen: the rows of its two rules, and
+/// whether it is drawn with sides.
+struct PromptBox {
+    top: usize,
+    bottom: usize,
+    sided: bool,
+}
+
+fn prompt_box(screen: &str) -> Option<PromptBox> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let rule = |l: &&str| {
+        let t = l.trim();
+        t.chars().count() >= 3 && t.chars().all(|c| ('\u{2500}'..='\u{257F}').contains(&c))
+    };
+    let marked = |i: usize| {
+        let line = lines[i + 1];
+        let line = line.strip_prefix('│').unwrap_or(line);
+        line.strip_prefix(' ')
+            .unwrap_or(line)
+            .starts_with(['❯', '>'])
+    };
+    let bottom = lines.iter().rposition(rule)?;
+    let top = (0..bottom.saturating_sub(1))
+        .rev()
+        .find(|&i| rule(&lines[i]) && marked(i))?;
+    // Only a box drawn with sides has them taken off its lines.
+    let sided = lines[top].trim_start().starts_with('╭');
+    Some(PromptBox { top, bottom, sided })
 }
 
 /// The time left in the countdown Claude Code adds to a question in an
@@ -1938,6 +1984,15 @@ Which layout?
         );
         let sided = "╭────╮\n│ > go on   │\n╰────╯\n  ? for shortcuts";
         assert_eq!(draft_in(sided, sided).as_deref(), Some("go on"));
+        assert_eq!(draft_rows(sided, sided).unwrap(), ["go on"]);
+        // Read to be typed back, a draft keeps its own indentation.
+        let code = boxed("❯ def f():\n      return 1\n\n  f()");
+        assert_eq!(
+            draft_rows(&code, &code).unwrap(),
+            ["def f():", "    return 1", "", "f()"]
+        );
+        assert_eq!(draft_rows(&bare, &bare), None);
+        assert!(shows_prompt_box(&bare) && !shows_prompt_box("the reply so far"));
     }
 
     #[test]

@@ -32,6 +32,7 @@
 //! - `trusted`: whose code the standalone diff looks in for habits.
 //! - `habits`: the story read against the repository for an AI-written
 //!   change's habits, once it is told.
+//! - `runs`: what the change does when it runs, on both sides, read.
 //! - `app`: the program on the screen.
 //! - `ahead`: a commit's story told ahead of time, the event the workspace
 //!   hands it.
@@ -55,6 +56,7 @@ pub mod host;
 pub mod order;
 pub mod place;
 pub mod plan;
+pub mod runs;
 pub mod schema;
 pub mod sides;
 pub mod story;

@@ -680,6 +680,7 @@ impl Server {
                 shown,
                 before_after,
                 brought_back,
+                over,
             } => {
                 if shown.is_empty() {
                     return;
@@ -689,7 +690,7 @@ impl Server {
                 // hidden until the tab is in front again; ones M-g brings
                 // back say so instead of opening outside, and only those
                 // shown beside the pane are kept for it.
-                let spare = self.look_spare(client, tab);
+                let spare = self.look_spare(client, tab, over);
                 if let Spare::Gone(why) = spare {
                     if brought_back {
                         return self.say(Some(client), &looks::not_here(why));
@@ -707,6 +708,7 @@ impl Server {
                 self.close_pictures(client, |p| p.tab == tab);
                 let (number, name) = (self.tab_number(tab), self.tab_label(tab));
                 let mut pictures = Pictures::new(tab, number, &name, shown, before_after);
+                pictures.over = over;
                 if brought_back {
                     pictures.bring_back();
                 }
@@ -748,7 +750,9 @@ impl Server {
     /// whose pane would have the columns in front, they wait there, hidden
     /// until the tab is in front with nothing over it. In a tab running
     /// Claude, the pictures go to its channel on the phone too
-    /// (`Phone::look`), wherever they show here.
+    /// (`Phone::look`), wherever they show here, but for those the pane asks
+    /// for itself for you (`--over`, the diff's), which show over it where
+    /// there are no such columns.
     pub fn cmd_look(
         &mut self,
         args: &[String],
@@ -757,6 +761,7 @@ impl Server {
     ) -> Reply {
         let mut target = None;
         let mut before_after = false;
+        let mut asked_by_the_pane = false;
         let mut rest = args;
         loop {
             match rest {
@@ -768,12 +773,16 @@ impl Server {
                     before_after = true;
                     rest = more;
                 }
+                [flag, more @ ..] if flag == "--over" => {
+                    asked_by_the_pane = true;
+                    rest = more;
+                }
                 _ => break,
             }
         }
         if rest.is_empty() || (before_after && rest.len() != 2) {
             return Reply::fail(
-                "usage: switchboard look [-t pane] [--before-after <before> <after> | <file>...]",
+                "usage: switchboard look [-t pane] [--over] [--before-after <before> <after> | <file>...]",
             );
         }
         let pane = match target {
@@ -783,6 +792,7 @@ impl Server {
             },
             None => caller,
         };
+        let over = pane.filter(|_| asked_by_the_pane);
         let mut files = Vec::new();
         for name in rest {
             let named = crate::mux::commands::resolve(cwd, name);
@@ -819,14 +829,13 @@ impl Server {
                 Some(self.session(&c.session)?.current)
             });
         let number = tab.map_or(0, |t| self.tab_number(t));
-        // Shown in the tab's channel on the phone too, wherever they go here.
+        // Shown in the tab's channel on the phone too, wherever they go
+        // here, but for ones you asked the diff for, which Claude didn't show.
         #[cfg(feature = "phone")]
-        crate::phone::serve::Phone::look(
-            self,
-            tab,
-            files.iter().map(|(f, _)| f.clone()).collect(),
-            before_after,
-        );
+        if over.is_none() {
+            let files = files.iter().map(|(f, _)| f.clone()).collect();
+            crate::phone::serve::Phone::look(self, tab, files, before_after);
+        }
         let pictures = files.iter().filter(|(_, k)| *k == Kind::Picture).count();
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
@@ -835,7 +844,7 @@ impl Server {
             _ if pictures > pictures::MOST => {
                 Err(Some(format!("more than {} pictures", pictures::MOST)))
             }
-            (Some(client), Some(tab)) => match self.look_spare(client, tab) {
+            (Some(client), Some(tab)) => match self.look_spare(client, tab, over) {
                 Spare::Gone(why) => Err(Some(why.to_string())),
                 _ => Ok((client, tab)),
             },
@@ -882,6 +891,7 @@ impl Server {
                 shown,
                 before_after,
                 brought_back: false,
+                over,
             }));
         });
         Reply::ok("")
@@ -891,8 +901,11 @@ impl Server {
     /// columns at the right of its narrow lone pane, while the tab is the
     /// one in front, nothing fills the screen over it and the terminal
     /// draws the server's images; hidden while another tab or something
-    /// over the screen is in front of columns the tab has.
-    fn look_spare(&self, client: ClientId, tab: TabId) -> Spare {
+    /// over the screen is in front of columns the tab has. With no such
+    /// columns, a tool the pictures were asked for from (`over`: the diff,
+    /// which takes the side panel itself, or stands in a pane's place)
+    /// holds them over it until they are closed.
+    fn look_spare(&self, client: ClientId, tab: TabId, over: Option<PaneId>) -> Spare {
         let Some(c) = self.clients.get(&client) else {
             return Spare::Gone(NO_TAB);
         };
@@ -908,16 +921,26 @@ impl Server {
         }
         // A zoomed pane covers the side panel the tab has once zoomed out.
         let (spread, pane) = s.unzoomed_areas(t);
-        let Some(room) = crate::mux::beside::spare_of(spread, pane)
-            .filter(|r| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT)
-        else {
+        let holds =
+            |r: &Rect| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT;
+        let beside = crate::mux::beside::spare_of(spread, pane).filter(holds);
+        let tool = over.filter(|p| t.layout.contains(*p));
+        if beside.is_none() && tool.is_none() {
             return Spare::Gone(NO_SIDE_PANEL);
-        };
+        }
         let covered = c.overlays.layers.iter().any(|l| l.overlay.covers_screen());
-        if s.current != tab || covered || t.zoomed {
+        if s.current != tab || covered || (t.zoomed && beside.is_some()) {
             return Spare::Hidden;
         }
-        Spare::At { room, pane }
+        match (beside, tool.and_then(|p| self.pane_rect(client, p))) {
+            (Some(room), _) => Spare::At { room, pane },
+            // No pane beside them to grey.
+            (None, Some(room)) if holds(&room) => Spare::At {
+                room,
+                pane: Rect::default(),
+            },
+            _ => Spare::Gone(NO_SIDE_PANEL),
+        }
     }
 
     /// Whether a client shows `switchboard look`'s pictures beside the
@@ -938,18 +961,18 @@ impl Server {
         let Some(c) = self.clients.get(&id) else {
             return;
         };
-        let tabs: Vec<TabId> = c
+        let tabs: Vec<(TabId, Option<PaneId>)> = c
             .overlays
             .layers
             .iter()
-            .filter_map(|l| pictures_of(l).map(|p| p.tab))
+            .filter_map(|l| pictures_of(l).map(|p| (p.tab, p.over)))
             .collect();
         if tabs.is_empty() {
             return;
         }
         let spares: Vec<(TabId, Spare)> = tabs
             .into_iter()
-            .map(|tab| (tab, self.look_spare(id, tab)))
+            .map(|(tab, over)| (tab, self.look_spare(id, tab, over)))
             .collect();
         let gone: Vec<TabId> = spares
             .iter()

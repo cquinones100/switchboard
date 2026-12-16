@@ -670,6 +670,11 @@ pub mod ask {
         /// notes directory, or `None` for the note of the tab the plugin
         /// runs in. `Answer::Text`, or `Answer::None`.
         Plan { plan: Option<String> },
+        /// `text` sent to the Claude of the plugin's tab, which takes the
+        /// focus, and its place back where the plugin stands in it, a draft
+        /// in its prompt kept. `Answer::Done`, `Answer::Text` with why it
+        /// wasn't sent, or `Answer::None` with no workspace.
+        Send { text: String },
     }
 
     /// The work the workspace keeps: notes' checklist items and the
@@ -979,6 +984,16 @@ pub trait Host: Send + Sync {
         match self.ask(Action::Claude(ask::Claude::Plan { plan })) {
             Answer::Text { text } => text,
             _ => String::new(),
+        }
+    }
+
+    /// Sends `text` to the tab's Claude and goes to it; else why not.
+    fn send_to_claude(&self, text: &str) -> Result<(), String> {
+        let text = text.to_string();
+        match self.ask(Action::Claude(ask::Claude::Send { text })) {
+            Answer::Done => Ok(()),
+            Answer::Text { text } => Err(text),
+            _ => Err("No workspace to send it to Claude in.".into()),
         }
     }
 
@@ -1297,6 +1312,9 @@ mod tests {
             Action::Claude(ask::Claude::Plan {
                 plan: Some("Plans/Plan - x.md".into()),
             }),
+            Action::Claude(ask::Claude::Send {
+                text: "/behavior-diff".into(),
+            }),
             Action::Settings(ask::Settings::Values {
                 keys: vec!["notes_relative_numbers".into()],
             }),
@@ -1475,6 +1493,7 @@ mod tests {
         );
         assert_eq!(quiet.plan(None), "");
         assert_eq!(quiet.headless_claude(), Env::default());
+        assert!(quiet.send_to_claude("/behavior-diff").is_err());
         assert_eq!(quiet.command(&["say", "x"]), None);
         assert_eq!(quiet.settings(&["x", "y"]), vec![None, None]);
         assert_eq!(quiet.paste(), None);

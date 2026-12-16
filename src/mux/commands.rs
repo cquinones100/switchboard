@@ -54,10 +54,12 @@
 //!                                        the pane, Esc going back; fails
 //!                                        where the terminal draws no images
 //!                                        (src/ui/picture.rs)
-//! look [-t pane] <file>...               pictures shown beside the tab's
+//! look [-t pane] [--over] <file>...
+//!                                        pictures shown beside the tab's
 //!                                        narrow lone pane or column, stacked when
 //!                                        several; in the desktop's viewer
-//!                                        with no room there, and a video
+//!                                        with no room there (over the
+//!                                        diff, asked from it), and a video
 //!                                        or a PDF always (src/ui/pictures.rs)
 //! seen [-t tab] [-s from]                the tab seen, as if looked at: its
 //!                                        finished Claude and a reminder come
@@ -74,6 +76,9 @@
 //!                                        (src/remote)
 //! clear-draft [-t pane]                  a Claude pane's unsent draft cleared
 //!                                        (src/remote)
+//! send-claude [-t tab] text...           a command sent to the tab's
+//!                                        Claude, its draft set aside and
+//!                                        typed back (src/agent/send.rs)
 //! remind [-t pane] [-s from] [-n note] (-c | when)
 //!                                        a Claude pane's tab's reminder set
 //!                                        for when (as the reminder box reads
@@ -147,6 +152,7 @@ pub const NAMES: &[&str] = &[
     "prompt",
     "answer",
     "clear-draft",
+    "send-claude",
     "remind",
     "pin",
     "stop",
@@ -253,7 +259,7 @@ pub const USAGE: &[(&str, &str)] = &[
     ),
     (
         "look",
-        "look [-t pane] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed tab-<n> Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys; opened with the desktop's viewer where there is no room beside it, printing why, and a video or a PDF always",
+        "look [-t pane] [--over] [--before-after <before> <after> | <file>...]: pictures shown in the side panel beside the tab's narrow lone pane or panes stacked one above another, stacked when there are several, the two --before-after takes headed tab-<n> Before and after, M-Esc or the × closing them, a click choosing one and giving them the keys; opened with the desktop's viewer where there is no room beside it, printing why, and a video or a PDF always; --over is for a pane asking for you, as the diff does: they show over it where there is no room beside it, and aren't sent to the phone",
     ),
     (
         "behavior-map-show",
@@ -278,6 +284,10 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "clear-draft",
         "clear-draft [-t pane]: what is typed and unsent in the prompt box of the pane's Claude cleared; refused for a pane not running Claude",
+    ),
+    (
+        "send-claude",
+        "send-claude [-t tab] <text>: text sent to the tab's Claude, which gets the focus, and its place back from a view standing in it; a draft in its prompt is taken out first and typed back after; refused with why while it asks something, with its prompt out of sight, for a draft that can't be typed back whole and with no Claude in the tab",
     ),
     (
         "remind",
@@ -663,6 +673,13 @@ impl Server {
                         this.clear_draft(ctx, pane)
                     })
                 }),
+            "send-claude" => Args::parse(rest, "t").and_then(|a| {
+                let tab = self.tab_from(&a, caller)?;
+                match a.rest.join(" ").trim() {
+                    "" => Err("send-claude takes the text to send".into()),
+                    text => self.send_claude(tab, text),
+                }
+            }),
             "remind" => Args::parse(rest, "tsn").and_then(|a| {
                 let pane = self.pane_from(&a, caller)?;
                 let when = a.rest.join(" ");

@@ -63,6 +63,13 @@ pub(super) enum Choice {
     /// The story forgotten and told again, by the model the setting
     /// names now.
     TellAgain,
+    /// The tab's Claude sent to run the change, and the images of one of
+    /// its runs shown, by their places (runs.rs).
+    RunIt,
+    Images {
+        run: usize,
+        pair: usize,
+    },
     /// The change a menu was opened on in the column, shown in Diff.
     InFiles,
     /// Its place copied as path:line.
@@ -631,6 +638,10 @@ impl App {
             choices.push(Choice::TellAgain);
             options.push(MenuOption::new("Tell it again"));
         }
+        for (choice, label) in self.runs_options() {
+            choices.push(choice);
+            options.push(MenuOption::new(&label));
+        }
         choices.push(if self.opts.alone {
             Choice::Settings
         } else {
@@ -801,7 +812,7 @@ impl App {
     }
 
     /// A menu of `choices` titled `title`, beside a click or in the middle.
-    fn open_titled(
+    pub(super) fn open_titled(
         &mut self,
         title: &str,
         near: Option<(u16, u16)>,
@@ -936,6 +947,8 @@ impl App {
             }
             Some(Choice::DefaultWidth) => self.default_width(),
             Some(Choice::TellAgain) => self.tell_again(),
+            Some(Choice::RunIt) => self.run_it(),
+            Some(Choice::Images { run, pair }) => self.show_images(run, pair),
             Some(Choice::InFiles) => self.show_target(),
             Some(Choice::CopyPlace) => self.copy_target(),
             Some(Choice::Go(i)) => self.go_to_pick(i),

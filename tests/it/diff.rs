@@ -1600,3 +1600,225 @@ fn m_d_and_m_e_take_the_side_panel_from_each_other_beside_a_narrow_lone_pane() {
             && now[1]["options"]["@notes_pane"] == "1"
     });
 }
+
+/// `switchboard diff-story --behavior-dir` in `work`, under `home`.
+fn behavior_dir(home: &Path, work: &Path) -> std::process::Output {
+    Command::new(BIN)
+        .args(["diff-story", "--behavior-dir"])
+        .current_dir(work)
+        .env("HOME", home)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("SWITCHBOARD")
+        .env_remove("SWITCHBOARD_PANE")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// The folder it printed, with what its `change.json` says.
+fn runs_folder(home: &Path, work: &Path) -> (std::path::PathBuf, Value) {
+    let out = behavior_dir(home, work);
+    assert!(out.status.success(), "{out:?}");
+    let folder = std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let change = std::fs::read_to_string(folder.join("change.json")).unwrap();
+    (folder, serde_json::from_str(&change).unwrap())
+}
+
+/// Runs of one command, as /behavior-diff writes them: refused on the base.
+fn write_runs(folder: &Path, change: &Value) {
+    std::fs::write(folder.join("1-before.txt"), "error: no list\n").unwrap();
+    std::fs::write(folder.join("1-after.txt"), "arrivals 3\n").unwrap();
+    common::four_colours(&folder.join("1-old.png"), 64);
+    common::four_colours(&folder.join("1-new.png"), 64);
+    let runs = json!({
+        "commit": change["commit"],
+        "base": change["base"],
+        "uncommitted": change["uncommitted"],
+        "runs": [{
+            "command": "bin/desk arrivals",
+            "why": "Lists the guests.",
+            "before": {"status": 1, "text": "1-before.txt"},
+            "after": {"status": 0, "text": "1-after.txt"},
+            "images": [{"name": "Desk", "before": "1-old.png", "after": "1-new.png"}],
+        }],
+    });
+    std::fs::write(folder.join("runs.json"), runs.to_string()).unwrap();
+}
+
+/// Chooses `option` in the diff's menu.
+fn choose_in_menu(client: &mut common::TestClient, option: &str) {
+    client.type_text("m");
+    client.wait_text("Tell it again");
+    client.type_text(&format!("/{option}"));
+    client.wait_for("the option alone", |s| {
+        s.iter().any(|l| l.contains(option)) && !s.iter().any(|l| l.contains("Tell it again"))
+    });
+    client.type_text("\r");
+}
+
+#[test]
+fn show_what_it_does_is_sent_to_the_tabs_claude_past_a_draft_and_its_runs_become_a_chapter() {
+    let server = TestServer::start();
+    settings(&server);
+    stand_in_claude(&server.home);
+    let work = repository(server.dir.path());
+    let mut client = server.attach_as("xterm-ghostty", 140, 40);
+    client.wait_text("$");
+    let pane = panes(&server)[0]["id"].as_str().unwrap().to_string();
+    client.type_text(&format!("cd {}\r", work.display()));
+    wait_until("the shell to cd", || {
+        panes(&server)[0]["cwd"]
+            .as_str()
+            .is_some_and(|d| d.ends_with("work"))
+    });
+    // The stand-in for the tab's Claude: a prompt box, what is typed in it
+    // echoed there, each line sent printed under it.
+    let script = server.dir.path().join("claude.sh");
+    let rule = "─".repeat(60);
+    std::fs::write(
+        &script,
+        format!(
+            "printf '\\033[?2004h'\nsent=\nwhile :; do\nprintf '\\033[H\\033[2J%s\\n\\n%s\\n%s\\033[2;1H❯ ' '{rule}' '{rule}' \"$sent\"\nread -r l || exit\nsent=\"$sent got $l\"\ndone\n"
+        ),
+    )
+    .unwrap();
+    client.type_text(&format!(". {}\r", script.display()));
+    client.wait_text("❯");
+    let pid = panes(&server)[0]["pid"].as_u64().unwrap();
+    let sessions = server.home.join(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(
+        sessions.join(format!("{pid}.json")),
+        json!({"pid": pid, "entrypoint": "cli", "sessionId": "s"}).to_string(),
+    )
+    .unwrap();
+    wait_until("the pane read as Claude's", || {
+        panes(&server)[0]["runs_claude"] == true
+    });
+    client.type_text("half a thought");
+    client.wait_text("❯ half a thought");
+
+    client.send(b"\x1bd");
+    client.wait_text(" 1 Change the core");
+    client.wait_text("Nothing has run yet");
+    wait_until("the story kept", || stories_asked(&server.home) == 1);
+    client.wait_text("1 duplicate");
+    choose_in_menu(&mut client, "Show what it does when it runs");
+    // Claude back in its place with the focus, the command sent once and
+    // the draft typed back, unsent.
+    client.wait_text("got /behavior-diff /");
+    client.wait_for("the draft typed back", |s| {
+        s.iter()
+            .any(|l| l.contains("❯") && l.contains("half a thought"))
+    });
+    let shown = server.ok(&["capture-pane", "-t", &pane]);
+    assert_eq!(shown.matches("got ").count(), 1, "{shown}");
+    assert_eq!(panes(&server)[0]["id"], pane.as_str());
+
+    // What it ran becomes the chapter, while the diff is open, on a branch
+    // made since it opened too.
+    client.send(b"\x1bd");
+    client.wait_text("Nothing has run yet");
+    git(&work, &["switch", "-q", "-c", "renamed"]);
+    let (folder, change) = runs_folder(&server.home, &work);
+    write_runs(&folder, &change);
+    client.wait_text("1 run");
+    client.type_text("]");
+    client.wait_text("before exit 1");
+    client.wait_text("+ arrivals 3");
+    // Its images over the diff, which is where the pane was.
+    choose_in_menu(&mut client, "Show the images before and after");
+    client.wait_text("tab-1 Before and after");
+    client.wait_sent("the images' data, inline", b"t=d");
+    client.send(b"\x1b\x1b");
+    client.wait_text("before exit 1");
+    // A commit later they are out of date.
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "more"]);
+    client.wait_text("Out of date: run on ");
+}
+
+#[test]
+fn the_runs_go_in_diff_story_unless_made_with_uncommitted_edits_and_never_run_untrusted_code() {
+    let dir = common::TempDir::new("sbr");
+    let home = dir.path().join("home");
+    common::write_settings(&home, json!({"github": false}));
+    stand_in_claude(&home);
+    let work = repository(dir.path());
+    let path = std::env::var("PATH").unwrap_or_default();
+    let run = |args: &[&str]| -> String {
+        let out = Command::new(BIN)
+            .args(args)
+            .current_dir(&work)
+            .env("HOME", &home)
+            .env("PATH", format!("{}:{path}", home.join("bin").display()))
+            .env("SWITCHBOARD_STATE_DIR", dir.path().join("s"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("SWITCHBOARD")
+            .env_remove("SWITCHBOARD_PANE")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // No base kept yet, as after a commit M-d hasn't read: it is found.
+    let (_, first) = runs_folder(&home, &work);
+
+    run(&["diff", "--ahead"]);
+    let (folder, change) = runs_folder(&home, &work);
+    assert_eq!(change["uncommitted"], false);
+    assert_eq!(change["base"], first["base"]);
+    assert_ne!(
+        change["prefix"], first["prefix"],
+        "files of its own each time"
+    );
+    let base = change["baseWorktree"].as_str().unwrap();
+    assert!(base.contains("/.cache/switchboard/behavior-diff/work-") && base.ends_with("/base"));
+    write_runs(&folder, &change);
+    let story = run(&["diff-story"]);
+    let at = |words: &str| {
+        story
+            .find(words)
+            .unwrap_or_else(|| panic!("{words}: {story}"))
+    };
+    assert!(at("## When it runs") < at("## 1. Change the core"));
+    assert!(at("error: no list") < at("arrivals 3"), "{story}");
+    assert!(run(&["diff-story", "--html"]).contains("When it runs"));
+
+    // Runs of edits not committed stay on the computer.
+    std::fs::write(work.join("src/a.js"), "export const a = 3;\n").unwrap();
+    let (folder, change) = runs_folder(&home, &work);
+    assert_eq!(change["uncommitted"], true);
+    write_runs(&folder, &change);
+    assert!(!run(&["diff-story"]).contains("When it runs"));
+    assert!(!run(&["diff-story", "--html"]).contains("arrivals 3"));
+
+    // A file it can't read is said, so the skill can mend it.
+    std::fs::write(folder.join("runs.json"), "{").unwrap();
+    let broken = behavior_dir(&home, &work);
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("runs.json can't be read"));
+
+    // Nor someone else's commits, checked out by hand.
+    git(
+        &work,
+        &[
+            "-c",
+            "user.email=fork@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "theirs",
+        ],
+    );
+    let theirs = behavior_dir(&home, &work);
+    assert_eq!(theirs.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&theirs.stderr).contains("trusted-dirs"));
+    git(&work, &["reset", "-q", "--soft", "HEAD~1"]);
+
+    git(&work, &["config", "switchboard.untrusted", "true"]);
+    let refused = behavior_dir(&home, &work);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("`switchboard try --sealed`"));
+    assert!(refused.stdout.is_empty());
+}

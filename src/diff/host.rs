@@ -229,6 +229,24 @@ impl Host for Core {
                     None => Answer::None,
                 }
             }
+            // The server closes a diff standing in Claude's place before it
+            // answers, so only one still open reads it.
+            Action::Claude(ask::Claude::Send { text }) => {
+                let Some(pane) = std::env::var("SWITCHBOARD_PANE")
+                    .ok()
+                    .filter(|p| p.starts_with('%'))
+                else {
+                    return Answer::None;
+                };
+                let args = vec!["send-claude".to_string(), text];
+                match socket::ask_quiet(args, Some(pane), None) {
+                    Some((0, ..)) => Answer::Done,
+                    Some((_, _, err)) => Answer::Text {
+                        text: String::from_utf8_lossy(&err).trim().to_string(),
+                    },
+                    None => Answer::None,
+                }
+            }
             // Whether a button's rounded ends are drawn, for the diff's row
             // of buttons.
             Action::Terminal(ask::Terminal::Draws) => Answer::Text {
