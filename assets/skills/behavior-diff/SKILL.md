@@ -22,6 +22,7 @@ The change is the one checked out in the directory given as the argument (`M-d`'
 - A worktree of someone else's PR, checked out untrusted, is refused: none of its code runs here. Say that `switchboard try --sealed` runs it sealed off, and never run any of it another way.
 - One holding commits that are neither the user's nor on a branch of `origin` (a fork's branch checked out by hand), or partway through a merge or a rebase, is refused too, and says what to do: that is the user's to do, so never edit `trusted-dirs` yourself or run the code another way.
 - With no base found there is nothing to compare with.
+- While Settings' "Diff told as a story" is off, `M-d` has no chapter to show the runs in.
 
 Read `<runs>/change.json`: `commit` (HEAD), `base` (the merge base), `uncommitted` (whether the worktree holds edits not committed), `baseWorktree` and `prefix`, which every file you write there starts with. Keep these values for step 5, however long the runs take.
 
@@ -43,6 +44,8 @@ The base side runs in `baseWorktree`, one worktree kept from one run to the next
 
 - Not there yet: `git -C '<worktree>' worktree prune`, since a cleared cache leaves git listing it, then `git -C '<worktree>' worktree add --detach <baseWorktree> <base>`.
 - There: `git -C <baseWorktree> checkout --detach --force <base>`.
+
+When git says `baseWorktree` is no repository (the clone was deleted and cloned again), say so, move that folder aside to `<baseWorktree>.old-<prefix>`, and add it as above.
 
 Install what the commands need there, as the repository's docs say. Another tab of the same repository may move it: check that `git -C <baseWorktree> rev-parse HEAD` is `base` both before and after each base run, and when it isn't, check it out again and run that command again.
 

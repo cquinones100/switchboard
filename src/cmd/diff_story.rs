@@ -27,9 +27,11 @@
 //! on its merge base and on the branch: it prints the folder the runs go in
 //! (the diff's runs.rs), made ready with a `change.json` naming the commits,
 //! and says on stderr what is wrong with runs already there that can't be
-//! read. It needs no story, only M-d's base, found again
+//! read. It needs no story told yet, only M-d's base, found again
 //! when none is kept for this commit, and refuses a worktree of
-//! someone else's PR, whose code runs only in `switchboard try --sealed`.
+//! someone else's PR, whose code runs only in `switchboard try --sealed`,
+//! one whose commits `trust::yours_or_listed` refuses, and any while M-d
+//! tells no story, which the runs show in.
 //!
 //! The directory is the pane's as the workspace has it (`display cwd`, which
 //! follows a tab's `@tab_dir`, as M-d does), else the current one.
@@ -169,6 +171,9 @@ fn pane_dir() -> PathBuf {
 
 /// The folder for the runs of `dir`'s change, made ready.
 fn behavior_dir(dir: &Path) -> Result<PathBuf, String> {
+    if !settings::is_on(Key::DIFF_STORY) {
+        return Err(STORY_OFF.into());
+    }
     let facts = git::facts(dir).map_err(|_| "not in a git repository".to_string())?;
     if crate::trust::is_untrusted(&facts.top) {
         return Err(UNTRUSTED.into());

@@ -750,7 +750,9 @@ impl Server {
     /// whose pane would have the columns in front, they wait there, hidden
     /// until the tab is in front with nothing over it. In a tab running
     /// Claude, the pictures go to its channel on the phone too
-    /// (`Phone::look`), wherever they show here.
+    /// (`Phone::look`), wherever they show here, but for those the pane asks
+    /// for itself for you (`--over`, the diff's), which show over it where
+    /// there are no such columns.
     pub fn cmd_look(
         &mut self,
         args: &[String],
@@ -759,6 +761,7 @@ impl Server {
     ) -> Reply {
         let mut target = None;
         let mut before_after = false;
+        let mut asked_by_the_pane = false;
         let mut rest = args;
         loop {
             match rest {
@@ -770,12 +773,16 @@ impl Server {
                     before_after = true;
                     rest = more;
                 }
+                [flag, more @ ..] if flag == "--over" => {
+                    asked_by_the_pane = true;
+                    rest = more;
+                }
                 _ => break,
             }
         }
         if rest.is_empty() || (before_after && rest.len() != 2) {
             return Reply::fail(
-                "usage: switchboard look [-t pane] [--before-after <before> <after> | <file>...]",
+                "usage: switchboard look [-t pane] [--over] [--before-after <before> <after> | <file>...]",
             );
         }
         let pane = match target {
@@ -785,6 +792,7 @@ impl Server {
             },
             None => caller,
         };
+        let over = pane.filter(|_| asked_by_the_pane);
         let mut files = Vec::new();
         for name in rest {
             let named = crate::mux::commands::resolve(cwd, name);
@@ -824,7 +832,7 @@ impl Server {
         // Shown in the tab's channel on the phone too, wherever they go
         // here, but for ones you asked the diff for, which Claude didn't show.
         #[cfg(feature = "phone")]
-        if !pane.is_some_and(|p| self.in_place(p)) {
+        if over.is_none() {
             let files = files.iter().map(|(f, _)| f.clone()).collect();
             crate::phone::serve::Phone::look(self, tab, files, before_after);
         }
@@ -836,7 +844,7 @@ impl Server {
             _ if pictures > pictures::MOST => {
                 Err(Some(format!("more than {} pictures", pictures::MOST)))
             }
-            (Some(client), Some(tab)) => match self.look_spare(client, tab, pane) {
+            (Some(client), Some(tab)) => match self.look_spare(client, tab, over) {
                 Spare::Gone(why) => Err(Some(why.to_string())),
                 _ => Ok((client, tab)),
             },
@@ -883,16 +891,10 @@ impl Server {
                 shown,
                 before_after,
                 brought_back: false,
-                over: pane,
+                over,
             }));
         });
         Reply::ok("")
-    }
-
-    /// Whether a pane is a tool standing in a pane's place or beside it.
-    fn in_place(&self, pane: PaneId) -> bool {
-        let slot = self.panes.get(&pane);
-        slot.is_some_and(|s| s.opts.contains_key(crate::diff::in_place::IN_PLACE))
     }
 
     /// Where pictures shown beside a tab's pane go on a client: the empty
@@ -922,7 +924,7 @@ impl Server {
         let holds =
             |r: &Rect| r.width >= pictures::LEAST_COLS && r.height >= pictures::LEAST_HEIGHT;
         let beside = crate::mux::beside::spare_of(spread, pane).filter(holds);
-        let tool = over.filter(|p| t.layout.contains(*p) && self.in_place(*p));
+        let tool = over.filter(|p| t.layout.contains(*p));
         if beside.is_none() && tool.is_none() {
             return Spare::Gone(NO_SIDE_PANEL);
         }

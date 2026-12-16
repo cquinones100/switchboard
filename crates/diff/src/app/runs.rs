@@ -250,11 +250,14 @@ impl App {
         let args = match (&images.before, &images.after) {
             (Some(before), Some(after)) => vec![
                 "look".to_string(),
+                "--over".to_string(),
                 "--before-after".to_string(),
                 text(before),
                 text(after),
             ],
-            (Some(one), None) | (None, Some(one)) => vec!["look".to_string(), text(one)],
+            (Some(one), None) | (None, Some(one)) => {
+                vec!["look".to_string(), "--over".to_string(), text(one)]
+            }
             (None, None) => return,
         };
         let args: Vec<&str> = args.iter().map(String::as_str).collect();

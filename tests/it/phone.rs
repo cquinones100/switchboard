@@ -4144,9 +4144,7 @@ fn a_look_in_a_claude_tab_reaches_its_channel_on_the_phone() {
     std::fs::write(&video, b"\0\0\0\x18ftypmp42").unwrap();
     server.ok(&["look", "-t", &pane, video.to_str().unwrap()]);
     // Nor do pictures you asked a tool (the diff) to show.
-    server.ok(&["set", "-t", &pane, "@in_place", "diff"]);
-    server.ok(&["look", "-t", &pane, "--before-after", &a, &b]);
-    server.ok(&["set", "-t", &pane, "-u", "@in_place"]);
+    server.ok(&["look", "-t", &pane, "--over", "--before-after", &a, &b]);
     grace();
     server.ok(&["set", "-t", &pane, "@agent_state", "waiting"]);
     let after = next_line(&mut stream, |v| v["tabs"][0]["state"] == "waiting");
