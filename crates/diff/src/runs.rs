@@ -169,8 +169,8 @@ pub fn folder(top: &Path, branch: Option<&str>) -> PathBuf {
 }
 
 /// The `runs.json` in `folder` to show at `head`: the newest run at that
-/// commit, one against `base` before any other, else the newest of all, one that can't be read (being mended)
-/// only where no other can.
+/// commit, one against `base` before any other, else the newest of all, one
+/// that can't be read (being mended) only where no other can.
 pub fn file_in(folder: &Path, head: &str, base: &str) -> Option<(PathBuf, SystemTime)> {
     let mut found: Vec<(PathBuf, SystemTime)> = std::fs::read_dir(folder)
         .ok()?

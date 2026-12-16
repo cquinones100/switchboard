@@ -1715,9 +1715,11 @@ fn show_what_it_does_is_sent_to_the_tabs_claude_past_a_draft_and_its_runs_become
     assert_eq!(shown.matches("got ").count(), 1, "{shown}");
     assert_eq!(panes(&server)[0]["id"], pane.as_str());
 
-    // What it ran becomes the chapter, while the diff is open.
+    // What it ran becomes the chapter, while the diff is open, on a branch
+    // made since it opened too.
     client.send(b"\x1bd");
     client.wait_text("Nothing has run yet");
+    git(&work, &["switch", "-q", "-c", "renamed"]);
     let (folder, change) = runs_folder(&server.home, &work);
     write_runs(&folder, &change);
     client.wait_text("1 run");

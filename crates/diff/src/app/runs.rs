@@ -34,7 +34,7 @@ use super::hunk_sides::side_by_side;
 use super::own::Choice;
 use super::reading::{Does, PROSE, Row, SIDE_BY_SIDE, counted, edge_of, pieces, with_colors};
 use super::{App, Msg};
-use crate::git::{Change, Why};
+use crate::git::{self, Change, Why};
 use crate::host::host;
 use crate::runs::{self, Output, Pair, Run, Runs, Status, TITLE};
 use crate::story::HunkLine;
@@ -49,7 +49,8 @@ const COMMAND: &str = "/behavior-diff";
 /// How often the runs are looked for while the diff is open.
 const EVERY: Duration = Duration::from_secs(1);
 
-/// Where the runs are looked for, with HEAD and the change's merge base now.
+/// The checkout whose runs are looked for, with HEAD and the change's merge
+/// base now.
 type Target = Option<(PathBuf, String, String)>;
 
 /// The thread looking for the runs while the live diff is open.
@@ -66,9 +67,19 @@ impl Watch {
         std::thread::spawn(move || {
             // The file last read, when it was written and the base then.
             let mut said = None;
+            // The git directory of the checkout looked at, whose branch is
+            // read at each look, since it may be switched under the diff.
+            let mut git_dir: Option<(PathBuf, Option<PathBuf>)> = None;
             while !stopped.load(Ordering::Relaxed) {
                 let now = at.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let found = now.and_then(|(folder, head, base)| {
+                let found = now.and_then(|(top, head, base)| {
+                    if git_dir.as_ref().is_none_or(|(t, _)| *t != top) {
+                        let found = git::facts(&top).ok().map(|f| f.git_dir);
+                        git_dir = Some((top.clone(), found));
+                    }
+                    let dir = git_dir.as_ref().and_then(|(_, d)| d.as_ref());
+                    let branch = dir.and_then(|d| git::branch_of(d));
+                    let folder = runs::folder(&top, branch.as_deref());
                     let (file, at) = runs::file_in(&folder, &head, &base)?;
                     Some((file, at, base))
                 });
@@ -110,19 +121,18 @@ impl App {
         self.look_for_runs();
     }
 
-    /// The watch told which branch's runs to look for, and where HEAD is.
+    /// The watch told which checkout's runs to look for, and where HEAD is.
     pub(super) fn look_for_runs(&mut self) {
         let (Some(watch), Some(change)) = (&self.runs_watch, &self.change) else {
             return;
         };
-        let folder = runs::folder(&change.top, change.branch.as_deref());
         // Once HEAD moves, the merge base read with the change may not be
         // the branch's any more, so nothing is said of it.
         let base = match self.behind {
             Some(_) => String::new(),
             None => change.left.clone(),
         };
-        let target = Some((folder, self.head_now().to_string(), base));
+        let target = Some((change.top.clone(), self.head_now().to_string(), base));
         *watch.target.lock().unwrap_or_else(|e| e.into_inner()) = target;
     }
 

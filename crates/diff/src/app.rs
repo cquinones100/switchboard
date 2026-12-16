@@ -1264,7 +1264,6 @@ impl App {
         };
         let (top, base) = (change.top.clone(), change.base.clone());
         let (working, to_work_tree) = (change.working(), change.to_work_tree());
-        let branch = change.branch.clone();
         self.refreshes += 1;
         let id = self.refreshes;
         let tx = self.tx.clone();
@@ -1277,7 +1276,9 @@ impl App {
                 git::read_change(&top, &base)
             };
             let read = read.map(|mut c| {
-                c.branch = branch;
+                // It may have been switched since the diff opened.
+                let facts = git::facts(&top).ok();
+                c.branch = facts.and_then(|f| git::branch_of(&f.git_dir));
                 c
             });
             let _ = tx.send(Msg::Refreshed(
