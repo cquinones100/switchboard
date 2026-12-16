@@ -454,7 +454,7 @@ impl Server {
                 session: claude::session_of(&sessions, &in_front),
                 command: slot.pane.foreground_command(),
                 claude: !in_front.is_empty()
-                    || crate::agent::sessions::named_like_claude(&slot.pane),
+                    || crate::agent::sessions::named_like_claude(slot.pane.program()),
                 ..PaneRead::default()
             };
             if let Some(session) = &read.session

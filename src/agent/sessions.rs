@@ -25,6 +25,8 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use crate::mux::procinfo::Program;
+
 /// `~/.claude/sessions`.
 pub fn sessions_dir() -> PathBuf {
     crate::paths::claude_dir().join("sessions")
@@ -164,14 +166,14 @@ fn written_since(modified: SystemTime, started: Option<SystemTime>) -> bool {
 /// Code's executable is, or a process in front has a session file. The name
 /// is looked at first, since it is one small read where the session file
 /// needs every process in the group found.
-pub fn pane_runs_claude(dir: &Path, pane: &crate::mux::pane::Pane) -> bool {
-    named_like_claude(pane) || runs_claude(dir, &pane.foreground_pids())
+pub fn pane_runs_claude(dir: &Path, program: Program) -> bool {
+    named_like_claude(program) || runs_claude(dir, &program.front_pids())
 }
 
 /// Whether the program in front on a pane is named as Claude Code's
 /// executable is, before (or without) its session file.
-pub fn named_like_claude(pane: &crate::mux::pane::Pane) -> bool {
-    let Some(front) = pane.foreground_pgid() else {
+pub fn named_like_claude(program: Program) -> bool {
+    let Some(front) = program.front else {
         return false;
     };
     crate::mux::procinfo::command_of(front)

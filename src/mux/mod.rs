@@ -58,6 +58,7 @@ pub mod main_clone;
 pub mod nvim;
 pub mod opts;
 pub mod pane;
+pub mod pane_dir;
 pub mod part;
 pub mod passthrough;
 pub mod persist;

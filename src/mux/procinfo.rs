@@ -13,6 +13,43 @@
 
 use std::path::PathBuf;
 
+/// A pane's program by its processes: the group in front on its PTY, and
+/// the one the pane started. Taken on the server's task (`Pane::program`),
+/// and read anywhere.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Program {
+    pub front: Option<u32>,
+    pub own: Option<u32>,
+}
+
+impl Program {
+    /// The directory of the program in front, else of the pane's own:
+    /// what tmux's `pane_current_path` was.
+    pub fn cwd(self) -> Option<PathBuf> {
+        self.read(cwd_of)
+    }
+
+    /// The name of the program in front (`zsh`, `claude`, `node`): what
+    /// tmux's `pane_current_command` was.
+    pub fn command(self) -> Option<String> {
+        self.read(command_of)
+    }
+
+    /// The arguments of the program in front, its own name first.
+    pub fn args(self) -> Option<Vec<String>> {
+        self.read(args_of)
+    }
+
+    fn read<T>(self, of: impl Fn(u32) -> Option<T>) -> Option<T> {
+        self.front.and_then(&of).or_else(|| self.own.and_then(&of))
+    }
+
+    /// Every process in front (the foreground process group).
+    pub fn front_pids(self) -> Vec<u32> {
+        self.front.map(group_members).unwrap_or_default()
+    }
+}
+
 /// The process's working directory.
 pub fn cwd_of(pid: u32) -> Option<PathBuf> {
     if pid == 0 {

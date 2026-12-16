@@ -443,9 +443,9 @@ impl Server {
     /// Whether a pane runs Claude, by its program's name or a session file
     /// in front (tmux/claude-pane.sh, `sessions::pane_runs_claude`).
     pub fn runs_claude(&self, pane: PaneId) -> bool {
-        self.panes
-            .get(&pane)
-            .is_some_and(|slot| sessions::pane_runs_claude(&sessions::sessions_dir(), &slot.pane))
+        self.panes.get(&pane).is_some_and(|slot| {
+            sessions::pane_runs_claude(&sessions::sessions_dir(), slot.pane.program())
+        })
     }
 
     /// A tab's state, as its mark shows it.

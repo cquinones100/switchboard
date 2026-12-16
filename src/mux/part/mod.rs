@@ -376,6 +376,9 @@ pub trait Ctx {
     -> anyhow::Result<()>;
     /// The directory a pane is in, as its tab follows it.
     fn pane_dir(&self, pane: PaneId) -> Option<PathBuf>;
+    /// The directory the view keys read for a tab with `pane` focused, read
+    /// from the processes and the disk only as it is resolved.
+    fn view_dir(&self, tab: TabId, pane: PaneId) -> crate::mux::pane_dir::ViewDir;
     /// The directories of a tab's panes, its Claude's first (`Server::tab_dirs`).
     fn tab_dirs(&self, tab: TabId) -> Vec<PathBuf>;
 

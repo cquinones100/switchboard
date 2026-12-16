@@ -23,7 +23,8 @@
 //! under a blank row, the keys of what the tab can show in Claude's place
 //! (M-c Claude, M-d its diff, M-v its PR, M-i its ticket, M-e its note), the
 //! one it shows now highlighted, then M-h for the tab's history (src/history),
-//! lit while it is up, and at the row's right end the ⌘ Commands
+//! lit while it is up, then M-m for its behavior map while it has one
+//! (src/behavior_map, board 226), lit while it is open, and at the row's right end the ⌘ Commands
 //! button, lit while the palette is open, which
 //! gives way where the header is too narrow for both; and a rule under them. What it shows is read
 //! from the tab's focused pane: a tool in Claude's place (`@in_place`), a
@@ -152,6 +153,8 @@ pub enum Button {
     Show(Shown),
     /// M-h, the tab's history (src/history).
     History,
+    /// M-m, the tab's behavior map (src/behavior_map).
+    Map,
     Commands,
     /// The health light at the first row's right end, with the sidebar
     /// hidden.
@@ -171,6 +174,7 @@ impl Button {
             Button::Mission => Action::MissionControl,
             Button::Show(shown) => shown.action(),
             Button::History => Action::History,
+            Button::Map => Action::part(crate::views::commands::BEHAVIOR_MAP_TOGGLE),
             Button::Commands => Action::Palette,
             Button::Health => Action::Part(crate::health::BOX.into()),
             Button::Beside(beside) => beside.action(),
@@ -203,6 +207,9 @@ pub struct Header {
     /// client shows the tab's history.
     pub history: bool,
     pub history_open: bool,
+    /// M-m's key is shown (`Server::tab_map`), and lit while a behavior map
+    /// is open in the tab.
+    pub map: Option<bool>,
     /// The moment the history shows, as "viewing 1:41 PM, 51m ago".
     pub viewing: Option<String>,
     /// How full its Claude's context is, in percent, once its statusline
@@ -248,6 +255,9 @@ const COMMANDS: (&str, &str) = ("⌘", "Commands");
 
 /// The tab's history's key and what it shows.
 const HISTORY: (&str, &str) = ("M-h", "History");
+
+/// The tab's behavior map's key and what it shows.
+const MAP: (&str, &str) = ("M-m", "Map");
 
 /// Draws the header into `area` (its full width, `ROWS` high), and gives
 /// where each key and the button went.
@@ -534,9 +544,13 @@ pub fn draw(
         }
         x += 1;
     }
-    if h.history {
-        let mut cap = kit::keycap(HISTORY.0, HISTORY.1, h.history_open, caps, &theme);
-        if hover == Some(Button::History) {
+    let history = h
+        .history
+        .then_some((HISTORY, h.history_open, Button::History));
+    let map = h.map.map(|open| (MAP, open, Button::Map));
+    for ((key, label), open, button) in [history, map].into_iter().flatten() {
+        let mut cap = kit::keycap(key, label, open, caps, &theme);
+        if hover == Some(button) {
             cap[1].style = cap[1].style.add_modifier(Modifier::REVERSED);
         }
         let start = x;
@@ -548,7 +562,7 @@ pub fn draw(
             &Line::from(cap),
         );
         if x > start {
-            keys.push((Rect::new(start, row.y, x - start, 1), Button::History));
+            keys.push((Rect::new(start, row.y, x - start, 1), button));
         }
         x += 1;
     }
@@ -602,11 +616,39 @@ mod tests {
             next: None,
             history: false,
             history_open: false,
+            map: None,
             viewing: None,
             context: None,
             prs: None,
             nav: None,
         }
+    }
+
+    #[test]
+    fn the_behavior_maps_key_comes_after_the_historys_and_lights_while_open() {
+        let area = Rect::new(0, 0, 120, ROWS);
+        let drawn = |history: bool, map: Option<bool>| {
+            let mut buf = Buffer::empty(area);
+            let h = Header {
+                history,
+                map,
+                ..header(Shown::Claude)
+            };
+            let keys = draw(&mut buf, area, &h, None, &Palette::DARK, false, false);
+            let at = keys.iter().find(|(_, b)| *b == Button::Map).map(|k| k.0);
+            (text(&buf, 2), at.map(|r| buf[(r.x + 1, r.y)].bg))
+        };
+        let (row, shut) = drawn(true, Some(false));
+        assert!(row.contains("M-e  Note   M-h  History   M-m  Map"), "{row}");
+        let (row, _) = drawn(false, Some(false));
+        assert!(row.contains("M-e  Note   M-m  Map"), "{row}");
+        let (row, open) = drawn(true, Some(true));
+        assert!(row.contains("M-m Map"), "{row}");
+        assert_ne!(open, shut, "lit while a map is open");
+        let (row, at) = drawn(true, None);
+        assert!(!row.contains("M-m"), "{row}");
+        assert!(at.is_none());
+        assert_eq!(Button::Map.action(), Action::part("behavior-map-toggle"));
     }
 
     #[test]
@@ -1108,6 +1150,7 @@ mod history_tests {
             next: Some((3, "billing".into())),
             history: true,
             history_open: true,
+            map: None,
             viewing: Some("viewing 1:41 PM, 51m ago".into()),
             context: None,
             prs: None,
@@ -1145,6 +1188,7 @@ mod viewing_tests {
             next: None,
             history: true,
             history_open: true,
+            map: None,
             viewing: Some("viewing 1:41 PM, 51m ago".into()),
             context: None,
             prs: None,

@@ -1387,35 +1387,33 @@ impl Pane {
         self.pty.foreground_pgid()
     }
 
-    /// The directory of the program in front, else of the pane's own:
-    /// what tmux's `pane_current_path` was.
+    /// Its program, for reading what it is off the server's task.
+    pub fn program(&self) -> super::procinfo::Program {
+        super::procinfo::Program {
+            front: self.foreground_pgid(),
+            own: self.pid(),
+        }
+    }
+
+    /// The directory of its program (`Program::cwd`).
     pub fn cwd(&self) -> Option<PathBuf> {
-        self.foreground_pgid()
-            .and_then(super::procinfo::cwd_of)
-            .or_else(|| self.pid().and_then(super::procinfo::cwd_of))
+        self.program().cwd()
     }
 
-    /// The name of the program in front (`zsh`, `claude`, `node`): what
-    /// tmux's `pane_current_command` was.
+    /// The name of its program (`Program::command`).
     pub fn foreground_command(&self) -> Option<String> {
-        self.foreground_pgid()
-            .and_then(super::procinfo::command_of)
-            .or_else(|| self.pid().and_then(super::procinfo::command_of))
+        self.program().command()
     }
 
-    /// The arguments of the program in front, its own name first.
+    /// The arguments of its program (`Program::args`).
     pub fn foreground_args(&self) -> Option<Vec<String>> {
-        self.foreground_pgid()
-            .and_then(super::procinfo::args_of)
-            .or_else(|| self.pid().and_then(super::procinfo::args_of))
+        self.program().args()
     }
 
     /// Every process in front on the PTY (the foreground process group), for
     /// finding which runs Claude (it has a session file by its pid).
     pub fn foreground_pids(&self) -> Vec<u32> {
-        self.foreground_pgid()
-            .map(super::procinfo::group_members)
-            .unwrap_or_default()
+        self.program().front_pids()
     }
 
     /// The exit code once the program has ended (`Some(None)` for a signal).
