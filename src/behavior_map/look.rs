@@ -66,18 +66,18 @@ impl Maps {
                 found(tabs.iter().map(|(tab, dir)| (*tab, dir.resolve())))
             });
             // Answered even when the look fails, so the next one runs.
-            let has = look.await.unwrap_or_default();
+            let has = look.await.ok();
             let _ = tx.send(Event::to::<Views>(ViewsEvent::Maps(has)));
         });
     }
 
-    /// A look's answer, kept unless the setting was turned off meanwhile;
-    /// the clients showing a tab it changed are drawn again.
-    pub fn answer(&mut self, ctx: &mut dyn Ctx, has: HashSet<TabId>) {
+    /// A look's answer, kept unless the setting was turned off meanwhile,
+    /// the last one staying when the look failed (`None`); the clients showing a tab it changed are drawn again.
+    pub fn answer(&mut self, ctx: &mut dyn Ctx, has: Option<HashSet<TabId>>) {
         self.running = false;
-        if !settings::is_on(Key::BEHAVIOR_MAP) {
+        let Some(has) = has.filter(|_| settings::is_on(Key::BEHAVIOR_MAP)) else {
             return;
-        }
+        };
         let before = std::mem::replace(&mut self.has, has);
         for tab in before.symmetric_difference(&self.has) {
             ctx.dirty_tab(*tab);

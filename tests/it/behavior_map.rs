@@ -320,6 +320,30 @@ fn m_m_closes_a_map_open_for_another_folder() {
 }
 
 #[test]
+fn m_m_leaves_the_tab_when_the_pane_beside_the_map_has_ended() {
+    let server =
+        TestServer::start_with_settings(r#"{"behavior_map": true, "lone_pane_width": "165"}"#);
+    let dir = task(&server, "task");
+    let mut client = server.attach(365, 40);
+    client.wait_text("$");
+    go(&mut client, &dir, "in-task");
+    client.send(b"\x1bm");
+    client.wait_text("Outcome: Import keeps every record");
+    let tab = || server.list()["sessions"][0]["tabs"][0].clone();
+    let id = tab()["id"].clone();
+    let shell = tab()["panes"][0]["id"].as_str().unwrap().to_string();
+    server.ok(&["kill-pane", "-t", &shell]);
+    client.wait_for("the map alone in the tab", |_| {
+        tab()["panes"].as_array().unwrap().len() == 1 && map_open(&server)
+    });
+    client.send(b"\x1bm");
+    client.wait_for("a shell in the map's place", |s| {
+        !map_open(&server) && s.iter().any(|l| l.contains('$'))
+    });
+    assert_eq!(tab()["id"], id, "the tab stays");
+}
+
+#[test]
 fn with_the_setting_off_m_m_only_says_so_and_nothing_shows_the_key() {
     let server =
         TestServer::start_with_settings(r#"{"behavior_map": false, "lone_pane_width": "165"}"#);

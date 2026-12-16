@@ -442,8 +442,9 @@ pub fn manifest() -> switchboard_plugin_api::Manifest {
 pub enum ViewsEvent {
     /// Something to say on a client: why a link couldn't be opened.
     Say { client: ClientId, text: String },
-    /// The tabs with a behavior map, as a look found them.
-    Maps(std::collections::HashSet<crate::mux::TabId>),
+    /// The tabs with a behavior map, as a look found them; `None` when it
+    /// failed.
+    Maps(Option<std::collections::HashSet<crate::mux::TabId>>),
     /// A link to open on a client, from a task that found it.
     Open { client: ClientId, url: String },
     /// Where a link is opening, read off the server's task: said until

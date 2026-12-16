@@ -281,10 +281,10 @@ impl Views {
             .unwrap_or(pane)
     }
 
-    /// Closes a ticket view as M-w closes a pane: a shell in its place when
+    /// Closes a view (the ticket's, the behavior map) as M-w closes a pane: a shell in its place when
     /// it is the tab's last, and, in place of a pane no longer there,
     /// standing in for nothing, a shell rather than no tab.
-    fn close_ticket_view(&mut self, ctx: &mut dyn Ctx, view: PaneId) {
+    pub(crate) fn close_view(ctx: &mut dyn Ctx, view: PaneId) {
         if ctx.parked_of(view).is_none()
             && let Some(slot) = ctx.pane_mut(view)
         {
@@ -645,7 +645,7 @@ impl Views {
         // Closed as M-w closes a pane: a shell in its place when it is the
         // tab's last, so the tab and the ticket chosen for it stay.
         if let Some(open) = self.marked_in(ctx, tab, TICKET_VIEW) {
-            self.close_ticket_view(ctx, open);
+            Self::close_view(ctx, open);
             return;
         }
         // The picker lists the tickets of the repository's source
@@ -862,8 +862,8 @@ impl Views {
                                 // Let go, the view closes as M-w closes a pane,
                                 // a shell in its place when it is the tab's last.
                                 None => {
-                                    server.with(|this: &mut crate::views::Views, ctx| {
-                                        this.close_ticket_view(ctx, view)
+                                    server.with(|_: &mut crate::views::Views, ctx| {
+                                        Self::close_view(ctx, view)
                                     });
                                     if let Some(slot) = server.pane_mut(view) {
                                         slot.opts.remove(TICKET_VIEW);
