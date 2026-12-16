@@ -107,10 +107,12 @@ fn untrusted(file: &std::path::Path, tx: &ToServer, client: Option<ClientId>) ->
 }
 
 /// Opens files with what the desktop opens them with, in order, off the
-/// server's task; `vetted` for files a task already found in no untrusted
-/// worktree.
+/// server's task, each as a copy titled with the number of the tab it was
+/// shown in (`looks::open_titled`); `vetted` for files a task already found
+/// in no untrusted worktree.
 fn open_outside(
     files: Vec<std::path::PathBuf>,
+    number: usize,
     tx: ToServer,
     client: Option<ClientId>,
     vetted: bool,
@@ -118,7 +120,7 @@ fn open_outside(
     tokio::task::spawn_blocking(move || {
         for file in files {
             if vetted || !untrusted(&file, &tx, client) {
-                open_file(&file, &tx, client);
+                looks::open_titled(&file, number, &tx, client);
             }
         }
     });
@@ -693,7 +695,8 @@ impl Server {
                         return self.say(Some(client), &looks::not_here(why));
                     }
                     let files = shown.into_iter().map(|s| s.file).collect();
-                    open_outside(files, self.tx.clone(), Some(client), true);
+                    let number = self.tab_number(tab);
+                    open_outside(files, number, self.tx.clone(), Some(client), true);
                     return;
                 }
                 if !brought_back {
@@ -702,8 +705,8 @@ impl Server {
                 // Each tab keeps its own: ones asked for from a tab behind
                 // never take those beside the tab in front.
                 self.close_pictures(client, |p| p.tab == tab);
-                let about = format!("tab {} · {}", self.tab_number(tab), self.tab_label(tab));
-                let mut pictures = Pictures::new(tab, &about, shown, before_after);
+                let (number, name) = (self.tab_number(tab), self.tab_label(tab));
+                let mut pictures = Pictures::new(tab, number, &name, shown, before_after);
                 if brought_back {
                     pictures.bring_back();
                 }
@@ -732,11 +735,12 @@ impl Server {
 
     /// `look [-t pane] [--before-after] <file>...`: pictures shown to you
     /// beside the pane's tab (the two `--before-after` takes, and only two,
-    /// headed "Before and after" in that order), in the empty columns at the right of its narrow lone pane, read
+    /// headed "tab-<n> Before and after" in that order), in the empty columns at the right of its narrow lone pane, read
     /// off the server's task. Where there
     /// are no such columns on a terminal that draws the server's images (a
     /// split, a wide pane), or with more than `pictures::MOST` of them, each opens with what the desktop opens it with, printing why,
-    /// as a video or a PDF always does, and a picture this can't decode. Anything else is
+    /// as a video or a PDF always does, and a picture this can't decode, from a
+    /// copy named `tab-<n> <file name>` (`looks::open_titled`). Anything else is
     /// refused, by the ending of the file a name leads to with links
     /// followed, and so is a file in a PR's untrusted worktree, since Claude
     /// may run this without asking and the desktop runs some kinds of file
@@ -814,6 +818,7 @@ impl Server {
                 let c = self.clients.get(&client?)?;
                 Some(self.session(&c.session)?.current)
             });
+        let number = tab.map_or(0, |t| self.tab_number(t));
         // Shown in the tab's channel on the phone too, wherever they go here.
         #[cfg(feature = "phone")]
         crate::phone::serve::Phone::look(
@@ -840,7 +845,7 @@ impl Server {
             Ok(beside) => beside,
             Err(why) => {
                 let files = files.into_iter().map(|(f, _)| f).collect();
-                open_outside(files, self.tx.clone(), client, false);
+                open_outside(files, number, self.tx.clone(), client, false);
                 return Reply::ok(
                     why.map(|why| format!("Opening in the desktop's viewer: {why}\n"))
                         .unwrap_or_default(),
@@ -867,7 +872,7 @@ impl Server {
                         img,
                     }),
                     None => {
-                        open_file(&file, &tx, Some(client));
+                        looks::open_titled(&file, number, &tx, Some(client));
                     }
                 }
             }
@@ -1020,6 +1025,7 @@ impl Server {
         else {
             return false;
         };
+        let number = self.tab_number(tab);
         let options = [
             crate::platform::REVEAL_LABEL,
             crate::platform::VIEWER_LABEL,
@@ -1043,7 +1049,9 @@ impl Server {
                         });
                     }
                     Some(1) => {
-                        tokio::task::spawn_blocking(move || open_file(&file, &tx, Some(client)));
+                        tokio::task::spawn_blocking(move || {
+                            looks::open_titled(&file, number, &tx, Some(client))
+                        });
                     }
                     Some(2) => {
                         let path = file.to_string_lossy();

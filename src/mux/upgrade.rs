@@ -1622,6 +1622,7 @@ mod tests {
                     look: crate::phone::looks::Look {
                         at: 5,
                         images: vec!["0123456789abcdef0123456789abcdef.png".into()],
+                        titles: vec!["tab-3 shot.png".into()],
                         before_after: false,
                     },
                 }],

@@ -555,7 +555,7 @@ body { position: fixed; inset: 0; height: auto; }
 .tray .shot.going { animation: shrink var(--quick) var(--ease) forwards; }
 .msg .shots { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: 6px; }
 .msg .shot { width: var(--thumb); height: var(--thumb); }
-.msg .titled { margin: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fact); color: var(--dim); }
+.msg .titled { margin: 0; max-width: 100%; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; font-size: var(--fact); color: var(--dim); }
 .full {
   position: fixed;
   inset: 0;

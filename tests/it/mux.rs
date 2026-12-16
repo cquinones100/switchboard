@@ -1503,6 +1503,23 @@ fn picture_at(server: &TestServer, name: &str) -> String {
     real(&file)
 }
 
+/// The names of the copies the desktop's viewer was handed, once there is one
+/// for each of `from`, each in Switchboard's cache and holding what the file
+/// it was made from still does.
+fn wait_opened_copies(server: &TestServer, from: &[&str]) -> Vec<String> {
+    let cache = server.home.join(".cache/switchboard/look");
+    wait_opened(server, from.len())
+        .iter()
+        .zip(from)
+        .map(|(copy, file)| {
+            let copy = std::path::Path::new(copy);
+            assert!(copy.starts_with(&cache), "{}", copy.display());
+            assert_eq!(std::fs::read(copy).unwrap(), std::fs::read(file).unwrap());
+            copy.file_name().unwrap().to_string_lossy().into_owned()
+        })
+        .collect()
+}
+
 /// A file's path with links followed, as `look` hands it on.
 fn real(file: &std::path::Path) -> String {
     file.canonicalize()
@@ -1524,8 +1541,8 @@ fn look_shows_pictures_beside_a_narrow_pane_stacked_when_there_are_two() {
     // One picture: a pane right of the rule, its header naming the file
     // and the tab, the hints gone, drawn inline, nothing opened outside.
     server.ok(&["look", &shot]);
-    let screen = client.wait_text("shot.png   tab 1 · ");
-    let (x, y) = cell_of(&screen, "shot.png   tab 1 · ").unwrap();
+    let screen = client.wait_text("tab-1 shot.png");
+    let (x, y) = cell_of(&screen, "tab-1 shot.png").unwrap();
     assert!(x > rule && y == 4, "at {x},{y}:\n{}", screen.join("\n"));
     assert!(cell_of(&screen, "SIDE PANEL").is_none());
     let (kx, ky) = cell_of(&screen, "M-Esc close").unwrap();
@@ -1544,7 +1561,7 @@ fn look_shows_pictures_beside_a_narrow_pane_stacked_when_there_are_two() {
         .to_string();
     client.type_text("echo typed-beside\r");
     client.wait_text("typed-beside");
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     // M-Esc closes them and brings the hints back.
     client.send(b"\x1b\x1b");
     client.wait_for("the hints back", |s| {
@@ -1563,7 +1580,7 @@ fn look_shows_pictures_beside_a_narrow_pane_stacked_when_there_are_two() {
         "before.png",
         "after.png",
     ]);
-    let screen = client.wait_text("Before and after   tab 1 · ");
+    let screen = client.wait_text("tab-1 Before and after");
     let (bx, by) = cell_of(&screen, "before.png").unwrap();
     let (ax, ay) = cell_of(&screen, "after.png").unwrap();
     assert!(bx > rule && ax == bx, "names at {bx} and {ax}");
@@ -1588,7 +1605,7 @@ fn look_shows_pictures_beside_a_narrow_pane_stacked_when_there_are_two() {
         cell_of(s, "╭─ Actions").is_some() && s.iter().any(|l| l.contains("› "))
     });
     server.ok(&["look", &shot]);
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     client.type_text("zzqq");
     client.wait_text("zzqq");
     let typed = server.ok(&["capture-pane", "-t", &pane]);
@@ -1602,7 +1619,7 @@ fn look_shows_pictures_beside_a_narrow_pane_stacked_when_there_are_two() {
     client.wait_for("the pictures gone", |s| cell_of(s, "M-Esc close").is_none());
     // Shown again, a split takes the columns and they go with them.
     server.ok(&["look", &shot]);
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     server.ok(&["split", "-R"]);
     client.wait_for("the pictures gone with the columns", |s| {
         cell_of(s, "M-Esc close").is_none()
@@ -1623,14 +1640,14 @@ fn panes_stacked_by_m_j_keep_the_lone_panes_width_and_side_panel() {
     });
     let shot = picture_at(&server, "shot.png");
     server.ok(&["look", &shot]);
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     // M-J: two panes, one above the other, each the lone pane's width,
     // the picture still beside them.
     client.type_text(&format!("{ALT}J"));
     client.wait_for("two stacked panes at 100 columns", |_| {
         widths(&server.list()) == [100, 100]
     });
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     // Closing either leaves the other at the same width, the picture
     // still beside it.
     let second = server.list()["sessions"][0]["tabs"][0]["panes"][1]["id"]
@@ -1641,7 +1658,7 @@ fn panes_stacked_by_m_j_keep_the_lone_panes_width_and_side_panel() {
     client.wait_for("one pane at 100 columns", |_| {
         widths(&server.list()) == [100]
     });
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     let first = server.list()["sessions"][0]["tabs"][0]["panes"][0]["id"]
         .as_str()
         .unwrap()
@@ -1652,7 +1669,7 @@ fn panes_stacked_by_m_j_keep_the_lone_panes_width_and_side_panel() {
     client.wait_for("the lower one alone at 100 columns", |_| {
         widths(&server.list()) == [100]
     });
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     // M-L instead: a split side by side fills the width.
     client.type_text(&format!("{ALT}L"));
     client.wait_for("two panes sharing the whole width", |_| {
@@ -1727,11 +1744,11 @@ fn m_g_brings_back_a_tab_s_pictures_newest_first_even_after_a_restart() {
     let b = picture_at(&server, "b.png");
     let c = picture_at(&server, "c.png");
     server.ok(&["look", &a]);
-    client.wait_text("a.png   tab 1 · ");
+    client.wait_text("tab-1 a.png");
     client.send(b"\x1b\x1b");
     client.wait_for("the picture gone", |s| cell_of(s, "M-Esc close").is_none());
     server.ok(&["look", &gone, &b, &c]);
-    client.wait_text("3 pictures   tab 1 · ");
+    client.wait_text("tab-1 3 pictures");
     client.send(b"\x1b\x1b");
     client.wait_for("the pictures gone", |s| cell_of(s, "M-Esc close").is_none());
     // A file gone since is left out, and the rest outlive a restart.
@@ -1742,7 +1759,7 @@ fn m_g_brings_back_a_tab_s_pictures_newest_first_even_after_a_restart() {
     let mut client = server.attach_as("xterm-ghostty", 240, 40);
     client.wait_text("SIDE PANEL");
     client.type_text(&format!("{ALT}g"));
-    let screen = client.wait_text("3 pictures shown in this tab");
+    let screen = client.wait_text("tab-1 3 pictures shown in this tab");
     let (cx, cy) = cell_of(&screen, "c.png").unwrap();
     let (bx, by) = cell_of(&screen, "b.png").unwrap();
     assert!(
@@ -1764,14 +1781,14 @@ fn m_g_brings_back_a_tab_s_pictures_newest_first_even_after_a_restart() {
     client.type_text("h");
     client.wait_for("the keys back, the pictures up", |s| {
         cell_of(s, "keys back to the tab").is_none()
-            && cell_of(s, "3 pictures shown in this tab").is_some()
+            && cell_of(s, "tab-1 3 pictures shown in this tab").is_some()
     });
     client.type_text(&format!("{ALT}g"));
     client.wait_text("h Esc M-g keys back to the tab");
     client.type_text(&format!("{ALT}g"));
     client.wait_for("the keys back again", |s| {
         cell_of(s, "keys back to the tab").is_none()
-            && cell_of(s, "3 pictures shown in this tab").is_some()
+            && cell_of(s, "tab-1 3 pictures shown in this tab").is_some()
     });
     assert!(opened(&server).is_empty(), "{:?}", opened(&server));
 }
@@ -1785,13 +1802,13 @@ fn pictures_beside_stacked_panes_come_back_once_zoomed_out() {
     client.wait_for("two stacked panes", |_| widths(&server.list()) == [80, 80]);
     let shot = picture_at(&server, "shot.png");
     server.ok(&["look", &shot]);
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     client.type_text(&format!("{ALT}="));
     client.wait_for("the zoomed pane over the pictures", |s| {
-        widths(&server.list()).contains(&240) && cell_of(s, "shot.png   tab 1 · ").is_none()
+        widths(&server.list()).contains(&240) && cell_of(s, "tab-1 shot.png").is_none()
     });
     client.type_text(&format!("{ALT}="));
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
 }
 
 #[test]
@@ -1807,7 +1824,7 @@ fn look_from_a_zoomed_pane_with_no_side_panel_opens_the_desktops_viewer() {
     client.wait_for("the zoomed pane", |_| widths(&server.list()).contains(&240));
     let shot = picture_at(&server, "shot.png");
     server.ok(&["look", &shot]);
-    assert_eq!(wait_opened(&server, 1), std::slice::from_ref(&shot));
+    assert_eq!(wait_opened_copies(&server, &[&shot]), ["tab-1 shot.png"]);
 }
 
 #[test]
@@ -1823,7 +1840,7 @@ fn pictures_beside_a_pane_stay_up_through_the_keys_typed_into_it() {
     client.type_text("cat -v\r");
     let shot = picture_at(&server, "shot.png");
     server.ok(&["look", &shot]);
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     // Each key's echo drawn means the key was handled and the screen drawn
     // after it; Enter has `cat` print the line, so it shows twice.
     let line = "abc^[[A^[[B^[[C^[[D";
@@ -1881,7 +1898,7 @@ fn look_opens_the_desktops_viewer_where_no_picture_shows_beside_the_pane() {
     let clip = real(&clip);
     // A video always goes to the desktop's viewer, which is no news.
     assert_eq!(server.ok(&["look", &clip]), "");
-    assert_eq!(wait_opened(&server, 1), std::slice::from_ref(&clip));
+    assert_eq!(wait_opened_copies(&server, &[&clip]), ["tab-1 clip.mp4"]);
     // Anything but a picture, a video or a PDF is refused, and a file
     // that isn't there.
     let script = server.dir.path().join("run.command");
@@ -1917,8 +1934,8 @@ fn look_opens_the_desktops_viewer_where_no_picture_shows_beside_the_pane() {
         "{said}"
     );
     assert_eq!(
-        wait_opened(&server, 3),
-        [clip.clone(), shot.clone(), other.clone()]
+        wait_opened_copies(&server, &[&clip, &shot, &other]),
+        ["tab-1 clip.mp4", "tab-1 shot.png", "tab-1 other.png"]
     );
     assert!(cell_of(&client.screen(), "M-Esc close").is_none());
 }
@@ -1950,7 +1967,7 @@ fn look_from_a_tab_behind_waits_beside_its_pane_until_the_tab_is_in_front() {
     assert!(cell_of(&client.screen(), "M-Esc close").is_none());
     // Back on the first tab, it shows beside the pane.
     server.ok(&["select-tab", "-t", &first]);
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     client.send(b"\x1b\x1b");
     client.wait_for("the pictures gone", |s| cell_of(s, "M-Esc close").is_none());
     // Asked while mission control is up: shown once it closes.
@@ -1961,7 +1978,7 @@ fn look_from_a_tab_behind_waits_beside_its_pane_until_the_tab_is_in_front() {
     client.wait_for("mission control closed", |s| {
         !s.iter().any(|l| l.contains("MISSION CONTROL"))
     });
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     // Asked for from the second tab while the first shows its own: the
     // first keeps them, and the second shows its own once in front.
     let second_pane = server.list()["sessions"][0]["tabs"][1]["panes"][0]["id"]
@@ -1970,14 +1987,14 @@ fn look_from_a_tab_behind_waits_beside_its_pane_until_the_tab_is_in_front() {
         .to_string();
     server.ok(&["look", "-t", &second_pane, &shot]);
     server.ok(&["select-tab", "-t", &tab(1)]);
-    client.wait_text("shot.png   tab 2 · ");
+    client.wait_text("tab-2 shot.png");
     // Over the first tab's, hidden, they still take M-Esc.
     client.send(b"\x1b\x1b");
     client.wait_for("the second tab's pictures gone", |s| {
         cell_of(s, "M-Esc close").is_none()
     });
     server.ok(&["select-tab", "-t", &first]);
-    client.wait_text("shot.png   tab 1 · ");
+    client.wait_text("tab-1 shot.png");
     assert!(opened(&server).is_empty(), "{:?}", opened(&server));
 }
 
@@ -2140,6 +2157,6 @@ fn look_from_a_terminal_without_graphics_opens_the_desktops_viewer() {
         said.contains("doesn't draw the workspace's images"),
         "{said}"
     );
-    assert_eq!(wait_opened(&server, 1), [shot]);
+    assert_eq!(wait_opened_copies(&server, &[&shot]), ["tab-1 shot.png"]);
     assert!(cell_of(&client.screen(), "M-Esc close").is_none());
 }

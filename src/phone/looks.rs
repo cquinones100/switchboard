@@ -17,16 +17,21 @@ use serde::{Deserialize, Serialize};
 
 use super::images;
 use super::turns::Message;
+use crate::ui::pictures::titled;
 
 /// How many looks a pane keeps, the newest.
 pub const MOST: usize = 80;
 
 /// One `look`: when it ran (ms), the copies' names in the images folder,
-/// in the order shown, and whether they are a before and after.
+/// in the order shown, each one's title ("tab-3 shot.png", with the number
+/// of the tab it was shown in), and whether they are a before and after.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
     pub at: i64,
     pub images: Vec<String>,
+    /// None in a look a build before titles handed over.
+    #[serde(default)]
+    pub titles: Vec<String>,
     pub before_after: bool,
 }
 
@@ -38,42 +43,53 @@ pub struct Kept {
     pub look: Look,
 }
 
-/// Copies the pictures among `files` the phone can draw into `dir`; `None`
-/// when there are none. A before and after with one of its two left out
-/// is a picture alone.
-pub fn copy(dir: &Path, files: &[PathBuf], before_after: bool, at: i64) -> Option<Look> {
-    let images: Vec<String> = files
+/// Copies the pictures among `files` the phone can draw into `dir`, titled
+/// as shown in the tab numbered `number`; `None` when there are none. A
+/// before and after with one of its two left out is a picture alone.
+pub fn copy(
+    dir: &Path,
+    files: &[PathBuf],
+    number: usize,
+    before_after: bool,
+    at: i64,
+) -> Option<Look> {
+    let (images, names): (Vec<String>, Vec<String>) = files
         .iter()
-        .filter_map(|f| images::keep_copy(dir, f))
-        .collect();
+        .filter_map(|f| {
+            let name = f.file_name()?.to_string_lossy().into_owned();
+            Some((images::keep_copy(dir, f)?, name))
+        })
+        .unzip();
     if images.is_empty() {
         return None;
     }
+    let before_after = before_after && images.len() == 2;
+    let names = if before_after {
+        vec!["Before".to_string(), "After".to_string()]
+    } else {
+        names
+    };
     Some(Look {
         at,
-        before_after: before_after && images.len() == 2,
+        titles: names.iter().map(|n| titled(number, n)).collect(),
+        before_after,
         images,
     })
 }
 
 /// A look as a message of Claude's in the channel, labeled as its showing,
-/// a before and after's two titled as the side panel titles them.
+/// each picture under its title.
 pub fn message(look: &Look) -> Message {
     let text = match look.images.len() {
         _ if look.before_after => "Showed a before and after".to_string(),
         1 => "Showed a picture".to_string(),
         n => format!("Showed {n} pictures"),
     };
-    let titles = if look.before_after {
-        vec!["Before".to_string(), "After".to_string()]
-    } else {
-        Vec::new()
-    };
     Message {
         who: "look",
         text,
         images: look.images.clone(),
-        titles,
+        titles: look.titles.clone(),
         at: look.at,
         from: String::new(),
         queued: false,
@@ -138,6 +154,7 @@ mod tests {
         Look {
             at,
             images: (0..n).map(|i| format!("{i}.png")).collect(),
+            titles: (0..n).map(|i| format!("tab-3 {i}.png")).collect(),
             before_after,
         }
     }
@@ -148,7 +165,7 @@ mod tests {
         assert_eq!(message(&look(1, 2, false)).text, "Showed 2 pictures");
         let both = message(&look(1, 2, true));
         assert_eq!(both.text, "Showed a before and after");
-        assert_eq!(both.titles, ["Before", "After"]);
+        assert_eq!(both.titles, ["tab-3 0.png", "tab-3 1.png"]);
         assert_eq!(both.who, "look");
     }
 
@@ -211,15 +228,23 @@ mod tests {
         std::fs::write(&png, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
         std::fs::write(&jpg, b"\xff\xd8\xff\xe0rest").unwrap();
         std::fs::write(&video, b"\0\0\0\x18ftypmp42").unwrap();
-        let both = copy(&dir, &[png.clone(), jpg], true, 7).unwrap();
+        let both = copy(&dir, &[png.clone(), jpg.clone()], 3, true, 7).unwrap();
         assert_eq!(both.images.len(), 2);
+        assert_eq!(both.titles, ["tab-3 Before", "tab-3 After"]);
         assert!(both.before_after);
         for name in &both.images {
             assert!(images::path_of(&dir, name).is_some(), "{name}");
         }
-        assert_eq!(copy(&dir, std::slice::from_ref(&video), false, 7), None);
-        let one = copy(&dir, &[png, video], true, 7).unwrap();
+        assert_eq!(copy(&dir, std::slice::from_ref(&video), 3, false, 7), None);
+        let one = copy(&dir, &[video.clone(), png.clone()], 3, true, 7).unwrap();
         assert_eq!((one.images.len(), one.before_after), (1, false));
+        assert_eq!(one.titles, ["tab-3 a.png"]);
+        let two = copy(&dir, &[png, video, jpg], 3, false, 7).unwrap();
+        assert_eq!(
+            two.titles,
+            ["tab-3 a.png", "tab-3 b.jpg"],
+            "each its own file's"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
