@@ -900,6 +900,14 @@
     "SlackReplyMention.dc.html": {
       "title": "225. The reply box with @ typed after a space: the workspace's people listed under the cursor, filtered by display name, real name and handle, best match first, the chosen row lit; an earlier pick, @Ben, kept as one piece in the accent and sent as his member ID",
       "page": "design"
+    },
+    "BehaviorMapTopBar.dc.html": {
+      "title": "226. The top bar with M-m Map after M-h History, in a tab that has a behavior map: a key and a click; under the screen, the same row with M-m lit while the map is open",
+      "page": "design"
+    },
+    "BehaviorMapHints.dc.html": {
+      "title": "227. The empty side panel's hints with a Behavior map row, in a tab that has one: its key and a click, lit under the mouse",
+      "page": "design"
     }
   }
 }
