@@ -1,6 +1,6 @@
 # The design of UX 2.0
 
-The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-16 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
+The boards of the UX 2.0 design, "Switchboard UX", as web pages: each one a screen of the workspace (160 × 45 cells) or of Slack on a phone, with made-up data. GitHub Pages serves them at https://cquinones100.github.io/switchboard/design/, starting from the kit's first board, every page beside a sidebar of them all. Drawn from the boards' sources in [`src/`](https://github.com/cquinones100/switchboard/tree/main/docs/design/src) on 2026-12-17 by the `design-docs` project skill (`.claude/skills/design-docs/`), which writes every page again: a board is changed in its source, never in its page.
 
 ## The kit and the index
 
@@ -426,6 +426,11 @@ The relay's DM, threads and Home tab.
 
 - [226. The top bar with M-m Map after M-h History, in a tab that has a behavior map: a key and a click; under the screen, the same row with M-m lit while the map is open](https://cquinones100.github.io/switchboard/design/226.html)
 - [227. The empty side panel's hints with a Behavior map row, in a tab that has one: its key and a click, lit under the mouse](https://cquinones100.github.io/switchboard/design/227.html)
+
+## Proposal: the browser view as a browser
+
+- [229. The browser view's address bar: C-l or a click edits it, the input atom in the header with what Enter does at its right (go, or search DuckDuckGo, Settings' browser_search), its keys on a line under it; at rest ← → ↻, the address with the page's title, the zoom chip off 100% and ×, each lit under the mouse, a click and a Tab stop](https://cquinones100.github.io/switchboard/design/229.html)
+- [230. The browser view's find in page (C-f): a box at the page's top right, the count of matches at the input's right, Enter and S-Enter stepping through them, the current one in the accent; and the view's menu (a right click on the header, or S-F10), every action of its keys a choice: the address, find, copy, paste, zoom in, out and back to 100%](https://cquinones100.github.io/switchboard/design/230.html)
 
 ## Other boards
 

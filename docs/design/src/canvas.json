@@ -912,6 +912,14 @@
     "BehaviorMapHints.dc.html": {
       "title": "227. The empty side panel's hints with a Behavior map row, in a tab that has one: its key and a click, lit under the mouse",
       "page": "design"
+    },
+    "BrowserAddress.dc.html": {
+      "title": "229. The browser view's address bar: C-l or a click edits it, the input atom in the header with what Enter does at its right (go, or search DuckDuckGo, Settings' browser_search), its keys on a line under it; at rest ← → ↻, the address with the page's title, the zoom chip off 100% and ×, each lit under the mouse, a click and a Tab stop",
+      "page": "design"
+    },
+    "BrowserFind.dc.html": {
+      "title": "230. The browser view's find in page (C-f): a box at the page's top right, the count of matches at the input's right, Enter and S-Enter stepping through them, the current one in the accent; and the view's menu (a right click on the header, or S-F10), every action of its keys a choice: the address, find, copy, paste, zoom in, out and back to 100%",
+      "page": "design"
     }
   }
 }
