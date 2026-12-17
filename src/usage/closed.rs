@@ -295,7 +295,7 @@ impl Closed {
                 None => format!("dir:{}", path.display()),
             };
             e.kind == "closed"
-                && pin.is_of(e.session.as_deref(), &e.name, Some(path))
+                && pin.is_of(Some(e.at), e.session.as_deref(), &e.name, Some(path))
                 && removed.get(&key).is_none_or(|until| e.at > *until)
         })
     }
@@ -689,6 +689,7 @@ mod tests {
         closed.closed(&state, TabId(90), now + 1, None);
         let pin = crate::tabs::pins::Pin {
             number: 5,
+            closed: 0,
             session: None,
             name: "scratch".into(),
             path: Some("/work/acme".into()),

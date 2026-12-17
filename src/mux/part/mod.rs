@@ -276,6 +276,7 @@ pub trait Ctx {
     fn give_pin_back(
         &mut self,
         tab: TabId,
+        closed: Option<i64>,
         session: Option<&str>,
         name: &str,
         path: Option<&std::path::Path>,
@@ -284,6 +285,7 @@ pub trait Ctx {
     /// A closed tab removed from the Reopen view: its pin let go.
     fn drop_closed_pin(
         &mut self,
+        closed: Option<i64>,
         session: Option<&str>,
         name: &str,
         path: Option<&std::path::Path>,

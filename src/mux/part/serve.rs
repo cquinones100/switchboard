@@ -631,8 +631,8 @@ impl Ctx for Server {
         fn next_free_number() -> usize;
         fn closed_pin_list() -> Vec<crate::tabs::pins::Pin>;
         fn let_go_pins(numbers: Vec<usize>);
-        fn give_pin_back(tab: TabId, session: Option<&str>, name: &str, path: Option<&std::path::Path>);
-        fn drop_closed_pin(session: Option<&str>, name: &str, path: Option<&std::path::Path>);
+        fn give_pin_back(tab: TabId, closed: Option<i64>, session: Option<&str>, name: &str, path: Option<&std::path::Path>);
+        fn drop_closed_pin(closed: Option<i64>, session: Option<&str>, name: &str, path: Option<&std::path::Path>);
     }
 
     forward! { &mut self:

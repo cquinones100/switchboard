@@ -31,6 +31,10 @@ fn file(state: &Path) -> PathBuf {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pin {
     pub number: usize,
+    /// When its tab closed, in ms: its closing's `at` in the log, which
+    /// tells it from another closed tab of the same name and directory.
+    #[serde(default)]
+    pub closed: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     #[serde(default)]
@@ -40,14 +44,29 @@ pub struct Pin {
 }
 
 impl Pin {
-    /// Whether a tab reopened with this Claude session, name and directory
-    /// is this one: by its session when the pinned tab had one, so another
-    /// tab of the same name in the same directory never takes it; else by
-    /// its name and directory.
-    pub fn is_of(&self, session: Option<&str>, name: &str, path: Option<&Path>) -> bool {
+    /// Whether the tab closed at `closed` (its closing's time, when it
+    /// comes from the log) with this Claude session, name and directory is
+    /// this one: by the closing itself when both know it; else by its
+    /// session when the pinned tab had one; else by its name and directory,
+    /// for a tab with no session alone.
+    pub fn is_of(
+        &self,
+        closed: Option<i64>,
+        session: Option<&str>,
+        name: &str,
+        path: Option<&Path>,
+    ) -> bool {
+        if let Some(at) = closed.filter(|_| self.closed != 0) {
+            return at == self.closed;
+        }
         match self.session.as_deref() {
             Some(own) => session == Some(own),
-            None => !self.name.is_empty() && self.name == name && self.path.as_deref() == path,
+            None => {
+                session.is_none()
+                    && !self.name.is_empty()
+                    && self.name == name
+                    && self.path.as_deref() == path
+            }
         }
     }
 }
@@ -97,12 +116,15 @@ impl Pins {
     pub fn take(
         &mut self,
         state: &Path,
+        closed: Option<i64>,
         session: Option<&str>,
         name: &str,
         path: Option<&Path>,
     ) -> Option<Pin> {
         let list = self.load(state);
-        let at = list.iter().position(|p| p.is_of(session, name, path))?;
+        let at = list
+            .iter()
+            .position(|p| p.is_of(closed, session, name, path))?;
         let pin = list.remove(at);
         self.save(state);
         Some(pin)
@@ -141,6 +163,7 @@ mod tests {
     fn pin(number: usize, session: Option<&str>, name: &str, path: &str) -> Pin {
         Pin {
             number,
+            closed: 0,
             session: session.map(str::to_string),
             name: name.into(),
             path: Some(path.into()),
@@ -148,17 +171,37 @@ mod tests {
     }
 
     #[test]
-    fn a_reopened_tab_is_matched_by_its_session_else_its_name_and_directory() {
+    fn a_reopened_tab_is_matched_by_its_closing_else_its_session_else_its_name_and_directory() {
+        let sb = Some(Path::new("/work/sb"));
         let p = pin(2, Some("abc-1"), "planning", "/work/sb");
-        assert!(p.is_of(Some("abc-1"), "renamed", Some(Path::new("/elsewhere"))));
-        assert!(!p.is_of(Some("other"), "planning", Some(Path::new("/work/sb"))));
+        assert!(p.is_of(
+            None,
+            Some("abc-1"),
+            "renamed",
+            Some(Path::new("/elsewhere"))
+        ));
+        assert!(!p.is_of(None, Some("other"), "planning", sb));
         assert!(
-            !p.is_of(None, "planning", Some(Path::new("/work/sb"))),
+            !p.is_of(None, None, "planning", sb),
             "a shell of the same name and directory isn't the pinned Claude tab"
         );
         let shell = pin(3, None, "scratch", "/work/scratch");
-        assert!(shell.is_of(Some("new"), "scratch", Some(Path::new("/work/scratch"))));
-        assert!(!shell.is_of(None, "scratch", Some(Path::new("/work/other"))));
+        let scratch = Some(Path::new("/work/scratch"));
+        assert!(shell.is_of(None, None, "scratch", scratch));
+        assert!(
+            !shell.is_of(None, Some("new"), "scratch", scratch),
+            "a Claude tab of the same name and directory isn't the pinned shell"
+        );
+        assert!(!shell.is_of(None, None, "scratch", Some(Path::new("/work/other"))));
+        let kept = Pin {
+            closed: 1_000,
+            ..shell.clone()
+        };
+        assert!(kept.is_of(Some(1_000), None, "scratch", scratch));
+        assert!(
+            !kept.is_of(Some(2_000), None, "scratch", scratch),
+            "another closing of the same name and directory"
+        );
     }
 
     #[test]
@@ -171,11 +214,11 @@ mod tests {
         assert_eq!(again.numbers(&state), [2, 5], "read back from the file");
         assert_eq!(
             again
-                .take(&state, Some("abc-1"), "", None)
+                .take(&state, None, Some("abc-1"), "", None)
                 .map(|p| p.number),
             Some(2)
         );
-        assert_eq!(again.take(&state, Some("abc-1"), "", None), None);
+        assert_eq!(again.take(&state, None, Some("abc-1"), "", None), None);
         assert_eq!(
             again.free(&state, 5).map(|p| p.name),
             Some("scratch".into())

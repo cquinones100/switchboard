@@ -139,13 +139,14 @@ impl Server {
     pub fn give_pin_back(
         &mut self,
         tab: TabId,
+        closed: Option<i64>,
         session: Option<&str>,
         name: &str,
         path: Option<&Path>,
     ) {
         let Some(pin) = self
             .closed_pins
-            .take(&paths::state_dir(), session, name, path)
+            .take(&paths::state_dir(), closed, session, name, path)
         else {
             return;
         };
@@ -161,9 +162,15 @@ impl Server {
 
     /// A closed tab removed from the Reopen view: its pin, if it had one,
     /// let go, its number free again.
-    pub fn drop_closed_pin(&mut self, session: Option<&str>, name: &str, path: Option<&Path>) {
+    pub fn drop_closed_pin(
+        &mut self,
+        closed: Option<i64>,
+        session: Option<&str>,
+        name: &str,
+        path: Option<&Path>,
+    ) {
         self.closed_pins
-            .take(&paths::state_dir(), session, name, path);
+            .take(&paths::state_dir(), closed, session, name, path);
     }
 
     /// M-p's "Move this tab to number…": each other open tab's number and

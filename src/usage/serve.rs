@@ -633,14 +633,18 @@ impl Usage {
         if pins.is_empty() {
             return;
         }
-        let open_pinned: Vec<(Option<String>, String, Option<PathBuf>)> = Self::tab_list(ctx)
+        // A tab a restart restored holds its own number, so another pinned
+        // tab of the same name and directory never counts as it.
+        type Open = (usize, Option<String>, String, Option<PathBuf>);
+        let open_pinned: Vec<Open> = Self::tab_list(ctx)
             .into_iter()
             .filter(|(tab, _)| {
                 ctx.tab(*tab)
                     .is_some_and(|t| crate::tabs::pins::is_pinned(&t.opts))
             })
-            .map(|(tab, _)| {
+            .map(|(tab, number)| {
                 (
+                    number,
                     self.tab_claude_session(ctx, tab)
                         .map(|c| c.session_id.clone()),
                     ctx.tab_label(tab),
@@ -652,9 +656,9 @@ impl Usage {
         let gone: Vec<usize> = pins
             .iter()
             .filter(|p| {
-                let open_again = open_pinned
-                    .iter()
-                    .any(|(s, name, path)| p.is_of(s.as_deref(), name, path.as_deref()));
+                let open_again = open_pinned.iter().any(|(number, s, name, path)| {
+                    *number == p.number && p.is_of(None, s.as_deref(), name, path.as_deref())
+                });
                 open_again || !self.closed.holds(&state, p)
             })
             .map(|p| p.number)
@@ -899,6 +903,7 @@ impl Usage {
         {
             ctx.keep_closed_pin(crate::tabs::pins::Pin {
                 number: index,
+                closed: now,
                 session: last.session.clone(),
                 name: last.name.clone(),
                 path: last.path.clone(),
@@ -954,6 +959,7 @@ impl Usage {
             .map_err(|e| format!("Couldn't open it: {e:#}"))?;
         ctx.give_pin_back(
             tab,
+            Some(closing.at),
             closing.session.as_deref(),
             &closing.name,
             closing.path.as_deref(),
@@ -1074,7 +1080,7 @@ impl Usage {
                 crate::mux::server::Opened::Front,
             )
             .map_err(|e| format!("Couldn't open it: {e:#}"))?;
-        ctx.give_pin_back(tab, Some(&row.id), "", None);
+        ctx.give_pin_back(tab, None, Some(&row.id), "", None);
         ctx.send_later(
             TYPE_AFTER,
             Event::to::<Usage>(UsageEvent::Type { pane, text }),
@@ -1126,8 +1132,10 @@ impl Usage {
         let closing = self.closed.find(&state, key);
         // Its number, if it was pinned, is free again.
         match &closing {
-            Some(c) => ctx.drop_closed_pin(c.session.as_deref(), &c.name, c.path.as_deref()),
-            None => ctx.drop_closed_pin(Some(key), "", None),
+            Some(c) => {
+                ctx.drop_closed_pin(Some(c.at), c.session.as_deref(), &c.name, c.path.as_deref())
+            }
+            None => ctx.drop_closed_pin(None, Some(key), "", None),
         }
         let closed = closing.map(|c| c.at);
         let used = self
