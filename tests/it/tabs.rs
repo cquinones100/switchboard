@@ -305,6 +305,42 @@ fn a_tab_keeps_its_removed_worktrees_name_whichever_pane_had_the_focus() {
         named["label"].as_str().unwrap()
     );
     server.ok(&["kill-pane", "-t", second.trim()]);
+
+    // Focusing a pane of the tab in another worktree keeps the name.
+    let other = main.join(".claude/worktrees/fix-signup");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "fix-signup",
+            other.to_str().unwrap(),
+        ],
+    );
+    let third = server.ok(&["split", "-t", &first, "-c", other.to_str().unwrap()]);
+    wait_tab(&server, "the other worktree's pane", |t| {
+        t["path"] == other.to_string_lossy().as_ref()
+    });
+    std::thread::sleep(Duration::from_millis(4_500) * common::patience());
+    assert_eq!(
+        server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
+        named["label"].as_str().unwrap()
+    );
+    server.ok(&["kill-pane", "-t", third.trim()]);
+    wait_tab(&server, "the main clone's path again", |t| {
+        t["path"] == main.to_string_lossy().as_ref()
+    });
+
+    // Moved on out of the repository, the tab takes its new directory's
+    // name.
+    let elsewhere = server.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    client.type_text(&format!("cd {}\r", elsewhere.display()));
+    wait_tab(&server, "the new directory's name", |t| {
+        t["options"]["@tab_name"].is_null() && t["label"] == "elsewhere"
+    });
 }
 
 #[test]

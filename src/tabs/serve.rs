@@ -260,26 +260,32 @@ impl Server {
     }
 
     /// Takes back the name `keep_worktree_name` gave a tab as its pane
-    /// enters a linked worktree again, while the name is still the one
-    /// kept: a brief visit to the main clone leaves the tab following its
-    /// worktree's ticket and PR, and a tab moved on to other work takes
-    /// that work's name. A name given since (a rename) stays. Only the
-    /// pane the tab was named after moving counts, so focusing another pane
-    /// of the tab, in a worktree, keeps the name.
+    /// moves out of the main clone, into a linked worktree or another
+    /// repository or directory, while the name is still the one kept: a
+    /// brief visit to the main clone leaves the tab following its worktree's
+    /// ticket and PR, and a tab moved on to other work takes that work's
+    /// name. A name given since (a rename) stays. Only a move of the pane the
+    /// tab was named after counts, from the main clone, so focusing another
+    /// pane of the tab keeps the name.
     fn give_back_kept_name(&mut self, tab_id: TabId, pane: crate::mux::PaneId, dir: &Path) {
         let Some(tab) = self.tabs.get(&tab_id) else {
             return;
         };
-        let same_pane = self
-            .part::<TabNames>()
-            .shown
-            .get(&tab_id)
-            .is_some_and(|s| s.pane == Some(pane));
-        if !tab.opts.contains_key(KEPT_NAME) || !same_pane {
+        if !tab.opts.contains_key(KEPT_NAME) {
             return;
         }
-        let in_a_worktree = git::locate(dir).is_some_and(|p| p.worktree().is_some());
-        if !in_a_worktree {
+        let Some(shown) = self.part::<TabNames>().shown.get(&tab_id) else {
+            return;
+        };
+        let moved_from_a_main_clone = shown.pane == Some(pane) && shown.worktree.is_none();
+        if !moved_from_a_main_clone {
+            return;
+        }
+        let place = git::locate(dir);
+        let still_in_that_main_clone = place
+            .as_ref()
+            .is_some_and(|p| p.worktree().is_none() && shown.repo_dir == Some(p.main_clone()));
+        if still_in_that_main_clone {
             return;
         }
         let Some(tab) = self.tabs.get_mut(&tab_id) else {
