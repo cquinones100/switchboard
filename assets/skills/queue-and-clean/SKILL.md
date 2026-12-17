@@ -34,7 +34,6 @@ allowed-tools:
   - Bash(git worktree list*)
   - Bash(git branch --show-current)
   - Bash(gh pr view*)
-  - Bash(gh api user --jq .login)
   - Bash(gh pr checks *)
   - Bash(gh pr diff*)
   - Bash(gh run view *)
@@ -54,29 +53,6 @@ Queue this worktree's PR for merge the one way its repository lands ("How it lan
 When the work is done, the final message is either `queue-and-clean: success` or `queue-and-clean: fail: <reason>` and nothing else: no summary of what was checked or what was removed. `success` means the tab is done, as "Done" says: the work landed, the user approved the test (or chose to clean up without one) and the cleanup finished. Its brackets always start with the same words, whichever way it landed, `landed and cleaned up: <short hash> on <name>, <how>`, `<how>` as "Done" names it; if you fixed anything on the way, say what in a few words after them, as `queue-and-clean: success (landed and cleaned up: 1a2b3c4 on main, by GitHub's merge queue; fixed: lint error in api.ts; reran a flaky e2e job)`. What "Deploy and test" and "Closing out" did goes in the same brackets, after anything fixed: `…; tested: <video>; ticket ABC-123 done)`. `fail` means the PR could not be queued, closed without merging, failed to deploy, had its test turned down, stopped for something "Fixing" leaves alone or still failed after its last round, or a cleanup command errored, and the reason is one line saying which, with the error message when a command failed (for example `queue-and-clean: fail: git worktree remove: '<path>' contains modified or untracked files`), and what you tried when you tried fixing it. The questions in "Before watching", the merge method question in "GitHub's auto-merge", the questions in "Fixing", the questions and the approval in "Deploy and test", the questions about what the cleanup would lose and the one in "Applying the change" are still asked, because they pause the work rather than end it.
 
 Arguments: a PR number, if one was given. Otherwise use the current branch's PR; when the branch has none, follow "No PR" instead.
-
-## Keeping the tab's name
-
-First of all, before "Before watching" or "No PR", and only when `$SWITCHBOARD_PANE` is set: pin the tab's title as its name, while it still comes from the worktree's branch (its ticket and PR). Once the worktree is gone and the pane restarts in the main clone, on its default branch, the title would change to the repository's name; a name of its own wins over the branch. When `switchboard show @tab_name` prints nothing, check whether the PR whose title the label shows is the branch's and your own: in the worktree's repository rather than a fork's, and written by the signed-in user. Read the label first, `switchboard show @tab_label`, which starts `#<n> ` when the tab has a PR, `<n>` being the tab's current PR, which can be another one the session looked at, in any repository. Then:
-
-```
-gh pr view <number-if-given> --json number,author,isCrossRepository --jq '"\(.number) \(.author.login) \(.isCrossRepository)"'
-gh api user --jq .login
-```
-
-When the first prints `<n>`, the second's login and `false`, pin the label with the PR's title in it:
-
-```
-switchboard set @tab_name "$(switchboard show @tab_label | sed -E 's/^#[0-9]+ //')"
-```
-
-Otherwise (someone else's PR, a fork's, a label with no `#<n> ` or one naming another PR than the branch's, or either command failing), pin it with the directory's name in place of the PR's title:
-
-```
-switchboard set @tab_name "$(switchboard show @tab_label_without_pr_title | sed -E 's/^#[0-9]+ //')"
-```
-
-The `sed` takes off the `#<PR> ` the label starts with when the branch has a PR, which the tab puts in front of its name itself, so it isn't shown twice. Another's PR title is left out, since anything that reads the name for a ticket's ID or hands it to Claude would take the title, anyone's words, as it; your own PR's title is your words, so the tab keeps it. Skip it when the label it prints is empty. A tab with a name of its own already (`/wt`'s, autopilot's, one you gave it) keeps it, and a full title it keeps in `@tab_title` is left as it is.
 
 ## How it lands
 

@@ -153,6 +153,8 @@ pub struct Facts {
     pub pr_repo: Option<Repo>,
     /// That PR's title, once its lookup has answered.
     pub pr_title: Option<String>,
+    /// Whether that PR is yours and not a fork's (`BranchPr::yours`).
+    pub pr_yours: bool,
     /// What `label` is without a PR's title, when only a PR's title can
     /// name the tab (no ticket names it): the directory's name, which the
     /// tab's current PR's title takes the place of once known (`Server::tab_label`).
@@ -171,6 +173,9 @@ pub struct BranchPr {
     pub number: u64,
     pub repo: Option<Repo>,
     pub title: Option<String>,
+    /// Whether its lookup said you opened it, from a branch of the
+    /// repository itself rather than a fork's (`PullRequest::yours`).
+    pub yours: bool,
 }
 
 struct Kept {
@@ -255,6 +260,7 @@ impl Ask {
                         number: p.number,
                         repo: Some(repo),
                         title: Some(p.title),
+                        yours: p.yours,
                     })),
                     // A service's failure keeps what was known; anything else
                     // (no origin, a remote not on GitHub) is a definite "no
@@ -419,14 +425,15 @@ impl Names {
             Some(BranchPr {
                 number: n,
                 repo,
+                yours: found.as_ref().is_some_and(|found| found.yours),
                 title: found.and_then(|found| found.title),
             })
         } else {
             place.and_then(|p| self.branch_pr(dir, p, false, now, asks))
         };
-        let (pr, pr_repo, pr_title) = match pr {
-            Some(found) => (Some(found.number), found.repo, found.title),
-            None => (None, None, None),
+        let (pr, pr_repo, pr_title, pr_yours) = match pr {
+            Some(found) => (Some(found.number), found.repo, found.title, found.yours),
+            None => (None, None, None, false),
         };
 
         // The ticket once its service confirms it, else the PR's title once
@@ -458,6 +465,7 @@ impl Names {
             pr,
             pr_repo,
             pr_title,
+            pr_yours,
             untitled,
             // Only once its service confirms it with a title, so a branch
             // that only looks like a ticket names none.
@@ -596,6 +604,9 @@ impl Names {
                 if let Some(title) = &found.title {
                     entry["title"] = json!(title);
                 }
+                if found.yours {
+                    entry["yours"] = json!(true);
+                }
                 Some(entry)
             })
             .collect();
@@ -652,6 +663,7 @@ impl Names {
                             .get("title")
                             .and_then(Value::as_str)
                             .map(str::to_string),
+                        yours: entry.get("yours").and_then(Value::as_bool) == Some(true),
                     }),
                     next,
                     asked: None,
@@ -721,6 +733,7 @@ mod tests {
             number,
             repo: github::parse_name_with_owner(repo),
             title: None,
+            yours: false,
         }))
     }
 
@@ -729,6 +742,7 @@ mod tests {
             number,
             repo: github::parse_name_with_owner(repo),
             title: Some(title.into()),
+            yours: false,
         }))
     }
 
@@ -805,6 +819,7 @@ mod tests {
                 number: 12,
                 repo: None,
                 title: None,
+                yours: false,
             })
         );
         assert!(pr.due(later));

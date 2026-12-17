@@ -863,36 +863,15 @@ fn switchboard_s_own_copy_is_printed_whatever_is_installed() {
 }
 
 #[test]
-fn queue_and_clean_pins_the_tabs_name_before_anything_moves() {
+fn queue_and_clean_leaves_the_tabs_name_to_the_server() {
+    // The server pins a tab's name as its directory moves from a worktree
+    // into its main clone, whichever skill removes the worktree.
     let all = skills();
     let (_, queue) = all
         .iter()
         .find(|(name, _)| name == "queue-and-clean")
         .unwrap();
-    let pin = "switchboard set @tab_name \"$(switchboard show @tab_label_without_pr_title | sed -E 's/^#[0-9]+ //')\"";
-    let keeping = queue
-        .split("## Keeping the tab's name")
-        .nth(1)
-        .and_then(|rest| rest.split("\n## ").next())
-        .expect("the section");
-    assert!(keeping.contains(pin), "{keeping}");
-    let own_pin =
-        "switchboard set @tab_name \"$(switchboard show @tab_label | sed -E 's/^#[0-9]+ //')\"";
-    assert!(keeping.contains(own_pin), "{keeping}");
-    assert!(
-        keeping.contains("--json number,author,isCrossRepository"),
-        "{keeping}"
-    );
-    assert!(keeping.contains("gh api user --jq .login"), "{keeping}");
-    assert!(keeping.contains("When `switchboard show @tab_name` prints nothing"));
-    let keeping_at = queue.find("## Keeping the tab's name").unwrap();
-    assert!(keeping_at < queue.find("## Before watching").unwrap());
-    assert!(keeping_at < queue.find("## No PR").unwrap());
-    let back = queue
-        .split("## Back to the repository")
-        .nth(1)
-        .expect("the section");
-    assert!(!back.contains("@tab_name"), "{back}");
+    assert!(!queue.contains("set @tab_name"), "{queue}");
 }
 
 #[test]

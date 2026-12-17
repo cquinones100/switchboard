@@ -47,6 +47,8 @@ pub struct Shown {
     pub pr_repo: Option<Repo>,
     /// Its PR's title, once its lookup has answered.
     pub pr_title: Option<String>,
+    /// Whether that PR is yours and not a fork's (`names::Facts::pr_yours`).
+    pub pr_yours: bool,
     /// Its label without a PR's title when only one can name it
     /// (`names::Facts::untitled`).
     pub untitled: Option<String>,
@@ -116,7 +118,7 @@ impl Server {
         // it did, its color and PR too, rather than as the ancestor left,
         // while its path (`@tab_path`, which the diff and others work in)
         // becomes that ancestor, a directory that exists. Arriving in the
-        // main clone after that, it keeps the name (`keep_cleaned_name`).
+        // main clone after that, it keeps the name (`keep_worktree_name`).
         let Some(said) = said else {
             return;
         };
@@ -130,7 +132,7 @@ impl Server {
             shown.gone = true;
             return;
         }
-        self.keep_cleaned_name(tab_id, &dir);
+        self.keep_worktree_name(tab_id, &dir);
         let (facts, asks) = self
             .part_mut::<TabNames>()
             .names
@@ -150,6 +152,7 @@ impl Server {
             pr: facts.pr,
             pr_repo: facts.pr_repo,
             pr_title: facts.pr_title,
+            pr_yours: facts.pr_yours,
             untitled: facts.untitled,
             ticket: facts.ticket,
             color: Some(match tint {
@@ -194,29 +197,42 @@ impl Server {
         }
     }
 
-    /// Gives a tab with no name of its own the name it showed in a worktree
-    /// that was removed under its pane, as the pane arrives in that
-    /// repository's main clone (`dir`): a landed worktree's tab goes on
-    /// saying what it did, rather than taking the main clone's name. The
-    /// name is its `@tab_name`, so it is saved with the layout, and `/wt`,
+    /// Gives a tab with no name of its own the name it showed in a linked
+    /// worktree as its directory moves from there into that worktree's main
+    /// clone (`dir`), whichever skill, command or `cd` took it there, the
+    /// worktree removed or not: a landed worktree's tab goes on saying what it
+    /// did, rather than taking the main clone's name. The name is its label
+    /// without the `#<PR> ` in front, with its branch's PR's title only
+    /// when that PR is yours and not a fork's (anyone else's title is their
+    /// words, never a ticket), else its directory's name in its place. It is
+    /// the tab's `@tab_name`, so it is saved with the layout, and `/wt`,
     /// `wt` and a rename replace it as they do any other.
-    fn keep_cleaned_name(&mut self, tab_id: TabId, dir: &Path) {
+    fn keep_worktree_name(&mut self, tab_id: TabId, dir: &Path) {
         let Some(shown) = self.part::<TabNames>().shown.get(&tab_id) else {
             return;
         };
-        let worktree_removed = shown.gone && shown.worktree.as_ref().is_some_and(|w| !w.exists());
-        if !worktree_removed || shown.label.is_empty() || self.tab_own_name(tab_id).is_some() {
+        if shown.worktree.is_none() || shown.label.is_empty() || self.tab_own_name(tab_id).is_some()
+        {
             return;
         }
         let Some(place) = git::locate(dir) else {
             return;
         };
-        let back_in_its_main_clone =
+        let into_its_main_clone =
             place.worktree().is_none() && shown.repo_dir == Some(place.main_clone());
-        if !back_in_its_main_clone {
+        if !into_its_main_clone {
             return;
         }
-        let name = self.tab_facts_without_pr_title(tab_id);
+        let branch_pr_is_yours = shown.pr_yours
+            && self
+                .tab_current_pr(tab_id)
+                .zip(self.tab_branch_pr(tab_id))
+                .is_some_and(|(current, branch)| current.same(&branch));
+        let name = if branch_pr_is_yours {
+            self.tab_facts_label(tab_id)
+        } else {
+            self.tab_facts_without_pr_title(tab_id)
+        };
         if let Some(tab) = self.tabs.get_mut(&tab_id) {
             tab.opts.insert("@tab_name".into(), name);
         }
