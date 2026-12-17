@@ -864,8 +864,13 @@ pub fn sidebar_lines(
                 Some(_) => (tab.name.clone(), format!(" +{}", tab.prs.len())),
                 None => (tab.name.clone(), String::new()),
             };
-            let room =
-                cols.saturating_sub(4 + width(&number) + tick_cols + by_you_w + width(&more));
+            let pin_w = if tab.number_pinned {
+                width(model::PINNED_MARK)
+            } else {
+                0
+            };
+            let room = cols
+                .saturating_sub(4 + width(&number) + pin_w + tick_cols + by_you_w + width(&more));
             // The chip only where the name keeps room to be read: the row
             // under it says the tab lands already.
             let way_w = way.as_ref().map_or(0, |c| 1 + kit::spans_width(c));
@@ -878,7 +883,11 @@ pub fn sidebar_lines(
                 .push(kit::mark(Mark::of_badge(state), view.frame, theme));
             first
                 .put(" ", Style::new())
-                .put(number, fg(number_color(tab, theme)))
+                .put(number, fg(number_color(tab, theme)));
+            if tab.number_pinned {
+                first.put(model::PINNED_MARK, fg(theme.dim));
+            }
+            first
                 .put(" ", Style::new())
                 .put(text::cut(&name, room), name_style);
             if !more.is_empty() {

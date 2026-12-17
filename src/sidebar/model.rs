@@ -155,6 +155,9 @@ pub struct PrLine {
     pub current: bool,
 }
 
+/// What follows a pinned tab's number, dim, in the sidebar and M-j.
+pub const PINNED_MARK: &str = "·";
+
 /// One tab, with all the sidebar and mission control show of it.
 #[derive(Clone, Debug)]
 pub struct TabModel {
@@ -162,6 +165,9 @@ pub struct TabModel {
     /// Its number (`@tab_number`), kept while it is open, as the status
     /// line shows it.
     pub index: usize,
+    /// Its number is pinned (`@tab_number_pinned`, src/tabs/pins.rs),
+    /// marked with a dim `·` after it.
+    pub number_pinned: bool,
     /// Its place among its session's tabs, from 1, the order the sidebar
     /// keeps them in, which their numbers needn't follow.
     pub place: usize,
@@ -320,6 +326,7 @@ impl TabModel {
         TabModel {
             id,
             index,
+            number_pinned: false,
             place: index,
             session: String::new(),
             attached: false,

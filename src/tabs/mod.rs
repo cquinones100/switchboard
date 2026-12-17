@@ -19,6 +19,10 @@
 //!   which is current.
 //! - `waits`: the tabs a tab waits on (`@tab_waits_on`), and a loop among
 //!   them.
+//! - `pins`: a tab pinned to its number, and the numbers closed pinned
+//!   tabs hold.
+//! - `numbers`: a tab moved to another number, swapping with the tab
+//!   there, and pinned to it (`Server::move_tab_to_number`).
 //! - `beside`: what a new tab opens beside its pane, and when it gives way.
 //! - `serve`: the server's side: naming the tabs, and what later parts read
 //!   (`Server::tab_label`, `tab_color`, `tab_path`, `tab_pr`).
@@ -28,6 +32,8 @@ pub mod color;
 pub mod git;
 pub mod label;
 pub mod names;
+pub mod numbers;
+pub mod pins;
 pub mod prs;
 pub mod serve;
 pub mod title;

@@ -861,6 +861,7 @@ impl Server {
         t.state = state;
         t.opened = crate::tabs::opened(&tab.opts);
         t.pinned = opt("@pinned").is_some_and(|v| v != "0");
+        t.number_pinned = crate::tabs::pins::is_pinned(&tab.opts);
         t.by_hand = opt(status::OPTION).and_then(|v| model::by_hand_of(&v));
         t.waits_on = if settings::is_on(settings::Key::TAB_WAITS_ON) {
             self.tab_waits_numbers(id)

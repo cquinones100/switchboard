@@ -259,6 +259,31 @@ pub trait Ctx {
     /// Every client drawn again.
     fn redraw_everywhere(&mut self);
 
+    /// The number the next new tab takes: none an open tab has or a
+    /// closed tab is pinned to.
+    fn next_free_number(&mut self) -> usize;
+
+    /// A pinned tab closing: its number kept from new tabs (src/tabs/numbers.rs).
+    fn keep_closed_pin(&mut self, pin: crate::tabs::pins::Pin);
+
+    /// A tab reopened: the number it was pinned to given back, by its
+    /// Claude session, else its name and directory.
+    fn give_pin_back(
+        &mut self,
+        tab: TabId,
+        session: Option<&str>,
+        name: &str,
+        path: Option<&std::path::Path>,
+    );
+
+    /// A closed tab removed from the Reopen view: its pin let go.
+    fn drop_closed_pin(
+        &mut self,
+        session: Option<&str>,
+        name: &str,
+        path: Option<&std::path::Path>,
+    );
+
     /// The core parts' ticks and events, run on the server once the part is
     /// back in the registry (`when_back`), since what they do reaches the
     /// multiplexer, which reaches them again.

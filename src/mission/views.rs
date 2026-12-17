@@ -947,6 +947,15 @@ pub fn checks(facts: &TabModel) -> (String, &'static str) {
 /// A worktree no tab is in, as far as its PR goes: a tab of no number
 /// standing in for it, with what GitHub said of its branch's PR (views.js's
 /// `mergeOf`), for `pr_words` and `state_of`.
+/// The mark after a pinned tab's number (src/tabs/pins.rs).
+fn pinned_mark(tab: &TabModel) -> &'static str {
+    if tab.number_pinned {
+        crate::sidebar::model::PINNED_MARK
+    } else {
+        ""
+    }
+}
+
 fn stand_in(pr: Option<&PrFacts>) -> TabModel {
     let mut t = TabModel::new(crate::mux::TabId(0), 0, "");
     if let Some(p) = pr {
@@ -1117,7 +1126,7 @@ pub fn work_map(
             .flatten();
         let title = named(tab, w, ticket.as_deref());
         let where_ = match tab {
-            Some(t) => format!("tab {}", t.index),
+            Some(t) => format!("tab {}{}", t.index, pinned_mark(t)),
             None => "no tab".into(),
         };
         // What the PR says, the tab's or the branch's for a worktree no
@@ -1214,7 +1223,7 @@ pub fn work_map(
             .map(|w| w.repo.clone())
             .filter(|r| !r.as_os_str().is_empty());
         let counts = owner.and_then(|w| facts.counts.get(&w.path));
-        let where_ = format!("tab {}", tab.index);
+        let where_ = format!("tab {}{}", tab.index, pinned_mark(tab));
         let pr = if tab.pr.is_some() {
             pr_words(tab)
         } else {

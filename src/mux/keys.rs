@@ -166,6 +166,14 @@ pub enum Action {
     /// A picker of the other tabs, the one chosen one the current tab
     /// waits on (`@tab_waits_on`, src/sidebar/serve/waits.rs).
     TabWaitOn,
+    /// A picker of the open tabs' numbers and the next free one: the one
+    /// chosen becomes the current tab's, swapping with the tab that had it
+    /// (src/tabs/numbers.rs).
+    TabNumber,
+    /// The current tab's number pinned, kept from new tabs while it is
+    /// closed (`@tab_number_pinned`), or unpinned.
+    PinTabNumber,
+    UnpinTabNumber,
     /// The tab's whole title in a box, which the sidebar and the status
     /// line cut (M-T; tab-title.sh; src/tabs/title.rs).
     TabTitle,
@@ -295,6 +303,9 @@ impl Action {
             "remind-tab" => Action::RemindTab,
             "tab-status" => Action::TabStatus,
             "tab-wait-on" => Action::TabWaitOn,
+            "tab-number" => Action::TabNumber,
+            "pin-tab-number" => Action::PinTabNumber,
+            "unpin-tab-number" => Action::UnpinTabNumber,
             "tab-title" => Action::TabTitle,
             "tab-prs" => Action::TabPrs,
             "reopen-last-tab" => Action::ReopenLastTab,
@@ -385,6 +396,9 @@ impl Action {
             Action::RemindTab => "remind-tab".into(),
             Action::TabStatus => "tab-status".into(),
             Action::TabWaitOn => "tab-wait-on".into(),
+            Action::TabNumber => "tab-number".into(),
+            Action::PinTabNumber => "pin-tab-number".into(),
+            Action::UnpinTabNumber => "unpin-tab-number".into(),
             Action::TabTitle => "tab-title".into(),
             Action::TabPrs => "tab-prs".into(),
             Action::ReopenLastTab => "reopen-last-tab".into(),
@@ -500,6 +514,9 @@ impl Action {
             }
             Action::TabStatus => "Set this tab's status…".into(),
             Action::TabWaitOn => "Make this tab wait on another…".into(),
+            Action::TabNumber => "Move this tab to number…".into(),
+            Action::PinTabNumber => "Pin this tab's number".into(),
+            Action::UnpinTabNumber => "Unpin this tab's number".into(),
             Action::TabTitle => "Show this tab's full title".into(),
             Action::TabPrs => "Show another of this tab's PRs".into(),
             Action::ReopenLastTab => "Reopen the most recently closed tab".into(),
@@ -679,6 +696,15 @@ impl Action {
             Action::TabStatus => {
                 "Files the tab under the sidebar's group you choose, marked set by you, until Switchboard's own reading of it changes; Let Switchboard decide gives it back at once. A pin and a reminder still win.".into()
             }
+            Action::TabNumber => {
+                "Each open tab's number and name, then the next free number: another tab's swaps the two tabs' numbers, a free one moves the tab there. M-<n> goes to the tab numbered n.".into()
+            }
+            Action::PinTabNumber => {
+                "While the tab is closed, no new tab takes its number, and reopening it from the Reopen view gives it back. The pin goes with the tab when it moves; the sidebar and M-j mark its number with a dim ·.".into()
+            }
+            Action::UnpinTabNumber => {
+                "Its number is a number like any other again: once it closes, a new tab may take it.".into()
+            }
             Action::TabWaitOn => {
                 "Files the tab under Waiting on a tab, its row naming the tab chosen, until that tab's PR (the one it follows now, else its first) merges or the tab closes; a message says when it can go on. A tab waiting on you stays under Needs you. Settings' \"Let a tab wait on another\" (tab_waits_on).".into()
             }
@@ -776,6 +802,8 @@ impl Action {
             Action::RemindTab => &["tabs", "remind", "todo"],
             Action::TabStatus => &["tabs", "status", "group"],
             Action::TabWaitOn => &["tabs", "wait", "depends", "after"],
+            Action::TabNumber => &["tabs", "number", "swap", "move"],
+            Action::PinTabNumber | Action::UnpinTabNumber => &["tabs", "number", "pin"],
             Action::TabTitle => &["tabs"],
             Action::TabPrs => &["pr", "github", "tabs"],
             Action::ReopenLastTab => &["tabs", "reopen", "closed"],
@@ -873,6 +901,9 @@ impl Action {
             Action::RemindTab,
             Action::TabStatus,
             Action::TabWaitOn,
+            Action::TabNumber,
+            Action::PinTabNumber,
+            Action::UnpinTabNumber,
             Action::TabTitle,
             Action::TabPrs,
             Action::Upgrade,
@@ -1174,6 +1205,9 @@ mod tests {
             Action::RemindTab,
             Action::TabTitle,
             Action::TabWaitOn,
+            Action::TabNumber,
+            Action::PinTabNumber,
+            Action::UnpinTabNumber,
             Action::TabPrs,
             Action::ReopenLastTab,
             Action::TryBranch,

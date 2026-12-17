@@ -842,6 +842,18 @@ impl Usage {
         let now = util::now_ms();
         let model = ctx.sidebar_all_tabs().into_iter().find(|t| t.id == tab);
         let seen = self.tab_now(ctx, tab, index, model.as_ref());
+        // A pinned tab's number is kept from new tabs until it reopens.
+        if ctx
+            .tab(tab)
+            .is_some_and(|t| crate::tabs::pins::is_pinned(&t.opts))
+        {
+            ctx.keep_closed_pin(crate::tabs::pins::Pin {
+                number: index,
+                session: seen.session.clone(),
+                name: seen.name.clone(),
+                path: seen.path.clone(),
+            });
+        }
         self.closed.seen(seen, now);
         self.closed
             .closed(&paths::state_dir(), tab, now, shot.as_ref());
@@ -891,6 +903,12 @@ impl Usage {
                 crate::mux::server::Opened::Front,
             )
             .map_err(|e| format!("Couldn't open it: {e:#}"))?;
+        ctx.give_pin_back(
+            tab,
+            closing.session.as_deref(),
+            &closing.name,
+            closing.path.as_deref(),
+        );
         // A sealed review stays one, so closing it again keeps its try.
         if let Some(sealed) = &closing.sealed
             && let Some(t) = ctx.tab_mut(tab)
@@ -1007,6 +1025,7 @@ impl Usage {
                 crate::mux::server::Opened::Front,
             )
             .map_err(|e| format!("Couldn't open it: {e:#}"))?;
+        ctx.give_pin_back(tab, Some(&row.id), "", None);
         ctx.send_later(
             TYPE_AFTER,
             Event::to::<Usage>(UsageEvent::Type { pane, text }),
@@ -1055,7 +1074,13 @@ impl Usage {
         let state = paths::state_dir();
         // Up to the newest of its closing and its session's last use, so a
         // conversation resumed elsewhere since it closed goes too.
-        let closed = self.closed.find(&state, key).map(|c| c.at);
+        let closing = self.closed.find(&state, key);
+        // Its number, if it was pinned, is free again.
+        match &closing {
+            Some(c) => ctx.drop_closed_pin(c.session.as_deref(), &c.name, c.path.as_deref()),
+            None => ctx.drop_closed_pin(Some(key), "", None),
+        }
+        let closed = closing.map(|c| c.at);
         let used = self
             .sessions
             .iter()
