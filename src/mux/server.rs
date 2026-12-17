@@ -1413,7 +1413,14 @@ impl Server {
                 // frames, taken in turn) would show over the picture they
                 // meant. A command's later chunks, with no cells between,
                 // draw nothing.
-                let plan = slot.pane.graphics_plan(&bytes);
+                let plan = match &slot.pane.graphics {
+                    Some(scanner) => scanner.plan(&bytes),
+                    None => vec![super::passthrough::Stretch {
+                        range: 0..bytes.len(),
+                        command: false,
+                        text: true,
+                    }],
+                };
                 let mut notices = Vec::new();
                 for stretch in plan.into_iter().filter(|s| !s.range.is_empty()) {
                     if stretch.command && self.undrawn.contains(&id) {

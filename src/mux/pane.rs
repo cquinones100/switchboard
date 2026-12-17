@@ -238,7 +238,7 @@ pub struct Pane {
     anchor_side: Side,
     /// Picking kitty's graphics commands out of the output, while the pane
     /// is allowed to send them on (`pass_graphics`).
-    graphics: Option<super::passthrough::Scanner>,
+    pub(super) graphics: Option<super::passthrough::Scanner>,
     /// The modifyOtherKeys level the program set, watched for in its output
     /// when it may ask for extended keys (`extkeys`).
     other_keys: Option<ModifyOtherKeys>,
@@ -539,19 +539,6 @@ impl Pane {
             (true, false) => self.graphics = Some(Default::default()),
             (false, true) => self.graphics = None,
             _ => {}
-        }
-    }
-
-    /// What `process` would be given, cut before each graphics command,
-    /// or whole when the pane passes none (`passthrough::Scanner::plan`).
-    pub fn graphics_plan(&self, bytes: &[u8]) -> Vec<super::passthrough::Stretch> {
-        match &self.graphics {
-            Some(scanner) => scanner.plan(bytes),
-            None => vec![super::passthrough::Stretch {
-                range: 0..bytes.len(),
-                command: false,
-                text: true,
-            }],
         }
     }
 
