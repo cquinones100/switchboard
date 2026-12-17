@@ -320,19 +320,37 @@ fn a_tab_moved_into_its_main_clone_by_hand_keeps_its_name_unless_named_by_you() 
         server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
         named["label"].as_str().unwrap()
     );
-    server.ok(&["set", "-t", &id, "-u", "@tab_name"]);
-    wait_tab(&server, "the main clone's name", |t| t["label"] == "app");
 
-    // From the main clone into a worktree pins nothing either.
+    // Back in the worktree it was kept from, the tab follows the worktree
+    // again: a brief visit to the main clone freezes nothing.
     client.type_text(&format!("cd {}\r", worktree.display()));
-    wait_tab(&server, "the worktree's name from the main clone", |t| {
-        t["label"] == named["label"]
+    wait_tab(&server, "the name given back", |t| {
+        t["options"]["@tab_name"].is_null() && t["label"] == named["label"]
+    });
+
+    // Focusing another pane of the tab, one in the main clone, pins nothing.
+    let pane = named["panes"][0]["id"].as_str().unwrap().to_string();
+    let split = server.ok(&["split", "-t", &pane, "-c", main.to_str().unwrap()]);
+    let split = split.trim().to_string();
+    wait_tab(&server, "the main clone's name from the split", |t| {
+        t["label"] == "app"
     });
     assert_eq!(server.ok(&["show", "-t", &id, "@tab_name"]).trim(), "");
+    server.ok(&["kill-pane", "-t", &split]);
+    wait_tab(&server, "the worktree's name after the split", |t| {
+        t["label"] == named["label"]
+    });
+
+    // Back in the main clone, its name is the main clone's once the kept
+    // name is taken away.
     client.type_text(&format!("cd {}\r", main.display()));
     wait_tab(&server, "the main clone's path again", |t| {
         t["path"] == main.to_string_lossy().as_ref()
     });
+    assert_eq!(
+        server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
+        named["label"].as_str().unwrap()
+    );
     server.ok(&["set", "-t", &id, "-u", "@tab_name"]);
     wait_tab(&server, "the main clone's name again", |t| {
         t["label"] == "app"

@@ -69,6 +69,8 @@ pub struct Shown {
     /// Whether that branch is its repository's default branch, as git's own
     /// files say it (`git::is_default_branch`).
     pub on_default: bool,
+    /// The pane it is named after (`label::naming_pane`).
+    pub pane: Option<crate::mux::PaneId>,
     /// Whether the directory it was named from was removed under its pane
     /// (a worktree cleaned up), its name kept from before.
     pub gone: bool,
@@ -110,7 +112,8 @@ impl Server {
                 (kind, *p == tab.active)
             })
             .collect();
-        let said = label::naming_pane(&kinds).and_then(|i| self.pane_dir_as_said(panes[i]));
+        let naming = label::naming_pane(&kinds).map(|i| panes[i]);
+        let said = naming.and_then(|pane| self.pane_dir_as_said(pane));
         // A directory that can't be read (the pane's program just ended)
         // leaves the tab as it was, and so does one removed under the pane
         // once the tab was named from it (a worktree queue-and-clean cleaned
@@ -132,7 +135,10 @@ impl Server {
             shown.gone = true;
             return;
         }
-        self.keep_worktree_name(tab_id, &dir);
+        self.give_back_kept_name(tab_id, &dir);
+        if let Some(pane) = naming {
+            self.keep_worktree_name(tab_id, pane, &dir);
+        }
         let (facts, asks) = self
             .part_mut::<TabNames>()
             .names
@@ -176,6 +182,7 @@ impl Server {
                 .filter(|p| p.worktree().is_some())
                 .and_then(|_| git::top_level(&dir)),
             path: Some(dir),
+            pane: naming,
             gone: false,
         };
         if self.part::<TabNames>().shown.get(&tab_id) != Some(&shown) {
@@ -207,11 +214,16 @@ impl Server {
     /// words, never a ticket), else its directory's name in its place. It is
     /// the tab's `@tab_name`, so it is saved with the layout, and `/wt`,
     /// `wt` and a rename replace it as they do any other.
-    fn keep_worktree_name(&mut self, tab_id: TabId, dir: &Path) {
+    /// Only the pane the tab was named after moving counts, so focusing
+    /// another pane of the tab, in the main clone, pins nothing.
+    fn keep_worktree_name(&mut self, tab_id: TabId, pane: crate::mux::PaneId, dir: &Path) {
         let Some(shown) = self.part::<TabNames>().shown.get(&tab_id) else {
             return;
         };
-        if shown.worktree.is_none() || shown.label.is_empty() || self.tab_own_name(tab_id).is_some()
+        let Some(worktree) = shown.worktree.clone() else {
+            return;
+        };
+        if shown.pane != Some(pane) || shown.label.is_empty() || self.tab_own_name(tab_id).is_some()
         {
             return;
         }
@@ -234,7 +246,32 @@ impl Server {
             self.tab_facts_without_pr_title(tab_id)
         };
         if let Some(tab) = self.tabs.get_mut(&tab_id) {
-            tab.opts.insert("@tab_name".into(), name);
+            tab.opts.insert("@tab_name".into(), name.clone());
+            self.part_mut::<TabNames>()
+                .kept
+                .insert(tab_id, (worktree, name));
+        }
+    }
+
+    /// Takes back the name `keep_worktree_name` gave a tab as it returns
+    /// into the worktree it was kept from, while the name is still the one
+    /// kept: a brief visit to the main clone leaves the tab following its
+    /// worktree's ticket and PR as before.
+    fn give_back_kept_name(&mut self, tab_id: TabId, dir: &Path) {
+        let Some((worktree, name)) = self.part::<TabNames>().kept.get(&tab_id).cloned() else {
+            return;
+        };
+        let in_a_worktree = git::locate(dir).is_some_and(|p| p.worktree().is_some());
+        if !in_a_worktree {
+            return;
+        }
+        self.part_mut::<TabNames>().kept.remove(&tab_id);
+        let back_where_it_was_kept = git::top_level(dir).as_deref() == Some(worktree.as_path());
+        let Some(tab) = self.tabs.get_mut(&tab_id) else {
+            return;
+        };
+        if back_where_it_was_kept && tab.opts.get("@tab_name") == Some(&name) {
+            tab.opts.remove("@tab_name");
         }
     }
 
@@ -270,6 +307,10 @@ impl Server {
         self.parts
             .get_mut::<TabNames>()
             .shown
+            .retain(|id, _| tabs.contains_key(id));
+        self.parts
+            .get_mut::<TabNames>()
+            .kept
             .retain(|id, _| tabs.contains_key(id));
         self.part_mut::<TabNames>().names.prune(Instant::now());
     }
