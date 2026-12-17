@@ -352,7 +352,11 @@ fn agent_of(chrome: &Path) -> Option<String> {
     });
     let printed = read.recv_timeout(Duration::from_secs(2));
     let _ = child.kill();
-    let _ = child.wait();
+    // Reaped off the view's way too, since even a killed probe may take
+    // its time to end.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     let printed = printed.ok()?;
     agent_for(&printed)
 }

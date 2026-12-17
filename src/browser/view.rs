@@ -27,7 +27,7 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -601,6 +601,7 @@ pub fn run() -> ExitCode {
         crate::views::pictures::id_for(std::process::id(), "browser-next"),
     ];
     let mut shown = 0;
+    let mut acked_at = Instant::now();
     let draw_all = |v: &Viewer, id: u32| {
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[2J");
@@ -644,9 +645,13 @@ pub fn run() -> ExitCode {
                 // Acked a moment later, to pace Chrome's frames; the
                 // workspace draws these cells before it passes on the next
                 // frame's image, which goes to the image they no longer show.
+                // Each ack comes FRAME_GAP after the one before, however
+                // close together Chrome's frames came.
+                let due = (Instant::now() + FRAME_GAP).max(acked_at + FRAME_GAP);
+                acked_at = due;
                 let later = asks.clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(FRAME_GAP);
+                    std::thread::sleep(due.saturating_duration_since(Instant::now()));
                     let _ = later.send(Ask::Ack(frame));
                 });
                 if first { Act::Redraw } else { Act::Same }

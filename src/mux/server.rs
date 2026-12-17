@@ -1421,39 +1421,38 @@ impl Server {
                         text: true,
                     }],
                 };
-                let mut notices = Vec::new();
+                let tab = slot.tab;
+                // Each stretch's commands pass as it is read, so an image
+                // reaches the terminal before the cells drawn after it.
                 for stretch in plan.into_iter().filter(|s| !s.range.is_empty()) {
                     if stretch.command && self.undrawn.contains(&id) {
+                        self.dirty_tab(tab);
                         self.draw_dirty();
                     }
                     let Some(slot) = self.panes.get_mut(&id) else {
                         return;
                     };
-                    notices.extend(slot.pane.process(&bytes[stretch.range]));
+                    let notices = slot.pane.process(&bytes[stretch.range]);
                     if allowed && stretch.text {
                         self.undrawn.insert(id);
                     }
+                    let mut graphics = Vec::new();
+                    for notice in notices {
+                        match notice {
+                            TermNotice::Clipboard(text) => self.pane_to_clipboard(id, &text),
+                            TermNotice::Graphics(command) => graphics.push(command),
+                            TermNotice::Title(_) | TermNotice::Bell => {}
+                        }
+                    }
+                    self.with(|s: &mut super::sixel::Sixel, ctx| {
+                        s.take_graphics(ctx, id, tab, graphics)
+                    });
                 }
-                let Some(slot) = self.panes.get(&id) else {
-                    return;
-                };
-                let tab = slot.tab;
                 self.part_mut::<Sidebar>().output(id);
                 self.part_mut::<crate::history::Histories>().touched(id);
                 if !allowed {
                     self.part_mut::<super::sixel::Sixel>().forget_images(id);
                 }
-                let mut graphics = Vec::new();
-                for notice in notices {
-                    match notice {
-                        TermNotice::Clipboard(text) => self.pane_to_clipboard(id, &text),
-                        TermNotice::Graphics(command) => graphics.push(command),
-                        TermNotice::Title(_) | TermNotice::Bell => {}
-                    }
-                }
-                self.with(|s: &mut super::sixel::Sixel, ctx| {
-                    s.take_graphics(ctx, id, tab, graphics)
-                });
                 self.dirty_tab(tab);
                 #[cfg(feature = "coordinator")]
                 if self.part::<crate::coordinator::Coordinator>().is(id) {
