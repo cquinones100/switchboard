@@ -351,23 +351,27 @@ fn agent_of(chrome: &Path) -> Option<String> {
     let mut out = child.stdout.take()?;
     let (send, read) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        // Its first line is all it prints, sent once it ends, so a helper
-        // keeping the output open after it doesn't lose it; 4096 bytes at
-        // most are read.
-        let mut line = String::new();
+        // Each line sent as it ends, the first holding a version settling
+        // it, so a helper keeping the output open after it doesn't lose it;
+        // 4096 bytes at most are read.
         let mut reader = std::io::BufReader::new(std::io::Read::take(&mut out, 4096));
-        let _ = std::io::BufRead::read_line(&mut reader, &mut line);
-        let _ = send.send(line);
+        let mut line = String::new();
+        while matches!(std::io::BufRead::read_line(&mut reader, &mut line), Ok(1..)) {
+            if let Some(agent) = agent_for(&line) {
+                let _ = send.send(agent);
+                return;
+            }
+            line.clear();
+        }
     });
-    let printed = read.recv_timeout(Duration::from_secs(2));
+    let agent = read.recv_timeout(Duration::from_secs(2));
     let _ = child.kill();
     // Reaped off the view's way too, since even a killed probe may take
     // its time to end.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-    let printed = printed.ok()?;
-    agent_for(&printed)
+    agent.ok()
 }
 
 /// The reduced user agent Chrome sends, for what `--version` printed.
@@ -427,20 +431,8 @@ pub async fn drive(
         Some(Waiting::Targets),
     )
     .await;
-    // The frames' acks, each sent FRAME_GAP after the one before was, so
-    // acks that waited together still reach Chrome spaced.
-    let mut acks: std::collections::VecDeque<i64> = Default::default();
-    let mut acked = Instant::now()
-        .checked_sub(FRAME_GAP)
-        .unwrap_or_else(Instant::now);
     loop {
         tokio::select! {
-            () = tokio::time::sleep_until((acked + FRAME_GAP).into()), if !acks.is_empty() => {
-                if let Some(id) = acks.pop_front() {
-                    conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await;
-                    acked = Instant::now();
-                }
-            }
             msg = read.next() => {
                 let Some(Ok(msg)) = msg else {
                     tell(Update::Gone);
@@ -536,7 +528,7 @@ pub async fn drive(
                         let data = params["data"].as_str().unwrap_or("");
                         match base64::engine::general_purpose::STANDARD.decode(data) {
                             Ok(png) => tell(Update::Frame(png, id)),
-                            Err(_) => acks.push_back(id),
+                            Err(_) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                         }
                     }
                     "Page.frameNavigated" => {
@@ -664,7 +656,7 @@ pub async fn drive(
                             "modifiers": k.modifiers,
                         })).await;
                     }
-                    Ask::Ack(id) => acks.push_back(id),
+                    Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
                     Ask::Close => {
                         conn.call("Browser.close", json!({}), false, None).await;
                         return;

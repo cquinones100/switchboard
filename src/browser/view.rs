@@ -629,15 +629,15 @@ pub fn run() -> ExitCode {
                 Err(_) => break,
             },
         };
-        let got = match got {
-            Some(In::Page(Update::Frame(png, frame))) => {
-                if let Some((_, older)) = waiting.replace((png, frame)) {
-                    send(&asks, Ask::Ack(older));
-                }
-                None
+        // The frames already come take their turn together, the newest
+        // kept, so a frame newer than the one written never waits behind it.
+        let mut got = got;
+        while let Some(In::Page(Update::Frame(png, frame))) = got {
+            if let Some((_, older)) = waiting.replace((png, frame)) {
+                send(&asks, Ask::Ack(older));
             }
-            other => other,
-        };
+            got = rx.try_recv().ok();
+        }
         if Instant::now() >= due
             && let Some((png, frame)) = waiting.take()
         {
