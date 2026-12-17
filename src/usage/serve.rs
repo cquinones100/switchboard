@@ -624,14 +624,31 @@ impl Usage {
             .collect()
     }
 
-    /// A closed pinned tab is let go once it is open again pinned (a tab a
-    /// restart restored after a logout closed it) or its closing is no
-    /// longer in the log (past the 200 kept, or removed from the Reopen
-    /// view), so its number never stays kept with no way back to it.
+    /// A closed pinned tab whose conversation is resumed in a tab some
+    /// other way than the Reopen view (M-o, `claude --resume`) is given its
+    /// number back there, as reopening it would; one open again pinned (a
+    /// tab a restart restored after a logout closed it) or whose closing is
+    /// no longer in the log (past the 200 kept, or removed from the Reopen
+    /// view) is let go, so its number never stays kept with no way back.
     fn settle_pins(&mut self, ctx: &mut dyn Ctx) {
-        let pins = ctx.closed_pin_list();
+        let mut pins = ctx.closed_pin_list();
         if pins.is_empty() {
             return;
+        }
+        let resumed: Vec<(TabId, String)> = Self::tab_list(ctx)
+            .into_iter()
+            .filter_map(|(tab, _)| {
+                let session = self.tab_claude_session(ctx, tab)?.session_id.clone();
+                pins.iter()
+                    .any(|p| p.session.as_deref() == Some(session.as_str()))
+                    .then_some((tab, session))
+            })
+            .collect();
+        for (tab, session) in &resumed {
+            ctx.give_pin_back(*tab, None, Some(session), "", None);
+        }
+        if !resumed.is_empty() {
+            pins = ctx.closed_pin_list();
         }
         // A tab a restart restored holds its own number, so another pinned
         // tab of the same name and directory never counts as it.
