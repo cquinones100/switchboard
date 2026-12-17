@@ -331,19 +331,38 @@ where
 
 /// The user agent a Chrome with a window sends, from the version
 /// `chrome --version` prints (`Google Chrome 159.0.8154.108`).
+/// Waits two seconds at most, so a Chrome that doesn't answer starts with
+/// its own user agent rather than holding the view.
 fn agent_of(chrome: &Path) -> Option<String> {
-    let out = Command::new(chrome)
+    let mut child = Command::new(chrome)
         .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .spawn()
         .ok()?;
-    agent_for(&String::from_utf8_lossy(&out.stdout))
+    let until = Instant::now() + Duration::from_secs(2);
+    while child.try_wait().ok()?.is_none() {
+        if Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut printed = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut printed).ok()?;
+    agent_for(&printed)
 }
 
 /// The reduced user agent Chrome sends, for what `--version` printed.
 pub fn agent_for(version: &str) -> Option<String> {
-    let major = version.split_whitespace().last()?.split('.').next()?;
-    major.parse::<u32>().ok()?;
+    // The first word shaped as a version (Chromium may add words after it).
+    let major = version
+        .split_whitespace()
+        .find(|w| w.contains('.') && w.split('.').all(|p| p.parse::<u32>().is_ok()))?
+        .split('.')
+        .next()?;
     Some(format!(
         "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36",
         crate::platform::chrome_agent_system()
@@ -649,6 +668,11 @@ mod tests {
         let agent = agent_for("Google Chrome 159.0.8154.108 \n").unwrap();
         assert!(agent.contains("Chrome/159.0.0.0 Safari/537.36"), "{agent}");
         assert!(!agent.contains("Headless"));
+        assert!(
+            agent_for("Chromium 143.0.7499.109 built on Debian GNU/Linux 12 (bookworm)\n")
+                .unwrap()
+                .contains("Chrome/143.0.0.0")
+        );
         assert_eq!(agent_for("Chromium\n"), None);
         assert_eq!(agent_for(""), None);
     }

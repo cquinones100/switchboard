@@ -529,6 +529,10 @@ fn wait_for_graphics() -> bool {
     }
 }
 
+/// The least time between two frames, longer than the workspace takes to
+/// draw a pane's output.
+const FRAME_GAP: Duration = Duration::from_millis(50);
+
 /// What the view says once Chrome's connection has closed.
 const LOST: &str =
     "Chrome stopped answering: M-Esc closes the view, and opening the page again starts it afresh";
@@ -634,7 +638,14 @@ pub fn run() -> ExitCode {
                 drop(out);
                 let first = !viewer.drawn;
                 viewer.drawn = true;
-                send(&asks, Ask::Ack(frame));
+                // Acked a moment later, so Chrome's next frame comes after the
+                // workspace has drawn this one's cells: two frames reaching it
+                // together would replace the image still on screen.
+                let later = asks.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(FRAME_GAP);
+                    let _ = later.send(Ask::Ack(frame));
+                });
                 if first { Act::Redraw } else { Act::Same }
             }
             In::Page(Update::Title(t)) => {
