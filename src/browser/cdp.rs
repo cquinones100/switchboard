@@ -351,11 +351,13 @@ fn agent_of(chrome: &Path) -> Option<String> {
     let mut out = child.stdout.take()?;
     let (send, read) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut printed = String::new();
-        // A line is all it prints; a helper that goes on is read no further.
-        let _ =
-            std::io::Read::read_to_string(&mut std::io::Read::take(&mut out, 4096), &mut printed);
-        let _ = send.send(printed);
+        // Its first line is all it prints, sent once it ends, so a helper
+        // keeping the output open after it doesn't lose it; 4096 bytes at
+        // most are read.
+        let mut line = String::new();
+        let mut reader = std::io::BufReader::new(std::io::Read::take(&mut out, 4096));
+        let _ = std::io::BufRead::read_line(&mut reader, &mut line);
+        let _ = send.send(line);
     });
     let printed = read.recv_timeout(Duration::from_secs(2));
     let _ = child.kill();
@@ -534,7 +536,7 @@ pub async fn drive(
                         let data = params["data"].as_str().unwrap_or("");
                         match base64::engine::general_purpose::STANDARD.decode(data) {
                             Ok(png) => tell(Update::Frame(png, id)),
-                            Err(_) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
+                            Err(_) => acks.push_back(id),
                         }
                     }
                     "Page.frameNavigated" => {

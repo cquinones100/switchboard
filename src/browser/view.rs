@@ -27,7 +27,7 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -608,7 +608,62 @@ pub fn run() -> ExitCode {
     let send = |asks: &UnboundedSender<Ask>, ask: Ask| {
         let _ = asks.send(ask);
     };
-    while let Ok(got) = rx.recv() {
+    // A frame waiting for its turn: frames are written FRAME_GAP apart, so
+    // the workspace has drawn one's cells before the next replaces the
+    // image they no longer show, and a newer frame takes a waiting one's
+    // place.
+    let mut waiting: Option<(Vec<u8>, i64)> = None;
+    let mut written = Instant::now()
+        .checked_sub(cdp::FRAME_GAP)
+        .unwrap_or_else(Instant::now);
+    loop {
+        let due = written + cdp::FRAME_GAP;
+        let got = match &waiting {
+            Some(_) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(got) => Some(got),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+            None => match rx.recv() {
+                Ok(got) => Some(got),
+                Err(_) => break,
+            },
+        };
+        let got = match got {
+            Some(In::Page(Update::Frame(png, frame))) => {
+                if let Some((_, older)) = waiting.replace((png, frame)) {
+                    send(&asks, Ask::Ack(older));
+                }
+                None
+            }
+            other => other,
+        };
+        if Instant::now() >= due
+            && let Some((png, frame)) = waiting.take()
+        {
+            let next = 1 - shown;
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(&graphics::png_placed(
+                ids[next],
+                viewer.page_cols(),
+                viewer.page_rows(),
+                &png,
+            ));
+            // The cells switched in one synchronized update, written at
+            // once, so the workspace draws them together.
+            let switch = format!("\x1b[?2026h{}\x1b[?2026l", viewer.body(ids[next]));
+            let _ = out.write_all(switch.as_bytes());
+            let _ = out.flush();
+            shown = next;
+            written = Instant::now();
+            send(&asks, Ask::Ack(frame));
+            if !viewer.drawn {
+                viewer.drawn = true;
+                let _ = out.write_all(viewer.header().as_bytes());
+                let _ = out.flush();
+            }
+        }
+        let Some(got) = got else { continue };
         let act = match got {
             In::Term(Event::Key(k)) => viewer.key(k),
             In::Term(Event::Mouse(m)) => viewer.mouse(m),
@@ -619,35 +674,7 @@ pub fn run() -> ExitCode {
                 Act::Ask(ask)
             }
             In::Term(_) => Act::Same,
-            In::Page(Update::Frame(png, frame)) => {
-                let next = 1 - shown;
-                let mut out = io::stdout().lock();
-                let _ = out.write_all(&graphics::png_placed(
-                    ids[next],
-                    viewer.page_cols(),
-                    viewer.page_rows(),
-                    &png,
-                ));
-                // The cells switched in one synchronized update, written at
-                // once, so the workspace draws them together.
-                let switch = format!("\x1b[?2026h{}\x1b[?2026l", viewer.body(ids[next]));
-                let _ = out.write_all(switch.as_bytes());
-                let _ = out.flush();
-                shown = next;
-                drop(out);
-                let first = !viewer.drawn;
-                viewer.drawn = true;
-                // Acked a moment later, so Chrome's next frame comes after the
-                // workspace has drawn this one's cells: two frames reaching it
-                // together would replace the image still on screen. The
-                // page's loop spaces the acks it sends besides (cdp::drive).
-                let later = asks.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(cdp::FRAME_GAP);
-                    let _ = later.send(Ask::Ack(frame));
-                });
-                if first { Act::Redraw } else { Act::Same }
-            }
+            In::Page(Update::Frame(..)) => Act::Same,
             In::Page(Update::Title(t)) => {
                 viewer.title = t;
                 Act::Redraw
