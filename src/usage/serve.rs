@@ -965,6 +965,11 @@ impl Usage {
             &closing.name,
             closing.path.as_deref(),
         );
+        // A pinned shell tab's own row goes once it is reopened, so it
+        // never comes back as its directory's once the tab closes again.
+        if key.starts_with("closed:") {
+            self.closed.remove(&state, key, closing.at);
+        }
         // A sealed review stays one, so closing it again keeps its try.
         if let Some(sealed) = &closing.sealed
             && let Some(t) = ctx.tab_mut(tab)
