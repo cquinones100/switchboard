@@ -632,11 +632,10 @@ pub fn run() -> ExitCode {
                     viewer.page_rows(),
                     &png,
                 ));
-                // The cells switched in one synchronized update, so the
-                // workspace never draws rows of both images.
-                let _ = out.write_all(b"\x1b[?2026h");
-                let _ = out.write_all(viewer.body(ids[next]).as_bytes());
-                let _ = out.write_all(b"\x1b[?2026l");
+                // The cells switched in one synchronized update, written at
+                // once, so the workspace draws them together.
+                let switch = format!("\x1b[?2026h{}\x1b[?2026l", viewer.body(ids[next]));
+                let _ = out.write_all(switch.as_bytes());
                 let _ = out.flush();
                 shown = next;
                 drop(out);

@@ -91,7 +91,83 @@ pub struct Scanner {
     too_long: bool,
 }
 
+/// A stretch of a read, cut where a graphics command begins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    pub range: std::ops::Range<usize>,
+    /// It begins with a graphics command (or one begun in an earlier read).
+    pub command: bool,
+    /// Something in it besides graphics commands, which may change cells.
+    pub text: bool,
+}
+
 impl Scanner {
+    /// `bytes` cut before each graphics command that begins in it, as
+    /// `feed` will read them, so what comes before a command can be
+    /// drawn before the command reaches the terminal.
+    pub fn plan(&self, bytes: &[u8]) -> Vec<Stretch> {
+        let mut state = self.state;
+        let begun = matches!(state, State::Body | State::BodyEsc);
+        let mut out = vec![Stretch {
+            range: 0..0,
+            command: begun,
+            text: false,
+        }];
+        // Where the ESC that may start a command was: a read that begins
+        // part way into `ESC _ G` has it in the read before, so 0.
+        let mut esc_at = 0;
+        for (i, &b) in bytes.iter().enumerate() {
+            let text = match state {
+                State::Ground => b != ESC,
+                State::Esc => b != b'_' && b != ESC,
+                State::Apc => b != b'G',
+                State::Body | State::BodyEsc => false,
+            };
+            if text {
+                out.last_mut().expect("one at least").text = true;
+            }
+            state = match (state, b) {
+                (State::Ground, ESC) | (State::Esc, ESC) => {
+                    esc_at = i;
+                    State::Esc
+                }
+                (State::Ground, _) => State::Ground,
+                (State::Esc, b'_') => State::Apc,
+                (State::Esc, _) => State::Ground,
+                (State::Apc, b'G') => {
+                    let last = out.last_mut().expect("one at least");
+                    if esc_at > last.range.start {
+                        last.range.end = esc_at;
+                        out.push(Stretch {
+                            range: esc_at..esc_at,
+                            command: true,
+                            text: false,
+                        });
+                    } else {
+                        last.command = true;
+                    }
+                    State::Body
+                }
+                (State::Apc, ESC) => {
+                    esc_at = i;
+                    State::Esc
+                }
+                (State::Apc, _) => State::Ground,
+                (State::Body, ESC) => State::BodyEsc,
+                (State::Body, 0x18 | 0x1a) => State::Ground,
+                (State::Body, _) => State::Body,
+                (State::BodyEsc, b'\\') => State::Ground,
+                (State::BodyEsc, ESC) => {
+                    esc_at = i;
+                    State::Esc
+                }
+                (State::BodyEsc, _) => State::Ground,
+            };
+        }
+        out.last_mut().expect("one at least").range.end = bytes.len();
+        out
+    }
+
     /// The commands that ended in `bytes`, each whole, `ESC _ G` to `ESC \`.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut found = Vec::new();
@@ -164,11 +240,6 @@ impl Scanner {
     }
 }
 
-/// Whether output holds the start of one of kitty's graphics commands.
-pub(super) fn holds_graphics(bytes: &[u8]) -> bool {
-    bytes.windows(3).any(|w| w == [ESC, b'_', b'G'])
-}
-
 impl Server {
     /// Sends graphics commands from a pane in `tab` to every client showing
     /// its session that takes them (all but those the server draws the
@@ -230,6 +301,15 @@ mod tests {
         assert_eq!(s.feed(out), vec![b"\x1b_Ga=T,q=2;QUFB\x1b\\".to_vec()]);
         // Split anywhere, even between ESC and its backslash.
         let whole = b"a\x1b_Gi=1;AA\x1b\\b\x1b_Gi=2;BB\x1b\\";
+        let plan = Scanner::default().plan(whole);
+        let cut: Vec<(usize, bool, bool)> = plan
+            .iter()
+            .map(|s| (s.range.start, s.command, s.text))
+            .collect();
+        assert_eq!(
+            cut,
+            vec![(0, false, true), (1, true, true), (13, true, false)]
+        );
         for at in 0..whole.len() {
             let mut s = Scanner::default();
             let mut found = s.feed(&whole[..at]);

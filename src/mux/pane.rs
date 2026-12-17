@@ -542,6 +542,19 @@ impl Pane {
         }
     }
 
+    /// What `process` would be given, cut before each graphics command,
+    /// or whole when the pane passes none (`passthrough::Scanner::plan`).
+    pub fn graphics_plan(&self, bytes: &[u8]) -> Vec<super::passthrough::Stretch> {
+        match &self.graphics {
+            Some(scanner) => scanner.plan(bytes),
+            None => vec![super::passthrough::Stretch {
+                range: 0..bytes.len(),
+                command: false,
+                text: true,
+            }],
+        }
+    }
+
     /// Feeds what the program wrote to the emulator, writing its answers to
     /// the program's queries back to the PTY; gives what the server should
     /// know of (a title, the bell, the clipboard, graphics commands).

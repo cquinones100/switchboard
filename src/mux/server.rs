@@ -10,7 +10,7 @@
 //! current tab. Tabs are sized to the session's most recently active client,
 //! as tmux's `window-size latest` did.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -543,6 +543,8 @@ pub struct Server {
     /// What the terminal attached last says of itself: its cell's size
     /// (src/mux/terminal.rs).
     pub terminal: super::terminal::Terminal,
+    /// The panes passing graphics whose cells changed since the last draw.
+    undrawn: HashSet<PaneId>,
 }
 
 /// Reads the settings again when their files change (or go), so
@@ -1265,6 +1267,7 @@ impl Server {
             quit: false,
             terminal: Default::default(),
             parts: super::part::registry(),
+            undrawn: HashSet::new(),
         }
     }
 
@@ -1401,24 +1404,32 @@ impl Server {
                     return;
                 };
                 let allowed = super::passthrough::graphics_allowed(&slot.opts);
+                slot.pane.pass_graphics(allowed);
                 // Graphics commands reach the terminal at once and cells at
-                // the next draw, so what earlier output changed is drawn
-                // first: an image replaced while cells still pointing at it
-                // are undrawn (the browser view's two frames, taken in turn)
-                // would show over the picture those cells meant.
-                let draws_first = allowed && super::passthrough::holds_graphics(&bytes);
-                if draws_first && self.clients.values().any(|c| c.dirty) {
-                    self.draw_dirty();
+                // the next draw, so the output is read a stretch at a time,
+                // cut before each command, and cells it changed are drawn
+                // before a command passes: an image replaced while cells
+                // still pointing at it are undrawn (the browser view's two
+                // frames, taken in turn) would show over the picture they
+                // meant. A command's later chunks, with no cells between,
+                // draw nothing.
+                let plan = slot.pane.graphics_plan(&bytes);
+                let mut notices = Vec::new();
+                for stretch in plan.into_iter().filter(|s| !s.range.is_empty()) {
+                    if stretch.command && self.undrawn.contains(&id) {
+                        self.draw_dirty();
+                    }
+                    let Some(slot) = self.panes.get_mut(&id) else {
+                        return;
+                    };
+                    notices.extend(slot.pane.process(&bytes[stretch.range]));
+                    if allowed && stretch.text {
+                        self.undrawn.insert(id);
+                    }
                 }
-                let Some(slot) = self
-                    .panes
-                    .get_mut(&id)
-                    .filter(|s| s.pane.generation() == generation)
-                else {
+                let Some(slot) = self.panes.get(&id) else {
                     return;
                 };
-                slot.pane.pass_graphics(allowed);
-                let notices = slot.pane.process(&bytes);
                 let tab = slot.tab;
                 self.part_mut::<Sidebar>().output(id);
                 self.part_mut::<crate::history::Histories>().touched(id);
@@ -4570,6 +4581,9 @@ impl Server {
             .filter(|c| c.dirty)
             .map(|c| c.id)
             .collect();
+        if !ids.is_empty() {
+            self.undrawn.clear();
+        }
         for id in ids {
             self.draw(id);
         }
