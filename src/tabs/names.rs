@@ -604,9 +604,7 @@ impl Names {
                 if let Some(title) = &found.title {
                     entry["title"] = json!(title);
                 }
-                if found.yours {
-                    entry["yours"] = json!(true);
-                }
+                entry["yours"] = json!(found.yours);
                 Some(entry)
             })
             .collect();
@@ -644,15 +642,20 @@ impl Names {
             ) else {
                 continue;
             };
-            // One kept without the repository it is in or its title, by a
-            // build before that kept them, shows at once and is asked about
-            // again now.
+            // One kept without the repository it is in, its title or whether
+            // it is yours, by a build before that kept them, shows at once
+            // and is asked about again now.
             let at = entry
                 .get("in")
                 .and_then(Value::as_str)
                 .and_then(github::parse_name_with_owner);
             let titled = entry.get("title").and_then(Value::as_str).is_some();
-            let next = if at.is_some() && titled { next } else { now };
+            let yours = entry.get("yours").and_then(Value::as_bool);
+            let next = if at.is_some() && titled && yours.is_some() {
+                next
+            } else {
+                now
+            };
             self.prs
                 .entry((PathBuf::from(repo), branch.to_string()))
                 .or_insert(Known {
@@ -663,7 +666,7 @@ impl Names {
                             .get("title")
                             .and_then(Value::as_str)
                             .map(str::to_string),
-                        yours: entry.get("yours").and_then(Value::as_bool) == Some(true),
+                        yours: yours == Some(true),
                     }),
                     next,
                     asked: None,
