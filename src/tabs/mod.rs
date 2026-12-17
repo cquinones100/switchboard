@@ -81,4 +81,9 @@ pub struct TabNames {
     /// the tab in front of someone, by the tab and the PR's key: each is
     /// taken off the tab's list at the lookups' next answer.
     pub finished_seen: std::collections::HashSet<(TabId, String)>,
+    /// For each pane a tab was last named after in a linked worktree, that
+    /// worktree's main clone and the name the tab would keep arriving there
+    /// (`Server::keep_worktree_name`), kept per pane so focusing another
+    /// pane of the tab in between changes nothing.
+    pub in_worktree: HashMap<crate::mux::PaneId, (std::path::PathBuf, String)>,
 }

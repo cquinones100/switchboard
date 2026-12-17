@@ -892,14 +892,14 @@ struct Node {
     is_cross_repository: Option<bool>,
     head_repository_owner: Option<Login>,
     #[serde(default)]
-    viewer_did_author: Option<bool>,
+    viewer_did_author: bool,
 }
 
 impl Node {
     // Its PR, `yours` when GitHub said the viewer wrote it, not from a fork.
     fn pr(&self) -> PullRequest {
         PullRequest {
-            yours: self.viewer_did_author == Some(true) && self.is_cross_repository == Some(false),
+            yours: self.viewer_did_author && self.is_cross_repository == Some(false),
             ..self.pr.clone()
         }
     }
@@ -1643,7 +1643,7 @@ mod tests {
                 yours: false,
             },
             is_cross_repository: Some(!owner.eq_ignore_ascii_case("acme")),
-            viewer_did_author: None,
+            viewer_did_author: false,
             head_repository_owner: Some(Login {
                 login: owner.into(),
             }),
