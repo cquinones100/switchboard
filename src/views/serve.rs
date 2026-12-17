@@ -1521,7 +1521,7 @@ impl Views {
 
     /// A tab's Claude pane and its session's transcript, as the hooks or
     /// the sidebar's last read named it, the tab's active pane first.
-    fn transcript_in(ctx: &dyn Ctx, tab: TabId) -> Option<(PaneId, PathBuf)> {
+    pub(crate) fn transcript_in(ctx: &dyn Ctx, tab: TabId) -> Option<(PaneId, PathBuf)> {
         let active = ctx.tab(tab).map(|t| t.active);
         ctx.tab_panes(tab)
             .into_iter()

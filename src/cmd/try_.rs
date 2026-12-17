@@ -30,7 +30,8 @@
 //!   `~/.claude.json`, `~/.claude/settings.json` and `settings.local.json`,
 //!   `~/.config/switchboard` and the clone your CLAUDE.md's rules come from,
 //!   through any link, so nothing the try does writes to yours.
-//! - fresh: `~/.local/state` (the server's and the rest, its Neovim plugin
+//! - fresh: `~/.local/state` (the server's and the rest, the browser view's
+//!   Chrome profile `browser/` among them, signed in to nothing, its Neovim plugin
 //!   in `nvim-data` among them; the loader for it goes in the linked
 //!   `~/.local/share/nvim`, which only names the plugin to source), `~/.cache`,
 //!   Claude's sessions and transcripts, `~/Notes`.

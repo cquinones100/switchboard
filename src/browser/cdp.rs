@@ -1,0 +1,614 @@
+//! Chrome for the browser view, headless in the view's own profile, and
+//! the few DevTools protocol calls the view makes over its WebSocket: a
+//! client of its own rather than a crate's, since the view needs only the
+//! screencast and its acks, navigating, the history, and the mouse and
+//! keys, and the workspace already speaks WebSocket (tokio-tungstenite).
+//!
+//! `launch` starts Chrome with `--remote-debugging-port=0`, which has it
+//! pick a free port and write it into the profile's `DevToolsActivePort`,
+//! read back here, so no port is fixed or guessed. `drive` runs on a task
+//! of its own: it attaches to the page (`Target.attachToTarget`, flat), sizes
+//! it to the pane in pixels, starts the screencast and opens the address,
+//! then hands the view each frame Chrome sends (`Update::Frame`), which
+//! comes only when the page changes, and the page's title and address as
+//! they change, and passes on what the view asks (`Ask`). A frame is acked
+//! only once the view has drawn it, so Chrome never sends faster than the
+//! terminal takes them.
+//!
+//! Chrome starts with the image views' switches (`--use-mock-keychain`,
+//! `--password-store=basic`), the visible window `sign_in` opens on the same
+//! profile too, so the cookies a sign-in keeps read back headless, and no
+//! keychain is asked for. Chrome lets one Chrome at a time use a profile:
+//! one started while another has it (the sign-in window still open) hands
+//! its address to that one and ends, which `launch` says.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio_tungstenite::tungstenite::Message;
+
+/// What Chrome is started with, headless or not: the image views' own
+/// (`views::image::render`), keeping the profile from the keychain.
+const SWITCHES: [&str; 6] = [
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--mute-audio",
+    "--use-mock-keychain",
+    "--password-store=basic",
+];
+
+/// How long Chrome may take to say where its DevTools listen.
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What the view says when Chrome ended as it started.
+pub const PROFILE_BUSY: &str = "Chrome ended as it started: the browser view's profile is open in another Chrome (the sign-in one?). Quit that Chrome (⌘Q, not only its window) and open the page again";
+
+/// What the view says with no Chrome to run.
+pub const NEEDS_CHROME: &str =
+    "The browser view needs Google Chrome or Chromium, and neither is installed";
+
+/// The view's Chrome as started: the process, which leads a group of its
+/// own, and the WebSocket its DevTools listen on.
+pub struct Launched {
+    pub child: Child,
+    pub ws: String,
+}
+
+/// Chrome on this computer, found as the image views find it.
+pub fn find_chrome() -> Option<PathBuf> {
+    crate::views::image::render::find_chrome()
+}
+
+/// The profile's folder made, readable only by you.
+fn make_profile(profile: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(profile)
+        .map_err(|e| format!("Couldn't make {}: {e}", profile.display()))?;
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700));
+    Ok(())
+}
+
+/// The DevTools WebSocket `DevToolsActivePort` names: its port on the first
+/// line, the browser's path on the second.
+pub fn ws_of(active_port: &str) -> Option<String> {
+    let mut lines = active_port.lines();
+    let port: u16 = lines.next()?.trim().parse().ok()?;
+    let path = lines.next()?.trim();
+    path.starts_with('/')
+        .then(|| format!("ws://127.0.0.1:{port}{path}"))
+}
+
+/// Starts Chrome headless on the view's profile, its window `css` CSS
+/// pixels, and waits for its DevTools to listen.
+pub fn launch(chrome: &Path, profile: &Path, css: (u32, u32)) -> Result<Launched, String> {
+    use std::os::unix::process::CommandExt;
+    make_profile(profile)?;
+    let active = profile.join("DevToolsActivePort");
+    let _ = std::fs::remove_file(&active);
+    let mut child = Command::new(chrome)
+        .args(SWITCHES)
+        .args([
+            "--headless",
+            "--hide-scrollbars",
+            "--remote-debugging-port=0",
+        ])
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(format!("--window-size={},{}", css.0.max(1), css.1.max(1)))
+        .arg("about:blank")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("Couldn't start Chrome ({}): {e}", chrome.display()))?;
+    crate::views::image::render::track(child.id() as i32);
+    let started = Instant::now();
+    loop {
+        if let Some(ws) = std::fs::read_to_string(&active)
+            .ok()
+            .as_deref()
+            .and_then(ws_of)
+        {
+            return Ok(Launched { child, ws });
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            crate::views::image::render::untrack(child.id() as i32);
+            return Err(PROFILE_BUSY.into());
+        }
+        if started.elapsed() > START_TIMEOUT {
+            stop(&mut child);
+            return Err("Chrome didn't start its DevTools in time".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Ends the view's Chrome and what it started, and waits for it.
+pub fn stop(child: &mut Child) {
+    let pid = child.id() as i32;
+    // SAFETY: a signal to the group the view's Chrome leads.
+    unsafe {
+        libc::kill(-pid, libc::SIGTERM);
+    }
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        if let Ok(Some(_)) = child.try_wait() {
+            crate::views::image::render::untrack(pid);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // SAFETY: as above.
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+    let _ = child.wait();
+    crate::views::image::render::untrack(pid);
+}
+
+/// Counts a request to an address the view opens, in the request audit,
+/// but for one to this computer.
+pub fn count(url: &str) {
+    if let Ok(u) = url::Url::parse(url)
+        && let Some(host) = u.host_str()
+        && !matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+    {
+        crate::requests::count(host, "HTTPS", super::SOURCE);
+    }
+}
+
+/// Opens the view's profile in a visible Chrome window at `url`, for you to
+/// sign in, left running on its own.
+pub fn sign_in(chrome: &Path, profile: &Path, url: &str) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    make_profile(profile)?;
+    // A view's Chrome just closed may still hold the profile a moment.
+    let lock = profile.join("SingletonLock");
+    let until = Instant::now() + Duration::from_secs(5);
+    while std::fs::symlink_metadata(&lock).is_ok() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut child = Command::new(chrome)
+        .args(SWITCHES)
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg("--new-window")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("Couldn't start Chrome ({}): {e}", chrome.display()))?;
+    count(url);
+    // Reaped once you quit it, so it leaves no zombie behind.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// The page's size: CSS pixels, device pixels to one, and the most device
+/// pixels a frame is sent at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub css: (u32, u32),
+    pub scale: f64,
+    pub device: (u32, u32),
+}
+
+/// A key as Chrome's `Input.dispatchKeyEvent` takes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyPress {
+    pub key: String,
+    pub code: String,
+    pub text: Option<String>,
+    pub vk: u32,
+    /// Alt 1, Ctrl 2, Meta 4, Shift 8.
+    pub modifiers: u32,
+}
+
+/// What the view asks of the page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Navigate(String),
+    Back,
+    Reload,
+    Resize(Size),
+    /// A mouse event in CSS pixels: `mousePressed`, `mouseReleased` or
+    /// `mouseMoved`, its button (`left`, `right`, `none`) and modifiers.
+    Mouse {
+        kind: &'static str,
+        x: f64,
+        y: f64,
+        button: &'static str,
+        modifiers: u32,
+    },
+    Wheel {
+        x: f64,
+        y: f64,
+        dy: f64,
+    },
+    Key(KeyPress),
+    /// The frame with this screencast id drawn.
+    Ack(i64),
+    Close,
+}
+
+/// What the page tells the view.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Update {
+    /// A frame as PNG, with the id its ack names.
+    Frame(Vec<u8>, i64),
+    Title(String),
+    /// The main frame went to this address.
+    Address(String),
+    /// What went wrong, for the view to say.
+    Failed(String),
+    /// The page finished loading.
+    Loaded,
+    /// Chrome's connection closed.
+    Gone,
+}
+
+/// What an answer is to, among the calls whose answers are read.
+enum Waiting {
+    Targets,
+    Created,
+    Attached,
+    Intercepting,
+    Popups,
+    Navigated,
+    History,
+    Title,
+}
+
+/// The connection and the ids of the calls on it.
+struct Conn<S> {
+    ws: S,
+    next: i64,
+    session: Option<String>,
+    waiting: Vec<(i64, Waiting)>,
+}
+
+impl<S> Conn<S>
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    async fn call(&mut self, method: &str, params: Value, on_page: bool, waiting: Option<Waiting>) {
+        self.next += 1;
+        let mut msg = json!({ "id": self.next, "method": method, "params": params });
+        if on_page && let Some(s) = &self.session {
+            msg["sessionId"] = Value::String(s.clone());
+        }
+        if let Some(w) = waiting {
+            self.waiting.push((self.next, w));
+        }
+        let _ = self.ws.send(Message::Text(msg.to_string().into())).await;
+    }
+
+    async fn page(&mut self, method: &str, params: Value) {
+        self.call(method, params, true, None).await;
+    }
+
+    async fn sized(&mut self, size: Size) {
+        self.page(
+            "Emulation.setDeviceMetricsOverride",
+            json!({
+                "width": size.css.0,
+                "height": size.css.1,
+                "deviceScaleFactor": size.scale,
+                "mobile": false,
+            }),
+        )
+        .await;
+        self.page("Page.stopScreencast", json!({})).await;
+        self.page(
+            "Page.startScreencast",
+            json!({
+                "format": "png",
+                "maxWidth": size.device.0,
+                "maxHeight": size.device.1,
+                "everyNthFrame": 1,
+            }),
+        )
+        .await;
+    }
+}
+
+/// Drives the page at `ws` until the view closes or Chrome goes: `url`
+/// opened at `size`, each update handed to `tell`, each ask passed on.
+pub async fn drive(
+    ws: String,
+    url: String,
+    size: Size,
+    mut asks: UnboundedReceiver<Ask>,
+    tell: impl Fn(Update),
+) {
+    let (stream, _) = match tokio_tungstenite::connect_async(ws.as_str()).await {
+        Ok(s) => s,
+        Err(e) => {
+            tell(Update::Failed(format!(
+                "Couldn't reach Chrome's DevTools: {e}"
+            )));
+            tell(Update::Gone);
+            return;
+        }
+    };
+    let (sink, mut read) = stream.split();
+    let mut conn = Conn {
+        ws: sink,
+        next: 0,
+        session: None,
+        waiting: Vec::new(),
+    };
+    let mut size = size;
+    let mut target: Option<String> = None;
+    let mut main_frame: Option<String> = None;
+    conn.call(
+        "Target.setDiscoverTargets",
+        json!({ "discover": true }),
+        false,
+        None,
+    )
+    .await;
+    conn.call(
+        "Target.getTargets",
+        json!({}),
+        false,
+        Some(Waiting::Targets),
+    )
+    .await;
+    loop {
+        tokio::select! {
+            msg = read.next() => {
+                let Some(Ok(msg)) = msg else {
+                    tell(Update::Gone);
+                    return;
+                };
+                let Message::Text(text) = msg else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+                if let Some(id) = v.get("id").and_then(Value::as_i64) {
+                    let Some(at) = conn.waiting.iter().position(|(w, _)| *w == id) else {
+                        continue;
+                    };
+                    let (_, what) = conn.waiting.remove(at);
+                    let result = &v["result"];
+                    match what {
+                        Waiting::Targets => {
+                            let page = result["targetInfos"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .find(|t| t["type"] == "page")
+                                .and_then(|t| t["targetId"].as_str())
+                                .map(str::to_string);
+                            match page {
+                                Some(id) => {
+                                    conn.call("Target.attachToTarget", json!({ "targetId": id, "flatten": true }), false, Some(Waiting::Attached)).await;
+                                    target = Some(id);
+                                }
+                                None => conn.call("Target.createTarget", json!({ "url": "about:blank" }), false, Some(Waiting::Created)).await,
+                            }
+                        }
+                        Waiting::Created => {
+                            if let Some(id) = result["targetId"].as_str() {
+                                conn.call("Target.attachToTarget", json!({ "targetId": id, "flatten": true }), false, Some(Waiting::Attached)).await;
+                                target = Some(id.to_string());
+                            } else {
+                                tell(Update::Failed("Chrome wouldn't open a page for the view".into()));
+                            }
+                        }
+                        Waiting::Attached => {
+                            let Some(session) = result["sessionId"].as_str() else {
+                                tell(Update::Failed("Chrome wouldn't let the view reach the page".into()));
+                                continue;
+                            };
+                            conn.session = Some(session.to_string());
+                            conn.page("Page.enable", json!({})).await;
+                            // Every document the page asks for, redirects
+                            // included, held until it passes the address
+                            // check, and counted.
+                            // Nothing is navigated before Chrome has said yes.
+                            conn.call("Fetch.enable", json!({ "patterns": [{ "resourceType": "Document", "requestStage": "Request" }] }), true, Some(Waiting::Intercepting)).await;
+                        }
+                        Waiting::Intercepting | Waiting::Popups if v.get("error").is_some() => {
+                            tell(Update::Failed("Chrome wouldn't let the view hold the page to its addresses, so it opens nothing".into()));
+                        }
+                        Waiting::Intercepting => {
+                            // A window the page opens (a link to a new tab)
+                            // held before it loads, to be opened here; only
+                            // pages, so frames inside it never wait.
+                            conn.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "page" }] }), true, Some(Waiting::Popups)).await;
+                        }
+                        Waiting::Popups => {
+                            conn.sized(size).await;
+                            conn.call("Page.navigate", json!({ "url": url }), true, Some(Waiting::Navigated)).await;
+                        }
+                        Waiting::Navigated => {
+                            if let Some(e) = result["errorText"].as_str().filter(|e| !e.is_empty()) {
+                                tell(Update::Failed(format!("The page didn't load: {e}")));
+                            }
+                        }
+                        Waiting::Title => {
+                            if let Some(t) = result["result"]["value"].as_str().filter(|t| !t.is_empty()) {
+                                tell(Update::Title(t.to_string()));
+                            }
+                        }
+                        Waiting::History => {
+                            let at = result["currentIndex"].as_i64().unwrap_or(0);
+                            let entry = result["entries"]
+                                .as_array()
+                                .and_then(|e| e.get(usize::try_from(at - 1).ok()?))
+                                .and_then(|e| e["id"].as_i64());
+                            if let Some(entry) = entry {
+                                conn.page("Page.navigateToHistoryEntry", json!({ "entryId": entry })).await;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let params = &v["params"];
+                match v["method"].as_str().unwrap_or("") {
+                    "Page.screencastFrame" => {
+                        use base64::Engine;
+                        let id = params["sessionId"].as_i64().unwrap_or(0);
+                        let data = params["data"].as_str().unwrap_or("");
+                        match base64::engine::general_purpose::STANDARD.decode(data) {
+                            Ok(png) => tell(Update::Frame(png, id)),
+                            Err(_) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
+                        }
+                    }
+                    "Page.frameNavigated" => {
+                        let frame = &params["frame"];
+                        if frame.get("parentId").is_none()
+                            && let Some(u) = frame["url"].as_str()
+                        {
+                            main_frame = frame["id"].as_str().map(str::to_string);
+                            let part = frame["urlFragment"].as_str().unwrap_or("");
+                            tell(Update::Address(format!("{u}{part}")));
+                        }
+                    }
+                    // A route the page changes to itself (the History API).
+                    "Page.navigatedWithinDocument" => {
+                        if params["frameId"].as_str() == main_frame.as_deref()
+                            && let Some(u) = params["url"].as_str()
+                        {
+                            tell(Update::Address(u.to_string()));
+                        }
+                    }
+                    // A new window is closed before it loads, and its address
+                    // opened in this page instead, when the view may open it.
+                    // Only a window the page opened, attached on its own
+                    // session, never the page the view attached to itself.
+                    "Target.attachedToTarget"
+                        if v["sessionId"].as_str().is_some()
+                            && v["sessionId"].as_str() == conn.session.as_deref()
+                            && params["targetInfo"]["type"] == "page"
+                            && params["targetInfo"]["targetId"].as_str() != target.as_deref() =>
+                    {
+                        let info = &params["targetInfo"];
+                        if let Some(id) = info["targetId"].as_str() {
+                            conn.call("Target.closeTarget", json!({ "targetId": id }), false, None).await;
+                        }
+                        let asked = info["url"].as_str().unwrap_or("");
+                        if !asked.is_empty() && asked != "about:blank" {
+                            match super::check_address(asked) {
+                                Ok(ok) => conn.call("Page.navigate", json!({ "url": ok }), true, Some(Waiting::Navigated)).await,
+                                Err(e) => tell(Update::Failed(e)),
+                            }
+                        }
+                    }
+                    "Fetch.requestPaused" => {
+                        let id = params["requestId"].as_str().unwrap_or("").to_string();
+                        let asked = params["request"]["url"].as_str().unwrap_or("");
+                        match super::check_address(asked) {
+                            Ok(ok) => {
+                                count(&ok);
+                                conn.page("Fetch.continueRequest", json!({ "requestId": id })).await;
+                            }
+                            Err(e) => {
+                                tell(Update::Failed(e));
+                                conn.page("Fetch.failRequest", json!({ "requestId": id, "errorReason": "BlockedByClient" })).await;
+                            }
+                        }
+                    }
+                    "Page.loadEventFired" => {
+                        tell(Update::Loaded);
+                        // The title the page set, which the target's info
+                        // may not carry yet.
+                        conn.call("Runtime.evaluate", json!({ "expression": "document.title", "returnByValue": true }), true, Some(Waiting::Title)).await;
+                    }
+                    "Target.targetInfoChanged" => {
+                        let info = &params["targetInfo"];
+                        if info["targetId"].as_str() == target.as_deref()
+                            && let Some(t) = info["title"].as_str()
+                        {
+                            tell(Update::Title(t.to_string()));
+                        }
+                    }
+                    // The view's own page going, not a closed new window's.
+                    "Target.detachedFromTarget"
+                        if params["sessionId"].as_str() == conn.session.as_deref() =>
+                    {
+                        tell(Update::Gone);
+                        return;
+                    }
+                    "Inspector.detached" => {
+                        tell(Update::Gone);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            ask = asks.recv() => {
+                let Some(ask) = ask else { return };
+                match ask {
+                    Ask::Navigate(u) => conn.call("Page.navigate", json!({ "url": u }), true, Some(Waiting::Navigated)).await,
+                    Ask::Back => conn.call("Page.getNavigationHistory", json!({}), true, Some(Waiting::History)).await,
+                    Ask::Reload => conn.page("Page.reload", json!({})).await,
+                    Ask::Resize(s) => {
+                        size = s;
+                        if conn.session.is_some() {
+                            conn.sized(size).await;
+                        }
+                    }
+                    Ask::Mouse { kind, x, y, button, modifiers } => {
+                        let buttons = if kind == "mouseMoved" && button == "left" { 1 } else { 0 };
+                        conn.page("Input.dispatchMouseEvent", json!({
+                            "type": kind, "x": x, "y": y, "button": button,
+                            "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 },
+                            "modifiers": modifiers,
+                        })).await;
+                    }
+                    Ask::Wheel { x, y, dy } => {
+                        conn.page("Input.dispatchMouseEvent", json!({
+                            "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy,
+                        })).await;
+                    }
+                    Ask::Key(k) => {
+                        let mut down = json!({
+                            "type": if k.text.is_some() { "keyDown" } else { "rawKeyDown" },
+                            "key": k.key, "code": k.code,
+                            "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
+                            "modifiers": k.modifiers,
+                        });
+                        if let Some(t) = &k.text {
+                            down["text"] = Value::String(t.clone());
+                            down["unmodifiedText"] = Value::String(t.clone());
+                        }
+                        conn.page("Input.dispatchKeyEvent", down).await;
+                        conn.page("Input.dispatchKeyEvent", json!({
+                            "type": "keyUp", "key": k.key, "code": k.code,
+                            "windowsVirtualKeyCode": k.vk, "nativeVirtualKeyCode": k.vk,
+                            "modifiers": k.modifiers,
+                        })).await;
+                    }
+                    Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
+                    Ask::Close => {
+                        conn.call("Browser.close", json!({}), false, None).await;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_devtools_socket_is_read_from_its_file() {
+        assert_eq!(
+            ws_of("53211\n/devtools/browser/abc-123\n").as_deref(),
+            Some("ws://127.0.0.1:53211/devtools/browser/abc-123")
+        );
+        assert_eq!(ws_of("53211\n"), None);
+        assert_eq!(ws_of(""), None);
+        assert_eq!(ws_of("x\n/devtools"), None);
+    }
+}

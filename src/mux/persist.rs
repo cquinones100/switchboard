@@ -447,11 +447,13 @@ fn command_line(pane: &SavedPane, statusline: impl FnOnce() -> bool) -> Option<S
     // Notes, which ran in Neovim, came back as resurrect brought Neovim back.
     let notes = name == "switchboard" && argv.len() == 2 && argv[1] == "notes";
     // The PR and ticket views beside a pane (M-v, M-i, or a new tab's),
-    // which only read.
+    // which only read, and the browser view, on its tab's `@tab_browse`.
     let view = name == "switchboard"
-        && argv
-            .get(1)
-            .is_some_and(|c| c == "pr-view" || c == "ticket-view");
+        && argv.get(1).is_some_and(|c| {
+            c == "pr-view"
+                || c == "ticket-view"
+                || (cfg!(feature = "browser") && c == "browse-view")
+        });
     (notes || view || RESTARTABLE.contains(&name)).then(|| {
         let line = argv
             .iter()

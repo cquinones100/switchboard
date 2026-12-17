@@ -837,6 +837,8 @@ impl Server {
             crate::phone::serve::Phone::look(self, tab, files, before_after);
         }
         let pictures = files.iter().filter(|(_, k)| *k == Kind::Picture).count();
+        #[cfg(feature = "browser")] // A page beside the pane closes for them.
+        crate::browser::serve::room_for_pictures(self, tab, pictures, over.is_none());
         // Why the pictures can't go beside the pane, said back so whoever
         // asked (Claude, mostly) can tell you where they went.
         let outside = match (client, tab) {

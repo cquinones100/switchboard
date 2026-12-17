@@ -2484,9 +2484,12 @@ fn slack_thread_scrolled(client: &mut TestClient) -> Vec<usize> {
         });
         client.type_text("l");
     }
-    // Its thread takes the keys, its footer saying so.
+    // Its thread takes the keys, its footer saying so, with its replies
+    // drawn from the first, which C-d pages through.
     client.type_text("\x17l");
-    client.wait_text("jk scroll");
+    client.wait_for("the thread with the keys", |s| {
+        s.iter().any(|l| l.contains("jk scroll")) && replies_shown(s).first() == Some(&1)
+    });
     client.type_text("\x04");
     let down = client.wait_for("the thread scrolled", |s| {
         replies_shown(s).first() > Some(&1)

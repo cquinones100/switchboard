@@ -1353,6 +1353,8 @@ pub fn registry() -> Parts {
     parts.add(crate::notes::serve::Notes);
     parts.add(crate::diff::serve::Diff);
     parts.add(crate::code::serve::Code);
+    #[cfg(feature = "browser")]
+    parts.add(crate::browser::serve::Browser);
     parts.add(crate::extras::Extras::default());
     parts.add(crate::remote::serve::Remote);
     parts.add(crate::work::serve::StartWork);
