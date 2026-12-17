@@ -200,6 +200,7 @@ impl Usage {
                 self.claudes = found;
                 self.surveying = false;
                 self.see_tabs(ctx);
+                self.settle_pins(ctx);
             }
             UsageEvent::Reading {
                 at,
@@ -609,10 +610,10 @@ impl Usage {
         panes.iter().find_map(|p| self.claudes.get(p))
     }
 
-    /// The Reopen view, from the log and the past sessions last read.
-    fn reopen_view(&mut self, ctx: &mut dyn Ctx) -> ViewData {
-        let tabs = Self::tab_list(ctx);
-        let open: Vec<OpenTab> = tabs
+    /// Every open tab's directory and Claude session, for leaving out of the
+    /// Reopen view what is open again.
+    fn open_tabs(&self, ctx: &dyn Ctx) -> Vec<OpenTab> {
+        Self::tab_list(ctx)
             .iter()
             .map(|(tab, _)| OpenTab {
                 path: Self::tab_reopen_path(ctx, *tab),
@@ -620,7 +621,36 @@ impl Usage {
                     .tab_claude_session(ctx, *tab)
                     .map(|c| c.session_id.clone()),
             })
+            .collect()
+    }
+
+    /// A closed pinned tab whose row has left the Reopen view (open again,
+    /// as a tab restored after a logout is, or gone from the log) is let
+    /// go, so its number never stays kept with no way to it.
+    fn settle_pins(&mut self, ctx: &mut dyn Ctx) {
+        let pins = ctx.closed_pin_list();
+        if pins.is_empty() {
+            return;
+        }
+        let open = self.open_tabs(ctx);
+        let listed = self.closed.listed(&paths::state_dir(), &open);
+        let gone: Vec<usize> = pins
+            .iter()
+            .filter(|p| {
+                !listed
+                    .iter()
+                    .any(|(_, c)| p.is_of(c.session.as_deref(), &c.name, c.path.as_deref()))
+            })
+            .map(|p| p.number)
             .collect();
+        if !gone.is_empty() {
+            ctx.let_go_pins(gone);
+        }
+    }
+
+    /// The Reopen view, from the log and the past sessions last read.
+    fn reopen_view(&mut self, ctx: &mut dyn Ctx) -> ViewData {
+        let open = self.open_tabs(ctx);
         let running: std::collections::HashSet<String> =
             open.iter().filter_map(|t| t.session.clone()).collect();
         let state = paths::state_dir();

@@ -4,7 +4,8 @@
 //! in `pinned-tabs.json` in the state directory holding its number, which no
 //! new tab takes (`Server::number_tabs`) until it is reopened from the
 //! Reopen view (matched by its Claude session, else by its name and
-//! directory), unpinned, or removed from that view.
+//! directory), unpinned, or its row leaves that view (removed from it, open
+//! again, or gone from the log of closings).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -40,12 +41,13 @@ pub struct Pin {
 
 impl Pin {
     /// Whether a tab reopened with this Claude session, name and directory
-    /// is this one: by its session when both have one, else by its name and
-    /// directory.
+    /// is this one: by its session when the pinned tab had one, so another
+    /// tab of the same name in the same directory never takes it; else by
+    /// its name and directory.
     pub fn is_of(&self, session: Option<&str>, name: &str, path: Option<&Path>) -> bool {
-        match (self.session.as_deref(), session) {
-            (Some(a), Some(b)) => a == b,
-            _ => !self.name.is_empty() && self.name == name && self.path.as_deref() == path,
+        match self.session.as_deref() {
+            Some(own) => session == Some(own),
+            None => !self.name.is_empty() && self.name == name && self.path.as_deref() == path,
         }
     }
 }
@@ -106,6 +108,11 @@ impl Pins {
         Some(pin)
     }
 
+    /// Every closed pinned tab.
+    pub fn list(&mut self, state: &Path) -> Vec<Pin> {
+        self.load(state).clone()
+    }
+
     /// The closed tab pinned to `n` unpinned, its number free again.
     pub fn free(&mut self, state: &Path, n: usize) -> Option<Pin> {
         let list = self.load(state);
@@ -145,7 +152,10 @@ mod tests {
         let p = pin(2, Some("abc-1"), "planning", "/work/sb");
         assert!(p.is_of(Some("abc-1"), "renamed", Some(Path::new("/elsewhere"))));
         assert!(!p.is_of(Some("other"), "planning", Some(Path::new("/work/sb"))));
-        assert!(p.is_of(None, "planning", Some(Path::new("/work/sb"))));
+        assert!(
+            !p.is_of(None, "planning", Some(Path::new("/work/sb"))),
+            "a shell of the same name and directory isn't the pinned Claude tab"
+        );
         let shell = pin(3, None, "scratch", "/work/scratch");
         assert!(shell.is_of(Some("new"), "scratch", Some(Path::new("/work/scratch"))));
         assert!(!shell.is_of(None, "scratch", Some(Path::new("/work/other"))));

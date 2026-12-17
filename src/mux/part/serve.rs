@@ -629,6 +629,8 @@ impl Ctx for Server {
     forward! { &mut self:
         fn keep_closed_pin(pin: crate::tabs::pins::Pin);
         fn next_free_number() -> usize;
+        fn closed_pin_list() -> Vec<crate::tabs::pins::Pin>;
+        fn let_go_pins(numbers: Vec<usize>);
         fn give_pin_back(tab: TabId, session: Option<&str>, name: &str, path: Option<&std::path::Path>);
         fn drop_closed_pin(session: Option<&str>, name: &str, path: Option<&std::path::Path>);
     }

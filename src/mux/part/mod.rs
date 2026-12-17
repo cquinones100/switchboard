@@ -263,6 +263,11 @@ pub trait Ctx {
     /// closed tab is pinned to.
     fn next_free_number(&mut self) -> usize;
 
+    /// Every closed pinned tab, and those let go as their rows leave the
+    /// Reopen view.
+    fn closed_pin_list(&mut self) -> Vec<crate::tabs::pins::Pin>;
+    fn let_go_pins(&mut self, numbers: Vec<usize>);
+
     /// A pinned tab closing: its number kept from new tabs (src/tabs/numbers.rs).
     fn keep_closed_pin(&mut self, pin: crate::tabs::pins::Pin);
 

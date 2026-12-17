@@ -46,7 +46,9 @@ fn moving_a_tab_onto_another_s_number_swaps_them_and_the_pin_goes_with_its_tab()
 fn a_closed_pinned_tab_keeps_its_number_until_reopened_or_unpinned() {
     let mut server = TestServer::start();
     let dir = server.home.join("planning");
+    let scratch = server.home.join("scratch");
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&scratch).unwrap();
     std::fs::create_dir_all(&server.state).unwrap();
     // A pinned tab closed at 2, logged as a closing tab logs it.
     let at = switchboard::util::now_ms() - 10_000;
@@ -54,16 +56,32 @@ fn a_closed_pinned_tab_keeps_its_number_until_reopened_or_unpinned() {
         "at": at, "id": "@9", "index": 2, "name": "planning", "kind": "closed",
         "path": dir, "session": "s-7", "lived": 600_000, "panes": 1,
     });
-    std::fs::write(server.state.join("closed.jsonl"), format!("{closing}\n")).unwrap();
+    let shell = serde_json::json!({
+        "at": at - 5_000, "id": "@8", "index": 5, "name": "scratch", "kind": "closed",
+        "path": scratch, "lived": 600_000, "panes": 1,
+    });
+    std::fs::write(
+        server.state.join("closed.jsonl"),
+        format!("{shell}\n{closing}\n"),
+    )
+    .unwrap();
     let pins = server.state.join("pinned-tabs.json");
     let pin = serde_json::json!([
         { "number": 2, "session": "s-7", "name": "planning", "path": dir },
-        { "number": 5, "name": "scratch", "path": server.home },
+        { "number": 5, "name": "scratch", "path": scratch },
+        { "number": 7, "session": "s-gone", "name": "gone", "path": dir },
     ]);
     std::fs::write(&pins, pin.to_string()).unwrap();
     server.restart();
     let mut client = server.attach(100, 30);
     client.wait_text("$");
+    // A pin whose closing has left the log is let go once the tabs are
+    // looked at.
+    client.wait_for("the pin with no closing let go", |_| {
+        !std::fs::read_to_string(&pins)
+            .unwrap_or_default()
+            .contains("s-gone")
+    });
     let other = new_tab(&server, &server.home);
     assert_eq!(
         number_of(&server, &other).0,

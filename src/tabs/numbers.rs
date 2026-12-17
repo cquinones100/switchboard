@@ -5,7 +5,7 @@
 //! tab's own option (`pins::OPTION`), so it goes with the tab, never stays
 //! with the number. While a pinned tab is closed, the server keeps its
 //! number from new tabs (`Server::closed_pins`, src/tabs/pins.rs) until it
-//! is reopened, unpinned or removed from the Reopen view.
+//! is reopened, unpinned or its row leaves the Reopen view.
 
 use std::path::Path;
 
@@ -112,6 +112,19 @@ impl Server {
         match self.closed_pins.free(&paths::state_dir(), n) {
             Some(_) => Ok(format!("Tab {n} is no longer kept: a new tab may take it")),
             None => Err(format!("No tab is pinned to {n}.")),
+        }
+    }
+
+    /// Every closed pinned tab.
+    pub fn closed_pin_list(&mut self) -> Vec<Pin> {
+        self.closed_pins.list(&paths::state_dir())
+    }
+
+    /// The closed tabs pinned to these numbers let go, as their rows have
+    /// left the Reopen view.
+    pub fn let_go_pins(&mut self, numbers: Vec<usize>) {
+        for n in numbers {
+            self.closed_pins.free(&paths::state_dir(), n);
         }
     }
 
