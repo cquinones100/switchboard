@@ -354,8 +354,15 @@ impl Closed {
             .collect()
     }
 
-    /// The closing an item of the view stands for, by its key.
-    pub fn find(&mut self, state: &Path, key: &str) -> Option<Closing> {
+    /// The closing an item of the view stands for, by its key: a
+    /// directory's row never stands for a pinned shell tab's closing, which
+    /// `listed` gives a row of its own (`pins`, as there).
+    pub fn find(
+        &mut self,
+        state: &Path,
+        key: &str,
+        pins: &[crate::tabs::pins::Pin],
+    ) -> Option<Closing> {
         if let Some(at) = key
             .strip_prefix("closed:")
             .and_then(|a| a.parse::<i64>().ok())
@@ -367,10 +374,14 @@ impl Closed {
             .rev()
             .find(|e| match safe_session(&e.session) {
                 Some(s) => s == key,
-                None => e
-                    .path
-                    .as_ref()
-                    .is_some_and(|p| format!("dir:{}", p.display()) == key),
+                None => {
+                    e.path
+                        .as_ref()
+                        .is_some_and(|p| format!("dir:{}", p.display()) == key)
+                        && !pins
+                            .iter()
+                            .any(|p| p.is_of(Some(e.at), None, &e.name, e.path.as_deref()))
+                }
             })
             .cloned()
     }
@@ -385,7 +396,7 @@ impl Closed {
         // doesn't come back as that once its pin is let go.
         let dir_key = key
             .strip_prefix("closed:")
-            .and_then(|_| self.find(state, key))
+            .and_then(|_| self.find(state, key, &[]))
             .and_then(|e| e.path)
             .map(|p| format!("dir:{}", p.display()));
         let mut saved: Map<String, Value> = util::read_json_object(removed_file(state));
@@ -542,7 +553,7 @@ mod tests {
         let mut fresh = Closed::default();
         assert_eq!(fresh.listed(&state, &[], &[]).len(), 2);
         assert_eq!(
-            fresh.find(&state, "9999").map(|e| e.name),
+            fresh.find(&state, "9999", &[]).map(|e| e.name),
             Some("ABC-1 older".to_string())
         );
         let _ = fs::remove_dir_all(&state);
@@ -594,11 +605,11 @@ mod tests {
         );
         closed.closed(&state, TabId(86), now, None);
         assert_eq!(
-            closed.find(&state, "8686").map(|c| c.outcome),
+            closed.find(&state, "8686", &[]).map(|c| c.outcome),
             Some(String::new()),
             "its checks passing again, with its panes there, clear it"
         );
-        let found = closed.find(&state, "5555").unwrap();
+        let found = closed.find(&state, "5555", &[]).unwrap();
         assert_eq!(found.name, "Slack: a thread");
         assert_eq!(found.session.as_deref(), Some("5555"));
         assert_eq!(found.tab_name.as_deref(), Some("Slack: a thread"));
@@ -636,7 +647,7 @@ mod tests {
             now,
         );
         closed.closed(&state, TabId(85), now, None);
-        let found = closed.find(&state, "7777").unwrap();
+        let found = closed.find(&state, "7777", &[]).unwrap();
         assert_eq!(found.path, Some("/work/widgets".into()));
         assert_eq!(
             found.tab_dir,
@@ -658,7 +669,10 @@ mod tests {
             now - 30_000,
         );
         closed.closed(&state, TabId(87), now, None);
-        assert_eq!(closed.find(&state, "9191").and_then(|c| c.sealed), None);
+        assert_eq!(
+            closed.find(&state, "9191", &[]).and_then(|c| c.sealed),
+            None
+        );
         let _ = fs::remove_dir_all(&state);
     }
 
@@ -707,7 +721,7 @@ mod tests {
         let last = format!("{}-{MAX}.json", now + MAX as i64);
         assert_eq!(
             closed
-                .find(&state, &format!("dir:/w/{MAX}"))
+                .find(&state, &format!("dir:/w/{MAX}"), &[])
                 .and_then(|c| c.screen),
             Some(last.clone())
         );
@@ -778,6 +792,14 @@ mod tests {
             keys,
             [format!("closed:{}", now + 1), format!("closed:{now}")],
             "each its own row, while another tab is open there"
+        );
+        // An older unpinned shell there keeps the directory's row, which
+        // never stands for a pinned one's closing.
+        closed.seen(tab(93, "acme", "/work/acme", None), now - 120_000);
+        closed.closed(&state, TabId(93), now - 1, None);
+        assert_eq!(
+            closed.find(&state, "dir:/work/acme", &pins).map(|c| c.id),
+            Some(TabId(93).to_string())
         );
         closed.remove(&state, &format!("closed:{}", now + 1), now + 1);
         assert!(closed.holds(&state, &pins[0]), "the other one's pin holds");

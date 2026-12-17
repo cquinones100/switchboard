@@ -929,7 +929,7 @@ impl Usage {
         key: &str,
     ) -> Result<(TabId, Option<String>), String> {
         let state = paths::state_dir();
-        let Some(closing) = self.closed.find(&state, key) else {
+        let Some(closing) = self.closed.find(&state, key, &ctx.closed_pin_list()) else {
             return Err("That tab isn't in the closed list any more.".into());
         };
         let session = ctx
@@ -1107,7 +1107,10 @@ impl Usage {
             ctx.say(Some(client), "No closed tab to reopen.");
             return;
         };
-        let closed_at = self.closed.find(&state, &item.id).map(|c| c.at);
+        let closed_at = self
+            .closed
+            .find(&state, &item.id, &ctx.closed_pin_list())
+            .map(|c| c.at);
         match self.reopen_closed(ctx, client, &item.id) {
             Ok((_, note)) => {
                 if let Some(at) = closed_at {
@@ -1130,7 +1133,7 @@ impl Usage {
         let state = paths::state_dir();
         // Up to the newest of its closing and its session's last use, so a
         // conversation resumed elsewhere since it closed goes too.
-        let closing = self.closed.find(&state, key);
+        let closing = self.closed.find(&state, key, &ctx.closed_pin_list());
         // Its number, if it was pinned, is free again.
         match &closing {
             Some(c) => {
