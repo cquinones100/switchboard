@@ -73,8 +73,9 @@ pub fn age(opts: &std::collections::BTreeMap<String, String>, now_secs: i64) -> 
 /// it notes (`Server::follow_worktree_panes`), as its `@tab_worktree_note`
 /// option, so it is saved and handed over with the layout: the worktree,
 /// its main clone, the name the tab would keep as the pane arrives there,
-/// whether it has arrived since it was last in the worktree, and whether a
-/// name it kept was given back as the worktree named the tab again.
+/// whether it has arrived since it was last in the worktree, and whether
+/// the tab has kept a name from that worktree since, which a removal of the
+/// worktree then doesn't keep again.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorktreeNote {
     pub worktree: std::path::PathBuf,
@@ -82,7 +83,7 @@ pub struct WorktreeNote {
     pub name: String,
     pub arrived: bool,
     #[serde(default)]
-    pub given_back: bool,
+    pub spent: bool,
 }
 
 /// What the server keeps for the tab bar: each directory's answer and its

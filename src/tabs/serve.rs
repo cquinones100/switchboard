@@ -254,24 +254,29 @@ impl Server {
             .get(&tab_id)
             .map(|tab| tab.layout.panes())
             .unwrap_or_default();
-        let in_that_worktree: Vec<crate::mux::PaneId> = panes
-            .into_iter()
-            .filter(|p| {
-                *p == pane
-                    || self
-                        .pane_dir_as_said(*p)
-                        .is_some_and(|dir| dir.starts_with(&worktree))
-            })
-            .collect();
-        for p in in_that_worktree {
+        for p in panes {
+            let had = self.worktree_note(p);
+            let in_that_worktree = p == pane
+                || self
+                    .pane_dir_as_said(p)
+                    .is_some_and(|dir| dir.starts_with(&worktree));
+            if !in_that_worktree {
+                // A note of an earlier worktree, the tab on other work now.
+                if had.is_some_and(|n| n.worktree != worktree) {
+                    self.set_worktree_note(p, None);
+                }
+                continue;
+            }
             let note = super::WorktreeNote {
                 worktree: worktree.clone(),
                 main: main.clone(),
                 name: name.clone(),
                 arrived: false,
-                given_back: false,
+                spent: had
+                    .as_ref()
+                    .is_some_and(|n| n.worktree == worktree && n.spent),
             };
-            if self.worktree_note(p).as_ref() != Some(&note) {
+            if had.as_ref() != Some(&note) {
                 self.set_worktree_note(p, Some(&note));
             }
         }
@@ -315,7 +320,6 @@ impl Server {
             }
             let arrived = super::WorktreeNote {
                 arrived: true,
-                given_back: false,
                 ..note
             };
             self.set_worktree_note(pane, Some(&arrived));
@@ -354,9 +358,9 @@ impl Server {
     /// Keeps the name a pane of the tab noted for a worktree that is gone
     /// once the tab is named from that worktree's main clone (`dir`), by
     /// whichever pane: one left in the removed directory, never arriving
-    /// anywhere itself, still gives the tab its name. A pane that already
-    /// arrived in the main clone has had its say, so a name it kept and
-    /// you took away stays away.
+    /// anywhere itself, still gives the tab its name. A worktree a name was
+    /// already kept from has had its say (`WorktreeNote::spent`), so a
+    /// name kept and taken away by hand stays away.
     fn keep_removed_worktree_name(&mut self, tab_id: TabId, dir: &Path) {
         let Some(place) = git::locate(dir).filter(|p| p.worktree().is_none()) else {
             return;
@@ -369,8 +373,7 @@ impl Server {
             .unwrap_or_default();
         let gone = panes.iter().find_map(|p| {
             let note = self.worktree_note(*p)?;
-            let counts = !note.arrived || note.given_back;
-            (note.main == main && counts && !note.worktree.exists()).then_some((*p, note))
+            (note.main == main && !note.spent && !note.worktree.exists()).then_some((*p, note))
         });
         // Kept for the pane that worked there, whichever pane names the tab.
         if let Some((noted_for, note)) = gone {
@@ -407,6 +410,9 @@ impl Server {
             tab.opts
                 .insert(KEPT_IN.into(), note.main.to_string_lossy().into_owned());
         }
+        // Kept once: a name taken away by hand stays away as the worktree
+        // goes, whichever pane's note would keep it again.
+        self.mark_spent(tab_id, &note.worktree, true);
     }
 
     /// Gives back a kept name as the tab is named from the worktree it came
@@ -422,21 +428,28 @@ impl Server {
             return;
         }
         self.give_back_kept_name(tab_id);
-        // Given back, not taken away by hand: each pane's note counts again
-        // once the worktree goes.
+        // Given back, not taken away by hand: the worktree's notes count
+        // again once it goes.
+        self.mark_spent(tab_id, dir, false);
+    }
+
+    /// Marks every note of the tab's panes for the worktree `dir` is in as
+    /// `spent`, or not.
+    fn mark_spent(&mut self, tab_id: TabId, dir: &Path, spent: bool) {
         let panes = self
             .tabs
             .get(&tab_id)
             .map(|tab| tab.layout.panes())
             .unwrap_or_default();
         for pane in panes {
-            if let Some(note) = self.worktree_note(pane).filter(|n| n.arrived) {
-                let note = super::WorktreeNote {
-                    given_back: true,
-                    ..note
-                };
-                self.set_worktree_note(pane, Some(&note));
-            }
+            let Some(note) = self
+                .worktree_note(pane)
+                .filter(|n| dir.starts_with(&n.worktree) && n.spent != spent)
+            else {
+                continue;
+            };
+            let note = super::WorktreeNote { spent, ..note };
+            self.set_worktree_note(pane, Some(&note));
         }
     }
 
