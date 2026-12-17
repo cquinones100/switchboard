@@ -69,15 +69,20 @@ pub fn age(opts: &std::collections::BTreeMap<String, String>, now_secs: i64) -> 
     opened(opts).map(|at| crate::ui::when::span(now_secs - at))
 }
 
-/// What `TabNames::in_worktree` notes for a pane: the worktree, its main
-/// clone, the name the tab would keep, and whether the pane has arrived in
-/// the main clone since it was last in the worktree.
-#[derive(Clone, Debug)]
+/// What a pane of a tab named from a linked worktree while the pane was in
+/// it notes (`Server::follow_worktree_panes`), as its `@tab_worktree_note`
+/// option, so it is saved and handed over with the layout: the worktree,
+/// its main clone, the name the tab would keep as the pane arrives there,
+/// whether it has arrived since it was last in the worktree, and whether a
+/// name it kept was given back as the worktree named the tab again.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorktreeNote {
     pub worktree: std::path::PathBuf,
     pub main: std::path::PathBuf,
     pub name: String,
     pub arrived: bool,
+    #[serde(default)]
+    pub given_back: bool,
 }
 
 /// What the server keeps for the tab bar: each directory's answer and its
@@ -92,9 +97,4 @@ pub struct TabNames {
     /// the tab in front of someone, by the tab and the PR's key: each is
     /// taken off the tab's list at the lookups' next answer.
     pub finished_seen: std::collections::HashSet<(TabId, String)>,
-    /// For each pane of a tab named from a linked worktree while the pane
-    /// was in it, that worktree, its main clone and the name the tab would
-    /// keep as the pane arrives there (`Server::follow_worktree_panes`),
-    /// kept per pane so which pane has the focus changes nothing.
-    pub in_worktree: HashMap<crate::mux::PaneId, WorktreeNote>,
 }

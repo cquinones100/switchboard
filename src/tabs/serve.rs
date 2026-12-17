@@ -45,6 +45,9 @@ pub const KEPT_FROM: &str = "@tab_name_kept_from";
 /// name, which gives it back as it moves on elsewhere.
 pub const KEPT_BY: &str = "@tab_name_kept_by";
 
+/// The pane option holding its `WorktreeNote`, as JSON.
+const WORKTREE_NOTE: &str = "@tab_worktree_note";
+
 /// The tab option naming the main clone the name was kept in.
 pub const KEPT_IN: &str = "@tab_name_kept_in";
 
@@ -262,15 +265,17 @@ impl Server {
                         .is_some_and(|dir| dir.starts_with(&worktree))
             })
             .collect();
-        let notes = &mut self.part_mut::<TabNames>().in_worktree;
         for p in in_that_worktree {
             let note = super::WorktreeNote {
                 worktree: worktree.clone(),
                 main: main.clone(),
                 name: name.clone(),
                 arrived: false,
+                given_back: false,
             };
-            notes.insert(p, note);
+            if self.worktree_note(p).as_ref() != Some(&note) {
+                self.set_worktree_note(p, Some(&note));
+            }
         }
     }
 
@@ -285,31 +290,38 @@ impl Server {
     fn follow_worktree_panes(&mut self, tab_id: TabId, panes: &[crate::mux::PaneId]) {
         self.follow_kept_by(tab_id);
         for &pane in panes {
-            let Some(note) = self.part::<TabNames>().in_worktree.get(&pane).cloned() else {
+            let Some(note) = self.worktree_note(pane) else {
                 continue;
             };
             let Some(dir) = self.pane_dir_as_said(pane).filter(|d| d.is_dir()) else {
                 continue;
             };
             if dir.starts_with(&note.worktree) {
-                if let Some(n) = self.part_mut::<TabNames>().in_worktree.get_mut(&pane) {
-                    n.arrived = false;
+                if note.arrived {
+                    let back = super::WorktreeNote {
+                        arrived: false,
+                        ..note
+                    };
+                    self.set_worktree_note(pane, Some(&back));
                 }
                 continue;
             }
             let in_its_main_clone = git::locate(&dir)
                 .is_some_and(|p| p.worktree().is_none() && p.main_clone() == note.main);
             if !in_its_main_clone {
-                self.part_mut::<TabNames>().in_worktree.remove(&pane);
+                self.set_worktree_note(pane, None);
                 continue;
             }
             if note.arrived {
                 continue;
             }
-            if let Some(n) = self.part_mut::<TabNames>().in_worktree.get_mut(&pane) {
-                n.arrived = true;
-            }
-            self.keep_worktree_name(tab_id, pane, &note);
+            let arrived = super::WorktreeNote {
+                arrived: true,
+                given_back: false,
+                ..note
+            };
+            self.set_worktree_note(pane, Some(&arrived));
+            self.keep_worktree_name(tab_id, pane, &arrived);
         }
     }
 
@@ -358,12 +370,12 @@ impl Server {
             .map(|tab| tab.layout.panes())
             .unwrap_or_default();
         let gone = panes.iter().find_map(|p| {
-            let note = self.part::<TabNames>().in_worktree.get(p)?;
-            (note.main == main && !note.arrived && !note.worktree.exists())
-                .then(|| (*p, note.clone()))
+            let note = self.worktree_note(*p)?;
+            let counts = !note.arrived || note.given_back;
+            (note.main == main && counts && !note.worktree.exists()).then_some((*p, note))
         });
         if let Some((noted_for, note)) = gone {
-            self.part_mut::<TabNames>().in_worktree.remove(&noted_for);
+            self.set_worktree_note(noted_for, None);
             self.keep_worktree_name(tab_id, pane, &note);
         }
     }
@@ -381,7 +393,7 @@ impl Server {
         note: &super::WorktreeNote,
     ) {
         if !note.worktree.exists() {
-            self.part_mut::<TabNames>().in_worktree.remove(&pane);
+            self.set_worktree_note(pane, None);
         }
         if note.name.is_empty() || self.tab_own_name(tab_id).is_some() {
             return;
@@ -408,8 +420,46 @@ impl Server {
             .get(&tab_id)
             .and_then(|tab| tab.opts.get(KEPT_FROM))
             .is_some_and(|worktree| dir.starts_with(worktree));
-        if back_where_it_was_kept {
-            self.give_back_kept_name(tab_id);
+        if !back_where_it_was_kept {
+            return;
+        }
+        self.give_back_kept_name(tab_id);
+        // Given back, not taken away by hand: each pane's note counts again
+        // once the worktree goes.
+        let panes = self
+            .tabs
+            .get(&tab_id)
+            .map(|tab| tab.layout.panes())
+            .unwrap_or_default();
+        for pane in panes {
+            if let Some(note) = self.worktree_note(pane).filter(|n| n.arrived) {
+                let note = super::WorktreeNote {
+                    given_back: true,
+                    ..note
+                };
+                self.set_worktree_note(pane, Some(&note));
+            }
+        }
+    }
+
+    /// The note `note_worktree_name` keeps on a pane.
+    fn worktree_note(&self, pane: crate::mux::PaneId) -> Option<super::WorktreeNote> {
+        let text = self.panes.get(&pane)?.opts.get(WORKTREE_NOTE)?;
+        serde_json::from_str(text).ok()
+    }
+
+    /// Keeps `note` on the pane, or takes its note off with `None`.
+    fn set_worktree_note(&mut self, pane: crate::mux::PaneId, note: Option<&super::WorktreeNote>) {
+        let Some(slot) = self.panes.get_mut(&pane) else {
+            return;
+        };
+        match note.and_then(|n| serde_json::to_string(n).ok()) {
+            Some(text) => {
+                slot.opts.insert(WORKTREE_NOTE.into(), text);
+            }
+            None => {
+                slot.opts.remove(WORKTREE_NOTE);
+            }
         }
     }
 
@@ -461,11 +511,6 @@ impl Server {
             .get_mut::<TabNames>()
             .shown
             .retain(|id, _| tabs.contains_key(id));
-        let panes = &self.panes;
-        self.parts
-            .get_mut::<TabNames>()
-            .in_worktree
-            .retain(|id, _| panes.contains_key(id));
         self.part_mut::<TabNames>().names.prune(Instant::now());
     }
 
