@@ -428,9 +428,6 @@ impl Server {
             return;
         }
         self.give_back_kept_name(tab_id);
-        // Given back, not taken away by hand: the worktree's notes count
-        // again once it goes.
-        self.mark_spent(tab_id, dir, false);
     }
 
     /// Marks every note of the tab's panes for the worktree `dir` is in as
@@ -475,8 +472,18 @@ impl Server {
     }
 
     /// Takes back the name `keep_worktree_name` gave the tab, while it is
-    /// still the one kept: a name given since (a rename) stays.
+    /// still the one kept: a name given since (a rename) stays. Given back,
+    /// not taken away by hand, so the worktree's notes count again once it
+    /// goes.
     fn give_back_kept_name(&mut self, tab_id: TabId) {
+        let from = self
+            .tabs
+            .get(&tab_id)
+            .and_then(|tab| tab.opts.get(KEPT_FROM))
+            .map(PathBuf::from);
+        if let Some(from) = from {
+            self.mark_spent(tab_id, &from, false);
+        }
         let Some(tab) = self.tabs.get_mut(&tab_id) else {
             return;
         };
