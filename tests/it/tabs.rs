@@ -462,6 +462,58 @@ fn a_tab_keeps_its_name_when_a_pane_in_the_main_clone_had_the_focus_as_the_workt
 }
 
 #[test]
+fn a_pane_visiting_the_main_clone_gives_the_name_back_as_the_worktree_names_the_tab_again() {
+    let server = TestServer::start();
+    settings(
+        &server,
+        json!({"github": false, "linear": false, "tab_colors": "project_soft"}),
+    );
+    let main = server.dir.path().join("app");
+    repo(&main, "main");
+    let worktree = main.join(".claude/worktrees/fix-login");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "fix-login",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    client.type_text(&format!("cd {}\r", worktree.display()));
+    let named = wait_tab(&server, "the worktree's name", |t| {
+        t["path"] == worktree.to_string_lossy().as_ref()
+    });
+    let id = named["id"].as_str().unwrap().to_string();
+    let first = named["panes"][0]["id"].as_str().unwrap().to_string();
+
+    // A second pane of the worktree visits the main clone: the name is kept.
+    server.ok(&["split", "-t", &first, "-c", worktree.to_str().unwrap()]);
+    wait_tab(&server, "the split", |t| {
+        t["panes"].as_array().unwrap().len() == 2
+    });
+    client.type_text(&format!("cd {}\r", main.display()));
+    wait_tab(&server, "the main clone's path", |t| {
+        t["path"] == main.to_string_lossy().as_ref()
+    });
+    assert_eq!(
+        server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
+        named["label"].as_str().unwrap()
+    );
+
+    // The first pane, still in the worktree, names the tab again: the tab
+    // follows the worktree once more.
+    server.ok(&["select-pane", "-t", &first]);
+    wait_tab(&server, "the name given back", |t| {
+        t["options"]["@tab_name"].is_null() && t["label"] == named["label"]
+    });
+}
+
+#[test]
 fn a_tab_moved_into_its_main_clone_by_hand_keeps_its_name_unless_named_by_you() {
     let server = TestServer::start();
     settings(

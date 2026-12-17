@@ -69,6 +69,15 @@ pub fn age(opts: &std::collections::BTreeMap<String, String>, now_secs: i64) -> 
     opened(opts).map(|at| crate::ui::when::span(now_secs - at))
 }
 
+/// What `TabNames::in_worktree` notes for a pane: the worktree, its main
+/// clone and the name the tab would keep.
+#[derive(Clone, Debug)]
+pub struct WorktreeNote {
+    pub worktree: std::path::PathBuf,
+    pub main: std::path::PathBuf,
+    pub name: String,
+}
+
 /// What the server keeps for the tab bar: each directory's answer and its
 /// lookups, and what each tab shows.
 #[derive(Default)]
@@ -85,5 +94,5 @@ pub struct TabNames {
     /// worktree's main clone and the name the tab would keep arriving there
     /// (`Server::keep_worktree_name`), kept per pane so focusing another
     /// pane of the tab in between changes nothing.
-    pub in_worktree: HashMap<crate::mux::PaneId, (std::path::PathBuf, String)>,
+    pub in_worktree: HashMap<crate::mux::PaneId, WorktreeNote>,
 }
