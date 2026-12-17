@@ -213,8 +213,10 @@ impl Server {
     }
 
     /// Notes, for the pane a tab is named after while it is in a linked
-    /// worktree, the name the tab would keep as that pane arrives in the
-    /// worktree's main clone: its label without the `#<PR> ` in front, with
+    /// worktree and every other pane of the tab in that worktree, the name
+    /// the tab would keep as that pane arrives in the worktree's main clone,
+    /// so a pane that hasn't had the focus since brings the name the tab
+    /// last showed there: its label without the `#<PR> ` in front, with
     /// its branch's PR's title only when that PR is yours and not a fork's
     /// (anyone else's title is their words, never a ticket), else its
     /// directory's name in its place.
@@ -222,7 +224,7 @@ impl Server {
         let Some(shown) = self.part::<TabNames>().shown.get(&tab_id) else {
             return;
         };
-        let (Some(_), Some(main)) = (shown.worktree.as_ref(), shown.repo_dir.clone()) else {
+        let (Some(worktree), Some(main)) = (shown.worktree.clone(), shown.repo_dir.clone()) else {
             return;
         };
         if shown.label.is_empty() {
@@ -238,9 +240,24 @@ impl Server {
         } else {
             self.tab_facts_without_pr_title(tab_id)
         };
-        self.part_mut::<TabNames>()
-            .in_worktree
-            .insert(pane, (main, name));
+        let panes = self
+            .tabs
+            .get(&tab_id)
+            .map(|tab| tab.layout.panes())
+            .unwrap_or_default();
+        let in_that_worktree: Vec<crate::mux::PaneId> = panes
+            .into_iter()
+            .filter(|p| {
+                *p == pane
+                    || self
+                        .pane_dir_as_said(*p)
+                        .is_some_and(|dir| dir.starts_with(&worktree))
+            })
+            .collect();
+        let notes = &mut self.part_mut::<TabNames>().in_worktree;
+        for p in in_that_worktree {
+            notes.insert(p, (main.clone(), name.clone()));
+        }
     }
 
     /// Gives a tab with no name of its own the name it showed in a linked

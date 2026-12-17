@@ -410,6 +410,55 @@ fn a_tab_keeps_its_name_when_a_pane_in_the_main_clone_had_the_focus_as_the_workt
         named["label"].as_str().unwrap()
     );
     server.ok(&["kill-pane", "-t", shell.trim()]);
+
+    // A pane that never named the tab, in the worktree behind the one that
+    // did, brings the name too.
+    server.ok(&["set", "-t", &id, "-u", "@tab_name"]);
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "fix-signup",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    server.ok(&[
+        "respawn",
+        "-t",
+        &first,
+        "-c",
+        worktree.to_str().unwrap(),
+        "sh",
+    ]);
+    let again = wait_tab(&server, "the worktree's name again", |t| {
+        t["path"] == worktree.to_string_lossy().as_ref()
+    });
+    let behind = server.ok(&[
+        "split",
+        "-d",
+        "-t",
+        &first,
+        "-c",
+        worktree.to_str().unwrap(),
+    ]);
+    let behind = behind.trim().to_string();
+    std::thread::sleep(Duration::from_millis(2_500) * common::patience());
+    git(
+        &main,
+        &["worktree", "remove", "--force", worktree.to_str().unwrap()],
+    );
+    server.ok(&["respawn", "-t", &behind, "-c", main.to_str().unwrap(), "sh"]);
+    server.ok(&["select-pane", "-t", &behind]);
+    wait_tab(&server, "the kept name from the pane behind", |t| {
+        t["path"] == main.to_string_lossy().as_ref()
+    });
+    assert_eq!(
+        server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
+        again["label"].as_str().unwrap()
+    );
 }
 
 #[test]
