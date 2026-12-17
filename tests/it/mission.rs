@@ -2249,6 +2249,50 @@ fn open_a_tab_for_it_starts_claude_told_about_the_notification() {
     assert!(!args.contains("secret words"), "{args}");
 }
 
+// A tab "Open a tab for it" starts has its Claude wait for the connectors
+// (MCP_CONNECTION_NONBLOCKING=false) on that command alone: the shell the
+// tab is left at once Claude exits doesn't have it.
+#[test]
+fn open_a_tab_for_it_waits_for_the_connectors_in_claude_alone() {
+    let notes = common::TempDir::new("sbtw");
+    std::fs::write(notes.path().join("Plan.md"), "# Plan\n").unwrap();
+    let server = TestServer::start_with_env(&[("NOTES_DIR", notes.path().to_str().unwrap())]);
+    Claude::new()
+        .answer("printf '%s\\n' \"${MCP_CONNECTION_NONBLOCKING-unset}\" > \"$HOME/claude-env.part\"\nmv \"$HOME/claude-env.part\" \"$HOME/claude-env\"")
+        .install(&server.home.join("bin"));
+    std::fs::create_dir_all(&server.state).unwrap();
+    std::fs::write(
+        server.state.join("new-notes.json"),
+        json!([{ "path": "Plan.md", "title": "Plan", "source": "Fathom",
+            "at": switchboard::util::now_ms() }])
+        .to_string(),
+    )
+    .unwrap();
+    settings(&server, json!({}));
+    let mut client = server.attach(140, 36);
+    client.wait_text("$");
+    open(&mut client);
+    client.type_text("vnotifications\r");
+    client.wait_text("✎ Plan");
+    client.type_text("\r");
+    pick(&mut client, "Open a tab for it");
+    client.wait_text("A tab for it");
+    client.type_text("\r");
+    wait_list(&server, "the note's tab", |l| tabs(l).len() == 2);
+    let env = server.home.join("claude-env");
+    let deadline = common::deadline(Duration::from_secs(10));
+    while !env.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the stand-in Claude didn't start"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(std::fs::read_to_string(&env).unwrap(), "false\n");
+    client.type_text("echo \"left=${MCP_CONNECTION_NONBLOCKING-unset}.\"\r");
+    client.wait_text("left=unset.");
+}
+
 // With UX 2.0 the Slack view is board 21: the chosen message's thread,
 // read through the connector once when it isn't kept, beside the list.
 #[test]

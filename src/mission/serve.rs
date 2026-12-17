@@ -3373,7 +3373,7 @@ impl Server {
                         server.say(Some(client), &refusal);
                         return;
                     }
-                    let command = crate::worktree::claude_tab(&[h.prompt]);
+                    let command = crate::worktree::claude_tab_waiting_for_connectors(&[h.prompt]);
                     if let Some(tab) =
                         server.tab_at_end(client, &dir, command, crate::mux::server::Opened::Front)
                     {
