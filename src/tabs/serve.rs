@@ -139,8 +139,8 @@ impl Server {
             shown.gone = true;
             return;
         }
-        self.give_back_kept_name(tab_id, &dir);
         if let Some(pane) = naming {
+            self.give_back_kept_name(tab_id, pane, &dir);
             self.keep_worktree_name(tab_id, pane, &dir);
         }
         let (facts, asks) = self
@@ -263,12 +263,19 @@ impl Server {
     /// enters a linked worktree again, while the name is still the one
     /// kept: a brief visit to the main clone leaves the tab following its
     /// worktree's ticket and PR, and a tab moved on to other work takes
-    /// that work's name. A name given since (a rename) stays.
-    fn give_back_kept_name(&mut self, tab_id: TabId, dir: &Path) {
+    /// that work's name. A name given since (a rename) stays. Only the
+    /// pane the tab was named after moving counts, so focusing another pane
+    /// of the tab, in a worktree, keeps the name.
+    fn give_back_kept_name(&mut self, tab_id: TabId, pane: crate::mux::PaneId, dir: &Path) {
         let Some(tab) = self.tabs.get(&tab_id) else {
             return;
         };
-        if !tab.opts.contains_key(KEPT_NAME) {
+        let same_pane = self
+            .part::<TabNames>()
+            .shown
+            .get(&tab_id)
+            .is_some_and(|s| s.pane == Some(pane));
+        if !tab.opts.contains_key(KEPT_NAME) || !same_pane {
             return;
         }
         let in_a_worktree = git::locate(dir).is_some_and(|p| p.worktree().is_some());
