@@ -292,7 +292,7 @@ impl Closed {
             };
             let key = match safe_session(&e.session) {
                 Some(s) => s.to_string(),
-                None => format!("dir:{}", path.display()),
+                None => pinned_key(e.at),
             };
             e.kind == "closed"
                 && pin.is_of(Some(e.at), e.session.as_deref(), &e.name, Some(path))
@@ -308,23 +308,39 @@ impl Closed {
     /// came and went within seconds is left out, and so is one removed from
     /// the view, up to the time it closed (`remove`), so it comes back only
     /// if it is closed again.
-    pub fn listed(&mut self, state: &Path, open: &[OpenTab]) -> Vec<(String, Closing)> {
+    ///
+    /// A pinned tab's closing (one `pins` holds) is listed however briefly
+    /// it lived, and one with no conversation on a row of its own, keyed
+    /// `closed:<at>`, whatever is open in its directory, so every closed
+    /// pinned tab has a row to reopen it from or remove it with.
+    pub fn listed(
+        &mut self,
+        state: &Path,
+        open: &[OpenTab],
+        pins: &[crate::tabs::pins::Pin],
+    ) -> Vec<(String, Closing)> {
         let removed = removed(state);
         let mut listed: HashSet<String> = HashSet::new();
         let events = self.load(state).clone();
+        let pinned = |e: &Closing| {
+            pins.iter()
+                .any(|p| p.is_of(Some(e.at), e.session.as_deref(), &e.name, e.path.as_deref()))
+        };
         events
             .into_iter()
             .rev()
-            .filter(|e| e.kind == "closed" && e.lived >= BRIEF_MS)
+            .filter(|e| e.kind == "closed" && (e.lived >= BRIEF_MS || pinned(e)))
             .filter_map(|e| {
                 let path = e.path.as_ref()?;
                 let session = safe_session(&e.session);
+                let own_row = session.is_none() && pinned(&e);
                 let is_open = match session {
                     Some(s) => open.iter().any(|t| t.session.as_deref() == Some(s)),
-                    None => open.iter().any(|t| t.path.as_ref() == Some(path)),
+                    None => !own_row && open.iter().any(|t| t.path.as_ref() == Some(path)),
                 };
                 let key = match session {
                     Some(s) => s.to_string(),
+                    None if own_row => pinned_key(e.at),
                     None => format!("dir:{}", path.display()),
                 };
                 if is_open
@@ -340,6 +356,12 @@ impl Closed {
 
     /// The closing an item of the view stands for, by its key.
     pub fn find(&mut self, state: &Path, key: &str) -> Option<Closing> {
+        if let Some(at) = key
+            .strip_prefix("closed:")
+            .and_then(|a| a.parse::<i64>().ok())
+        {
+            return self.load(state).iter().find(|e| e.at == at).cloned();
+        }
         self.load(state)
             .iter()
             .rev()
@@ -359,8 +381,22 @@ impl Closed {
     pub fn remove(&mut self, state: &Path, key: &str, at: i64) {
         let oldest = self.load(state).first().map_or(0, |e| e.at);
         let sessions_from = util::now_ms() - KEEP_REMOVED_MS;
+        // A pinned shell tab's own row goes with its directory's, so it
+        // doesn't come back as that once its pin is let go.
+        let dir_key = key
+            .strip_prefix("closed:")
+            .and_then(|_| self.find(state, key))
+            .and_then(|e| e.path)
+            .map(|p| format!("dir:{}", p.display()));
         let mut saved: Map<String, Value> = util::read_json_object(removed_file(state));
         saved.insert(key.to_string(), Value::from(at));
+        if let Some(dir_key) = dir_key {
+            let until = saved
+                .get(&dir_key)
+                .and_then(Value::as_f64)
+                .map_or(at, |t| (t as i64).max(at));
+            saved.insert(dir_key, Value::from(until));
+        }
         saved.retain(|_, v| {
             v.as_f64()
                 .is_some_and(|t| t as i64 >= oldest.min(sessions_from))
@@ -375,6 +411,12 @@ impl Closed {
 /// How long a past session removed from the view is remembered: longer
 /// than `wt-revive --sessions` lists one.
 const KEEP_REMOVED_MS: i64 = 15 * 24 * 60 * 60 * 1000;
+
+/// The Reopen view's key for a closed pinned tab with no conversation, a
+/// row of its own.
+fn pinned_key(at: i64) -> String {
+    format!("closed:{at}")
+}
 
 fn is_zero(n: &i64) -> bool {
     *n == 0
@@ -462,7 +504,7 @@ mod tests {
         closed.closed(&state, TabId(82), now + 2, None);
         closed.closed(&state, TabId(80), now + 3, None);
         closed.closed(&state, TabId(81), now + 4, None);
-        let listed = closed.listed(&state, &[]);
+        let listed = closed.listed(&state, &[], &[]);
         assert_eq!(
             listed
                 .iter()
@@ -481,24 +523,24 @@ mod tests {
         );
         assert_eq!(resume_line(listed[0].1.session.as_deref(), || false), None);
         assert_eq!(
-            names(closed.listed(&state, &[open("/work/scratch", None)])),
+            names(closed.listed(&state, &[open("/work/scratch", None)], &[])),
             vec!["ABC-1: Feat", "ABC-1 older"],
             "not a shell's directory open again"
         );
         assert_eq!(
-            names(closed.listed(&state, &[open("/work/abc-1", Some("9999"))])),
+            names(closed.listed(&state, &[open("/work/abc-1", Some("9999"))], &[])),
             vec!["scratch", "ABC-1: Feat"],
             "not a conversation open again, though a tab in its directory is no reason"
         );
         // Removing one leaves out older closings of the same conversation too.
         closed.remove(&state, "1234-abcd", now + 3);
         assert_eq!(
-            names(closed.listed(&state, &[])),
+            names(closed.listed(&state, &[], &[])),
             vec!["scratch", "ABC-1 older"]
         );
         // The log reads back in a new server.
         let mut fresh = Closed::default();
-        assert_eq!(fresh.listed(&state, &[]).len(), 2);
+        assert_eq!(fresh.listed(&state, &[], &[]).len(), 2);
         assert_eq!(
             fresh.find(&state, "9999").map(|e| e.name),
             Some("ABC-1 older".to_string())
@@ -629,7 +671,7 @@ mod tests {
         )
         .unwrap();
         let mut closed = Closed::default();
-        let listed = closed.listed(&state, &[]);
+        let listed = closed.listed(&state, &[], &[]);
         assert_eq!(listed.len(), 1);
         let (key, c) = &listed[0];
         assert_eq!(key, "ab-1");
@@ -703,8 +745,43 @@ mod tests {
             !closed.holds(&state, &elsewhere),
             "no closing of it is logged"
         );
-        closed.remove(&state, "dir:/work/acme", now + 1);
+        closed.remove(&state, &format!("closed:{}", now + 1), now + 1);
         assert!(!closed.holds(&state, &pin), "removed from the Reopen view");
+        let _ = fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn two_closed_pinned_shells_in_one_directory_each_keep_a_row() {
+        let state = temp("pinrows");
+        let mut closed = Closed::default();
+        let now = util::now_ms();
+        for n in [91, 92] {
+            closed.seen(tab(n, "acme", "/work/acme", None), now - 60_000);
+        }
+        closed.closed(&state, TabId(91), now, None);
+        closed.closed(&state, TabId(92), now + 1, None);
+        let pin = |number: usize, at: i64| crate::tabs::pins::Pin {
+            number,
+            closed: at,
+            session: None,
+            name: "acme".into(),
+            path: Some("/work/acme".into()),
+        };
+        let pins = [pin(2, now), pin(3, now + 1)];
+        let open = [open("/work/acme", Some("other"))];
+        let keys: Vec<String> = closed
+            .listed(&state, &open, &pins)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(
+            keys,
+            [format!("closed:{}", now + 1), format!("closed:{now}")],
+            "each its own row, while another tab is open there"
+        );
+        closed.remove(&state, &format!("closed:{}", now + 1), now + 1);
+        assert!(closed.holds(&state, &pins[0]), "the other one's pin holds");
+        assert!(!closed.holds(&state, &pins[1]));
         let _ = fs::remove_dir_all(&state);
     }
 }

@@ -46,9 +46,11 @@ pub struct Pin {
 impl Pin {
     /// Whether the tab closed at `closed` (its closing's time, when it
     /// comes from the log) with this Claude session, name and directory is
-    /// this one: by the closing itself when both know it; else by its
-    /// session when the pinned tab had one; else by its name and directory,
-    /// for a tab with no session alone.
+    /// this one: by its session when the pinned tab had one, whichever of
+    /// the conversation's closings it is; else by the closing itself when
+    /// both know it, as two shells of one name in one directory are told
+    /// apart; else by its name and directory, for a tab with no session
+    /// alone.
     pub fn is_of(
         &self,
         closed: Option<i64>,
@@ -56,11 +58,9 @@ impl Pin {
         name: &str,
         path: Option<&Path>,
     ) -> bool {
-        if let Some(at) = closed.filter(|_| self.closed != 0) {
-            return at == self.closed;
-        }
         match self.session.as_deref() {
             Some(own) => session == Some(own),
+            None if self.closed != 0 && closed.is_some() => closed == Some(self.closed),
             None => {
                 session.is_none()
                     && !self.name.is_empty()

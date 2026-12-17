@@ -675,7 +675,8 @@ impl Usage {
             open.iter().filter_map(|t| t.session.clone()).collect();
         let state = paths::state_dir();
         let now = util::now_ms();
-        let closings = self.closed.listed(&state, &open);
+        let pins = ctx.closed_pin_list();
+        let closings = self.closed.listed(&state, &open, &pins);
         let items = super::reopen::items(
             &closings,
             &self.sessions,
