@@ -664,6 +664,13 @@ fn a_tab_moved_into_its_main_clone_by_hand_keeps_its_name_unless_named_by_you() 
     wait_tab(&server, "the main clone's name again", |t| {
         t["label"] == "app"
     });
+    // Taken away by hand, it stays away once that worktree is removed.
+    git(
+        &main,
+        &["worktree", "remove", "--force", other.to_str().unwrap()],
+    );
+    std::thread::sleep(Duration::from_millis(4_500) * common::patience());
+    assert_eq!(server.ok(&["show", "-t", &id, "@tab_name"]).trim(), "");
 
     // A plain directory removed under the pane pins nothing: back in the
     // main clone, the tab is named after it.

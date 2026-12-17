@@ -323,9 +323,12 @@ impl Server {
             return;
         };
         let main = PathBuf::from(main);
+        // A pane no longer in the tab (a layout restored under new ids) is
+        // no move of the one that kept it.
         let Some(dir) = by
             .parse::<crate::mux::PaneId>()
             .ok()
+            .filter(|pane| tab.layout.panes().contains(pane))
             .and_then(|pane| self.pane_dir_as_said(pane))
             .filter(|d| d.is_dir())
         else {
@@ -341,7 +344,9 @@ impl Server {
     /// Keeps the name a pane of the tab noted for a worktree that is gone
     /// once the tab is named from that worktree's main clone (`dir`), by
     /// whichever pane: one left in the removed directory, never arriving
-    /// anywhere itself, still gives the tab its name.
+    /// anywhere itself, still gives the tab its name. A pane that already
+    /// arrived in the main clone has had its say, so a name it kept and
+    /// you took away stays away.
     fn keep_removed_worktree_name(&mut self, tab_id: TabId, pane: crate::mux::PaneId, dir: &Path) {
         let Some(place) = git::locate(dir).filter(|p| p.worktree().is_none()) else {
             return;
@@ -354,7 +359,8 @@ impl Server {
             .unwrap_or_default();
         let gone = panes.iter().find_map(|p| {
             let note = self.part::<TabNames>().in_worktree.get(p)?;
-            (note.main == main && !note.worktree.exists()).then(|| (*p, note.clone()))
+            (note.main == main && !note.arrived && !note.worktree.exists())
+                .then(|| (*p, note.clone()))
         });
         if let Some((noted_for, note)) = gone {
             self.part_mut::<TabNames>().in_worktree.remove(&noted_for);
