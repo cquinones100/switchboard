@@ -152,10 +152,8 @@ impl Server {
             shown.gone = true;
             return;
         }
-        if let Some(pane) = naming {
-            self.keep_removed_worktree_name(tab_id, pane, &dir);
-            self.give_back_on_return(tab_id, &dir);
-        }
+        self.keep_removed_worktree_name(tab_id, &dir);
+        self.give_back_on_return(tab_id, &dir);
         let (facts, asks) = self
             .part_mut::<TabNames>()
             .names
@@ -359,7 +357,7 @@ impl Server {
     /// anywhere itself, still gives the tab its name. A pane that already
     /// arrived in the main clone has had its say, so a name it kept and
     /// you took away stays away.
-    fn keep_removed_worktree_name(&mut self, tab_id: TabId, pane: crate::mux::PaneId, dir: &Path) {
+    fn keep_removed_worktree_name(&mut self, tab_id: TabId, dir: &Path) {
         let Some(place) = git::locate(dir).filter(|p| p.worktree().is_none()) else {
             return;
         };
@@ -374,9 +372,9 @@ impl Server {
             let counts = !note.arrived || note.given_back;
             (note.main == main && counts && !note.worktree.exists()).then_some((*p, note))
         });
+        // Kept for the pane that worked there, whichever pane names the tab.
         if let Some((noted_for, note)) = gone {
-            self.set_worktree_note(noted_for, None);
-            self.keep_worktree_name(tab_id, pane, &note);
+            self.keep_worktree_name(tab_id, noted_for, &note);
         }
     }
 

@@ -407,6 +407,19 @@ fn a_tab_keeps_its_name_when_a_pane_in_the_main_clone_has_the_focus_as_the_workt
     server.ok(&["respawn", "-t", &first, "-c", main.to_str().unwrap(), "sh"]);
     std::thread::sleep(Duration::from_millis(2_500) * common::patience());
     assert_eq!(first_tab(&server)["label"], named["label"]);
+
+    // The shell, which never worked in the worktree, moving on takes nothing.
+    let elsewhere = server.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    client.type_text(&format!("cd {}\r", elsewhere.display()));
+    wait_tab(&server, "the shell elsewhere", |t| {
+        t["path"] == elsewhere.to_string_lossy().as_ref()
+    });
+    std::thread::sleep(Duration::from_millis(2_500) * common::patience());
+    assert_eq!(
+        server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
+        named["label"].as_str().unwrap()
+    );
     server.ok(&["select-pane", "-t", &first]);
     assert_eq!(
         server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
