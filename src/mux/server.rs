@@ -1401,6 +1401,22 @@ impl Server {
                     return;
                 };
                 let allowed = super::passthrough::graphics_allowed(&slot.opts);
+                // Graphics commands reach the terminal at once and cells at
+                // the next draw, so what earlier output changed is drawn
+                // first: an image replaced while cells still pointing at it
+                // are undrawn (the browser view's two frames, taken in turn)
+                // would show over the picture those cells meant.
+                let draws_first = allowed && super::passthrough::holds_graphics(&bytes);
+                if draws_first && self.clients.values().any(|c| c.dirty) {
+                    self.draw_dirty();
+                }
+                let Some(slot) = self
+                    .panes
+                    .get_mut(&id)
+                    .filter(|s| s.pane.generation() == generation)
+                else {
+                    return;
+                };
                 slot.pane.pass_graphics(allowed);
                 let notices = slot.pane.process(&bytes);
                 let tab = slot.tab;

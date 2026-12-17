@@ -529,8 +529,8 @@ fn wait_for_graphics() -> bool {
     }
 }
 
-/// The least time between two frames, longer than the workspace takes to
-/// draw a pane's output.
+/// The least time between two frames, so a page that changes all the time
+/// costs the workspace twenty frames a second at most.
 const FRAME_GAP: Duration = Duration::from_millis(50);
 
 /// What the view says once Chrome's connection has closed.
@@ -632,15 +632,19 @@ pub fn run() -> ExitCode {
                     viewer.page_rows(),
                     &png,
                 ));
+                // The cells switched in one synchronized update, so the
+                // workspace never draws rows of both images.
+                let _ = out.write_all(b"\x1b[?2026h");
                 let _ = out.write_all(viewer.body(ids[next]).as_bytes());
+                let _ = out.write_all(b"\x1b[?2026l");
                 let _ = out.flush();
                 shown = next;
                 drop(out);
                 let first = !viewer.drawn;
                 viewer.drawn = true;
-                // Acked a moment later, so Chrome's next frame comes after the
-                // workspace has drawn this one's cells: two frames reaching it
-                // together would replace the image still on screen.
+                // Acked a moment later, to pace Chrome's frames; the
+                // workspace draws these cells before it passes on the next
+                // frame's image, which goes to the image they no longer show.
                 let later = asks.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(FRAME_GAP);

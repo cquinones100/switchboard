@@ -341,17 +341,19 @@ fn agent_of(chrome: &Path) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let until = Instant::now() + Duration::from_secs(2);
-    while child.try_wait().ok()?.is_none() {
-        if Instant::now() > until {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let mut printed = String::new();
-    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut printed).ok()?;
+    // Read on a thread of its own, so a helper Chrome leaves holding its
+    // output open can't hold the read past the deadline either.
+    let mut out = child.stdout.take()?;
+    let (send, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut printed = String::new();
+        let _ = std::io::Read::read_to_string(&mut out, &mut printed);
+        let _ = send.send(printed);
+    });
+    let printed = read.recv_timeout(Duration::from_secs(2));
+    let _ = child.kill();
+    let _ = child.wait();
+    let printed = printed.ok()?;
     agent_for(&printed)
 }
 

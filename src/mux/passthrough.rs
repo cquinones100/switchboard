@@ -164,6 +164,11 @@ impl Scanner {
     }
 }
 
+/// Whether output holds the start of one of kitty's graphics commands.
+pub(super) fn holds_graphics(bytes: &[u8]) -> bool {
+    bytes.windows(3).any(|w| w == [ESC, b'_', b'G'])
+}
+
 impl Server {
     /// Sends graphics commands from a pane in `tab` to every client showing
     /// its session that takes them (all but those the server draws the
