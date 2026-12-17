@@ -254,6 +254,60 @@ fn a_tab_keeps_its_name_after_its_worktree_is_removed_and_in_the_main_clone() {
 }
 
 #[test]
+fn a_tab_keeps_its_removed_worktrees_name_whichever_pane_had_the_focus() {
+    let server = TestServer::start();
+    settings(
+        &server,
+        json!({"github": false, "linear": false, "tab_colors": "project_soft"}),
+    );
+    let main = server.dir.path().join("app");
+    repo(&main, "main");
+    let worktree = main.join(".claude/worktrees/fix-login");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "fix-login",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    let mut client = server.attach(100, 30);
+    client.wait_text("$");
+    client.type_text(&format!("cd {}\r", worktree.display()));
+    let named = wait_tab(&server, "the worktree's name", |t| {
+        t["path"] == worktree.to_string_lossy().as_ref()
+    });
+    let id = named["id"].as_str().unwrap().to_string();
+    let first = named["panes"][0]["id"].as_str().unwrap().to_string();
+
+    // A second pane in the worktree has the focus as the worktree goes.
+    let second = server.ok(&["split", "-t", &first, "-c", worktree.to_str().unwrap()]);
+    wait_tab(&server, "the split", |t| {
+        t["panes"].as_array().unwrap().len() == 2
+    });
+    git(
+        &main,
+        &["worktree", "remove", "--force", worktree.to_str().unwrap()],
+    );
+    std::thread::sleep(Duration::from_millis(2_500) * common::patience());
+
+    // The first pane, focused again, arrives in the main clone.
+    server.ok(&["select-pane", "-t", &first]);
+    client.type_text(&format!("cd {}\r", main.display()));
+    wait_tab(&server, "the main clone's path", |t| {
+        t["path"] == main.to_string_lossy().as_ref()
+    });
+    assert_eq!(
+        server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
+        named["label"].as_str().unwrap()
+    );
+    server.ok(&["kill-pane", "-t", second.trim()]);
+}
+
+#[test]
 fn a_tab_moved_into_its_main_clone_by_hand_keeps_its_name_unless_named_by_you() {
     let server = TestServer::start();
     settings(
@@ -341,8 +395,8 @@ fn a_tab_moved_into_its_main_clone_by_hand_keeps_its_name_unless_named_by_you() 
         t["label"] == named["label"]
     });
 
-    // Back in the main clone, its name is the main clone's once the kept
-    // name is taken away.
+    // Kept in the main clone, then on into another worktree, the tab takes
+    // that worktree's name.
     client.type_text(&format!("cd {}\r", main.display()));
     wait_tab(&server, "the main clone's path again", |t| {
         t["path"] == main.to_string_lossy().as_ref()
@@ -351,6 +405,22 @@ fn a_tab_moved_into_its_main_clone_by_hand_keeps_its_name_unless_named_by_you() 
         server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
         named["label"].as_str().unwrap()
     );
+    client.type_text(&format!("cd {}\r", other.display()));
+    wait_tab(
+        &server,
+        "the other worktree's name after the kept one",
+        |t| {
+            t["options"]["@tab_name"].is_null()
+                && t["label"].as_str().unwrap().contains("fix-signup")
+        },
+    );
+
+    // Back in the main clone, its name is the main clone's once the kept
+    // name is taken away.
+    client.type_text(&format!("cd {}\r", main.display()));
+    wait_tab(&server, "the main clone's path a third time", |t| {
+        t["path"] == main.to_string_lossy().as_ref()
+    });
     server.ok(&["set", "-t", &id, "-u", "@tab_name"]);
     wait_tab(&server, "the main clone's name again", |t| {
         t["label"] == "app"

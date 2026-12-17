@@ -81,8 +81,4 @@ pub struct TabNames {
     /// the tab in front of someone, by the tab and the PR's key: each is
     /// taken off the tab's list at the lookups' next answer.
     pub finished_seen: std::collections::HashSet<(TabId, String)>,
-    /// The name each tab was given as it moved from a linked worktree into
-    /// its main clone (`Server::keep_worktree_name`), with that worktree:
-    /// given back to the tab's facts as it returns there, the name unchanged.
-    pub kept: HashMap<TabId, (std::path::PathBuf, String)>,
 }

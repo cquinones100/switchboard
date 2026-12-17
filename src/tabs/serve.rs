@@ -33,6 +33,10 @@ fn names_file() -> PathBuf {
     paths::cache_dir().join("tab-names.json")
 }
 
+/// The tab option holding the name `Server::keep_worktree_name` gave the
+/// tab, saved with the layout as `@tab_name` is.
+const KEPT_NAME: &str = "@tab_name_kept";
+
 /// What a tab shows, as last worked out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
@@ -215,16 +219,20 @@ impl Server {
     /// the tab's `@tab_name`, so it is saved with the layout, and `/wt`,
     /// `wt` and a rename replace it as they do any other.
     /// Only the pane the tab was named after moving counts, so focusing
-    /// another pane of the tab, in the main clone, pins nothing.
+    /// another pane of the tab, in the main clone, pins nothing, unless the
+    /// worktree was removed, when any pane arriving in the main clone does.
+    /// The name is also kept as `KEPT_NAME`, so `give_back_kept_name` can
+    /// tell it from one given since.
     fn keep_worktree_name(&mut self, tab_id: TabId, pane: crate::mux::PaneId, dir: &Path) {
         let Some(shown) = self.part::<TabNames>().shown.get(&tab_id) else {
             return;
         };
-        let Some(worktree) = shown.worktree.clone() else {
+        let Some(worktree) = shown.worktree.as_ref() else {
             return;
         };
-        if shown.pane != Some(pane) || shown.label.is_empty() || self.tab_own_name(tab_id).is_some()
-        {
+        let worktree_removed = shown.gone && !worktree.exists();
+        let moved_itself = shown.pane == Some(pane) || worktree_removed;
+        if !moved_itself || shown.label.is_empty() || self.tab_own_name(tab_id).is_some() {
             return;
         }
         let Some(place) = git::locate(dir) else {
@@ -247,30 +255,31 @@ impl Server {
         };
         if let Some(tab) = self.tabs.get_mut(&tab_id) {
             tab.opts.insert("@tab_name".into(), name.clone());
-            self.part_mut::<TabNames>()
-                .kept
-                .insert(tab_id, (worktree, name));
+            tab.opts.insert(KEPT_NAME.into(), name);
         }
     }
 
-    /// Takes back the name `keep_worktree_name` gave a tab as it returns
-    /// into the worktree it was kept from, while the name is still the one
+    /// Takes back the name `keep_worktree_name` gave a tab as its pane
+    /// enters a linked worktree again, while the name is still the one
     /// kept: a brief visit to the main clone leaves the tab following its
-    /// worktree's ticket and PR as before.
+    /// worktree's ticket and PR, and a tab moved on to other work takes
+    /// that work's name. A name given since (a rename) stays.
     fn give_back_kept_name(&mut self, tab_id: TabId, dir: &Path) {
-        let Some((worktree, name)) = self.part::<TabNames>().kept.get(&tab_id).cloned() else {
+        let Some(tab) = self.tabs.get(&tab_id) else {
             return;
         };
+        if !tab.opts.contains_key(KEPT_NAME) {
+            return;
+        }
         let in_a_worktree = git::locate(dir).is_some_and(|p| p.worktree().is_some());
         if !in_a_worktree {
             return;
         }
-        self.part_mut::<TabNames>().kept.remove(&tab_id);
-        let back_where_it_was_kept = git::top_level(dir).as_deref() == Some(worktree.as_path());
         let Some(tab) = self.tabs.get_mut(&tab_id) else {
             return;
         };
-        if back_where_it_was_kept && tab.opts.get("@tab_name") == Some(&name) {
+        let kept = tab.opts.remove(KEPT_NAME);
+        if tab.opts.get("@tab_name") == kept.as_ref() {
             tab.opts.remove("@tab_name");
         }
     }
@@ -307,10 +316,6 @@ impl Server {
         self.parts
             .get_mut::<TabNames>()
             .shown
-            .retain(|id, _| tabs.contains_key(id));
-        self.parts
-            .get_mut::<TabNames>()
-            .kept
             .retain(|id, _| tabs.contains_key(id));
         self.part_mut::<TabNames>().names.prune(Instant::now());
     }
