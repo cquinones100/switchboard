@@ -255,6 +255,7 @@ pub enum Update {
 
 /// What an answer is to, among the calls whose answers are read.
 enum Waiting {
+    Version,
     Targets,
     Created,
     Attached,
@@ -318,6 +319,13 @@ where
     }
 }
 
+/// Chrome's user agent as a Chrome with a window says it: headless Chrome
+/// names itself `HeadlessChrome`, which sites behind a bot check (claude.ai's
+/// Cloudflare) stop at a check that never passes.
+pub fn as_chrome(agent: &str) -> String {
+    agent.replace("HeadlessChrome/", "Chrome/")
+}
+
 /// Drives the page at `ws` until the view closes or Chrome goes: `url`
 /// opened at `size`, each update handed to `tell`, each ask passed on.
 pub async fn drive(
@@ -347,6 +355,15 @@ pub async fn drive(
     let mut size = size;
     let mut target: Option<String> = None;
     let mut main_frame: Option<String> = None;
+    let mut agent: Option<String> = None;
+    // Asked first, so its answer comes before the page is attached.
+    conn.call(
+        "Browser.getVersion",
+        json!({}),
+        false,
+        Some(Waiting::Version),
+    )
+    .await;
     conn.call(
         "Target.setDiscoverTargets",
         json!({ "discover": true }),
@@ -377,6 +394,9 @@ pub async fn drive(
                     let (_, what) = conn.waiting.remove(at);
                     let result = &v["result"];
                     match what {
+                        Waiting::Version => {
+                            agent = result["userAgent"].as_str().map(as_chrome);
+                        }
                         Waiting::Targets => {
                             let page = result["targetInfos"]
                                 .as_array()
@@ -408,6 +428,9 @@ pub async fn drive(
                             };
                             conn.session = Some(session.to_string());
                             conn.page("Page.enable", json!({})).await;
+                            if let Some(agent) = &agent {
+                                conn.page("Emulation.setUserAgentOverride", json!({ "userAgent": agent })).await;
+                            }
                             // Every document the page asks for, redirects
                             // included, held until it passes the address
                             // check, and counted.
@@ -610,5 +633,14 @@ mod tests {
         assert_eq!(ws_of("53211\n"), None);
         assert_eq!(ws_of(""), None);
         assert_eq!(ws_of("x\n/devtools"), None);
+    }
+
+    #[test]
+    fn the_page_says_it_is_chrome_not_headless_chrome() {
+        let headless = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.60 Safari/537.36";
+        assert_eq!(
+            as_chrome(headless),
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.60 Safari/537.36"
+        );
     }
 }
