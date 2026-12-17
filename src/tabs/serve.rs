@@ -46,7 +46,7 @@ pub const KEPT_FROM: &str = "@tab_name_kept_from";
 pub const KEPT_BY: &str = "@tab_name_kept_by";
 
 /// The pane option holding its `WorktreeNote`, as JSON.
-const WORKTREE_NOTE: &str = "@tab_worktree_note";
+const WORKTREE_NOTE: &str = "@worktree_note";
 
 /// The tab option naming the main clone the name was kept in.
 pub const KEPT_IN: &str = "@tab_name_kept_in";
@@ -328,7 +328,8 @@ impl Server {
     }
 
     /// Gives back a kept name as the pane that kept it (`KEPT_BY`) moves on
-    /// out of the main clone it was kept in, anywhere else.
+    /// out of the main clone it was kept in, anywhere else, while the
+    /// worktree it came from is still there.
     fn follow_kept_by(&mut self, tab_id: TabId) {
         let Some(tab) = self.tabs.get(&tab_id) else {
             return;
@@ -336,6 +337,14 @@ impl Server {
         let (Some(by), Some(main)) = (tab.opts.get(KEPT_BY), tab.opts.get(KEPT_IN)) else {
             return;
         };
+        // A landed worktree, gone, has no work to follow: its name stays.
+        if tab
+            .opts
+            .get(KEPT_FROM)
+            .is_none_or(|from| !Path::new(from).exists())
+        {
+            return;
+        }
         let main = PathBuf::from(main);
         // A pane no longer in the tab (a layout restored under new ids) is
         // no move of the one that kept it.
@@ -474,14 +483,13 @@ impl Server {
     /// Takes back the name `keep_worktree_name` gave the tab, while it is
     /// still the one kept: a name given since (a rename) stays. Given back,
     /// not taken away by hand, so the worktree's notes count again once it
-    /// goes.
+    /// goes, unless the name was taken away by hand already.
     fn give_back_kept_name(&mut self, tab_id: TabId) {
-        let from = self
-            .tabs
-            .get(&tab_id)
-            .and_then(|tab| tab.opts.get(KEPT_FROM))
-            .map(PathBuf::from);
-        if let Some(from) = from {
+        let still_kept = self.tabs.get(&tab_id).and_then(|tab| {
+            let kept = tab.opts.get(KEPT_NAME)?;
+            (tab.opts.get("@tab_name") == Some(kept)).then(|| tab.opts.get(KEPT_FROM))?
+        });
+        if let Some(from) = still_kept.map(PathBuf::from) {
             self.mark_spent(tab_id, &from, false);
         }
         let Some(tab) = self.tabs.get_mut(&tab_id) else {

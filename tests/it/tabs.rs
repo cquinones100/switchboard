@@ -350,12 +350,17 @@ fn a_tab_keeps_its_removed_worktrees_name_whichever_pane_had_the_focus() {
         t["path"] == main.to_string_lossy().as_ref()
     });
 
-    // Moved on out of the repository, the tab takes its new directory's
-    // name.
+    // Moved on out of the repository, the landed worktree being gone, the
+    // tab keeps saying what it did.
     client.type_text(&format!("cd {}\r", elsewhere.display()));
-    wait_tab(&server, "the new directory's name", |t| {
-        t["options"]["@tab_name"].is_null() && t["label"] == "elsewhere"
+    wait_tab(&server, "the pane elsewhere", |t| {
+        t["path"] == elsewhere.to_string_lossy().as_ref()
     });
+    std::thread::sleep(Duration::from_millis(2_500) * common::patience());
+    assert_eq!(
+        server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
+        named["label"].as_str().unwrap()
+    );
 }
 
 #[test]
