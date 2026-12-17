@@ -34,7 +34,9 @@
 //! session start a second at most, and the session gets the part alone.
 //!
 //! A session in a pane is told its tab's number too, as `switchboard tabs`
-//! numbers it, and the tab's label: Claude Code's own name for a session
+//! numbers it as the session starts (and to read it there again before
+//! naming it, since `switchboard tab-number` can move it), and the tab's
+//! label: Claude Code's own name for a session
 //! (`switchboard-66`) ends in digits of its own, which a session that
 //! didn't know its tab's number took for one, and a message to another tab
 //! says which tab it comes from by that number.
@@ -76,7 +78,7 @@ pub fn answer(tab: Option<(&str, &str)>, note: Option<&Path>) -> String {
     let mut part = as_set();
     if let Some((number, label)) = tab {
         part.push_str(&format!(
-            "\n# This tab\n\nThis session is in tab {number}, {label}. Say so by that number when you write to another tab.\n"
+            "\n# This tab\n\nThis session is in tab {number}, {label}. A tab's number can be moved, so before writing to another tab read yours again from `switchboard tabs` (the line whose place ends in your `$SWITCHBOARD_PANE`) and say so by it.\n"
         ));
     }
     let context = match note {
