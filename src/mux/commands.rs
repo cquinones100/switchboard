@@ -133,6 +133,7 @@ pub const NAMES: &[&str] = &[
     "kill-pane",
     "kill-tab",
     "rename-tab",
+    "tab-number",
     "set",
     "show",
     "display",
@@ -220,6 +221,10 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "rename-tab",
         "rename-tab [-t tab] name: \"\" to name it after its directory",
+    ),
+    (
+        "tab-number",
+        "tab-number [-t tab] <n> | --pin | --unpin [<n>]: the tab moved to number n, swapping numbers with the open tab that has it; --pin keeps its number from new tabs while it is closed, given back as the Reopen view reopens it; --unpin takes that off, with <n> the open tab numbered n's, else the closed tab's pinned to n",
     ),
     (
         "set",
@@ -596,6 +601,14 @@ impl Server {
                 }
             }),
             "rename-tab" => self.cmd_rename(rest, caller),
+            "tab-number" => {
+                let (long, short): (Vec<String>, Vec<String>) =
+                    rest.iter().cloned().partition(|a| a.starts_with("--"));
+                Args::parse(&short, "t").and_then(|a| {
+                    let tab = self.tab_from(&a, caller);
+                    self.tab_number_command(&long, &a.rest, a.has('t'), tab)
+                })
+            }
             "set" => self.cmd_set(rest, caller),
             "show" => self.cmd_show(rest, caller),
             "display" => self.cmd_display(rest, caller),

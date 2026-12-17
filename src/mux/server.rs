@@ -525,6 +525,8 @@ pub struct Server {
     /// The tabs whose autopilot plan is being looked for (`find_tab_plan`),
     /// which a new tab waits for before choosing a note to open beside it.
     pub(crate) plans_looked_for: std::collections::HashSet<TabId>,
+    /// The closed tabs pinned to their numbers (src/tabs/pins.rs).
+    pub(crate) closed_pins: crate::tabs::pins::Pins,
     pub(super) pane_tx: mpsc::UnboundedSender<PaneEvent>,
     pub sessions: Vec<Session>,
     pub tabs: HashMap<TabId, Tab>,
@@ -1257,6 +1259,7 @@ impl Server {
             agents: crate::agent::Agents::default(),
             opening_beside: false,
             plans_looked_for: Default::default(),
+            closed_pins: Default::default(),
             next_tab: 1,
             next_pane: 1,
             quit: false,
@@ -1651,8 +1654,8 @@ impl Server {
     }
 
     /// Gives every tab without a number (one just opened, or one from a
-    /// build before numbers) the smallest no other open tab has, as
-    /// `fill_numbers` says. The Notifications window takes none.
+    /// build before numbers) the smallest no other open tab has and no
+    /// closed tab is pinned to, as `fill_numbers` says. The Notifications window takes none.
     pub fn number_tabs(&mut self) {
         let (notices, order): (Vec<TabId>, Vec<TabId>) = self
             .sessions
@@ -1664,8 +1667,9 @@ impl Server {
                 tab.opts.remove(TAB_NUMBER);
             }
         }
+        let held = self.closed_pin_numbers();
         let have: Vec<usize> = order.iter().map(|t| self.tab_number(*t)).collect();
-        for ((tab, had), n) in order.into_iter().zip(&have).zip(fill_numbers(&have)) {
+        for ((tab, had), n) in order.into_iter().zip(&have).zip(fill_numbers(&have, &held)) {
             if *had != n
                 && let Some(t) = self.tabs.get_mut(&tab)
             {
@@ -3757,6 +3761,9 @@ impl Server {
             Action::RemindTab => self.remind_tab(id, current_tab),
             Action::TabStatus => self.tab_status_menu(id, current_tab),
             Action::TabWaitOn => self.tab_waits_menu(id, current_tab),
+            Action::TabNumber => self.tab_number_menu(id, current_tab),
+            Action::PinTabNumber => self.pin_tab_number_asked(id, current_tab, true),
+            Action::UnpinTabNumber => self.pin_tab_number_asked(id, current_tab, false),
             Action::TabTitle => self.show_tab_title(id, current_tab),
             Action::TabPrs => self.pick_from_tab_prs(id, current_tab),
             Action::ReopenLastTab => {
@@ -4955,7 +4962,7 @@ pub(crate) fn place_usable(place: &Place) -> bool {
     }
 }
 
-fn fill_numbers(have: &[usize]) -> Vec<usize> {
+fn fill_numbers(have: &[usize], held: &[usize]) -> Vec<usize> {
     let mut used = std::collections::HashSet::new();
     let kept: Vec<bool> = have.iter().map(|n| *n > 0 && used.insert(*n)).collect();
     let mut next = 1;
@@ -4965,7 +4972,7 @@ fn fill_numbers(have: &[usize]) -> Vec<usize> {
             if kept {
                 return *n;
             }
-            while used.contains(&next) {
+            while used.contains(&next) || held.contains(&next) {
                 next += 1;
             }
             used.insert(next);
@@ -5030,13 +5037,32 @@ mod tests {
 
     #[test]
     fn tabs_keep_their_numbers_and_the_rest_take_the_smallest_free() {
-        assert_eq!(fill_numbers(&[0, 0, 0]), [1, 2, 3], "by place, as before");
-        assert_eq!(fill_numbers(&[1, 0, 4]), [1, 2, 4]);
-        assert_eq!(fill_numbers(&[0, 1]), [2, 1], "a kept one is never moved");
         assert_eq!(
-            fill_numbers(&[3, 3, 0]),
+            fill_numbers(&[0, 0, 0], &[]),
+            [1, 2, 3],
+            "by place, as before"
+        );
+        assert_eq!(fill_numbers(&[1, 0, 4], &[]), [1, 2, 4]);
+        assert_eq!(
+            fill_numbers(&[0, 1], &[]),
+            [2, 1],
+            "a kept one is never moved"
+        );
+        assert_eq!(
+            fill_numbers(&[3, 3, 0], &[]),
             [3, 1, 2],
             "the first keeps a twice-held one"
+        );
+    }
+
+    #[test]
+    fn a_new_tab_skips_the_numbers_closed_pinned_tabs_hold() {
+        assert_eq!(fill_numbers(&[1, 0], &[2]), [1, 3]);
+        assert_eq!(fill_numbers(&[0, 0, 0], &[1, 3]), [2, 4, 5]);
+        assert_eq!(
+            fill_numbers(&[2], &[2]),
+            [2],
+            "an open tab keeps its own number"
         );
     }
 

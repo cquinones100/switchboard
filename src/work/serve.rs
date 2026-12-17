@@ -1650,9 +1650,7 @@ impl StartWork {
                 (default, landing, claimed, plan)
             },
             move |server, client, (default, landing, claimed, plan)| {
-                let tab = (1..)
-                    .find(|n| server.tab_numbered(*n).is_none())
-                    .unwrap_or(1);
+                let tab = server.next_free_number();
                 let linked = open
                     .linked
                     .filter(|t| server.tabs().contains_key(t))

@@ -200,6 +200,7 @@ impl Usage {
                 self.claudes = found;
                 self.surveying = false;
                 self.see_tabs(ctx);
+                self.settle_pins(ctx);
             }
             UsageEvent::Reading {
                 at,
@@ -609,10 +610,10 @@ impl Usage {
         panes.iter().find_map(|p| self.claudes.get(p))
     }
 
-    /// The Reopen view, from the log and the past sessions last read.
-    fn reopen_view(&mut self, ctx: &mut dyn Ctx) -> ViewData {
-        let tabs = Self::tab_list(ctx);
-        let open: Vec<OpenTab> = tabs
+    /// Every open tab's directory and Claude session, for leaving out of the
+    /// Reopen view what is open again.
+    fn open_tabs(&self, ctx: &dyn Ctx) -> Vec<OpenTab> {
+        Self::tab_list(ctx)
             .iter()
             .map(|(tab, _)| OpenTab {
                 path: Self::tab_reopen_path(ctx, *tab),
@@ -620,12 +621,79 @@ impl Usage {
                     .tab_claude_session(ctx, *tab)
                     .map(|c| c.session_id.clone()),
             })
+            .collect()
+    }
+
+    /// A closed pinned tab whose conversation is resumed in a tab some
+    /// other way than the Reopen view (M-o, `claude --resume`) is given its
+    /// number back there, as reopening it would; one open again pinned (a
+    /// tab a restart restored after a logout closed it) or whose closing is
+    /// no longer in the log (past the 200 kept, or removed from the Reopen
+    /// view) is let go, so its number never stays kept with no way back.
+    fn settle_pins(&mut self, ctx: &mut dyn Ctx) {
+        let mut pins = ctx.closed_pin_list();
+        if pins.is_empty() {
+            return;
+        }
+        let resumed: Vec<(TabId, String)> = Self::tab_list(ctx)
+            .into_iter()
+            .filter_map(|(tab, _)| {
+                let session = self.tab_claude_session(ctx, tab)?.session_id.clone();
+                pins.iter()
+                    .any(|p| p.session.as_deref() == Some(session.as_str()))
+                    .then_some((tab, session))
+            })
             .collect();
+        for (tab, session) in &resumed {
+            ctx.give_pin_back(*tab, None, Some(session), "", None);
+        }
+        if !resumed.is_empty() {
+            pins = ctx.closed_pin_list();
+        }
+        // A tab a restart restored holds its own number, so another pinned
+        // tab of the same name and directory never counts as it.
+        type Open = (usize, Option<String>, String, Option<PathBuf>);
+        let open_pinned: Vec<Open> = Self::tab_list(ctx)
+            .into_iter()
+            .filter(|(tab, _)| {
+                ctx.tab(*tab)
+                    .is_some_and(|t| crate::tabs::pins::is_pinned(&t.opts))
+            })
+            .map(|(tab, number)| {
+                (
+                    number,
+                    self.tab_claude_session(ctx, tab)
+                        .map(|c| c.session_id.clone()),
+                    ctx.tab_label(tab),
+                    Self::tab_reopen_path(ctx, tab),
+                )
+            })
+            .collect();
+        let state = paths::state_dir();
+        let gone: Vec<usize> = pins
+            .iter()
+            .filter(|p| {
+                let open_again = open_pinned.iter().any(|(number, s, name, path)| {
+                    *number == p.number && p.is_of(None, s.as_deref(), name, path.as_deref())
+                });
+                open_again || !self.closed.holds(&state, p)
+            })
+            .map(|p| p.number)
+            .collect();
+        if !gone.is_empty() {
+            ctx.let_go_pins(gone);
+        }
+    }
+
+    /// The Reopen view, from the log and the past sessions last read.
+    fn reopen_view(&mut self, ctx: &mut dyn Ctx) -> ViewData {
+        let open = self.open_tabs(ctx);
         let running: std::collections::HashSet<String> =
             open.iter().filter_map(|t| t.session.clone()).collect();
         let state = paths::state_dir();
         let now = util::now_ms();
-        let closings = self.closed.listed(&state, &open);
+        let pins = ctx.closed_pin_list();
+        let closings = self.closed.listed(&state, &open, &pins);
         let items = super::reopen::items(
             &closings,
             &self.sessions,
@@ -843,6 +911,22 @@ impl Usage {
         let model = ctx.sidebar_all_tabs().into_iter().find(|t| t.id == tab);
         let seen = self.tab_now(ctx, tab, index, model.as_ref());
         self.closed.seen(seen, now);
+        // A pinned tab's number is kept from new tabs until it reopens, by
+        // what the log keeps of it (a Claude that quit before it closed
+        // still its session).
+        if ctx
+            .tab(tab)
+            .is_some_and(|t| crate::tabs::pins::is_pinned(&t.opts))
+            && let Some(last) = self.closed.last_seen(tab)
+        {
+            ctx.keep_closed_pin(crate::tabs::pins::Pin {
+                number: index,
+                closed: now,
+                session: last.session.clone(),
+                name: last.name.clone(),
+                path: last.path.clone(),
+            });
+        }
         self.closed
             .closed(&paths::state_dir(), tab, now, shot.as_ref());
         if self.wanted(ViewKind::Reopen, Instant::now()) {
@@ -862,7 +946,7 @@ impl Usage {
         key: &str,
     ) -> Result<(TabId, Option<String>), String> {
         let state = paths::state_dir();
-        let Some(closing) = self.closed.find(&state, key) else {
+        let Some(closing) = self.closed.find(&state, key, &ctx.closed_pin_list()) else {
             return Err("That tab isn't in the closed list any more.".into());
         };
         let session = ctx
@@ -891,6 +975,18 @@ impl Usage {
                 crate::mux::server::Opened::Front,
             )
             .map_err(|e| format!("Couldn't open it: {e:#}"))?;
+        ctx.give_pin_back(
+            tab,
+            Some(closing.at),
+            closing.session.as_deref(),
+            &closing.name,
+            closing.path.as_deref(),
+        );
+        // A pinned shell tab's own row goes once it is reopened, so it
+        // never comes back as its directory's once the tab closes again.
+        if key.starts_with("closed:") {
+            self.closed.remove(&state, key, closing.at);
+        }
         // A sealed review stays one, so closing it again keeps its try.
         if let Some(sealed) = &closing.sealed
             && let Some(t) = ctx.tab_mut(tab)
@@ -1007,6 +1103,7 @@ impl Usage {
                 crate::mux::server::Opened::Front,
             )
             .map_err(|e| format!("Couldn't open it: {e:#}"))?;
+        ctx.give_pin_back(tab, None, Some(&row.id), "", None);
         ctx.send_later(
             TYPE_AFTER,
             Event::to::<Usage>(UsageEvent::Type { pane, text }),
@@ -1032,7 +1129,10 @@ impl Usage {
             ctx.say(Some(client), "No closed tab to reopen.");
             return;
         };
-        let closed_at = self.closed.find(&state, &item.id).map(|c| c.at);
+        let closed_at = self
+            .closed
+            .find(&state, &item.id, &ctx.closed_pin_list())
+            .map(|c| c.at);
         match self.reopen_closed(ctx, client, &item.id) {
             Ok((_, note)) => {
                 if let Some(at) = closed_at {
@@ -1055,7 +1155,15 @@ impl Usage {
         let state = paths::state_dir();
         // Up to the newest of its closing and its session's last use, so a
         // conversation resumed elsewhere since it closed goes too.
-        let closed = self.closed.find(&state, key).map(|c| c.at);
+        let closing = self.closed.find(&state, key, &ctx.closed_pin_list());
+        // Its number, if it was pinned, is free again.
+        match &closing {
+            Some(c) => {
+                ctx.drop_closed_pin(Some(c.at), c.session.as_deref(), &c.name, c.path.as_deref())
+            }
+            None => ctx.drop_closed_pin(None, Some(key), "", None),
+        }
+        let closed = closing.map(|c| c.at);
         let used = self
             .sessions
             .iter()

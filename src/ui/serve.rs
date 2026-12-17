@@ -1459,6 +1459,8 @@ impl Server {
             .and_then(|p| self.pane_dir(p))
             .is_some_and(|dir| crate::work::serve::review_repo(&dir).is_some());
         entries.retain(|e| reviews || e.action != crate::mux::keys::Action::ReviewPr);
+        let not_offered = self.pin_not_offered(client);
+        entries.retain(|e| e.action != not_offered);
         // Reading a view again only with one view to act on, its service on.
         let again = crate::mux::keys::Action::part(crate::views::commands::REFRESH_VIEW);
         let one_view = crate::views::Views::again_listed(self, client);
