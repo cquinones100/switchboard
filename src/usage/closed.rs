@@ -330,6 +330,9 @@ impl Closed {
             .into_iter()
             .rev()
             .filter(|e| e.kind == "closed" && (e.lived >= BRIEF_MS || pinned(e)))
+            // A pinned shell tab's own row removed stays removed once its
+            // pin is let go, and never takes its directory's row.
+            .filter(|e| !removed_own(&removed, e))
             .filter_map(|e| {
                 let path = e.path.as_ref()?;
                 let session = safe_session(&e.session);
@@ -369,9 +372,11 @@ impl Closed {
         {
             return self.load(state).iter().find(|e| e.at == at).cloned();
         }
+        let removed = removed(state);
         self.load(state)
             .iter()
             .rev()
+            .filter(|e| !removed_own(&removed, e))
             .find(|e| match safe_session(&e.session) {
                 Some(s) => s == key,
                 None => {
@@ -392,22 +397,8 @@ impl Closed {
     pub fn remove(&mut self, state: &Path, key: &str, at: i64) {
         let oldest = self.load(state).first().map_or(0, |e| e.at);
         let sessions_from = util::now_ms() - KEEP_REMOVED_MS;
-        // A pinned shell tab's own row goes with its directory's, so it
-        // doesn't come back as that once its pin is let go.
-        let dir_key = key
-            .strip_prefix("closed:")
-            .and_then(|_| self.find(state, key, &[]))
-            .and_then(|e| e.path)
-            .map(|p| format!("dir:{}", p.display()));
         let mut saved: Map<String, Value> = util::read_json_object(removed_file(state));
         saved.insert(key.to_string(), Value::from(at));
-        if let Some(dir_key) = dir_key {
-            let until = saved
-                .get(&dir_key)
-                .and_then(Value::as_f64)
-                .map_or(at, |t| (t as i64).max(at));
-            saved.insert(dir_key, Value::from(until));
-        }
         saved.retain(|_, v| {
             v.as_f64()
                 .is_some_and(|t| t as i64 >= oldest.min(sessions_from))
@@ -427,6 +418,13 @@ const KEEP_REMOVED_MS: i64 = 15 * 24 * 60 * 60 * 1000;
 /// row of its own.
 fn pinned_key(at: i64) -> String {
     format!("closed:{at}")
+}
+
+/// Whether a closing's own row (`pinned_key`) was removed from the view.
+fn removed_own(removed: &HashMap<String, i64>, e: &Closing) -> bool {
+    removed
+        .get(&pinned_key(e.at))
+        .is_some_and(|until| e.at <= *until)
 }
 
 fn is_zero(n: &i64) -> bool {
@@ -803,6 +801,16 @@ mod tests {
         );
         closed.remove(&state, &format!("closed:{}", now + 1), now + 1);
         assert!(closed.holds(&state, &pins[0]), "the other one's pin holds");
+        let keys: Vec<String> = closed
+            .listed(&state, &[], &pins[..1])
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(
+            keys,
+            ["dir:/work/acme".to_string(), format!("closed:{now}")],
+            "the removed one gone, the unpinned shell's row kept"
+        );
         assert!(!closed.holds(&state, &pins[1]));
         let _ = fs::remove_dir_all(&state);
     }
