@@ -27,7 +27,7 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::mpsc::{Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -529,10 +529,6 @@ fn wait_for_graphics() -> bool {
     }
 }
 
-/// The least time between two frames, so a page that changes all the time
-/// costs the workspace twenty frames a second at most.
-const FRAME_GAP: Duration = Duration::from_millis(50);
-
 /// What the view says once Chrome's connection has closed.
 const LOST: &str =
     "Chrome stopped answering: M-Esc closes the view, and opening the page again starts it afresh";
@@ -601,7 +597,6 @@ pub fn run() -> ExitCode {
         crate::views::pictures::id_for(std::process::id(), "browser-next"),
     ];
     let mut shown = 0;
-    let mut acked_at = Instant::now();
     let draw_all = |v: &Viewer, id: u32| {
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[2J");
@@ -642,16 +637,13 @@ pub fn run() -> ExitCode {
                 drop(out);
                 let first = !viewer.drawn;
                 viewer.drawn = true;
-                // Acked a moment later, to pace Chrome's frames; the
-                // workspace draws these cells before it passes on the next
-                // frame's image, which goes to the image they no longer show.
-                // Each ack comes FRAME_GAP after the one before, however
-                // close together Chrome's frames came.
-                let due = (Instant::now() + FRAME_GAP).max(acked_at + FRAME_GAP);
-                acked_at = due;
+                // Acked a moment later, so Chrome's next frame comes after the
+                // workspace has drawn this one's cells: two frames reaching it
+                // together would replace the image still on screen. The
+                // page's loop spaces the acks it sends besides (cdp::drive).
                 let later = asks.clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                    std::thread::sleep(cdp::FRAME_GAP);
                     let _ = later.send(Ask::Ack(frame));
                 });
                 if first { Act::Redraw } else { Act::Same }

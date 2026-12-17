@@ -238,7 +238,7 @@ pub struct Pane {
     anchor_side: Side,
     /// Picking kitty's graphics commands out of the output, while the pane
     /// is allowed to send them on (`pass_graphics`).
-    pub(super) graphics: Option<super::passthrough::Scanner>,
+    graphics: Option<super::passthrough::Scanner>,
     /// The modifyOtherKeys level the program set, watched for in its output
     /// when it may ask for extended keys (`extkeys`).
     other_keys: Option<ModifyOtherKeys>,

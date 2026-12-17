@@ -10,7 +10,7 @@
 //! current tab. Tabs are sized to the session's most recently active client,
 //! as tmux's `window-size latest` did.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -543,8 +543,6 @@ pub struct Server {
     /// What the terminal attached last says of itself: its cell's size
     /// (src/mux/terminal.rs).
     pub terminal: super::terminal::Terminal,
-    /// The panes passing graphics whose cells changed since the last draw.
-    undrawn: HashSet<PaneId>,
 }
 
 /// Reads the settings again when their files change (or go), so
@@ -1267,7 +1265,6 @@ impl Server {
             quit: false,
             terminal: Default::default(),
             parts: super::part::registry(),
-            undrawn: HashSet::new(),
         }
     }
 
@@ -1405,54 +1402,24 @@ impl Server {
                 };
                 let allowed = super::passthrough::graphics_allowed(&slot.opts);
                 slot.pane.pass_graphics(allowed);
-                // Graphics commands reach the terminal at once and cells at
-                // the next draw, so the output is read a stretch at a time,
-                // cut before each command, and cells it changed are drawn
-                // before a command passes: an image replaced while cells
-                // still pointing at it are undrawn (the browser view's two
-                // frames, taken in turn) would show over the picture they
-                // meant. A command's later chunks, with no cells between,
-                // draw nothing.
-                let plan = match &slot.pane.graphics {
-                    Some(scanner) => scanner.plan(&bytes),
-                    None => vec![super::passthrough::Stretch {
-                        range: 0..bytes.len(),
-                        command: false,
-                        text: true,
-                    }],
-                };
+                let notices = slot.pane.process(&bytes);
                 let tab = slot.tab;
-                // Each stretch's commands pass as it is read, so an image
-                // reaches the terminal before the cells drawn after it.
-                for stretch in plan.into_iter().filter(|s| !s.range.is_empty()) {
-                    if stretch.command && self.undrawn.contains(&id) {
-                        self.dirty_tab(tab);
-                        self.draw_dirty();
-                    }
-                    let Some(slot) = self.panes.get_mut(&id) else {
-                        return;
-                    };
-                    let notices = slot.pane.process(&bytes[stretch.range]);
-                    if allowed && stretch.text {
-                        self.undrawn.insert(id);
-                    }
-                    let mut graphics = Vec::new();
-                    for notice in notices {
-                        match notice {
-                            TermNotice::Clipboard(text) => self.pane_to_clipboard(id, &text),
-                            TermNotice::Graphics(command) => graphics.push(command),
-                            TermNotice::Title(_) | TermNotice::Bell => {}
-                        }
-                    }
-                    self.with(|s: &mut super::sixel::Sixel, ctx| {
-                        s.take_graphics(ctx, id, tab, graphics)
-                    });
-                }
                 self.part_mut::<Sidebar>().output(id);
                 self.part_mut::<crate::history::Histories>().touched(id);
                 if !allowed {
                     self.part_mut::<super::sixel::Sixel>().forget_images(id);
                 }
+                let mut graphics = Vec::new();
+                for notice in notices {
+                    match notice {
+                        TermNotice::Clipboard(text) => self.pane_to_clipboard(id, &text),
+                        TermNotice::Graphics(command) => graphics.push(command),
+                        TermNotice::Title(_) | TermNotice::Bell => {}
+                    }
+                }
+                self.with(|s: &mut super::sixel::Sixel, ctx| {
+                    s.take_graphics(ctx, id, tab, graphics)
+                });
                 self.dirty_tab(tab);
                 #[cfg(feature = "coordinator")]
                 if self.part::<crate::coordinator::Coordinator>().is(id) {
@@ -4587,9 +4554,6 @@ impl Server {
             .filter(|c| c.dirty)
             .map(|c| c.id)
             .collect();
-        if !ids.is_empty() {
-            self.undrawn.clear();
-        }
         for id in ids {
             self.draw(id);
         }

@@ -329,6 +329,11 @@ where
     }
 }
 
+/// The least time between two frames, longer than the workspace takes to
+/// draw a pane's output, so a page that changes all the time costs it
+/// twenty frames a second at most.
+pub const FRAME_GAP: Duration = Duration::from_millis(50);
+
 /// The user agent a Chrome with a window sends, from the version
 /// `chrome --version` prints (`Google Chrome 159.0.8154.108`).
 /// Waits two seconds at most, so a Chrome that doesn't answer starts with
@@ -347,7 +352,9 @@ fn agent_of(chrome: &Path) -> Option<String> {
     let (send, read) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut printed = String::new();
-        let _ = std::io::Read::read_to_string(&mut out, &mut printed);
+        // A line is all it prints; a helper that goes on is read no further.
+        let _ =
+            std::io::Read::read_to_string(&mut std::io::Read::take(&mut out, 4096), &mut printed);
         let _ = send.send(printed);
     });
     let printed = read.recv_timeout(Duration::from_secs(2));
@@ -418,8 +425,20 @@ pub async fn drive(
         Some(Waiting::Targets),
     )
     .await;
+    // The frames' acks, each sent FRAME_GAP after the one before was, so
+    // acks that waited together still reach Chrome spaced.
+    let mut acks: std::collections::VecDeque<i64> = Default::default();
+    let mut acked = Instant::now()
+        .checked_sub(FRAME_GAP)
+        .unwrap_or_else(Instant::now);
     loop {
         tokio::select! {
+            () = tokio::time::sleep_until((acked + FRAME_GAP).into()), if !acks.is_empty() => {
+                if let Some(id) = acks.pop_front() {
+                    conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await;
+                    acked = Instant::now();
+                }
+            }
             msg = read.next() => {
                 let Some(Ok(msg)) = msg else {
                     tell(Update::Gone);
@@ -643,7 +662,7 @@ pub async fn drive(
                             "modifiers": k.modifiers,
                         })).await;
                     }
-                    Ask::Ack(id) => conn.page("Page.screencastFrameAck", json!({ "sessionId": id })).await,
+                    Ask::Ack(id) => acks.push_back(id),
                     Ask::Close => {
                         conn.call("Browser.close", json!({}), false, None).await;
                         return;
