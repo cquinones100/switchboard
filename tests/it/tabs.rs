@@ -359,7 +359,7 @@ fn a_tab_keeps_its_removed_worktrees_name_whichever_pane_had_the_focus() {
 }
 
 #[test]
-fn a_tab_keeps_its_name_when_a_pane_in_the_main_clone_had_the_focus_as_the_worktree_went() {
+fn a_tab_keeps_its_name_when_a_pane_in_the_main_clone_has_the_focus_as_the_worktree_goes() {
     let server = TestServer::start();
     settings(
         &server,
@@ -389,7 +389,8 @@ fn a_tab_keeps_its_name_when_a_pane_in_the_main_clone_had_the_focus_as_the_workt
     let first = named["panes"][0]["id"].as_str().unwrap().to_string();
 
     // A shell in the main clone has the focus while the worktree is removed
-    // and the first pane restarts in the main clone.
+    // and the first pane restarts in the main clone, which brings the
+    // worktree's name with it all the same.
     let shell = server.ok(&["split", "-t", &first, "-c", main.to_str().unwrap()]);
     wait_tab(&server, "the main clone's name from the shell", |t| {
         t["label"] == "app"
@@ -398,13 +399,15 @@ fn a_tab_keeps_its_name_when_a_pane_in_the_main_clone_had_the_focus_as_the_workt
         &main,
         &["worktree", "remove", "--force", worktree.to_str().unwrap()],
     );
+    // Left in the removed directory, never arriving anywhere, the first
+    // pane's worktree still names the tab.
+    wait_tab(&server, "the kept name with the pane left behind", |t| {
+        t["label"] == named["label"]
+    });
     server.ok(&["respawn", "-t", &first, "-c", main.to_str().unwrap(), "sh"]);
     std::thread::sleep(Duration::from_millis(2_500) * common::patience());
-    assert_eq!(server.ok(&["show", "-t", &id, "@tab_name"]).trim(), "");
-
-    // Focused again, it brings the worktree's name with it.
+    assert_eq!(first_tab(&server)["label"], named["label"]);
     server.ok(&["select-pane", "-t", &first]);
-    wait_tab(&server, "the kept name", |t| t["label"] == named["label"]);
     assert_eq!(
         server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
         named["label"].as_str().unwrap()
