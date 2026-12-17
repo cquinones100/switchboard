@@ -118,6 +118,12 @@ impl Server {
     /// one does; with none up, the ones the tab kept come back
     /// (`bring_back_looks`), while `tab_looks` is on.
     pub fn choose_picture(&mut self, client: ClientId) {
+        // In the browser view, M-g gives the keys back as it does from the
+        // pictures (src/browser).
+        #[cfg(feature = "browser")]
+        if crate::browser::serve::give_keys_back(self, client) {
+            return;
+        }
         let released = self.clients.get_mut(&client).is_some_and(|c| {
             let mut any = false;
             for p in c

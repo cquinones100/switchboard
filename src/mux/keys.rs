@@ -1411,7 +1411,11 @@ mod declared {
             ));
         }
         lines.sort();
-        let before: Vec<&str> = include_str!("commands_before.tsv").lines().collect();
+        // The browser view's commands are there only with its feature.
+        let before: Vec<&str> = include_str!("commands_before.tsv")
+            .lines()
+            .filter(|l| cfg!(feature = "browser") || !l.starts_with("browse-"))
+            .collect();
         assert_eq!(lines, before);
     }
 }

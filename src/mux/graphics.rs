@@ -518,6 +518,22 @@ fn delete(id: u32) -> Vec<u8> {
     command(&format!("a=d,d=I,i={id},q=2"), &[])
 }
 
+/// A PNG an app already has (the browser view's frames, src/browser) sent
+/// inline to be drawn on its placeholders, `cols` by `rows` cells, taking
+/// the place of the image it had under that id, so a new frame never
+/// flashes the cells empty; `delete_placed` takes it back.
+pub fn png_placed(id: u32, cols: u16, rows: u16, png: &[u8]) -> Vec<u8> {
+    command(
+        &format!("a=T,U=1,f=100,t=d,q=2,i={id},c={cols},r={rows}"),
+        png,
+    )
+}
+
+/// What takes back an image `png_placed` sent.
+pub fn delete_placed(id: u32) -> Vec<u8> {
+    delete(id)
+}
+
 /// The images one terminal holds, by id, each with its key: a client's
 /// (in its `compose::Screen`), or a view's in its pane (src/views/pictures.rs).
 #[derive(Default, Debug)]

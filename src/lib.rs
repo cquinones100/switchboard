@@ -58,6 +58,8 @@
 //!   whether the PR can merge.
 //! - `behavior_map`: a map of what Claude is building, recorded as it
 //!   works and drawn beside the pane, with its history to step through.
+//! - `browser`: a web page in the side panel beside the pane, the tab's
+//!   Claude artifacts first, run in headless Chrome in a profile of its own.
 //! - `code`: a code file a pane names, read beside it (`switchboard code`)
 //!   with the shared Vim, read-only, and the diff's colors.
 //! - `status`: dark and light, and the tick that keeps the tab headers'
@@ -117,6 +119,8 @@ pub mod assets;
 pub mod autopilot;
 pub mod awake;
 pub mod behavior_map;
+#[cfg(feature = "browser")]
+pub mod browser;
 pub mod cmd;
 pub mod code;
 pub mod connector;

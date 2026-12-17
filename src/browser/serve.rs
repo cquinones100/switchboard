@@ -1,0 +1,396 @@
+//! The browser view on the server: its palette commands (open a page, the
+//! tab's artifacts, signing in), `browse-open` for `switchboard browse`, and
+//! the view's pane opened beside the tab's, as the behavior map's is. The
+//! view's pane is marked `@browse_view`, and the page it shows is the tab's
+//! `@tab_browse`, set here before the view starts, which the view reads.
+//!
+//! Chrome lets one Chrome at a time use a profile, so one browser view is
+//! open at a time: opening one closes any other tab's, and signing in
+//! closes every one before the visible window opens on the profile.
+//! Everything that reads a file or starts Chrome runs off the server's
+//! task.
+
+use crate::mux::part::{Ctx, CtxExt, Part};
+use crate::mux::server::{ClientId, Reply, Server};
+use crate::mux::{PaneId, TabId};
+use crate::settings::{self, Key};
+use crate::ui::{PickItem, Picker};
+use switchboard_plugin_api::Manifest;
+
+/// The option marking the view's pane.
+pub const BROWSE_VIEW: &str = "@browse_view";
+
+/// The palette's commands.
+pub const OPEN: &str = "browse-open";
+pub const ARTIFACTS: &str = "browse-artifacts";
+pub const SIGN_IN: &str = "browse-sign-in";
+
+/// Where signing in starts unless you type another site.
+const CLAUDE: &str = "https://claude.ai";
+
+/// How the view is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// From M-p: in the pane's place where the side panel has no room, and
+    /// given the keys.
+    ByYou,
+    /// From `switchboard browse`: in the side panel alone, the keys left
+    /// where they were.
+    Beside,
+}
+
+/// The browser view's part, which keeps nothing of its own.
+pub struct Browser;
+
+impl Part for Browser {
+    fn name(&self) -> &'static str {
+        "the browser view"
+    }
+
+    fn stateless() -> Option<Self> {
+        Some(Browser)
+    }
+
+    fn manifest() -> Manifest {
+        Manifest::new("browser", "")
+            .palette(
+                OPEN,
+                "Open a page in the side panel",
+                "Asks for an address (https://, or http://localhost) and shows the page beside the pane in the browser view, a headless Chrome in a profile of Switchboard's own, clickable, scrolled with the wheel and typed into while it has the keys; M-Esc closes it, M-g gives the keys back (Settings' browser_view).",
+                &["browser", "web", "page", "url"],
+                None,
+            )
+            .palette(
+                ARTIFACTS,
+                "Show this tab's artifacts",
+                "The claude.ai artifacts the tab's Claude linked to or published, newest first, with their titles; the one chosen opens in the browser view beside the pane (Settings' browser_view; sign in to claude.ai once with \"Sign in to a site for the browser view\").",
+                &["browser", "artifact", "claude"],
+                None,
+            )
+            .palette(
+                SIGN_IN,
+                "Sign in to a site for the browser view",
+                "Opens the browser view's own Chrome profile in a visible window at a site you pick (claude.ai first), so you sign in once and the view is signed in after; closes any browser view open, since Chrome lets one window at a time use a profile (Settings' browser_view).",
+                &["browser", "login", "claude", "profile"],
+                None,
+            )
+    }
+
+    fn run(&mut self, ctx: &mut dyn Ctx, client: ClientId, name: &str, _pane: Option<PaneId>) {
+        if !settings::is_on(Key::BROWSER_VIEW) {
+            ctx.say(Some(client), super::OFF);
+            return;
+        }
+        match name {
+            OPEN => ask_address(ctx, client),
+            ARTIFACTS => artifacts(ctx, client),
+            SIGN_IN => sign_in(ctx, client),
+            _ => {}
+        }
+    }
+}
+
+/// Whether a pane is a browser view.
+fn is_view(ctx: &dyn Ctx, pane: PaneId) -> bool {
+    ctx.panes()
+        .get(&pane)
+        .is_some_and(|s| s.opts.get(BROWSE_VIEW).is_some_and(|v| v == "1"))
+}
+
+/// The browser view open in a tab.
+pub fn open_in(ctx: &dyn Ctx, tab: TabId) -> Option<PaneId> {
+    ctx.tab(tab)?
+        .layout
+        .panes()
+        .into_iter()
+        .find(|p| is_view(ctx, *p))
+}
+
+/// Every browser view open, in any tab.
+fn every_view(ctx: &dyn Ctx) -> Vec<PaneId> {
+    let mut views: Vec<PaneId> = ctx
+        .panes()
+        .keys()
+        .copied()
+        .filter(|p| is_view(ctx, *p))
+        .collect();
+    views.sort_unstable();
+    views
+}
+
+/// `switchboard look` showing `pictures` beside a tab's pane (not over
+/// it): the newest of the pictures and the browser view takes the side
+/// panel, so a page shown there closes for them.
+pub fn room_for_pictures(ctx: &mut dyn Ctx, tab: Option<TabId>, pictures: usize, beside: bool) {
+    if (1..=crate::ui::pictures::MOST).contains(&pictures)
+        && beside
+        && let Some(view) = tab.and_then(|t| open_in(ctx, t))
+    {
+        crate::views::Views::close_view(ctx, view);
+    }
+}
+
+/// M-g with a browser view's pane in front: the keys back to the tab's
+/// pane beside it. Whether it was one.
+pub fn give_keys_back(ctx: &mut dyn Ctx, client: ClientId) -> bool {
+    let Some(pane) = ctx.current_pane(client).filter(|p| is_view(ctx, *p)) else {
+        return false;
+    };
+    let Some(tab) = ctx.pane_tab(pane) else {
+        return false;
+    };
+    let work = Some(crate::views::Views::work_pane(ctx, tab, pane))
+        .filter(|w| *w != pane)
+        .or_else(|| {
+            let panes = ctx.tab(tab)?.layout.panes();
+            panes.into_iter().find(|p| *p != pane)
+        });
+    if let Some(work) = work {
+        ctx.focus_pane(work);
+    }
+    true
+}
+
+/// The client's pane and its tab.
+fn here(ctx: &dyn Ctx, client: ClientId) -> Option<(PaneId, TabId)> {
+    let pane = ctx.current_pane(client)?;
+    Some((pane, ctx.pane_tab(pane)?))
+}
+
+/// M-p's "Open a page in the side panel": an address asked for, the tab's
+/// page offered first.
+fn ask_address(ctx: &mut dyn Ctx, client: ClientId) {
+    let Some((pane, tab)) = here(ctx, client) else {
+        return;
+    };
+    let items: Vec<PickItem> = ctx
+        .tab_opt(tab, super::TAB_BROWSE)
+        .into_iter()
+        .map(|u| PickItem::new(u.clone(), u))
+        .collect();
+    let picker = Picker::new("Open a page in the side panel", items)
+        .prompt("https://… or http://localhost…")
+        .free();
+    ctx.pick(client, picker, move |ctx, client, picked| {
+        let Some(picked) = picked else {
+            return;
+        };
+        let opened = super::check_address(&picked.value)
+            .and_then(|url| open(ctx, Some(client), tab, pane, &url, Opening::ByYou));
+        if let Err(e) = opened {
+            ctx.say(Some(client), &e);
+        }
+    });
+}
+
+/// M-p's "Show this tab's artifacts": the transcript read off the server's
+/// task, the links listed newest first.
+fn artifacts(ctx: &mut dyn Ctx, client: ClientId) {
+    let Some((pane, tab)) = here(ctx, client) else {
+        return;
+    };
+    let Some((_, file)) = crate::views::Views::transcript_in(ctx, tab) else {
+        ctx.say(
+            Some(client),
+            "This tab has no Claude conversation to find artifacts in",
+        );
+        return;
+    };
+    ctx.off_task(
+        client,
+        move || {
+            std::fs::read_to_string(&file)
+                .map(|text| crate::agent::transcript::artifacts(&text))
+                .map_err(|e| format!("Couldn't read the tab's conversation: {e}"))
+        },
+        move |ctx, client, found| match found {
+            Err(e) => ctx.say(Some(client), &e),
+            Ok(found) if found.is_empty() => ctx.say(
+                Some(client),
+                "The tab's Claude hasn't linked to or published a claude.ai artifact",
+            ),
+            Ok(found) => {
+                let items = found
+                    .into_iter()
+                    .map(|a| {
+                        let text = match &a.title {
+                            Some(t) => format!("{t}  {}", a.url),
+                            None => a.url.clone(),
+                        };
+                        PickItem::new(text, a.url)
+                    })
+                    .collect();
+                let picker = Picker::new("This tab's artifacts", items).keep_order();
+                ctx.pick(client, picker, move |ctx, client, picked| {
+                    let Some(picked) = picked else {
+                        return;
+                    };
+                    let opened = super::check_address(&picked.value)
+                        .and_then(|url| open(ctx, Some(client), tab, pane, &url, Opening::ByYou));
+                    if let Err(e) = opened {
+                        ctx.say(Some(client), &e);
+                    }
+                });
+            }
+        },
+    );
+}
+
+/// M-p's "Sign in to a site for the browser view": every view closed, and
+/// the profile opened in a visible window at the site picked.
+fn sign_in(ctx: &mut dyn Ctx, client: ClientId) {
+    let picker = Picker::new(
+        "Sign in to a site for the browser view",
+        vec![PickItem::new(CLAUDE, CLAUDE)],
+    )
+    .prompt("https://…")
+    .free();
+    ctx.pick(client, picker, move |ctx, client, picked| {
+        let Some(picked) = picked else {
+            return;
+        };
+        let url = match super::check_address(&picked.value) {
+            Ok(u) => u,
+            Err(e) => return ctx.say(Some(client), &e),
+        };
+        for view in every_view(ctx) {
+            crate::views::Views::close_view(ctx, view);
+        }
+        ctx.off_task(
+            client,
+            move || {
+                let chrome = super::cdp::find_chrome().ok_or(super::cdp::NEEDS_CHROME)?;
+                super::cdp::sign_in(&chrome, &super::profile_dir(), &url)
+            },
+            |ctx, client, done: Result<(), String>| match done {
+                Ok(()) => ctx.say(
+                    Some(client),
+                    "Sign in in the Chrome window that opened, then quit that Chrome (⌘Q, not only its window): the browser view uses its profile once it has quit",
+                ),
+                Err(e) => ctx.say(Some(client), &e),
+            },
+        );
+    });
+}
+
+/// The view on `url` beside `pane`; what to say, if anything.
+pub fn open(
+    ctx: &mut dyn Ctx,
+    client: Option<ClientId>,
+    tab: TabId,
+    pane: PaneId,
+    url: &str,
+    opening: Opening,
+) -> Result<(), String> {
+    if !settings::is_on(Key::BROWSER_VIEW) {
+        return Err(super::OFF.into());
+    }
+    let pane = crate::views::Views::work_pane(ctx, tab, pane);
+    let command = vec![crate::views::exe(), "browse-view".into()];
+    let mark = |ctx: &mut dyn Ctx, view: PaneId| {
+        if let Some(slot) = ctx.pane_mut(view) {
+            slot.opts.insert(BROWSE_VIEW.into(), "1".into());
+        }
+    };
+    // The side panel alone: the view already in the tab, an empty side
+    // panel, or, asked by you, the views there, which it replaces. Checked
+    // before another tab's view closes, so a refusal closes nothing.
+    let existing = open_in(ctx, tab);
+    let room = existing.is_some()
+        || ctx.side_panel_spare(tab)
+        || (opening == Opening::ByYou && ctx.beside(tab).is_some());
+    if !room {
+        return Err(match opening {
+            Opening::ByYou => "No room beside the pane for the browser view, which opens in the side panel beside a narrow lone pane: close the split or narrow the pane".into(),
+            Opening::Beside => "No empty room beside the pane for the browser view, which leaves a view there open: M-p's \"Open a page in the side panel\" replaces it".into(),
+        });
+    }
+    // One Chrome at a time on the profile.
+    for other in every_view(ctx) {
+        if ctx.pane_tab(other) != Some(tab) {
+            crate::views::Views::close_view(ctx, other);
+        }
+    }
+    let before = ctx
+        .tab(tab)
+        .and_then(|t| t.opts.get(super::TAB_BROWSE).cloned());
+    ctx.set_tab_opt(tab, super::TAB_BROWSE, Some(url));
+    let failed = |ctx: &mut dyn Ctx, e: anyhow::Error| {
+        ctx.set_tab_opt(tab, super::TAB_BROWSE, before.as_deref());
+        format!("Couldn't open the browser view: {e:#}")
+    };
+    if let Some(old) = existing {
+        ctx.replace_program(old, Some(command))
+            .map_err(|e| failed(ctx, e))?;
+        mark(ctx, old);
+        if opening == Opening::ByYou {
+            ctx.focus_pane(old);
+        }
+        return Ok(());
+    }
+    let taken = match opening {
+        Opening::ByYou => ctx.take_side_panel(tab, "browse-view", command.clone(), client),
+        Opening::Beside => None,
+    };
+    let view = match taken {
+        Some(opened) => opened,
+        None => ctx.open_in_place(pane, "browse-view", command, client),
+    }
+    .map_err(|e| failed(ctx, e))?;
+    mark(ctx, view);
+    if opening == Opening::Beside {
+        ctx.focus_pane(pane);
+    }
+    Ok(())
+}
+
+impl Server {
+    /// `browse-open <url>`: the page beside the caller's pane, the keys left
+    /// with it (`switchboard browse`).
+    pub(crate) fn cmd_browse(&mut self, args: &[String], caller: Option<PaneId>) -> Reply {
+        if !settings::is_on(Key::BROWSER_VIEW) {
+            return Reply::fail(super::OFF);
+        }
+        let [url] = args else {
+            return Reply::fail("usage: browse-open <url>");
+        };
+        let url = match super::check_address(url) {
+            Ok(u) => u,
+            Err(e) => return Reply::fail(format!("browse-open: {e}")),
+        };
+        let Some(pane) = caller else {
+            return Reply::fail("browse-open: run it in a pane, beside which it opens");
+        };
+        let Some(tab) = self.pane_tab(pane) else {
+            return Reply::fail("browse-open: the pane is in no tab");
+        };
+        let client = self.press_client(Some(pane));
+        self.opening_beside = true;
+        let opened = self.with(|_: &mut crate::views::Views, ctx| {
+            open(ctx, client, tab, pane, &url, Opening::Beside)
+        });
+        self.opening_beside = false;
+        if opened.is_ok() {
+            self.beside_done(tab);
+        }
+        match opened {
+            Ok(()) => Reply::ok(""),
+            Err(e) => Reply::fail(e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_palette_lists_the_three_commands() {
+        let names: Vec<String> = Browser::manifest()
+            .palette
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, [OPEN, ARTIFACTS, SIGN_IN]);
+    }
+}

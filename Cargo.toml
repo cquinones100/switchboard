@@ -148,7 +148,7 @@ emojis = "0.9.1"
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy"] }
 
 [features]
-default = ["net", "phone", "merge-queue", "routines", "coordinator"]
+default = ["net", "phone", "merge-queue", "routines", "coordinator", "browser"]
 # The plugins beyond agent management (ARCHITECTURE.md's "Plugins"): each is
 # a part the workspace loads when it is built in, and the workspace builds
 # and runs agent management with every one left out.
@@ -156,6 +156,9 @@ phone = []
 merge-queue = []
 routines = []
 coordinator = []
+# The browser view (src/browser): a page in the side panel, run in headless
+# Chrome over its DevTools WebSocket, so it needs `net`.
+browser = ["net"]
 # HTTPS and WebSockets (GitHub, Linear, Slack, the calendar). Their TLS is the
 # only C the build compiles, so `cargo check --no-default-features --features
 # phone,merge-queue,routines,coordinator --target aarch64-apple-darwin` type-checks

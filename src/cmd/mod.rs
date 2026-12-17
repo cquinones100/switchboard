@@ -357,6 +357,18 @@ pub const COMMANDS: &[Command] = &[
         run: crate::behavior_map::main,
         about: "A map of what Claude is building: record an event (event < json), open it beside the pane (show [dir]), or print where its history is (path [dir])",
     },
+    #[cfg(feature = "browser")]
+    Command {
+        name: "browse",
+        run: crate::browser::main,
+        about: "A web page in the side panel beside this pane, in the browser view (https:// or http://localhost; Settings' browser_view)",
+    },
+    #[cfg(feature = "browser")]
+    Command {
+        name: "browse-view",
+        run: crate::browser::view_main,
+        about: "The browser view itself, on the page the tab's @tab_browse names (the workspace runs it beside a pane)",
+    },
     Command {
         name: "code",
         run: crate::code::main,

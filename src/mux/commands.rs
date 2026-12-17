@@ -148,6 +148,8 @@ pub const NAMES: &[&str] = &[
     "picture",
     "look",
     "behavior-map-show",
+    #[cfg(feature = "browser")]
+    "browse-open",
     "view-beside",
     "seen",
     "prompt",
@@ -269,6 +271,11 @@ pub const USAGE: &[(&str, &str)] = &[
     (
         "behavior-map-show",
         "behavior-map-show [dir]: the behavior map of the task in dir (the caller's folder when none) opened in the side panel beside the caller's pane, the keys left where they were; refused where there is no room or Settings' behavior_map is off (switchboard behavior-map show)",
+    ),
+    #[cfg(feature = "browser")]
+    (
+        "browse-open",
+        "browse-open <url>: the page at url (https://, or http://localhost) shown in the browser view in the side panel beside the caller's pane, the keys left where they were; refused for any other address, where there is no room beside it, or with Settings' browser_view off (switchboard browse)",
     ),
     (
         "view-beside",
@@ -649,6 +656,8 @@ impl Server {
             "picture" => Ok(self.cmd_picture(rest, caller)),
             "look" => Ok(self.cmd_look(rest, cwd, caller)),
             "behavior-map-show" => Ok(self.cmd_behavior_map(rest, cwd, caller)),
+            #[cfg(feature = "browser")]
+            "browse-open" => Ok(self.cmd_browse(rest, caller)),
             "view-beside" => Ok(self.cmd_view_beside(rest, cwd, caller)),
             "seen" => Args::parse(rest, "ts").and_then(|a| {
                 let tab = self.tab_from(&a, caller)?;

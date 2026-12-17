@@ -351,6 +351,91 @@ pub fn from_end<T>(
     }
 }
 
+/// A claude.ai artifact a conversation links to, with its title where the
+/// conversation gives one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Artifact {
+    pub url: String,
+    pub title: Option<String>,
+}
+
+static ARTIFACT_LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9_-]+").unwrap());
+static TITLED_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[([^\]\n]{1,200})\]\((https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9_-]+)")
+        .unwrap()
+});
+
+/// The claude.ai artifact links (`claude.ai/artifact/…`,
+/// `claude.ai/code/artifact/…`) in a transcript's text, newest first, each
+/// once: in what Claude said, a Markdown link's words its title, and in a
+/// tool's result, the title the tool was called with (an artifact's
+/// publish) or the result's own `title` its title.
+pub fn artifacts(text: &str) -> Vec<Artifact> {
+    let mut titles: std::collections::HashMap<String, String> = Default::default();
+    let mut found: Vec<Artifact> = Vec::new();
+    let add = |found: &mut Vec<Artifact>, url: &str, title: Option<String>| {
+        let title = title
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        if let Some(at) = found.iter().position(|a| a.url == url) {
+            let old = found.remove(at);
+            found.push(Artifact {
+                url: url.to_string(),
+                title: title.or(old.title),
+            });
+        } else {
+            found.push(Artifact {
+                url: url.to_string(),
+                title,
+            });
+        }
+    };
+    for line in text
+        .split('\n')
+        .filter(|l| l.contains("claude.ai/") || l.contains("\"title\""))
+    {
+        let Some(entry) = Entry::parse(line) else {
+            continue;
+        };
+        for part in entry.parts_of("tool_use") {
+            if let (Some(id), Some(title)) = (
+                part.get("id").and_then(Value::as_str),
+                part.pointer("/input/title").and_then(Value::as_str),
+            ) {
+                titles.insert(id.to_string(), title.to_string());
+            }
+        }
+        let whole = entry.content().and_then(Value::as_str);
+        for said in entry.texts().chain(whole) {
+            let named: Vec<(String, String)> = TITLED_LINK
+                .captures_iter(said)
+                .map(|c| (c[2].to_string(), c[1].to_string()))
+                .collect();
+            for m in ARTIFACT_LINK.find_iter(said) {
+                let title = named
+                    .iter()
+                    .find(|(u, _)| u == m.as_str())
+                    .map(|(_, t)| t.clone());
+                add(&mut found, m.as_str(), title);
+            }
+        }
+        for result in entry.parts_of("tool_result") {
+            let words = result_text(result, "\n");
+            let own = serde_json::from_str::<Value>(&words)
+                .ok()
+                .and_then(|v| v.get("title").and_then(Value::as_str).map(str::to_string));
+            let called = str_of(result.get("tool_use_id"));
+            for m in ARTIFACT_LINK.find_iter(&words) {
+                let title = titles.get(called).cloned().or_else(|| own.clone());
+                add(&mut found, m.as_str(), title);
+            }
+        }
+    }
+    found.reverse();
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,5 +520,30 @@ mod tests {
         assert_eq!(result.time(), None);
         assert!(Entry::parse("not json").is_none());
         assert!(may_be(r#"{"type":"assistant"}"#, Kind::Assistant));
+    }
+
+    #[test]
+    fn artifact_links_are_found_newest_first_with_their_titles() {
+        let lines = [
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"See [The diff story](https://claude.ai/code/artifact/aaa) for it"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"publish_version","input":{"title":"Launch plan","content":"<html>"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Published https://claude.ai/artifact/bbb"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Also https://claude.ai/artifact/ccc and https://example.com/artifact/x"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Back to https://claude.ai/code/artifact/aaa"}]}}"#,
+        ]
+        .join("\n");
+        let found = artifacts(&lines);
+        let urls: Vec<&str> = found.iter().map(|a| a.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://claude.ai/code/artifact/aaa",
+                "https://claude.ai/artifact/ccc",
+                "https://claude.ai/artifact/bbb",
+            ]
+        );
+        assert_eq!(found[0].title.as_deref(), Some("The diff story"));
+        assert_eq!(found[1].title, None);
+        assert_eq!(found[2].title.as_deref(), Some("Launch plan"));
     }
 }

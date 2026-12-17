@@ -118,14 +118,14 @@ pub fn reaches_bottom(img: &RgbaImage) -> bool {
 /// the slots, which no view starts, isn't tracked.
 static RUNNING: [AtomicI32; 8] = [const { AtomicI32::new(0) }; 8];
 
-fn track(pid: i32) {
+pub(crate) fn track(pid: i32) {
     let _ = RUNNING.iter().find(|slot| {
         slot.compare_exchange(0, pid, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     });
 }
 
-fn untrack(pid: i32) {
+pub(crate) fn untrack(pid: i32) {
     for slot in &RUNNING {
         let _ = slot.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
     }
