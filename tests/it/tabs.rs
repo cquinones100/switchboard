@@ -511,6 +511,36 @@ fn a_pane_visiting_the_main_clone_gives_the_name_back_as_the_worktree_names_the_
     wait_tab(&server, "the name given back", |t| {
         t["options"]["@tab_name"].is_null() && t["label"] == named["label"]
     });
+
+    // Landed later, the first pane keeps the name, and the second pane,
+    // which visited before, moving on takes nothing away.
+    let second = first_tab(&server)["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_string())
+        .find(|p| *p != first)
+        .unwrap();
+    git(
+        &main,
+        &["worktree", "remove", "--force", worktree.to_str().unwrap()],
+    );
+    server.ok(&["respawn", "-t", &first, "-c", main.to_str().unwrap(), "sh"]);
+    wait_tab(&server, "the landed name", |t| {
+        t["path"] == main.to_string_lossy().as_ref() && t["options"]["@tab_name"] == named["label"]
+    });
+    server.ok(&["select-pane", "-t", &second]);
+    let elsewhere = server.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    client.type_text(&format!("cd {}\r", elsewhere.display()));
+    wait_tab(&server, "the other pane elsewhere", |t| {
+        t["path"] == elsewhere.to_string_lossy().as_ref()
+    });
+    std::thread::sleep(Duration::from_millis(2_500) * common::patience());
+    assert_eq!(
+        server.ok(&["show", "-t", &id, "@tab_name"]).trim(),
+        named["label"].as_str().unwrap()
+    );
 }
 
 #[test]

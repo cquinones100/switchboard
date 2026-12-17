@@ -300,6 +300,7 @@ impl Server {
         if !into_its_main_clone || name.is_empty() || self.tab_own_name(tab_id).is_some() {
             return;
         }
+        self.clear_kept_in(tab_id);
         if let Some(tab) = self.tabs.get_mut(&tab_id) {
             tab.opts.insert("@tab_name".into(), name.clone());
             tab.opts.insert(KEPT_NAME.into(), name);
@@ -339,9 +340,7 @@ impl Server {
         if !left_that_main_clone && !back_where_it_was_kept {
             return;
         }
-        if let Some(slot) = self.panes.get_mut(&pane) {
-            slot.opts.remove(KEPT_IN);
-        }
+        self.clear_kept_in(tab_id);
         let Some(tab) = self.tabs.get_mut(&tab_id) else {
             return;
         };
@@ -349,6 +348,21 @@ impl Server {
         let kept = tab.opts.remove(KEPT_NAME);
         if kept.is_some() && tab.opts.get("@tab_name") == kept.as_ref() {
             tab.opts.remove("@tab_name");
+        }
+    }
+
+    /// Takes `KEPT_IN` off every pane of the tab, as a kept name is given
+    /// or taken back, so only the pane the name is kept for carries it.
+    fn clear_kept_in(&mut self, tab_id: TabId) {
+        let panes = self
+            .tabs
+            .get(&tab_id)
+            .map(|tab| tab.layout.panes())
+            .unwrap_or_default();
+        for pane in panes {
+            if let Some(slot) = self.panes.get_mut(&pane) {
+                slot.opts.remove(KEPT_IN);
+            }
         }
     }
 
