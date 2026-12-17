@@ -162,6 +162,8 @@ pub fn keep_awake(_why: &str) -> Option<KeepAwake> {
 pub const CLAUDE_MANAGED_SETTINGS: &str =
     "/Library/Application Support/ClaudeCode/managed-settings.json";
 
+pub const CHROME_AGENT_SYSTEM: &str = "Macintosh; Intel Mac OS X 10_15_7";
+
 pub fn chrome_local_state() -> Option<PathBuf> {
     Some(crate::paths::home_join(
         "Library/Application Support/Google/Chrome/Local State",

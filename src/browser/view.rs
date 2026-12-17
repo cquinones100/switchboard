@@ -565,7 +565,12 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut launched = match cdp::launch(&chrome, &super::profile_dir(), viewer.size().css) {
+    let mut launched = match cdp::launch(
+        &chrome,
+        &super::profile_dir(),
+        viewer.size().css,
+        viewer.size().scale,
+    ) {
         Ok(l) => l,
         Err(e) => {
             drop(screen);
@@ -583,15 +588,23 @@ pub fn run() -> ExitCode {
         tx.clone(),
     );
     start_input(tx);
-    let id = crate::views::pictures::id_for(std::process::id(), "browser");
-    let draw_all = |v: &Viewer| {
+    // Two images taken in turn: each frame replaces the one the cells
+    // aren't showing, then the cells are pointed at it, so the picture never
+    // blanks while a frame loads. Neither is deleted until the view closes,
+    // since the cells reach the terminal after the frame does.
+    let ids = [
+        crate::views::pictures::id_for(std::process::id(), "browser"),
+        crate::views::pictures::id_for(std::process::id(), "browser-next"),
+    ];
+    let mut shown = 0;
+    let draw_all = |v: &Viewer, id: u32| {
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[2J");
         let _ = out.write_all(v.body(id).as_bytes());
         let _ = out.write_all(v.header().as_bytes());
         let _ = out.flush();
     };
-    draw_all(&viewer);
+    draw_all(&viewer, ids[shown]);
     let send = |asks: &UnboundedSender<Ask>, ask: Ask| {
         let _ = asks.send(ask);
     };
@@ -602,19 +615,22 @@ pub fn run() -> ExitCode {
             In::Term(Event::Resize(..)) => {
                 let (c, r, cell) = pane_size();
                 let ask = viewer.resize(c, r, cell);
-                draw_all(&viewer);
+                draw_all(&viewer, ids[shown]);
                 Act::Ask(ask)
             }
             In::Term(_) => Act::Same,
             In::Page(Update::Frame(png, frame)) => {
+                let next = 1 - shown;
                 let mut out = io::stdout().lock();
                 let _ = out.write_all(&graphics::png_placed(
-                    id,
+                    ids[next],
                     viewer.page_cols(),
                     viewer.page_rows(),
                     &png,
                 ));
+                let _ = out.write_all(viewer.body(ids[next]).as_bytes());
                 let _ = out.flush();
+                shown = next;
                 drop(out);
                 let first = !viewer.drawn;
                 viewer.drawn = true;
@@ -664,7 +680,9 @@ pub fn run() -> ExitCode {
     }
     send(&asks, Ask::Close);
     let mut out = io::stdout().lock();
-    let _ = out.write_all(&graphics::delete_placed(id));
+    for id in ids {
+        let _ = out.write_all(&graphics::delete_placed(id));
+    }
     let _ = out.flush();
     drop(out);
     crate::notes::app::mark_pane("@allow_passthrough", false);

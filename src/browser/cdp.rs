@@ -85,7 +85,12 @@ pub fn ws_of(active_port: &str) -> Option<String> {
 
 /// Starts Chrome headless on the view's profile, its window `css` CSS
 /// pixels, and waits for its DevTools to listen.
-pub fn launch(chrome: &Path, profile: &Path, css: (u32, u32)) -> Result<Launched, String> {
+pub fn launch(
+    chrome: &Path,
+    profile: &Path,
+    css: (u32, u32),
+    scale: f64,
+) -> Result<Launched, String> {
     use std::os::unix::process::CommandExt;
     make_profile(profile)?;
     let active = profile.join("DevToolsActivePort");
@@ -97,6 +102,12 @@ pub fn launch(chrome: &Path, profile: &Path, css: (u32, u32)) -> Result<Launched
             "--hide-scrollbars",
             "--remote-debugging-port=0",
         ])
+        // The screencast sends frames at Chrome's own scale, whatever the
+        // page is told, so Chrome starts at the one the view draws at.
+        .arg(format!("--force-device-scale-factor={scale}"))
+        // Every frame the page holds says it is Chrome, the bot check's own
+        // among them, which the page's override alone doesn't reach.
+        .args(agent_of(chrome).map(|a| format!("--user-agent={a}")))
         .arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--window-size={},{}", css.0.max(1), css.1.max(1)))
         .arg("about:blank")
@@ -255,7 +266,6 @@ pub enum Update {
 
 /// What an answer is to, among the calls whose answers are read.
 enum Waiting {
-    Version,
     Targets,
     Created,
     Attached,
@@ -319,11 +329,25 @@ where
     }
 }
 
-/// Chrome's user agent as a Chrome with a window says it: headless Chrome
-/// names itself `HeadlessChrome`, which sites behind a bot check (claude.ai's
-/// Cloudflare) stop at a check that never passes.
-pub fn as_chrome(agent: &str) -> String {
-    agent.replace("HeadlessChrome/", "Chrome/")
+/// The user agent a Chrome with a window sends, from the version
+/// `chrome --version` prints (`Google Chrome 159.0.8154.108`).
+fn agent_of(chrome: &Path) -> Option<String> {
+    let out = Command::new(chrome)
+        .arg("--version")
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    agent_for(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The reduced user agent Chrome sends, for what `--version` printed.
+pub fn agent_for(version: &str) -> Option<String> {
+    let major = version.split_whitespace().last()?.split('.').next()?;
+    major.parse::<u32>().ok()?;
+    Some(format!(
+        "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36",
+        crate::platform::chrome_agent_system()
+    ))
 }
 
 /// Drives the page at `ws` until the view closes or Chrome goes: `url`
@@ -355,15 +379,6 @@ pub async fn drive(
     let mut size = size;
     let mut target: Option<String> = None;
     let mut main_frame: Option<String> = None;
-    let mut agent: Option<String> = None;
-    // Asked first, so its answer comes before the page is attached.
-    conn.call(
-        "Browser.getVersion",
-        json!({}),
-        false,
-        Some(Waiting::Version),
-    )
-    .await;
     conn.call(
         "Target.setDiscoverTargets",
         json!({ "discover": true }),
@@ -394,9 +409,6 @@ pub async fn drive(
                     let (_, what) = conn.waiting.remove(at);
                     let result = &v["result"];
                     match what {
-                        Waiting::Version => {
-                            agent = result["userAgent"].as_str().map(as_chrome);
-                        }
                         Waiting::Targets => {
                             let page = result["targetInfos"]
                                 .as_array()
@@ -428,9 +440,6 @@ pub async fn drive(
                             };
                             conn.session = Some(session.to_string());
                             conn.page("Page.enable", json!({})).await;
-                            if let Some(agent) = &agent {
-                                conn.page("Emulation.setUserAgentOverride", json!({ "userAgent": agent })).await;
-                            }
                             // Every document the page asks for, redirects
                             // included, held until it passes the address
                             // check, and counted.
@@ -636,11 +645,11 @@ mod tests {
     }
 
     #[test]
-    fn the_page_says_it_is_chrome_not_headless_chrome() {
-        let headless = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.60 Safari/537.36";
-        assert_eq!(
-            as_chrome(headless),
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.60 Safari/537.36"
-        );
+    fn chromes_version_gives_its_user_agent() {
+        let agent = agent_for("Google Chrome 159.0.8154.108 \n").unwrap();
+        assert!(agent.contains("Chrome/159.0.0.0 Safari/537.36"), "{agent}");
+        assert!(!agent.contains("Headless"));
+        assert_eq!(agent_for("Chromium\n"), None);
+        assert_eq!(agent_for(""), None);
     }
 }

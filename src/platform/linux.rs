@@ -344,6 +344,8 @@ pub fn keep_awake(why: &str) -> Option<KeepAwake> {
 
 pub const CLAUDE_MANAGED_SETTINGS: &str = "/etc/claude-code/managed-settings.json";
 
+pub const CHROME_AGENT_SYSTEM: &str = "X11; Linux x86_64";
+
 pub fn chrome_local_state() -> Option<PathBuf> {
     [
         "google-chrome",
