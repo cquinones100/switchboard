@@ -1117,6 +1117,22 @@ pub fn claude_tab(args: &[String]) -> Vec<String> {
     tab_command("claude \"$@\"", "claude", &args)
 }
 
+/// `claude_tab`, its Claude waiting for claude.ai's connectors before its
+/// first turn (`MCP_CONNECTION_NONBLOCKING=false`), for a handoff whose
+/// prompt reads through one. The variable is set on that command alone,
+/// so the shell the tab is left at when Claude exits never has it.
+pub fn claude_tab_waiting_for_connectors(args: &[String]) -> Vec<String> {
+    let args = crate::setup::plugin::settings_args(
+        args.to_vec(),
+        crate::setup::plugin::statusline_wanted(),
+    );
+    tab_command(
+        "MCP_CONNECTION_NONBLOCKING=false claude \"$@\"",
+        "claude",
+        &args,
+    )
+}
+
 /// Whether a tab's command, as `tab_running` builds it, opens a worktree's
 /// work in it (`wt` or `wtb`, not `wtpr`'s review of someone else's
 /// PR), so the tab takes Settings' `land_without_asking` as it opens.
