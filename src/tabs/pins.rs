@@ -4,8 +4,8 @@
 //! in `pinned-tabs.json` in the state directory holding its number, which no
 //! new tab takes (`Server::number_tabs`) until it is reopened from the
 //! Reopen view (matched by its Claude session, else by its name and
-//! directory), unpinned, or its row leaves that view (removed from it, open
-//! again, or gone from the log of closings).
+//! directory), unpinned, removed from that view, past the closings its log keeps,
+//! or brought back open by a restart.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

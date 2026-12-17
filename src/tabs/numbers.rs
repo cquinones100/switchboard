@@ -5,7 +5,7 @@
 //! tab's own option (`pins::OPTION`), so it goes with the tab, never stays
 //! with the number. While a pinned tab is closed, the server keeps its
 //! number from new tabs (`Server::closed_pins`, src/tabs/pins.rs) until it
-//! is reopened, unpinned or its row leaves the Reopen view.
+//! is reopened, unpinned, removed from the Reopen view or gone from its log.
 
 use std::path::Path;
 

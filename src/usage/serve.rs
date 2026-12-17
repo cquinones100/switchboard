@@ -624,22 +624,38 @@ impl Usage {
             .collect()
     }
 
-    /// A closed pinned tab whose row has left the Reopen view (open again,
-    /// as a tab restored after a logout is, or gone from the log) is let
-    /// go, so its number never stays kept with no way to it.
+    /// A closed pinned tab is let go once it is open again pinned (a tab a
+    /// restart restored after a logout closed it) or its closing is no
+    /// longer in the log (past the 200 kept, or removed from the Reopen
+    /// view), so its number never stays kept with no way back to it.
     fn settle_pins(&mut self, ctx: &mut dyn Ctx) {
         let pins = ctx.closed_pin_list();
         if pins.is_empty() {
             return;
         }
-        let open = self.open_tabs(ctx);
-        let listed = self.closed.listed(&paths::state_dir(), &open);
+        let open_pinned: Vec<(Option<String>, String, Option<PathBuf>)> = Self::tab_list(ctx)
+            .into_iter()
+            .filter(|(tab, _)| {
+                ctx.tab(*tab)
+                    .is_some_and(|t| crate::tabs::pins::is_pinned(&t.opts))
+            })
+            .map(|(tab, _)| {
+                (
+                    self.tab_claude_session(ctx, tab)
+                        .map(|c| c.session_id.clone()),
+                    ctx.tab_label(tab),
+                    Self::tab_reopen_path(ctx, tab),
+                )
+            })
+            .collect();
+        let state = paths::state_dir();
         let gone: Vec<usize> = pins
             .iter()
             .filter(|p| {
-                !listed
+                let open_again = open_pinned
                     .iter()
-                    .any(|(_, c)| p.is_of(c.session.as_deref(), &c.name, c.path.as_deref()))
+                    .any(|(s, name, path)| p.is_of(s.as_deref(), name, path.as_deref()));
+                open_again || !self.closed.holds(&state, p)
             })
             .map(|p| p.number)
             .collect();
@@ -872,19 +888,22 @@ impl Usage {
         let now = util::now_ms();
         let model = ctx.sidebar_all_tabs().into_iter().find(|t| t.id == tab);
         let seen = self.tab_now(ctx, tab, index, model.as_ref());
-        // A pinned tab's number is kept from new tabs until it reopens.
+        self.closed.seen(seen, now);
+        // A pinned tab's number is kept from new tabs until it reopens, by
+        // what the log keeps of it (a Claude that quit before it closed
+        // still its session).
         if ctx
             .tab(tab)
             .is_some_and(|t| crate::tabs::pins::is_pinned(&t.opts))
+            && let Some(last) = self.closed.last_seen(tab)
         {
             ctx.keep_closed_pin(crate::tabs::pins::Pin {
                 number: index,
-                session: seen.session.clone(),
-                name: seen.name.clone(),
-                path: seen.path.clone(),
+                session: last.session.clone(),
+                name: last.name.clone(),
+                path: last.path.clone(),
             });
         }
-        self.closed.seen(seen, now);
         self.closed
             .closed(&paths::state_dir(), tab, now, shot.as_ref());
         if self.wanted(ViewKind::Reopen, Instant::now()) {

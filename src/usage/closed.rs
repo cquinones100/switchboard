@@ -275,6 +275,31 @@ impl Closed {
         }
     }
 
+    /// A tab as last seen, while it is still kept (until its closing is
+    /// logged).
+    pub fn last_seen(&self, tab: TabId) -> Option<&TabNow> {
+        self.last.get(&tab).map(|w| &w.now)
+    }
+
+    /// Whether the log still holds a closing of the pinned tab, not
+    /// removed from the Reopen view: however briefly it lived, and whatever
+    /// the view leaves out for a tab open in its directory.
+    pub fn holds(&mut self, state: &Path, pin: &crate::tabs::pins::Pin) -> bool {
+        let removed = removed(state);
+        self.load(state).iter().any(|e| {
+            let Some(path) = e.path.as_ref() else {
+                return false;
+            };
+            let key = match safe_session(&e.session) {
+                Some(s) => s.to_string(),
+                None => format!("dir:{}", path.display()),
+            };
+            e.kind == "closed"
+                && pin.is_of(e.session.as_deref(), &e.name, Some(path))
+                && removed.get(&key).is_none_or(|until| e.at > *until)
+        })
+    }
+
     /// The closings the Reopen view lists, each with its key (its Claude
     /// session, else `dir:<path>`): the tabs closed most recently first,
     /// one per Claude conversation, leaving out one a tab has open again,
@@ -650,6 +675,35 @@ mod tests {
             None,
             "the closing that left the log took its screen with it"
         );
+        let _ = fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_pinned_tab_is_held_while_its_closing_is_logged_and_not_removed() {
+        let state = temp("pins");
+        let mut closed = Closed::default();
+        let now = util::now_ms();
+        // Closed within seconds, and in a directory another tab is open in:
+        // the view leaves it out, but its pin still holds.
+        closed.seen(tab(90, "scratch", "/work/acme", None), now);
+        closed.closed(&state, TabId(90), now + 1, None);
+        let pin = crate::tabs::pins::Pin {
+            number: 5,
+            session: None,
+            name: "scratch".into(),
+            path: Some("/work/acme".into()),
+        };
+        assert!(closed.holds(&state, &pin));
+        let elsewhere = crate::tabs::pins::Pin {
+            path: Some("/work/other".into()),
+            ..pin.clone()
+        };
+        assert!(
+            !closed.holds(&state, &elsewhere),
+            "no closing of it is logged"
+        );
+        closed.remove(&state, "dir:/work/acme", now + 1);
+        assert!(!closed.holds(&state, &pin), "removed from the Reopen view");
         let _ = fs::remove_dir_all(&state);
     }
 }
