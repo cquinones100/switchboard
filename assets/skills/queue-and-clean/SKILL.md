@@ -34,7 +34,6 @@ allowed-tools:
   - Bash(git worktree list*)
   - Bash(git branch --show-current)
   - Bash(gh pr view*)
-  - Bash(gh api user --jq .login)
   - Bash(gh pr checks *)
   - Bash(gh pr diff*)
   - Bash(gh run view *)
@@ -55,32 +54,9 @@ When the work is done, the final message is either `queue-and-clean: success` or
 
 Arguments: a PR number, if one was given. Otherwise use the current branch's PR; when the branch has none, follow "No PR" instead.
 
-## Keeping the tab's name
-
-First of all, before "Before watching" or "No PR", and only when `$SWITCHBOARD_PANE` is set: pin the tab's title as its name, while it still comes from the worktree's branch (its ticket and PR). Once the worktree is gone and the pane restarts in the main clone, on its default branch, the title would change to the repository's name; a name of its own wins over the branch. When `switchboard show @tab_name` prints nothing, check whether the PR whose title the label shows is the branch's and your own: in the worktree's repository rather than a fork's, and written by the signed-in user. Read the label first, `switchboard show @tab_label`, which starts `#<n> ` when the tab has a PR, `<n>` being the tab's current PR, which can be another one the session looked at, in any repository. Then:
-
-```
-gh pr view <number-if-given> --json number,author,isCrossRepository --jq '"\(.number) \(.author.login) \(.isCrossRepository)"'
-gh api user --jq .login
-```
-
-When the first prints `<n>`, the second's login and `false`, pin the label with the PR's title in it:
-
-```
-switchboard set @tab_name "$(switchboard show @tab_label | sed -E 's/^#[0-9]+ //')"
-```
-
-Otherwise (someone else's PR, a fork's, a label with no `#<n> ` or one naming another PR than the branch's, or either command failing), pin it with the directory's name in place of the PR's title:
-
-```
-switchboard set @tab_name "$(switchboard show @tab_label_without_pr_title | sed -E 's/^#[0-9]+ //')"
-```
-
-The `sed` takes off the `#<PR> ` the label starts with when the branch has a PR, which the tab puts in front of its name itself, so it isn't shown twice. Another's PR title is left out, since anything that reads the name for a ticket's ID or hands it to Claude would take the title, anyone's words, as it; your own PR's title is your words, so the tab keeps it. Skip it when the label it prints is empty. A tab with a name of its own already (`/wt`'s, autopilot's, one you gave it) keeps it, and a full title it keeps in `@tab_title` is left as it is.
-
 ## How it lands
 
-Next, before "Before watching" or "No PR", run `switchboard landing --json <worktree>` (the worktree being `git rev-parse --show-toplevel`). Its `lands` is the one way this branch lands, which nothing guesses: `switchboard-queue` (Switchboard's merge queue), `github-queue` (GitHub's merge queue), `auto-merge` (GitHub's auto-merge), or `service` (a merge service, its `service` naming the `label` or `comment` that hands a PR to it and the `check` it reports), each through a PR. Once the landing has really begun that way (a PR queued, handed to its service or set to auto-merge, as its way's section says), run `switchboard landing --start=<lands> <worktree>`, `<lands>` the way read above, which keeps that way on the branch as the one it started landing with, so a change of way in Settings after that applies from the next landing and this one finishes the way it started; every later `switchboard landing` for this branch says the same. Before then, a failure that says to choose another way in Settings is taken up by running the landing again. When `source` is `branch` and `set` names another way, the branch finishes the way it started with, `lands`, never `set`: follow `lands`'s section all the way. Each way has a section of its own, which names its steps (`steps` in that JSON) and when it is done: once "Queuing" has checked the PR, "Switchboard's merge queue", "GitHub's merge queue", "GitHub's auto-merge" and "A merge service"; follow only the one `lands` names. When it fails because the repository lands nothing yet, or is still set to land straight on its default branch, a way that is gone, or has no GitHub remote (exit 1, its words naming Settings' Repositories row), stop there, changing nothing, with `queue-and-clean: fail: <the line it printed>`: only the user chooses how a repository lands. Any other failure, the same, with what it printed.
+First of all, before "Before watching" or "No PR", run `switchboard landing --json <worktree>` (the worktree being `git rev-parse --show-toplevel`). Its `lands` is the one way this branch lands, which nothing guesses: `switchboard-queue` (Switchboard's merge queue), `github-queue` (GitHub's merge queue), `auto-merge` (GitHub's auto-merge), or `service` (a merge service, its `service` naming the `label` or `comment` that hands a PR to it and the `check` it reports), each through a PR. Once the landing has really begun that way (a PR queued, handed to its service or set to auto-merge, as its way's section says), run `switchboard landing --start=<lands> <worktree>`, `<lands>` the way read above, which keeps that way on the branch as the one it started landing with, so a change of way in Settings after that applies from the next landing and this one finishes the way it started; every later `switchboard landing` for this branch says the same. Before then, a failure that says to choose another way in Settings is taken up by running the landing again. When `source` is `branch` and `set` names another way, the branch finishes the way it started with, `lands`, never `set`: follow `lands`'s section all the way. Each way has a section of its own, which names its steps (`steps` in that JSON) and when it is done: once "Queuing" has checked the PR, "Switchboard's merge queue", "GitHub's merge queue", "GitHub's auto-merge" and "A merge service"; follow only the one `lands` names. When it fails because the repository lands nothing yet, or is still set to land straight on its default branch, a way that is gone, or has no GitHub remote (exit 1, its words naming Settings' Repositories row), stop there, changing nothing, with `queue-and-clean: fail: <the line it printed>`: only the user chooses how a repository lands. Any other failure, the same, with what it printed.
 
 ## Before watching
 

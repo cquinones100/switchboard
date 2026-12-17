@@ -69,6 +69,23 @@ pub fn age(opts: &std::collections::BTreeMap<String, String>, now_secs: i64) -> 
     opened(opts).map(|at| crate::ui::when::span(now_secs - at))
 }
 
+/// What a pane of a tab named from a linked worktree while the pane was in
+/// it notes (`Server::follow_worktree_panes`), as its `@tab_worktree_note`
+/// option, so it is saved and handed over with the layout: the worktree,
+/// its main clone, the name the tab would keep as the pane arrives there,
+/// whether it has arrived since it was last in the worktree, and whether
+/// the tab has kept a name from that worktree since, which a removal of the
+/// worktree then doesn't keep again.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorktreeNote {
+    pub worktree: std::path::PathBuf,
+    pub main: std::path::PathBuf,
+    pub name: String,
+    pub arrived: bool,
+    #[serde(default)]
+    pub spent: bool,
+}
+
 /// What the server keeps for the tab bar: each directory's answer and its
 /// lookups, and what each tab shows.
 #[derive(Default)]

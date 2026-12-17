@@ -85,6 +85,10 @@ pub const HANDED_OVER: &[&str] = &[
 /// asking.
 pub const MOVED_IN_PLACE: &[&str] = &[
     "@tab_name",
+    crate::tabs::serve::KEPT_NAME,
+    crate::tabs::serve::KEPT_FROM,
+    crate::tabs::serve::KEPT_BY,
+    crate::tabs::serve::KEPT_IN,
     crate::tabs::prs::CURRENT,
     super::server::LAND,
     super::server::LAND_WORK,

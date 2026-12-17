@@ -876,6 +876,11 @@ pub struct PullRequest {
     pub is_draft: bool,
     pub base_ref_name: String,
     pub head_ref_name: String,
+    /// Whether the signed-in user opened it from a branch of the repository
+    /// itself, not a fork's, as a branch's lookup (`branch_pr`) says: its
+    /// title is then your own words. False wherever a lookup didn't ask.
+    #[serde(skip)]
+    pub yours: bool,
 }
 
 #[derive(Deserialize)]
@@ -886,6 +891,18 @@ struct Node {
     #[serde(default)]
     is_cross_repository: Option<bool>,
     head_repository_owner: Option<Login>,
+    #[serde(default)]
+    viewer_did_author: bool,
+}
+
+impl Node {
+    // Its PR, `yours` when GitHub said the viewer wrote it, not from a fork.
+    fn pr(&self) -> PullRequest {
+        PullRequest {
+            yours: self.viewer_did_author && self.is_cross_repository == Some(false),
+            ..self.pr.clone()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1024,7 +1041,7 @@ async fn head_pr(
 ) -> Result<Option<(Repo, PullRequest)>> {
     let prs = format!(
         "pullRequests(headRefName: $head, first: 20, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ \
-         nodes {{ {FIELDS} isCrossRepository headRepositoryOwner {{ login }} }} }}"
+         nodes {{ {FIELDS} isCrossRepository viewerDidAuthor headRepositoryOwner {{ login }} }} }}"
     );
     // Upstream's part failing for another reason than being out of the
     // token's sight, kept until origin's answer is known.
@@ -1222,7 +1239,7 @@ fn choose(nodes: Vec<Node>, owner: &str, base_owner: &str) -> Option<PullRequest
     pool.iter()
         .find(|n| n.pr.state == "OPEN")
         .or_else(|| pool.first())
-        .map(|n| n.pr.clone())
+        .map(|n| n.pr())
 }
 
 /// A pull request by its number, or `None` when the repository has none.
@@ -1230,7 +1247,7 @@ pub async fn pr_by_number(repo: &Repo, number: u64, source: &str) -> Result<Opti
     let result = graphql(
         &format!(
             "query($owner: String!, $name: String!, $number: Int!) {{ repository(owner: $owner, name: $name) {{ \
-             pullRequest(number: $number) {{ {FIELDS} }} }} }}"
+             pullRequest(number: $number) {{ {FIELDS} isCrossRepository viewerDidAuthor headRepositoryOwner {{ login }} }} }} }}"
         ),
         json!({ "owner": repo.owner, "name": repo.name, "number": number }),
         source,
@@ -1252,7 +1269,8 @@ pub async fn pr_by_number(repo: &Repo, number: u64, source: &str) -> Result<Opti
     Ok(data
         .pointer("/repository/pullRequest")
         .filter(|pr| !pr.is_null())
-        .and_then(|pr| serde_json::from_value(pr.clone()).ok()))
+        .and_then(|pr| serde_json::from_value::<Node>(pr.clone()).ok())
+        .map(|n| n.pr()))
 }
 
 /// One of a repository's open PRs, who opened it and whether it comes
@@ -1622,8 +1640,10 @@ mod tests {
                 is_draft: false,
                 base_ref_name: "main".into(),
                 head_ref_name: "b".into(),
+                yours: false,
             },
             is_cross_repository: Some(!owner.eq_ignore_ascii_case("acme")),
+            viewer_did_author: false,
             head_repository_owner: Some(Login {
                 login: owner.into(),
             }),
