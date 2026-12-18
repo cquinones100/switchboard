@@ -1,5 +1,5 @@
 //! The browser view on the server: its palette commands (open a page, the
-//! tab's artifacts, signing in), `browse-open` for `switchboard browse`, and
+//! tab's artifacts or its newest one, signing in), `browse-open` for `switchboard browse`, and
 //! the view's pane opened beside the tab's, as the behavior map's is. The
 //! view's pane is marked `@browse_view`, and the page it shows is the tab's
 //! `@tab_browse`, set here before the view starts, which the view reads.
@@ -27,6 +27,7 @@ pub const BROWSE_VIEW: &str = "@browse_view";
 pub const OPEN: &str = "browse-open";
 pub const NEW: &str = "browse-new";
 pub const ARTIFACTS: &str = "browse-artifacts";
+pub const NEWEST_ARTIFACT: &str = "browse-newest-artifact";
 pub const SIGN_IN: &str = "browse-sign-in";
 
 /// Where signing in starts unless you type another site.
@@ -79,6 +80,13 @@ impl Part for Browser {
                 None,
             )
             .palette(
+                NEWEST_ARTIFACT,
+                "Open the tab's newest artifact",
+                "The newest claude.ai artifact the tab's Claude linked to or published, opened in the browser view beside the pane with no list to pick from, or shown in the tab's browser view when one is open; \"Show this tab's artifacts\" lists the older ones (Settings' browser_view).",
+                &["browser", "artifact", "claude", "newest"],
+                Some("M-k"),
+            )
+            .palette(
                 SIGN_IN,
                 "Sign in to a site for the browser view",
                 "Opens the browser view's own Chrome profile in a visible window at a site you pick (claude.ai first), so you sign in once and the view is signed in after; closes any browser view open, since Chrome lets one window at a time use a profile (Settings' browser_view).",
@@ -95,7 +103,8 @@ impl Part for Browser {
         match name {
             NEW => new_browser(ctx, client),
             OPEN => ask_address(ctx, client),
-            ARTIFACTS => artifacts(ctx, client),
+            ARTIFACTS => artifacts(ctx, client, Choose::FromList),
+            NEWEST_ARTIFACT => artifacts(ctx, client, Choose::Newest),
             SIGN_IN => sign_in(ctx, client),
             _ => {}
         }
@@ -210,9 +219,40 @@ fn ask_address(ctx: &mut dyn Ctx, client: ClientId) {
     });
 }
 
-/// M-p's "Show this tab's artifacts": the transcript read off the server's
-/// task, the links listed newest first.
-fn artifacts(ctx: &mut dyn Ctx, client: ClientId) {
+/// Which of the tab's artifacts opens.
+#[derive(Clone, Copy)]
+enum Choose {
+    /// M-p's "Show this tab's artifacts": the one picked from them all.
+    FromList,
+    /// M-k: the newest, with no list.
+    Newest,
+}
+
+/// The tab's artifacts, newest first, or what to say instead.
+fn found_or_say(
+    found: Result<Vec<crate::agent::transcript::Artifact>, String>,
+) -> Result<Vec<crate::agent::transcript::Artifact>, String> {
+    match found {
+        Ok(found) if found.is_empty() => {
+            Err("The tab's Claude hasn't linked to or published a claude.ai artifact".into())
+        }
+        other => other,
+    }
+}
+
+/// An artifact's address opened in the tab's browser view beside `pane`.
+fn open_artifact(ctx: &mut dyn Ctx, client: ClientId, tab: TabId, pane: PaneId, url: &str) {
+    let opened = super::check_address(url)
+        .and_then(|url| open(ctx, Some(client), tab, pane, &url, Opening::ByYou));
+    if let Err(e) = opened {
+        ctx.say(Some(client), &e);
+    }
+}
+
+/// M-p's "Show this tab's artifacts" and M-k's "Open the tab's newest
+/// artifact": the transcript read off the server's task, then the links
+/// listed newest first, or the newest opened.
+fn artifacts(ctx: &mut dyn Ctx, client: ClientId, choose: Choose) {
     let Some((pane, tab)) = here(ctx, client) else {
         return;
     };
@@ -230,13 +270,10 @@ fn artifacts(ctx: &mut dyn Ctx, client: ClientId) {
                 .map(|text| crate::agent::transcript::artifacts(&text))
                 .map_err(|e| format!("Couldn't read the tab's conversation: {e}"))
         },
-        move |ctx, client, found| match found {
-            Err(e) => ctx.say(Some(client), &e),
-            Ok(found) if found.is_empty() => ctx.say(
-                Some(client),
-                "The tab's Claude hasn't linked to or published a claude.ai artifact",
-            ),
-            Ok(found) => {
+        move |ctx, client, found| match (found_or_say(found), choose) {
+            (Err(e), _) => ctx.say(Some(client), &e),
+            (Ok(found), Choose::Newest) => open_artifact(ctx, client, tab, pane, &found[0].url),
+            (Ok(found), Choose::FromList) => {
                 let items = found
                     .into_iter()
                     .map(|a| {
@@ -249,13 +286,8 @@ fn artifacts(ctx: &mut dyn Ctx, client: ClientId) {
                     .collect();
                 let picker = Picker::new("This tab's artifacts", items).keep_order();
                 ctx.pick(client, picker, move |ctx, client, picked| {
-                    let Some(picked) = picked else {
-                        return;
-                    };
-                    let opened = super::check_address(&picked.value)
-                        .and_then(|url| open(ctx, Some(client), tab, pane, &url, Opening::ByYou));
-                    if let Err(e) = opened {
-                        ctx.say(Some(client), &e);
+                    if let Some(picked) = picked {
+                        open_artifact(ctx, client, tab, pane, &picked.value);
                     }
                 });
             }
@@ -410,12 +442,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_palette_lists_the_four_commands() {
+    fn the_palette_lists_the_five_commands_newest_artifact_on_m_k() {
         let names: Vec<String> = Browser::manifest()
             .palette
             .into_iter()
             .map(|c| c.name)
             .collect();
-        assert_eq!(names, [NEW, OPEN, ARTIFACTS, SIGN_IN]);
+        assert_eq!(names, [NEW, OPEN, ARTIFACTS, NEWEST_ARTIFACT, SIGN_IN]);
+        let newest = Browser::manifest()
+            .palette
+            .into_iter()
+            .find(|c| c.name == NEWEST_ARTIFACT)
+            .unwrap();
+        assert_eq!(newest.about, "Open the tab's newest artifact");
+        assert_eq!(newest.key.as_deref(), Some("M-k"));
+    }
+
+    #[test]
+    fn m_k_opens_the_newest_artifact_and_says_so_with_none() {
+        let text = [
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"[Old](https://claude.ai/artifact/old1)"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"[New](https://claude.ai/artifact/new2)"}]}}"#,
+        ]
+        .join("\n");
+        let found = found_or_say(Ok(crate::agent::transcript::artifacts(&text))).unwrap();
+        assert_eq!(found[0].url, "https://claude.ai/artifact/new2");
+        let none = found_or_say(Ok(crate::agent::transcript::artifacts(""))).unwrap_err();
+        assert!(none.contains("hasn't linked to or published"), "{none}");
     }
 }
